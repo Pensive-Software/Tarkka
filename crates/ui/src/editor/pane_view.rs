@@ -20,7 +20,7 @@ use super::{
     line::LineElement,
     panes::{Panes, SideCell},
     rows::Row,
-    syntax::{PREFETCH_ROWS, foregrounds},
+    syntax::{SyntaxRequest, coalesced, foregrounds},
 };
 use crate::text_editing::movement;
 
@@ -559,81 +559,43 @@ impl Editor {
             .collect()
     }
 
-    /// Asks for the colors of the sides' lines in view, once the list has laid out.
-    pub(super) fn schedule_sides_syntax(editor: &WeakEntity<Self>, cx: &mut App) {
-        if Self::sides_request(editor, cx).is_none() {
-            return;
-        }
-        let editor = editor.clone();
-        cx.defer(move |cx| {
-            // Read again, in case the document changed during the frame.
-            let Some((sides, viewport, requests)) = Self::sides_request(&editor, cx) else {
-                return;
-            };
-            sides.update(cx, |sides, cx| {
-                for (side, ranges) in requests {
-                    sides
-                        .request_viewport_syntax(&viewport, side, ranges, cx)
-                        .expect("the ranges are whole lines of the sides");
-                }
-            });
-        });
-    }
-
-    /// The sides' document and what to ask it for, when there's anything to ask.
-    #[expect(clippy::type_complexity, reason = "read once, right where it's made")]
-    fn sides_request(
-        editor: &WeakEntity<Self>,
-        cx: &App,
-    ) -> Option<(
-        Entity<Document>,
-        SyntaxViewport,
-        Vec<(DocumentSide, Vec<Range<usize>>)>,
-    )> {
-        let view = editor.upgrade()?;
-        let view = view.read(cx);
-        let requests = view.sides_requests(cx);
-        let sides = view.panes.sides.clone()?;
-        (!requests.is_empty()).then(|| (sides, view.panes.viewport.clone(), requests))
-    }
-
-    /// The bytes of each side to ask colors for: its lines in view and a few rows around them,
-    /// when the ones in view aren't colored yet.
-    fn sides_requests(&self, cx: &App) -> Vec<(DocumentSide, Vec<Range<usize>>)> {
+    /// What to ask the sides' document for: the colors of their lines in view and a few rows
+    /// around them, when the ones in view aren't colored yet.
+    pub(super) fn sides_syntax_request(&self, cx: &App) -> Option<SyntaxRequest> {
         let (Some((_, panes)), Some(sides)) = (&self.panes.aligned, &self.panes.sides) else {
-            return Vec::new();
+            return None;
         };
-        let sides = sides.read(cx);
-        let visible = self.visible_rows();
-        let visible = visible.start.min(panes.sides.len())..visible.end.min(panes.sides.len());
-        let around = visible.start.saturating_sub(PREFETCH_ROWS)
-            ..(visible.end + PREFETCH_ROWS).min(panes.sides.len());
+        let (visible, around) = self.rows_in_view(panes.sides.len())?;
+        let document = sides.read(cx);
         let ranges = |pane: usize, side: DocumentSide, rows: Range<usize>| {
-            let mut ranges: Vec<Range<usize>> = Vec::new();
-            for cells in &panes.sides[rows] {
-                let SideCell::Line(line) = cells[pane] else {
-                    continue;
-                };
-                let bytes = movement::line_bytes(sides.side_text(side), line);
-                let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) else {
-                    continue;
-                };
-                match ranges.last_mut() {
-                    Some(last) if bytes.start <= last.end => last.end = bytes.end,
-                    _ => ranges.push(bytes),
-                }
-            }
-            ranges
+            let lines = panes.sides[rows]
+                .iter()
+                .filter_map(|cells| match cells[pane] {
+                    SideCell::Line(line) => Some(line),
+                    _ => None,
+                });
+            let text = document.side_text(side);
+            coalesced(
+                lines
+                    .filter_map(|line| movement::line_bytes(text, line))
+                    .collect(),
+            )
         };
-        SIDES
+        let syntax = SIDES
             .into_iter()
             .enumerate()
             .filter_map(|(pane, side)| {
                 let shown = ranges(pane, side, visible.clone());
                 let needed = !shown.is_empty()
-                    && sides.syntax_viewport_needs(&self.panes.viewport, side, &shown);
+                    && document.syntax_viewport_needs(&self.panes.viewport, side, &shown);
                 needed.then(|| (side, ranges(pane, side, around.clone())))
             })
-            .collect()
+            .collect();
+        Some(SyntaxRequest {
+            document: sides.clone(),
+            viewport: self.panes.viewport.clone(),
+            syntax,
+            analysis: None,
+        })
     }
 }
