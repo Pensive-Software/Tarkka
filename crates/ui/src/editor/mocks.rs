@@ -16,7 +16,7 @@ use model::{
 use settings::Scope;
 use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
-use super::{Editor, Mode};
+use super::{Editor, Mode, keys::FindPrevious};
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
@@ -49,6 +49,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
         .size(760., 390.),
         Mock::new("editor", "find_no_matches", |window, cx| {
             finding("previews", window, cx)
+        })
+        .size(760., 390.),
+        // Stepped back to a match in a removed line, above the two in the lines that replaced it.
+        Mock::new("editor", "find_removed", |window, cx| {
+            finding_back("final", window, cx)
         })
         .size(760., 390.),
         Mock::new("editor", "find_dense", |window, cx| {
@@ -227,6 +232,22 @@ fn finding(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
         Mode::Changes,
         Source::Uncommitted,
         move |editor, _, window, cx| Then::Finds(query).happen(editor, window, cx),
+        window,
+        cx,
+    )
+}
+
+/// [`finding`], then a step back from the match the query selected.
+fn finding_back(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
+    open(
+        TARKKA_ROOT,
+        SYNTAX_SAMPLE,
+        Mode::Changes,
+        Source::Uncommitted,
+        move |editor, _, window, cx| {
+            Then::Finds(query).happen(editor, window, cx);
+            editor.find_previous(&FindPrevious, window, cx);
+        },
         window,
         cx,
     )
