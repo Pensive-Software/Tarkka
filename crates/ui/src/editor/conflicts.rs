@@ -36,14 +36,34 @@ struct Waiting {
 
 #[derive(Default)]
 pub(crate) struct Conflicts {
+    /// Whether Git has the file as conflicted. Marker lines in any other file are text of its own.
+    conflicted: bool,
     found: Vec<Conflict>,
     /// The bytes each of `found` covers.
     bytes: Vec<Range<usize>>,
     /// At most one for a conflict, since its second answer settles it.
     waiting: Vec<Waiting>,
+    /// The conflict the last step between conflicts went to, until the cursor moves again.
+    stepped_to: Option<usize>,
 }
 
 impl Conflicts {
+    pub(crate) fn conflicted(&self) -> bool {
+        self.conflicted
+    }
+
+    /// Says whether Git has the file as conflicted, and returns whether that changed.
+    fn set_conflicted(&mut self, conflicted: bool) -> bool {
+        let changed = self.conflicted != conflicted;
+        self.conflicted = conflicted;
+        changed
+    }
+
+    /// Forgets the conflict the last step went to, as moving the cursor or editing does.
+    pub(crate) fn forget_step(&mut self) {
+        self.stepped_to = None;
+    }
+
     /// Finds the conflicts in `text` again, or forgets them without one.
     pub(crate) fn find(&mut self, text: Option<&Rope>) {
         self.found = text.map(conflicts).unwrap_or_default();
@@ -141,8 +161,7 @@ impl Editor {
     /// Says whether Git has the document's file as conflicted, which shows the conflicts in its
     /// text as their sides.
     pub fn set_conflicted(&mut self, conflicted: bool, cx: &mut Context<Self>) {
-        if self.conflicted != conflicted {
-            self.conflicted = conflicted;
+        if self.conflicts.set_conflicted(conflicted) {
             self.update_rows(cx);
         }
     }
@@ -150,7 +169,7 @@ impl Editor {
     /// Finds the conflicts that show as their sides in the text as it is now: a conflicted
     /// file's, outside Plain mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
-        let shown = self.conflicted && self.mode != Mode::Plain && self.editable(cx);
+        let shown = self.conflicts.conflicted() && self.mode != Mode::Plain && self.editable(cx);
         self.conflicts.find(self.text(cx).filter(|_| shown));
     }
 
@@ -177,7 +196,10 @@ impl Editor {
         };
         let line = text.byte_to_line(self.selection.cursor());
         let found = self.conflicts.all();
-        let to = match (self.at_conflict.filter(|at| *at < found.len()), step) {
+        let to = match (
+            self.conflicts.stepped_to.filter(|at| *at < found.len()),
+            step,
+        ) {
             // The cursor is still where the last step left it, which in the three panes is past
             // the conflict and not in it.
             (Some(at), ConflictStep::Next) => (at + 1 < found.len()).then_some(at + 1),
@@ -211,7 +233,7 @@ impl Editor {
         self.selection.move_cursor(start, false);
         self.goal = None;
         self.cursor_moved(cx);
-        self.at_conflict = Some(conflict);
+        self.conflicts.stepped_to = Some(conflict);
         let top = |row: &Row| match row {
             Row::SideLabel { conflict: of, side } => *of == conflict && *side == ConflictSide::Ours,
             Row::Band { conflict: of, nth } => *of == conflict && *nth == 0,

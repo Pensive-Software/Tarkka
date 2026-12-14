@@ -29,8 +29,6 @@ use futures::future::Shared;
 use gpui::{Context, EventEmitter, SharedString, Task};
 pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
-#[cfg(any(test, feature = "fixtures"))]
-pub(crate) use removal::sample_notices as leftover_notices;
 pub use trust::{Trust, TrustedRepositories};
 pub use writes::{stash_conflicted, stopped_on_conflicts};
 

@@ -13,6 +13,7 @@ mod line;
 mod lines;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
+mod pane_render;
 mod pane_view;
 mod panes;
 mod render;
@@ -39,9 +40,9 @@ pub use definition::OpenDefinition;
 pub(crate) use keys::bind_keys;
 use keys::*;
 use line::Layouts;
-pub use pane_view::ConflictLayout;
+pub use pane_render::ConflictLayout;
+pub(crate) use pane_render::{CONFLICT_LAYOUT, declare_settings as declare_conflict_settings};
 use pane_view::PaneView;
-pub(crate) use pane_view::{CONFLICT_LAYOUT, declare_settings as declare_conflict_settings};
 pub use rows::Mode;
 use rows::{Row, rows};
 use saving::AUTO_SAVE_DELAY;
@@ -78,12 +79,8 @@ pub struct Editor {
     mode: Mode,
     /// Unchanged lines opened from folds in Changes mode, by line.
     revealed: Vec<Range<usize>>,
-    /// Whether Git has the file as conflicted. Marker lines in any other file are text of its own.
-    conflicted: bool,
     /// A conflicted file's conflicts, which show as their sides outside Plain mode.
     conflicts: Conflicts,
-    /// The conflict the last step between conflicts went to, until the cursor moves again.
-    at_conflict: Option<usize>,
     panes: PaneView,
     rows: Vec<Row>,
     /// A syntax completion leaves it unchanged, so it only repaints the rows.
@@ -133,9 +130,7 @@ impl Editor {
             document: None,
             mode: Mode::default(),
             revealed: Vec::new(),
-            conflicted: false,
             conflicts: Conflicts::default(),
-            at_conflict: None,
             panes: PaneView::default(),
             rows: Vec::new(),
             rows_from: None,
@@ -219,9 +214,7 @@ impl Editor {
         self.definition = None;
         self.goal = None;
         self.revealed.clear();
-        self.conflicted = false;
         self.conflicts = Conflicts::default();
-        self.at_conflict = None;
         self.panes.forget_sides();
         self.scroll_x = Pixels::ZERO;
         self.rows.clear();
@@ -285,12 +278,12 @@ impl Editor {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_from = self.lines_stamp(cx);
         self.find_conflicts(cx);
-        self.remember_side_names();
+        self.panes.remember_names(self.conflicts.all());
         self.leave_markers(cx);
         let panes = if self.wants_panes(cx) {
             self.pane_rows(cx)
         } else {
-            self.leave_panes();
+            self.panes.leave();
             None
         };
         let rows = match (panes, &self.document) {
@@ -326,7 +319,7 @@ impl Editor {
     }
 
     fn cursor_moved(&mut self, cx: &mut Context<Self>) {
-        self.at_conflict = None;
+        self.conflicts.forget_step();
         self.clear_hover(cx);
         if let Some(document) = &self.document {
             document.update(cx, |document, _| document.break_undo_group());
@@ -559,8 +552,8 @@ impl Editor {
             return;
         };
         self.clear_hover(cx);
-        self.at_conflict = None;
-        self.stop_sliding();
+        self.conflicts.forget_step();
+        self.panes.stop_sliding();
         let lines = document.read(cx).text();
         let first = lines.byte_to_line(range.start);
         let removed = lines.byte_to_line(range.end) - first;
@@ -1376,11 +1369,12 @@ mod tests {
     async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(
         cx: &mut TestAppContext,
     ) {
-        use pane_view::{Landing, SLIDE};
+        use components::PaneRow;
+        use pane_view::Landing;
 
         let (editor, cx) = three_panes_editor(cx).await;
         let sliding =
-            |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.sliding());
+            |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.panes.sliding());
         assert_eq!(sliding(cx), None);
 
         // The first answer leaves the file as it is, and its lines land in the band.
@@ -1388,7 +1382,7 @@ mod tests {
             editor.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
         });
         assert_eq!(sliding(cx), Some((ConflictSide::Theirs, Landing::Band(0))));
-        cx.executor().advance_clock(SLIDE);
+        cx.executor().advance_clock(PaneRow::SLIDE);
         cx.run_until_parked();
         assert_eq!(sliding(cx), None);
 

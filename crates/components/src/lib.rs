@@ -8,6 +8,8 @@ mod button;
 mod button_group;
 mod card;
 mod command_palette;
+mod confirm_button;
+mod conflict_panes;
 mod conflict_row;
 mod context_menu;
 mod dialog;
@@ -69,6 +71,8 @@ pub use card::Card;
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
+pub use confirm_button::{ConfirmButton, ConfirmState};
+pub use conflict_panes::{Pane, PaneGap, PaneHeads, PaneRow, SideLine, Unresolved};
 pub use conflict_row::{ConflictEdge, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind};
@@ -168,6 +172,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         button::mocks(),
         button_group::mocks(),
         icon_button::mocks(),
+        confirm_button::mocks(),
         spinner::mocks(),
         panel_message::mocks(),
         breadcrumb::mocks(),
@@ -179,6 +184,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         timeline_row::mocks(),
         title_bar::mocks(),
         diff::mocks(),
+        conflict_panes::mocks(),
         conflict_row::mocks(),
         answer_buttons::mocks(),
         fade_text::mocks(),
@@ -239,7 +245,7 @@ mod tests {
     #[gpui::test]
     fn a_control_takes_its_click_from_the_row_around_it(cx: &mut TestAppContext) {
         cx.update(theme::init);
-        let controls: [(&str, Control); 6] = [
+        let controls: [(&str, Control); 7] = [
             ("Button", |clicks| {
                 Button::new("control", "Stage")
                     .on_click(count(clicks))
@@ -248,6 +254,11 @@ mod tests {
             ("IconButton", |clicks| {
                 IconButton::new("control", IconName::Plus)
                     .on_click(count(clicks))
+                    .into_any_element()
+            }),
+            ("ConfirmButton", |clicks| {
+                ConfirmButton::new("control", IconName::Trash2, "Delete?")
+                    .on_arm(count(clicks))
                     .into_any_element()
             }),
             ("StatusRing", |clicks| {

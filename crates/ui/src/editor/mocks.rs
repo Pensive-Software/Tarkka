@@ -240,7 +240,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
                         editor.answer(0, side, answer, cx);
                     }
                     // A mock is the state at rest, after an accepted side's lines have landed.
-                    editor.stop_sliding();
+                    editor.panes.stop_sliding();
                 })
             })
             .detach();

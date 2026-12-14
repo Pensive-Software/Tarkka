@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use components::{
     Answer, AnswerButtons, Button, ButtonGroup, ButtonStyle, ConflictEdge, DiffRow, IconName,
-    LineKind, SideLabel,
+    LineKind, PaneGap, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -189,7 +189,7 @@ impl Editor {
             }
             Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
             Row::ConflictEnd => ConflictEdge.into_any_element(),
-            Row::Gap => self.render_gap(cx),
+            Row::Gap => PaneGap::new().into_any_element(),
             Row::Band { conflict, nth } => self.render_band(conflict, nth, window, cx),
             Row::Removed { line, pair } => {
                 let text = document.base_line(line);
@@ -527,10 +527,7 @@ impl Render for Editor {
             )
             .child(
                 canvas(
-                    move |_, _, cx| {
-                        Self::schedule_syntax(&syntax, cx);
-                        Self::schedule_sides_syntax(&syntax, cx);
-                    },
+                    move |_, _, cx| Self::schedule_syntax(&syntax, cx),
                     move |bounds, _, window, cx| {
                         window.handle_input(
                             &focus_handle,

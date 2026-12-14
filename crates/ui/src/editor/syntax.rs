@@ -3,53 +3,92 @@
 
 use std::ops::Range;
 
-use gpui::{App, Hsla, WeakEntity};
-use model::{Document, DocumentSide, TokenRole, TokenSpan};
+use gpui::{App, Entity, Hsla, WeakEntity};
+use model::{Document, DocumentSide, SyntaxViewport, TokenRole, TokenSpan};
 use theme::SyntaxColors;
 
 use super::{Editor, Row, display_line::local_range};
+use crate::text_editing::movement::line_bytes;
 
 // Keep nearby rows colored while scrolling a few lines at a time.
-pub(super) const PREFETCH_ROWS: usize = 8;
+const PREFETCH_ROWS: usize = 8;
+
+/// What to ask one document for, for the rows in view.
+pub(super) struct SyntaxRequest {
+    pub(super) document: Entity<Document>,
+    pub(super) viewport: SyntaxViewport,
+    pub(super) syntax: Vec<(DocumentSide, Vec<Range<usize>>)>,
+    pub(super) analysis: Option<Range<usize>>,
+}
+
+impl SyntaxRequest {
+    fn asks(&self) -> bool {
+        !self.syntax.is_empty() || self.analysis.is_some()
+    }
+
+    fn send(self, cx: &mut App) {
+        self.document.update(cx, |document, cx| {
+            for (side, ranges) in self.syntax {
+                document
+                    .request_viewport_syntax(&self.viewport, side, ranges, cx)
+                    .expect("viewport ranges come from the current document");
+            }
+            if let Some(range) = self.analysis {
+                document.request_viewport_analysis(&self.viewport, range, cx);
+            }
+        });
+    }
+}
 
 impl Editor {
     /// Called in prepaint, after the list has resolved its actual scroll anchor
     /// and measured the viewport. Submit from a deferred app update.
     pub(super) fn schedule_syntax(editor: &WeakEntity<Self>, cx: &mut App) {
         let Some(view) = editor.upgrade() else { return };
-        let view = view.read(cx);
-        if view.syntax_requests(cx).next().is_none() && view.language_server_request(cx).is_none() {
+        if view.read(cx).syntax_wanted(cx).is_empty() {
             return;
         }
         let editor = editor.clone();
         cx.defer(move |cx| {
             let Some(view) = editor.upgrade() else { return };
-            let view = view.read(cx);
-            let Some(document) = view.document.clone() else {
-                return;
-            };
             // Read the latest rows and source again in case a document update
             // was queued during the frame.
-            let requests: Vec<_> = view.syntax_requests(cx).collect();
-            let analysis = view.language_server_request(cx);
-            if !requests.is_empty() || analysis.is_some() {
-                let viewport = view.syntax_viewport.clone();
-                document.update(cx, |document, cx| {
-                    for (side, ranges) in requests {
-                        document
-                            .request_viewport_syntax(&viewport, side, ranges, cx)
-                            .expect("viewport ranges come from the current document");
-                    }
-                    if let Some(range) = analysis {
-                        document.request_viewport_analysis(&viewport, range, cx);
-                    }
-                });
+            let wanted = view.read(cx).syntax_wanted(cx);
+            for request in wanted {
+                request.send(cx);
             }
         });
     }
 
+    /// What the editor's document and the three panes' sides should be asked for.
+    fn syntax_wanted(&self, cx: &App) -> Vec<SyntaxRequest> {
+        let own = self.document.clone().map(|document| SyntaxRequest {
+            document,
+            viewport: self.syntax_viewport.clone(),
+            syntax: self.syntax_requests(cx),
+            analysis: self.language_server_request(cx),
+        });
+        own.into_iter()
+            .chain(
+                self.panes
+                    .syntax_request(|rows| self.rows_in_view(rows), cx),
+            )
+            .filter(SyntaxRequest::asks)
+            .collect()
+    }
+
+    /// The rows in view among the first `rows`, and those with [`PREFETCH_ROWS`] more each way.
+    /// None when no row is in view.
+    fn rows_in_view(&self, rows: usize) -> Option<(Range<usize>, Range<usize>)> {
+        let visible = self.visible_rows();
+        let visible = visible.start.min(rows)..visible.end.min(rows);
+        let around =
+            visible.start.saturating_sub(PREFETCH_ROWS)..(visible.end + PREFETCH_ROWS).min(rows);
+        (!visible.is_empty()).then_some((visible, around))
+    }
+
     /// The rows in the viewport.
-    pub(super) fn visible_rows(&self) -> Range<usize> {
+    fn visible_rows(&self) -> Range<usize> {
         let start = self.list.logical_scroll_top().item_ix.min(self.rows.len());
         let bottom = self.list.viewport_bounds().bottom();
         let end = (start..self.rows.len())
@@ -67,52 +106,47 @@ impl Editor {
     /// missing or out of date: from the first visible line to the last, with a few more each side.
     fn language_server_request(&self, cx: &App) -> Option<Range<usize>> {
         let document = self.document.as_ref()?.read(cx);
-        let Range { start, end } = self.visible_rows();
-        let covering = |rows: &[Row]| {
-            let ranges = source_ranges(document, DocumentSide::New, rows, &[]);
+        let (visible, around) = self.rows_in_view(self.rows.len())?;
+        let covering = |rows: Range<usize>| {
+            let ranges = source_ranges(document, DocumentSide::New, &self.rows[rows], &[]);
             Some(ranges.first()?.start..ranges.last()?.end)
         };
-        let visible = covering(&self.rows[start..end])?;
-        if !document.language_server_needed(&self.syntax_viewport, &visible) {
+        let shown = covering(visible)?;
+        if !document.language_server_needed(&self.syntax_viewport, &shown) {
             return None;
         }
-        let before = start.saturating_sub(PREFETCH_ROWS);
-        let after = (end + PREFETCH_ROWS).min(self.rows.len());
-        covering(&self.rows[before..after])
+        covering(around)
     }
 
-    fn syntax_requests(&self, cx: &App) -> impl Iterator<Item = (DocumentSide, Vec<Range<usize>>)> {
-        let Range { start, end } = self.visible_rows();
-
-        self.document.iter().flat_map(move |document| {
-            let document = document.read(cx);
-            [DocumentSide::Base, DocumentSide::New]
-                .into_iter()
-                .filter_map(move |side| {
-                    if start == end {
-                        return None;
-                    }
-                    let beside = |rows: Range<usize>| match side {
-                        DocumentSide::New => self.merged_lines_beside(rows),
+    fn syntax_requests(&self, cx: &App) -> Vec<(DocumentSide, Vec<Range<usize>>)> {
+        let (Some(document), Some((visible, around))) =
+            (&self.document, self.rows_in_view(self.rows.len()))
+        else {
+            return Vec::new();
+        };
+        let document = document.read(cx);
+        [DocumentSide::Base, DocumentSide::New]
+            .into_iter()
+            .filter_map(|side| {
+                let ranges = |rows: Range<usize>| {
+                    let beside = match side {
+                        DocumentSide::New => self.panes.merged_lines_beside(rows.clone()),
                         DocumentSide::Base => Vec::new(),
                     };
-                    let visible =
-                        source_ranges(document, side, &self.rows[start..end], &beside(start..end));
-                    if !document.syntax_viewport_needs(&self.syntax_viewport, side, &visible) {
-                        return None;
-                    }
-                    if visible.is_empty() {
-                        return Some((side, Vec::new()));
-                    }
-                    let before = start.saturating_sub(PREFETCH_ROWS);
-                    let after = (end + PREFETCH_ROWS).min(self.rows.len());
-                    let rows = &self.rows[before..after];
-                    Some((
-                        side,
-                        source_ranges(document, side, rows, &beside(before..after)),
-                    ))
-                })
-        })
+                    source_ranges(document, side, &self.rows[rows], &beside)
+                };
+                let shown = ranges(visible.clone());
+                if !document.syntax_viewport_needs(&self.syntax_viewport, side, &shown) {
+                    return None;
+                }
+                let wanted = if shown.is_empty() {
+                    shown
+                } else {
+                    ranges(around.clone())
+                };
+                Some((side, wanted))
+            })
+            .collect()
     }
 }
 
@@ -124,40 +158,18 @@ fn source_ranges(
     rows: &[Row],
     beside: &[usize],
 ) -> Vec<Range<usize>> {
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut previous = None;
-    for row in rows {
-        let (line, bytes) = match (side, row) {
-            (DocumentSide::Base, Row::Removed { line, .. }) => {
-                let Some(bytes) = document.base_line_range(*line) else {
-                    continue;
-                };
-                (*line, bytes)
-            }
-            (DocumentSide::New, Row::Line { line, .. } | Row::Sided { line, .. }) => {
-                let text = document.text();
-                if *line >= text.len_lines() {
-                    continue;
-                }
-                (
-                    *line,
-                    text.line_to_byte(*line)..text.line_to_byte(*line + 1),
-                )
-            }
-            _ => continue,
-        };
-        if previous.is_some_and(|last| line == last + 1)
-            && let Some(last) = ranges.last_mut()
-        {
-            last.end = bytes.end;
-        } else {
-            ranges.push(bytes);
-        }
-        previous = Some(line);
-    }
-    let text = document.text();
-    let beside = beside.iter().filter(|line| **line < text.len_lines());
-    ranges.extend(beside.map(|&line| text.line_to_byte(line)..text.line_to_byte(line + 1)));
+    let text = document.side_text(side);
+    let lines = rows.iter().filter_map(|row| match (side, row) {
+        (DocumentSide::Base, Row::Removed { line, .. })
+        | (DocumentSide::New, Row::Line { line, .. } | Row::Sided { line, .. }) => Some(*line),
+        _ => None,
+    });
+    let lines = lines.chain(beside.iter().copied());
+    coalesced(lines.filter_map(|line| line_bytes(text, line)).collect())
+}
+
+/// `ranges` in order, without the empty ones, and with those that touch or overlap joined.
+pub(super) fn coalesced(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.retain(|range| !range.is_empty());
     ranges.sort_by_key(|range| range.start);
     ranges.dedup_by(|next, last| {
