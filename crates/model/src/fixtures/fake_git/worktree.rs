@@ -37,6 +37,8 @@ pub(crate) struct FakeWorktree {
     /// The files as the branch had them before the rebase left to finish, which aborting it
     /// brings back.
     pub before_rebase: Option<Tree>,
+    /// The commit the last amend replaced, and HEAD's files as they were with it.
+    pub replaced: Option<(Recorded, Tree)>,
     /// Folders `.gitignore` leaves out whole.
     pub ignored_folders: Vec<PathBuf>,
     /// Line counts and symbols for files whose versions are the ones they describe.
@@ -235,12 +237,82 @@ impl FakeWorktree {
                 _ => bail!("a conflict is left to resolve"),
             }
         }
+        let recorded = self.record(&self.head, sha, message)?;
+        self.commits.insert(0, recorded);
+        self.head = self.index.clone();
+        self.end_merge();
+        Ok(())
+    }
+
+    /// Replaces the newest commit with the commit `sha`, which also takes what's staged, and
+    /// returns the sha of the one it replaced.
+    pub fn amend(&mut self, sha: SharedString, message: &str) -> Result<SharedString> {
+        let Some(parent) = self.parent_tree() else {
+            bail!("a merge or a conflict is left to finish, or there's no commit to amend");
+        };
+        let mut amended = self.record(&parent, sha, message)?;
+        amended.commit.merge = self.commits[0].commit.merge;
+        let replaced = std::mem::replace(&mut self.commits[0], amended);
+        let sha = replaced.commit.sha.clone();
+        let head = std::mem::replace(&mut self.head, self.index.clone());
+        self.replaced = Some((replaced, head));
+        Ok(sha)
+    }
+
+    /// Puts back the commit at `sha` that the last amend replaced. The index stays as it is.
+    pub fn undo_amend(&mut self, sha: &str) -> Result<()> {
+        match self.replaced.take() {
+            Some((replaced, head)) if replaced.commit.sha == sha && !self.commits.is_empty() => {
+                self.commits[0] = replaced;
+                self.head = head;
+                Ok(())
+            }
+            other => {
+                self.replaced = other;
+                bail!("there's no commit {sha}")
+            }
+        }
+    }
+
+    /// Takes the newest commit off the branch. The index stays, so its changes are staged.
+    pub fn undo_commit(&mut self) -> Result<()> {
+        let Some(parent) = self.parent_tree() else {
+            bail!("a merge or a conflict is left to finish, or there's no commit to undo");
+        };
+        if self.commits[0].commit.merge {
+            bail!("the newest commit is a merge, which committing again wouldn't make");
+        }
+        self.commits.remove(0);
+        self.head = parent;
+        self.replaced = None;
+        Ok(())
+    }
+
+    /// The files as the commit before the newest has them, when the changes say the newest can
+    /// be rewritten: HEAD's, with each file the newest commit changed as it was before.
+    fn parent_tree(&self) -> Option<Tree> {
+        let newest = self
+            .commits
+            .first()
+            .filter(|_| self.changes(0).can_rewrite())?;
+        let mut tree = self.head.clone();
+        for (file, (old, _)) in newest.commit.files.iter().zip(&newest.versions) {
+            tree.remove(&file.path);
+            let old = (*old != Version::Missing).then(|| old.clone());
+            set(&mut tree, old_path(file), old);
+        }
+        Some(tree)
+    }
+
+    /// The commit `sha` that takes the index over the files in `from`, with `message`'s first
+    /// line as its title.
+    fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
         let message = message.trim();
         let (title, description) = message.split_once('\n').unwrap_or((message, ""));
         if title.trim().is_empty() {
             bail!("the commit message is empty");
         }
-        let staged = tree_changes(&self.head, &self.index, true);
+        let staged = tree_changes(from, &self.index, true);
         let (files, versions) = staged
             .into_iter()
             .map(|(path, renamed_from, status)| {
@@ -249,7 +321,7 @@ impl FakeWorktree {
                     index: Some(status),
                     ..unchanged(path)
                 };
-                let old = read(&self.head, old_path(&file));
+                let old = read(from, old_path(&file));
                 let new = read(&self.index, &file.path);
                 (self.counted(file, &old, &new), (old, new))
             })
@@ -261,12 +333,10 @@ impl FakeWorktree {
             description: (!description.is_empty())
                 .then(|| SharedString::from(description.to_owned())),
             pushed: false,
+            merge: matches!(self.in_progress, Some(InProgress::Merge(_))),
             files: files.into(),
         };
-        self.commits.insert(0, Recorded { commit, versions });
-        self.head = self.index.clone();
-        self.end_merge();
-        Ok(())
+        Ok(Recorded { commit, versions })
     }
 
     /// Ends a merge left to finish, as a commit or a stash does. A rebase stays.
