@@ -98,10 +98,7 @@ impl Deletion {
             Target::Worktree { name, .. } => (IconName::FolderGit2, name),
             Target::Branch(name) => (IconName::GitBranch, name),
         };
-        PaletteEntry::new(name.clone())
-            .icon(icon)
-            .code()
-            .loses(self.loses.clone().unwrap_or_default())
+        PaletteEntry::new(name.clone()).icon(icon).code()
     }
 }
 

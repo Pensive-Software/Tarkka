@@ -1,12 +1,13 @@
-//! One result row: what leads it, its label with fuzzy matches, and what trails it.
+//! One result row: what leads it, its label with fuzzy matches, and what trails it. A row can
+//! fold shut as it leaves the list, or open into it.
 
-use std::ops::Range;
+use std::{ops::Range, time::Duration};
 
 use gpui::{
-    AnyElement, Div, FontWeight, HighlightStyle, SharedString, Stateful, StyledText, div,
-    prelude::*,
+    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, HighlightStyle, SharedString,
+    Stateful, StyledText, div, ease_out_quint, prelude::*,
 };
-use theme::{ColorRole, Density, IconSize, Theme, Typeset, dp};
+use theme::{ColorRole, Density, Dp, IconSize, Theme, Typeset, dp, faded};
 
 use super::KeyHint;
 use crate::{Icon, IconName, Kbd};
@@ -56,6 +57,23 @@ impl TrailingText {
     }
 }
 
+/// How long a leaving row takes to fold shut.
+const FOLD: Duration = Duration::from_millis(220);
+/// How long a leaving row's content takes to fade.
+const FADE: Duration = Duration::from_millis(160);
+/// How long an arriving row waits for the row it replaces to start folding.
+const ARRIVE_LAG: Duration = Duration::from_millis(160);
+/// How long an arriving row's highlight lasts, holding and then fading.
+const HIGHLIGHT: Duration = Duration::from_millis(900);
+/// How long the highlight holds before it fades.
+const HIGHLIGHT_HOLD: Duration = Duration::from_millis(270);
+
+/// A row on its way into or out of the list.
+enum Motion {
+    Leaving(ElementId),
+    Arriving(ElementId),
+}
+
 pub struct PaletteEntry {
     leading: Option<Leading>,
     label: SharedString,
@@ -64,12 +82,13 @@ pub struct PaletteEntry {
     detail: Option<SharedString>,
     code_detail: bool,
     description: Option<SharedString>,
-    description_color: ColorRole,
     trailing: Vec<TrailingText>,
     when: Option<SharedString>,
     kbd: Option<SharedString>,
     control: Option<AnyElement>,
     hover_control: Option<AnyElement>,
+    control_shown: bool,
+    motion: Option<Motion>,
     pub(super) hints: Option<Vec<KeyHint>>,
 }
 
@@ -83,15 +102,21 @@ impl PaletteEntry {
             detail: None,
             code_detail: false,
             description: None,
-            description_color: |colors| colors.text_faint,
             trailing: Vec::new(),
             when: None,
             kbd: None,
             control: None,
             hover_control: None,
+            control_shown: false,
+            motion: None,
             hints: None,
         }
     }
+
+    /// How long a row that's leaving takes to fold shut, after which its owner drops it.
+    pub const LEAVES_IN: Duration = FOLD;
+    /// How long a row that's arriving takes to open and lose its highlight.
+    pub const ARRIVES_IN: Duration = ARRIVE_LAG.saturating_add(HIGHLIGHT);
 
     pub fn leading(mut self, leading: Leading) -> Self {
         self.leading = Some(leading);
@@ -138,12 +163,6 @@ impl PaletteEntry {
         self
     }
 
-    /// A second line in the removed red, saying what choosing the row discards.
-    pub fn loses(mut self, lost: impl Into<SharedString>) -> Self {
-        self.description_color = |colors| colors.diff_removed;
-        self.description(lost)
-    }
-
     pub fn trailing(mut self, text: TrailingText) -> Self {
         self.trailing.push(text);
         self
@@ -174,25 +193,57 @@ impl PaletteEntry {
         self
     }
 
+    /// Shows the hover control whether or not the pointer is over the row, such as while it asks
+    /// or its work runs.
+    pub fn show_control(mut self) -> Self {
+        self.control_shown = true;
+        self
+    }
+
+    /// Folds shut, its content fading, so the rows below slide up into its place. Its owner
+    /// drops it after [`Self::LEAVES_IN`]. `id` keys the motion, so it's the same every frame.
+    pub fn leaving(mut self, id: impl Into<ElementId>) -> Self {
+        self.motion = Some(Motion::Leaving(id.into()));
+        self
+    }
+
+    /// Opens into the list a moment after a row that leaves starts folding, with a highlight that
+    /// fades, for a row that took its place elsewhere. It's done after [`Self::ARRIVES_IN`].
+    pub fn arriving(mut self, id: impl Into<ElementId>) -> Self {
+        self.motion = Some(Motion::Arriving(id.into()));
+        self
+    }
+
+    fn height(&self, density: &Density) -> Dp {
+        match self.description {
+            Some(_) => density.row_height + dp(16.),
+            None => density.row_height,
+        }
+    }
+
     /// Replaces the footer's default `Enter Run` while this entry is selected.
     pub fn hints(mut self, hints: impl IntoIterator<Item = KeyHint>) -> Self {
         self.hints = Some(hints.into_iter().collect());
         self
     }
 
+    /// The row, which `on_click` makes clickable before [`moving`] puts it in motion.
     pub(super) fn render(
-        self,
+        mut self,
         index: usize,
         selected: bool,
         theme: &Theme,
         density: &Density,
-    ) -> Stateful<Div> {
+    ) -> (Stateful<Div>, Moving) {
         let colors = &theme.colors;
-        let height = if self.description.is_some() {
-            density.row_height + dp(16.)
-        } else {
-            density.row_height
+        let height = self.height(density);
+        let moving = Moving {
+            motion: self.motion.take(),
+            height,
+            highlight: (!selected).then_some(colors.surface_selected),
         };
+        // A row on its way out is no longer one to act on.
+        let selected = selected && !matches!(moving.motion, Some(Motion::Leaving(_)));
         let highlight = HighlightStyle {
             color: Some(colors.accent_fg),
             font_weight: Some(FontWeight::SEMIBOLD),
@@ -209,7 +260,7 @@ impl PaletteEntry {
         };
 
         let group = SharedString::from(format!("palette-entry-{index}"));
-        div()
+        let row = div()
             .id(index)
             .group(group.clone())
             .flex()
@@ -289,13 +340,13 @@ impl PaletteEntry {
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .typeset(density.small)
-                            .text_color((self.description_color)(colors))
+                            .text_color(colors.text_faint)
                             .child(description)
                     })),
             )
             .children(self.hover_control.map(|control| {
                 div()
-                    .when(!selected, |shown| {
+                    .when(!selected && !self.control_shown, |shown| {
                         shown
                             .invisible()
                             .group_hover(group, |shown| shown.visible())
@@ -329,6 +380,64 @@ impl PaletteEntry {
                     .child(when)
             }))
             .children(self.kbd.map(Kbd::new))
-            .children(self.control)
+            .children(self.control);
+        (row, moving)
+    }
+}
+
+/// What a rendered row needs to move into or out of the list.
+pub(super) struct Moving {
+    motion: Option<Motion>,
+    height: Dp,
+    /// The fill an arriving row fades from, unless it's selected and filled as that.
+    highlight: Option<gpui::Hsla>,
+}
+
+/// `row` folding shut or opening, as its entry asked, or else still.
+pub(super) fn moving(row: Stateful<Div>, moving: Moving) -> AnyElement {
+    let Moving {
+        motion,
+        height,
+        highlight,
+    } = moving;
+    let ease = ease_out_quint();
+    // How far `elapsed` is through the part of a motion that starts at `since` and lasts `over`.
+    let part = move |elapsed: Duration, since: Duration, over: Duration| {
+        let into = elapsed.saturating_sub(since).as_secs_f32() / over.as_secs_f32();
+        ease(into.min(1.))
+    };
+    match motion {
+        None => row.into_any_element(),
+        Some(Motion::Leaving(id)) => row
+            .overflow_hidden()
+            .with_animation(id, Animation::new(FOLD), move |row, delta| {
+                let elapsed = FOLD.mul_f32(delta);
+                let folded = part(elapsed, Duration::ZERO, FOLD);
+                let faded = part(elapsed, Duration::ZERO, FADE);
+                row.h(height * (1. - folded)).opacity(1. - faded)
+            })
+            .into_any_element(),
+        Some(Motion::Arriving(id)) => {
+            let total = PaletteEntry::ARRIVES_IN;
+            row.overflow_hidden()
+                .with_animation(id, Animation::new(total), move |row, delta| {
+                    let elapsed = total.mul_f32(delta);
+                    let opened = part(elapsed, ARRIVE_LAG, FOLD);
+                    let shown = part(elapsed, ARRIVE_LAG, FADE);
+                    let hold = ARRIVE_LAG + HIGHLIGHT_HOLD;
+                    let cleared = part(elapsed, hold, HIGHLIGHT - HIGHLIGHT_HOLD);
+                    let row = row.opacity(shown);
+                    let row = match highlight {
+                        Some(fill) => row.bg(faded(fill, 1. - cleared)),
+                        None => row,
+                    };
+                    // Let go of the height once it's reached, so the row keeps its own.
+                    match opened < 1. {
+                        true => row.h(height * opened),
+                        false => row,
+                    }
+                })
+                .into_any_element()
+        }
     }
 }
