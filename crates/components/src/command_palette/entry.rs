@@ -262,6 +262,7 @@ impl PaletteEntry {
         let group = SharedString::from(format!("palette-entry-{index}"));
         let row = div()
             .id(index)
+            .debug_selector(|| group.to_string())
             .group(group.clone())
             .flex()
             .flex_none()

@@ -36,7 +36,7 @@ pub enum ConfirmState {
     /// Its icon alone. A click arms it.
     #[default]
     Idle,
-    /// Asking its question. A click confirms, and a click anywhere else disarms it.
+    /// Asking its question. A click confirms, and a press anywhere else only disarms it.
     Armed,
     /// Doing what was confirmed, saying so, such as "Deleting…".
     Running(SharedString),
@@ -114,7 +114,8 @@ impl ConfirmButton {
         self
     }
 
-    /// Called on a mouse press anywhere else while it's armed.
+    /// Called on a mouse press anywhere else while it's armed. The press goes no further, so
+    /// backing out and doing something else take a click each.
     pub fn on_disarm(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_disarm = Some(callback(handler));
         self
@@ -213,7 +214,10 @@ impl RenderOnce for ConfirmButton {
             })
             .on_click_callback(click)
             .when_some(self.on_disarm.filter(|_| armed), |button, disarm| {
-                button.on_mouse_down_out(move |_, window, cx| disarm((), window, cx))
+                button.on_mouse_down_out(move |_, window, cx| {
+                    cx.stop_propagation();
+                    disarm((), window, cx)
+                })
             });
         if self.bordered {
             // Its fill stays, and its edge takes the tone.
