@@ -40,7 +40,9 @@ pub fn git(backend: &dyn GitBackend, worktree: &Path) {
     staging_shows_in_the_changes(backend, worktree);
     files_are_what_is_on_disk(backend, worktree);
     stashed_work_comes_back_as_it_was(backend, worktree);
+    a_discarded_file_is_as_committed_until_its_stash_is_popped(backend, worktree);
     committing_takes_what_is_staged(backend, worktree);
+    the_newest_commit_is_amended_and_undone(backend, worktree);
     the_upstream_has_every_commit_after_a_push(backend, worktree);
     a_new_branch_is_checked_out_and_switched_back_from(backend, worktree);
     a_worktree_is_added_with_its_branch(backend, worktree);
@@ -634,6 +636,18 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
             backend.commit(worktree, Restricted, "Restricted"),
         ),
         (
+            "amending",
+            backend.amend(worktree, Restricted, "Restricted").map(drop),
+        ),
+        (
+            "undoing an amend",
+            backend.undo_amend(worktree, Restricted, "HEAD"),
+        ),
+        (
+            "undoing a commit",
+            backend.undo_commit(worktree, Restricted),
+        ),
+        (
             "fetching",
             backend
                 .fetch(worktree, Restricted, Prompts::Allowed)
@@ -680,6 +694,12 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
         (
             "dropping a stash",
             backend.drop_stash(worktree, Restricted, "HEAD"),
+        ),
+        (
+            "discarding",
+            backend
+                .discard(worktree, Restricted, &all, "Restricted")
+                .map(drop),
         ),
     ];
     for (call, result) in refused {
@@ -811,6 +831,83 @@ fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktree: &Path) 
     assert_eq!(after.stashes, before.stashes, "popping kept the stash");
 }
 
+/// Discarding each uncommitted file in turn takes that file alone out of the uncommitted list,
+/// leaves it on disk as committed, which is not at all for a file no commit has, and lists a
+/// stash that pops it back as it was, staged or not. A rename is discarded with the path it came
+/// from. A staged deletion is refused until it's unstaged, as is the path a rename came from.
+/// Discarding a file with no change is refused, and so is discarding while a conflict is left to
+/// resolve.
+fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+) {
+    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let files = |changes: &Changes| -> Vec<_> {
+        let file = |file: &FileChange| {
+            let text = backend.read_file(worktree, &file.path).unwrap();
+            (file.path.clone(), file.status(), file.staging(), text)
+        };
+        changes.uncommitted.iter().map(file).collect()
+    };
+    let before = read();
+    let unchanged = backend.discard(worktree, Trusted, &["no/such/file".into()], "Nothing");
+    assert!(unchanged.is_err(), "discarded a file with no change");
+    for file in &before.uncommitted {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: file.path.clone(),
+        };
+        let renamed_from = file.renamed_from.as_deref();
+        let versions = backend.versions(worktree, Trusted, &key, renamed_from);
+        let committed = match renamed_from {
+            Some(_) => Version::Missing,
+            None => versions.unwrap().old,
+        };
+        let pathspecs: Vec<_> = (file.renamed_from.iter().cloned())
+            .chain([file.path.clone()])
+            .collect();
+        let discard =
+            || backend.discard(worktree, Trusted, &pathspecs, "Discarded by the contract");
+        let deleted = (file.index == Some(FileStatus::Deleted)).then(|| file.path.clone());
+        let staged_deletion: Vec<_> = file.renamed_from.iter().cloned().chain(deleted).collect();
+        if before.can_stash() && !staged_deletion.is_empty() {
+            assert!(discard().is_err(), "set aside a staged deletion");
+            assert_eq!(files(&read()), files(&before));
+            assert_eq!(read().stashes, before.stashes);
+            backend
+                .set_staged(worktree, Trusted, &staged_deletion, false)
+                .unwrap();
+        }
+        let discarded = discard();
+        let sha = discarded.as_ref().ok().cloned();
+        if !as_ruled(discarded, before.can_stash(), "discarding") {
+            assert_eq!(files(&read()), files(&before));
+            return;
+        }
+        let sha = sha.expect("it went ahead");
+        let after = read();
+        let others = |changes: &Changes| -> Vec<_> {
+            let mut files = files(changes);
+            files.retain(|(path, ..)| !pathspecs.contains(path));
+            files
+        };
+        assert_eq!(files(&after), others(&before), "{}", file.path.display());
+        let on_disk = backend.read_file(worktree, &file.path).unwrap();
+        assert_eq!(on_disk, committed, "{}", file.path.display());
+        assert_eq!(after.stashes[0].sha, sha);
+        assert_eq!(after.stashes[0].message, "Discarded by the contract");
+
+        let pop = backend.restore_stash(worktree, Trusted, &sha, Restore::Pop);
+        assert_eq!(pop.unwrap(), Restored::Clean);
+        backend
+            .set_staged(worktree, Trusted, &staged_deletion, true)
+            .unwrap();
+        let after = read();
+        assert_eq!(files(&after), files(&before), "{}", file.path.display());
+        assert_eq!(after.stashes, before.stashes, "popping kept the stash");
+    }
+}
+
 /// A commit takes the staged file and leaves the others uncommitted. It's refused with an empty
 /// message, and whenever the changes say it can't be made, as with nothing staged outside a merge.
 fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
@@ -876,6 +973,124 @@ fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
     );
     assert_eq!(after.uncommitted.len(), before.uncommitted.len() - 1);
     assert_staged(&after.uncommitted, |_| false);
+}
+
+/// Amending replaces the branch's newest commit with one under the new message that also has
+/// what was staged, and says which commit it replaced. Undoing the amend puts that commit back
+/// with the same files staged again. Undoing the commit takes it off the branch and leaves its
+/// files staged, as they are on disk. Each is refused whenever the changes say the commit can't
+/// be rewritten, and an amend with an empty message is too. The commit is made again at the end.
+fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, worktree: &Path) {
+    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let files = |changes: &Changes| -> Vec<_> {
+        let file = |file: &FileChange| {
+            let text = backend.read_file(worktree, &file.path).unwrap();
+            (file.path.clone(), file.status(), file.staging(), text)
+        };
+        changes.uncommitted.iter().map(file).collect()
+    };
+    let shas = |changes: &Changes| -> Vec<_> {
+        let commits = changes.commits.iter();
+        commits.map(|commit| commit.sha.clone()).collect()
+    };
+    let before = read();
+    let allowed = before.can_rewrite();
+    if !allowed {
+        let amended = backend.amend(worktree, Trusted, "Refused");
+        as_ruled(amended, allowed, "amending");
+        as_ruled(backend.undo_commit(worktree, Trusted), allowed, "undoing");
+        assert_eq!(files(&read()), files(&before));
+        assert_eq!(shas(&read()), shas(&before));
+        return;
+    }
+    assert!(before.can_undo_commit(), "the newest commit is a merge");
+    let unstaged = |file: &&FileChange| file.staging() == Staging::Unstaged;
+    let more = before.uncommitted.iter().find(unstaged).cloned();
+    let more = [more.expect("a file is left unstaged")];
+    let (more, unstage) = (paths(&more, true), paths(&more, false));
+    backend.set_staged(worktree, Trusted, &more, true).unwrap();
+    let staged = read();
+    let newest = staged.commits[0].clone();
+    assert!(
+        backend.amend(worktree, Trusted, "\n").is_err(),
+        "amended with an empty message"
+    );
+
+    let message = "Amended by the contract\n\nIts new description.\n";
+    let replaced = backend.amend(worktree, Trusted, message).unwrap();
+    assert_eq!(replaced, newest.sha.as_ref());
+    let amended = read();
+    assert_eq!(shas(&amended)[1..], shas(&staged)[1..]);
+    let commit = &amended.commits[0];
+    assert_ne!(commit.sha, newest.sha);
+    assert_eq!(commit.title, "Amended by the contract");
+    assert_eq!(commit.description.as_deref(), Some("Its new description."));
+    assert!(!commit.pushed, "the upstream can't have the new commit");
+    let committed = |commit: &crate::Commit| -> Vec<_> {
+        commit.files.iter().map(|file| file.path.clone()).collect()
+    };
+    for path in committed(&newest).iter().chain(&more) {
+        assert!(committed(commit).contains(path), "{}", path.display());
+    }
+    assert!(
+        more.iter().all(|path| amended.file(path).is_none()),
+        "the amend left what was staged uncommitted"
+    );
+
+    backend.undo_amend(worktree, Trusted, &replaced).unwrap();
+    let undone = read();
+    assert_eq!(shas(&undone), shas(&staged));
+    assert_eq!(undone.commits[0].title, newest.title);
+    assert_eq!(files(&undone), files(&staged));
+
+    backend.undo_commit(worktree, Trusted).unwrap();
+    let off = read();
+    assert_eq!(shas(&off), shas(&staged)[1..]);
+    for path in committed(&newest) {
+        let staging = off.file(&path).map(FileChange::staging);
+        assert_eq!(staging, Some(Staging::Staged), "{}", path.display());
+    }
+    let on_disk = |changes: &Changes| -> Vec<_> {
+        let files = files(changes).into_iter();
+        files.map(|(path, _, _, text)| (path, text)).collect()
+    };
+    for file in on_disk(&staged) {
+        assert!(
+            on_disk(&off).contains(&file),
+            "{} changed",
+            file.0.display()
+        );
+    }
+    backend
+        .set_staged(worktree, Trusted, &unstage, false)
+        .unwrap();
+    backend
+        .commit(worktree, Trusted, "Commit from the contract again")
+        .unwrap();
+    assert_eq!(files(&read()), files(&before));
+}
+
+/// Checks `backend` on a worktree whose branch's newest commit is a merge, with nothing left to
+/// finish. The changes say it's one and that it can't be undone, and undoing it is refused and
+/// leaves it, since its changes would commit again as an ordinary commit. Amending it keeps it
+/// a merge.
+pub fn merge_commit(backend: &dyn GitBackend, worktree: &Path) {
+    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let before = read();
+    assert!(before.commits[0].merge, "the newest commit isn't a merge");
+    assert!(before.can_rewrite() && !before.can_undo_commit());
+    assert!(
+        backend.undo_commit(worktree, Trusted).is_err(),
+        "undid a merge"
+    );
+    assert_eq!(read().commits[0].sha, before.commits[0].sha);
+
+    backend.amend(worktree, Trusted, "Merged, amended").unwrap();
+    let amended = read();
+    assert_eq!(amended.commits[0].title, "Merged, amended");
+    assert!(amended.commits[0].merge, "amending left an ordinary commit");
+    assert_eq!(amended.commits.len(), before.commits.len());
+    assert!(backend.undo_commit(worktree, Trusted).is_err());
 }
 
 /// After a fetch and a push, the branch has an upstream with every commit. A pull then leaves

@@ -1,8 +1,10 @@
 //! The projects Tarkka knows about, with their worktrees and branches.
 
+mod amend;
 mod changes;
 mod conflicts;
 mod create;
+mod discard;
 mod documents;
 mod language_servers;
 mod operations;
@@ -18,8 +20,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub use amend::Amended;
 use anyhow::{Result, anyhow, bail};
 use changes::ChangesRead;
+pub use discard::Discarded;
 pub use documents::Opened;
 use futures::future::Shared;
 use gpui::{Context, EventEmitter, SharedString, Task};
@@ -173,6 +177,9 @@ pub enum ProjectsEvent {
 
 impl EventEmitter<ProjectsEvent> for Projects {}
 
+/// How long a discard or an amend can be undone once nothing holds it.
+pub const UNDO_FOR: Duration = Duration::from_secs(8);
+
 /// Where a repository shares its themes, which only apply in that project.
 pub const PROJECT_THEMES: &str = ".tarkka/themes";
 
@@ -206,6 +213,10 @@ struct WorktreeState {
     /// Files that have been shown. They stay open, so edits that aren't saved survive switching
     /// files, and one being opened makes a second request wait for it.
     documents: HashMap<FileKey, Load<Opened>>,
+    /// Discards that can still be undone, oldest first.
+    discarded: Vec<discard::Pending>,
+    /// The amend that can still be undone.
+    amended: Option<amend::Pending>,
 }
 
 /// Every known project, cached so that reading it never runs Git.

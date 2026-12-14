@@ -295,7 +295,7 @@ mod tests {
     /// in `layout`.
     async fn merging_window(layout: ConflictLayout, cx: &mut TestAppContext) -> ProjectWindow<'_> {
         cx.update(|cx| CONFLICT_LAYOUT.set(layout, cx));
-        crate::test_support::project_window(FakeGit::default(), HARBOR_ROOT, cx).await
+        crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await
     }
 
     /// The selected file's path, how many conflicts it has left, and the line the cursor is on.

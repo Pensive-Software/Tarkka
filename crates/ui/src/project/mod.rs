@@ -1,11 +1,14 @@
 //! The open project: the rail of panels, the branch timeline in the Changes panel, and the
 //! selected file's diff beside them.
 
+mod amend;
 pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
+mod changes_menu;
 mod changes_panel;
 mod conflicts;
 mod deleted_side;
+mod discard;
 mod file_tree;
 mod files;
 pub(crate) mod files_options;
@@ -19,6 +22,7 @@ mod side_panel;
 mod stash;
 mod tree;
 mod tree_menu;
+mod undo_line;
 pub(crate) mod worktree_folder;
 
 use std::{
@@ -57,6 +61,9 @@ pub(crate) use mocks::mocks;
 
 actions!(project, [CopyPath, CommitStaged, FilterFiles]);
 
+#[cfg(feature = "mocks")]
+pub(crate) use amend::Rewrite;
+pub(crate) use discard::DiscardVerb;
 pub(crate) use stash::StashVerb;
 
 const CONTEXT: &str = "ProjectView";
@@ -836,6 +843,9 @@ impl ProjectView {
         if self.is_running(Control::Commit, cx) {
             return;
         }
+        if let Some(commit) = self.amending(cx) {
+            return self.amend_typed(&commit, window, cx);
+        }
         let changes = self.changes(cx);
         if changes.can_continue_rebase() {
             return self.continue_rebase(cx);
@@ -849,7 +859,7 @@ impl ProjectView {
         }
         let typed = self.message.read(cx).text().to_string();
         let message = match changes.merging() {
-            _ if !typed.trim().is_empty() => typed,
+            _ if !typed.trim().is_empty() => self.message_typed(typed),
             Some(merging) => merging.message.to_string(),
             None => {
                 window.focus(&self.message.focus_handle(cx), cx);
@@ -1167,9 +1177,9 @@ mod tests {
         fixtures::{self, FailingRead, FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT},
     };
 
-    use super::*;
+    use super::{tree_menu::TreeMenu, *};
     use crate::{
-        popover::PopoverHost as _, test_support::ProjectWindow, text_editing::TextEditing as _,
+        popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
     };
 
     /// A window on the tarkka sample's view, with the fake Git it reads.
@@ -1179,7 +1189,7 @@ mod tests {
 
     /// [`project_window`] reading `git`.
     async fn project_window_on(git: FakeGit, cx: &mut TestAppContext) -> ProjectWindow<'_> {
-        crate::test_support::project_window(git, TARKKA_ROOT, cx).await
+        crate::test_support::project_window_on(git, TARKKA_ROOT, cx).await
     }
 
     fn changes(projects: &Entity<Projects>, cx: &mut VisualTestContext) -> Arc<Changes> {
@@ -1644,7 +1654,7 @@ mod tests {
                         .as_ref()
                         .is_some_and(|path| path.as_os_str().is_empty())
                     {
-                        view.close_popover(window, cx)
+                        PopoverHost::<TreeMenu>::close_popover(view, window, cx)
                     }
                 });
                 path.filter(|path| !path.as_os_str().is_empty())

@@ -27,6 +27,8 @@ pub struct ThemeColors {
     pub scrim: Hsla,
     /// Selected text in the editor and in text fields.
     pub selection: Hsla,
+    /// The fill behind each of find's matches but the current one, which is the selection.
+    pub find_match: Hsla,
 
     /// Dividers inside a panel.
     pub border_subtle: Hsla,
@@ -159,6 +161,7 @@ impl ThemeColors {
             role("Surfaces", "window_shadow", self.window_shadow),
             role("Surfaces", "scrim", self.scrim),
             role("Surfaces", "selection", self.selection),
+            role("Surfaces", "find_match", self.find_match),
             role("Borders", "border_subtle", self.border_subtle),
             role("Borders", "border", self.border),
             role("Borders", "border_focus", self.border_focus),

@@ -11,6 +11,7 @@ mod command_palette;
 mod confirm_button;
 mod conflict_row;
 mod context_menu;
+mod dialog;
 mod diff;
 mod diff_stat;
 mod fade_text;
@@ -53,6 +54,7 @@ mod tone;
 mod tooltip;
 mod transition;
 mod trust_dialog;
+mod warning_dialog;
 
 use std::{rc::Rc, sync::Arc};
 
@@ -109,6 +111,7 @@ pub use toggle::Toggle;
 pub use tone::Tone;
 pub use tooltip::Tooltip;
 pub use trust_dialog::TrustDialog;
+pub use warning_dialog::WarningDialog;
 
 /// How a component reports a change: called with the new value. An `Rc`, so a component can
 /// share one callback among its children.
@@ -190,6 +193,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         settings_heading::mocks(),
         next_card::mocks(),
         trust_dialog::mocks(),
+        warning_dialog::mocks(),
     ]
     .into_iter()
     .flatten()

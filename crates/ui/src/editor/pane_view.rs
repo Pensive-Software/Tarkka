@@ -21,13 +21,16 @@ use super::{
     line::LineElement,
     panes::{Panes, SideCell},
     rows::Row,
-    syntax::{PREFETCH_ROWS, foregrounds},
+    syntax::{SyntaxRequest, coalesced, foregrounds},
 };
 use crate::text_editing::movement;
 
 /// An editor slimmer than this shows conflicts inline, since three panes of it would each be
 /// too slim to read code in.
 const NARROW: Dp = dp(900.);
+
+/// Where the sides' document holds ours and theirs, in the panes' order.
+const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
 
 /// How long an accepted side's lines take to cross into the result.
 pub(super) const SLIDE: Duration = Duration::from_millis(240);
@@ -164,8 +167,7 @@ impl Editor {
         let stamp = document.lines_stamp();
         if self.panes.aligned.as_ref().map(|(from, _)| *from) != Some(stamp) {
             let sides = sides.read(cx);
-            let ours = sides.base_snapshot().rope().to_string();
-            let theirs = sides.text().to_string();
+            let [ours, theirs] = SIDES.map(|side| sides.side_text(side).to_string());
             let changes = &document.diff().changes;
             let added = |line: usize| {
                 let after = changes.partition_point(|change| change.new.end <= line);
@@ -407,6 +409,7 @@ impl Editor {
         let colors = &cx.theme().colors;
         let height = cx.density().code.line_height;
         let ours = side == ConflictSide::Ours;
+        let document_side = if ours { SIDES[0] } else { SIDES[1] };
         let answer = band.and_then(|(conflict, _)| self.conflicts.answer(conflict, side));
         let line = match cell {
             // A band's fill shows through where a side has no line of the conflict.
@@ -419,13 +422,7 @@ impl Editor {
             SideCell::Line(line) => {
                 let sides = self.panes.sides.as_ref().map(|sides| sides.read(cx));
                 let read = sides.map(|sides| {
-                    let (document_side, start, text) = if ours {
-                        let start = sides.base_line_range(line).map_or(0, |range| range.start);
-                        (DocumentSide::Base, start, sides.base_line(line).to_owned())
-                    } else {
-                        let (start, text) = movement::line(sides.text(), line);
-                        (DocumentSide::New, start, text)
-                    };
+                    let (start, text) = movement::line(sides.side_text(document_side), line);
                     let spans = sides.syntax_spans(&self.panes.viewport, document_side);
                     self.read_only_line(spans, start, text, false, window, cx)
                 });
@@ -567,6 +564,7 @@ impl Editor {
         let styles = runs(&text, base, &foregrounds, &[], underlines);
         LineElement {
             display: DisplayLine::compose(start, text, styles, &[]).into(),
+            fills: Vec::new(),
             scroll_x: self.scroll_x,
             interaction: None,
         }
@@ -587,88 +585,43 @@ impl Editor {
             .collect()
     }
 
-    /// Asks for the colors of the sides' lines in view, once the list has laid out.
-    pub(super) fn schedule_sides_syntax(editor: &WeakEntity<Self>, cx: &mut App) {
-        if Self::sides_request(editor, cx).is_none() {
-            return;
-        }
-        let editor = editor.clone();
-        cx.defer(move |cx| {
-            // Read again, in case the document changed during the frame.
-            let Some((sides, viewport, requests)) = Self::sides_request(&editor, cx) else {
-                return;
-            };
-            sides.update(cx, |sides, cx| {
-                for (side, ranges) in requests {
-                    sides
-                        .request_viewport_syntax(&viewport, side, ranges, cx)
-                        .expect("the ranges are whole lines of the sides");
-                }
-            });
-        });
-    }
-
-    /// The sides' document and what to ask it for, when there's anything to ask.
-    #[expect(clippy::type_complexity, reason = "read once, right where it's made")]
-    fn sides_request(
-        editor: &WeakEntity<Self>,
-        cx: &App,
-    ) -> Option<(
-        Entity<Document>,
-        SyntaxViewport,
-        Vec<(DocumentSide, Vec<Range<usize>>)>,
-    )> {
-        let view = editor.upgrade()?;
-        let view = view.read(cx);
-        let requests = view.sides_requests(cx);
-        let sides = view.panes.sides.clone()?;
-        (!requests.is_empty()).then(|| (sides, view.panes.viewport.clone(), requests))
-    }
-
-    /// The bytes of each side to ask colors for: its lines in view and a few rows around them,
-    /// when the ones in view aren't colored yet.
-    fn sides_requests(&self, cx: &App) -> Vec<(DocumentSide, Vec<Range<usize>>)> {
+    /// What to ask the sides' document for: the colors of their lines in view and a few rows
+    /// around them, when the ones in view aren't colored yet.
+    pub(super) fn sides_syntax_request(&self, cx: &App) -> Option<SyntaxRequest> {
         let (Some((_, panes)), Some(sides)) = (&self.panes.aligned, &self.panes.sides) else {
-            return Vec::new();
+            return None;
         };
-        let sides = sides.read(cx);
-        let visible = self.visible_rows();
-        let visible = visible.start.min(panes.sides.len())..visible.end.min(panes.sides.len());
-        let around = visible.start.saturating_sub(PREFETCH_ROWS)
-            ..(visible.end + PREFETCH_ROWS).min(panes.sides.len());
+        let (visible, around) = self.rows_in_view(panes.sides.len())?;
+        let document = sides.read(cx);
         let ranges = |pane: usize, side: DocumentSide, rows: Range<usize>| {
-            let mut ranges: Vec<Range<usize>> = Vec::new();
-            for cells in &panes.sides[rows] {
-                let SideCell::Line(line) = cells[pane] else {
-                    continue;
-                };
-                let bytes = match side {
-                    DocumentSide::Base => sides.base_line_range(line),
-                    DocumentSide::New => {
-                        let text = sides.text();
-                        (line < text.len_lines())
-                            .then(|| text.line_to_byte(line)..text.line_to_byte(line + 1))
-                    }
-                };
-                let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) else {
-                    continue;
-                };
-                match ranges.last_mut() {
-                    // A base line's range leaves out its line break.
-                    Some(last) if bytes.start <= last.end + 2 => last.end = bytes.end,
-                    _ => ranges.push(bytes),
-                }
-            }
-            ranges
+            let lines = panes.sides[rows]
+                .iter()
+                .filter_map(|cells| match cells[pane] {
+                    SideCell::Line(line) => Some(line),
+                    _ => None,
+                });
+            let text = document.side_text(side);
+            coalesced(
+                lines
+                    .filter_map(|line| movement::line_bytes(text, line))
+                    .collect(),
+            )
         };
-        [(0, DocumentSide::Base), (1, DocumentSide::New)]
+        let syntax = SIDES
             .into_iter()
+            .enumerate()
             .filter_map(|(pane, side)| {
                 let shown = ranges(pane, side, visible.clone());
                 let needed = !shown.is_empty()
-                    && sides.syntax_viewport_needs(&self.panes.viewport, side, &shown);
+                    && document.syntax_viewport_needs(&self.panes.viewport, side, &shown);
                 needed.then(|| (side, ranges(pane, side, around.clone())))
             })
-            .collect()
+            .collect();
+        Some(SyntaxRequest {
+            document: sides.clone(),
+            viewport: self.panes.viewport.clone(),
+            syntax,
+            analysis: None,
+        })
     }
 }

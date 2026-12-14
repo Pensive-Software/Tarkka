@@ -1,6 +1,6 @@
 //! The set-up, windows and input that ui's tests share.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{AppContext, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
 use model::{
@@ -26,33 +26,6 @@ pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut Vi
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
     cx.run_until_parked();
     (view, cx)
-}
-
-/// A project's view in a window, with the projects and the fake Git behind it.
-pub(crate) type ProjectWindow<'a> = (
-    Entity<ProjectView>,
-    Entity<Projects>,
-    Arc<FakeGit>,
-    &'a mut VisualTestContext,
-);
-
-/// A window on the sample project at `root`, which `git` reads, laid out and idle. It's
-/// trusted, so tests can stage, commit and push.
-pub(crate) async fn project_window<'a>(
-    git: FakeGit,
-    root: &str,
-    cx: &'a mut TestAppContext,
-) -> ProjectWindow<'a> {
-    init(cx);
-    let git = Arc::new(git);
-    let projects = cx.new(|_| fixtures::trusting(git.clone()));
-    let open = projects.update(cx, |projects, cx| projects.open(root.into(), cx));
-    let project = open.await.unwrap();
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        ProjectView::new(projects.clone(), project, root.into(), window, cx)
-    });
-    cx.run_until_parked();
-    (view, projects, git, cx)
 }
 
 /// Lets `duration` pass a frame at a time, as a 120 Hz display would draw it. Tests have no
@@ -97,4 +70,44 @@ pub(crate) fn word(key: &str) -> String {
         "ctrl"
     };
     format!("{modifier}-{key}")
+}
+
+/// A window on the view of the sample worktree at `root`, in a repository that's trusted, so
+/// the view can change it.
+pub(crate) async fn project_window(
+    root: PathBuf,
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ProjectView>,
+    Entity<Projects>,
+    &mut VisualTestContext,
+) {
+    let (view, projects, _, cx) = project_window_on(FakeGit::default(), root, cx).await;
+    (view, projects, cx)
+}
+
+/// A project's view in a window, with the projects and the fake Git behind it.
+pub(crate) type ProjectWindow<'a> = (
+    Entity<ProjectView>,
+    Entity<Projects>,
+    Arc<FakeGit>,
+    &'a mut VisualTestContext,
+);
+
+/// [`project_window`] reading `git`.
+pub(crate) async fn project_window_on(
+    git: FakeGit,
+    root: impl Into<PathBuf>,
+    cx: &mut TestAppContext,
+) -> ProjectWindow<'_> {
+    init(cx);
+    let (git, root) = (Arc::new(git), root.into());
+    let projects = cx.new(|_| fixtures::trusting(git.clone()));
+    let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
+    let project = open.await.unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ProjectView::new(projects.clone(), project, root, window, cx)
+    });
+    cx.run_until_parked();
+    (view, projects, git, cx)
 }

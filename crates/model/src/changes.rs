@@ -90,6 +90,11 @@ impl FileChange {
         self.index.or(self.worktree).unwrap_or(FileStatus::Modified)
     }
 
+    /// Whether no commit has it, so discarding its changes deletes it.
+    pub fn is_new(&self) -> bool {
+        matches!(self.status(), FileStatus::Added | FileStatus::Untracked)
+    }
+
     /// Whether it has a conflict left to resolve.
     pub fn is_conflicted(&self) -> bool {
         self.status() == FileStatus::Conflicted
@@ -148,6 +153,8 @@ pub struct Commit {
     pub description: Option<SharedString>,
     /// Whether the upstream has it.
     pub pushed: bool,
+    /// Whether it's a merge, with more than one commit before it.
+    pub merge: bool,
     /// Each file's change sits on its `index` side, so it shows as staged: all of it is in. A
     /// commit never changes, so its files are shared: copying the changes to stage a file
     /// doesn't copy every commit's files too.
@@ -333,6 +340,19 @@ impl Changes {
     /// Whether Git can check out another branch here: nothing is conflicted or in progress.
     pub fn can_switch(&self) -> bool {
         self.conflicted_count() == 0 && self.in_progress.is_none()
+    }
+
+    /// Whether Git can amend the branch's newest commit or take it off: the branch has one of
+    /// its own, and nothing is conflicted or in progress.
+    pub fn can_rewrite(&self) -> bool {
+        self.can_switch() && !self.commits.is_empty()
+    }
+
+    /// Whether the branch's newest commit can be taken off it and made again as it was: Git can
+    /// rewrite it, and it isn't a merge, which committing its changes again would turn into an
+    /// ordinary commit that no longer joins the two branches.
+    pub fn can_undo_commit(&self) -> bool {
+        self.can_rewrite() && self.commits.first().is_some_and(|newest| !newest.merge)
     }
 
     /// Whether Git can merge a branch in, or pull: nothing is conflicted or in progress.

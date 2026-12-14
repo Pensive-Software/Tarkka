@@ -175,7 +175,7 @@ mod tests {
         cx: &'a mut TestAppContext,
     ) -> ProjectWindow<'a> {
         let (view, projects, git, cx) =
-            crate::test_support::project_window(git, HARBOR_ROOT, cx).await;
+            crate::test_support::project_window_on(git, HARBOR_ROOT, cx).await;
         view.update(cx, |view, cx| {
             view.select_uncommitted_path(Path::new(path), cx)
         });

@@ -4,7 +4,7 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ElementId, GlobalElementId, LayoutId, Pixels, ShapedLine, Style, TextAlign,
+    App, Bounds, ElementId, GlobalElementId, Hsla, LayoutId, Pixels, ShapedLine, Style, TextAlign,
     WeakEntity, Window, fill, point, prelude::*, relative, size,
 };
 use theme::{ActiveTheme, CARET, Dp, dp};
@@ -59,6 +59,8 @@ pub(super) type Layouts = Rc<RefCell<Vec<LineLayout>>>;
 
 pub(super) struct LineElement {
     pub display: Rc<DisplayLine>,
+    /// Document bytes filled behind the text and the selection, each in its color.
+    pub fills: Vec<(Range<usize>, Hsla)>,
     pub scroll_x: Pixels,
     pub interaction: Option<LineInteraction>,
 }
@@ -154,6 +156,15 @@ impl Element for LineElement {
         let x = |index: usize| {
             bounds.left() + shaped.x_for_index(self.display.display_offset(index)) - self.scroll_x
         };
+        for (bytes, color) in &self.fills {
+            window.paint_quad(fill(
+                Bounds::from_corners(
+                    point(x(bytes.start), bounds.top()),
+                    point(x(bytes.end), bounds.bottom()),
+                ),
+                *color,
+            ));
+        }
         if let Some((selected, past_end)) = self
             .interaction
             .as_ref()
@@ -251,6 +262,7 @@ mod tests {
             let display = Rc::new(DisplayLine::compose(10, "a=b".into(), vec![base], &[hint]));
             let mut element = LineElement {
                 display: display.clone(),
+                fills: Vec::new(),
                 scroll_x: Pixels::ZERO,
                 interaction: None,
             };

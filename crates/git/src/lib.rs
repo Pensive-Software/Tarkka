@@ -193,6 +193,18 @@ impl GitBackend for GitCli {
         commit::commit(&self.writing(worktree, trust)?, message)
     }
 
+    fn amend(&self, worktree: &Path, trust: Trust, message: &str) -> Result<String> {
+        commit::amend(&self.writing(worktree, trust)?, message)
+    }
+
+    fn undo_amend(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()> {
+        commit::undo_amend(&self.writing(worktree, trust)?, sha)
+    }
+
+    fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()> {
+        commit::undo(&self.writing(worktree, trust)?)
+    }
+
     fn fetch(&self, worktree: &Path, trust: Trust, prompts: Prompts) -> Result<bool> {
         remote::fetch(&self.writing(worktree, trust)?.prompting(prompts))
     }
@@ -288,6 +300,16 @@ impl GitBackend for GitCli {
 
     fn drop_stash(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()> {
         stash::drop_stash(&self.writing(worktree, trust)?, sha)
+    }
+
+    fn discard(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        paths: &[PathBuf],
+        message: &str,
+    ) -> Result<String> {
+        stash::stash_paths(&self.writing(worktree, trust)?, paths, message)
     }
 }
 
@@ -487,6 +509,14 @@ mod tests {
         }
 
         /// The object `rev` names.
+        /// Whether Git counts `branch` as merged into the branch checked out.
+        fn merged(&self, branch: &str) -> bool {
+            let mut merged = self.command();
+            merged.args(["branch", "--merged", "HEAD"]);
+            let merged = String::from_utf8(merged.output().unwrap().stdout).unwrap();
+            merged.lines().any(|line| line.trim() == branch)
+        }
+
         fn rev_parse(&self, rev: &str) -> String {
             let sha = GitCli::from_env()
                 .at(&self.path(), Trust::Trusted)
@@ -794,6 +824,33 @@ mod tests {
             (FileStatus::Deleted, Staging::Staged)
         );
         assert!(!path.join(a).exists());
+    }
+
+    #[test]
+    fn a_side_that_deleted_the_conflicted_file_is_missing() {
+        let repo = Repo::new();
+        let file = "src/a b.rs";
+        repo.write(file, "a\n");
+        repo.write("other.rs", "other\n");
+        repo.commit_all("first");
+        repo.run(&["checkout", "-q", "-b", "side"]);
+        repo.run(&["rm", "-q", file]);
+        repo.commit_all("on side");
+        repo.run(&["checkout", "-q", "main"]);
+        repo.write(file, "main\n");
+        repo.commit_all("on main");
+        let (cli, path) = (GitCli::from_env(), repo.path());
+        assert_eq!(
+            cli.merge(&path, Trust::Trusted, "side").unwrap(),
+            Merged::Conflicted
+        );
+
+        let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new(file));
+        let sides = sides.unwrap();
+        assert_eq!(sides.ours, Version::Text("main\n".into()));
+        assert_eq!(sides.theirs, Version::Missing);
+        let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));
+        assert!(clean.is_err());
     }
 
     /// Git stashes a merge whose conflicts are all resolved and drops the merge, which is why
@@ -1527,6 +1584,39 @@ mod tests {
         repo.run(&["mv", "renamed.rs", "moved.rs"]);
         repo.write("moved.rs", "four\nfive\nsix\nseven\n");
         model::fixtures::contract::git(&GitCli::from_env(), &repo.path());
+    }
+
+    /// A merge that Git committed itself, as a merge made in Tarkka is, on a branch with a commit
+    /// of its own. Amending it must keep both of its parents.
+    #[test]
+    fn keeps_the_contract_for_a_merge_commit() {
+        let repo = Repo::new();
+        repo.write("file", "base\n");
+        repo.commit_all("base");
+        repo.run(&["switch", "-q", "-c", "other"]);
+        repo.write("other", "theirs\n");
+        repo.commit_all("theirs");
+        repo.run(&["switch", "-q", "-c", "feat", "main"]);
+        repo.write("mine", "mine\n");
+        repo.commit_all("mine");
+        repo.run(&["merge", "-q", "--no-ff", "--no-edit", "other"]);
+        let parents = |repo: &Repo| {
+            let mut listed = repo.command();
+            listed.args(["rev-list", "--parents", "-n1", "HEAD"]);
+            let listed = String::from_utf8(listed.output().unwrap().stdout).unwrap();
+            listed.split_whitespace().count() - 1
+        };
+        assert_eq!(parents(&repo), 2);
+        let git = GitCli::from_env();
+        let base = git.changes(&repo.path(), Trust::Trusted, 0, Some("main"));
+        assert!(base.unwrap().commits[0].merge);
+
+        model::fixtures::contract::merge_commit(&git, &repo.path());
+        assert_eq!(parents(&repo), 2, "amending dropped a parent");
+        assert!(
+            repo.merged("other"),
+            "the other branch no longer counts as merged"
+        );
     }
 
     #[test]

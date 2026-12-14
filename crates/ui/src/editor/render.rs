@@ -117,6 +117,7 @@ impl Editor {
                     marked.as_ref(),
                     dimmed,
                 ),
+                fills: self.find_fills(DocumentSide::New, &(start..end), colors),
                 interaction: Some(LineInteraction {
                     line,
                     selection,
@@ -189,6 +190,7 @@ impl Editor {
             Row::Band { conflict, nth } => self.render_band(conflict, nth, window, cx),
             Row::Removed { line, pair } => {
                 let text = document.base_line(line);
+                let bytes = document.base_line_range(line).unwrap_or_default();
                 let highlights: Vec<_> = pair
                     .zip(word(LineKind::Removed))
                     .filter(|(pair, _)| marks && *pair < document.text().len_lines())
@@ -203,14 +205,13 @@ impl Editor {
                 let element = LineElement {
                     display: display_line(
                         DocumentSide::Base,
-                        document
-                            .base_line_range(line)
-                            .map_or(0, |range| range.start),
+                        bytes.start,
                         text.to_owned(),
                         &highlights,
                         None,
                         false,
                     ),
+                    fills: self.find_fills(DocumentSide::Base, &bytes, colors),
                     scroll_x: self.scroll_x,
                     interaction: None,
                 };
@@ -521,10 +522,7 @@ impl Render for Editor {
             )
             .child(
                 canvas(
-                    move |_, _, cx| {
-                        Self::schedule_syntax(&syntax, cx);
-                        Self::schedule_sides_syntax(&syntax, cx);
-                    },
+                    move |_, _, cx| Self::schedule_syntax(&syntax, cx),
                     move |bounds, _, window, cx| {
                         window.handle_input(
                             &focus_handle,

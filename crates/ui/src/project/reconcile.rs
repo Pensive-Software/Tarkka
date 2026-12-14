@@ -216,7 +216,7 @@ mod tests {
         Entity<Projects>,
         &'a mut VisualTestContext,
     ) {
-        let (view, projects, _, cx) = crate::test_support::project_window(git, root, cx).await;
+        let (view, projects, _, cx) = crate::test_support::project_window_on(git, root, cx).await;
         (view, projects, cx)
     }
 

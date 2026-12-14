@@ -255,6 +255,37 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_click_off_the_question_only_takes_it_back(cx: &mut TestAppContext) {
+        let (view, cx) = harbor(cx);
+        list_worktrees(&view, cx);
+        // On the row's name, clear of its trash.
+        let click_row = |row: &'static str, cx: &mut VisualTestContext| {
+            let bounds = cx.debug_bounds(row).unwrap();
+            let height = bounds.size.height;
+            let name = bounds.origin + gpui::point(height, height / 2.);
+            crate::test_support::click(cx, name);
+            cx.run_until_parked();
+        };
+        cx.simulate_keystrokes("down");
+        // On the row that asks, then on the one below it.
+        for row in ["palette-entry-1", "palette-entry-2"] {
+            cx.simulate_keystrokes("shift-delete");
+            cx.run_until_parked();
+            click_row(row, cx);
+            assert_eq!(shown(&view, cx), Path::new(ROOT), "clicking {row}");
+            assert!(view.read_with(cx, |tarkka, _| tarkka.palette_open()));
+        }
+
+        // With the question taken back, a click opens the row as usual.
+        click_row("palette-entry-1", cx);
+        assert_eq!(shown(&view, cx), Path::new(SEARCH));
+        assert_eq!(
+            has(&view, SEARCH, "agent/settings-search", cx),
+            (true, true)
+        );
+    }
+
+    #[gpui::test]
     fn enter_is_no_answer_once_the_row_that_asked_is_gone(cx: &mut TestAppContext) {
         let (view, cx) = harbor(cx);
         list_worktrees(&view, cx);

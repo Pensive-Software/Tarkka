@@ -172,6 +172,10 @@ pub(crate) enum Action {
     AbortMerge,
     /// Goes to the commit message.
     Commit,
+    /// Starts amending the newest commit in the commit box.
+    Amend,
+    /// Takes the newest commit off the branch, keeping its changes.
+    UndoCommit,
     /// Starts naming a new file in the Files panel.
     NewFile,
     /// Puts the editor's cursor on this line, counted from zero.
@@ -182,6 +186,10 @@ pub(crate) enum Action {
     Stash,
     /// Pops, applies or drops the stash with this sha.
     Stashed(StashVerb, SharedString),
+    /// Discards the uncommitted changes to the file at this path, which the window shows.
+    Discard(PathBuf),
+    /// Discards every uncommitted change.
+    DiscardAll,
     /// Clones a repository or makes a new one.
     MakeRepository(NewRepository),
     /// Nothing, for a row with no second action.
@@ -232,6 +240,10 @@ pub enum PaletteEvent {
     AbortMerge,
     /// Closes the palette on the project's commit message.
     Commit,
+    /// Closes the palette on the commit box, amending the newest commit.
+    Amend,
+    /// Closes the palette and takes the newest commit off the branch.
+    UndoCommit,
     /// Closes the palette on a row in the Files panel for naming a new file.
     NewFile,
     /// Closes the palette with the editor's cursor on this line, counted from zero.
@@ -242,6 +254,9 @@ pub enum PaletteEvent {
     Stash,
     /// Closes the palette and pops, applies or drops the stash with this sha.
     Stashed(StashVerb, SharedString),
+    /// Closes the palette and discards the changes to the file at this path, or to every file
+    /// with none.
+    Discard(Option<PathBuf>),
     /// Closes the palette and clones a repository or makes a new one.
     MakeRepository(NewRepository),
     /// Deletes a worktree or a branch, losing work only as the `Loss` accepts. The palette stays
@@ -254,6 +269,8 @@ pub struct PaletteView {
     projects: Entity<Projects>,
     /// The project open in this window, and the worktree of it shown.
     shown: Option<(ProjectId, PathBuf)>,
+    /// The uncommitted file the window shows, which Discard is offered for.
+    open_file: Option<PathBuf>,
     /// This window's editor, whose file `line:` goes to a line of.
     editor: Option<WeakEntity<Editor>>,
     input: Entity<TextInput>,
@@ -289,6 +306,7 @@ impl PaletteView {
         let mut palette = Self {
             projects,
             shown: None,
+            open_file: None,
             editor: None,
             input,
             tab: Tab::All,
@@ -317,6 +335,7 @@ impl PaletteView {
         cx: &mut Context<Self>,
     ) {
         self.shown = shown;
+        self.open_file = None;
         self.editor = editor;
         self.tab = tab;
         self.keyword = None;
@@ -327,6 +346,11 @@ impl PaletteView {
         self.overlay = overlay;
         self.input.update(cx, |input, cx| input.set_text("", cx));
         self.update_placeholder(cx);
+    }
+
+    /// Names the uncommitted file the window shows, after [`Self::reset`], which forgets it.
+    pub fn set_open_file(&mut self, path: Option<PathBuf>) {
+        self.open_file = path;
     }
 
     /// Shows it as `menu` from here on, once [`Self::reset`] has started it over.
@@ -470,6 +494,7 @@ impl PaletteView {
             keymap: &keymap,
             projects: self.projects.read(cx),
             shown: (self.shown.as_ref()).map(|(project, worktree)| (*project, worktree.as_path())),
+            open_file: self.open_file.as_deref(),
             worktree_parent: worktree_parent.as_deref(),
             desktop: &Desktop::global(cx),
             tab: self.tab,
@@ -811,11 +836,15 @@ impl PaletteView {
             Action::Merge { project, branch } => cx.emit(PaletteEvent::Merge { project, branch }),
             Action::AbortMerge => cx.emit(PaletteEvent::AbortMerge),
             Action::Commit => cx.emit(PaletteEvent::Commit),
+            Action::Amend => cx.emit(PaletteEvent::Amend),
+            Action::UndoCommit => cx.emit(PaletteEvent::UndoCommit),
             Action::NewFile => cx.emit(PaletteEvent::NewFile),
             Action::GoToLine(line) => cx.emit(PaletteEvent::GoToLine(line)),
             Action::Sync(control) => cx.emit(PaletteEvent::Sync(control)),
             Action::Stash => cx.emit(PaletteEvent::Stash),
             Action::Stashed(verb, sha) => cx.emit(PaletteEvent::Stashed(verb, sha)),
+            Action::Discard(path) => cx.emit(PaletteEvent::Discard(Some(path))),
+            Action::DiscardAll => cx.emit(PaletteEvent::Discard(None)),
             Action::MakeRepository(request) => cx.emit(PaletteEvent::MakeRepository(request)),
             Action::None => {}
         }
@@ -927,9 +956,7 @@ fn drop_button(sha: SharedString, cx: &mut Context<PaletteView>) -> IconButton {
         }))
 }
 
-impl PopoverHost for PaletteView {
-    type Key = &'static str;
-
+impl PopoverHost<&'static str> for PaletteView {
     fn popover(&mut self) -> &mut Popover<&'static str> {
         &mut self.menus
     }
