@@ -296,6 +296,8 @@ impl Editor {
         };
         splice_changed(&self.list, &self.rows, &rows, Row::as_tall_as);
         self.rows = rows;
+        // Which removed lines show, and so which of their matches count, follows the rows.
+        self.search_removed(cx);
         cx.notify();
     }
 
@@ -707,6 +709,8 @@ mod tests {
         },
     };
 
+    use theme::ActiveTheme;
+
     use super::*;
     use crate::test_support::{secondary, word};
 
@@ -949,6 +953,59 @@ mod tests {
         assert_eq!(selected(&editor, cx), 5..9);
         cx.simulate_keystrokes("enter");
         assert_eq!(selected(&editor, cx), 16..20);
+    }
+
+    #[gpui::test]
+    async fn find_counts_and_steps_to_the_matches_in_removed_lines_that_show(
+        cx: &mut TestAppContext,
+    ) {
+        let (editor, _, cx) = editor_on(Source::Uncommitted, SYNTAX_SAMPLE, cx).await;
+        let sample = text(&editor, cx);
+        let replaced = sample.find("    private final").unwrap();
+        let cafe = sample.find("final").unwrap();
+        let limit = sample.rfind("final").unwrap();
+        let count = |cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, cx| {
+                editor
+                    .find_count(editor.find.as_ref().unwrap(), cx)
+                    .unwrap()
+            })
+        };
+        // The fills behind the match in the removed line.
+        let removed_fills = |cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, cx| {
+                let colors = &cx.theme().colors;
+                let document = editor.document.as_ref().unwrap().read(cx);
+                let line = document.base_line_range(2).unwrap();
+                let fills = editor.find_fills(DocumentSide::Base, &line, colors);
+                let fill = |color| fills.iter().all(|(_, fill)| *fill == color);
+                (fills.len(), fill(colors.selection), fill(colors.find_match))
+            })
+        };
+        cx.simulate_keystrokes(&secondary("f"));
+        cx.simulate_input("final");
+        // The removed line shows above the line that replaced it, so its match comes first, in
+        // the selection's color, with the cursor waiting under it.
+        assert_eq!(count(cx), "1 of 3");
+        assert_eq!(selected(&editor, cx), replaced..replaced);
+        assert_eq!(removed_fills(cx), (1, true, false));
+        cx.simulate_keystrokes("enter");
+        assert_eq!(count(cx), "2 of 3");
+        assert_eq!(selected(&editor, cx), cafe..cafe + "final".len());
+        assert_eq!(removed_fills(cx), (1, false, true));
+        cx.simulate_keystrokes("enter enter");
+        assert_eq!(
+            count(cx),
+            "1 of 3",
+            "the last match steps on to the removed one"
+        );
+        cx.simulate_keystrokes("shift-enter");
+        assert_eq!(selected(&editor, cx), limit..limit + "final".len());
+
+        // Plain shows no removed lines, so there's nothing to find in them.
+        editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
+        assert_eq!(count(cx), "2 of 2");
+        assert_eq!(removed_fills(cx).0, 0);
     }
 
     #[gpui::test]

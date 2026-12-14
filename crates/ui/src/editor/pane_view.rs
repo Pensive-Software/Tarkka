@@ -541,6 +541,7 @@ impl Editor {
         let styles = runs(&text, base, &foregrounds, &[], underlines);
         LineElement {
             display: DisplayLine::compose(start, text, styles, &[]).into(),
+            fills: Vec::new(),
             scroll_x: self.scroll_x,
             interaction: None,
         }
