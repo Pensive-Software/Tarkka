@@ -8,22 +8,8 @@ use std::{
 use anyhow::{Context as _, Result};
 use gpui::{Context, SharedString, Task};
 
-use super::{Operation, ProjectId, Projects, operations::folder_name};
-use crate::{GitBackend, Loss, Notice, Origin, ProjectFile, Unmerged};
-
-/// What deleting a worktree did with the branch it had checked out.
-#[derive(Debug, PartialEq, Eq)]
-enum Removed {
-    /// Its head was detached.
-    NoBranch,
-    BranchDeleted(SharedString),
-    /// The base lacks `commits` of it, or it's the base itself, or there's no `base`.
-    BranchKept {
-        branch: SharedString,
-        base: Option<SharedString>,
-        commits: usize,
-    },
-}
+use super::{Operation, ProjectId, Projects};
+use crate::{GitBackend, Loss, ProjectFile, Unmerged};
 
 impl Projects {
     /// The commits the base lacks of each of `project`'s branches, once read.
@@ -69,8 +55,9 @@ impl Projects {
 
     /// Deletes `project`'s linked worktree at `folder`, running Git in its worktree at `from`,
     /// then deletes the branch it had checked out when the base has every commit of it. Its
-    /// uncommitted files go only when `loss` accepts that. A notice says what went and what was
-    /// kept, and the project's worktrees and branches are read again before it's done.
+    /// uncommitted files go only when `loss` accepts that. The project's worktrees and branches
+    /// are read again before it's done, and the list that asked shows what went and what was
+    /// kept, so only a failure posts a notice.
     pub fn remove_worktree(
         &mut self,
         project: ProjectId,
@@ -83,9 +70,8 @@ impl Projects {
         let mut worktrees = repository.into_iter().flat_map(|it| &it.worktrees);
         let removed = worktrees.find(|worktree| worktree.path == folder);
         let branch = removed.and_then(|worktree| worktree.branch.clone());
-        let discarded = removed.and_then(|worktree| worktree.at_stake());
         let chosen = self.chosen_base(project);
-        let (from, name, cached) = (from.to_path_buf(), folder_name(&folder), folder.clone());
+        let (from, cached) = (from.to_path_buf(), folder.clone());
         let operation = Operation::RemoveWorktree {
             folder: folder.clone(),
         };
@@ -95,24 +81,19 @@ impl Projects {
                 let write = this.write(&from, failure, cx, move |git, from, trust| {
                     git.remove_worktree(from, trust, &folder, loss)?;
                     let Some(branch) = branch else {
-                        return Ok(Removed::NoBranch);
+                        return Ok(());
                     };
                     let base = named_base(chosen, git, from);
                     let unmerged = git.unmerged(from, trust, base.as_deref())?;
                     if !unmerged.is_merged(&branch) || unmerged.is_base(&branch) {
-                        return Ok(Removed::BranchKept {
-                            commits: unmerged.commits.get(&branch).copied().unwrap_or(0),
-                            base: unmerged.base,
-                            branch,
-                        });
+                        return Ok(());
                     }
                     git.delete_branch(from, trust, &branch, base.as_deref(), Loss::Refuse)
-                        .context("The worktree is deleted, but its branch isn't")?;
-                    Ok(Removed::BranchDeleted(branch))
+                        .context("The worktree is deleted, but its branch isn't")
                 });
                 this.then_read_repository(project, write, cx)
             },
-            move |removed| Some(removed.notice(&name, discarded.as_deref())),
+            |()| None,
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -124,7 +105,7 @@ impl Projects {
 
     /// Deletes `project`'s branch `branch`, running Git in its worktree at `from`. The commits
     /// the base lacks of it go only when `loss` accepts that. The project's branches are read
-    /// again before it's done.
+    /// again before it's done, and only a failure posts a notice.
     pub fn delete_branch(
         &mut self,
         project: ProjectId,
@@ -142,10 +123,6 @@ impl Projects {
             root,
             branch: branch.clone(),
         };
-        let deleted = Notice {
-            detail: Some(branch.clone()),
-            ..Notice::done("Branch deleted", Origin::Git)
-        };
         self.run(
             operation,
             |this, failure, cx| {
@@ -155,7 +132,7 @@ impl Projects {
                 });
                 this.then_read_repository(project, write, cx)
             },
-            move |()| Some(deleted),
+            |()| None,
             cx,
         )
     }
@@ -198,50 +175,6 @@ impl Projects {
             result
         })
     }
-}
-
-impl Removed {
-    /// What the toast says about the worktree in the folder named `folder`, with what went with
-    /// it as [`crate::Worktree::at_stake`] put it.
-    fn notice(&self, folder: &str, discarded: Option<&str>) -> Notice {
-        let (title, said): (_, SharedString) = match self {
-            Removed::NoBranch => ("Worktree deleted", folder.to_owned().into()),
-            Removed::BranchDeleted(branch) => ("Worktree and branch deleted", branch.clone()),
-            Removed::BranchKept {
-                branch,
-                base,
-                commits,
-            } => {
-                let why = match (base, commits) {
-                    (None, _) => "with no base branch to compare it with".to_owned(),
-                    (Some(_), 0) => "the base branch".to_owned(),
-                    (Some(base), 1) => format!("1 commit isn't in {base}"),
-                    (Some(base), commits) => format!("{commits} commits aren't in {base}"),
-                };
-                ("Worktree deleted", format!("Kept {branch}, {why}").into())
-            }
-        };
-        let discarded = discarded.map(|lost| format!("\nDiscarded {lost}"));
-        Notice {
-            detail: Some(format!("{said}{}", discarded.unwrap_or_default()).into()),
-            ..Notice::done(title, Origin::Git)
-        }
-    }
-}
-
-/// What deleting two of harbor's leftover worktrees says: one whose branch went with it, and one
-/// with uncommitted files whose branch stayed.
-#[cfg(any(test, feature = "fixtures"))]
-pub(crate) fn sample_notices() -> [Notice; 2] {
-    let kept = Removed::BranchKept {
-        branch: "agent/settings-search".into(),
-        base: Some("master".into()),
-        commits: 4,
-    };
-    [
-        Removed::BranchDeleted("fix/tooltip-clip".into()).notice("tooltip-clip", None),
-        kept.notice("settings-search", Some("3 uncommitted files")),
-    ]
 }
 
 /// The base branch named for a project: the one `chosen` for it, else the one the project file
@@ -295,13 +228,19 @@ mod tests {
         })
     }
 
-    /// The newest toast's title and detail.
-    fn said(cx: &mut TestAppContext) -> (String, String) {
+    /// Each toast's title, oldest first. Only failures toast: the list shows what a delete did.
+    fn toasts(cx: &mut TestAppContext) -> Vec<String> {
         let notices = cx.update(Notices::global);
         notices.read_with(cx, |notices, _| {
-            let (_, notice) = notices.toasts().last().expect("a toast");
-            let detail = notice.detail.clone().unwrap_or_default();
-            (notice.title.to_string(), detail.to_string())
+            let toasts = notices.toasts().iter();
+            toasts.map(|(_, notice)| notice.title.to_string()).collect()
+        })
+    }
+
+    fn worktrees(projects: &Entity<Projects>, cx: &mut TestAppContext) -> Vec<PathBuf> {
+        projects.read_with(cx, |projects, _| {
+            let worktrees = &projects.project(HARBOR).unwrap().repository.worktrees;
+            worktrees.iter().map(|it| it.path.clone()).collect()
         })
     }
 
@@ -329,22 +268,12 @@ mod tests {
         let projects = harbor(git, cx);
 
         remove(&projects, MERGED, Loss::Refuse, cx).await.unwrap();
-        let deleted = (
-            "Worktree and branch deleted".into(),
-            "fix/tooltip-clip".into(),
-        );
-        assert_eq!(said(cx), deleted);
         assert!(!branches(&projects, cx).contains(&"fix/tooltip-clip".into()));
 
         remove(&projects, SEARCH, Loss::Refuse, cx).await.unwrap();
-        let kept = "Kept agent/settings-search, 1 commit isn't in master";
-        assert_eq!(said(cx), ("Worktree deleted".into(), kept.into()));
         assert!(branches(&projects, cx).contains(&"agent/settings-search".into()));
-        projects.read_with(cx, |projects, _| {
-            let worktrees = &projects.project(HARBOR).unwrap().repository.worktrees;
-            let paths: Vec<_> = worktrees.iter().map(|it| it.path.clone()).collect();
-            assert_eq!(paths, [PathBuf::from(ROOT)]);
-        });
+        assert_eq!(worktrees(&projects, cx), [PathBuf::from(ROOT)]);
+        assert_eq!(toasts(cx), Vec::<String>::new());
     }
 
     #[gpui::test]
@@ -358,18 +287,15 @@ mod tests {
         remove(&projects, MERGED, Loss::Refuse, cx)
             .await
             .unwrap_err();
-        assert_eq!(said(cx).0, "Couldn't delete worktree");
+        assert_eq!(toasts(cx), ["Couldn't delete worktree"]);
         projects.read_with(cx, |projects, _| {
             let repository = &projects.project(HARBOR).unwrap().repository;
             assert!(repository.checked_out("fix/tooltip-clip").is_some());
         });
 
         remove(&projects, MERGED, Loss::Accept, cx).await.unwrap();
-        let detail = "fix/tooltip-clip\nDiscarded 1 uncommitted file";
-        assert_eq!(
-            said(cx),
-            ("Worktree and branch deleted".into(), detail.into())
-        );
+        assert!(!worktrees(&projects, cx).contains(&PathBuf::from(MERGED)));
+        assert!(!branches(&projects, cx).contains(&"fix/tooltip-clip".into()));
     }
 
     /// Tarkka's sample has a worktree on a detached head, as `git bisect` leaves one.
@@ -391,10 +317,19 @@ mod tests {
                 projects.remove_worktree(fixtures::TARKKA, from, detached.into(), loss, cx)
             })
         };
+        let listed = |cx: &mut TestAppContext| {
+            projects.read_with(cx, |projects, _| {
+                let repository = &projects.project(fixtures::TARKKA).unwrap().repository;
+                repository
+                    .worktrees
+                    .iter()
+                    .any(|it| it.path == Path::new(detached))
+            })
+        };
         remove(Loss::Refuse, cx).await.unwrap_err();
+        assert!(listed(cx));
         remove(Loss::Accept, cx).await.unwrap();
-        let detail = "bisect-scroll\nDiscarded 1 commit no branch has";
-        assert_eq!(said(cx), ("Worktree deleted".into(), detail.into()));
+        assert!(!listed(cx));
     }
 
     #[gpui::test]
@@ -405,9 +340,8 @@ mod tests {
         let refused = second.await.unwrap_err().to_string();
         assert_eq!(refused, format!("Already deleting {MERGED}"));
         first.await.unwrap();
-        // Only the delete that ran has anything to say.
-        let notices = cx.update(Notices::global);
-        notices.read_with(cx, |notices, _| assert_eq!(notices.toasts().len(), 1));
+        // The refusal isn't news, and the delete that ran shows in the list.
+        assert_eq!(toasts(cx), Vec::<String>::new());
     }
 
     #[gpui::test]
@@ -437,8 +371,8 @@ mod tests {
         assert!(branches(&projects, cx).contains(&branch));
 
         delete(Loss::Accept, cx).await.unwrap();
-        assert_eq!(said(cx), ("Branch deleted".into(), branch.to_string()));
         assert!(!branches(&projects, cx).contains(&branch));
+        assert_eq!(toasts(cx), ["Couldn't delete branch"]);
         cx.run_until_parked();
         assert_eq!(lacked(cx), None, "the count wasn't read again");
     }

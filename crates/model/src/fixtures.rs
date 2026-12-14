@@ -71,11 +71,6 @@ pub fn leftover_projects() -> Projects {
     projects
 }
 
-/// What deleting two of those worktrees says, as [`Projects::remove_worktree`] posts it.
-pub fn leftover_notices() -> [crate::Notice; 2] {
-    crate::projects::leftover_notices()
-}
-
 /// `projects` with each main worktree's sample changes and files read.
 fn with_samples_read(mut projects: Projects) -> Projects {
     let samples = FakeGit::default();

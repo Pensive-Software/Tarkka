@@ -1,11 +1,9 @@
-//! What the trash on a row of the `worktree:` list deletes, what that would discard, and the row
-//! that asks before discarding it.
+//! What the trash on a row of the `worktree:` list deletes, and what that would discard.
 
 use std::path::{Path, PathBuf};
 
-use components::{IconName, PaletteEntry};
 use gpui::SharedString;
-use model::{Checkout, Loss, ProjectId, Projects};
+use model::{Checkout, Loss, Operation, ProjectId, Projects};
 
 use super::Action;
 
@@ -23,7 +21,7 @@ pub enum Target {
 pub struct Deletion {
     pub project: ProjectId,
     pub target: Target,
-    /// What deleting it discards, which its row asks about first. `None` discards nothing.
+    /// What deleting it discards, which its trash asks about first. `None` discards nothing.
     pub loses: Option<SharedString>,
 }
 
@@ -92,16 +90,22 @@ impl Deletion {
         }
     }
 
-    /// The row while it asks: its second line says what goes.
-    pub(super) fn asking(&self) -> PaletteEntry {
-        let (icon, name) = match &self.target {
-            Target::Worktree { name, .. } => (IconName::FolderGit2, name),
-            Target::Branch(name) => (IconName::GitBranch, name),
-        };
-        PaletteEntry::new(name.clone())
-            .icon(icon)
-            .code()
-            .loses(self.loses.clone().unwrap_or_default())
+    /// The Git work that deletes it, which runs once at a time.
+    pub(super) fn operation(&self, projects: &Projects) -> Option<Operation> {
+        Some(match &self.target {
+            Target::Worktree { folder, .. } => Operation::RemoveWorktree {
+                folder: folder.clone(),
+            },
+            Target::Branch(branch) => Operation::DeleteBranch {
+                root: projects.project(self.project)?.repository.root.clone(),
+                branch: branch.clone(),
+            },
+        })
+    }
+
+    /// Whether Git is deleting it now.
+    pub(super) fn running(&self, projects: &Projects) -> bool {
+        (self.operation(projects)).is_some_and(|operation| projects.running(&operation))
     }
 }
 

@@ -383,14 +383,15 @@ impl RenderOnce for CommandPalette {
             for entry in section.entries {
                 let row_index = index;
                 index += 1;
-                let row = entry.render(row_index, self.selected == Some(row_index), theme, density);
+                let selected = self.selected == Some(row_index);
+                let (row, motion) = entry.render(row_index, selected, theme, density);
                 let row = match self.on_activate.clone() {
                     Some(handler) => {
                         row.on_click(move |_, window, cx| handler(row_index, window, cx))
                     }
                     None => row,
                 };
-                results.push(row.into_any_element());
+                results.push(entry::moving(row, motion));
             }
         }
 

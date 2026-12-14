@@ -1,12 +1,18 @@
 //! The ways out of a branch that has diverged from its upstream, or that stopped partway through
 //! bringing it in: the Pull button's menu, Continue and Abort.
 
-use components::{ActionMenu, ButtonStyle, IconName, MenuAction, Opened, Tone};
-use gpui::{AnyElement, Context, div, prelude::*};
+use components::{ActionMenu, ConfirmButton, ConfirmState, IconName, MenuAction, Opened, Tone};
+use gpui::{AnyElement, App, Context, Window, actions, div, prelude::*};
 use model::{Changes, InProgress, Merged, Reconcile};
 
-use super::{Control, ProjectView};
-use crate::{view_callback, view_callback_with};
+use super::{CONTEXT, Control, ProjectView};
+use crate::{key_binding, view_callback, view_callback_with};
+
+actions!(project, [Disarm]);
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([key_binding("escape", Disarm, Some(CONTEXT), cx)]);
+}
 
 /// The ways the Pull menu offers, in the order it lists them.
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
@@ -75,8 +81,8 @@ impl ProjectView {
     }
 
     /// The header's Abort button, which stands where Pull does while a merge or a rebase is left
-    /// to finish. The first click asks, by name. The second aborts, and a click anywhere else
-    /// takes the question back.
+    /// to finish. The first click asks, by name. The second aborts, and a click anywhere else or
+    /// Esc takes the question back.
     pub(super) fn render_abort(
         &self,
         changes: &Changes,
@@ -92,42 +98,39 @@ impl ProjectView {
         if what.is_none() && !aborting && self.notice.on(Control::Abort).is_none() {
             return None;
         }
-        let armed = self.abort_armed && what.is_some() && !aborting;
-        let label = match what {
-            _ if aborting => "Aborting…".to_owned(),
-            Some(what) if armed => format!("Abort {what}?"),
-            _ => String::new(),
+        let state = match self.notice.tone(Control::Abort) {
+            _ if aborting => ConfirmState::Running("Aborting…".into()),
+            _ if self.abort_armed && what.is_some() => ConfirmState::Armed,
+            Tone::Neutral => ConfirmState::Idle,
+            tone => ConfirmState::Done(tone, self.result_label(Control::Abort, "")),
         };
-        let button = self
-            .result_button("abort", Control::Abort, label)
-            .icon(IconName::X)
+        let question = format!("Abort {}?", what.unwrap_or("it"));
+        let button = ConfirmButton::new("abort", IconName::X, question)
             .icon_color(|colors| colors.diff_removed)
-            .style(ButtonStyle::Secondary)
-            .small()
-            .busy(aborting);
-        let button = if armed {
-            button.outcome(Tone::Error)
-        } else {
-            button
-        };
-        let button = button.on_click(view_callback(cx, |this: &mut Self, _, cx| {
-            if this.abort_armed {
-                this.abort(cx);
-            } else {
+            .bordered()
+            .state(state)
+            .on_arm(view_callback(cx, |this: &mut Self, _, cx| {
                 this.abort_armed = true;
-            }
-            cx.notify();
-        }));
-        let abort = div()
-            .id("abort")
-            .child(self.with_notice(Control::Abort, button, cx))
-            .when(armed, |abort| {
-                abort.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.abort_armed = false;
-                    cx.notify();
-                }))
-            });
-        Some(abort.into_any_element())
+                cx.notify();
+            }))
+            .on_confirm(view_callback(cx, |this: &mut Self, _, cx| this.abort(cx)))
+            .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.abort_armed = false;
+                cx.notify();
+            }));
+        Some(
+            self.with_notice(Control::Abort, button, cx)
+                .into_any_element(),
+        )
+    }
+
+    /// Esc takes back the question Abort asks.
+    pub(super) fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.abort_armed {
+            return cx.propagate();
+        }
+        self.abort_armed = false;
+        cx.notify();
     }
 
     /// Opens the Pull menu with the action at `highlighted` filled, as the pointer on it does.
@@ -287,6 +290,12 @@ mod tests {
 
         view.update(cx, |view, cx| view.arm_abort(cx));
         assert!(armed(cx));
+        // Esc takes the question back.
+        view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
+        cx.simulate_keystrokes("escape");
+        assert!(!armed(cx));
+
+        view.update(cx, |view, cx| view.arm_abort(cx));
         view.update(cx, |view, cx| view.abort(cx));
         cx.run_until_parked();
         assert!(!armed(cx));
