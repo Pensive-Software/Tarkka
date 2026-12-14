@@ -51,6 +51,10 @@ pub trait GitBackend: Send + Sync + Debug {
         renamed_from: Option<&Path>,
     ) -> Result<FileVersions>;
 
+    /// Reads the two sides of the conflicted file at `path` as Git's index holds them. Fails when
+    /// the file isn't conflicted.
+    fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides>;
+
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
 
@@ -107,6 +111,21 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Moves the branch up to its upstream. Fails rather than merge or rebase when both have
     /// commits the other doesn't, and while a merge is left to finish.
     fn pull(&self, worktree: &Path, trust: Trust) -> Result<()>;
+
+    /// Brings in an upstream the branch has diverged from, by merging it in with Git's message or
+    /// by rebasing the branch's commits onto it. Either stops on conflicts, which it leaves to
+    /// resolve. Git refuses while something is left to finish, and a rebase while anything is
+    /// uncommitted.
+    fn pull_with(&self, worktree: &Path, trust: Trust, how: Reconcile) -> Result<Merged>;
+
+    /// Goes on with the rebase left to finish, committing the commit that stopped as it's now
+    /// resolved, with its own message. Stops again on the next commit that conflicts. Fails with
+    /// no rebase, and while a conflict is left to resolve.
+    fn continue_rebase(&self, worktree: &Path, trust: Trust) -> Result<Merged>;
+
+    /// Puts the branch and the worktree back as they were before the rebase left to finish.
+    /// Fails with none.
+    fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Sends the branch's commits to its upstream, setting one up on the repository's remote when
     /// the branch has none.
@@ -220,12 +239,30 @@ pub enum Prompts {
     Never,
 }
 
-/// How a merge went.
+/// A conflicted file as each branch has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictSides {
+    /// The branch that was checked out. Missing when it deleted the file.
+    pub ours: Version,
+    /// The branch coming in. Missing when it deleted the file.
+    pub theirs: Version,
+}
+
+/// How a pull brings in an upstream the branch has diverged from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reconcile {
+    /// Merges the upstream in, with a merge commit.
+    Merge,
+    /// Puts the branch's own commits on top of the upstream's.
+    Rebase,
+}
+
+/// How a merge or a rebase went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merged {
-    /// Committed, or there was nothing to merge.
+    /// Finished, or there was nothing to bring in.
     Done,
-    /// Stopped on conflicts, with the merge left to finish.
+    /// Stopped on conflicts, with the merge or the rebase left to finish.
     Conflicted,
 }
 

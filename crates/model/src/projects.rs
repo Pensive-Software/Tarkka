@@ -2,6 +2,7 @@
 
 mod amend;
 mod changes;
+mod conflicts;
 mod create;
 mod discard;
 mod documents;
@@ -26,6 +27,7 @@ pub use discard::Discarded;
 pub use documents::Opened;
 use futures::future::Shared;
 use gpui::{Context, EventEmitter, SharedString, Task};
+pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
 #[cfg(any(test, feature = "fixtures"))]
 pub(crate) use removal::sample_notices as leftover_notices;
@@ -232,6 +234,8 @@ pub struct Projects {
     /// Those with each language server installed, which documents resolve with.
     languages: Arc<language::Registry>,
     language_servers: Option<language_servers::LanguageServers>,
+    /// The servers and options settings chose for each project, once they have.
+    server_choices: HashMap<ProjectId, ServerChoices>,
     /// The repositories code may run from, once known.
     trusted: Option<TrustedRepositories>,
     git: Backend<dyn GitBackend>,
@@ -259,6 +263,7 @@ impl Projects {
             configured_languages: Arc::new(language::Registry::default()),
             languages: Arc::new(language::Registry::default()),
             language_servers: None,
+            server_choices: HashMap::new(),
             trusted: None,
             git: Backend::new(git, Origin::Git),
             writes: Queue::default(),

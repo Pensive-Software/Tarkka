@@ -350,21 +350,26 @@ mod tests {
         assert!(view.read_with(cx, |view, cx| view.amending(cx).is_some()));
     }
 
-    /// Harbor's merge, committed once its conflicted file is staged, is a merge commit. Undoing
-    /// it and committing again would make an ordinary commit.
+    /// Harbor's merge, committed once its conflicted files are staged, is a merge commit.
+    /// Undoing it and committing again would make an ordinary commit.
     #[gpui::test]
     async fn a_merge_commit_offers_amend_but_not_undo(cx: &mut TestAppContext) {
         let (view, projects, cx) = project_window("~/code/harbor".into(), cx).await;
         let harbor = Path::new("~/code/harbor");
-        let conflicted = uncommitted(&view, cx).into_iter().find(|path| {
-            view.read_with(cx, |view, cx| {
-                let changes = view.changes(cx);
-                changes.file(path).is_some_and(|file| file.is_conflicted())
+        let conflicted: Vec<_> = uncommitted(&view, cx)
+            .into_iter()
+            .filter(|path| {
+                view.read_with(cx, |view, cx| {
+                    let changes = view.changes(cx);
+                    changes.file(path).is_some_and(|file| file.is_conflicted())
+                })
             })
-        });
-        let conflicted = conflicted.expect("the sample has no conflict");
+            .collect();
+        assert!(!conflicted.is_empty(), "the sample has no conflict");
         projects.update(cx, |projects, cx| {
-            projects.set_staged(harbor, &conflicted, true, cx)
+            for path in &conflicted {
+                projects.set_staged(harbor, path, true, cx)
+            }
         });
         let commit = projects.update(cx, |projects, cx| {
             projects.commit(harbor, "Merge the other branch".into(), cx)

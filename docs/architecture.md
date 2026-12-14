@@ -53,6 +53,19 @@ use this representation. Painting, hit testing, selection and input-method geome
 the same byte mapping. A click inside anchored text resolves to its anchor, and the
 caret at that offset sits before the text.
 
+`model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
+shows them as their sides only in a file Git has as conflicted, which the project view tells
+it, so marker lines in any other file stay text. Each side takes one answer. The first waits
+in the editor and follows its conflict through edits elsewhere. The second replaces the
+conflict with the sides that were accepted, in the order they were answered, as one undo step.
+
+In an editor wide enough for it, a conflicted file opens in three panes: ours, the result and
+theirs. `Projects::open_conflict_sides` reads both sides from Git's index as one read-only
+document, ours as its base and theirs as its text, so each side has its lines and colors. The
+result is the file's own document and stays editable. The editor lines the three up row by
+row, by diffing each side against the merged text as taking that side everywhere leaves it,
+and shows a conflict as a band the cursor steps over.
+
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
 the first time a document there selects it, if its repository is trusted. `trusted.toml` in the
@@ -61,7 +74,12 @@ project settings follow, since a fork or a copied folder can match that. Each en
 a hash of a key Tarkka keeps in that repository's own Git config when the user trusts it. A
 clone never copies Git config, so another repository later put at the same path has no key and
 is asked about again. A server that fails to start or stops isn't tried again until Tarkka
-restarts. `Document` opens its new side in the session while the file is on disk, sends each
+restarts, or until a project's choice of servers changes. Each server belongs to a group of
+languages, such as JavaScript and TypeScript, whose servers are alternatives. `ui` makes the
+Languages settings from the backend's servers before the settings file loads: whether a group
+has a server, which one when it has several, and each server's options. It gives each project
+its `ServerChoices`, and a change stops the servers no longer wanted, or wanted with other
+options, and moves documents to the ones that are. `Document` opens its new side in the session while the file is on disk, sends each
 revision as the server's copy, and keeps what comes back: diagnostics, each viewport's inlay
 hints and semantic tokens, and hovers. Every result is stamped with the snapshot its byte
 offsets are in, follows edits made since, and is dropped once those edits are no longer kept.
