@@ -272,11 +272,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             title_menu(TitleMenu::Worktrees, ask, w, cx)
         }),
-        mock_window::mock("root", "worktree_deleted", |w, cx| {
-            for notice in fixtures::leftover_notices() {
-                model::Notices::post(notice, cx);
-            }
-            window(Some(HARBOR), None, untouched, w, cx)
+        mock_window::mock("root", "worktree_deleting", |w, cx| {
+            // agent/settings-search, asked about and confirmed, while Git deletes it.
+            worktrees(|palette, cx| palette.show_deleting(1, cx), w, cx)
         }),
         mock_window::mock("root", "worktree_gone", |w, cx| {
             let view = mock_window::tarkka(Some(HARBOR), w, cx);

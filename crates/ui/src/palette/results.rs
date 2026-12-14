@@ -6,7 +6,7 @@ use std::{
 };
 
 use components::{IconName, KeyHint, PaletteEntry};
-use gpui::{Keymap, SharedString};
+use gpui::{ElementId, Keymap, SharedString};
 use model::{Changes, Checkout, Desktop, Document, ProjectId, Projects, Work};
 use settings::{AnySetting, ControlState};
 
@@ -14,6 +14,7 @@ use super::{
     Action, Confirm, ConfirmSecondary, CreateBranch, Keyword, NewRepository, Tab,
     commands::{Command, Listed, commands},
     items::{Candidate, project_item, rank},
+    leaving::Leaving,
     lines,
     menu::{self, TitleMenu},
     merges,
@@ -40,6 +41,8 @@ pub(crate) struct Query<'a> {
     pub desktop: &'a Desktop,
     pub tab: Tab,
     pub keyword: Option<&'a Keyword>,
+    /// Rows deleted from the worktree list, while they fold shut.
+    pub leaving: &'a [Leaving],
     /// The title bar menu the palette is shown as, which lists in place of a tab or keyword.
     pub menu: Option<TitleMenu>,
     pub text: &'a str,
@@ -106,6 +109,18 @@ pub(crate) struct Item {
     pub secondary: Action,
     /// The keyword → applies.
     pub narrow: Option<Keyword>,
+}
+
+impl Item {
+    /// The row of something deleted, folding shut as it leaves the list. It does nothing.
+    pub fn leaving(entry: PaletteEntry, id: impl Into<ElementId>) -> Self {
+        Self {
+            entry: entry.hints([]).leaving(id),
+            action: Action::None,
+            secondary: Action::None,
+            narrow: None,
+        }
+    }
 }
 
 pub(crate) struct Section {
@@ -719,6 +734,7 @@ mod tests {
             desktop: Box::leak(Box::default()),
             tab,
             keyword,
+            leaving: &[],
             menu: None,
             text,
             settings: &[],

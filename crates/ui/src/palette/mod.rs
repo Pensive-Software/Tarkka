@@ -5,6 +5,7 @@ mod commands;
 mod deletion;
 mod items;
 mod keyword;
+mod leaving;
 mod lines;
 mod menu;
 mod merges;
@@ -15,14 +16,14 @@ mod worktrees;
 use std::path::PathBuf;
 
 use components::{
-    Button, ButtonStyle, CommandPalette, IconButton, IconName, KeyHint, PaletteEntry,
+    CommandPalette, ConfirmButton, ConfirmState, IconButton, IconName, KeyHint, PaletteEntry,
     PaletteSection,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
     Subscription, WeakEntity, Window, actions, div, prelude::*,
 };
-use model::{Checkout, Desktop, Loss, ProjectId, Projects};
+use model::{Checkout, Desktop, Finished, Loss, ProjectId, Projects, Severity};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, ControlState, Scope, Settings};
 
@@ -41,6 +42,7 @@ use crate::{
 };
 pub use deletion::{Deletion, Target};
 pub use keyword::Keyword;
+use leaving::Leaving;
 pub use menu::TitleMenu;
 pub(crate) use options::{CATEGORY, OPEN_ON, declare as declare_settings, scrim};
 use results::{Item, Query, Results, SettingRow, results};
@@ -282,8 +284,10 @@ pub struct PaletteView {
     menus: Popover<&'static str>,
     /// The deletion the selected row is asking about, until it's confirmed or the row is left.
     asking: Option<Deletion>,
+    /// Rows deleted from the worktree list, kept while they fold shut.
+    leaving: Vec<Leaving>,
     overlay: bool,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl EventEmitter<PaletteEvent> for PaletteView {}
@@ -296,6 +300,9 @@ impl PaletteView {
         });
         // A row goes once its worktree or branch does, while the palette stays open.
         let read = cx.observe(&projects, |_, _, cx| cx.notify());
+        let finished = cx.subscribe(&projects, |palette, _, finished: &Finished, cx| {
+            palette.finished(finished, cx)
+        });
         let mut palette = Self {
             projects,
             shown: None,
@@ -309,8 +316,9 @@ impl PaletteView {
             scroll: SmoothScroll::new(),
             menus: Popover::default(),
             asking: None,
+            leaving: Vec::new(),
             overlay: false,
-            _subscriptions: [typed, read],
+            _subscriptions: [typed, read, finished],
         };
         palette.update_placeholder(cx);
         palette
@@ -334,6 +342,7 @@ impl PaletteView {
         self.menu = None;
         self.selected = 0;
         self.asking = None;
+        self.leaving.clear();
         self.overlay = overlay;
         self.input.update(cx, |input, cx| input.set_text("", cx));
         self.update_placeholder(cx);
@@ -388,6 +397,20 @@ impl PaletteView {
     #[cfg(test)]
     pub(crate) fn tab(&self) -> Tab {
         self.tab
+    }
+
+    /// Each section's label, and what each of its rows does.
+    #[cfg(test)]
+    pub(crate) fn listed(&self, cx: &App) -> Vec<(String, Vec<Action>)> {
+        let sections = self.results(cx).sections.into_iter();
+        let listed = sections.map(|section| {
+            let label = section.label.unwrap_or_default().to_string();
+            (
+                label,
+                section.items.into_iter().map(|it| it.action).collect(),
+            )
+        });
+        listed.collect()
     }
 
     pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -476,6 +499,7 @@ impl PaletteView {
             desktop: &Desktop::global(cx),
             tab: self.tab,
             keyword: self.keyword.as_ref(),
+            leaving: &self.leaving,
             menu: self.menu,
             text,
             settings: &setting_rows,
@@ -626,9 +650,24 @@ impl PaletteView {
         self.selected = index;
     }
 
+    /// Shows the row at `index` deleting what it names, as when Git is still at it.
+    #[cfg(feature = "mocks")]
+    pub(crate) fn show_deleting(&mut self, index: usize, cx: &mut Context<Self>) {
+        let row = self.item(index, cx);
+        let deletion = row.and_then(|item| self.deletion(&item.action, cx));
+        let operation = deletion.and_then(|it| it.operation(self.projects.read(cx)));
+        if let Some(operation) = operation {
+            (self.projects).update(cx, |projects, _| projects.show_running(operation));
+        }
+    }
+
     /// Deletes at once when nothing would be lost. Otherwise the row asks first, selected so
-    /// that Enter answers it, and a second press of the trash is not an answer.
+    /// that Enter answers it as a second press of its trash does. Nothing happens while Git is
+    /// already deleting it.
     fn ask_or_delete(&mut self, deletion: Deletion, cx: &mut Context<Self>) {
+        if deletion.running(self.projects.read(cx)) {
+            return;
+        }
         if deletion.loses.is_none() {
             return self.delete(deletion, cx);
         }
@@ -642,62 +681,112 @@ impl PaletteView {
         }
     }
 
+    /// Has Git delete it. The row says so until it's done, then folds shut.
     fn delete(&mut self, deletion: Deletion, cx: &mut Context<Self>) {
         self.asking = None;
+        self.leaving
+            .extend(Leaving::of(self.projects.read(cx), &deletion));
         let loss = deletion.loss();
         cx.emit(PaletteEvent::Delete(deletion, loss));
         cx.notify();
     }
 
-    /// A click on a row that's asking is no answer: its button is. `secondary` is a click with
-    /// Ctrl held, or Cmd on macOS, which does what those do with Enter.
-    fn click(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
-        if index != self.selected || !self.asks(cx) {
-            self.activate(index, secondary, cx);
+    /// Once Git has deleted what a row names, the row folds shut and goes, and a branch its
+    /// worktree left behind finishes opening into the list. A row whose delete failed stays.
+    fn finished(&mut self, finished: &Finished, cx: &mut Context<Self>) {
+        let operation = &finished.operation;
+        if !self.leaving.iter().any(|it| it.deletes(operation)) {
+            return;
         }
+        if finished.notice.severity != Severity::Success {
+            self.leaving.retain(|it| !it.deletes(operation));
+            return cx.notify();
+        }
+        let operation = operation.clone();
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |palette, cx| {
+            executor.timer(PaletteEntry::LEAVES_IN).await;
+            let folded = palette.update(cx, |palette, cx| {
+                let leaving = palette.leaving.iter_mut();
+                leaving
+                    .filter(|it| it.deletes(&operation))
+                    .for_each(Leaving::fold);
+                cx.notify();
+            });
+            if folded.is_err() {
+                return;
+            }
+            let arrived = PaletteEntry::ARRIVES_IN.saturating_sub(PaletteEntry::LEAVES_IN);
+            executor.timer(arrived).await;
+            palette
+                .update(cx, |palette, cx| {
+                    palette.leaving.retain(|it| !it.deletes(&operation));
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
     }
 
-    /// The row as the worktree list draws it: asking what its deletion would discard, or with
-    /// its trash.
+    /// The row as the worktree list draws it, with its trash: asking before it discards work, or
+    /// saying Git is deleting what it names.
     fn deletable(
         &self,
         entry: PaletteEntry,
         deletion: Deletion,
         cx: &mut Context<Self>,
     ) -> PaletteEntry {
-        if self.asking.as_ref() != Some(&deletion) {
-            let tooltip = match deletion.target {
-                Target::Worktree { .. } => "Delete worktree",
-                Target::Branch(_) => "Delete branch",
-            };
-            let delete = view_callback(cx, move |palette: &mut Self, _, cx| {
+        let state = if deletion.running(self.projects.read(cx)) {
+            ConfirmState::Running("Deleting…".into())
+        } else if self.asking.as_ref() == Some(&deletion) {
+            ConfirmState::Armed
+        } else {
+            ConfirmState::Idle
+        };
+        let tooltip = match (&state, &deletion.target, &deletion.loses) {
+            (ConfirmState::Armed, _, Some(loses)) => loses.clone(),
+            (_, Target::Worktree { .. }, _) => "Delete worktree".into(),
+            (_, Target::Branch(_), _) => "Delete branch".into(),
+        };
+        let trash = ConfirmButton::new("delete", IconName::Trash2, "Delete?")
+            .state(state.clone())
+            .tooltip(tooltip)
+            .on_arm(view_callback(cx, move |palette: &mut Self, _, cx| {
                 palette.ask_or_delete(deletion.clone(), cx)
-            });
-            let trash = IconButton::new("delete", IconName::Trash2).tooltip(tooltip);
-            return entry.hover_control(trash.on_click(delete));
-        }
+            }))
+            .on_confirm(view_callback(cx, |palette: &mut Self, _, cx| {
+                if let Some(deletion) = palette.take_asked(cx) {
+                    palette.delete(deletion, cx);
+                }
+            }))
+            .on_disarm(view_callback(cx, |palette: &mut Self, _, cx| {
+                palette.asking = None;
+                cx.notify();
+            }));
+        let entry = entry.hover_control(trash);
         let hint = |action: &dyn gpui::Action, label: &'static str| {
             Some(KeyHint::new(crate::shortcut::shortcut(action, cx)?, label))
         };
-        let hints = [hint(&Confirm, "Delete"), hint(&Dismiss, "Cancel")];
-        let confirm = view_callback(cx, move |palette: &mut Self, _, cx| {
-            if let Some(deletion) = palette.take_asked(cx) {
-                palette.delete(deletion, cx);
+        match state {
+            ConfirmState::Idle | ConfirmState::Done(..) => entry,
+            ConfirmState::Armed => {
+                let hints = [hint(&Confirm, "Delete"), hint(&Dismiss, "Cancel")];
+                entry.show_control().hints(hints.into_iter().flatten())
             }
-        });
-        let button = Button::new("confirm-delete", "Delete")
-            .style(ButtonStyle::Danger)
-            .small()
-            .on_click(confirm);
-        (deletion.asking())
-            .hints(hints.into_iter().flatten())
-            .control(button)
+            ConfirmState::Running(_) => entry.show_control().hints([]),
+        }
     }
 
+    /// Does what the row at `index` does, unless Git is deleting what it names. `secondary` is
+    /// what Ctrl Enter does, or a click with Ctrl held, Cmd on macOS.
     fn activate(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
         let Some(item) = self.item(index, cx) else {
             return;
         };
+        let deletion = self.deletion(&item.action, cx);
+        if deletion.is_some_and(|it| it.running(self.projects.read(cx))) {
+            return;
+        }
         let action = if secondary {
             item.secondary
         } else {
@@ -881,8 +970,8 @@ impl Focusable for PaletteView {
 
 impl Render for PaletteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A row that asks grows a line, and may be anywhere in the list when its trash is
-        // pressed, so it's brought into view once it's drawn at its new height.
+        // A row that asks may be anywhere in the list when its trash is pressed, so it's brought
+        // into view once it's drawn.
         if self.asking.is_some() {
             cx.on_next_frame(window, |palette, _, cx| palette.reveal_selected(cx));
         }
@@ -900,7 +989,7 @@ impl Render for PaletteView {
             palette.set_tab(Tab::ALL[index], cx)
         });
         let on_activate = view_callback_with(cx, |palette: &mut Self, index: usize, window, cx| {
-            palette.click(index, window.modifiers().secondary(cx), cx)
+            palette.activate(index, window.modifiers().secondary(cx), cx)
         });
 
         let tabs: &[&str] = if options::SHOW_TABS.get_in(self.scope(), cx) {

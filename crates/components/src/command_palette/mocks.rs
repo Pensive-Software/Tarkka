@@ -7,7 +7,7 @@ use mock::Mock;
 use theme::{DensityPreset, dp};
 
 use super::{CommandPalette, KeyHint, PaletteChip, PaletteEntry, PaletteSection, TrailingText};
-use crate::{Button, ButtonStyle, IconButton, IconName, SegmentedControl, Select, Toggle};
+use crate::{ConfirmButton, ConfirmState, IconName, SegmentedControl, Select, Toggle};
 
 const TABS: [&str; 3] = ["All", "Active", "Commands"];
 const ALL: Option<usize> = Some(0);
@@ -497,7 +497,7 @@ fn find_settings() -> CommandPalette {
 }
 
 /// A row whose trash shows while it's selected, and one asking before it discards work: its
-/// second line says what goes, and its button is the answer.
+/// trash has stretched into the question, and Enter answers it.
 fn asking() -> CommandPalette {
     let worktree = |branch: &str| {
         PaletteEntry::new(branch.to_string())
@@ -507,6 +507,8 @@ fn asking() -> CommandPalette {
     let merged = TrailingText::new("Merged")
         .icon(IconName::Check)
         .color(|colors| colors.diff_added);
+    let uncommitted = TrailingText::new("3 uncommitted").color(|colors| colors.diff_modified);
+    let delete = |id: &'static str| ConfirmButton::new(id, IconName::Trash2, "Delete?");
     CommandPalette::new()
         .chip(PaletteChip::new("worktree:").removable())
         .placeholder("Branch name")
@@ -517,16 +519,16 @@ fn asking() -> CommandPalette {
                 [
                     worktree("fix/tooltip-clip")
                         .detail("~/code/harbor-wt/tooltip-clip")
-                        .hover_control(IconButton::new("delete", IconName::Trash2))
+                        .hover_control(delete("merged"))
                         .trailing(merged)
                         .when("5h"),
                     worktree("agent/settings-search")
-                        .loses("Discards 3 uncommitted files")
-                        .control(
-                            Button::new("confirm", "Delete")
-                                .style(ButtonStyle::Danger)
-                                .small(),
-                        )
+                        .detail("~/code/harbor-wt/settings-search")
+                        .hover_control(delete("asking").state(ConfirmState::Armed))
+                        .show_control()
+                        .trailing(uncommitted)
+                        .trailing(TrailingText::new("Not pushed"))
+                        .when("1h")
                         .hints([
                             KeyHint::new("Enter", "Delete"),
                             KeyHint::new("Esc", "Cancel"),

@@ -97,17 +97,7 @@ pub(crate) fn label(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let mut style = window.text_style();
-    style.font_weight = weight;
-    let width = window
-        .text_system()
-        .shape_line(
-            text.clone(),
-            size.size.to_pixels(window.rem_size()),
-            &[style.to_run(text.len())],
-            None,
-        )
-        .width;
+    let width = text_width(&text, size, weight, window);
     let state = window.use_keyed_state(child_id(id, "label"), cx, |_, _| Label {
         text: text.clone(),
         tone,
@@ -141,4 +131,21 @@ pub(crate) fn label(
             },
         )
         .into_any_element()
+}
+
+/// How wide `text` is in `size` and `weight`, in the font the element being drawn inherits.
+pub(crate) fn text_width(
+    text: &SharedString,
+    size: TextSize,
+    weight: FontWeight,
+    window: &Window,
+) -> Pixels {
+    let mut style = window.text_style();
+    style.font_weight = weight;
+    let run = style.to_run(text.len());
+    let font_size = size.size.to_pixels(window.rem_size());
+    let line = window
+        .text_system()
+        .shape_line(text.clone(), font_size, &[run], None);
+    line.width
 }
