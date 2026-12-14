@@ -6,6 +6,7 @@ mod control_notice;
 mod demo_window;
 mod editor;
 mod fuzzy;
+mod languages;
 mod list_splice;
 #[cfg(feature = "mocks")]
 mod mock_browser;
@@ -36,6 +37,10 @@ use theme::{Dp, dp};
 
 #[cfg(feature = "mocks")]
 pub use demo_window::open_demo_window;
+pub use languages::{
+    apply as apply_language_settings, declare_settings as declare_language_settings,
+    follow_language_servers,
+};
 #[cfg(feature = "mocks")]
 pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
@@ -75,6 +80,7 @@ fn declare_settings(cx: &mut App) {
     palette::declare_settings(cx);
     notices::declare_settings(cx);
     editor::declare_settings(cx);
+    editor::declare_conflict_settings(cx);
     project::files_options::declare_settings(cx);
     project::base_branch::declare_settings(cx);
     project::worktree_folder::declare_settings(cx);

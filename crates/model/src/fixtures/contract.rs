@@ -14,12 +14,12 @@ use gpui::SharedString;
 use crate::{
     Changes, Checkout, ConfigBackend, FileChange, FileEvent, FileKey, FileOrigin, FileStatus,
     FileVersions, GitBackend, InProgress, LanguageServerBackend, Loss, Merged, Prompts,
-    RecentBackend, RecentProject, Restore, Restored, SessionFile, Source, Staging, Started,
-    TokenRole, TomlFile, Tracking, Trust, Version, WorktreeFiles,
+    RecentBackend, RecentProject, Restore, Restored, ServerOptions, SessionFile, Source, Staging,
+    Started, TokenRole, TomlFile, Tracking, Trust, Version, WorktreeFiles,
 };
 use Trust::{Restricted, Trusted};
 
-use super::states::{self, Outcome, State};
+use super::states::{self, Outcome, State, Unfinished};
 
 /// Checks `backend` on the main worktree at `worktree`, whose repository must also have a linked
 /// worktree. A worktree on a detached head is checked when there is one. Its uncommitted files must include a modified, a new and a deleted file, and its
@@ -79,14 +79,31 @@ fn a_write_goes_ahead_as_the_table_says(
     let at = format!("{action:?} in {state:?}");
     let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
     let repository = backend.repository(worktree, Trusted).unwrap();
-    let (files, merging) = state.reads_as();
+    let (files, unfinished) = state.reads_as();
     let read: Vec<_> = (changes.uncommitted.iter())
         .map(|file| (file.path.to_str().unwrap(), file.status(), file.staging()))
         .collect();
     assert_eq!(read, files, "{state:?} reads as another state");
-    assert_eq!(changes.merging().is_some(), merging, "{state:?}'s merge");
+    let read_unfinished = match &changes.in_progress {
+        None => Unfinished::Nothing,
+        Some(InProgress::Merge(_)) => Unfinished::Merge,
+        Some(InProgress::Rebase(_)) => Unfinished::Rebase,
+    };
+    assert_eq!(
+        read_unfinished, unfinished,
+        "what {state:?} has left to finish"
+    );
+    let sides = backend.conflict_sides(worktree, Trusted, Path::new("f.txt"));
+    let read = sides.ok().map(|sides| (sides.ours, sides.theirs));
+    let text = |text: &str| Version::Text(text.into());
+    let sides = state
+        .sides()
+        .map(|(ours, theirs)| (text(ours), text(theirs)));
+    assert_eq!(read, sides, "{state:?}'s conflict");
     let detached = repository.worktrees[0].branch.is_none();
-    assert_eq!(detached, state == State::Detached, "{state:?}'s branch");
+    // Git detaches HEAD for as long as a rebase runs.
+    let on_no_branch = state == State::Detached || unfinished == Unfinished::Rebase;
+    assert_eq!(detached, on_no_branch, "{state:?}'s branch");
 
     let allowed = outcome != Outcome::Refused;
     if let Some(rule) = action.rule() {
@@ -189,10 +206,18 @@ pub fn language_server(
 ) {
     providers_are_distinct(backend, provider);
     assert!(
-        block_on(backend.start(worktree, "no-such-server")).is_err(),
+        block_on(backend.start(worktree, "no-such-server", &ServerOptions::new())).is_err(),
         "an unknown server starts"
     );
-    let Started { session, .. } = block_on(backend.start(worktree, provider)).unwrap();
+    let options = backend
+        .providers()
+        .into_iter()
+        .find(|known| known.id == provider)
+        .into_iter()
+        .flat_map(|known| known.options)
+        .map(|option| (option.key.clone(), option.default_value().to_owned()))
+        .collect();
+    let Started { session, .. } = block_on(backend.start(worktree, provider, &options)).unwrap();
     assert!(session.is_running());
     let source = SourceId::default();
     let snapshot = |revision, text: &str| {
@@ -240,6 +265,10 @@ fn providers_are_distinct(backend: &dyn LanguageServerBackend, provider: &str) {
     assert!(providers.iter().any(|known| known.id == provider));
     for (index, known) in providers.iter().enumerate() {
         assert!(!known.id.is_empty() && !known.languages.is_empty());
+        assert!(!known.group.id.is_empty() && !known.group.name.is_empty());
+        for option in &known.options {
+            assert!(!option.key.is_empty() && !option.choices.is_empty());
+        }
         assert!(providers[..index].iter().all(|other| other.id != known.id));
     }
 }
