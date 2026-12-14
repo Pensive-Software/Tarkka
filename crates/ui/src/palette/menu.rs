@@ -233,6 +233,7 @@ mod tests {
             desktop: Box::leak(Box::default()),
             tab: Tab::All,
             keyword: None,
+            leaving: &[],
             menu: Some(menu),
             text,
             settings: &[],

@@ -85,14 +85,15 @@ impl Tarkka {
 mod tests {
     use std::path::Path;
 
+    use components::PaletteEntry;
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
     use model::{
-        TrustedRepositories,
+        Checkout, TrustedRepositories,
         fixtures::{self, HARBOR},
     };
 
     use super::*;
-    use crate::palette::Keyword;
+    use crate::palette::{Action, Keyword};
 
     const ROOT: &str = "~/code/harbor";
     /// On `fix/tooltip-clip`, which is merged and has nothing uncommitted. The list's third row.
@@ -149,9 +150,13 @@ mod tests {
         })
     }
 
-    /// The newest toast's title and detail.
-    fn said(cx: &mut VisualTestContext) -> (String, String) {
-        toasts(cx).pop().expect("a toast")
+    /// What the palette's rows in the section labeled `section` do.
+    fn rows(view: &Entity<Tarkka>, section: &str, cx: &mut VisualTestContext) -> Vec<Action> {
+        view.read_with(cx, |tarkka, cx| {
+            let mut listed = tarkka.palette.read(cx).listed(cx).into_iter();
+            let rows = listed.find(|(label, _)| label == section);
+            rows.map(|(_, rows)| rows).unwrap_or_default()
+        })
     }
 
     #[gpui::test]
@@ -163,7 +168,8 @@ mod tests {
         cx.simulate_keystrokes("down down shift-delete");
         cx.run_until_parked();
         assert_eq!(has(&view, MERGED, "fix/tooltip-clip", cx), (false, false));
-        assert_eq!(said(cx).0, "Worktree and branch deleted");
+        // The list shows it going, so nothing toasts.
+        assert_eq!(toasts(cx), []);
         assert!(view.read_with(cx, |tarkka, _| tarkka.palette_open()));
     }
 
@@ -190,13 +196,48 @@ mod tests {
             has(&view, SEARCH, "agent/settings-search", cx),
             (false, true)
         );
-        let kept = "Kept agent/settings-search, 4 commits aren't in master";
-        let lost = "Discarded 3 uncommitted files";
-        assert_eq!(
-            said(cx),
-            ("Worktree deleted".into(), format!("{kept}\n{lost}"))
-        );
+        assert_eq!(toasts(cx), []);
         assert_eq!(shown(&view, cx), Path::new(ROOT), "Enter switched worktree");
+    }
+
+    #[gpui::test]
+    fn a_deleted_worktrees_row_folds_shut_and_the_branch_it_kept_opens_below(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = harbor(cx);
+        list_worktrees(&view, cx);
+        let worktrees = "Worktrees in harbor";
+        let search = Action::Open {
+            project: HARBOR,
+            worktree: Some(SEARCH.into()),
+            new_window: false,
+        };
+        let kept = |rows: Vec<Action>| {
+            rows.iter().any(|row| match row {
+                Action::AddWorktree { checkout, .. } => {
+                    *checkout == Checkout::Existing("agent/settings-search".into())
+                }
+                _ => false,
+            })
+        };
+        let before = rows(&view, worktrees, cx);
+        let at = before.iter().position(|row| row == &search).unwrap();
+        assert!(!kept(rows(&view, "Branches without a worktree", cx)));
+
+        cx.simulate_keystrokes("down shift-delete enter");
+        cx.run_until_parked();
+        assert!(!has(&view, SEARCH, "agent/settings-search", cx).0);
+        // Its row stays where it was while it folds shut, doing nothing.
+        let folding = rows(&view, worktrees, cx);
+        assert_eq!(folding.len(), before.len());
+        assert_eq!(folding[at], Action::None);
+        assert!(kept(rows(&view, "Branches without a worktree", cx)));
+
+        cx.executor().advance_clock(PaletteEntry::LEAVES_IN);
+        cx.run_until_parked();
+        assert_eq!(rows(&view, worktrees, cx).len(), before.len() - 1);
+        assert!(!rows(&view, worktrees, cx).contains(&Action::None));
+        assert!(kept(rows(&view, "Branches without a worktree", cx)));
     }
 
     #[gpui::test]
