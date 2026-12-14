@@ -112,9 +112,10 @@ impl ProjectView {
             return;
         }
         let next = self.conflicted_file(&key.path, ConflictStep::Next, cx);
-        if let Some(document) = self.editor.read(cx).document().cloned() {
-            // Nothing saves the edits after the file is gone.
-            document.update(cx, |document, _| document.discard_edits());
+        // Auto-save mustn't write the file back while Git deletes it.
+        let document = self.editor.read(cx).document().cloned();
+        if let Some(document) = &document {
+            document.update(cx, |document, _| document.cancel_pending_save());
         }
         self.delete_file = ConfirmState::Running("Deleting…".into());
         let worktree = self.worktree.clone();
@@ -126,6 +127,9 @@ impl ProjectView {
             let deleted = delete.await.is_ok();
             this.update(cx, |this, cx| {
                 this.delete_file = ConfirmState::Idle;
+                if let Some(document) = document.filter(|_| deleted) {
+                    document.update(cx, |document, _| document.discard_edits());
+                }
                 if deleted && this.selected.as_ref() == Some(&key) {
                     match &next {
                         Some(next) => this.select_uncommitted_path(next, cx),
@@ -147,7 +151,7 @@ mod tests {
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use model::{
         FileStatus, GitBackend as _, Projects, Staging, Version,
-        fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR_ROOT},
+        fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR_ROOT, RefusedWrite},
     };
 
     use super::*;
@@ -267,6 +271,24 @@ mod tests {
         assert_eq!(listed(&projects, DELETED_ON_THEIRS, cx), deleted);
         assert!(!document.read_with(cx, |document, _| document.is_dirty()));
         assert_eq!(selected(&view, cx), Path::new(NEXT));
+    }
+
+    #[gpui::test]
+    async fn a_failed_delete_keeps_the_edits_unsaved(cx: &mut TestAppContext) {
+        let (view, _, git, cx) = window_on(DELETED_ON_THEIRS, cx).await;
+        let document = view.read_with(cx, |view, cx| {
+            view.editor.read(cx).document().unwrap().clone()
+        });
+        document.update(cx, |document, cx| document.edit(0..0, "// edited\n", cx));
+        git.refuse_writes(Some(RefusedWrite::Delete));
+
+        view.update(cx, |view, cx| view.press_delete(cx));
+        view.update(cx, |view, cx| view.delete_selected(cx));
+        cx.run_until_parked();
+        assert_ne!(on_disk(&git, DELETED_ON_THEIRS), Version::Missing);
+        assert!(document.read_with(cx, |document, _| document.is_dirty()));
+        assert_eq!(selected(&view, cx), Path::new(DELETED_ON_THEIRS));
+        assert_eq!(delete_state(&view, cx), ConfirmState::Idle);
     }
 
     #[gpui::test]

@@ -314,10 +314,16 @@ impl Document {
         self.revision != self.saved_revision
     }
 
-    /// Lets go of the edits that aren't saved, writing nothing, for a file about to be deleted.
+    /// Drops the save auto-save is waiting to make, for a file about to be deleted. The edits
+    /// stay unsaved, and the next one waits again.
+    pub fn cancel_pending_save(&mut self) {
+        self.save_timer = None;
+    }
+
+    /// Lets go of the edits that aren't saved, writing nothing, for a file that was deleted.
     /// The text stays until the file is read again.
     pub fn discard_edits(&mut self) {
-        self.save_timer = None;
+        self.cancel_pending_save();
         self.saved_revision = self.revision;
     }
 

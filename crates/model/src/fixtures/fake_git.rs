@@ -102,6 +102,8 @@ pub enum RefusedWrite {
     Stash,
     /// Keeping a trust key, as on a read-only mount.
     TrustKey,
+    /// Deleting a file, as when another Git holds the index's lock.
+    Delete,
 }
 
 /// A stash made in a worktree, with the files it set aside.
@@ -245,6 +247,10 @@ impl FakeGit {
             RefusedWrite::TrustKey => bail!(
                 "`git config --local tarkka.trust` failed in {worktree}: \
                  error: could not lock config file .git/config: Read-only file system"
+            ),
+            RefusedWrite::Delete => bail!(
+                "`git rm --quiet --force` failed in {worktree}: \
+                 fatal: Unable to create '.git/index.lock': File exists."
             ),
         }
     }
@@ -675,6 +681,7 @@ impl GitBackend for FakeGit {
 
     fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
         trust.allow_write()?;
+        self.refuse_write(RefusedWrite::Delete, worktree)?;
         self.in_worktree(worktree, |state| state.delete(path))
     }
 
