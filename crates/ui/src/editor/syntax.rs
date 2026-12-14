@@ -8,6 +8,7 @@ use model::{Document, DocumentSide, TokenRole, TokenSpan};
 use theme::SyntaxColors;
 
 use super::{Editor, Row, display_line::local_range};
+use crate::text_editing::movement::line_bytes;
 
 // Keep nearby rows colored while scrolling a few lines at a time.
 pub(super) const PREFETCH_ROWS: usize = 8;
@@ -124,27 +125,17 @@ fn source_ranges(
     rows: &[Row],
     beside: &[usize],
 ) -> Vec<Range<usize>> {
+    let text = document.side_text(side);
     let mut ranges: Vec<Range<usize>> = Vec::new();
     let mut previous = None;
     for row in rows {
-        let (line, bytes) = match (side, row) {
-            (DocumentSide::Base, Row::Removed { line, .. }) => {
-                let Some(bytes) = document.base_line_range(*line) else {
-                    continue;
-                };
-                (*line, bytes)
-            }
-            (DocumentSide::New, Row::Line { line, .. } | Row::Sided { line, .. }) => {
-                let text = document.text();
-                if *line >= text.len_lines() {
-                    continue;
-                }
-                (
-                    *line,
-                    text.line_to_byte(*line)..text.line_to_byte(*line + 1),
-                )
-            }
+        let line = match (side, row) {
+            (DocumentSide::Base, Row::Removed { line, .. })
+            | (DocumentSide::New, Row::Line { line, .. } | Row::Sided { line, .. }) => *line,
             _ => continue,
+        };
+        let Some(bytes) = line_bytes(text, line) else {
+            continue;
         };
         if previous.is_some_and(|last| line == last + 1)
             && let Some(last) = ranges.last_mut()
@@ -155,9 +146,7 @@ fn source_ranges(
         }
         previous = Some(line);
     }
-    let text = document.text();
-    let beside = beside.iter().filter(|line| **line < text.len_lines());
-    ranges.extend(beside.map(|&line| text.line_to_byte(line)..text.line_to_byte(line + 1)));
+    ranges.extend(beside.iter().filter_map(|&line| line_bytes(text, line)));
     ranges.retain(|range| !range.is_empty());
     ranges.sort_by_key(|range| range.start);
     ranges.dedup_by(|next, last| {
