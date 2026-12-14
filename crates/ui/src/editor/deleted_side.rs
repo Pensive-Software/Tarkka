@@ -3,7 +3,7 @@
 //! copy of.
 
 use gpui::{AnyElement, App, SharedString, div, prelude::*};
-use model::{ConflictSide, DocumentSide};
+use model::ConflictSide;
 use theme::{ActiveTheme, Typeset};
 
 use super::Editor;
@@ -11,48 +11,35 @@ use super::Editor;
 impl Editor {
     /// The side that deleted the conflicted file, once its sides are read, when the other kept it.
     pub fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
-        let sides = self
-            .panes
-            .sides
-            .as_ref()
-            .filter(|_| self.conflicted)?
-            .read(cx);
-        let present = |side| sides.source_snapshot(side).present;
-        match (present(DocumentSide::Base), present(DocumentSide::New)) {
-            (true, false) => Some(ConflictSide::Theirs),
-            (false, true) => Some(ConflictSide::Ours),
-            _ => None,
-        }
+        self.conflicts
+            .conflicted()
+            .then(|| self.panes.deleted_side(cx))
+            .flatten()
     }
 
     /// Where `side` deleted the file, such as "Deleted on master": a branch's name, a commit's
     /// short SHA, or the side's own name when Git isn't partway through anything.
     pub fn deleted_on(&self, side: ConflictSide) -> SharedString {
-        let (index, name) = match side {
-            ConflictSide::Ours => (0, "ours"),
-            _ => (1, "theirs"),
+        let name = match side {
+            ConflictSide::Ours => "ours",
+            _ => "theirs",
         };
-        let place = self.panes.places.as_ref().map(|places| &places[index]);
-        let place = place.filter(|place| !place.is_empty());
-        format!("Deleted on {}", place.map_or(name, |place| place.as_ref())).into()
+        let place = self.panes.place(side).map_or(name, |place| place.as_ref());
+        format!("Deleted on {place}").into()
     }
 
     /// Whether deleting the file would lose work Git has no copy of: edits that aren't saved,
     /// or a file on disk other than the side that kept it.
     pub fn deleting_loses_work(&self, cx: &App) -> bool {
-        let (Some(document), Some(sides), Some(deleted)) = (
-            self.document.as_ref(),
-            self.panes.sides.as_ref(),
-            self.deleted_side(cx),
-        ) else {
+        let Some(document) = self.document.as_ref().map(|document| document.read(cx)) else {
             return false;
         };
-        let (document, sides) = (document.read(cx), sides.read(cx));
-        let kept = match deleted {
-            ConflictSide::Ours => sides.text().clone(),
-            _ => sides.base_snapshot().rope().clone(),
+        let kept = match self.deleted_side(cx) {
+            Some(ConflictSide::Ours) => self.panes.side_text(ConflictSide::Theirs, cx),
+            Some(_) => self.panes.side_text(ConflictSide::Ours, cx),
+            None => return false,
         };
-        document.is_dirty() || *document.text() != kept
+        document.is_dirty() || kept != Some(document.text())
     }
 
     /// The line the deleted side's pane shows in place of the file.
