@@ -26,8 +26,6 @@ const LABEL_FADE: Duration = Duration::from_millis(110);
 const LABEL_SLIDE: Duration = Duration::from_millis(160);
 /// How far a label slides in from, behind the icon.
 const SLIDE: Dp = dp(4.);
-/// Between the icon and the label.
-const GAP: Dp = dp(6.);
 /// From the label to the right edge.
 const END: Dp = dp(8.);
 const HEIGHT: Dp = dp(24.);
@@ -137,15 +135,14 @@ impl RenderOnce for ConfirmButton {
             true => (IconSize::Small, density.radius_sm),
             false => (IconSize::Medium, density.radius_md),
         };
-        let pad = match self.bordered {
-            true => dp(8.),
-            false => (HEIGHT - density.icon(icon_size)) / 2.,
+        // Bordered, it's spaced as a small `Button` is.
+        let (pad, gap) = match self.bordered {
+            true => (dp(8.), dp(8.)),
+            false => ((HEIGHT - density.icon(icon_size)) / 2., dp(6.)),
         };
-        let label = label(&self.id, text, asking, pad, window, cx);
-        let ring = div().absolute().inset_0().rounded(radius).border_1();
-        let colors = &cx.theme().colors;
-        let rest_edge = self.bordered.then_some(colors.border_subtle);
-        let ring = outcome::outline(ring, &self.id, rest_edge, tone, window, cx);
+        let label = label(&self.id, text, asking, pad, gap, window, cx);
+        // Without an edge of its own, the outline lies over it, so asking doesn't move its icon.
+        let ring = (!self.bordered).then(|| outcome::ring(&self.id, radius, tone, window, cx));
         let turn = transition(&child_id(&self.id, "turn"), asking, window, cx);
         let colors = &cx.theme().colors;
         let (icon_rest, red) = ((self.icon_color)(colors), colors.diff_removed);
@@ -195,6 +192,7 @@ impl RenderOnce for ConfirmButton {
             ConfirmState::Running(_) => None,
             ConfirmState::Idle | ConfirmState::Done(..) => self.on_arm,
         };
+        let id = self.id.clone();
         let button = div()
             .id(self.id)
             .relative()
@@ -206,7 +204,7 @@ impl RenderOnce for ConfirmButton {
             .rounded(radius)
             .child(icon)
             .children(label)
-            .child(ring)
+            .children(ring)
             .when(!asking, |button| {
                 button.hover(move |button| button.bg(hover))
             })
@@ -218,12 +216,18 @@ impl RenderOnce for ConfirmButton {
                 button.on_mouse_down_out(move |_, window, cx| disarm((), window, cx))
             });
         match turning {
-            Some(id) => button
+            // Only a bare button's fill changes, and it has no edge of its own.
+            Some(id) if !self.bordered => button
                 .with_animation(id, Animation::new(TURN), move |button, delta| {
                     button.bg(turned(delta).1)
                 })
                 .into_any_element(),
-            None => button.bg(fill_to).into_any_element(),
+            _ if self.bordered => {
+                let button = button.border_1().bg(fill_to);
+                let edge = Some(colors.border_subtle);
+                outcome::outline(button, &id, edge, tone, window, cx)
+            }
+            _ => button.bg(fill_to).into_any_element(),
         }
     }
 }
@@ -250,13 +254,14 @@ struct Shown {
     generation: usize,
 }
 
-/// `text` after the icon, in red while `asking`. When it changes, the button's edge stretches to
-/// its new width while its left edge stays put.
+/// `text` after the icon, `gap` from it, in red while `asking`. When it changes, the button's
+/// edge stretches to its new width while its left edge stays put.
 fn label(
     id: &ElementId,
     text: SharedString,
     asking: bool,
     pad: Dp,
+    gap: Dp,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<gpui::AnyElement> {
@@ -269,7 +274,7 @@ fn label(
         true => Pixels::ZERO,
         false => {
             let words = outcome::text_width(&text, size, FontWeight::MEDIUM, window);
-            GAP.to_pixels(rem) + words + end.to_pixels(rem)
+            gap.to_pixels(rem) + words + end.to_pixels(rem)
         }
     };
     let state = window.use_keyed_state(child_id(id, "label"), cx, |_, _| Shown {
@@ -310,7 +315,7 @@ fn label(
         .flex_none()
         .overflow_hidden()
         .whitespace_nowrap()
-        .pl(GAP)
+        .pl(gap)
         .pr(end)
         .typeset(size)
         .font_weight(FontWeight::MEDIUM)
@@ -344,7 +349,7 @@ fn label(
                 ),
                 Change::Swaps => (1., 1.),
             };
-            let label = label.opacity(shown).pl(GAP + SLIDE * (1. - slid));
+            let label = label.opacity(shown).pl(gap + SLIDE * (1. - slid));
             match (delta < 1., change) {
                 (true, _) | (false, Change::Leaves) => {
                     let stretched = progress(Duration::ZERO, STRETCH);

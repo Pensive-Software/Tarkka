@@ -71,6 +71,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
     ]);
     new_file::bind_keys(cx);
+    reconcile::bind_keys(cx);
 }
 
 /// How the Changes panel lays out files, for the uncommitted work and any commit that's open.
@@ -728,6 +729,15 @@ impl ProjectView {
         control: Control,
         rest: impl Into<SharedString>,
     ) -> Button {
+        Button::new(id, self.result_label(control, rest)).outcome(self.notice.tone(control))
+    }
+
+    /// What `control` says: `rest`, unless how its last use went shows on it.
+    pub(super) fn result_label(
+        &self,
+        control: Control,
+        rest: impl Into<SharedString>,
+    ) -> SharedString {
         let notice = self.notice.on(control);
         let severity = notice.map(|notice| notice.severity);
         // In the notice's own words, since a control can start more than one kind of work. Only
@@ -737,11 +747,10 @@ impl ProjectView {
             Some(Severity::Error) => control.work().is_some() && self.notice.says_why(control),
             _ => false,
         };
-        let label: SharedString = match notice.filter(|_| says) {
+        match notice.filter(|_| says) {
             Some(notice) => notice.title.clone(),
             None => rest.into(),
-        };
-        Button::new(id, label).outcome(self.notice.tone(control))
+        }
     }
 
     /// `control` with its notice in a tooltip, right-aligned above it at the foot of the panel or
@@ -1117,6 +1126,7 @@ impl Render for ProjectView {
             .on_action(cx.listener(Self::commit_staged))
             .on_action(cx.listener(Self::filter_files))
             .on_action(cx.listener(Self::on_new_file))
+            .on_action(cx.listener(Self::disarm))
             .flex()
             .flex_1()
             .min_h_0()
