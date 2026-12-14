@@ -293,7 +293,7 @@ impl Editor {
             Found::Removed(found) => (found.before..found.before, Some(found)),
         };
         self.selection.select(selected);
-        self.goal_column = None;
+        self.goal = None;
         if let Some(find) = &mut self.find {
             find.on_removed = removed.clone();
         }

@@ -229,12 +229,14 @@ impl Editor {
                     Some(line + 1),
                     div().children(read),
                 )
+                .marks(self.marks_rows())
             }
             SideCell::Conflict { line, number } => {
                 let dimmed = answer == Some(Answer::Dismissed);
                 let read = self.merged_line(line, dimmed, window, cx);
                 let number = number.map(|number| number + 1);
                 SideLine::new(pane(side), LineKind::Conflict, number, div().children(read))
+                    .marks(self.marks_rows())
             }
         };
         // Beside the conflict's first row, where the side's lines start.
@@ -285,6 +287,7 @@ impl Editor {
         };
         DiffRow::new(LineKind::Conflict, None, content)
             .narrow(true)
+            .grow(true)
             .into_any_element()
     }
 
@@ -330,6 +333,7 @@ impl Editor {
             display: DisplayLine::compose(start, text, styles, &[]).into(),
             fills: Vec::new(),
             scroll_x: self.scroll_x,
+            wrap: self.wrap_indent(),
             interaction: None,
         }
     }
