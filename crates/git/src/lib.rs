@@ -783,6 +783,33 @@ mod tests {
         assert_eq!(repo.rev_parse("HEAD^2"), repo.rev_parse("side"));
     }
 
+    #[test]
+    fn a_side_that_deleted_the_conflicted_file_is_missing() {
+        let repo = Repo::new();
+        let file = "src/a b.rs";
+        repo.write(file, "a\n");
+        repo.write("other.rs", "other\n");
+        repo.commit_all("first");
+        repo.run(&["checkout", "-q", "-b", "side"]);
+        repo.run(&["rm", "-q", file]);
+        repo.commit_all("on side");
+        repo.run(&["checkout", "-q", "main"]);
+        repo.write(file, "main\n");
+        repo.commit_all("on main");
+        let (cli, path) = (GitCli::from_env(), repo.path());
+        assert_eq!(
+            cli.merge(&path, Trust::Trusted, "side").unwrap(),
+            Merged::Conflicted
+        );
+
+        let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new(file));
+        let sides = sides.unwrap();
+        assert_eq!(sides.ours, Version::Text("main\n".into()));
+        assert_eq!(sides.theirs, Version::Missing);
+        let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));
+        assert!(clean.is_err());
+    }
+
     /// Git stashes a merge whose conflicts are all resolved and drops the merge, which is why
     /// Tarkka doesn't offer it. The backend does what Git does.
     #[test]
