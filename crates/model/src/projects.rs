@@ -189,6 +189,8 @@ struct ProjectState {
     run_configs: Vec<RunConfig>,
     /// Picked by the user, over the one the project file names.
     chosen_base: Option<SharedString>,
+    /// Whether its earlier commits leave out merges, listing only the commits they brought in.
+    hides_merges: bool,
     /// None until read.
     themes: Option<Vec<TomlFile>>,
     /// When a background fetch last started.

@@ -22,9 +22,9 @@ use std::{
 };
 
 use crate::{
-    Branch, Changes, FileChange, GitBackend, Identity, InProgress, Load, Merging, ProjectId,
-    Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust, TrustedRepositories,
-    Worktree, WorktreeFiles,
+    Branch, Changes, Earlier, FileChange, GitBackend, Identity, InProgress, Load, Merging,
+    ProjectId, Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust,
+    TrustedRepositories, Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -85,7 +85,12 @@ pub fn deleted_side_projects(rebase: bool) -> Projects {
     }
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     let changes = git
-        .changes(Path::new(HARBOR_ROOT), Trust::Trusted, usize::MAX, None)
+        .changes(
+            Path::new(HARBOR_ROOT),
+            Trust::Trusted,
+            Earlier::up_to(usize::MAX),
+            None,
+        )
         .expect("a sample repository");
     let mut projects = with_samples_read(projects_on(git));
     projects.insert_changes(HARBOR_ROOT.into(), Load::Ready(changes));
@@ -112,7 +117,7 @@ fn with_samples_read(mut projects: Projects) -> Projects {
 
 /// The changes `git` reads in the sample worktree at `root`, with every earlier commit.
 fn all_changes(git: &FakeGit, root: &Path) -> Changes {
-    git.changes(root, Trust::Trusted, usize::MAX, None)
+    git.changes(root, Trust::Trusted, Earlier::up_to(usize::MAX), None)
         .expect("a sample repository")
 }
 

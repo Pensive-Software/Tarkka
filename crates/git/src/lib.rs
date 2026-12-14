@@ -26,8 +26,8 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, Changes, Checkout, ConflictSides, FileKey, FileVersions, GitBackend, Identity, Loss,
-    Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored, TomlFile, Trust,
+    Branch, Changes, Checkout, ConflictSides, Earlier, FileKey, FileVersions, GitBackend, Identity,
+    Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored, TomlFile, Trust,
     Unmerged, Version, Worktree, WorktreeFiles,
 };
 
@@ -135,7 +135,7 @@ impl GitBackend for GitCli {
         &self,
         worktree: &Path,
         trust: Trust,
-        earlier: usize,
+        earlier: Earlier,
         base: Option<&str>,
     ) -> Result<Changes> {
         changes::changes(&self.at(worktree, trust)?, earlier, base)
@@ -398,7 +398,7 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
 
-    use model::{FileOrigin, FileStatus, Source, Staging, Tracking, Version};
+    use model::{Commit, FileOrigin, FileStatus, Source, Staging, Tracking, Version};
     use tempfile::TempDir;
 
     use super::*;
@@ -487,14 +487,14 @@ mod tests {
 
         fn changes(&self) -> Changes {
             GitCli::from_env()
-                .changes(&self.path(), Trust::Trusted, 0, None)
+                .changes(&self.path(), Trust::Trusted, Earlier::up_to(0), None)
                 .unwrap()
         }
 
         /// The changes against the base branch `base`.
         fn changes_from(&self, base: &str) -> Changes {
             GitCli::from_env()
-                .changes(&self.path(), Trust::Trusted, 0, Some(base))
+                .changes(&self.path(), Trust::Trusted, Earlier::up_to(0), Some(base))
                 .unwrap()
         }
 
@@ -533,7 +533,10 @@ mod tests {
             let versions = cli
                 .versions(&path, trust, &uncommitted("file"), None)
                 .unwrap();
-            (cli.changes(&path, trust, 0, None).unwrap(), versions)
+            (
+                cli.changes(&path, trust, Earlier::up_to(0), None).unwrap(),
+                versions,
+            )
         }
 
         /// Whether a planted command left the file `name` next to the worktree.
@@ -1257,7 +1260,7 @@ mod tests {
         repo.run(&["checkout", "-q", "feat"]);
         let earlier = |count| -> Vec<String> {
             let changes = GitCli::from_env()
-                .changes(&repo.path(), Trust::Trusted, count, None)
+                .changes(&repo.path(), Trust::Trusted, Earlier::up_to(count), None)
                 .unwrap();
             let titles = changes
                 .earlier
@@ -1284,7 +1287,12 @@ mod tests {
         repo.run(&["checkout", "-q", "-b", "feat"]);
         repo.commit_all_empty("on feat");
         let changes = GitCli::from_env()
-            .changes(&repo.path(), Trust::Trusted, usize::MAX, None)
+            .changes(
+                &repo.path(),
+                Trust::Trusted,
+                Earlier::up_to(usize::MAX),
+                None,
+            )
             .unwrap();
         let titles: Vec<_> = changes
             .earlier
@@ -1301,6 +1309,43 @@ mod tests {
     }
 
     #[test]
+    fn earlier_commits_leave_out_merges_when_asked_but_the_branch_keeps_its_own() {
+        let repo = Repo::new();
+        repo.commit_all_empty("first");
+        repo.run(&["checkout", "-q", "-b", "side"]);
+        repo.commit_all_empty("side one");
+        repo.commit_all_empty("side two");
+        repo.run(&["checkout", "-q", "main"]);
+        repo.run(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
+        repo.run(&["checkout", "-q", "-b", "feat"]);
+        repo.commit_all_empty("on feat");
+        repo.run(&["checkout", "-q", "-b", "topic"]);
+        repo.commit_all_empty("on topic");
+        repo.run(&["checkout", "-q", "feat"]);
+        repo.run(&["merge", "-q", "--no-ff", "-m", "merge topic", "topic"]);
+        let titles = |commits: &[Commit]| -> Vec<String> {
+            commits.iter().map(|it| it.title.to_string()).collect()
+        };
+        let without = |count| {
+            let earlier = Earlier {
+                count,
+                merges: false,
+            };
+            GitCli::from_env()
+                .changes(&repo.path(), Trust::Trusted, earlier, None)
+                .unwrap()
+        };
+        let changes = without(usize::MAX);
+        assert_eq!(titles(&changes.earlier), ["side two", "side one", "first"]);
+        assert_eq!(
+            titles(&changes.commits),
+            ["merge topic", "on topic", "on feat"]
+        );
+        assert!(changes.commits[0].merge);
+        assert_eq!(titles(&without(1).earlier), ["side two"]);
+    }
+
+    #[test]
     fn a_named_base_takes_the_place_of_the_guess() {
         let repo = Repo::new();
         repo.commit_all_empty("on main");
@@ -1310,7 +1355,7 @@ mod tests {
         repo.commit_all_empty("on feat");
         let read = |base| {
             let changes = GitCli::from_env()
-                .changes(&repo.path(), Trust::Trusted, 0, base)
+                .changes(&repo.path(), Trust::Trusted, Earlier::up_to(0), base)
                 .unwrap();
             let titles: Vec<_> = changes
                 .commits
@@ -1608,7 +1653,12 @@ mod tests {
         };
         assert_eq!(parents(&repo), 2);
         let git = GitCli::from_env();
-        let base = git.changes(&repo.path(), Trust::Trusted, 0, Some("main"));
+        let base = git.changes(
+            &repo.path(),
+            Trust::Trusted,
+            Earlier::up_to(0),
+            Some("main"),
+        );
         assert!(base.unwrap().commits[0].merge);
 
         model::fixtures::contract::merge_commit(&git, &repo.path());

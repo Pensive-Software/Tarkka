@@ -56,6 +56,20 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "merges_hidden", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    settings::Settings::load("show_merge_commits = false\n", cx);
+                    let project = view.project;
+                    (view.projects).update(cx, |projects, cx| {
+                        projects.set_merges_shown(project, false, cx)
+                    });
+                    view.set_earlier_expanded(true, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "hovering_a_file", |window, cx| {
             framed(|view, _, cx| view.show_path(1, cx), window, cx)
         }),

@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use gpui::SharedString;
 
 use super::{FakeGit, sample_mut};
-use crate::{Branch, Checkout, Loss, Repository, Unmerged};
+use crate::{Branch, Checkout, Earlier, Loss, Repository, Unmerged};
 
 /// The commits a branch has that its base lacks, apart from its worktree's own, by its
 /// repository's root and its name.
@@ -44,7 +44,8 @@ impl FakeGit {
         };
         let mut states = self.worktrees.lock().expect("not poisoned");
         let state = states.get(folder);
-        let changed = state.is_some_and(|state| !state.changes(0).uncommitted.is_empty());
+        let changed =
+            state.is_some_and(|state| !state.changes(Earlier::up_to(0)).uncommitted.is_empty());
         if changed && loss == Loss::Refuse {
             bail!(
                 "'{}' contains modified or untracked files, use --force to delete it",

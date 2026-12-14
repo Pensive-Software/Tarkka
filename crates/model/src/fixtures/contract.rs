@@ -12,8 +12,8 @@ use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 use gpui::SharedString;
 
 use crate::{
-    Changes, Checkout, ConfigBackend, FileChange, FileEvent, FileKey, FileOrigin, FileStatus,
-    FileVersions, GitBackend, InProgress, LanguageServerBackend, Loss, Merged, Prompts,
+    Changes, Checkout, ConfigBackend, Earlier, FileChange, FileEvent, FileKey, FileOrigin,
+    FileStatus, FileVersions, GitBackend, InProgress, LanguageServerBackend, Loss, Merged, Prompts,
     RecentBackend, RecentProject, Restore, Restored, ServerOptions, SessionFile, Source, Staging,
     Started, TokenRole, TomlFile, Tracking, Trust, Version, WorktreeFiles,
 };
@@ -35,6 +35,7 @@ pub fn git(backend: &dyn GitBackend, worktree: &Path) {
     uncommitted_versions_match_the_files(backend, worktree);
     commit_versions_match_the_changes(backend, worktree);
     earlier_commits_stop_at_the_count(backend, worktree);
+    earlier_commits_leave_out_merges_when_asked(backend, worktree);
     a_base_the_repository_lacks_is_reported_and_guessed(backend, worktree);
     a_restricted_repository_is_only_read(backend, worktree);
     staging_shows_in_the_changes(backend, worktree);
@@ -79,7 +80,9 @@ fn a_write_goes_ahead_as_the_table_says(
     outcome: Outcome,
 ) {
     let at = format!("{action:?} in {state:?}");
-    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let changes = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let repository = backend.repository(worktree, Trusted).unwrap();
     let (files, unfinished) = state.reads_as();
     let read: Vec<_> = (changes.uncommitted.iter())
@@ -146,7 +149,9 @@ struct Snapshot {
 impl Snapshot {
     fn of(backend: &dyn GitBackend, worktree: &Path, trust: Trust) -> Self {
         let repository = backend.repository(worktree, trust).unwrap();
-        let changes = backend.changes(worktree, trust, 0, None).unwrap();
+        let changes = backend
+            .changes(worktree, trust, Earlier::up_to(0), None)
+            .unwrap();
         let uncommitted = changes.uncommitted.iter().map(|file| {
             let text = backend.read_file(worktree, &file.path).unwrap();
             (file.path.clone(), file.status(), file.staging(), text)
@@ -383,7 +388,7 @@ fn a_trust_key_is_made_once_and_kept(backend: &dyn GitBackend, worktree: &Path) 
 
 fn a_written_file_reads_back(backend: &dyn GitBackend, worktree: &Path) {
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
     let modified = find(&uncommitted, &[FileStatus::Modified], "a modified file");
@@ -412,7 +417,7 @@ fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, worktree: &Pa
             .contains(&path.to_path_buf())
     );
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
     let created = uncommitted.iter().find(|file| file.path == path);
@@ -448,7 +453,9 @@ fn a_committed_new_file_leaves_the_uncommitted_files(backend: &dyn GitBackend, w
     for created in [path, left] {
         backend.create_file(worktree, created).unwrap();
     }
-    let before = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let before = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let unstage = paths(&before.uncommitted, false);
     backend
         .set_staged(worktree, Trusted, &unstage, false)
@@ -457,13 +464,17 @@ fn a_committed_new_file_leaves_the_uncommitted_files(backend: &dyn GitBackend, w
     backend
         .set_staged(worktree, Trusted, &staged, true)
         .unwrap();
-    let allowed = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let allowed = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let committed = backend.commit(worktree, Trusted, "Commit a created file");
     if !as_ruled(committed, allowed.can_commit(), "committing") {
         return;
     }
 
-    let after = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let after = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let commit = &after.commits[0];
     let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
     assert_eq!(files, [path]);
@@ -496,7 +507,11 @@ fn a_committed_new_file_leaves_the_uncommitted_files(backend: &dyn GitBackend, w
 fn a_stash_sets_a_created_file_aside_and_brings_it_back(backend: &dyn GitBackend, worktree: &Path) {
     let path = Path::new("created/stashed.txt");
     backend.create_file(worktree, path).unwrap();
-    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let read = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let listed = || backend.files(worktree, Trusted).unwrap().files;
     let allowed = read().can_stash();
     let stashed = backend.stash(worktree, Trusted, "Stash a created file");
@@ -532,7 +547,7 @@ fn a_stash_sets_a_created_file_aside_and_brings_it_back(backend: &dyn GitBackend
 /// An uncommitted file's new version is the file as it is on disk.
 fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, worktree: &Path) {
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
     find(
@@ -550,7 +565,10 @@ fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, worktree: &Pat
 }
 
 fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktree: &Path) {
-    let commits = backend.changes(worktree, Trusted, 0, None).unwrap().commits;
+    let commits = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap()
+        .commits;
     let files = || commits.iter().flat_map(|commit| commit.files.iter());
     find(
         files(),
@@ -572,7 +590,9 @@ fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktree: &Path) 
 /// Asking for fewer of the base's commits gives the newest of them, none of them the branch's own.
 fn earlier_commits_stop_at_the_count(backend: &dyn GitBackend, worktree: &Path) {
     let shas = |count| -> Vec<_> {
-        let changes = backend.changes(worktree, Trusted, count, None).unwrap();
+        let changes = backend
+            .changes(worktree, Trusted, Earlier::up_to(count), None)
+            .unwrap();
         for commit in &changes.earlier {
             let own = changes.commits.iter().any(|own| own.sha == commit.sha);
             assert!(!own, "{} is the branch's own", commit.sha);
@@ -588,12 +608,30 @@ fn earlier_commits_stop_at_the_count(backend: &dyn GitBackend, worktree: &Path) 
     assert!(shas(0).is_empty());
 }
 
+/// Leaving merges out of the base's commits lists the others as they were.
+fn earlier_commits_leave_out_merges_when_asked(backend: &dyn GitBackend, worktree: &Path) {
+    let listed = |merges| -> Vec<_> {
+        let earlier = Earlier {
+            count: usize::MAX,
+            merges,
+        };
+        let changes = backend.changes(worktree, Trusted, earlier, None).unwrap();
+        let commits = changes.earlier.into_iter();
+        commits.map(|commit| (commit.sha, commit.merge)).collect()
+    };
+    let mut kept = listed(true);
+    kept.retain(|(_, merge)| !merge);
+    assert_eq!(listed(false), kept);
+}
+
 /// Naming a base branch that doesn't exist reads the changes as naming none does, and says so.
 fn a_base_the_repository_lacks_is_reported_and_guessed(backend: &dyn GitBackend, worktree: &Path) {
-    let guessed = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let guessed = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     assert_eq!(guessed.unknown_base, None);
     let named = backend
-        .changes(worktree, Trusted, 0, Some("no-such-branch"))
+        .changes(worktree, Trusted, Earlier::up_to(0), Some("no-such-branch"))
         .unwrap();
     assert_eq!(named.unknown_base.as_deref(), Some("no-such-branch"));
     let branch = |changes: &Changes| changes.base.as_ref().map(|base| base.branch.clone());
@@ -713,7 +751,9 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
 
 /// Deleting a modified file takes it off the disk and stages its deletion.
 fn a_deleted_file_leaves_the_disk_and_is_staged(backend: &dyn GitBackend, worktree: &Path) {
-    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let changes = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let modified = changes
         .uncommitted
         .iter()
@@ -724,7 +764,9 @@ fn a_deleted_file_leaves_the_disk_and_is_staged(backend: &dyn GitBackend, worktr
         backend.read_file(worktree, &path).unwrap(),
         Version::Missing
     );
-    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let changes = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let file = changes.file(&path).expect("the deletion is uncommitted");
     assert_eq!(
         (file.status(), file.staging()),
@@ -740,12 +782,12 @@ fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &Path) {
             .set_staged(worktree, Trusted, &paths, staged)
             .unwrap();
         backend
-            .changes(worktree, Trusted, 0, None)
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
             .unwrap()
             .uncommitted
     };
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
 
@@ -765,7 +807,11 @@ fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &Path) {
 /// and applying it again over those files is refused, as is applying it once dropped. Popping
 /// drops it. Stashing nothing is refused, and so is stashing while a conflict is left to resolve.
 fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktree: &Path) {
-    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let read = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let files = |changes: &Changes| -> Vec<_> {
         let files = changes.uncommitted.iter();
         let file = |file: &FileChange| {
@@ -841,7 +887,11 @@ fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
-    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let read = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let files = |changes: &Changes| -> Vec<_> {
         let file = |file: &FileChange| {
             let text = backend.read_file(worktree, &file.path).unwrap();
@@ -912,20 +962,22 @@ fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
 /// message, and whenever the changes say it can't be made, as with nothing staged outside a merge.
 fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
     backend
         .set_staged(worktree, Trusted, &paths(&uncommitted, false), false)
         .unwrap();
-    let unstaged = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let unstaged = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     as_ruled(
         backend.commit(worktree, Trusted, "Nothing staged"),
         unstaged.can_commit(),
         "committing nothing staged",
     );
     let uncommitted = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted;
     let first = uncommitted
@@ -946,7 +998,9 @@ fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
         "committed with an empty message"
     );
 
-    let before = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let before = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let committed = backend.commit(
         worktree,
         Trusted,
@@ -955,7 +1009,9 @@ fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
     if !as_ruled(committed, before.can_commit(), "committing") {
         return;
     }
-    let after = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let after = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     assert_eq!(after.commits.len(), before.commits.len() + 1);
     let commit = &after.commits[0];
     assert_eq!(commit.title, "Commit from the contract");
@@ -981,7 +1037,11 @@ fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
 /// files staged, as they are on disk. Each is refused whenever the changes say the commit can't
 /// be rewritten, and an amend with an empty message is too. The commit is made again at the end.
 fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, worktree: &Path) {
-    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let read = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let files = |changes: &Changes| -> Vec<_> {
         let file = |file: &FileChange| {
             let text = backend.read_file(worktree, &file.path).unwrap();
@@ -1075,7 +1135,11 @@ fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, worktree: &
 /// leaves it, since its changes would commit again as an ordinary commit. Amending it keeps it
 /// a merge.
 pub fn merge_commit(backend: &dyn GitBackend, worktree: &Path) {
-    let read = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let read = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let before = read();
     assert!(before.commits[0].merge, "the newest commit isn't a merge");
     assert!(before.can_rewrite() && !before.can_undo_commit());
@@ -1101,7 +1165,9 @@ fn the_upstream_has_every_commit_after_a_push(backend: &dyn GitBackend, worktree
     let moved = backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     assert!(!moved, "a second fetch moved a remote branch");
     backend.push(worktree, Trusted).unwrap();
-    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let changes = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     assert!(changes.upstream.is_some(), "the push set up no upstream");
     assert_eq!(changes.ahead_of_upstream(), 0, "commits left unpushed");
     assert_eq!(
@@ -1117,7 +1183,7 @@ fn the_upstream_has_every_commit_after_a_push(backend: &dyn GitBackend, worktree
         return;
     }
     let upstream = backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .upstream
         .unwrap();
@@ -1174,7 +1240,9 @@ fn a_clone_and_a_new_repository_open_where_they_were_made(
     assert!(branch(&new).is_some(), "the new repository is on no branch");
     let repository = backend.repository(&new, Trusted).unwrap();
     assert!(repository.branches.is_empty(), "a branch with no commits");
-    let changes = backend.changes(&new, Trusted, 0, None).unwrap();
+    let changes = backend
+        .changes(&new, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     assert!(changes.commits.is_empty() && changes.uncommitted.is_empty());
     assert!(
         backend.init(worktree).is_err(),
@@ -1191,7 +1259,9 @@ fn a_new_branch_is_checked_out_and_switched_back_from(backend: &dyn GitBackend, 
         repository.worktrees[0].branch.clone()
     };
     let first = branch().expect("the worktree is on a branch");
-    let allowed = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let allowed = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
     let new = Checkout::New("contract/new".into());
     let created = backend.check_out(worktree, Trusted, &new);
     if !as_ruled(created, allowed.can_start_branch(), "making a branch") {
@@ -1406,7 +1476,11 @@ fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_done(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
-    let changes = || backend.changes(worktree, Trusted, 0, None).unwrap();
+    let changes = || {
+        backend
+            .changes(worktree, Trusted, Earlier::up_to(0), None)
+            .unwrap()
+    };
     let repository = backend.repository(worktree, Trusted).unwrap();
     let own = repository.worktrees[0].branch.clone();
     let own = own.expect("the worktree is on a branch");
@@ -1599,7 +1673,7 @@ fn a_written_theme_reads_back_and_is_never_replaced(backend: &dyn ConfigBackend)
 fn files_are_what_is_on_disk(backend: &dyn GitBackend, worktree: &Path) {
     let listed = backend.files(worktree, Trusted).unwrap();
     for file in backend
-        .changes(worktree, Trusted, 0, None)
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
         .unwrap()
         .uncommitted
     {

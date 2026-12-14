@@ -279,7 +279,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        GitBackend as _, Trust, Version,
+        Earlier, GitBackend as _, Trust, Version,
         fixtures::{self, FakeGit},
     };
 
@@ -336,7 +336,9 @@ mod tests {
 
         /// The stashes Git has, and those the changes list.
         fn stashes(&self, cx: &mut TestAppContext) -> (usize, usize) {
-            let git = self.git.changes(&self.root, Trust::Trusted, 0, None);
+            let git = self
+                .git
+                .changes(&self.root, Trust::Trusted, Earlier::up_to(0), None);
             let listed = self.projects.read_with(cx, |projects, _| {
                 projects.changes(&self.root).unwrap().stashes.len()
             });

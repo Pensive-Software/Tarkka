@@ -74,6 +74,7 @@ fn main() {
             .detach();
 
             ui::follow_base_branches(projects.clone(), cx);
+            ui::follow_merge_commits(projects.clone(), cx);
             ui::follow_language_servers(projects.clone(), cx);
             projects.update(cx, |projects, cx| {
                 projects.set_language_servers(language_servers, cx)

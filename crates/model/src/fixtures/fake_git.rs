@@ -21,10 +21,10 @@ use gpui::SharedString;
 use super::changes;
 use super::states::State;
 use crate::{
-    Base, Branch, Changes, Checkout, ConflictSides, FileKey, FileSource, FileVersions, FixtureGap,
-    GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch, Repository,
-    Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version,
-    Worktree, WorktreeFiles, clock,
+    Base, Branch, Changes, Checkout, ConflictSides, Earlier, FileKey, FileSource, FileVersions,
+    FixtureGap, GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch,
+    Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream,
+    Version, Worktree, WorktreeFiles, clock,
 };
 use worktree::git_order;
 pub(super) use worktree::{Described, FakeWorktree, Recorded, SetAside, set};
@@ -501,7 +501,9 @@ impl FakeGit {
         allows: fn(&Changes) -> bool,
         refused: &str,
     ) -> Result<()> {
-        if !self.in_worktree(worktree, |state| Ok(allows(&state.changes(0))))? {
+        if !self.in_worktree(worktree, |state| {
+            Ok(allows(&state.changes(Earlier::up_to(0))))
+        })? {
             bail!("{refused}");
         }
         Ok(())
@@ -519,7 +521,7 @@ impl GitBackend for FakeGit {
             let Some(state) = states.get(&worktree.path) else {
                 continue;
             };
-            worktree.uncommitted = state.changes(0).uncommitted.len();
+            worktree.uncommitted = state.changes(Earlier::up_to(0)).uncommitted.len();
             if worktree.branch.is_none() {
                 worktree.commits_only_here = state.commits.len();
             }
@@ -558,7 +560,7 @@ impl GitBackend for FakeGit {
         &self,
         worktree: &Path,
         trust: Trust,
-        earlier: usize,
+        earlier: Earlier,
         base: Option<&str>,
     ) -> Result<Changes> {
         let repository = self.sample(worktree)?;
@@ -1190,7 +1192,9 @@ mod tests {
     #[test]
     fn keeps_the_contract_for_a_merge_commit() {
         let (git, harbor) = (FakeGit::default(), Path::new(HARBOR_ROOT));
-        let changes = git.changes(harbor, Trust::Trusted, 0, None).unwrap();
+        let changes = git
+            .changes(harbor, Trust::Trusted, Earlier::up_to(0), None)
+            .unwrap();
         let conflicted = changes
             .uncommitted
             .iter()
@@ -1215,7 +1219,9 @@ mod tests {
     fn every_sample_project_has_changes_with_versions() {
         let git = FakeGit::default();
         for root in roots() {
-            let changes = git.changes(&root, Trust::Trusted, 0, None).unwrap();
+            let changes = git
+                .changes(&root, Trust::Trusted, Earlier::up_to(0), None)
+                .unwrap();
             let name = root.display();
             assert!(!changes.uncommitted.is_empty(), "{name} has no files");
             assert!(!changes.commits.is_empty(), "{name} has no commits");
@@ -1282,7 +1288,7 @@ mod tests {
     /// project file and the editor samples.
     fn paths_read(git: &FakeGit, worktree: &Path) -> Vec<PathBuf> {
         let changes = git
-            .changes(worktree, Trust::Trusted, usize::MAX, None)
+            .changes(worktree, Trust::Trusted, Earlier::up_to(usize::MAX), None)
             .unwrap();
         let committed = changes.commits.iter().flat_map(|it| it.files.iter());
         let changed = changes.uncommitted.iter().chain(committed);
@@ -1296,7 +1302,9 @@ mod tests {
         let git = FakeGit::default();
         let (main, linked) = (Path::new(TARKKA_ROOT), Path::new(TARKKA_LINKED));
         let paths = |worktree| -> Vec<PathBuf> {
-            let changes = git.changes(worktree, Trust::Trusted, 0, None).unwrap();
+            let changes = git
+                .changes(worktree, Trust::Trusted, Earlier::up_to(0), None)
+                .unwrap();
             changes
                 .uncommitted
                 .into_iter()
@@ -1306,7 +1314,7 @@ mod tests {
         let stashed = paths(main);
         git.stash(main, Trust::Trusted, "moved").unwrap();
         let sha = git
-            .changes(linked, Trust::Trusted, 0, None)
+            .changes(linked, Trust::Trusted, Earlier::up_to(0), None)
             .unwrap()
             .stashes[0]
             .sha
@@ -1320,7 +1328,12 @@ mod tests {
     #[test]
     fn the_mid_merge_sample_has_a_rename_and_a_conflict() {
         let changes = FakeGit::default()
-            .changes(Path::new(HARBOR_ROOT), Trust::Trusted, 0, None)
+            .changes(
+                Path::new(HARBOR_ROOT),
+                Trust::Trusted,
+                Earlier::up_to(0),
+                None,
+            )
             .unwrap();
         let has = |status| {
             changes

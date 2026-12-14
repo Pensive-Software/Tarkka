@@ -43,8 +43,8 @@ pub use document::{
 };
 pub(crate) use generation::Ticket;
 pub use git::{
-    Checkout, ConflictSides, GitBackend, Identity, Merged, Prompts, Reconcile, Repository, Restore,
-    Restored, remote_key,
+    Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts, Reconcile, Repository,
+    Restore, Restored, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use language::{Comment, TokenRole, TokenSpan};

@@ -14,6 +14,7 @@ mod files;
 pub(crate) mod files_options;
 mod files_panel;
 mod main_view;
+pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod new_file;
