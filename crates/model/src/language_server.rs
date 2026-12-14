@@ -106,6 +106,13 @@ pub trait LanguageSession: Send + Sync {
 
     /// Whether its process is still running. A stopped session never starts again.
     fn is_running(&self) -> bool;
+
+    /// Tells the server files in the worktree may have changed on disk: the ones in `paths`,
+    /// relative to the worktree, or any file when it's `None`. Servers that watch the worktree
+    /// themselves, as language server processes do, ignore it.
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        let _ = paths;
+    }
 }
 
 /// A file open in a session. Requests ask about the text of the last [`Self::change`].

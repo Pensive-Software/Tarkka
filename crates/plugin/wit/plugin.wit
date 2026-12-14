@@ -1,0 +1,197 @@
+/// The interface between Tarkka and its plugins.
+///
+/// A plugin is a WebAssembly component built against the `plugin` world. It also gets WASI 0.2's
+/// filesystem, clocks and random numbers, so a Rust plugin built for wasm32-wasip2 can use `std`,
+/// but it sees only the folders Tarkka lends it, and it can't run programs or open sockets.
+///
+/// Every offset and span is in UTF-8 bytes, in the text Tarkka last gave the plugin for that
+/// file, so neither side converts positions. Paths are relative to the worktree and separated by
+/// `/`.
+package tarkka:plugin@0.1.0;
+
+/// What a plugin can ask of Tarkka, whatever it adds.
+interface host {
+    enum log-level {
+        error,
+        warning,
+        info,
+        debug,
+    }
+
+    /// Writes `message` to Tarkka's log, with the plugin's name.
+    log: func(level: log-level, message: string);
+}
+
+/// The values language servers and Tarkka exchange.
+interface language-types {
+    /// A half-open range of bytes.
+    record span {
+        start: u32,
+        end: u32,
+    }
+
+    enum severity {
+        error,
+        warning,
+        information,
+        hint,
+    }
+
+    record diagnostic {
+        span: span,
+        severity: severity,
+        message: string,
+        /// What reported it, such as `javac` or an inspection's name.
+        source: option<string>,
+    }
+
+    enum inlay-hint-kind {
+        /// An inferred type, such as `: List<String>` after a variable.
+        %type,
+        /// A parameter's name, before the argument it names.
+        parameter,
+        other,
+    }
+
+    /// Text the editor shows at one offset without it being in the file.
+    record inlay-hint {
+        offset: u32,
+        /// What shows, with any padding wanted included.
+        label: string,
+        kind: inlay-hint-kind,
+        /// The whole label, when `label` shortens it.
+        tooltip: option<string>,
+    }
+
+    record hover {
+        /// The symbol it's about.
+        span: option<span>,
+        /// Markdown, with code in fenced blocks.
+        markdown: string,
+    }
+
+    /// Where a symbol is defined.
+    record location {
+        /// Relative to the worktree.
+        path: string,
+        /// The byte its name starts at, in Tarkka's copy of the file when it's open there, or
+        /// else the file on disk.
+        offset: u32,
+    }
+
+    /// How a name or word is colored. Tarkka's syntax colors keywords, literals and punctuation
+    /// already, so a server can leave them out.
+    enum token-role {
+        keyword,
+        %string,
+        number,
+        comment,
+        %type,
+        abstract-class,
+        %interface,
+        %enum,
+        function,
+        function-call,
+        method,
+        static-method,
+        abstract-method,
+        method-call,
+        variable,
+        parameter,
+        property,
+        constant,
+        annotation,
+        type-parameter,
+        operator,
+        plain,
+        tag,
+        tag-attribute,
+        tag-value,
+        captured-variable,
+    }
+
+    record token {
+        span: span,
+        role: token-role,
+    }
+
+    /// One of a server's options, as `plugin.toml` declares them.
+    record option-value {
+        key: string,
+        value: string,
+    }
+}
+
+/// What a language server tells Tarkka between calls.
+interface language-events {
+    use language-types.{diagnostic};
+
+    /// Every problem in the open file at `path`, as of the text it had at `revision`, replacing
+    /// the ones published before.
+    publish-diagnostics: func(path: string, revision: u64, diagnostics: list<diagnostic>);
+
+    /// The analysis changed without an edit, such as when the project finished loading, so
+    /// hints and tokens Tarkka asked for before are out of date.
+    refresh: func();
+}
+
+/// Analysis of one language's files, as `[[language_server]]` tables in `plugin.toml` declare.
+interface language-server {
+    use language-types.{span, hover, location, inlay-hint, token, option-value};
+
+    /// One server running for one worktree, which it sees read-only at `/workspace`.
+    ///
+    /// Tarkka calls a server from one thread, one call at a time. Between calls it calls `work`
+    /// while that says more is waiting, so a server can index or check in steps.
+    resource server {
+        /// Starts the server `plugin.toml` calls `id`, with a value for each of its options, or
+        /// says why it can't. Tarkka shows the reason to the user.
+        start: static func(id: string, options: list<option-value>) -> result<server, string>;
+
+        /// Files in the worktree may have changed on disk, as by a checkout or another editor:
+        /// the ones in `paths`, relative to the worktree with `/` between folders, or any file
+        /// when it's none. An open file's text is still the one `change` last gave.
+        ///
+        /// Tarkka sends none whenever its window comes back to the front, so a server should check
+        /// cheaply, as by modification time, rather than start over.
+        files-changed: func(paths: option<list<string>>);
+
+        /// Opens the file at `path` in `language`, a language registry ID such as `java`, with
+        /// `text` as the server's copy until it's dropped. This is revision 0.
+        open: func(path: string, language: string, text: string) -> result<document, string>;
+
+        /// Does a step of background work, saying whether more is waiting. Tarkka stops calling
+        /// it when it says no, until its next call.
+        work: func() -> bool;
+    }
+
+    /// A file open in a server. Requests ask about the text of its last change.
+    resource document {
+        /// Replaces the server's copy with `text`, its `revision`.
+        change: func(revision: u64, text: string);
+
+        /// The file on disk now matches the server's copy.
+        saved: func();
+
+        /// What the server says about the symbol at `offset`.
+        hover: func(offset: u32) -> result<option<hover>, string>;
+
+        /// Where the symbol at `offset` is defined, when that's in the worktree.
+        definition: func(offset: u32) -> result<option<location>, string>;
+
+        /// The hints in `span`, in order.
+        inlay-hints: func(span: span) -> result<list<inlay-hint>, string>;
+
+        /// The colors for the names and words in the lines `span` touches, in order and without
+        /// overlaps.
+        semantic-tokens: func(span: span) -> result<list<token>, string>;
+    }
+}
+
+/// Everything a plugin can do. A plugin with nothing for an export still exports it: Tarkka only
+/// calls what `plugin.toml` says the plugin has.
+world plugin {
+    import host;
+    import language-events;
+    export language-server;
+}

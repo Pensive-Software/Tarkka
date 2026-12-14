@@ -1,6 +1,9 @@
 //! The language server backend: it starts rust-analyzer and tsgo over the Language Server
 //! Protocol, from the pinned releases it installs in a folder of its own. A server in a project,
 //! such as one in `node_modules`, never runs, as a repository under review could plant one.
+//!
+//! It also starts the servers plugins add, which run as WebAssembly in a sandbox. See the
+//! `plugin` crate.
 
 mod install;
 mod protocol;
@@ -13,7 +16,7 @@ use std::{
     io::BufReader,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{PoisonError, RwLock},
+    sync::{PoisonError, RwLock, RwLockReadGuard},
     thread,
 };
 
@@ -22,6 +25,7 @@ use futures::{FutureExt, channel::oneshot, future};
 use model::{
     LanguageGroup, LanguageServerBackend, ServerOptions, ServerProvider, Started, Starting,
 };
+use plugin::PluginServers;
 
 use install::Installs;
 use servers::{ServerCommand, ServerKind};
@@ -31,13 +35,35 @@ use session::Session;
 pub struct LanguageServers {
     /// Where servers are installed, if anywhere.
     folder: RwLock<Option<PathBuf>>,
+    plugins: RwLock<PluginServers>,
 }
 
 impl LanguageServers {
     pub fn new(folder: Option<PathBuf>) -> Self {
         Self {
             folder: RwLock::new(folder),
+            plugins: RwLock::default(),
         }
+    }
+
+    /// Adds the servers of the plugins installed in `folder`, returning why any plugin or server
+    /// was left out. Call it before [`LanguageServerBackend::providers`], which Settings reads
+    /// once.
+    pub fn load_plugins(&self, folder: &Path) -> Vec<anyhow::Error> {
+        let found = plugin::discover(folder);
+        let builtin: Vec<&str> = ServerKind::ALL.iter().map(|kind| kind.program()).collect();
+        let mut problems = found.problems;
+        problems.extend(
+            self.plugins
+                .write()
+                .unwrap_or_else(PoisonError::into_inner)
+                .add(found.plugins, &builtin),
+        );
+        problems
+    }
+
+    fn plugins(&self) -> RwLockReadGuard<'_, PluginServers> {
+        self.plugins.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Where servers are installed.
@@ -69,13 +95,19 @@ impl LanguageServerBackend for LanguageServers {
                 },
                 options: Vec::new(),
             })
+            .chain(self.plugins().providers())
             .collect()
     }
 
     /// Installing can wait minutes for a download or another Tarkka's install, so it runs on a
     /// thread of its own rather than holding one other work needs.
-    /// None of its servers has options yet.
-    fn start(&self, worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
+    /// None of its own servers has options yet. A plugin's get theirs as they start.
+    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
+        if self.plugins().has(provider) {
+            // Each plugin keeps its data next to the servers Tarkka installs.
+            let data = self.folder().map(|folder| folder.join(plugin::DATA));
+            return self.plugins().start(worktree, provider, options, data);
+        }
         let Some(kind) = ServerKind::named(provider) else {
             return future::ready(Err(anyhow!(
                 "Tarkka doesn't know a language server called {provider}"

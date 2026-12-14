@@ -327,8 +327,10 @@ impl Projects {
 
     /// Reads again what Git may have changed outside Tarkka, as a commit or checkout in a
     /// terminal does: the project's worktrees, branches and themes, and the changes and files of
-    /// the worktree at `worktree`, with its open uncommitted files. Each failure is reported.
+    /// the worktree at `worktree`, with its open uncommitted files. Each failure is reported. The
+    /// worktree's language servers hear that any file may have changed.
     pub fn refresh(&mut self, project: ProjectId, worktree: PathBuf, cx: &mut Context<Self>) {
+        self.language_server_files_changed(&worktree);
         self.read_repository(project, cx).detach();
         self.read_themes(project, cx).detach();
         self.read_changes(worktree.clone(), cx).detach();

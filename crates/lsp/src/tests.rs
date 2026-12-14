@@ -709,3 +709,44 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         assert_eq!(role(call - 1), Some(TokenRole::FunctionCall));
     }
 }
+
+#[test]
+fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
+    let plugins = tempfile::tempdir().unwrap();
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let copy = plugin::fixtures::install_test_plugin(&plugins.path().join("copy"));
+    let manifest = std::fs::read_to_string(copy.join("plugin.toml")).unwrap();
+    let renamed = manifest
+        .replace("id = \"test-plugin\"", "id = \"copy\"")
+        .replace("id = \"test-server\"", "id = \"tsgo\"");
+    std::fs::write(copy.join("plugin.toml"), renamed).unwrap();
+    // The copy is a plugin folder of its own.
+    std::fs::rename(&copy, plugins.path().join("copy-plugin")).unwrap();
+
+    let backend = LanguageServers::new(None);
+    let problems = backend.load_plugins(plugins.path());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].to_string().contains("tsgo"), "{}", problems[0]);
+    let ids: Vec<_> = backend.providers().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["rust-analyzer", "tsgo", "test-server"]);
+}
+
+#[test]
+fn a_plugin_server_keeps_the_contract() {
+    let (plugins, cache, worktree) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let backend = LanguageServers::new(Some(cache.path().to_path_buf()));
+    assert!(backend.load_plugins(plugins.path()).is_empty());
+    contract::language_server(
+        &backend,
+        worktree.path(),
+        "test-server",
+        Path::new("src/main.rs"),
+        ("fn main() {}\n", "// 🦀\nfn main() { todo!() }\n"),
+    );
+    assert!(cache.path().join(plugin::DATA).join("test-plugin").is_dir());
+}

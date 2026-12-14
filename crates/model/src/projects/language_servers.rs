@@ -274,6 +274,21 @@ impl Projects {
         }
     }
 
+    /// Tells each server running for `worktree` that any of its files may have changed on disk.
+    pub(super) fn language_server_files_changed(&self, worktree: &Path) {
+        let Some(servers) = &self.language_servers else {
+            return;
+        };
+        for ((at, _), slot) in &servers.sessions {
+            if at == worktree
+                && let Slot::Running(session) = slot
+                && session.is_running()
+            {
+                session.files_changed(None);
+            }
+        }
+    }
+
     /// Stops the servers of worktrees that are no longer trusted, closing the documents open in
     /// them first. A server stopped on purpose posts no notice.
     pub(super) fn stop_untrusted_language_servers(&mut self, cx: &mut Context<Self>) {
@@ -429,7 +444,7 @@ fn chosen_server(
 mod tests {
     use std::sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     };
 
     use futures::{
@@ -455,6 +470,8 @@ mod tests {
         gates: Mutex<Vec<oneshot::Sender<()>>>,
         /// Each session's running flag, and what says it stopped.
         stops: Mutex<Vec<(Arc<AtomicBool>, oneshot::Sender<String>)>>,
+        /// How many times any session heard files may have changed.
+        changes_heard: Arc<AtomicUsize>,
     }
 
     impl LanguageServerBackend for Controlled {
@@ -469,11 +486,17 @@ mod tests {
             let running = Arc::new(AtomicBool::new(true));
             let (stop, stopped) = oneshot::channel();
             self.stops.lock().unwrap().push((running.clone(), stop));
+            let changes_heard = self.changes_heard.clone();
             async move {
                 opened.await.ok();
                 let session = starting.await?.session;
+                let session = Stoppable {
+                    session,
+                    running,
+                    changes_heard,
+                };
                 Ok(Started {
-                    session: Arc::new(Stoppable { session, running }),
+                    session: Arc::new(session),
                     stopped,
                 })
             }
@@ -484,6 +507,7 @@ mod tests {
     struct Stoppable {
         session: Arc<dyn LanguageSession>,
         running: Arc<AtomicBool>,
+        changes_heard: Arc<AtomicUsize>,
     }
 
     impl LanguageSession for Stoppable {
@@ -499,6 +523,59 @@ mod tests {
         fn is_running(&self) -> bool {
             self.running.load(Ordering::Acquire)
         }
+
+        fn files_changed(&self, paths: Option<&[PathBuf]>) {
+            assert_eq!(paths, None, "Tarkka doesn't know which files changed");
+            self.changes_heard.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[gpui::test]
+    async fn refreshing_a_worktree_tells_its_servers_files_may_have_changed(
+        cx: &mut TestAppContext,
+    ) {
+        let servers = Arc::new(Controlled::default());
+        let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+        projects.update(cx, |projects, cx| {
+            projects.set_language_servers(servers.clone(), cx)
+        });
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: LANGUAGE_SAMPLE.into(),
+        };
+        projects
+            .update(cx, |projects, cx| {
+                projects.open_document(TARKKA_ROOT.into(), key, cx)
+            })
+            .await
+            .unwrap();
+        let project = projects.read_with(cx, |projects, _| {
+            let found = projects
+                .projects
+                .iter()
+                .find(|project| project.repository.root == Path::new(TARKKA_ROOT));
+            found.unwrap().id
+        });
+        let refresh = |worktree: &str, cx: &mut TestAppContext| {
+            projects.update(cx, |projects, cx| {
+                projects.refresh(project, worktree.into(), cx)
+            });
+            cx.run_until_parked();
+        };
+        let heard = || servers.changes_heard.load(Ordering::Relaxed);
+
+        // A server still starting has nothing to tell.
+        refresh(TARKKA_ROOT, cx);
+        assert_eq!(heard(), 0);
+
+        servers.gates.lock().unwrap().remove(0).send(()).unwrap();
+        cx.run_until_parked();
+        refresh(TARKKA_ROOT, cx);
+        assert_eq!(heard(), 1);
+
+        // Another worktree's refresh is none of its business.
+        refresh("/elsewhere", cx);
+        assert_eq!(heard(), 1);
     }
 
     #[gpui::test]
