@@ -1198,7 +1198,8 @@ mod tests {
     async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(
         cx: &mut TestAppContext,
     ) {
-        use pane_view::{Landing, SLIDE};
+        use components::PaneRow;
+        use pane_view::Landing;
 
         let (editor, cx) = three_panes_editor(cx).await;
         let sliding =
@@ -1210,7 +1211,7 @@ mod tests {
             editor.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
         });
         assert_eq!(sliding(cx), Some((ConflictSide::Theirs, Landing::Band(0))));
-        cx.executor().advance_clock(SLIDE);
+        cx.executor().advance_clock(PaneRow::SLIDE);
         cx.run_until_parked();
         assert_eq!(sliding(cx), None);
 

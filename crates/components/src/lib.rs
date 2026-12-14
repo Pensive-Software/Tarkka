@@ -8,6 +8,7 @@ mod button;
 mod button_group;
 mod card;
 mod command_palette;
+mod conflict_panes;
 mod conflict_row;
 mod context_menu;
 mod dialog;
@@ -69,6 +70,7 @@ pub use card::Card;
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
+pub use conflict_panes::{Pane, PaneGap, PaneHeads, PaneRow, SideLine, Unresolved};
 pub use conflict_row::{ConflictEdge, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind};
@@ -179,6 +181,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         timeline_row::mocks(),
         title_bar::mocks(),
         diff::mocks(),
+        conflict_panes::mocks(),
         conflict_row::mocks(),
         answer_buttons::mocks(),
         fade_text::mocks(),
