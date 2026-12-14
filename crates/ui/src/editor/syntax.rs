@@ -69,14 +69,17 @@ impl Editor {
             analysis: self.language_server_request(cx),
         });
         own.into_iter()
-            .chain(self.sides_syntax_request(cx))
+            .chain(
+                self.panes
+                    .syntax_request(|rows| self.rows_in_view(rows), cx),
+            )
             .filter(SyntaxRequest::asks)
             .collect()
     }
 
     /// The rows in view among the first `rows`, and those with [`PREFETCH_ROWS`] more each way.
     /// None when no row is in view.
-    pub(super) fn rows_in_view(&self, rows: usize) -> Option<(Range<usize>, Range<usize>)> {
+    fn rows_in_view(&self, rows: usize) -> Option<(Range<usize>, Range<usize>)> {
         let visible = self.visible_rows();
         let visible = visible.start.min(rows)..visible.end.min(rows);
         let around =
@@ -127,7 +130,7 @@ impl Editor {
             .filter_map(|side| {
                 let ranges = |rows: Range<usize>| {
                     let beside = match side {
-                        DocumentSide::New => self.merged_lines_beside(rows.clone()),
+                        DocumentSide::New => self.panes.merged_lines_beside(rows.clone()),
                         DocumentSide::Base => Vec::new(),
                     };
                     source_ranges(document, side, &self.rows[rows], &beside)
