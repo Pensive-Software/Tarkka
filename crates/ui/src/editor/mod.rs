@@ -4,6 +4,7 @@
 
 mod conflicts;
 mod definition;
+mod deleted_side;
 mod display_line;
 mod find;
 mod hover;
@@ -20,18 +21,20 @@ mod render;
 mod rows;
 mod saving;
 mod syntax;
+mod wrap;
 
 use std::ops::Range;
 
 use conflicts::Conflicts;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Subscription, Task, Window, px,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Refineable, ScrollEvent, Subscription, Task,
+    TextStyleRefinement, Window, px,
 };
 use hover::{HOVER_DELAY, HoverState};
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
-use theme::WindowTheme;
+use theme::{ActiveTheme, WindowTheme};
 
 pub use conflicts::{ConflictStep, ConflictsPassed, NextConflict, PreviousConflict};
 pub use definition::OpenDefinition;
@@ -47,12 +50,23 @@ use saving::AUTO_SAVE_DELAY;
 pub(crate) use saving::{CATEGORY, declare_settings};
 #[cfg(any(test, feature = "mocks"))]
 pub(crate) use saving::{SAVE, SaveMode};
+pub(crate) use wrap::declare_settings as declare_wrap_settings;
+use wrap::{Wrap, WrapIndent, WrappedLine};
 
 use crate::{
     list_splice::splice_changed,
     smooth_scroll::SmoothScroll,
     text_editing::{Selection, TextEditing, movement},
 };
+
+/// What Up and Down aim for, kept across shorter lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Goal {
+    /// A character column, on lines that don't wrap.
+    Column(usize),
+    /// A distance from the text's left edge, on lines that wrap.
+    X(Pixels),
+}
 
 /// How far past the viewport the list lays out rows, so scrolling doesn't show gaps.
 #[expect(
@@ -77,11 +91,12 @@ pub struct Editor {
     /// Glides `list` for the wheel.
     scroll: SmoothScroll<ListState>,
     selection: Selection,
-    /// The column Up and Down aim for, kept across short lines.
-    goal_column: Option<usize>,
+    goal: Option<Goal>,
     selecting: bool,
-    /// How far the text is scrolled sideways.
+    /// How far the text is scrolled sideways, which it never is while it wraps.
     scroll_x: Pixels,
+    /// How the lines wrapped when the editor last drew them, as its settings said then.
+    wrap: Option<Wrap>,
     /// Whether the next frame scrolls to show the cursor.
     autoscroll: bool,
     layouts: Layouts,
@@ -124,9 +139,10 @@ impl Editor {
             list,
             syntax_viewport: SyntaxViewport::default(),
             selection: Selection::default(),
-            goal_column: None,
+            goal: None,
             selecting: false,
             scroll_x: Pixels::ZERO,
+            wrap: Wrap::of(scope, cx),
             autoscroll: false,
             layouts: Layouts::default(),
             find: None,
@@ -197,7 +213,7 @@ impl Editor {
         self.selection = Selection::at(start.unwrap_or(first_change));
         self.link = None;
         self.definition = None;
-        self.goal_column = None;
+        self.goal = None;
         self.revealed.clear();
         self.conflicts = Conflicts::default();
         self.panes.forget_sides();
@@ -238,7 +254,7 @@ impl Editor {
     /// would, with the card's left edge `x` from the editor's.
     #[cfg(any(test, feature = "mocks"))]
     pub fn hover(&mut self, offset: usize, x: Pixels, cx: &mut Context<Self>) {
-        self.hover_offset(offset, x, std::time::Duration::ZERO, cx);
+        self.hover_offset(offset, x, 0, std::time::Duration::ZERO, cx);
     }
 
     fn text<'a>(&self, cx: &'a App) -> Option<&'a Rope> {
@@ -276,18 +292,27 @@ impl Editor {
             (None, Some(document)) => {
                 let document = document.read(cx);
                 let cursor = document.text().byte_to_line(self.selection.cursor());
+                // A file one side deleted shows whole, so its header says why there's no change
+                // to fold around.
+                let whole = self.deleted_side(cx).map(|_| 0..document.line_count());
+                let revealed: Vec<_> = self.revealed.iter().cloned().chain(whole).collect();
                 rows(
                     document.diff(),
                     document.line_count(),
                     self.mode,
-                    &self.revealed,
+                    &revealed,
                     Some(cursor),
                     self.conflicts.all(),
                 )
             }
             (None, None) => Vec::new(),
         };
-        splice_changed(&self.list, &self.rows, &rows, Row::as_tall_as);
+        // A wrapped line is as tall as its text makes it, so only the same row keeps its height.
+        if self.wrap.is_some() {
+            splice_changed(&self.list, &self.rows, &rows, Row::eq);
+        } else {
+            splice_changed(&self.list, &self.rows, &rows, Row::as_tall_as);
+        }
         self.rows = rows;
         // Which removed lines show, and so which of their matches count, follows the rows.
         self.search_removed(cx);
@@ -338,16 +363,47 @@ impl Editor {
         }
     }
 
-    /// The offset `rows` text rows away from the cursor, aiming for the goal column.
-    fn vertical(&mut self, rows: isize, cx: &App) -> Option<usize> {
+    /// The offset `rows` text rows away from the cursor, aiming for the goal column, or for the
+    /// goal's distance from the left edge on rows that wrap.
+    fn vertical(&mut self, rows: isize, window: &Window, cx: &App) -> Option<usize> {
         let text = self.text(cx)?;
         let cursor = self.selection.cursor();
         let line = text.byte_to_line(cursor);
-        let column = *self
-            .goal_column
-            .get_or_insert_with(|| movement::column(text, cursor));
         let lines: Vec<usize> = self.rows.iter().filter_map(Row::text_line).collect();
-        let here = lines.iter().position(|&shown| shown == line)?;
+        let mut here = lines.iter().position(|&shown| shown == line)?;
+        if let Some(mut wrapped) = self.wrapped(line, window, cx) {
+            let (mut row, x) = wrapped.position(cursor);
+            let x = match self.goal {
+                Some(Goal::X(goal)) => goal,
+                _ => x,
+            };
+            self.goal = Some(Goal::X(x));
+            for _ in 0..rows.unsigned_abs() {
+                if rows > 0 && row + 1 < wrapped.rows.count() {
+                    row += 1;
+                } else if rows < 0 && row > 0 {
+                    row -= 1;
+                } else {
+                    let next = here.checked_add_signed(rows.signum());
+                    let Some((at, &line)) = next.and_then(|at| Some((at, lines.get(at)?))) else {
+                        return Some(if rows > 0 { text.len_bytes() } else { 0 });
+                    };
+                    here = at;
+                    wrapped = self.wrapped(line, window, cx)?;
+                    row = if rows > 0 {
+                        0
+                    } else {
+                        wrapped.rows.count() - 1
+                    };
+                }
+            }
+            return Some(wrapped.offset_at(row, x));
+        }
+        let column = match self.goal {
+            Some(Goal::Column(column)) => column,
+            _ => movement::column(text, cursor),
+        };
+        self.goal = Some(Goal::Column(column));
         let target = here as isize + rows;
         if target < 0 {
             return Some(0);
@@ -358,6 +414,62 @@ impl Editor {
         }
     }
 
+    /// Takes up a change to the wrap settings, which changes every line's height.
+    fn follow_wrap(&mut self, cx: &App) {
+        let wrap = Wrap::of(self.scope, cx);
+        if wrap != self.wrap {
+            self.wrap = wrap;
+            self.scroll_x = Pixels::ZERO;
+            self.list.remeasure();
+        }
+    }
+
+    /// Where the rows after a wrapped line's first start, while lines wrap.
+    fn wrap_indent(&self) -> Option<WrapIndent> {
+        self.wrap.map(|wrap| wrap.indent)
+    }
+
+    /// Whether the gutter marks the rows after a wrapped line's first.
+    fn marks_rows(&self) -> bool {
+        self.wrap.is_some_and(|wrap| wrap.marks)
+    }
+
+    /// Line `line` of the text, laid out on rows as the editor draws it while lines wrap. `None`
+    /// while they don't, or before the editor has drawn a line to take the width from. Every run
+    /// of a drawn line has the same font, so one run of it shapes the line as it's drawn.
+    fn wrapped(&self, line: usize, window: &Window, cx: &App) -> Option<WrappedLine> {
+        let wrap = self.wrap?;
+        let width = self.layouts.borrow().first()?.bounds.size.width;
+        let document = self.document.as_ref()?.read(cx);
+        let theme = cx.theme();
+        let code = cx.density().code;
+        let mut style = window.text_style();
+        style.refine(&TextStyleRefinement {
+            font_family: Some(theme.fonts.code.clone()),
+            font_size: Some(code.size.into()),
+            font_weight: Some(code.weight),
+            line_height: Some(code.line_height.into()),
+            ..TextStyleRefinement::default()
+        });
+        let (start, text) = movement::line(document.text(), line);
+        let base = style.to_run(text.len());
+        let hints = render::hints(
+            document,
+            &self.syntax_viewport,
+            start,
+            &text,
+            &base,
+            &theme.colors,
+        );
+        let display = display_line::DisplayLine::compose(start, text, vec![base], &hints);
+        Some(line::wrapped_line(
+            display.into(),
+            Some((wrap.indent, width)),
+            &style,
+            window,
+        ))
+    }
+
     fn move_vertically(
         &mut self,
         rows: isize,
@@ -365,13 +477,13 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let goal = self.goal_column;
-        let Some(offset) = self.vertical(rows, cx) else {
+        let goal = self.goal;
+        let Some(offset) = self.vertical(rows, window, cx) else {
             return;
         };
-        let goal_column = self.goal_column.or(goal);
+        let goal = self.goal.or(goal);
         self.move_cursor(offset, select, window, cx);
-        self.goal_column = goal_column;
+        self.goal = goal;
     }
 
     /// Text rows that fit in the viewport, for Page Up and Page Down.
@@ -459,7 +571,7 @@ impl Editor {
             }
         });
         self.selection = Selection::at(range.start + text.len());
-        self.goal_column = None;
+        self.goal = None;
         self.reveal_cursor(cx);
     }
 
@@ -538,7 +650,7 @@ impl Editor {
             .iter()
             .find(|layout| position.y < layout.bounds.bottom())
             .or(layouts.last())?;
-        Some(layout.offset_at(position.x, self.scroll_x))
+        Some(layout.offset_at(position, self.scroll_x))
     }
 
     fn on_mouse_down(
@@ -567,7 +679,7 @@ impl Editor {
             let start = movement::previous_word(text, movement::next(text, offset));
             let end = movement::next_word(text, start);
             self.selection.select(start..end);
-            self.goal_column = None;
+            self.goal = None;
             window.notify_text_selection_changed(&self.focus_handle);
             cx.notify();
         } else {
@@ -600,7 +712,13 @@ impl Editor {
         }
         self.clear_hover(cx);
         let x = event.position.x - self.list.viewport_bounds().left();
-        self.hover_offset(offset, x, HOVER_DELAY, cx);
+        let row = self
+            .layouts
+            .borrow()
+            .iter()
+            .find(|layout| layout.bounds.contains(&event.position))
+            .map_or(0, |layout| layout.row_of(offset));
+        self.hover_offset(offset, x, row, HOVER_DELAY, cx);
     }
 
     /// The source character under `position`, from where lines were painted last frame.
@@ -609,16 +727,19 @@ impl Editor {
         let layout = layouts
             .iter()
             .find(|layout| layout.bounds.contains(&position))?;
-        layout.source_under(position.x, self.scroll_x)
+        layout.source_under(position, self.scroll_x)
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
     }
 
-    /// Scrolls the text sideways. The wheel layer glides it up and down.
+    /// Scrolls the text sideways, unless it wraps. The wheel layer glides it up and down.
     fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_hover(cx);
+        if self.wrap.is_some() {
+            return;
+        }
         let line_height = window
             .density(cx)
             .code
@@ -653,7 +774,7 @@ impl TextEditing for Editor {
         cx: &mut Context<Self>,
     ) {
         self.selection.move_cursor(offset, select);
-        self.goal_column = None;
+        self.goal = None;
         window.notify_text_selection_changed(&self.focus_handle);
         self.cursor_moved(cx);
     }
@@ -663,9 +784,34 @@ impl TextEditing for Editor {
             return;
         };
         self.selection.select(0..len);
-        self.goal_column = None;
+        self.goal = None;
         window.notify_text_selection_changed(&self.focus_handle);
         cx.notify();
+    }
+
+    /// On a wrapped line, the edge of the cursor's row first, then the line's.
+    fn line_edge(&self, text: &Rope, offset: usize, end: bool, window: &Window, cx: &App) -> usize {
+        let line_edge = |offset| {
+            if end {
+                movement::end(text, offset)
+            } else {
+                movement::home(text, offset)
+            }
+        };
+        let Some(wrapped) = self.wrapped(text.byte_to_line(offset), window, cx) else {
+            return line_edge(offset);
+        };
+        let (row, _) = wrapped.position(offset);
+        let row_edge = match end {
+            true if row + 1 < wrapped.rows.count() => wrapped.row_end(row),
+            false if row > 0 => wrapped.offset_at(row, Pixels::ZERO),
+            _ => return line_edge(offset),
+        };
+        if row_edge == offset {
+            line_edge(offset)
+        } else {
+            row_edge
+        }
     }
 
     fn replace(
@@ -1031,32 +1177,32 @@ mod tests {
         assert_eq!(text(&editor, cx), original);
     }
 
-    fn goal_column(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Option<usize> {
-        editor.read_with(cx, |editor, _| editor.goal_column)
+    fn goal(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Option<Goal> {
+        editor.read_with(cx, |editor, _| editor.goal)
     }
 
     #[gpui::test]
-    async fn left_or_right_on_a_selection_forgets_the_goal_column(cx: &mut TestAppContext) {
+    async fn left_or_right_on_a_selection_forgets_the_goal(cx: &mut TestAppContext) {
         let (editor, _, cx) = editor(cx).await;
         for key in ["left", "right"] {
             cx.simulate_keystrokes("shift-down");
-            assert!(goal_column(&editor, cx).is_some());
+            assert!(goal(&editor, cx).is_some());
             cx.simulate_keystrokes(key);
-            assert_eq!(goal_column(&editor, cx), None, "after {key}");
+            assert_eq!(goal(&editor, cx), None, "after {key}");
         }
     }
 
-    /// Sets a goal column with Down, then checks that `step` forgets it.
-    fn forgets_the_goal_column(
+    /// Sets a goal with Down, then checks that `step` forgets it.
+    fn forgets_the_goal(
         editor: &Entity<Editor>,
         cx: &mut VisualTestContext,
         name: &str,
         step: impl FnOnce(&mut VisualTestContext),
     ) {
         cx.simulate_keystrokes("down");
-        assert!(goal_column(editor, cx).is_some());
+        assert!(goal(editor, cx).is_some());
         step(cx);
-        assert_eq!(goal_column(editor, cx), None, "after {name}");
+        assert_eq!(goal(editor, cx), None, "after {name}");
     }
 
     #[gpui::test]
@@ -1064,7 +1210,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the test clicks at window pixels"
     )]
-    async fn clicks_undo_and_select_all_forget_the_goal_column(cx: &mut TestAppContext) {
+    async fn clicks_undo_and_select_all_forget_the_goal(cx: &mut TestAppContext) {
         let (editor, _, cx) = editor(cx).await;
         cx.simulate_input("x");
         let inside = editor.read_with(cx, |editor, _| {
@@ -1072,10 +1218,10 @@ mod tests {
             let row = layouts.first().unwrap();
             point(px(300.), row.bounds.center().y)
         });
-        forgets_the_goal_column(&editor, cx, "click", |cx| {
+        forgets_the_goal(&editor, cx, "click", |cx| {
             crate::test_support::click(cx, inside)
         });
-        forgets_the_goal_column(&editor, cx, "double click", |cx| {
+        forgets_the_goal(&editor, cx, "double click", |cx| {
             cx.simulate_event(MouseDownEvent {
                 button: MouseButton::Left,
                 position: inside,
@@ -1085,17 +1231,54 @@ mod tests {
             });
             cx.simulate_mouse_up(inside, MouseButton::Left, Modifiers::none());
         });
-        forgets_the_goal_column(&editor, cx, "undo", |cx| {
+        forgets_the_goal(&editor, cx, "undo", |cx| {
             cx.simulate_keystrokes(&secondary("z"))
         });
-        forgets_the_goal_column(&editor, cx, "select all", |cx| {
+        forgets_the_goal(&editor, cx, "select all", |cx| {
             cx.simulate_keystrokes(&secondary("a"))
         });
-        forgets_the_goal_column(&editor, cx, "an input method's selection", |cx| {
+        forgets_the_goal(&editor, cx, "an input method's selection", |cx| {
             editor.update_in(cx, |editor, window, cx| {
                 editor.set_selected_text_range(0..1, window, cx)
             })
         });
+    }
+
+    #[gpui::test]
+    async fn keys_move_by_row_on_a_wrapped_line(cx: &mut TestAppContext) {
+        let (editor, _, cx) = editor(cx).await;
+        let long = "word ".repeat(100);
+        cx.simulate_input(&format!("{long}\n"));
+        cx.simulate_keystrokes(&secondary("home"));
+        let at = |cx: &mut VisualTestContext| {
+            editor.read_with(cx, |editor, _| {
+                let cursor = editor.selection.cursor();
+                let layouts = editor.layouts.borrow();
+                let layout = layouts.iter().find(|layout| layout.line == 0).unwrap();
+                (cursor, layout.row_of(cursor))
+            })
+        };
+        // Down stays on the line, at the start of its next row.
+        cx.simulate_keystrokes("down");
+        let (start, row) = at(cx);
+        assert_eq!((row, &long[start - 1..start]), (1, " "));
+        // End stops on the row's last character, then goes on to the line's end.
+        cx.simulate_keystrokes("end");
+        let (end, row) = at(cx);
+        assert_eq!((row, &long[end..end + 1]), (1, " "));
+        cx.simulate_keystrokes("end");
+        assert_eq!(at(cx).0, long.len());
+        let (_, last) = at(cx);
+        assert!(last > 1);
+        // Home goes back to the start of the row, then of the line.
+        cx.simulate_keystrokes("home");
+        let (start, row) = at(cx);
+        assert_eq!((row, &long[start - 1..start]), (last, " "));
+        cx.simulate_keystrokes("home");
+        assert_eq!(at(cx), (0, 0));
+        // Up from the next line lands on the last row, not the first.
+        cx.simulate_keystrokes("end end down home up");
+        assert_eq!(at(cx).1, last);
     }
 
     #[gpui::test]
@@ -1349,8 +1532,8 @@ mod tests {
         let (over, beside, hinted) = editor.read_with(cx, |editor, _| {
             let layouts = editor.layouts.borrow();
             let layout = layouts.iter().find(|layout| layout.line == line).unwrap();
-            let y = layout.bounds.center().y;
-            let x = layout.x_of(call + 1, editor.scroll_x);
+            let at = layout.position_of(call + 1, editor.scroll_x);
+            let (x, y) = (at.x, at.y + layout.line_height() / 2.);
             let end = layout.bounds.right() - layout.bounds.size.width / 10.;
             let hinted = layouts
                 .iter()
@@ -1417,10 +1600,8 @@ mod tests {
             let line = editor.text(cx).unwrap().byte_to_line(call);
             let layouts = editor.layouts.borrow();
             let layout = layouts.iter().find(|layout| layout.line == line).unwrap();
-            point(
-                layout.x_of(call + 1, editor.scroll_x),
-                layout.bounds.center().y,
-            )
+            let at = layout.position_of(call + 1, editor.scroll_x);
+            point(at.x, at.y + layout.line_height() / 2.)
         });
         let ctrl = cx.update(|_, cx| Modifiers::secondary_key(cx));
         let link =

@@ -112,7 +112,8 @@ impl PaneRow {
     }
 
     /// Fills the row as part of a conflict's band, edged above when it's the band's `top` row
-    /// and under when it's the `bottom` one.
+    /// and under when it's the `bottom` one. The result's [`DiffRow`] should
+    /// [`grow`](DiffRow::grow), so its bar runs down a row a side's longer line makes taller.
     pub fn band(mut self, top: bool, bottom: bool) -> Self {
         self.band = Some((top, bottom));
         self
@@ -139,6 +140,14 @@ impl RenderOnce for PaneRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let (top, bottom) = self.band.unwrap_or_default();
+        let in_band = self.band.is_some();
+        // Under a line shorter than the row, shaded like a gap, unless the band's fill shows.
+        let gap = || {
+            div()
+                .flex_1()
+                .w_full()
+                .when(!in_band, |gap| gap.bg(colors.surface_panel))
+        };
         let edge = || {
             div()
                 .absolute()
@@ -147,7 +156,14 @@ impl RenderOnce for PaneRow {
                 .h(HAIRLINE)
                 .bg(colors.warning_outline)
         };
-        let pane = || div().flex_1().min_w_0().border_color(colors.border_subtle);
+        let pane = || {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .border_color(colors.border_subtle)
+        };
         let crossing = self.crossing.map(|Crossing { id, from, line }| {
             let height = cx.density().code.line_height;
             // Theirs starts past the slot its buttons are in.
@@ -159,7 +175,7 @@ impl RenderOnce for PaneRow {
                 .absolute()
                 .top_0()
                 .w(relative(1. / 3.))
-                .h(height)
+                .min_h(height)
                 .bg(colors.surface_app)
                 .child(
                     div()
@@ -175,17 +191,21 @@ impl RenderOnce for PaneRow {
         });
         let result = pane().border_l_1().child(
             div()
+                .flex()
+                .flex_col()
+                .flex_1()
                 .when(crossing.is_some(), |result| result.invisible())
-                .child(self.result),
+                .child(self.result)
+                .when(!in_band, |result| result.child(gap())),
         );
         div()
             .relative()
             .flex()
             .w_full()
-            .when(self.band.is_some(), |row| row.bg(colors.conflict_fill))
-            .child(pane().child(self.ours))
+            .when(in_band, |row| row.bg(colors.conflict_fill))
+            .child(pane().child(self.ours).child(gap()))
             .child(result)
-            .child(pane().border_l_1().child(self.theirs))
+            .child(pane().border_l_1().child(self.theirs).child(gap()))
             .when(top, |row| row.child(edge().top_0()))
             .when(bottom, |row| row.child(edge().bottom_0()))
             .children(crossing)
@@ -216,6 +236,12 @@ impl SideLine {
         }
     }
 
+    /// Marks each row after the first in the number column, for a line that wraps.
+    pub fn marks(mut self, marks: bool) -> Self {
+        self.line = self.line.marks(marks);
+        self
+    }
+
     /// Fills the slot, as the first line of a conflict does with the side's answer buttons.
     pub fn answers(mut self, answers: impl IntoElement) -> Self {
         self.answers = Some(answers.into_any_element());
@@ -231,12 +257,13 @@ impl RenderOnce for SideLine {
             .items_center()
             .justify_center()
             .w(answer_slot(cx))
+            .h(cx.density().code.line_height)
             .children(self.answers);
         let line = div().flex_1().min_w_0().child(self.line);
         div()
             .flex()
             .w_full()
-            .h(cx.density().code.line_height)
+            .min_h(cx.density().code.line_height)
             .cursor(CursorStyle::Arrow)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .map(|row| match self.pane {
@@ -283,7 +310,7 @@ impl RenderOnce for Unresolved {
         div()
             .flex()
             .items_center()
-            .h_full()
+            .h(cx.density().code.line_height)
             .font_family(theme.fonts.ui.clone())
             .typeset(cx.density().small)
             .text_color(theme.colors.text_faint)
@@ -296,11 +323,12 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     use crate::{Answer, AnswerButtons, IconName};
 
     /// A conflict in the three panes, with ours `answered` and theirs waiting, or theirs `crossing`
-    /// into the result.
+    /// into the result. Panes too slim for their lines `wrap` them.
     #[derive(IntoElement)]
     struct Sample {
         answered: Option<Answer>,
         crossing: bool,
+        wrap: bool,
     }
 
     impl RenderOnce for Sample {
@@ -321,10 +349,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             };
             let accepted = self.answered == Some(Answer::Accepted);
             let first_band = if accepted {
-                result(LineKind::Conflict, None, "    size.round()").into_any_element()
+                result(LineKind::Conflict, None, "    size.round()")
+                    .grow(true)
+                    .into_any_element()
             } else {
                 DiffRow::new(LineKind::Conflict, None, Unresolved)
                     .narrow(true)
+                    .grow(true)
                     .into_any_element()
             };
             let first = PaneRow::new(
@@ -344,9 +375,9 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 first.crossing("crossing", Pane::Theirs, "    let size = size.max(MIN);")
             });
             div()
-                .w(dp(900.))
+                .w(if self.wrap { dp(720.) } else { dp(900.) })
                 .py_1()
-                .whitespace_nowrap()
+                .when(!self.wrap, |panes| panes.whitespace_nowrap())
                 .font_family(theme.fonts.code.clone())
                 .typeset(cx.density().code)
                 .text_color(theme.colors.text)
@@ -380,7 +411,9 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .child(
                     PaneRow::new(
                         PaneGap::new().in_band(true),
-                        DiffRow::new(LineKind::Conflict, None, div()).narrow(true),
+                        DiffRow::new(LineKind::Conflict, None, div())
+                            .narrow(true)
+                            .grow(true),
                         side(
                             Pane::Theirs,
                             LineKind::Conflict,
@@ -398,8 +431,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         }
     }
 
-    fn sample(answered: Option<Answer>, crossing: bool) -> AnyElement {
-        Sample { answered, crossing }.into_any_element()
+    fn sample(answered: Option<Answer>, crossing: bool, wrap: bool) -> AnyElement {
+        Sample {
+            answered,
+            crossing,
+            wrap,
+        }
+        .into_any_element()
     }
 
     vec![
@@ -407,17 +445,27 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             crate::Gallery::new("Conflict panes")
                 .section(
                     "A conflict lined up with each side",
-                    [("Both sides waiting", sample(None, false))],
+                    [("Both sides waiting", sample(None, false, false))],
                 )
                 .section(
                     "Once a side has its answer",
                     [
-                        ("Ours accepted", sample(Some(Answer::Accepted), false)),
-                        ("Theirs crossing into the result", sample(None, true)),
+                        (
+                            "Ours accepted",
+                            sample(Some(Answer::Accepted), false, false),
+                        ),
+                        ("Theirs crossing into the result", sample(None, true, false)),
                     ],
+                )
+                .section(
+                    "Lines that wrap",
+                    [(
+                        "A row is as tall as its tallest line, shaded under the shorter ones",
+                        sample(None, false, true),
+                    )],
                 )
                 .into_any_element()
         })
-        .size(1000., 760.),
+        .size(1000., 1060.),
     ]
 }

@@ -323,6 +323,19 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// Drops the save auto-save is waiting to make, for a file about to be deleted. The edits
+    /// stay unsaved, and the next one waits again.
+    pub fn cancel_pending_save(&mut self) {
+        self.save_timer = None;
+    }
+
+    /// Lets go of the edits that aren't saved, writing nothing, for a file that was deleted.
+    /// The text stays until the file is read again.
+    pub fn discard_edits(&mut self) {
+        self.cancel_pending_save();
+        self.saved_revision = self.revision;
+    }
+
     /// Whether the file changed on disk while it had edits, so saving would overwrite someone
     /// else's change.
     pub fn has_conflict(&self) -> bool {

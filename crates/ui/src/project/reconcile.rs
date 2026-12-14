@@ -124,8 +124,11 @@ impl ProjectView {
         )
     }
 
-    /// Esc takes back the question Abort asks.
+    /// Esc takes back the question Abort or Delete asks.
     pub(super) fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
+        if self.disarm_delete(cx) {
+            return;
+        }
         if !self.abort_armed {
             return cx.propagate();
         }
@@ -213,14 +216,7 @@ mod tests {
         Entity<Projects>,
         &'a mut VisualTestContext,
     ) {
-        crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::trusting(Arc::new(git)));
-        let open = projects.update(cx, |projects, cx| projects.open(root.into(), cx));
-        let project = open.await.unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ProjectView::new(projects.clone(), project, root.into(), window, cx)
-        });
-        cx.run_until_parked();
+        let (view, projects, _, cx) = crate::test_support::project_window_on(git, root, cx).await;
         (view, projects, cx)
     }
 

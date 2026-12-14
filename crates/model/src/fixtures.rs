@@ -47,6 +47,10 @@ pub const HARBOR: ProjectId = ProjectId(1);
 pub const HARBOR_ROOT: &str = "~/code/harbor";
 /// The file in [`HARBOR_ROOT`] that two conflicts are left in.
 pub const CONFLICTED_SAMPLE: &str = "src/gui/scale.rs";
+/// A file harbor's branch changed and master deleted, in [`deleted_side_projects`].
+pub const DELETED_ON_THEIRS: &str = "src/gui/hidpi.rs";
+/// A file harbor's branch deleted and master changed, in [`deleted_side_projects`].
+pub const DELETED_ON_OURS: &str = "src/gui/font_cache.rs";
 pub const LANTERN: ProjectId = ProjectId(2);
 pub const GLYPH_UI: ProjectId = ProjectId(3);
 pub const DOTFILES: ProjectId = ProjectId(4);
@@ -68,6 +72,23 @@ pub fn leftover_projects() -> Projects {
     let mut projects = with_samples_read(projects_on(git));
     projects.insert_unmerged(HARBOR, unmerged);
     projects.insert_fetched(HARBOR, as_of() - Duration::from_secs(4 * 60));
+    projects
+}
+
+/// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
+/// which one side changed and the other deleted. With `rebase`, it's partway through
+/// [`rebasing`] in place of its merge.
+pub fn deleted_side_projects(rebase: bool) -> Projects {
+    let git = FakeGit::default();
+    if rebase {
+        git.start_rebase(Path::new(HARBOR_ROOT), rebasing());
+    }
+    git.delete_on_each_side(Path::new(HARBOR_ROOT));
+    let changes = git
+        .changes(Path::new(HARBOR_ROOT), Trust::Trusted, usize::MAX, None)
+        .expect("a sample repository");
+    let mut projects = with_samples_read(projects_on(git));
+    projects.insert_changes(HARBOR_ROOT.into(), Load::Ready(changes));
     projects
 }
 
@@ -196,6 +217,7 @@ pub fn discarded_projects(discarded: fn(&FileChange) -> bool) -> Projects {
 pub fn rebasing() -> Rebasing {
     Rebasing {
         onto: "origin/morgan/ui-scaling".into(),
+        commit: "a3f19c2".into(),
         step: 1,
         total: 3,
         message: "feat: scale the GUI with the display".into(),
