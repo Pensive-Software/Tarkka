@@ -314,6 +314,13 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// Lets go of the edits that aren't saved, writing nothing, for a file about to be deleted.
+    /// The text stays until the file is read again.
+    pub fn discard_edits(&mut self) {
+        self.save_timer = None;
+        self.saved_revision = self.revision;
+    }
+
     /// Whether the file changed on disk while it had edits, so saving would overwrite someone
     /// else's change.
     pub fn has_conflict(&self) -> bool {

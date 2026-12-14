@@ -7,7 +7,8 @@ use std::{ops::Range, time::Duration};
 use components::{Answer, AnswerButtons, DiffRow, IconName, LineKind, SideName};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, CursorStyle, ElementId, Entity,
-    MouseButton, Subscription, Task, WeakEntity, Window, div, ease_out_quint, prelude::*, relative,
+    MouseButton, SharedString, Subscription, Task, WeakEntity, Window, div, ease_out_quint,
+    prelude::*, relative,
 };
 use model::{ConflictSide, Document, DocumentSide, SyntaxViewport};
 use serde::{Deserialize, Serialize};
@@ -83,7 +84,9 @@ pub(crate) fn declare_settings(cx: &mut App) {
 #[derive(Default)]
 pub(super) struct PaneView {
     /// The conflicted file's two sides, ours as the document's base and theirs as its text.
-    sides: Option<Entity<Document>>,
+    pub(super) sides: Option<Entity<Document>>,
+    /// Where each side comes from, ours then theirs, while Git is partway through something.
+    pub(super) places: Option<[SharedString; 2]>,
     viewport: SyntaxViewport,
     /// The rows, and the lines they were lined up from, while the panes show.
     aligned: Option<(model::LinesStamp, Panes)>,
@@ -102,6 +105,7 @@ impl PaneView {
     pub(super) fn forget_sides(&mut self) {
         *self = Self {
             narrow: self.narrow,
+            places: self.places.take(),
             ..Self::default()
         };
     }
@@ -117,6 +121,15 @@ impl Editor {
         self.panes.sides = sides;
         self.panes.aligned = None;
         self.update_rows(cx);
+    }
+
+    /// Says where each side of a conflict comes from, ours then theirs, as
+    /// `InProgress::sides` gives them. None while Git isn't partway through anything.
+    pub fn set_side_places(&mut self, places: Option<[SharedString; 2]>, cx: &mut Context<Self>) {
+        if self.panes.places != places {
+            self.panes.places = places;
+            cx.notify();
+        }
     }
 
     /// Whether the conflicted file's sides are read, so the panes can show.
@@ -249,7 +262,13 @@ impl Editor {
         self.panes.aligned.as_ref()?;
         let colors = &cx.theme().colors;
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
-        let [ours, theirs] = self.panes.names.clone();
+        // Without marker lines to name them, the sides are named as the markers would.
+        let [ours, theirs] = match &self.panes.places {
+            Some([_, theirs]) if self.panes.names.iter().all(String::is_empty) => {
+                ["HEAD".to_owned(), theirs.to_string()]
+            }
+            _ => self.panes.names.clone(),
+        };
         let result = SideName::new("Result", file.to_string_lossy().into_owned())
             .color(|colors| colors.text_strong);
         let head = |name: SideName| {
@@ -314,7 +333,14 @@ impl Editor {
                 .bg(colors.warning_outline)
         };
         let pane = || div().flex_1().min_w_0().border_color(colors.border_subtle);
-        let side = |cell, side| self.render_side_cell(cell, side, band, this, window, cx);
+        let deleted = self.deleted_side(cx);
+        let side = |cell, side| {
+            if deleted == Some(side) && index == 0 {
+                self.render_deleted_note(side, cx)
+            } else {
+                self.render_side_cell(cell, side, band, this, window, cx)
+            }
+        };
         // A line crossing from a side is drawn over the row, and the result's own shows once
         // it lands.
         let crossing = self.crossing(row).and_then(|(from, line, nth)| {

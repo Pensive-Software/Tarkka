@@ -52,6 +52,7 @@ pub fn git(backend: &dyn GitBackend, worktree: &Path) {
     a_committed_new_file_leaves_the_uncommitted_files(backend, worktree);
     a_stash_sets_a_created_file_aside_and_brings_it_back(backend, worktree);
     a_folder_lists_its_toml_files_as_last_written(backend, worktree);
+    a_deleted_file_leaves_the_disk_and_is_staged(backend, worktree);
 }
 
 /// Checks every cell of the table in [`states`]. `set_up` makes a backend with a worktree in the
@@ -625,6 +626,10 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
             backend.set_staged(worktree, Restricted, &all, false),
         ),
         (
+            "deleting a file",
+            backend.delete_file(worktree, Restricted, &all[0]),
+        ),
+        (
             "committing",
             backend.commit(worktree, Restricted, "Restricted"),
         ),
@@ -684,6 +689,27 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
         );
     }
     assert_eq!(read(Trusted), before);
+}
+
+/// Deleting a modified file takes it off the disk and stages its deletion.
+fn a_deleted_file_leaves_the_disk_and_is_staged(backend: &dyn GitBackend, worktree: &Path) {
+    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let modified = changes
+        .uncommitted
+        .iter()
+        .find(|file| file.status() == FileStatus::Modified && file.renamed_from.is_none());
+    let path = modified.expect("a file is modified").path.clone();
+    backend.delete_file(worktree, Trusted, &path).unwrap();
+    assert_eq!(
+        backend.read_file(worktree, &path).unwrap(),
+        Version::Missing
+    );
+    let changes = backend.changes(worktree, Trusted, 0, None).unwrap();
+    let file = changes.file(&path).expect("the deletion is uncommitted");
+    assert_eq!(
+        (file.status(), file.staging()),
+        (FileStatus::Deleted, Staging::Staged)
+    );
 }
 
 /// Staging all of the files, none of them, then one, shows that way when the changes are read.

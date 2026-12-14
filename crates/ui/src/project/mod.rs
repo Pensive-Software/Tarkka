@@ -5,6 +5,7 @@ pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
 mod changes_panel;
 mod conflicts;
+mod deleted_side;
 mod file_tree;
 mod files;
 pub(crate) mod files_options;
@@ -27,7 +28,7 @@ use std::{
     time::Duration,
 };
 
-use components::{Button, IconName, Rail, RailItem};
+use components::{Button, ConfirmState, IconName, Rail, RailItem};
 use gpui::{
     Anchor, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     SharedString, Subscription, Task, Window, actions, anchored, deferred, div, prelude::*,
@@ -253,11 +254,15 @@ pub struct ProjectView {
     resolving: Option<Subscription>,
     /// Whether Abort was pressed once, so it asks before it aborts.
     abort_armed: bool,
+    /// Where Delete is in its two clicks, for a selected file one side deleted.
+    delete_file: ConfirmState,
     /// Whether the Pull button's menu is open, and the action filled in it for a mock.
     pull_menu: bool,
     pull_menu_highlighted: Option<usize>,
     /// The conflicted file whose two sides the editor has or is being read, and the read.
     conflict_sides: Option<(FileKey, Task<()>)>,
+    /// The last file whose sides were read, whether or not the read succeeded.
+    conflict_sides_read: Option<FileKey>,
     _subscriptions: [Subscription; 6],
 }
 
@@ -352,9 +357,11 @@ impl ProjectView {
             entering_conflicts: None,
             resolving: None,
             abort_armed: false,
+            delete_file: ConfirmState::Idle,
             pull_menu: false,
             pull_menu_highlighted: None,
             conflict_sides: None,
+            conflict_sides_read: None,
             _subscriptions: [
                 subscription,
                 editing,
@@ -566,6 +573,7 @@ impl ProjectView {
         self.selected = Some(key);
         self.selected_symbol = symbol;
         self.resolving = None;
+        self.delete_file = ConfirmState::Idle;
         self.show_selected(cx);
         cx.notify();
     }
@@ -594,7 +602,11 @@ impl ProjectView {
             && self.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected.as_ref();
         let entering = arrived.then(|| self.entering_conflicts.take()).flatten();
         let shown = document.is_some();
+        let branch = self.branch(cx);
+        let in_progress = self.changes(cx).in_progress.clone();
+        let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
         self.editor.update(cx, |editor, cx| {
+            editor.set_side_places(places, cx);
             editor.set_document(document, cx);
             editor.set_conflicted(conflicted, cx);
             if let Some((_, step)) = entering {
@@ -1156,41 +1168,18 @@ mod tests {
     };
 
     use super::*;
-    use crate::{popover::PopoverHost as _, text_editing::TextEditing as _};
+    use crate::{
+        popover::PopoverHost as _, test_support::ProjectWindow, text_editing::TextEditing as _,
+    };
 
     /// A window on the tarkka sample's view, with the fake Git it reads.
-    async fn project_window(
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<ProjectView>,
-        Entity<Projects>,
-        Arc<FakeGit>,
-        &mut VisualTestContext,
-    ) {
+    async fn project_window(cx: &mut TestAppContext) -> ProjectWindow<'_> {
         project_window_on(FakeGit::default(), cx).await
     }
 
     /// [`project_window`] reading `git`.
-    async fn project_window_on(
-        git: FakeGit,
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<ProjectView>,
-        Entity<Projects>,
-        Arc<FakeGit>,
-        &mut VisualTestContext,
-    ) {
-        crate::test_support::init(cx);
-        let git = Arc::new(git);
-        // Trusted, so the tests can stage, commit and push.
-        let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        let open = projects.update(cx, |projects, cx| projects.open(TARKKA_ROOT.into(), cx));
-        let project = open.await.unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ProjectView::new(projects.clone(), project, TARKKA_ROOT.into(), window, cx)
-        });
-        cx.run_until_parked();
-        (view, projects, git, cx)
+    async fn project_window_on(git: FakeGit, cx: &mut TestAppContext) -> ProjectWindow<'_> {
+        crate::test_support::project_window(git, TARKKA_ROOT, cx).await
     }
 
     fn changes(projects: &Entity<Projects>, cx: &mut VisualTestContext) -> Arc<Changes> {

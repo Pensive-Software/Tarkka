@@ -1,5 +1,6 @@
 //! Settling a merge's conflicts from the main view's header: how many the selected file has
 //! left, the steps between them and on to the next conflicted file, and marking a file resolved.
+//! A file one side deleted is settled in `deleted_side`.
 
 use std::path::{Path, PathBuf};
 
@@ -42,15 +43,20 @@ impl ProjectView {
         if document.key() != key {
             return None;
         }
+        if let Some(side) = editor.deleted_side(cx) {
+            return Some(self.render_deleted_side(side, cx));
+        }
         let controls = div().flex().flex_none().items_center().gap_2();
         let controls = match editor.conflict_count() {
+            // Until its sides are read, a file with no conflicts may be one a side deleted.
+            0 if self.reading_conflict_sides() => return None,
             0 => controls.child("No conflicts left").child(
                 Button::new("mark-resolved", "Mark resolved")
                     .icon(IconName::Check)
                     .style(ButtonStyle::Outline)
                     .small()
                     .on_click(view_callback(cx, |this: &mut Self, _, cx| {
-                        this.mark_resolved(cx)
+                        this.resolve(false, cx)
                     })),
             ),
             left => {
@@ -116,6 +122,8 @@ impl ProjectView {
                         this.editor
                             .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
                     }
+                    this.conflict_sides_read = Some(of);
+                    cx.notify();
                 })
                 .ok();
             });
@@ -125,6 +133,12 @@ impl ProjectView {
             self.editor
                 .update(cx, |editor, cx| editor.set_conflict_sides(None, cx));
         }
+    }
+
+    /// Whether the selected file's sides are being read.
+    fn reading_conflict_sides(&self) -> bool {
+        let reading = self.conflict_sides.as_ref().map(|(key, _)| key);
+        reading.is_some() && reading != self.conflict_sides_read.as_ref()
     }
 
     /// The switch between the three panes and the inline layout, for a conflicted file whose
@@ -155,7 +169,12 @@ impl ProjectView {
 
     /// The conflicted file a step from the one at `path` gets to, going round the uncommitted
     /// files. None when no other file is conflicted.
-    fn conflicted_file(&self, path: &Path, step: ConflictStep, cx: &App) -> Option<PathBuf> {
+    pub(super) fn conflicted_file(
+        &self,
+        path: &Path,
+        step: ConflictStep,
+        cx: &App,
+    ) -> Option<PathBuf> {
         let changes = self.changes(cx);
         let files = &changes.uncommitted;
         let count = files.len();
@@ -191,7 +210,7 @@ impl ProjectView {
         }
     }
 
-    fn select_uncommitted_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(super) fn select_uncommitted_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let key = FileKey {
             source: Source::Uncommitted,
             path: path.to_path_buf(),
@@ -209,7 +228,7 @@ impl ProjectView {
                 settled = true;
                 editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
                 if mark {
-                    this.mark_resolved(cx);
+                    this.resolve(false, cx);
                 }
             }
         })
@@ -217,7 +236,8 @@ impl ProjectView {
     }
 
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.
-    fn mark_resolved(&mut self, cx: &mut Context<Self>) {
+    /// With `go_on`, then shows the next conflicted file.
+    pub(super) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
             self.selected.clone(),
             self.editor.read(cx).document().cloned(),
@@ -227,14 +247,23 @@ impl ProjectView {
         if !self.trusted_or_ask(cx) {
             return;
         }
+        let next = go_on
+            .then(|| self.conflicted_file(&key.path, ConflictStep::Next, cx))
+            .flatten();
+        let stage = move |this: &mut Self, cx: &mut Context<Self>| {
+            this.stage(&key.path, cx);
+            if let Some(next) = &next {
+                this.select_uncommitted_path(next, cx);
+            }
+        };
         if !document.read(cx).is_dirty() {
-            return self.stage(&key.path, cx);
+            return stage(self, cx);
         }
         // Git stages the file as it is on disk, so the edits go there first.
         self.resolving = Some(cx.subscribe(&document, move |this, _, event, cx| {
             if matches!(event, DocumentEvent::Saved) {
                 this.resolving = None;
-                this.stage(&key.path, cx);
+                stage(this, cx);
             }
         }));
         document.update(cx, |document, cx| document.save(cx));
@@ -250,42 +279,23 @@ impl ProjectView {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
     use model::{
-        GitBackend, Projects, Staging, Version,
-        fixtures::{self, CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT},
+        GitBackend, Staging, Version,
+        fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT},
     };
 
     use super::*;
-    use crate::text_editing::TextEditing as _;
+    use crate::{test_support::ProjectWindow, text_editing::TextEditing as _};
 
     /// The other file the sample merge left a conflict in, which sorts first.
     const OTHER: &str = "src/gui/layout.rs";
 
     /// A window on harbor's view, partway through a merge with two conflicted files, which show
     /// in `layout`.
-    async fn merging_window(
-        layout: ConflictLayout,
-        cx: &mut TestAppContext,
-    ) -> (
-        Entity<ProjectView>,
-        Entity<Projects>,
-        Arc<FakeGit>,
-        &mut VisualTestContext,
-    ) {
-        crate::test_support::init(cx);
+    async fn merging_window(layout: ConflictLayout, cx: &mut TestAppContext) -> ProjectWindow<'_> {
         cx.update(|cx| CONFLICT_LAYOUT.set(layout, cx));
-        let git = Arc::new(FakeGit::default());
-        let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        let open = projects.update(cx, |projects, cx| projects.open(HARBOR_ROOT.into(), cx));
-        let project = open.await.unwrap();
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ProjectView::new(projects.clone(), project, HARBOR_ROOT.into(), window, cx)
-        });
-        cx.run_until_parked();
-        (view, projects, git, cx)
+        crate::test_support::project_window(FakeGit::default(), HARBOR_ROOT, cx).await
     }
 
     /// The selected file's path, how many conflicts it has left, and the line the cursor is on.
@@ -412,7 +422,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(place(&view, cx).1, 0);
 
-        view.update(cx, |view, cx| view.mark_resolved(cx));
+        view.update(cx, |view, cx| view.resolve(false, cx));
         cx.run_until_parked();
         let on_disk = git.read_file(root, Path::new(OTHER)).unwrap();
         assert_eq!(on_disk, Version::Text(settled.to_owned()));

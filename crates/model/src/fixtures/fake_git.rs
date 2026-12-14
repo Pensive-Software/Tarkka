@@ -127,6 +127,41 @@ impl Default for FakeGit {
 }
 
 impl FakeGit {
+    /// Leaves the merge in `root` stopped on [`super::DELETED_ON_THEIRS`], which HEAD changed and
+    /// the branch merged in deleted, and on [`super::DELETED_ON_OURS`], the other way round. Git
+    /// keeps the side that has the file on disk.
+    pub fn delete_on_each_side(&self, root: &Path) {
+        let text =
+            |lines: &[&str]| Version::Text(lines.iter().map(|it| format!("{it}\n")).collect());
+        let ours = text(&[
+            "//! Scale factors for high-density displays.",
+            "",
+            "pub fn hidpi_scale(window: &Window, settings: &Settings) -> f32 {",
+            "    window.scale_factor().max(settings.min_scale)",
+            "}",
+        ]);
+        let theirs = text(&[
+            "//! Shaped glyphs, kept for each font size.",
+            "",
+            "pub struct FontCache {",
+            "    sizes: Vec<f32>,",
+            "    max_entries: usize,",
+            "}",
+        ]);
+        self.in_worktree(root, |state| {
+            let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
+            for tree in [&mut state.head, &mut state.index, &mut state.disk] {
+                tree.insert(deleted_on_theirs.clone(), ours.clone());
+            }
+            state.conflicts.insert(deleted_on_theirs, Version::Missing);
+            let deleted_on_ours = PathBuf::from(super::DELETED_ON_OURS);
+            state.disk.insert(deleted_on_ours.clone(), theirs.clone());
+            state.conflicts.insert(deleted_on_ours, theirs);
+            Ok(())
+        })
+        .expect("a sample repository");
+    }
+
     /// The sample repositories with nothing changed in any of them.
     pub fn clean() -> Self {
         Self::with_samples(false)
@@ -636,6 +671,11 @@ impl GitBackend for FakeGit {
     ) -> Result<()> {
         trust.allow_write()?;
         self.in_worktree(worktree, |state| state.set_staged(paths, staged))
+    }
+
+    fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.delete(path))
     }
 
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {

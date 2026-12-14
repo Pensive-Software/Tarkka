@@ -42,6 +42,7 @@ pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
     let onto = read("onto")?;
     Some(Rebasing {
         onto: named(cli, &onto).into(),
+        commit: short_sha(&read("stopped-sha").unwrap_or_default()).into(),
         step,
         total,
         message: message(&read("message").unwrap_or_default()).into(),

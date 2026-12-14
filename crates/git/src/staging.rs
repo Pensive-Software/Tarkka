@@ -1,6 +1,10 @@
-//! Moves whole files into Git's index, and back out to their committed state.
+//! Moves whole files into Git's index, and back out to their committed state, or deletes one
+//! from both the index and the disk.
 
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 
@@ -27,6 +31,20 @@ pub(crate) fn set_staged(cli: &Runner<'_>, paths: &[PathBuf], staged: bool) -> R
     };
     let args = [&["--literal-pathspecs"], command, PATHS_FROM_STDIN].concat();
     cli.git_with_input(&args, Some(&input)).map(drop)
+}
+
+/// Deletes the file at `path` from the index and the disk, as `git rm` does. Forced, since Git
+/// would refuse a file with edits outside a conflict, though it deletes one in a conflict.
+pub(crate) fn delete(cli: &Runner<'_>, path: &Path) -> Result<()> {
+    let args: [OsString; 6] = [
+        "--literal-pathspecs".into(),
+        "rm".into(),
+        "--quiet".into(),
+        "--force".into(),
+        "--".into(),
+        path.into(),
+    ];
+    cli.git(&args).map(drop)
 }
 
 const PATHS_FROM_STDIN: &[&str] = &["--pathspec-from-file=-", "--pathspec-file-nul"];

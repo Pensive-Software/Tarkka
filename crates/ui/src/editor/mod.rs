@@ -4,6 +4,7 @@
 
 mod conflicts;
 mod definition;
+mod deleted_side;
 mod display_line;
 mod find;
 mod hover;
@@ -283,11 +284,15 @@ impl Editor {
             (None, Some(document)) => {
                 let document = document.read(cx);
                 let cursor = document.text().byte_to_line(self.selection.cursor());
+                // A file one side deleted shows whole, so its header says why there's no change
+                // to fold around.
+                let whole = self.deleted_side(cx).map(|_| 0..document.line_count());
+                let revealed: Vec<_> = self.revealed.iter().cloned().chain(whole).collect();
                 rows(
                     document.diff(),
                     document.line_count(),
                     self.mode,
-                    &self.revealed,
+                    &revealed,
                     Some(cursor),
                     self.conflicts.all(),
                 )
