@@ -126,7 +126,7 @@ impl Editor {
                     layouts: self.layouts.clone(),
                 }),
                 scroll_x: self.scroll_x,
-                wrap: self.wrap.map(|wrap| wrap.indent),
+                wrap: self.wrap_indent(),
             };
             let row = DiffRow::new(kind, Some(line + 1), element)
                 .narrow(panes)
@@ -216,7 +216,7 @@ impl Editor {
                     ),
                     fills: self.find_fills(DocumentSide::Base, &bytes, colors),
                     scroll_x: self.scroll_x,
-                    wrap: self.wrap.map(|wrap| wrap.indent),
+                    wrap: self.wrap_indent(),
                     interaction: None,
                 };
                 div()

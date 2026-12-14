@@ -562,7 +562,7 @@ impl Editor {
             display: DisplayLine::compose(start, text, styles, &[]).into(),
             fills: Vec::new(),
             scroll_x: self.scroll_x,
-            wrap: self.wrap.map(|wrap| wrap.indent),
+            wrap: self.wrap_indent(),
             interaction: None,
         }
     }

@@ -49,7 +49,7 @@ pub(crate) use saving::{CATEGORY, declare_settings};
 #[cfg(any(test, feature = "mocks"))]
 pub(crate) use saving::{SAVE, SaveMode};
 pub(crate) use wrap::declare_settings as declare_wrap_settings;
-use wrap::{Wrap, WrappedLine};
+use wrap::{Wrap, WrapIndent, WrappedLine};
 
 use crate::{
     list_splice::splice_changed,
@@ -426,13 +426,19 @@ impl Editor {
         }
     }
 
+    /// Where the rows after a wrapped line's first start, while lines wrap.
+    fn wrap_indent(&self) -> Option<WrapIndent> {
+        self.wrap.map(|wrap| wrap.indent)
+    }
+
     /// Whether the gutter marks the rows after a wrapped line's first.
     fn marks_rows(&self) -> bool {
         self.wrap.is_some_and(|wrap| wrap.marks)
     }
 
     /// Line `line` of the text, laid out on rows as the editor draws it while lines wrap. `None`
-    /// while they don't, or before the editor has drawn a line to take the width from.
+    /// while they don't, or before the editor has drawn a line to take the width from. Every run
+    /// of a drawn line has the same font, so one run of it shapes the line as it's drawn.
     fn wrapped(&self, line: usize, window: &Window, cx: &App) -> Option<WrappedLine> {
         let wrap = self.wrap?;
         let width = self.layouts.borrow().first()?.bounds.size.width;
@@ -1173,32 +1179,32 @@ mod tests {
         assert_eq!(text(&editor, cx), original);
     }
 
-    fn goal_column(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Option<Goal> {
+    fn goal(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Option<Goal> {
         editor.read_with(cx, |editor, _| editor.goal)
     }
 
     #[gpui::test]
-    async fn left_or_right_on_a_selection_forgets_the_goal_column(cx: &mut TestAppContext) {
+    async fn left_or_right_on_a_selection_forgets_the_goal(cx: &mut TestAppContext) {
         let (editor, _, cx) = editor(cx).await;
         for key in ["left", "right"] {
             cx.simulate_keystrokes("shift-down");
-            assert!(goal_column(&editor, cx).is_some());
+            assert!(goal(&editor, cx).is_some());
             cx.simulate_keystrokes(key);
-            assert_eq!(goal_column(&editor, cx), None, "after {key}");
+            assert_eq!(goal(&editor, cx), None, "after {key}");
         }
     }
 
-    /// Sets a goal column with Down, then checks that `step` forgets it.
-    fn forgets_the_goal_column(
+    /// Sets a goal with Down, then checks that `step` forgets it.
+    fn forgets_the_goal(
         editor: &Entity<Editor>,
         cx: &mut VisualTestContext,
         name: &str,
         step: impl FnOnce(&mut VisualTestContext),
     ) {
         cx.simulate_keystrokes("down");
-        assert!(goal_column(editor, cx).is_some());
+        assert!(goal(editor, cx).is_some());
         step(cx);
-        assert_eq!(goal_column(editor, cx), None, "after {name}");
+        assert_eq!(goal(editor, cx), None, "after {name}");
     }
 
     #[gpui::test]
@@ -1206,7 +1212,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the test clicks at window pixels"
     )]
-    async fn clicks_undo_and_select_all_forget_the_goal_column(cx: &mut TestAppContext) {
+    async fn clicks_undo_and_select_all_forget_the_goal(cx: &mut TestAppContext) {
         let (editor, _, cx) = editor(cx).await;
         cx.simulate_input("x");
         let inside = editor.read_with(cx, |editor, _| {
@@ -1214,10 +1220,10 @@ mod tests {
             let row = layouts.first().unwrap();
             point(px(300.), row.bounds.center().y)
         });
-        forgets_the_goal_column(&editor, cx, "click", |cx| {
+        forgets_the_goal(&editor, cx, "click", |cx| {
             crate::test_support::click(cx, inside)
         });
-        forgets_the_goal_column(&editor, cx, "double click", |cx| {
+        forgets_the_goal(&editor, cx, "double click", |cx| {
             cx.simulate_event(MouseDownEvent {
                 button: MouseButton::Left,
                 position: inside,
@@ -1227,13 +1233,13 @@ mod tests {
             });
             cx.simulate_mouse_up(inside, MouseButton::Left, Modifiers::none());
         });
-        forgets_the_goal_column(&editor, cx, "undo", |cx| {
+        forgets_the_goal(&editor, cx, "undo", |cx| {
             cx.simulate_keystrokes(&secondary("z"))
         });
-        forgets_the_goal_column(&editor, cx, "select all", |cx| {
+        forgets_the_goal(&editor, cx, "select all", |cx| {
             cx.simulate_keystrokes(&secondary("a"))
         });
-        forgets_the_goal_column(&editor, cx, "an input method's selection", |cx| {
+        forgets_the_goal(&editor, cx, "an input method's selection", |cx| {
             editor.update_in(cx, |editor, window, cx| {
                 editor.set_selected_text_range(0..1, window, cx)
             })
