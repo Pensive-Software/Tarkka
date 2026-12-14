@@ -712,7 +712,7 @@ impl PaletteView {
         cx: &mut Context<Self>,
     ) -> PaletteEntry {
         let state = if deletion.running(self.projects.read(cx)) {
-            ConfirmState::Running("Deleting".into())
+            ConfirmState::Running("Deleting…".into())
         } else if self.asking.as_ref() == Some(&deletion) {
             ConfirmState::Armed
         } else {

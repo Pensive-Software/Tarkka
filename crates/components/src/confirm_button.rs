@@ -38,7 +38,7 @@ pub enum ConfirmState {
     Idle,
     /// Asking its question. A click confirms, and a click anywhere else disarms it.
     Armed,
-    /// Doing what was confirmed, saying so, such as "Deleting".
+    /// Doing what was confirmed, saying so, such as "Deleting…".
     Running(SharedString),
     /// How it went, for a moment: the tone's outline and mark, and what happened, such as
     /// "Aborted". A click arms it again.
@@ -254,8 +254,8 @@ struct Shown {
     generation: usize,
 }
 
-/// `text` after the icon, `gap` from it, in red if `red`. When it changes, the button's
-/// edge stretches to its new width while its left edge stays put.
+/// `text` after the icon, `gap` from it, in red if `red`. When it changes, the button's right
+/// edge stays put and it stretches left to its new width.
 fn label(
     id: &ElementId,
     text: SharedString,
@@ -398,7 +398,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             .bordered(),
                     };
                     let (running, done, failed) = match kind {
-                        Kind::Trash => ("Deleting", "Deleted", "Couldn't delete"),
+                        Kind::Trash => ("Deleting…", "Deleted", "Couldn't delete"),
                         Kind::Abort => ("Aborting…", "Aborted", "Couldn't abort"),
                     };
                     let state = match shape {
