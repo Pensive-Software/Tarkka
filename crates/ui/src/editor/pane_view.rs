@@ -2,17 +2,20 @@
 //! and theirs draw beside each of the result's rows, and an accepted side's lines crossing into
 //! the result.
 
-use std::{ops::Range, time::Duration};
+use std::ops::Range;
 
-use components::{Answer, AnswerButtons, DiffRow, IconName, LineKind, SideName};
+use components::{
+    Answer, AnswerButtons, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads, PaneRow,
+    SideLine, Unresolved,
+};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, CursorStyle, ElementId, Entity,
-    MouseButton, Subscription, Task, WeakEntity, Window, div, ease_out_quint, prelude::*, relative,
+    AnyElement, App, Context, ElementId, Entity, Subscription, Task, WeakEntity, Window, div,
+    prelude::*,
 };
 use model::{ConflictSide, Document, DocumentSide, SyntaxViewport};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
-use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
+use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     CATEGORY, Editor,
@@ -31,8 +34,13 @@ const NARROW: Dp = dp(900.);
 /// Where the sides' document holds ours and theirs, in the panes' order.
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
 
-/// How long an accepted side's lines take to cross into the result.
-pub(super) const SLIDE: Duration = Duration::from_millis(240);
+/// The pane `side` shows in.
+fn pane(side: ConflictSide) -> Pane {
+    match side {
+        ConflictSide::Theirs => Pane::Theirs,
+        _ => Pane::Ours,
+    }
+}
 
 /// Where the lines crossing from a side into the result land.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +210,7 @@ impl Editor {
         self.panes.slides += 1;
         let nth = self.panes.slides;
         let landed = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLIDE).await;
+            cx.background_executor().timer(PaneRow::SLIDE).await;
             this.update(cx, |this, cx| {
                 if this.panes.sliding.as_ref().is_some_and(|it| it.nth == nth) {
                     this.panes.sliding = None;
@@ -247,38 +255,15 @@ impl Editor {
     }
 
     /// Whose text each pane holds, over the panes.
-    pub(super) fn render_pane_heads(&self, cx: &App) -> Option<AnyElement> {
+    pub(super) fn render_pane_heads(&self, cx: &App) -> Option<PaneHeads> {
         self.panes.aligned.as_ref()?;
-        let colors = &cx.theme().colors;
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
         let [ours, theirs] = self.panes.names.clone();
-        let result = SideName::new("Result", file.to_string_lossy().into_owned())
-            .color(|colors| colors.text_strong);
-        let head = |name: SideName| {
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .pl_3()
-                .overflow_hidden()
-                .border_color(colors.border_subtle)
-                .child(name)
-        };
-        Some(
-            div()
-                .flex()
-                .flex_none()
-                .w_full()
-                .h(cx.density().row_height)
-                .mb_1()
-                .border_b_1()
-                .border_color(colors.border_subtle)
-                .child(head(SideName::new("Ours", ours)))
-                .child(head(result).border_l_1())
-                .child(head(SideName::new("Theirs", theirs)).border_l_1())
-                .into_any_element(),
-        )
+        Some(PaneHeads::new(
+            ours,
+            file.to_string_lossy().into_owned(),
+            theirs,
+        ))
     }
 
     /// The result's `center` on row `index` with ours to its left and theirs to its right, when
@@ -298,75 +283,36 @@ impl Editor {
         else {
             return center;
         };
-        let colors = &cx.theme().colors;
         let band = match row {
             Row::Band { conflict, nth } => Some((*conflict, *nth)),
             _ => None,
         };
-        // A conflict's band is edged above its first row and under its last.
-        let top = band.is_some_and(|(_, nth)| nth == 0);
-        let bottom = band.is_some()
-            && !matches!(panes.rows.get(index + 1), Some(Row::Band { nth, .. }) if *nth > 0);
-        let edge = || {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(HAIRLINE)
-                .bg(colors.warning_outline)
-        };
-        let pane = || div().flex_1().min_w_0().border_color(colors.border_subtle);
         let side = |cell, side| self.render_side_cell(cell, side, band, this, window, cx);
+        let panes_row = PaneRow::new(
+            side(ours, ConflictSide::Ours),
+            center,
+            side(theirs, ConflictSide::Theirs),
+        );
+        // A conflict's band is edged above its first row and under its last.
+        let panes_row = match band {
+            Some((_, nth)) => {
+                let last =
+                    !matches!(panes.rows.get(index + 1), Some(Row::Band { nth, .. }) if *nth > 0);
+                panes_row.band(nth == 0, last)
+            }
+            None => panes_row,
+        };
         // A line crossing from a side is drawn over the row, and the result's own shows once
         // it lands.
         let crossing = self.crossing(row).and_then(|(from, line, nth)| {
             let line = self.merged_line(line, false, window, cx)?;
-            let height = cx.density().code.line_height;
-            // Theirs starts past the slot its buttons are in.
-            let (start, slot) = match from {
-                ConflictSide::Theirs => (2. / 3., height * 2. + dp(8.)),
-                _ => (0., dp(0.)),
-            };
-            let copy = div()
-                .absolute()
-                .top_0()
-                .w(relative(1. / 3.))
-                .h(height)
-                .bg(colors.surface_app)
-                .child(
-                    div()
-                        .size_full()
-                        .bg(colors.conflict_fill)
-                        .child(DiffRow::new(LineKind::Conflict, None, line).narrow(true)),
-                );
             let id = ElementId::Name(format!("slide-{nth}-{index}").into());
-            let slide = Animation::new(SLIDE).with_easing(ease_out_quint());
-            Some(copy.with_animation(id, slide, move |copy, delta| {
-                copy.left(relative(start + (1. / 3. - start) * delta))
-                    .ml(slot * (1. - delta))
-            }))
+            Some((id, pane(from), line))
         });
-        let center = pane().border_l_1().child(
-            div()
-                .when(crossing.is_some(), |center| center.invisible())
-                .child(center),
-        );
-        div()
-            .relative()
-            .flex()
-            .w_full()
-            .when(band.is_some(), |row| row.bg(colors.conflict_fill))
-            .child(pane().child(side(ours, ConflictSide::Ours)))
-            .child(center)
-            .child(
-                pane()
-                    .border_l_1()
-                    .child(side(theirs, ConflictSide::Theirs)),
-            )
-            .when(top, |row| row.child(edge().top_0()))
-            .when(bottom, |row| row.child(edge().bottom_0()))
-            .children(crossing)
-            .into_any_element()
+        match crossing {
+            Some((id, from, line)) => panes_row.crossing(id, from, line).into_any_element(),
+            None => panes_row.into_any_element(),
+        }
     }
 
     /// What ours or theirs shows on a row: its line there if it has one, and beside the first
@@ -380,19 +326,11 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let colors = &cx.theme().colors;
-        let height = cx.density().code.line_height;
         let ours = side == ConflictSide::Ours;
         let document_side = if ours { SIDES[0] } else { SIDES[1] };
         let answer = band.and_then(|(conflict, _)| self.conflicts.answer(conflict, side));
         let line = match cell {
-            // A band's fill shows through where a side has no line of the conflict.
-            SideCell::Gap => {
-                let gap = div().h(height).w_full();
-                return gap
-                    .when(band.is_none(), |gap| gap.bg(colors.surface_panel))
-                    .into_any_element();
-            }
+            SideCell::Gap => return PaneGap::new().in_band(band.is_some()).into_any_element(),
             SideCell::Line(line) => {
                 let sides = self.panes.sides.as_ref().map(|sides| sides.read(cx));
                 let read = sides.map(|sides| {
@@ -400,56 +338,41 @@ impl Editor {
                     let spans = sides.syntax_spans(&self.panes.viewport, document_side);
                     self.read_only_line(spans, start, text, false, window, cx)
                 });
-                DiffRow::new(LineKind::Context, Some(line + 1), div().children(read))
+                SideLine::new(
+                    pane(side),
+                    LineKind::Context,
+                    Some(line + 1),
+                    div().children(read),
+                )
             }
             SideCell::Conflict { line, number } => {
                 let dimmed = answer == Some(Answer::Dismissed);
                 let read = self.merged_line(line, dimmed, window, cx);
                 let number = number.map(|number| number + 1);
-                DiffRow::new(LineKind::Conflict, number, div().children(read))
+                SideLine::new(pane(side), LineKind::Conflict, number, div().children(read))
             }
         };
         // Beside the conflict's first row, where the side's lines start.
         let answers =
             band.filter(|(_, nth)| *nth == 0 && matches!(cell, SideCell::Conflict { .. }));
-        let slot = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(height * 2. + dp(8.))
-            .children(answers.map(|(conflict, _)| {
-                let this = this.clone();
-                let (name, arrow) = if ours {
-                    ("ours", IconName::ChevronsRight)
-                } else {
-                    ("theirs", IconName::ChevronsLeft)
-                };
-                let id = ElementId::Name(format!("pane-answer-{conflict}-{name}").into());
-                AnswerButtons::new(id, arrow)
-                    .answer(answer)
-                    .compact(true)
-                    .mirrored(ours)
-                    .on_answer(move |answer, _, cx| {
-                        this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
-                            .ok();
-                    })
-            }));
-        let line = div().flex_1().min_w_0().child(line.narrow(true));
-        div()
-            .flex()
-            .w_full()
-            .h(height)
-            .cursor(CursorStyle::Arrow)
-            // A side is only there to read, so a click on it never places the cursor.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .map(|cell| {
-                if ours {
-                    cell.child(line).child(slot)
-                } else {
-                    cell.child(slot).child(line)
-                }
-            })
+        let answers = answers.map(|(conflict, _)| {
+            let this = this.clone();
+            let (name, arrow) = if ours {
+                ("ours", IconName::ChevronsRight)
+            } else {
+                ("theirs", IconName::ChevronsLeft)
+            };
+            let id = ElementId::Name(format!("pane-answer-{conflict}-{name}").into());
+            AnswerButtons::new(id, arrow)
+                .answer(answer)
+                .compact(true)
+                .mirrored(ours)
+                .on_answer(move |answer, _, cx| {
+                    this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
+                        .ok();
+                })
+        });
+        line.when_some(answers, SideLine::answers)
             .into_any_element()
     }
 
@@ -462,7 +385,6 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let theme = cx.theme();
         let accepted = [ConflictSide::Ours, ConflictSide::Theirs]
             .into_iter()
             .find(|side| self.conflicts.answer(conflict, *side) == Some(Answer::Accepted));
@@ -473,28 +395,11 @@ impl Editor {
             .and_then(|line| self.merged_line(line, false, window, cx));
         let content = match line {
             Some(line) => line.into_any_element(),
-            None if nth == 0 && accepted.is_none() => div()
-                .flex()
-                .items_center()
-                .h_full()
-                .font_family(theme.fonts.ui.clone())
-                .typeset(cx.density().small)
-                .text_color(theme.colors.text_faint)
-                .child("Unresolved")
-                .into_any_element(),
+            None if nth == 0 && accepted.is_none() => Unresolved.into_any_element(),
             None => div().into_any_element(),
         };
         DiffRow::new(LineKind::Conflict, None, content)
             .narrow(true)
-            .into_any_element()
-    }
-
-    /// The row the result shows where only a side has a line.
-    pub(super) fn render_gap(&self, cx: &App) -> AnyElement {
-        div()
-            .h(cx.density().code.line_height)
-            .w_full()
-            .bg(cx.theme().colors.surface_panel)
             .into_any_element()
     }
 
