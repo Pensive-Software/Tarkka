@@ -23,6 +23,8 @@ pub(super) struct HoverState {
     pub line: usize,
     /// Where the card's left edge goes, from the editor's.
     pub x: Pixels,
+    /// Which of its line's rows the card hangs below.
+    pub row: usize,
     /// What the pointer can move over without starting again: the word, or the server's symbol.
     pub range: Range<usize>,
     /// Whether the pointer has rested long enough.
@@ -34,11 +36,13 @@ pub(super) struct HoverState {
 }
 
 impl Editor {
-    /// Shows the card for the text at `offset` after `delay`, its left edge `x` from the editor's.
+    /// Shows the card for the text at `offset` after `delay`, its left edge `x` from the editor's,
+    /// under the `row` of its line that the text is on.
     pub(super) fn hover_offset(
         &mut self,
         offset: usize,
         x: Pixels,
+        row: usize,
         delay: Duration,
         cx: &mut Context<Self>,
     ) {
@@ -85,6 +89,7 @@ impl Editor {
             revision,
             line,
             x,
+            row,
             range,
             shown: false,
             info: None,
@@ -151,8 +156,9 @@ impl Editor {
         }
     }
 
-    /// The card for the line `line`, when the hover is on it and has anything to say.
-    pub(super) fn hover_card(&self, line: usize, cx: &App) -> Option<(Pixels, HoverCard)> {
+    /// The card for the line `line`, when the hover is on it and has anything to say, with where
+    /// its left edge goes and the row it hangs below.
+    pub(super) fn hover_card(&self, line: usize, cx: &App) -> Option<(Pixels, usize, HoverCard)> {
         let hover = self
             .hover
             .as_ref()
@@ -178,7 +184,7 @@ impl Editor {
         if let Some(info) = &hover.info {
             card = card.blocks(blocks(&info.markdown));
         }
-        (!card.is_empty()).then_some((hover.x, card))
+        (!card.is_empty()).then_some((hover.x, hover.row, card))
     }
 }
 

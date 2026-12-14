@@ -16,7 +16,11 @@ use model::{
 use settings::Scope;
 use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
-use super::{Editor, Mode, keys::FindPrevious};
+use super::{
+    Editor, Mode,
+    keys::FindPrevious,
+    wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
+};
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
@@ -34,6 +38,28 @@ pub(crate) fn mocks() -> Vec<Mock> {
             editor(Mode::Changes, Source::Uncommitted, window, cx)
         })
         .size(760., 390.),
+        // Slim enough that the longer lines wrap, with the changed words filled on every row.
+        Mock::new("editor", "wrapped", |window, cx| {
+            editor(Mode::Changes, Source::Uncommitted, window, cx)
+        })
+        .size(320., 470.),
+        Mock::new("editor", "wrapped_marks_light", |window, cx| {
+            cx.set_global(Theme::tarkka_light());
+            WRAP_GUTTER.set(WrapGutter::Mark, cx);
+            editor(Mode::Changes, Source::Uncommitted, window, cx)
+        })
+        .size(320., 470.),
+        Mock::new("editor", "wrapped_at_column_0_dense", |window, cx| {
+            cx.set_global(DensityPreset::Dense.density());
+            WRAP_INDENT.set(WrapIndent::Edge, cx);
+            editor(Mode::Changes, Source::Uncommitted, window, cx)
+        })
+        .size(320., 380.),
+        Mock::new("editor", "unwrapped", |window, cx| {
+            SOFT_WRAP.set(false, cx);
+            editor(Mode::Changes, Source::Uncommitted, window, cx)
+        })
+        .size(320., 390.),
         Mock::new("editor", "syntax_commit", |window, cx| {
             editor(Mode::File, Source::Commit("5e35ea9".into()), window, cx)
         })

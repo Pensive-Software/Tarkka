@@ -209,7 +209,7 @@ impl Editor {
         };
         let start = text.line_to_byte(found.lines().start);
         self.selection.move_cursor(start, false);
-        self.goal_column = None;
+        self.goal = None;
         self.cursor_moved(cx);
         self.at_conflict = Some(conflict);
         let top = |row: &Row| match row {

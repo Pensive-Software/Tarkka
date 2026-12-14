@@ -32,6 +32,16 @@ pub(crate) trait TextEditing: Sized + 'static {
 
     fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>);
 
+    /// Where Home, or with `end` End, takes the cursor from `offset`: that end of its line,
+    /// unless the view draws the line on more than one row.
+    fn line_edge(&self, text: &Rope, offset: usize, end: bool, _: &Window, _: &App) -> usize {
+        if end {
+            movement::end(text, offset)
+        } else {
+            movement::home(text, offset)
+        }
+    }
+
     /// Replaces the bytes in `range`, or what [`Selection::replaced`] picks, with `text`, and
     /// puts the cursor after it.
     fn replace(
@@ -80,13 +90,13 @@ pub(crate) fn attach<V: TextEditing, E: InteractiveElement>(
         .on_action(cx.listener(|view, _: &SelectWordRight, window, cx| {
             motion(view, true, next_word, window, cx)
         }))
-        .on_action(cx.listener(|view, _: &Home, window, cx| motion(view, false, home, window, cx)))
-        .on_action(cx.listener(|view, _: &End, window, cx| motion(view, false, end, window, cx)))
+        .on_action(cx.listener(|view, _: &Home, window, cx| edge(view, false, false, window, cx)))
+        .on_action(cx.listener(|view, _: &End, window, cx| edge(view, false, true, window, cx)))
         .on_action(
-            cx.listener(|view, _: &SelectHome, window, cx| motion(view, true, home, window, cx)),
+            cx.listener(|view, _: &SelectHome, window, cx| edge(view, true, false, window, cx)),
         )
         .on_action(
-            cx.listener(|view, _: &SelectEnd, window, cx| motion(view, true, end, window, cx)),
+            cx.listener(|view, _: &SelectEnd, window, cx| edge(view, true, true, window, cx)),
         )
         .on_action(
             cx.listener(|view, _: &Backspace, window, cx| delete_to(view, previous, window, cx)),
@@ -120,6 +130,21 @@ fn motion<V: TextEditing>(
         return;
     };
     let offset = target(&text, view.selection().cursor());
+    view.move_cursor(offset, select, window, cx);
+}
+
+/// Home and End, or with `select` extending the selection there.
+fn edge<V: TextEditing>(
+    view: &mut V,
+    select: bool,
+    end: bool,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
+    let Some(text) = view.rope(cx) else {
+        return;
+    };
+    let offset = view.line_edge(&text, view.selection().cursor(), end, window, cx);
     view.move_cursor(offset, select, window, cx);
 }
 

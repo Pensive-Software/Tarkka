@@ -126,9 +126,12 @@ impl Editor {
                     layouts: self.layouts.clone(),
                 }),
                 scroll_x: self.scroll_x,
+                wrap: self.wrap.map(|wrap| wrap.indent),
             };
-            let row = DiffRow::new(kind, Some(line + 1), element).narrow(panes);
-            let Some((x, card)) = self.hover_card(line, cx) else {
+            let row = DiffRow::new(kind, Some(line + 1), element)
+                .narrow(panes)
+                .marks(self.marks_rows());
+            let Some((x, row_below, card)) = self.hover_card(line, cx) else {
                 return row.into_any_element();
             };
             // The card hangs from this row, which in the three panes starts a pane in.
@@ -144,7 +147,7 @@ impl Editor {
             let card =
                 anchored()
                     .position_mode(AnchoredPositionMode::Local)
-                    .position(point(x, window.line_height()))
+                    .position(point(x, window.line_height() * (row_below + 1) as f32))
                     .snap_to_window_with_margin(margin)
                     .child(div().id("hover-card").child(card).on_hover(
                         move |hovered_now, _, cx| {
@@ -213,12 +216,13 @@ impl Editor {
                     ),
                     fills: self.find_fills(DocumentSide::Base, &bytes, colors),
                     scroll_x: self.scroll_x,
+                    wrap: self.wrap.map(|wrap| wrap.indent),
                     interaction: None,
                 };
                 div()
                     .cursor(CursorStyle::Arrow)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(DiffRow::new(LineKind::Removed, None, element))
+                    .child(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
                     .into_any_element()
             }
             Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this, cx),
@@ -412,7 +416,7 @@ fn problems(
 }
 
 /// The viewport's inlay hints on a line, as text anchored where each goes.
-fn hints(
+pub(super) fn hints(
     document: &Document,
     viewport: &SyntaxViewport,
     start: usize,
@@ -447,6 +451,7 @@ fn hints(
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_width(window, cx);
+        self.follow_wrap(cx);
         let heads = self.render_pane_heads(cx);
         // Lines record where they're painted this frame.
         self.layouts.borrow_mut().clear();

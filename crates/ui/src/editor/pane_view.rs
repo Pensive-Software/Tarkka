@@ -313,7 +313,14 @@ impl Editor {
                 .h(HAIRLINE)
                 .bg(colors.warning_outline)
         };
-        let pane = || div().flex_1().min_w_0().border_color(colors.border_subtle);
+        let pane = || {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .border_color(colors.border_subtle)
+        };
         let side = |cell, side| self.render_side_cell(cell, side, band, this, window, cx);
         // A line crossing from a side is drawn over the row, and the result's own shows once
         // it lands.
@@ -329,7 +336,7 @@ impl Editor {
                 .absolute()
                 .top_0()
                 .w(relative(1. / 3.))
-                .h(height)
+                .min_h(height)
                 .bg(colors.surface_app)
                 .child(
                     div()
@@ -344,10 +351,16 @@ impl Editor {
                     .ml(slot * (1. - delta))
             }))
         });
+        // A band's rows run their bar down the result, where other rows leave a gap under a
+        // line shorter than a side's.
         let center = pane().border_l_1().child(
             div()
+                .flex()
+                .flex_col()
+                .flex_1()
                 .when(crossing.is_some(), |center| center.invisible())
-                .child(center),
+                .child(center)
+                .when(band.is_none(), |center| center.child(gap_fill(cx))),
         );
         div()
             .relative()
@@ -385,8 +398,9 @@ impl Editor {
         let line = match cell {
             // A band's fill shows through where a side has no line of the conflict.
             SideCell::Gap => {
-                let gap = div().h(height).w_full();
-                return gap
+                return div()
+                    .flex_1()
+                    .w_full()
                     .when(band.is_none(), |gap| gap.bg(colors.surface_panel))
                     .into_any_element();
             }
@@ -404,12 +418,14 @@ impl Editor {
                     self.read_only_line(spans, start, text, false, window, cx)
                 });
                 DiffRow::new(LineKind::Context, Some(line + 1), div().children(read))
+                    .marks(self.marks_rows())
             }
             SideCell::Conflict { line, number } => {
                 let dimmed = answer == Some(Answer::Dismissed);
                 let read = self.merged_line(line, dimmed, window, cx);
                 let number = number.map(|number| number + 1);
                 DiffRow::new(LineKind::Conflict, number, div().children(read))
+                    .marks(self.marks_rows())
             }
         };
         // Beside the conflict's first row, where the side's lines start.
@@ -421,6 +437,7 @@ impl Editor {
             .items_center()
             .justify_center()
             .w(height * 2. + dp(8.))
+            .h(height)
             .children(answers.map(|(conflict, _)| {
                 let this = this.clone();
                 let (name, arrow) = if ours {
@@ -439,20 +456,23 @@ impl Editor {
                     })
             }));
         let line = div().flex_1().min_w_0().child(line.narrow(true));
+        let cell = div().flex().w_full().map(|cell| {
+            if ours {
+                cell.child(line).child(slot)
+            } else {
+                cell.child(slot).child(line)
+            }
+        });
+        // A band's fill shows through under a line shorter than the row.
         div()
             .flex()
-            .w_full()
-            .h(height)
+            .flex_col()
+            .flex_1()
             .cursor(CursorStyle::Arrow)
             // A side is only there to read, so a click on it never places the cursor.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .map(|cell| {
-                if ours {
-                    cell.child(line).child(slot)
-                } else {
-                    cell.child(slot).child(line)
-                }
-            })
+            .child(cell)
+            .when(band.is_none(), |cell| cell.child(gap_fill(cx)))
             .into_any_element()
     }
 
@@ -479,7 +499,7 @@ impl Editor {
             None if nth == 0 && accepted.is_none() => div()
                 .flex()
                 .items_center()
-                .h_full()
+                .h(cx.density().code.line_height)
                 .font_family(theme.fonts.ui.clone())
                 .typeset(cx.density().small)
                 .text_color(theme.colors.text_faint)
@@ -489,15 +509,14 @@ impl Editor {
         };
         DiffRow::new(LineKind::Conflict, None, content)
             .narrow(true)
+            .grow(true)
             .into_any_element()
     }
 
     /// The row the result shows where only a side has a line.
     pub(super) fn render_gap(&self, cx: &App) -> AnyElement {
-        div()
-            .h(cx.density().code.line_height)
-            .w_full()
-            .bg(cx.theme().colors.surface_panel)
+        gap_fill(cx)
+            .min_h(cx.density().code.line_height)
             .into_any_element()
     }
 
@@ -543,6 +562,7 @@ impl Editor {
             display: DisplayLine::compose(start, text, styles, &[]).into(),
             fills: Vec::new(),
             scroll_x: self.scroll_x,
+            wrap: self.wrap.map(|wrap| wrap.indent),
             interaction: None,
         }
     }
@@ -646,4 +666,10 @@ impl Editor {
             })
             .collect()
     }
+}
+
+/// Where a pane has nothing to show on a row, under a line shorter than the row or in place of
+/// one.
+fn gap_fill(cx: &App) -> gpui::Div {
+    div().flex_1().w_full().bg(cx.theme().colors.surface_panel)
 }
