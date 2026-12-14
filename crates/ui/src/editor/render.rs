@@ -522,10 +522,7 @@ impl Render for Editor {
             )
             .child(
                 canvas(
-                    move |_, _, cx| {
-                        Self::schedule_syntax(&syntax, cx);
-                        Self::schedule_sides_syntax(&syntax, cx);
-                    },
+                    move |_, _, cx| Self::schedule_syntax(&syntax, cx),
                     move |bounds, _, window, cx| {
                         window.handle_input(
                             &focus_handle,
