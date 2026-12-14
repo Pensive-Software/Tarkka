@@ -12,6 +12,9 @@ use super::{CATEGORY, display_line::DisplayLine};
 /// How many columns past its line's indentation a hanging continuation row starts.
 const HANG: f32 = 4.;
 
+/// How many columns a row keeps free at its right edge, so its text never meets the pane's.
+const MARGIN: f32 = 1.;
+
 /// Where the rows after a wrapped line's first start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -334,7 +337,7 @@ fn rows(
     // A continuation keeps half the width at least.
     .min(width / 2.);
     Rows {
-        breaks: breaks(text, stops, width, indent),
+        breaks: breaks(text, stops, width - space * MARGIN, indent),
         indent,
     }
 }
@@ -427,6 +430,15 @@ mod tests {
         assert_eq!(hanging(80.).indent, px(40.));
         let edge = rows(text, &stops, WrapIndent::Edge, px(100.), px(10.));
         assert_eq!(edge.indent, Pixels::ZERO);
+    }
+
+    #[test]
+    fn a_row_keeps_a_space_free_at_its_right_edge() {
+        let text = "aaaa bbbb";
+        let stops = mono(text);
+        let breaks = |width: f32| rows(text, &stops, WrapIndent::Edge, px(width), px(10.)).breaks;
+        assert_eq!(breaks(100.), Vec::<usize>::new());
+        assert_eq!(breaks(90.), [5]);
     }
 
     #[test]

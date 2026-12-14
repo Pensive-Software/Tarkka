@@ -42,13 +42,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
         Mock::new("editor", "wrapped", |window, cx| {
             editor(Mode::Changes, Source::Uncommitted, window, cx)
         })
-        .size(320., 470.),
+        .size(320., 520.),
         Mock::new("editor", "wrapped_marks_light", |window, cx| {
             cx.set_global(Theme::tarkka_light());
             WRAP_GUTTER.set(WrapGutter::Mark, cx);
             editor(Mode::Changes, Source::Uncommitted, window, cx)
         })
-        .size(320., 470.),
+        .size(320., 520.),
         Mock::new("editor", "wrapped_at_column_0_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             WRAP_INDENT.set(WrapIndent::Edge, cx);
