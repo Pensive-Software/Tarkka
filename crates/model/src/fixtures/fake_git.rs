@@ -140,6 +140,17 @@ impl FakeGit {
         }
     }
 
+    /// The sample repositories, with tarkka's newest stash just popped onto a conflict.
+    pub fn with_stash_popped() -> Self {
+        let git = Self::default();
+        let popped = git.in_worktree(Path::new(super::TARKKA_ROOT), |state| {
+            changes::pop_conflicting_stash(state);
+            Ok(())
+        });
+        popped.expect("a sample worktree");
+        git
+    }
+
     /// The sample repositories, each main worktree with its sample changes when `changed` says so.
     fn with_samples(changed: bool) -> Self {
         let repositories: Vec<_> = super::repositories()

@@ -4,7 +4,7 @@
 use gpui::{AnyView, App, Context, Window};
 use mock::Mock;
 use model::{
-    FileChange, FileStatus, Notice, Notices, Origin, ProjectId, Projects, Restore,
+    FileChange, Notice, Notices, Origin, ProjectId, Projects, Restore,
     fixtures::{self, FailingRead, HARBOR, TARKKA},
     stash_conflicted,
 };
@@ -154,12 +154,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("project", "stash_popped_with_conflicts", |window, cx| {
-            stashed(
-                // The first file conflicts with the stash.
-                |files| {
-                    files[0].index = None;
-                    files[0].worktree = Some(FileStatus::Conflicted);
-                },
+            framed_on(
+                fixtures::stash_popped_projects(),
+                TARKKA,
                 |view, _, cx| {
                     let control = Control::Stashed(StashVerb::Pop);
                     view.show_lasting(control, stash_conflicted(Restore::Pop), cx)
