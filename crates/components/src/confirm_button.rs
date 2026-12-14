@@ -129,7 +129,8 @@ impl RenderOnce for ConfirmButton {
             ConfirmState::Running(doing) => (Tone::Error, doing.clone()),
             ConfirmState::Done(tone, said) => (*tone, said.clone()),
         };
-        let asking = tone == Tone::Error && !matches!(self.state, ConfirmState::Done(..));
+        // Armed or running, it's in red.
+        let red = matches!(self.state, ConfirmState::Armed | ConfirmState::Running(_));
         let density = cx.density();
         let (icon_size, radius) = match self.bordered {
             true => (IconSize::Small, density.radius_sm),
@@ -140,18 +141,18 @@ impl RenderOnce for ConfirmButton {
             true => (dp(8.), dp(8.)),
             false => ((HEIGHT - density.icon(icon_size)) / 2., dp(6.)),
         };
-        let label = label(&self.id, text, asking, pad, gap, window, cx);
+        let label = label(&self.id, text, red, pad, gap, window, cx);
         // Without an edge of its own, the outline lies over it, so asking doesn't move its icon.
         let ring = (!self.bordered).then(|| outcome::ring(&self.id, radius, tone, window, cx));
-        let turn = transition(&child_id(&self.id, "turn"), asking, window, cx);
+        let turn = transition(&child_id(&self.id, "turn"), red, window, cx);
         let colors = &cx.theme().colors;
-        let (icon_rest, red) = ((self.icon_color)(colors), colors.diff_removed);
+        let icon_rest = (self.icon_color)(colors);
         let fill_rest = match self.bordered {
             true => colors.button_secondary,
             false => faded(colors.button_secondary, 0.),
         };
-        let paint = move |asking: bool| match asking {
-            true => (red, colors.button_secondary),
+        let paint = move |red: bool| match red {
+            true => (colors.diff_removed, colors.button_secondary),
             false => (icon_rest, fill_rest),
         };
         let ((icon_from, fill_from), (icon_to, fill_to)) = (paint(turn.from), paint(turn.to));
@@ -166,7 +167,7 @@ impl RenderOnce for ConfirmButton {
         let icon = match &self.state {
             ConfirmState::Running(_) => Spinner::new("busy")
                 .size(icon_size)
-                .color(red)
+                .color(colors.diff_removed)
                 .into_any_element(),
             ConfirmState::Done(tone, _) if let Some(mark) = outcome::mark(*tone, icon_size, cx) => {
                 mark.into_any_element()
@@ -187,6 +188,7 @@ impl RenderOnce for ConfirmButton {
             true => colors.surface_selected,
             false => colors.surface_raised,
         };
+        let armed = self.state == ConfirmState::Armed;
         let click = match self.state {
             ConfirmState::Armed => self.on_confirm,
             ConfirmState::Running(_) => None,
@@ -205,29 +207,27 @@ impl RenderOnce for ConfirmButton {
             .child(icon)
             .children(label)
             .children(ring)
-            .when(!asking, |button| {
-                button.hover(move |button| button.bg(hover))
-            })
+            .when(!red, |button| button.hover(move |button| button.bg(hover)))
             .when_some(self.tooltip, |button, text| {
                 button.tooltip(text_tooltip(text))
             })
             .on_click_callback(click)
-            .when_some(self.on_disarm.filter(|_| asking), |button, disarm| {
+            .when_some(self.on_disarm.filter(|_| armed), |button, disarm| {
                 button.on_mouse_down_out(move |_, window, cx| disarm((), window, cx))
             });
+        if self.bordered {
+            // Its fill stays, and its edge takes the tone.
+            let edge = Some(colors.border_subtle);
+            let button = button.border_1().bg(fill_to);
+            return outcome::outline(button, &id, edge, tone, window, cx);
+        }
         match turning {
-            // Only a bare button's fill changes, and it has no edge of its own.
-            Some(id) if !self.bordered => button
+            Some(id) => button
                 .with_animation(id, Animation::new(TURN), move |button, delta| {
                     button.bg(turned(delta).1)
                 })
                 .into_any_element(),
-            _ if self.bordered => {
-                let button = button.border_1().bg(fill_to);
-                let edge = Some(colors.border_subtle);
-                outcome::outline(button, &id, edge, tone, window, cx)
-            }
-            _ => button.bg(fill_to).into_any_element(),
+            None => button.bg(fill_to).into_any_element(),
         }
     }
 }
@@ -254,12 +254,12 @@ struct Shown {
     generation: usize,
 }
 
-/// `text` after the icon, `gap` from it, in red while `asking`. When it changes, the button's
+/// `text` after the icon, `gap` from it, in red if `red`. When it changes, the button's
 /// edge stretches to its new width while its left edge stays put.
 fn label(
     id: &ElementId,
     text: SharedString,
-    asking: bool,
+    red: bool,
     pad: Dp,
     gap: Dp,
     window: &mut Window,
@@ -319,7 +319,7 @@ fn label(
         .pr(end)
         .typeset(size)
         .font_weight(FontWeight::MEDIUM)
-        .text_color(match asking {
+        .text_color(match red {
             true => colors.diff_removed,
             false => colors.text,
         })

@@ -703,12 +703,6 @@ impl PaletteView {
         .detach();
     }
 
-    /// `secondary` is a click with Ctrl held, or Cmd on macOS, which does what those do with
-    /// Enter.
-    fn click(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
-        self.activate(index, secondary, cx);
-    }
-
     /// The row as the worktree list draws it, with its trash: asking before it discards work, or
     /// saying Git is deleting what it names.
     fn deletable(
@@ -758,7 +752,8 @@ impl PaletteView {
         }
     }
 
-    /// Does what the row at `index` does, unless Git is deleting what it names.
+    /// Does what the row at `index` does, unless Git is deleting what it names. `secondary` is
+    /// what Ctrl Enter does, or a click with Ctrl held, Cmd on macOS.
     fn activate(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
         let Some(item) = self.item(index, cx) else {
             return;
@@ -967,7 +962,7 @@ impl Render for PaletteView {
             palette.set_tab(Tab::ALL[index], cx)
         });
         let on_activate = view_callback_with(cx, |palette: &mut Self, index: usize, window, cx| {
-            palette.click(index, window.modifiers().secondary(cx), cx)
+            palette.activate(index, window.modifiers().secondary(cx), cx)
         });
 
         let tabs: &[&str] = if options::SHOW_TABS.get_in(self.scope(), cx) {
