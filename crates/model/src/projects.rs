@@ -32,7 +32,7 @@ pub use operations::{Finished, GitWork, Operation};
 #[cfg(any(test, feature = "fixtures"))]
 pub(crate) use removal::sample_notices as leftover_notices;
 pub use trust::{Trust, TrustedRepositories};
-pub use writes::stash_conflicted;
+pub use writes::{stash_conflicted, stopped_on_conflicts};
 
 use crate::{
     Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Notice, Notices, Origin,
@@ -195,6 +195,8 @@ struct ProjectState {
     themes: Option<Vec<TomlFile>>,
     /// When a background fetch last started.
     fetched: Option<SystemTime>,
+    /// When a fetch last finished, the user's or a background one.
+    fetch_finished: Option<SystemTime>,
     /// The last background fetch, which says whether a remote branch moved, at once once done.
     fetching: Option<Shared<Task<bool>>>,
     /// The commits the base lacks of each branch. None until read.
