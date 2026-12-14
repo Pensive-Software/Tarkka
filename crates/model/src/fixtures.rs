@@ -97,9 +97,7 @@ fn with_samples_read(mut projects: Projects) -> Projects {
     let samples = FakeGit::default();
     for (repository, _) in repositories() {
         let root = repository.root;
-        let changes = samples
-            .changes(&root, Trust::Trusted, usize::MAX, None)
-            .expect("a sample repository");
+        let changes = all_changes(&samples, &root);
         projects.want_earlier(root.clone(), usize::MAX);
         let files = samples
             .files(&root, Trust::Trusted)
@@ -110,6 +108,12 @@ fn with_samples_read(mut projects: Projects) -> Projects {
     let file = crate::ProjectFile::parse(fake_git::SAMPLE_PROJECT_FILE).expect("the sample parses");
     projects.insert_run_configs(TARKKA, file.run);
     projects
+}
+
+/// The changes `git` reads in the sample worktree at `root`, with every earlier commit.
+fn all_changes(git: &FakeGit, root: &Path) -> Changes {
+    git.changes(root, Trust::Trusted, usize::MAX, None)
+        .expect("a sample repository")
 }
 
 /// The tarkka sample's files: its changed files that are on disk, and enough around them for a
@@ -157,6 +161,18 @@ pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>)) -> Projects {
     let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
     changes.stashes = stashes();
     uncommitted(&mut changes.uncommitted);
+    projects.insert_changes(root, Load::Ready(changes));
+    projects
+}
+
+/// The same projects, with tarkka's [`stashes`] and the newest one just popped, which stopped on a
+/// conflict in palette.rs.
+pub fn stash_popped_projects() -> Projects {
+    let git = FakeGit::with_stash_popped();
+    let root = PathBuf::from(TARKKA_ROOT);
+    let mut changes = all_changes(&git, &root);
+    changes.stashes = stashes();
+    let mut projects = with_samples_read(projects_on(git));
     projects.insert_changes(root, Load::Ready(changes));
     projects
 }
@@ -214,9 +230,7 @@ pub fn rebasing_projects() -> Projects {
     let root = PathBuf::from(HARBOR_ROOT);
     let git = FakeGit::default();
     git.start_rebase(&root, rebasing());
-    let changes = git
-        .changes(&root, Trust::Trusted, usize::MAX, None)
-        .expect("a sample repository");
+    let changes = all_changes(&git, &root);
     projects.insert_changes(root, Load::Ready(changes));
     projects
 }

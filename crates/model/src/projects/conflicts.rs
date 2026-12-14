@@ -72,7 +72,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
-    use crate::fixtures::{self, CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT};
+    use crate::fixtures::{self, CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT, TARKKA_ROOT};
 
     #[gpui::test]
     async fn a_conflicts_sides_open_as_one_read_only_document(cx: &mut TestAppContext) {
@@ -96,5 +96,34 @@ mod tests {
             projects.open_conflict_sides(root, clean, cx)
         });
         assert!(open.await.is_err());
+    }
+
+    /// The fixtures read their conflicts from Git, so each conflicted file they list has sides.
+    #[gpui::test]
+    async fn each_sample_conflict_has_both_sides(cx: &mut TestAppContext) {
+        let samples: [fn() -> Projects; 3] = [
+            fixtures::projects,
+            fixtures::stash_popped_projects,
+            fixtures::rebasing_projects,
+        ];
+        for sample in samples {
+            let projects = cx.new(|_| sample());
+            for root in [TARKKA_ROOT, HARBOR_ROOT].map(Path::new) {
+                let conflicted: Vec<_> = projects.read_with(cx, |projects, _| {
+                    let changes = projects.changes(root).expect("the samples are read");
+                    let files = changes.uncommitted.iter();
+                    let conflicted = files.filter(|file| file.is_conflicted());
+                    conflicted.map(|file| file.path.clone()).collect()
+                });
+                for path in conflicted {
+                    let open = projects.update(cx, |projects, cx| {
+                        projects.open_conflict_sides(root, &path, cx)
+                    });
+                    if let Err(error) = open.await {
+                        panic!("{}: {error}", path.display());
+                    }
+                }
+            }
+        }
     }
 }

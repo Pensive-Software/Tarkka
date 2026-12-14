@@ -1041,18 +1041,16 @@ fn a_refused_create_toasts_while_another_window_is_the_active_one(cx: &mut TestA
 #[gpui::test]
 fn a_conflict_hides_what_git_would_refuse(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let shown = |uncommitted: fn(&mut Vec<model::FileChange>), cx: &mut TestAppContext| {
-        let projects = cx.new(|_| model::fixtures::stashed_projects(uncommitted));
+    let shown = |projects: fn() -> Projects, cx: &mut TestAppContext| {
+        let projects = cx.new(|_| projects());
         let (_, cx) =
             cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
         cx.run_until_parked();
         ["Stash", "Pull", "Stashed(Pop)"].map(|control| cx.debug_bounds(control).is_some())
     };
-    assert_eq!(shown(|_| {}, cx), [true; 3]);
-    let conflicted = |files: &mut Vec<model::FileChange>| {
-        files[0].worktree = Some(model::FileStatus::Conflicted);
-    };
-    assert_eq!(shown(conflicted, cx), [false; 3]);
+    let stashed = || fixtures::stashed_projects(|_| {});
+    assert_eq!(shown(stashed, cx), [true; 3]);
+    assert_eq!(shown(fixtures::stash_popped_projects, cx), [false; 3]);
 }
 
 fn menu_open<K: 'static, V: PopoverHost<K>>(view: &Entity<V>, cx: &mut VisualTestContext) -> bool {
