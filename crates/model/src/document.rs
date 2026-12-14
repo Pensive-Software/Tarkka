@@ -262,6 +262,14 @@ impl Document {
         self.base.snapshot.clone()
     }
 
+    /// The text of `side`: the committed text, or the one that edits change.
+    pub fn side_text(&self, side: DocumentSide) -> &Rope {
+        match side {
+            DocumentSide::Base => self.base.snapshot.rope(),
+            DocumentSide::New => &self.text,
+        }
+    }
+
     /// Resolves each original path independently, including missing/empty sides.
     /// No selection is reused solely because the text revision stayed unchanged.
     pub fn source_snapshot(&self, side: DocumentSide) -> DocumentSnapshot {

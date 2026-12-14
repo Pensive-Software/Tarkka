@@ -1,5 +1,7 @@
 //! Where the cursor goes in a rope: by character, word or line, in byte offsets.
 
+use std::ops::Range;
+
 use model::Rope;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -10,6 +12,11 @@ pub(crate) fn line(text: &Rope, index: usize) -> (usize, String) {
     let trimmed = line.trim_end_matches(['\n', '\r']).len();
     line.truncate(trimmed);
     (start, line)
+}
+
+/// The bytes of line `index`, its line ending included. None past the last line.
+pub(crate) fn line_bytes(text: &Rope, index: usize) -> Option<Range<usize>> {
+    (index < text.len_lines()).then(|| text.line_to_byte(index)..text.line_to_byte(index + 1))
 }
 
 /// The line `offset` is on, its start and its text.

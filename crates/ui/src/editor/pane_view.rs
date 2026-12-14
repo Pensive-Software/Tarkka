@@ -28,6 +28,9 @@ use crate::text_editing::movement;
 /// too slim to read code in.
 const NARROW: Dp = dp(900.);
 
+/// Where the sides' document holds ours and theirs, in the panes' order.
+const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
+
 /// How long an accepted side's lines take to cross into the result.
 pub(super) const SLIDE: Duration = Duration::from_millis(240);
 
@@ -151,8 +154,7 @@ impl Editor {
         let stamp = document.lines_stamp();
         if self.panes.aligned.as_ref().map(|(from, _)| *from) != Some(stamp) {
             let sides = sides.read(cx);
-            let ours = sides.base_snapshot().rope().to_string();
-            let theirs = sides.text().to_string();
+            let [ours, theirs] = SIDES.map(|side| sides.side_text(side).to_string());
             let changes = &document.diff().changes;
             let added = |line: usize| {
                 let after = changes.partition_point(|change| change.new.end <= line);
@@ -381,6 +383,7 @@ impl Editor {
         let colors = &cx.theme().colors;
         let height = cx.density().code.line_height;
         let ours = side == ConflictSide::Ours;
+        let document_side = if ours { SIDES[0] } else { SIDES[1] };
         let answer = band.and_then(|(conflict, _)| self.conflicts.answer(conflict, side));
         let line = match cell {
             // A band's fill shows through where a side has no line of the conflict.
@@ -393,13 +396,7 @@ impl Editor {
             SideCell::Line(line) => {
                 let sides = self.panes.sides.as_ref().map(|sides| sides.read(cx));
                 let read = sides.map(|sides| {
-                    let (document_side, start, text) = if ours {
-                        let start = sides.base_line_range(line).map_or(0, |range| range.start);
-                        (DocumentSide::Base, start, sides.base_line(line).to_owned())
-                    } else {
-                        let (start, text) = movement::line(sides.text(), line);
-                        (DocumentSide::New, start, text)
-                    };
+                    let (start, text) = movement::line(sides.side_text(document_side), line);
                     let spans = sides.syntax_spans(&self.panes.viewport, document_side);
                     self.read_only_line(spans, start, text, false, window, cx)
                 });
@@ -617,27 +614,20 @@ impl Editor {
                 let SideCell::Line(line) = cells[pane] else {
                     continue;
                 };
-                let bytes = match side {
-                    DocumentSide::Base => sides.base_line_range(line),
-                    DocumentSide::New => {
-                        let text = sides.text();
-                        (line < text.len_lines())
-                            .then(|| text.line_to_byte(line)..text.line_to_byte(line + 1))
-                    }
-                };
+                let bytes = movement::line_bytes(sides.side_text(side), line);
                 let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) else {
                     continue;
                 };
                 match ranges.last_mut() {
-                    // A base line's range leaves out its line break.
-                    Some(last) if bytes.start <= last.end + 2 => last.end = bytes.end,
+                    Some(last) if bytes.start <= last.end => last.end = bytes.end,
                     _ => ranges.push(bytes),
                 }
             }
             ranges
         };
-        [(0, DocumentSide::Base), (1, DocumentSide::New)]
+        SIDES
             .into_iter()
+            .enumerate()
             .filter_map(|(pane, side)| {
                 let shown = ranges(pane, side, visible.clone());
                 let needed = !shown.is_empty()
