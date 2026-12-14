@@ -1,5 +1,6 @@
 //! Stateless building blocks that render from props and the theme.
 
+mod action_menu;
 mod activity;
 mod answer_buttons;
 mod breadcrumb;
@@ -9,6 +10,7 @@ mod card;
 mod command_palette;
 mod conflict_row;
 mod context_menu;
+mod dialog;
 mod diff;
 mod diff_stat;
 mod fade_text;
@@ -51,11 +53,13 @@ mod tone;
 mod tooltip;
 mod transition;
 mod trust_dialog;
+mod warning_dialog;
 
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
+pub use action_menu::{ActionMenu, MenuAction};
 pub use activity::Activity;
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
@@ -99,12 +103,13 @@ pub use stepper::Stepper;
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
-pub use title_bar::{TitleBar, TitleBarProject};
+pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;
 pub use tooltip::Tooltip;
 pub use trust_dialog::TrustDialog;
+pub use warning_dialog::WarningDialog;
 
 /// How a component reports a change: called with the new value. An `Rc`, so a component can
 /// share one callback among its children.
@@ -144,6 +149,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         theme_gallery::mocks(),
         command_palette::mocks(),
         context_menu::mocks(),
+        action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
         kbd::mocks(),
@@ -184,6 +190,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         settings_heading::mocks(),
         next_card::mocks(),
         trust_dialog::mocks(),
+        warning_dialog::mocks(),
     ]
     .into_iter()
     .flatten()

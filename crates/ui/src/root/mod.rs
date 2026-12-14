@@ -1,8 +1,9 @@
 //! The view that fills each window: the title bar over the landing screen with no project open,
 //! otherwise over the project, or over Settings in place of either, with the command palette over
-//! them when Ctrl K opens it.
+//! them when Ctrl K opens it, or under the title bar as a menu.
 
 mod making;
+mod menus;
 mod mock_mode;
 #[cfg(feature = "mocks")]
 mod mocks;
@@ -41,7 +42,7 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     notices::NoticeOverlay,
-    palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, scrim},
+    palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, TitleMenu, scrim},
     popover::{self, Popover, PopoverHost},
     project::{ProjectView, TrustWanted},
     rail_gear::GearClicked,
@@ -331,16 +332,21 @@ impl Tarkka {
         let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
         let shown = self.shown_worktree(cx);
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
+        let open_file = self.project_view().and_then(|view| {
+            let open = view.read(cx).selected_uncommitted();
+            open.map(Path::to_path_buf)
+        });
         let editor = self.project_view();
         let editor = editor.map(|view| view.read(cx).editor().downgrade());
         self.palette.update(cx, |palette, cx| {
-            palette.reset(shown, editor, tab, overlay, cx)
+            palette.reset(shown, editor, tab, overlay, cx);
+            palette.set_open_file(open_file);
         });
         window.focus(&self.palette.focus_handle(cx), cx);
         cx.notify();
     }
 
-    /// Opens the palette narrowed to `keyword`, as the title bar's crumbs do.
+    /// Opens the palette narrowed to `keyword`, as Ctrl B does.
     fn open_palette_scoped(
         &mut self,
         keyword: Keyword,
@@ -655,10 +661,14 @@ impl Tarkka {
                 self.in_worktree_shown(project, window, cx, |view, _, cx| view.merge(branch, cx))
             }
             PaletteEvent::AbortMerge => {
-                self.close_palette_for(window, cx, |view, _, cx| view.abort_merge(cx))
+                self.close_palette_for(window, cx, |view, _, cx| view.abort(cx))
             }
             PaletteEvent::Commit => {
                 self.close_palette_for(window, cx, ProjectView::focus_commit_message)
+            }
+            PaletteEvent::Amend => self.close_palette_for(window, cx, ProjectView::start_amend),
+            PaletteEvent::UndoCommit => {
+                self.close_palette_for(window, cx, ProjectView::undo_last_commit)
             }
             PaletteEvent::NewFile => {
                 self.close_palette(window, cx);
@@ -678,6 +688,13 @@ impl Tarkka {
             PaletteEvent::Stashed(verb, ref sha) => {
                 let sha = sha.clone();
                 self.close_palette_for(window, cx, |view, _, cx| view.use_stash(verb, sha, cx))
+            }
+            PaletteEvent::Discard(ref path) => {
+                let path = path.clone();
+                self.close_palette_for(window, cx, |view, _, cx| match path {
+                    Some(path) => view.discard(vec![path], cx),
+                    None => view.discard_all(cx),
+                })
             }
             PaletteEvent::Delete(ref deletion, loss) => {
                 self.delete(deletion.clone(), loss, window, cx)
@@ -787,15 +804,13 @@ impl Tarkka {
                 initial: project.initial(),
                 name: project.name.clone(),
                 branch: self.shown_branch(cx),
+                worktrees: project.repository.worktrees.len(),
             })
         });
         let has_project = project.is_some();
-        let open = |keyword: Option<Keyword>| {
+        let open = |menu: TitleMenu| {
             view_callback(cx, move |this: &mut Self, window, cx| {
-                match keyword.clone() {
-                    Some(keyword) => this.open_palette_scoped(keyword, window, cx),
-                    None => this.open_palette(None, window, cx),
-                }
+                this.open_menu(menu, window, cx)
             })
         };
         let (errors, warnings, list_open) = self.notices.read(cx).badge(cx);
@@ -827,8 +842,12 @@ impl Tarkka {
             return title_bar.on_project(back);
         }
         title_bar
-            .on_project(open(Some(Keyword::Project(None))))
-            .on_branch(open(Some(Keyword::Branch)))
+            .on_project(open(TitleMenu::Project))
+            .on_branch(open(TitleMenu::Branch))
+            .on_worktrees(open(TitleMenu::Worktrees))
+            .when_some(self.open_title_menu(cx), |title_bar, crumb| {
+                title_bar.menu(crumb, self.palette.clone())
+            })
     }
 
     /// The Run button for the `shown` project's saved configurations. In a repository that isn't trusted,
@@ -1003,6 +1022,7 @@ impl Render for Tarkka {
         let trust_dialog = self
             .asking_trust(cx)
             .map(|project| self.trust_dialog(project, cx));
+        let menu = self.open_title_menu(cx);
         let theme = cx.theme();
         let root = div()
             .id("tarkka")
@@ -1049,7 +1069,11 @@ impl Render for Tarkka {
             .child(screen)
             .child(self.notices.clone())
             .when(self.palette_open(), |root| {
-                root.key_context(PALETTE_OVERLAY).child(
+                root.key_context(PALETTE_OVERLAY)
+            })
+            // A menu is drawn by the title bar, under the part of it that was clicked.
+            .when(self.palette_open() && menu.is_none(), |root| {
+                root.child(
                     div()
                         .id("scrim")
                         .occlude()
@@ -1084,9 +1108,7 @@ impl Focusable for Tarkka {
     }
 }
 
-impl PopoverHost for Tarkka {
-    type Key = ();
-
+impl PopoverHost<()> for Tarkka {
     fn popover(&mut self) -> &mut Popover<()> {
         &mut self.run_menu
     }

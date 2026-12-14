@@ -1,10 +1,12 @@
-//! The command palette's view: the query, tab, keyword and selection, and what the keys do.
+//! The command palette's view: the query, tab, keyword and selection, and what the keys do. It
+//! also shows as a menu under the title bar, which lists in place of a tab or keyword.
 
 mod commands;
 mod deletion;
 mod items;
 mod keyword;
 mod lines;
+mod menu;
 mod merges;
 mod options;
 mod results;
@@ -39,6 +41,7 @@ use crate::{
 };
 pub use deletion::{Deletion, Target};
 pub use keyword::Keyword;
+pub use menu::TitleMenu;
 pub(crate) use options::{CATEGORY, OPEN_ON, declare as declare_settings, scrim};
 use results::{Item, Query, Results, SettingRow, results};
 
@@ -163,10 +166,14 @@ pub(crate) enum Action {
         project: ProjectId,
         branch: SharedString,
     },
-    /// Ends the merge left to finish in the worktree the window shows.
+    /// Ends the merge or the rebase left to finish in the worktree the window shows.
     AbortMerge,
     /// Goes to the commit message.
     Commit,
+    /// Starts amending the newest commit in the commit box.
+    Amend,
+    /// Takes the newest commit off the branch, keeping its changes.
+    UndoCommit,
     /// Starts naming a new file in the Files panel.
     NewFile,
     /// Puts the editor's cursor on this line, counted from zero.
@@ -177,6 +184,10 @@ pub(crate) enum Action {
     Stash,
     /// Pops, applies or drops the stash with this sha.
     Stashed(StashVerb, SharedString),
+    /// Discards the uncommitted changes to the file at this path, which the window shows.
+    Discard(PathBuf),
+    /// Discards every uncommitted change.
+    DiscardAll,
     /// Clones a repository or makes a new one.
     MakeRepository(NewRepository),
     /// Nothing, for a row with no second action.
@@ -223,10 +234,14 @@ pub enum PaletteEvent {
         project: ProjectId,
         branch: SharedString,
     },
-    /// Closes the palette and aborts the shown worktree's merge.
+    /// Closes the palette and aborts the shown worktree's merge or rebase.
     AbortMerge,
     /// Closes the palette on the project's commit message.
     Commit,
+    /// Closes the palette on the commit box, amending the newest commit.
+    Amend,
+    /// Closes the palette and takes the newest commit off the branch.
+    UndoCommit,
     /// Closes the palette on a row in the Files panel for naming a new file.
     NewFile,
     /// Closes the palette with the editor's cursor on this line, counted from zero.
@@ -237,6 +252,9 @@ pub enum PaletteEvent {
     Stash,
     /// Closes the palette and pops, applies or drops the stash with this sha.
     Stashed(StashVerb, SharedString),
+    /// Closes the palette and discards the changes to the file at this path, or to every file
+    /// with none.
+    Discard(Option<PathBuf>),
     /// Closes the palette and clones a repository or makes a new one.
     MakeRepository(NewRepository),
     /// Deletes a worktree or a branch, losing work only as the `Loss` accepts. The palette stays
@@ -249,11 +267,15 @@ pub struct PaletteView {
     projects: Entity<Projects>,
     /// The project open in this window, and the worktree of it shown.
     shown: Option<(ProjectId, PathBuf)>,
+    /// The uncommitted file the window shows, which Discard is offered for.
+    open_file: Option<PathBuf>,
     /// This window's editor, whose file `line:` goes to a line of.
     editor: Option<WeakEntity<Editor>>,
     input: Entity<TextInput>,
     tab: Tab,
     keyword: Option<Keyword>,
+    /// The title bar menu it's shown as, until a row of it goes on to one of the palette's lists.
+    menu: Option<TitleMenu>,
     selected: usize,
     scroll: SmoothScroll,
     /// The menu of the setting dropdown that's open, by the setting's key.
@@ -277,10 +299,12 @@ impl PaletteView {
         let mut palette = Self {
             projects,
             shown: None,
+            open_file: None,
             editor: None,
             input,
             tab: Tab::All,
             keyword: None,
+            menu: None,
             selected: 0,
             scroll: SmoothScroll::new(),
             menus: Popover::default(),
@@ -303,9 +327,11 @@ impl PaletteView {
         cx: &mut Context<Self>,
     ) {
         self.shown = shown;
+        self.open_file = None;
         self.editor = editor;
         self.tab = tab;
         self.keyword = None;
+        self.menu = None;
         self.selected = 0;
         self.asking = None;
         self.overlay = overlay;
@@ -313,14 +339,41 @@ impl PaletteView {
         self.update_placeholder(cx);
     }
 
-    /// The worktree list says which branches are merged, so it counts what the base lacks.
-    pub fn set_keyword(&mut self, keyword: Option<Keyword>, cx: &mut Context<Self>) {
-        if let (Some(Keyword::Worktree), Some((project, _))) = (&keyword, &self.shown) {
+    /// Names the uncommitted file the window shows, after [`Self::reset`], which forgets it.
+    pub fn set_open_file(&mut self, path: Option<PathBuf>) {
+        self.open_file = path;
+    }
+
+    /// Shows it as `menu` from here on, once [`Self::reset`] has started it over.
+    pub fn open_menu(&mut self, menu: TitleMenu, cx: &mut Context<Self>) {
+        self.menu = Some(menu);
+        self.update_placeholder(cx);
+        if menu == TitleMenu::Worktrees {
+            self.read_unmerged(cx);
+        }
+    }
+
+    /// The title bar menu it's shown as, if it is.
+    pub fn menu(&self) -> Option<TitleMenu> {
+        self.menu
+    }
+
+    /// A list of worktrees says which branches are merged, so it counts what the base lacks.
+    fn read_unmerged(&self, cx: &mut Context<Self>) {
+        if let Some((project, _)) = self.shown {
             self.projects
-                .update(cx, |projects, cx| projects.read_unmerged(*project, cx))
+                .update(cx, |projects, cx| projects.read_unmerged(project, cx))
                 .detach();
         }
+    }
+
+    /// A keyword set from a menu's row leaves the menu for the palette's list.
+    pub fn set_keyword(&mut self, keyword: Option<Keyword>, cx: &mut Context<Self>) {
+        if keyword == Some(Keyword::Worktree) {
+            self.read_unmerged(cx);
+        }
         self.keyword = keyword;
+        self.menu = None;
         self.selected = 0;
         self.asking = None;
         self.update_placeholder(cx);
@@ -351,10 +404,11 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Turns a keyword typed at the start of the query into its chip or tab.
+    /// Turns a keyword typed at the start of the query into its chip or tab. A menu has neither,
+    /// so there it's searched for as typed.
     fn query_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().clone();
-        if let Some((typed, rest)) = Typed::parse(&text) {
+        if let Some((typed, rest)) = Typed::parse(&text).filter(|_| self.menu.is_none()) {
             match typed {
                 Typed::Tab(tab) => self.set_tab(tab, cx),
                 Typed::Keyword(keyword) => self.set_keyword(Some(keyword), cx),
@@ -368,9 +422,10 @@ impl PaletteView {
     }
 
     fn update_placeholder(&mut self, cx: &mut Context<Self>) {
-        let placeholder = match &self.keyword {
-            Some(keyword) => keyword.placeholder(),
-            None => self.tab.placeholder(),
+        let placeholder = match (self.menu, &self.keyword) {
+            (Some(menu), _) => menu.placeholder(),
+            (None, Some(keyword)) => keyword.placeholder(),
+            (None, None) => self.tab.placeholder(),
         };
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
@@ -416,10 +471,12 @@ impl PaletteView {
             keymap: &keymap,
             projects: self.projects.read(cx),
             shown: (self.shown.as_ref()).map(|(project, worktree)| (*project, worktree.as_path())),
+            open_file: self.open_file.as_deref(),
             worktree_parent: worktree_parent.as_deref(),
             desktop: &Desktop::global(cx),
             tab: self.tab,
             keyword: self.keyword.as_ref(),
+            menu: self.menu,
             text,
             settings: &setting_rows,
             active_days: options::ACTIVE_DAYS.get_in(shown, cx).max(1),
@@ -476,7 +533,11 @@ impl PaletteView {
     }
 
     /// Moves `step` tabs over, wrapping around. With a keyword set, Tab drops it and goes to All.
+    /// A menu has no tabs.
     fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            return;
+        }
         let tab = match self.keyword {
             Some(_) => Tab::All,
             None => {
@@ -537,9 +598,11 @@ impl PaletteView {
         }
     }
 
-    /// What the trash deletes on the row that does `action`. Only the worktree list has one.
+    /// What the trash deletes on the row that does `action`. Only the worktree list and the
+    /// worktree menu have one.
     fn deletion(&self, action: &Action, cx: &App) -> Option<Deletion> {
-        let listed = self.keyword == Some(Keyword::Worktree);
+        let listed =
+            self.keyword == Some(Keyword::Worktree) || self.menu == Some(TitleMenu::Worktrees);
         let shown = self.shown.as_ref();
         let shown = shown.map(|(project, worktree)| (*project, worktree.as_path()));
         Deletion::of(self.projects.read(cx), shown, action).filter(|_| listed)
@@ -586,10 +649,11 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// A click on a row that's asking is no answer: its button is.
-    fn click(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// A click on a row that's asking is no answer: its button is. `secondary` is a click with
+    /// Ctrl held, or Cmd on macOS, which does what those do with Enter.
+    fn click(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
         if index != self.selected || !self.asks(cx) {
-            self.activate(index, false, cx);
+            self.activate(index, secondary, cx);
         }
     }
 
@@ -683,11 +747,15 @@ impl PaletteView {
             Action::Merge { project, branch } => cx.emit(PaletteEvent::Merge { project, branch }),
             Action::AbortMerge => cx.emit(PaletteEvent::AbortMerge),
             Action::Commit => cx.emit(PaletteEvent::Commit),
+            Action::Amend => cx.emit(PaletteEvent::Amend),
+            Action::UndoCommit => cx.emit(PaletteEvent::UndoCommit),
             Action::NewFile => cx.emit(PaletteEvent::NewFile),
             Action::GoToLine(line) => cx.emit(PaletteEvent::GoToLine(line)),
             Action::Sync(control) => cx.emit(PaletteEvent::Sync(control)),
             Action::Stash => cx.emit(PaletteEvent::Stash),
             Action::Stashed(verb, sha) => cx.emit(PaletteEvent::Stashed(verb, sha)),
+            Action::Discard(path) => cx.emit(PaletteEvent::Discard(Some(path))),
+            Action::DiscardAll => cx.emit(PaletteEvent::Discard(None)),
             Action::MakeRepository(request) => cx.emit(PaletteEvent::MakeRepository(request)),
             Action::None => {}
         }
@@ -737,7 +805,7 @@ impl PaletteView {
         if self.change_choice(1, cx) {
             return;
         }
-        let at_end = self.input.read(cx).cursor_at_end();
+        let at_end = self.input.read(cx).cursor_at_end() && self.menu.is_none();
         let narrow = at_end
             .then(|| self.item(self.selected, cx))
             .flatten()
@@ -799,9 +867,7 @@ fn drop_button(sha: SharedString, cx: &mut Context<PaletteView>) -> IconButton {
         }))
 }
 
-impl PopoverHost for PaletteView {
-    type Key = &'static str;
-
+impl PopoverHost<&'static str> for PaletteView {
     fn popover(&mut self) -> &mut Popover<&'static str> {
         &mut self.menus
     }
@@ -833,8 +899,8 @@ impl Render for PaletteView {
         let on_tab = view_callback_with(cx, |palette: &mut Self, index: usize, _, cx| {
             palette.set_tab(Tab::ALL[index], cx)
         });
-        let on_activate = view_callback_with(cx, |palette: &mut Self, index: usize, _, cx| {
-            palette.click(index, cx)
+        let on_activate = view_callback_with(cx, |palette: &mut Self, index: usize, window, cx| {
+            palette.click(index, window.modifiers().secondary(cx), cx)
         });
 
         let tabs: &[&str] = if options::SHOW_TABS.get_in(self.scope(), cx) {
@@ -843,7 +909,6 @@ impl Render for PaletteView {
             &[]
         };
         let mut palette = CommandPalette::new()
-            .fill()
             .input(self.input.clone())
             .scroll(self.scroll.handle().clone())
             .on_wheel({
@@ -854,14 +919,23 @@ impl Render for PaletteView {
                     wheel(event, window, cx)
                 }
             })
-            .tabs(tabs.iter().copied(), tab)
-            .on_tab(on_tab)
-            .on_activate(on_activate)
-            .on_settings(view_callback(cx, |_: &mut Self, _, cx| {
-                cx.emit(PaletteEvent::OpenSettings {
-                    at: Some(Place::Category(&CATEGORY)),
-                })
-            }));
+            .on_activate(on_activate);
+        palette = match self.menu {
+            Some(menu) => palette
+                .menu(menu.width())
+                .on_click_out(view_callback(cx, |_: &mut Self, _, cx| {
+                    cx.emit(PaletteEvent::Dismiss)
+                })),
+            None => palette
+                .fill()
+                .tabs(tabs.iter().copied(), tab)
+                .on_tab(on_tab)
+                .on_settings(view_callback(cx, |_: &mut Self, _, cx| {
+                    cx.emit(PaletteEvent::OpenSettings {
+                        at: Some(Place::Category(&CATEGORY)),
+                    })
+                })),
+        };
         if let Some(chip) = chip {
             palette = palette.chip(chip);
         }
@@ -870,20 +944,21 @@ impl Render for PaletteView {
         }
         let menus = SettingMenus::new(&self.menus, cx);
         for section in results.sections {
-            let mut palette_section = PaletteSection::new(
-                section.label,
-                section.items.into_iter().map(|item| match item.action {
-                    ref action if let Some(deletion) = self.deletion(action, cx) => {
-                        self.deletable(item.entry, deletion, cx)
-                    }
-                    Action::Stashed(_, sha) => item.entry.hover_control(drop_button(sha, cx)),
-                    Action::Step(key) => match setting_control_for(self, key, &menus, cx) {
-                        Some(control) => item.entry.control(control),
-                        None => item.entry,
-                    },
-                    _ => item.entry,
-                }),
-            );
+            let entries = section.items.into_iter().map(|item| match item.action {
+                ref action if let Some(deletion) = self.deletion(action, cx) => {
+                    self.deletable(item.entry, deletion, cx)
+                }
+                Action::Stashed(_, sha) => item.entry.hover_control(drop_button(sha, cx)),
+                Action::Step(key) => match setting_control_for(self, key, &menus, cx) {
+                    Some(control) => item.entry.control(control),
+                    None => item.entry,
+                },
+                _ => item.entry,
+            });
+            let mut palette_section = match section.label {
+                Some(label) => PaletteSection::new(label, entries),
+                None => PaletteSection::ruled(entries),
+            };
             if let Some(aside) = section.aside {
                 palette_section = palette_section.aside(aside);
             }
@@ -892,7 +967,7 @@ impl Render for PaletteView {
         if count > 0 {
             palette = palette.selected(selected);
         }
-        if self.overlay {
+        if self.overlay && self.menu.is_none() {
             palette =
                 palette
                     .overlay()

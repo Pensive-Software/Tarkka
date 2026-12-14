@@ -4,14 +4,14 @@
 use gpui::{AnyView, App, Context, Window};
 use mock::Mock;
 use model::{
-    FileChange, FileStatus, Notice, Notices, ProjectId, Projects, Restore,
+    FileChange, FileStatus, Notice, Notices, Origin, ProjectId, Projects, Restore,
     fixtures::{self, FailingRead, HARBOR, TARKKA},
     stash_conflicted,
 };
 use theme::DensityPreset;
 
 use super::{
-    Control, FileLayout, Panel, ProjectView, StashVerb,
+    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     files_options::{FileIcons, ICONS},
 };
 use crate::{
@@ -181,6 +181,86 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "file_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    let at = at(window, 150., 142.);
+                    let path = "crates/components/src/palette.rs";
+                    view.show_changes_menu(Some(path), at, Some(0), window, cx)
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "file_menu_on_new_file", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    let at = at(window, 150., 172.);
+                    let path = "crates/components/src/palette/row.rs";
+                    view.show_changes_menu(Some(path), at, None, window, cx)
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "more_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    let at = at(window, 232., 110.);
+                    view.show_changes_menu(None, at, Some(1), window, cx)
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "discarded", |window, cx| {
+            discarded(|file| file.name() == "palette.rs", window, cx)
+        }),
+        mock_window::mock("project", "deleted", |window, cx| {
+            discarded(|file| file.name() == "row.rs", window, cx)
+        }),
+        mock_window::mock("project", "all_discarded", |window, cx| {
+            discarded(|_| true, window, cx)
+        }),
+        mock_window::fixed("project", "discarded_dense", |window, cx| {
+            cx.set_global(DensityPreset::Dense.density());
+            discarded(|file| file.name() == "palette.rs", window, cx)
+        }),
+        mock_window::mock("project", "commit_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    let at = at(window, 190., 388.);
+                    view.show_commit_menu(at, Some(0), window, cx)
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "amending", |window, cx| {
+            framed(ProjectView::start_amend, window, cx)
+        }),
+        mock_window::fixed("project", "amending_dense", |window, cx| {
+            cx.set_global(DensityPreset::Dense.density());
+            framed(ProjectView::start_amend, window, cx)
+        }),
+        mock_window::mock("project", "amended", |window, cx| {
+            framed_on(fixtures::amended_projects(), TARKKA, untouched, window, cx)
+        }),
+        mock_window::mock("project", "amending_a_pushed_commit", |window, cx| {
+            let pushed = fixtures::changed_projects(|changes| {
+                changes.commits.iter_mut().for_each(|it| it.pushed = true)
+            });
+            framed_on(
+                pushed,
+                TARKKA,
+                |view, window, cx| {
+                    view.start_amend(window, cx);
+                    view.show_rewrite_warning(Rewrite::Amend, window, cx)
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "tree_layout", |window, cx| {
             framed(
                 |view, _, cx| view.set_layout(FileLayout::Tree, cx),
@@ -256,6 +336,37 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "renamed_and_conflicted", |window, cx| {
             mock_window::tarkka(Some(HARBOR), window, cx).into()
+        }),
+        // Pull pressed on a branch that has diverged. Rebase can't start over uncommitted files.
+        mock_window::mock("project", "pull_menu", |window, cx| {
+            framed(|view, _, cx| view.show_pull_menu(Some(0), cx), window, cx)
+        }),
+        // A pull that rebases stopped on a conflict. Abort stands where Pull was, and the commit
+        // box continues the rebase with the commit's own message.
+        mock_window::mock("project", "rebase_stopped", |window, cx| {
+            framed_on(fixtures::rebasing_projects(), HARBOR, untouched, window, cx)
+        }),
+        mock_window::fixed("project", "rebase_stopped_dense", |window, cx| {
+            cx.set_global(DensityPreset::Dense.density());
+            framed_on(fixtures::rebasing_projects(), HARBOR, untouched, window, cx)
+        }),
+        // Abort pressed once, which asks before it aborts.
+        mock_window::mock("project", "abort_armed", |window, cx| {
+            let arm = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
+                view.arm_abort(cx)
+            };
+            framed_on(fixtures::rebasing_projects(), HARBOR, arm, window, cx)
+        }),
+        // Aborted, which shows on the button for a moment before Pull is back.
+        mock_window::mock("project", "aborted", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    let aborted = Notice::done("Aborted", Origin::Git);
+                    view.show_lasting(Control::Abort, aborted, cx)
+                },
+                window,
+                cx,
+            )
         }),
         // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
@@ -415,6 +526,12 @@ fn stashed(
 ) -> AnyView {
     let projects = fixtures::stashed_projects(uncommitted);
     framed_on(projects, TARKKA, setup, window, cx)
+}
+
+/// [`framed`] with what `files` picks of tarkka's uncommitted files just discarded.
+fn discarded(files: fn(&FileChange) -> bool, window: &mut Window, cx: &mut App) -> AnyView {
+    let projects = fixtures::discarded_projects(files);
+    framed_on(projects, TARKKA, untouched, window, cx)
 }
 
 /// [`framed`] on `projects`, a variation on the samples, showing `project`.
