@@ -1,5 +1,6 @@
 //! Stateless building blocks that render from props and the theme.
 
+mod action_menu;
 mod activity;
 mod answer_buttons;
 mod breadcrumb;
@@ -56,6 +57,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
+pub use action_menu::{ActionMenu, MenuAction};
 pub use activity::Activity;
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
@@ -99,7 +101,7 @@ pub use stepper::Stepper;
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
-pub use title_bar::{TitleBar, TitleBarProject};
+pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;
@@ -144,6 +146,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         theme_gallery::mocks(),
         command_palette::mocks(),
         context_menu::mocks(),
+        action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
         kbd::mocks(),

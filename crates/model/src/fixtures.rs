@@ -23,8 +23,8 @@ use std::{
 
 use crate::{
     Branch, Changes, FileChange, GitBackend, Identity, InProgress, Load, Merging, ProjectId,
-    Projects, RemoteBranch, Repository, Stash, Tracking, Trust, TrustedRepositories, Worktree,
-    WorktreeFiles,
+    Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust, TrustedRepositories,
+    Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -58,8 +58,8 @@ pub fn projects() -> Projects {
     with_samples_read(projects_on(FakeGit::default()))
 }
 
-/// The same projects, with the worktrees agents left behind in harbor, and the commits harbor's
-/// base lacks of each branch counted.
+/// The same projects, with the worktrees agents left behind in harbor, the commits harbor's
+/// base lacks of each branch counted, and harbor fetched four minutes ago.
 pub fn leftover_projects() -> Projects {
     let git = FakeGit::with_leftovers();
     let unmerged = git
@@ -67,6 +67,7 @@ pub fn leftover_projects() -> Projects {
         .expect("a sample repository");
     let mut projects = with_samples_read(projects_on(git));
     projects.insert_unmerged(HARBOR, unmerged);
+    projects.insert_fetched(HARBOR, as_of() - Duration::from_secs(4 * 60));
     projects
 }
 
@@ -155,6 +156,30 @@ pub fn discarded_projects(discarded: fn(&FileChange) -> bool) -> Projects {
     let paths: Vec<_> = files.iter().filter(|file| discarded(file)).collect();
     let paths: Vec<_> = paths.into_iter().map(|file| file.path.clone()).collect();
     projects.show_discarded(&root, &paths);
+    projects
+}
+
+/// The rebase the samples stop partway through: onto harbor's upstream, on the first of the
+/// branch's three commits.
+pub fn rebasing() -> Rebasing {
+    Rebasing {
+        onto: "origin/morgan/ui-scaling".into(),
+        step: 1,
+        total: 3,
+        message: "feat: scale the GUI with the display".into(),
+    }
+}
+
+/// The same projects with harbor partway through [`rebasing`] in place of its merge.
+pub fn rebasing_projects() -> Projects {
+    let mut projects = projects();
+    let root = PathBuf::from(HARBOR_ROOT);
+    let git = FakeGit::default();
+    git.start_rebase(&root, rebasing());
+    let changes = git
+        .changes(&root, Trust::Trusted, usize::MAX, None)
+        .expect("a sample repository");
+    projects.insert_changes(root, Load::Ready(changes));
     projects
 }
 

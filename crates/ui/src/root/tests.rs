@@ -293,24 +293,6 @@ fn not_now_lasts_across_worktrees_until_another_project_shows(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn a_crumb_opens_the_palette_scoped_with_its_input_focused(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    for (crumb, scope) in [
-        ("project", Keyword::Project(None)),
-        ("branch", Keyword::Branch),
-    ] {
-        let bounds = cx.debug_bounds(crumb).unwrap();
-        click(cx, bounds.center());
-        assert!(palette_open(&view, cx));
-        let keyword = view.read_with(cx, |tarkka, cx| tarkka.palette.read(cx).keyword().cloned());
-        assert_eq!(keyword, Some(scope));
-        assert!(input_focused(&view, cx));
-        cx.simulate_keystrokes("escape");
-        assert!(!palette_open(&view, cx));
-    }
-}
-
-#[gpui::test]
 fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
     cx.dispatch_action(OpenPalette);
@@ -796,10 +778,10 @@ fn the_mock_browser_opens_a_mock_and_puts_the_app_back(cx: &mut TestAppContext) 
     assert_eq!(mocks(cx), Some(false));
 
     let browser = view.read_with(cx, |tarkka, _| tarkka.mock_browser().unwrap());
-    browser.update(cx, |browser, cx| browser.select_subject("project", cx));
-    // The last project mock is the Dense one, which changes the density for the whole app.
-    // Right stops at the last mock, however many there are.
-    cx.simulate_keystrokes(&["right"; 80].join(" "));
+    // A Dense mock changes the density for the whole app.
+    browser.update(cx, |browser, cx| {
+        browser.set_filter("project/some_staged_dense", cx)
+    });
     cx.simulate_keystrokes("enter");
     assert_eq!(mocks(cx), Some(true));
     assert_ne!(row_height(cx), calm);
