@@ -82,13 +82,32 @@ pub(crate) async fn project_window(
     Entity<Projects>,
     &mut VisualTestContext,
 ) {
+    let (view, projects, _, cx) = project_window_on(FakeGit::default(), root, cx).await;
+    (view, projects, cx)
+}
+
+/// A project's view in a window, with the projects and the fake Git behind it.
+pub(crate) type ProjectWindow<'a> = (
+    Entity<ProjectView>,
+    Entity<Projects>,
+    Arc<FakeGit>,
+    &'a mut VisualTestContext,
+);
+
+/// [`project_window`] reading `git`.
+pub(crate) async fn project_window_on(
+    git: FakeGit,
+    root: impl Into<PathBuf>,
+    cx: &mut TestAppContext,
+) -> ProjectWindow<'_> {
     init(cx);
-    let projects = cx.new(|_| fixtures::trusting(Arc::new(FakeGit::default())));
+    let (git, root) = (Arc::new(git), root.into());
+    let projects = cx.new(|_| fixtures::trusting(git.clone()));
     let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
     let project = open.await.unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
         ProjectView::new(projects.clone(), project, root, window, cx)
     });
     cx.run_until_parked();
-    (view, projects, cx)
+    (view, projects, git, cx)
 }

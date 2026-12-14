@@ -99,6 +99,21 @@ impl Projects {
         );
     }
 
+    /// Deletes the file at `path` from `worktree`'s disk and index, as `git rm` does, which
+    /// resolves a conflict left in it. Edits no commit has go with it.
+    pub fn delete_file(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let title = format!("Couldn't delete {}", path.display());
+        let path = path.to_path_buf();
+        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
+            git.delete_file(worktree, trust, &path)
+        })
+    }
+
     /// Commits what's staged in `worktree` with `message`. A failure, such as nothing staged, is
     /// reported and returned. A second commit while one runs is refused, so its message is never
     /// taken for the first's.

@@ -185,6 +185,10 @@ impl GitBackend for GitCli {
         staging::set_staged(&self.writing(worktree, trust)?, paths, staged)
     }
 
+    fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        staging::delete(&self.writing(worktree, trust)?, path)
+    }
+
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {
         commit::commit(&self.writing(worktree, trust)?, message)
     }
@@ -781,6 +785,45 @@ mod tests {
             .unwrap();
         assert_eq!(repo.changes().merging(), None);
         assert_eq!(repo.rev_parse("HEAD^2"), repo.rev_parse("side"));
+    }
+
+    /// A file one side changed and the other deleted is kept by staging it, or deleted, edits and
+    /// all, either of which resolves the conflict.
+    #[test]
+    fn a_file_deleted_on_one_side_is_kept_or_deleted() {
+        let repo = Repo::new();
+        repo.write("a.rs", "a\n");
+        repo.commit_all("first");
+        repo.run(&["checkout", "-q", "-b", "side"]);
+        repo.run(&["rm", "-q", "a.rs"]);
+        repo.commit_all("delete on side");
+        repo.run(&["checkout", "-q", "main"]);
+        repo.write("a.rs", "main\n");
+        repo.commit_all("on main");
+        let (cli, path) = (GitCli::from_env(), repo.path());
+        let merge = || cli.merge(&path, Trust::Trusted, "side").unwrap();
+        let a = Path::new("a.rs");
+
+        assert_eq!(merge(), Merged::Conflicted);
+        let sides = cli.conflict_sides(&path, Trust::Trusted, a).unwrap();
+        assert_eq!(sides.ours, Version::Text("main\n".into()));
+        assert_eq!(sides.theirs, Version::Missing);
+        repo.set_staged(&[a.to_path_buf()], true).unwrap();
+        assert_eq!(repo.changes().conflicted_count(), 0);
+        assert!(path.join(a).exists());
+        cli.abort_merge(&path, Trust::Trusted).unwrap();
+
+        assert_eq!(merge(), Merged::Conflicted);
+        repo.write("a.rs", "edited\n");
+        cli.delete_file(&path, Trust::Trusted, a).unwrap();
+        let changes = repo.changes();
+        assert_eq!(changes.conflicted_count(), 0);
+        let file = changes.file(a).unwrap();
+        assert_eq!(
+            (file.status(), file.staging()),
+            (FileStatus::Deleted, Staging::Staged)
+        );
+        assert!(!path.join(a).exists());
     }
 
     #[test]
@@ -1736,6 +1779,7 @@ mod tests {
         let changes = repo.changes();
         let rebasing = changes.rebasing().expect("a rebase is left to finish");
         assert_eq!(rebasing.onto, "origin/main");
+        assert_eq!(rebasing.commit, repo.rev_parse("REBASE_HEAD")[..7]);
         assert_eq!((rebasing.step, rebasing.total), (1, 1));
         assert_eq!(rebasing.message, "ours");
         assert_eq!(changes.conflicted_count(), 1);

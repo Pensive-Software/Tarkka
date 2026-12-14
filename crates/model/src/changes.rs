@@ -194,6 +194,21 @@ pub enum InProgress {
     Rebase(Rebasing),
 }
 
+impl InProgress {
+    /// Where each side of a conflict it left comes from, ours then theirs, as a branch's name or a
+    /// commit's short SHA. A merge is into the worktree's `branch`, or HEAD when it's on none. A
+    /// rebase replays a commit onto a branch, so ours is that branch and theirs the commit.
+    pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
+        match self {
+            InProgress::Merge(merging) => [
+                branch.cloned().unwrap_or_else(|| "HEAD".into()),
+                merging.from.clone(),
+            ],
+            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), rebasing.commit.clone()],
+        }
+    }
+}
+
 /// A merge Git stopped partway through, which a commit finishes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Merging {
@@ -210,6 +225,8 @@ pub struct Rebasing {
     /// What the branch's commits are being put on top of: a branch's name, or a short SHA when
     /// no branch is there.
     pub onto: SharedString,
+    /// The short SHA of the commit that stopped, which Git calls theirs.
+    pub commit: SharedString,
     /// Which of the branch's commits stopped, counted from 1.
     pub step: usize,
     /// How many commits the rebase moves.
@@ -455,6 +472,25 @@ impl Changes {
 mod tests {
     use super::*;
     use crate::fixtures;
+
+    #[test]
+    fn a_merge_names_its_sides_by_branch_and_a_rebase_its_commit_by_sha() {
+        let merging = InProgress::Merge(Merging {
+            from: "master".into(),
+            message: "Merge branch 'master'".into(),
+        });
+        let branch = SharedString::from("morgan/ui-scaling");
+        assert_eq!(
+            merging.sides(Some(&branch)),
+            ["morgan/ui-scaling", "master"]
+        );
+        assert_eq!(merging.sides(None), ["HEAD", "master"]);
+        let rebasing = InProgress::Rebase(fixtures::rebasing());
+        assert_eq!(
+            rebasing.sides(Some(&branch)),
+            ["origin/morgan/ui-scaling", "a3f19c2"]
+        );
+    }
 
     #[test]
     fn staging_a_conflicted_file_resolves_it() {

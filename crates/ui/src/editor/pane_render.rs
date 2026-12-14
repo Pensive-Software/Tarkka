@@ -5,7 +5,9 @@ use components::{
     Answer, AnswerButtons, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads, PaneRow,
     SideLine, Unresolved,
 };
-use gpui::{AnyElement, App, Context, ElementId, Entity, WeakEntity, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, ElementId, Entity, SharedString, WeakEntity, Window, div, prelude::*,
+};
 use model::{ConflictSide, Document, DocumentSide};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
@@ -71,6 +73,14 @@ impl Editor {
         self.update_rows(cx);
     }
 
+    /// Says where each side of a conflict comes from, ours then theirs, as `InProgress::sides`
+    /// gives them. None while Git isn't partway through anything.
+    pub fn set_side_places(&mut self, places: Option<[SharedString; 2]>, cx: &mut Context<Self>) {
+        if self.panes.set_places(places) {
+            cx.notify();
+        }
+    }
+
     /// Whether the conflicted file's sides are read, so the panes can show.
     pub fn has_conflict_sides(&self) -> bool {
         self.panes.has_sides()
@@ -133,7 +143,7 @@ impl Editor {
 
     /// Whose text each pane holds, over the panes.
     pub(super) fn render_pane_heads(&self, cx: &App) -> Option<PaneHeads> {
-        let [ours, theirs] = self.panes.names()?.clone();
+        let [ours, theirs] = self.panes.names()?;
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
         Some(PaneHeads::new(
             ours,
@@ -159,7 +169,14 @@ impl Editor {
             Row::Band { conflict, nth } => Some((*conflict, *nth)),
             _ => None,
         };
-        let side = |cell, side| self.render_side_cell(cell, side, band, this, window, cx);
+        let deleted = self.deleted_side(cx);
+        let side = |cell, side| {
+            if deleted == Some(side) && index == 0 {
+                self.render_deleted_note(side, cx)
+            } else {
+                self.render_side_cell(cell, side, band, this, window, cx)
+            }
+        };
         let panes_row = PaneRow::new(
             side(ours, ConflictSide::Ours),
             center,

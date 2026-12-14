@@ -5,17 +5,18 @@ use gpui::{AnyView, App, Context, Window};
 use mock::Mock;
 use model::{
     FileChange, FileStatus, Notice, Notices, Origin, ProjectId, Projects, Restore,
-    fixtures::{self, FailingRead, HARBOR, TARKKA},
+    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
     stash_conflicted,
 };
-use theme::DensityPreset;
+use theme::{DensityPreset, Theme};
 
 use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
+    deleted_side::Settle,
     files_options::{FileIcons, ICONS},
 };
 use crate::{
-    editor::{Mode, SAVE, SaveMode},
+    editor::{CONFLICT_LAYOUT, ConflictLayout, Mode, SAVE, SaveMode},
     mock_window,
 };
 
@@ -382,6 +383,47 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             framed_on(fixtures::projects(), HARBOR, setup, window, cx)
         }),
+        mock_window::mock("project", "deleted_on_theirs", |window, cx| {
+            deleted_side(false, DELETED_ON_THEIRS, None, window, cx)
+        }),
+        mock_window::fixed("project", "deleted_on_theirs_light", |window, cx| {
+            cx.set_global(Theme::tarkka_light());
+            deleted_side(false, DELETED_ON_THEIRS, None, window, cx)
+        }),
+        mock_window::mock("project", "deleted_on_theirs_inline", |window, cx| {
+            CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
+            deleted_side(false, DELETED_ON_THEIRS, None, window, cx)
+        }),
+        // Delete asks, since the file has edits that aren't saved.
+        mock_window::mock("project", "deleted_on_theirs_asking", |window, cx| {
+            SAVE.set(SaveMode::Manual, cx);
+            let ask = |view: &mut ProjectView, window: &mut Window, cx: &mut Context<_>| {
+                view.type_when_open("// Still needed by the zoom slider.\n", window, cx);
+                view.settle_deleted_when_open(Settle::PressDelete, cx);
+            };
+            deleted_side(false, DELETED_ON_THEIRS, Some(ask), window, cx)
+        }),
+        // Kept, which leaves it the same as HEAD, so it leaves the list, on to the next conflict.
+        mock_window::mock("project", "deleted_on_theirs_kept", |window, cx| {
+            let keep = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<_>| {
+                view.settle_deleted_when_open(Settle::Keep, cx)
+            };
+            deleted_side(false, DELETED_ON_THEIRS, Some(keep), window, cx)
+        }),
+        // Deleted at once, with nothing to lose, on to the next conflict.
+        mock_window::mock("project", "deleted_on_theirs_deleted", |window, cx| {
+            let delete = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<_>| {
+                view.settle_deleted_when_open(Settle::PressDelete, cx)
+            };
+            deleted_side(false, DELETED_ON_THEIRS, Some(delete), window, cx)
+        }),
+        mock_window::mock("project", "deleted_on_ours", |window, cx| {
+            deleted_side(false, DELETED_ON_OURS, None, window, cx)
+        }),
+        // A rebase names the commit it replays by its short SHA.
+        mock_window::mock("project", "deleted_in_rebase", |window, cx| {
+            deleted_side(true, DELETED_ON_THEIRS, None, window, cx)
+        }),
         mock_window::fixed("project", "some_staged_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             framed(untouched, window, cx)
@@ -490,6 +532,34 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
     ]
+}
+
+/// Harbor's window with the merge, or with `rebase` the rebase, stopped on files one side
+/// deleted, showing the one at `path`, with its view set up by `setup`.
+fn deleted_side(
+    rebase: bool,
+    path: &'static str,
+    setup: Option<fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>)>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let tarkka = mock_window::tarkka_on(
+        fixtures::deleted_side_projects(rebase),
+        Some(HARBOR),
+        window,
+        cx,
+    );
+    let view = tarkka
+        .read(cx)
+        .project_view()
+        .expect("the window opens on a project");
+    view.update(cx, |view, cx| {
+        view.select_uncommitted_path(std::path::Path::new(path), cx);
+        if let Some(setup) = setup {
+            setup(view, window, cx);
+        }
+    });
+    tarkka.into()
 }
 
 /// The tarkka project's window on `projects`, which it reads its changes from as the app does.

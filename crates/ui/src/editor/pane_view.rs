@@ -1,12 +1,12 @@
-//! What the editor keeps for the three panes: the conflicted file's sides, the rows lined up with
-//! them, the names over them, whether there's room for them, and an accepted side's lines
-//! crossing into the result.
+//! What the editor keeps for the three panes: the conflicted file's sides and where they come
+//! from, the rows lined up with them, the names over them, whether there's room for them, and an
+//! accepted side's lines crossing into the result.
 
 use std::ops::Range;
 
-use gpui::{App, Entity, Pixels, Subscription, Task};
+use gpui::{App, Entity, Pixels, SharedString, Subscription, Task};
 use model::{
-    Conflict, ConflictSide, Document, DocumentSide, LinesStamp, SyntaxViewport, TokenSpan,
+    Conflict, ConflictSide, Document, DocumentSide, LinesStamp, Rope, SyntaxViewport, TokenSpan,
 };
 use theme::{Dp, dp};
 
@@ -23,6 +23,11 @@ const NARROW: Dp = dp(900.);
 
 /// Where the sides' document holds ours and theirs, in the panes' order.
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
+
+/// Where `side` is in the panes' order, ours then theirs.
+fn nth(side: ConflictSide) -> usize {
+    usize::from(side != ConflictSide::Ours)
+}
 
 /// Where the lines crossing from a side into the result land.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +51,8 @@ struct Sliding {
 pub(super) struct PaneView {
     /// The conflicted file's two sides, ours as the document's base and theirs as its text.
     sides: Option<Entity<Document>>,
+    /// Where each side comes from, ours then theirs, while Git is partway through something.
+    places: Option<[SharedString; 2]>,
     viewport: SyntaxViewport,
     /// The rows, and the lines they were lined up from, while the panes show.
     aligned: Option<(LinesStamp, Panes)>,
@@ -76,12 +83,43 @@ impl PaneView {
     pub(super) fn forget_sides(&mut self) {
         *self = Self {
             narrow: self.narrow,
+            places: self.places.take(),
             ..Self::default()
         };
     }
 
     pub(super) fn has_sides(&self) -> bool {
         self.sides.is_some()
+    }
+
+    /// Takes where each side comes from, as `InProgress::sides` gives them. Whether that
+    /// changed them.
+    pub(super) fn set_places(&mut self, places: Option<[SharedString; 2]>) -> bool {
+        let changed = self.places != places;
+        self.places = places;
+        changed
+    }
+
+    /// Where `side` comes from, such as a branch or a commit, when Git says.
+    pub(super) fn place(&self, side: ConflictSide) -> Option<&SharedString> {
+        let place = &self.places.as_ref()?[nth(side)];
+        (!place.is_empty()).then_some(place)
+    }
+
+    /// The side Git has no copy of the file on, when the other has one, which is the side that
+    /// deleted it.
+    pub(super) fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
+        let sides = self.sides.as_ref()?.read(cx);
+        match SIDES.map(|side| sides.source_snapshot(side).present) {
+            [true, false] => Some(ConflictSide::Theirs),
+            [false, true] => Some(ConflictSide::Ours),
+            _ => None,
+        }
+    }
+
+    /// The whole text of `side`'s file.
+    pub(super) fn side_text<'a>(&self, side: ConflictSide, cx: &'a App) -> Option<&'a Rope> {
+        Some(self.sides.as_ref()?.read(cx).side_text(SIDES[nth(side)]))
     }
 
     /// Whether the panes have the sides to show and the room to show them in.
@@ -133,9 +171,16 @@ impl PaneView {
         }
     }
 
-    /// What Git calls ours and theirs, while the panes show.
-    pub(super) fn names(&self) -> Option<&[String; 2]> {
-        self.aligned.as_ref().map(|_| &self.names)
+    /// What Git calls ours and theirs, while the panes show. Without marker lines to say, they're
+    /// named as the markers would name them.
+    pub(super) fn names(&self) -> Option<[String; 2]> {
+        self.aligned.as_ref()?;
+        Some(match &self.places {
+            Some([_, theirs]) if self.names.iter().all(String::is_empty) => {
+                ["HEAD".to_owned(), theirs.to_string()]
+            }
+            _ => self.names.clone(),
+        })
     }
 
     /// Follows the editor's `width` at `rem_size`: under [`NARROW`] the conflicts show inline.
@@ -170,11 +215,7 @@ impl PaneView {
         cx: &'a App,
     ) -> Option<(&'a [TokenSpan], usize, String)> {
         let sides = self.sides.as_ref()?.read(cx);
-        let held = if side == ConflictSide::Ours {
-            SIDES[0]
-        } else {
-            SIDES[1]
-        };
+        let held = SIDES[nth(side)];
         let (start, text) = movement::line(sides.side_text(held), line);
         Some((sides.syntax_spans(&self.viewport, held), start, text))
     }

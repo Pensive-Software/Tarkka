@@ -231,6 +231,7 @@ impl State {
         let theirs = |theirs: &str| BTreeMap::from([("f.txt".into(), text(theirs))]);
         let rebasing = Some(InProgress::Rebase(Rebasing {
             onto: "side".into(),
+            commit: "0000000".into(),
             step: 1,
             total: 1,
             message: "main".into(),
