@@ -3,8 +3,10 @@
 
 pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
+mod changes_menu;
 mod changes_panel;
 mod conflicts;
+mod discard;
 mod file_tree;
 mod files;
 pub(crate) mod files_options;
@@ -56,6 +58,7 @@ pub(crate) use mocks::mocks;
 
 actions!(project, [CopyPath, CommitStaged, FilterFiles]);
 
+pub(crate) use discard::DiscardVerb;
 pub(crate) use stash::StashVerb;
 
 const CONTEXT: &str = "ProjectView";
@@ -1145,8 +1148,8 @@ mod tests {
         fixtures::{self, FailingRead, FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT},
     };
 
-    use super::*;
-    use crate::{popover::PopoverHost as _, text_editing::TextEditing as _};
+    use super::{tree_menu::TreeMenu, *};
+    use crate::{popover::PopoverHost, text_editing::TextEditing as _};
 
     /// A window on the tarkka sample's view, with the fake Git it reads.
     async fn project_window(
@@ -1645,7 +1648,7 @@ mod tests {
                         .as_ref()
                         .is_some_and(|path| path.as_os_str().is_empty())
                     {
-                        view.close_popover(window, cx)
+                        PopoverHost::<TreeMenu>::close_popover(view, window, cx)
                     }
                 });
                 path.filter(|path| !path.as_os_str().is_empty())

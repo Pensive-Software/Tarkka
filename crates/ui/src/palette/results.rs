@@ -30,6 +30,8 @@ pub(crate) struct Query<'a> {
     pub projects: &'a Projects,
     /// The project open in this window, and the worktree of it shown.
     pub shown: Option<(ProjectId, &'a Path)>,
+    /// The uncommitted file the window shows.
+    pub open_file: Option<&'a Path>,
     /// The file this window's editor shows.
     pub file: Option<&'a Document>,
     /// The folder the current project's new worktrees go in, when one is picked.
@@ -628,7 +630,12 @@ fn clone(query: &Query, repo: Repo) -> Results {
 }
 
 fn available_commands(query: &Query) -> Vec<(Listed, Command)> {
-    commands(query.branch(), query.changes(), query.keymap)
+    commands(
+        query.branch(),
+        query.changes(),
+        query.open_file,
+        query.keymap,
+    )
 }
 
 /// `entry` showing `keys` at its end, when there are some.
@@ -704,6 +711,7 @@ mod tests {
         text: &'a str,
     ) -> Query<'a> {
         Query {
+            open_file: None,
             projects,
             shown: Some((TARKKA, Path::new(fixtures::TARKKA_ROOT))),
             file: None,
@@ -739,6 +747,7 @@ mod tests {
         };
         let url = "git@github.com:zed-industries/zed.git";
         let query = Query {
+            open_file: None,
             projects_folder: Some(&folder),
             ..query(&projects, Tab::All, None, url)
         };
@@ -764,6 +773,7 @@ mod tests {
         };
         let typed = |text| {
             let query = Query {
+                open_file: None,
                 projects_folder: Some(&folder),
                 ..query(&projects, Tab::All, Some(&keyword), text)
             };
@@ -824,6 +834,7 @@ mod tests {
             .collect();
         let keyword = Keyword::Setting;
         let search = |text| Query {
+            open_file: None,
             settings: &rows,
             ..query(&projects, Tab::All, Some(&keyword), text)
         };
@@ -850,6 +861,7 @@ mod tests {
     fn active_only_looks_back_as_far_as_the_setting_says() {
         let projects = fixtures::projects();
         let three_days = Query {
+            open_file: None,
             active_days: 3,
             ..query(&projects, Tab::Active, None, "")
         };
@@ -964,6 +976,7 @@ mod tests {
     fn on_detached_head<'a>(query: Query<'a>) -> Query<'a> {
         let detached = Path::new(fixtures::TARKKA_DETACHED);
         Query {
+            open_file: None,
             shown: Some((TARKKA, detached)),
             ..query
         }
@@ -1023,6 +1036,7 @@ mod tests {
         let projects = fixtures::projects();
         let actions = |(project, root): (ProjectId, &str)| -> Vec<Action> {
             let query = Query {
+                open_file: None,
                 shown: Some((project, Path::new(root))),
                 ..query(&projects, Tab::Commands, None, "")
             };
@@ -1053,6 +1067,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Worktree;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "release")
         };
@@ -1074,6 +1089,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Worktree;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "")
         };
@@ -1113,6 +1129,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Merge;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "mirror")
         };
