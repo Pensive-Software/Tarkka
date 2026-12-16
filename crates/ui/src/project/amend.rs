@@ -9,7 +9,7 @@ use gpui::{
 use model::{Commit, Source, short_sha};
 use theme::{ActiveTheme, Typeset};
 
-use super::{Control, Panel, ProjectView, undo_line::UndoLine};
+use super::{Control, Panel, ProjectView, tabs::Tab, undo_line::UndoLine};
 use crate::{
     palette::scrim,
     popover::{self, ClosePopover, Popover, PopoverHost},
@@ -174,16 +174,12 @@ impl ProjectView {
                 });
                 this.changes_panel.undone = Some(commit.clone());
                 let shown = Source::Commit(commit.sha.clone());
-                if this
-                    .selected
-                    .as_ref()
-                    .is_some_and(|key| key.source == shown)
-                {
+                if this.selected().is_some_and(|key| key.source == shown) {
                     this.changes_panel.close_commit();
-                    this.selected = None;
-                    this.select_first(cx);
-                    this.show_selected(cx);
                 }
+                let undone =
+                    |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if tab.key.source == shown);
+                this.close_tabs(undone, cx);
                 cx.notify();
             })
             .ok();

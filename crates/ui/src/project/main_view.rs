@@ -1,33 +1,121 @@
-//! The main view: where the selected file is, how it's shown, then the file in the editor.
+//! The main view: the open tabs, then the selected tab's content. A file's is where it is, how
+//! it's shown, then the file in the editor.
 
-use components::{Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl};
-use gpui::{AnyElement, App, Context, div, prelude::*};
-use model::{FileChange, Load, Opened, Source, short_sha};
+use std::{collections::HashMap, path::Path};
+
+use components::{
+    Breadcrumb, DiffStat, FileIcon, Icon, IconName, PanelMessage, SegmentedControl, TabBar,
+};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
+use model::{FileChange, FileKey, Load, Opened, Source, short_sha};
 use strum::VariantArray;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::ProjectView;
+use super::{
+    ProjectView,
+    tabs::{FileTab, Tab},
+};
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
     pub(super) fn render_main_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.tabs.selected() {
+            Some(Tab::Item(item)) => Some(item.view().into_any_element()),
+            Some(Tab::File(tab)) => self
+                .file(&tab.key, cx)
+                .map(|file| self.render_file(&tab.key, file, cx).into_any_element()),
+            None => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .bg(cx.theme().colors.surface_app)
+            .children((self.tabs.len() > 0).then(|| self.render_tab_bar(cx)))
+            .child(match content {
+                Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
+                None => {
+                    let density = cx.density();
+                    div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .typeset(density.small)
+                        .text_color(cx.theme().colors.text_faint)
+                        .child("Nothing selected")
+                }
+            })
+    }
+
+    fn render_tab_bar(&self, cx: &mut Context<Self>) -> TabBar {
+        let mut names = HashMap::<_, usize>::new();
+        for tab in self.tabs.iter() {
+            if let Tab::File(tab) = tab {
+                *names.entry(tab.key.path.file_name()).or_default() += 1;
+            }
+        }
+        let tabs = self.tabs.iter().map(|tab| match tab {
+            Tab::File(tab) => {
+                let shared = names[&tab.key.path.file_name()] > 1;
+                self.file_tab(tab, shared, cx)
+            }
+            Tab::Item(item) => components::Tab::new(item.label(cx))
+                .leading(Icon::new(item.icon(cx)).size(IconSize::Medium))
+                .unsaved(item.unsaved(cx)),
+        });
+        TabBar::new("tabs", tabs.collect::<Vec<_>>())
+            .selected(self.tabs.selected_index())
+            .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
+                this.select_tab(index, cx)
+            }))
+            .on_close(view_callback_with(cx, |this: &mut Self, index, _, cx| {
+                this.close_tab(index, cx)
+            }))
+    }
+
+    /// A file's tab: its name, with its folder when another tab shares the name, and the commit
+    /// it's from.
+    fn file_tab(&self, tab: &FileTab, shared: bool, cx: &App) -> components::Tab {
+        let FileKey { source, path } = &tab.key;
+        let name = path.file_name().map_or_else(
+            || SharedString::from(path.display().to_string()),
+            |name| name.to_string_lossy().into_owned().into(),
+        );
+        let folder = path
+            .parent()
+            .and_then(Path::file_name)
+            .map(|folder| folder.to_string_lossy().into_owned());
+        let conflicted = self
+            .file(&tab.key, cx)
+            .is_some_and(|file| file.is_conflicted());
+        components::Tab::new(name.clone())
+            .leading(FileIcon::file(&name))
+            .tooltip(path.display().to_string())
+            .unsaved(tab.unsaved(cx))
+            .when_some(folder.filter(|_| shared), components::Tab::detail)
+            .when_some(
+                match source {
+                    Source::Commit(sha) => Some(short_sha(sha).to_owned()),
+                    Source::Uncommitted => None,
+                },
+                components::Tab::sha,
+            )
+            .when(conflicted, |tab| {
+                tab.label_color(|colors| colors.diff_removed)
+            })
+    }
+
+    /// Where the selected file is and how it's shown, then the file.
+    fn render_file(
+        &self,
+        key: &FileKey,
+        file: FileChange,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let selected = self
-            .selected
-            .as_ref()
-            .and_then(|key| Some((key, self.file(key, cx)?)));
-        let Some((key, file)) = selected else {
-            return div()
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .bg(colors.surface_app)
-                .typeset(density.small)
-                .text_color(colors.text_faint)
-                .child("Nothing selected");
-        };
         let editor = self.editor.read(cx);
         let mode = editor.mode();
         let panes = editor.shows_panes();
@@ -56,8 +144,7 @@ impl ProjectView {
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
-            .bg(colors.surface_app)
+            .min_h_0()
             .child(
                 div()
                     .flex()

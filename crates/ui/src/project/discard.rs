@@ -7,7 +7,7 @@ use components::IconName;
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::{Discarded, FileChange, FileKey, Source};
 
-use super::{Panel, ProjectView, undo_line::UndoLine};
+use super::{Panel, ProjectView, tabs::Tab, undo_line::UndoLine};
 
 /// What discarding a file's changes does to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,14 +109,11 @@ impl ProjectView {
         let Some(next) = next else {
             return;
         };
-        self.selected = None;
-        match next.filter(|key| self.changes(cx).find(key).is_some()) {
-            Some(key) => self.select(key, None, cx),
-            None => {
-                self.select_first(cx);
-                self.show_selected(cx);
-                cx.notify();
-            }
+        let discarded = self.selected().cloned();
+        let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
+        self.close_tabs(shown, cx);
+        if let Some(key) = next.filter(|key| self.changes(cx).find(key).is_some()) {
+            self.select(key, None, cx);
         }
     }
 
