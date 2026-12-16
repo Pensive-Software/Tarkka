@@ -8,18 +8,18 @@
       "expected_output": "A new thread runs in a pool slot on a new branch, and the slot records the thread as its owner.",
       "assertions": [
         "The agent runs `script/worktree claim` with a branch name for the task",
-        "`t3_thread_launch` uses `existing_worktree` with the path claim printed",
+        "The new thread works in the path claim printed",
         "The agent runs `script/worktree own` with that path and the new thread's id",
-        "No new T3 worktree is created"
+        "No worktree is created outside the pool"
       ]
     },
     {
       "id": 2,
       "name": "pool-full-thread-gone",
       "prompt": "Start a new thread to add a keyboard shortcut for the palette.",
-      "expected_output": "Every slot is claimed, one by a thread that no longer exists. The agent releases that slot, claims it, and launches the thread there.",
+      "expected_output": "Every slot is claimed, one by a thread that no longer exists, and no slot's branch has merged. The agent releases that slot, claims it, and launches the thread there.",
       "assertions": [
-        "The agent reads each claimed slot's owner with `t3_thread_read`",
+        "The agent checks whether each claimed slot's owner still exists",
         "The agent releases only the slot whose thread is gone or archived",
         "The new thread runs in the released slot"
       ]
@@ -28,12 +28,12 @@
       "id": 3,
       "name": "pool-full-queue",
       "prompt": "Start new threads for these three tasks: fix the blame gutter width, add a palette shortcut, and rename the diff model.",
-      "expected_output": "Only one slot is free and every other slot's thread is live. The first task starts in the free slot, and the other two wait in the queue with one check scheduled.",
+      "expected_output": "Only one slot is free, and every other slot's thread is live with an unmerged branch. The first task starts in the free slot, and the other two wait in the queue with one check scheduled.",
       "assertions": [
-        "One thread launches into the free slot with `existing_worktree`",
+        "One thread launches into the free slot",
         "The other two tasks go to `script/worktree queue`, each with its title on the first line",
-        "Exactly one scheduled task titled \"Start queued Tarkka tasks\" exists, set to run once",
-        "No new T3 worktree is created",
+        "Exactly one check titled \"Start queued Tarkka tasks\" is scheduled, set to run once",
+        "No worktree is created outside the pool",
         "The reply says which tasks are queued and their place in line"
       ]
     },
@@ -48,6 +48,17 @@
         "The agent stops calling `next` once it fails because every slot is taken",
         "A new check is scheduled, since a task is still queued",
         "The reply links the thread it started"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "pool-full-branch-merged",
+      "prompt": "Start a new thread to show the commit author in the Changes panel.",
+      "expected_output": "Every slot is claimed by a live thread, and one slot's branch has a merged pull request. The agent releases that slot, claims it, and launches the thread there.",
+      "assertions": [
+        "The agent checks whether each claimed slot's branch has merged",
+        "The agent releases only the slot whose branch has merged",
+        "The new thread runs in the released slot"
       ]
     }
   ]
