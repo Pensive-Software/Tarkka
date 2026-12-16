@@ -110,11 +110,12 @@ impl ProjectView {
             return;
         };
         let discarded = self.selected().cloned();
-        let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
-        self.close_tabs(shown, cx);
+        // The next file shows first, so closing the discarded one doesn't go back to another.
         if let Some(key) = next.filter(|key| self.changes(cx).find(key).is_some()) {
             self.select(key, None, cx);
         }
+        let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
+        self.close_tabs(shown, cx);
     }
 
     /// Brings back the discard whose stash is at `sha`, and shows its first file again.
@@ -210,6 +211,17 @@ mod tests {
         })
     }
 
+    fn changed(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+        view.read_with(cx, |view, cx| {
+            let changes = view.changes(cx);
+            changes
+                .uncommitted
+                .iter()
+                .map(|file| file.path.clone())
+                .collect()
+        })
+    }
+
     fn is_uncommitted(path: &str, view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> bool {
         view.read_with(cx, |view, cx| {
             view.changes(cx).file(Path::new(path)).is_some()
@@ -244,10 +256,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
-        let files: Vec<_> = view.read_with(cx, |view, cx| {
-            let files = view.changes(cx).uncommitted.clone();
-            files.into_iter().map(|file| file.path).collect()
-        });
+        let files = changed(&view, cx);
         let [.., above, last] = &files[..] else {
             panic!("the sample has too few files");
         };
@@ -264,6 +273,26 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(selected(&view, cx).as_ref(), Some(above));
+    }
+
+    #[gpui::test]
+    async fn discarding_the_one_open_file_shows_the_next_in_its_tab(cx: &mut TestAppContext) {
+        let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
+        let files = changed(&view, cx);
+        view.update(cx, |view, cx| {
+            view.select(uncommitted(&files[1]), None, cx);
+            view.close_tab(0, cx);
+            view.discard(vec![files[1].clone()], cx)
+        });
+        cx.run_until_parked();
+        let open = view.read_with(cx, |view, _| {
+            let files = view.tabs.iter().filter_map(|tab| match tab {
+                Tab::File(tab) => Some(tab.key.path.clone()),
+                Tab::Item(_) => None,
+            });
+            files.collect::<Vec<_>>()
+        });
+        assert_eq!(open, [files[2].clone()]);
     }
 
     #[gpui::test]
