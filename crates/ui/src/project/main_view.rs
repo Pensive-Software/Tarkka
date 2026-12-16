@@ -51,6 +51,7 @@ impl ProjectView {
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
             .children(row)
+            .children(self.tab_menu(cx))
             .child(match content {
                 Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
                 None => {
@@ -97,6 +98,12 @@ impl ProjectView {
             .on_keep(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.keep_tab(index, cx)
             }))
+            .on_menu(view_callback_with(
+                cx,
+                |this: &mut Self, (index, position), window, cx| {
+                    this.open_tab_menu(index, position, window, cx)
+                },
+            ))
     }
 
     /// A file's tab: its name, with its folder when another tab shares the name, and the commit

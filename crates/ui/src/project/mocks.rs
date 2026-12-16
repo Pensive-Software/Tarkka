@@ -352,6 +352,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "tabs_overflowing", |window, cx| {
             framed(|view, _, cx| open_tabs(view, usize::MAX, 0, cx), window, cx)
         }),
+        mock_window::mock("project", "tab_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 1, cx);
+                    view.show_tab_menu(1, at(window, 440., 56.), Some(1), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "tabs_preview", |window, cx| {
             TABS.set(TabsMode::Preview, cx);
             framed(
