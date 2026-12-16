@@ -16,12 +16,13 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
 | `lsp` | The language server backend, which starts rust-analyzer and tsgo over the Language Server Protocol, from pinned releases it installs in a cache folder of its own. | `model`, `text` |
+| `pty` | The PTY backend, which runs the user's shell with a terminal of its own, through ConPTY on Windows. | `model` |
 | `settings` | Declared settings, and the store that holds the settings file's text and the values in it. It does no I/O. | |
 | `theme` | Color, type and spacing roles, with user themes and the appearance settings. | `settings` |
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `text` and `language` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text` and `language` also depends on `gpui`.
 
 `model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
 It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source
@@ -105,7 +106,7 @@ trusted.
 
 ## Rules
 
-- Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp` and `tarkka` each have their own `clippy.toml` that drops those rules.
+- Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp`, `pty` and `tarkka` each have their own `clippy.toml` that drops those rules.
 - Each crate declares the settings it reads, and code reads and changes a setting through its declaration.
 - Components never see models. They render from the props they're given.
 - Backends implement traits defined in `model`. `ui` never depends on a backend crate, so only `tarkka` sees both sides. Each backend's tests, the fakes' included, run the checks in `model::fixtures::contract`, so a fake keeps the promises its trait makes.
