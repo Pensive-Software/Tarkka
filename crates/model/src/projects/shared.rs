@@ -124,7 +124,7 @@ mod tests {
 
     #[gpui::test]
     async fn adding_a_theme_never_replaces_one(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
+        let projects = cx.new(|cx| fixtures::projects(cx));
         let mut add = |name: &str| {
             projects.update(cx, |projects, cx| {
                 projects.add_theme(fixtures::TARKKA, name.into(), "# new".into(), cx)

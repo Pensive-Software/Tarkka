@@ -318,8 +318,8 @@ mod tests {
         let refused = second.await.unwrap_err().to_string();
         assert_eq!(refused, "Already committing in ~/Projects/tarkka");
         first.await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            let commits = &projects.changes(&root).unwrap().commits;
+        projects.read_with(cx, |projects, cx| {
+            let commits = &projects.changes(&root, cx).unwrap().commits;
             assert_eq!(commits[0].title, "First");
             assert!(commits.iter().all(|commit| commit.title != "Second"));
         });
@@ -363,7 +363,9 @@ mod tests {
         cx.update(|cx| {
             let (said, ahead) = (said.clone(), ahead.clone());
             cx.subscribe(&projects, move |projects, finished: &Finished, cx| {
-                let changes = projects.read(cx).changes(Path::new(fixtures::TARKKA_ROOT));
+                let changes = projects
+                    .read(cx)
+                    .changes(Path::new(fixtures::TARKKA_ROOT), cx);
                 ahead.set(changes.map(|changes| changes.ahead_of_upstream()));
                 said.borrow_mut().push(finished.clone());
             })

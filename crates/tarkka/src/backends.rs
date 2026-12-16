@@ -11,7 +11,7 @@ use model::{GitProblem, Platform};
 
 /// What the app opens with.
 pub struct Startup {
-    pub projects: Projects,
+    pub projects: Box<dyn FnOnce(&mut App) -> Projects>,
     /// Repositories to open on top of the ones `projects` already has, before those remembered.
     pub paths: Vec<PathBuf>,
     /// Remembers the projects opened between launches. Without one, launch opens only `paths`.
@@ -44,7 +44,10 @@ pub fn startup() -> Startup {
     let git = Arc::new(git::GitCli::from_env());
     let language_servers = Arc::new(lsp::LanguageServers::default());
     Startup {
-        projects: Projects::new(git.clone()),
+        projects: Box::new({
+            let git = git.clone();
+            move |_| Projects::new(git)
+        }),
         paths,
         recent: recent.map(|file| Arc::new(file) as Arc<dyn RecentBackend>),
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
@@ -70,7 +73,7 @@ fn problems(found: Result<git::Git, GitProblem>) -> Vec<Notice> {
 #[cfg(feature = "demo")]
 pub fn startup() -> Startup {
     Startup {
-        projects: model::fixtures::projects(),
+        projects: Box::new(model::fixtures::projects),
         paths: Vec::new(),
         recent: None,
         config: Some(Arc::new(sample_config())),

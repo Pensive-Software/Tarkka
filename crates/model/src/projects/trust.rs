@@ -247,7 +247,7 @@ impl Projects {
         self.stop_untrusted_language_servers(cx);
         self.attach_language_servers(cx);
         for worktree in changed {
-            if self.changes(&worktree).is_some() {
+            if self.changes(&worktree, cx).is_some() {
                 self.read_changes(worktree.clone(), cx).detach();
             }
             self.refresh_documents(&worktree, |_| true, cx);
@@ -326,10 +326,10 @@ mod tests {
         assert!(TrustedRepositories::parse("repositories = \"/code/a\"").is_err());
     }
 
-    #[test]
-    fn a_root_listed_before_keys_trusts_nothing() {
+    #[gpui::test]
+    fn a_root_listed_before_keys_trusts_nothing(cx: &mut gpui::App) {
         let old = TrustedRepositories::parse("repositories = [\"~/Projects/tarkka\"]").unwrap();
-        let mut projects = fixtures::projects();
+        let mut projects = fixtures::projects(cx);
         projects.insert_trusted(old.clone());
         assert_eq!(projects.trusts(TARKKA), Some(false));
         assert_eq!(TrustedRepositories::parse(&old.to_text()).unwrap(), old);
@@ -361,19 +361,15 @@ mod tests {
             source: Source::Uncommitted,
             path: LANGUAGE_SAMPLE.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        let document = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
         (projects, document)
     }
 
@@ -478,9 +474,9 @@ mod tests {
         document.read_with(cx, |document, _| assert!(document.diagnostics().is_empty()));
     }
 
-    #[test]
-    fn nothing_is_trusted_before_the_list_is_known() {
-        let tarkka = fixtures::projects()
+    #[gpui::test]
+    fn nothing_is_trusted_before_the_list_is_known(cx: &mut gpui::App) {
+        let tarkka = fixtures::projects(cx)
             .project(TARKKA)
             .unwrap()
             .repository
@@ -491,9 +487,9 @@ mod tests {
         assert_eq!(projects.trust(Path::new(TARKKA_ROOT)), Trust::Restricted);
     }
 
-    #[test]
-    fn every_worktree_of_a_trusted_repository_is_trusted_and_nothing_else() {
-        let mut projects = fixtures::projects();
+    #[gpui::test]
+    fn every_worktree_of_a_trusted_repository_is_trusted_and_nothing_else(cx: &mut gpui::App) {
+        let mut projects = fixtures::projects(cx);
         projects.insert_trusted(TrustedRepositories::new([(
             TARKKA_ROOT,
             fixtures::trust_key(TARKKA_ROOT),
@@ -529,8 +525,8 @@ mod tests {
         let read = projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx));
         read.await.unwrap();
         let staging = |cx: &mut TestAppContext| -> Vec<_> {
-            projects.read_with(cx, |projects, _| {
-                let changes = projects.changes(&root).unwrap();
+            projects.read_with(cx, |projects, cx| {
+                let changes = projects.changes(&root, cx).unwrap();
                 changes
                     .uncommitted
                     .iter()
@@ -570,7 +566,8 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(root.clone(), committed.clone(), cx)
         });
-        open.await.unwrap();
+        let opened = open.await;
+        assert!(opened.document().is_some());
         let read_with =
             || [None, Some(committed.path.as_path())].map(|file| git.read_with(&root, file));
         assert_eq!(read_with(), [Some(Trust::Restricted); 2]);
@@ -584,7 +581,7 @@ mod tests {
 
     #[gpui::test]
     async fn only_a_change_of_trust_is_announced(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
+        let projects = cx.new(|cx| fixtures::projects(cx));
         let announced = Rc::new(Cell::new(0));
         cx.update(|cx| {
             let announced = announced.clone();

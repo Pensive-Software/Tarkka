@@ -59,9 +59,9 @@ pub use notice::{FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use project_file::{PROJECT_FILE, ProjectFile, RunConfig};
 pub use projects::{
-    Amended, Branch, Discarded, Finished, GitWork, Opened, Operation, PROJECT_THEMES, Project,
-    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, Tracking, Trust,
-    TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, stash_conflicted,
+    Amended, Branch, Discarded, Finished, GitWork, Opened, Opening, Operation, PROJECT_THEMES,
+    Project, ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, Tracking, Trust,
+    TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, WorktreeState, stash_conflicted,
     stopped_on_conflicts,
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};

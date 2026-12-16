@@ -105,7 +105,7 @@ impl ProjectView {
     /// Reads the selected file's two sides for the editor's three panes, once for as long as
     /// it's the conflicted file that shows. Otherwise the editor has none.
     pub(super) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
-        let wanted = self.selected.clone().filter(|_| wanted);
+        let wanted = self.selected().cloned().filter(|_| wanted);
         if self.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
             return;
         }
@@ -118,7 +118,7 @@ impl ProjectView {
                 // A failure is reported, and the conflicts show inline without the sides.
                 let sides = read.await.ok().flatten();
                 this.update(cx, |this, cx| {
-                    if this.selected.as_ref() == Some(&of) {
+                    if this.selected() == Some(&of) {
                         this.editor
                             .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
                     }
@@ -192,7 +192,7 @@ impl ProjectView {
     /// Goes on from the selected file's last conflict in the way of `step`: into the next
     /// conflicted file, or round to this file's other end when it's the only one.
     pub(super) fn leave_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
-        let Some(selected) = self.selected.clone() else {
+        let Some(selected) = self.selected().cloned() else {
             return;
         };
         match self.conflicted_file(&selected.path, step, cx) {
@@ -239,7 +239,7 @@ impl ProjectView {
     /// With `go_on`, then shows the next conflicted file.
     pub(super) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
-            self.selected.clone(),
+            self.selected().cloned(),
             self.editor.read(cx).document().cloned(),
         ) else {
             return;
@@ -303,7 +303,7 @@ mod tests {
         view.read_with(cx, |view, cx| {
             let editor = view.editor.read(cx);
             let text = editor.document().unwrap().read(cx).text();
-            let path = view.selected.as_ref().unwrap().path.display().to_string();
+            let path = view.selected().unwrap().path.display().to_string();
             let line = text.byte_to_line(editor.selection().cursor());
             (path, editor.conflict_count(), line)
         })
@@ -426,7 +426,9 @@ mod tests {
         cx.run_until_parked();
         let on_disk = git.read_file(root, Path::new(OTHER)).unwrap();
         assert_eq!(on_disk, Version::Text(settled.to_owned()));
-        let changes = projects.read_with(cx, |projects, _| projects.changes(root).unwrap().clone());
+        let changes = projects.read_with(cx, |projects, cx| {
+            projects.changes(root, cx).unwrap().clone()
+        });
         let file = changes.file(Path::new(OTHER)).unwrap();
         assert!(!file.is_conflicted());
         assert_eq!(file.staging(), Staging::Staged);

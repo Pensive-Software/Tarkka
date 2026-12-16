@@ -885,10 +885,7 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(root.into(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = projects.read_with(cx, |projects: &Projects, _| {
-            projects.document(Path::new(root), &key).cloned()
-        });
+        let document = open.await.document().cloned();
         let (editor, cx) =
             cx.add_window_view(|window, cx| Editor::new(Scope::Everywhere, window, cx));
         editor.update_in(cx, |editor, window, cx| {
@@ -1732,18 +1729,14 @@ mod tests {
             source: Source::Commit("5e35ea9".into()),
             path: SYNTAX_SAMPLE.into(),
         };
-        projects
+        let commit = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
-        let commit = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
+            .document()
+            .unwrap()
+            .clone();
         scroll_to(cx, 110);
         editor.update_in(cx, |editor, _, cx| {
             editor.set_mode(Mode::Changes, cx);
