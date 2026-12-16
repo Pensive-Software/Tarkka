@@ -710,6 +710,16 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
     }
 }
 
+/// Runs this test executable as the plugin host the tests below start.
+#[test]
+fn plugin_host() {
+    plugin::fixtures::serve_if_host();
+}
+
+fn test_host() -> crate::PluginHost {
+    plugin::fixtures::host_command("tests::plugin_host")
+}
+
 #[test]
 fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
     let plugins = tempfile::tempdir().unwrap();
@@ -724,7 +734,7 @@ fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
     std::fs::rename(&copy, plugins.path().join("copy-plugin")).unwrap();
 
     let backend = LanguageServers::new(None);
-    let problems = backend.load_plugins(plugins.path());
+    let problems = backend.load_plugins(plugins.path(), test_host());
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].to_string().contains("tsgo"), "{}", problems[0]);
     let ids: Vec<_> = backend.providers().into_iter().map(|p| p.id).collect();
@@ -740,7 +750,7 @@ fn a_plugin_server_keeps_the_contract() {
     );
     plugin::fixtures::install_test_plugin(plugins.path());
     let backend = LanguageServers::new(Some(cache.path().to_path_buf()));
-    assert!(backend.load_plugins(plugins.path()).is_empty());
+    assert!(backend.load_plugins(plugins.path(), test_host()).is_empty());
     contract::language_server(
         &backend,
         worktree.path(),

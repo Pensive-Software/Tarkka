@@ -43,10 +43,11 @@ pub fn startup() -> Startup {
     }
     let git = Arc::new(git::GitCli::from_env());
     let language_servers = Arc::new(lsp::LanguageServers::default());
-    let plugin_problems = config
-        .as_ref()
-        .map(|config| language_servers.load_plugins(&config.plugins_dir()))
-        .unwrap_or_default();
+    let plugin_problems = match (config.as_ref(), lsp::PluginHost::this_executable()) {
+        (Some(config), Ok(host)) => language_servers.load_plugins(&config.plugins_dir(), host),
+        (Some(_), Err(error)) => vec![error],
+        (None, _) => Vec::new(),
+    };
     Startup {
         projects: Projects::new(git.clone()),
         paths,

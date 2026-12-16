@@ -17,6 +17,14 @@ use model::Notices;
 compile_error!("the browser build is a demo build: build it with `--features demo`");
 
 fn main() {
+    // Each plugin server runs in a process of its own, which is this executable.
+    #[cfg(not(target_family = "wasm"))]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == lsp::PLUGIN_HOST_FLAG)
+    {
+        std::process::exit(lsp::run_plugin_host());
+    }
     #[cfg(target_family = "wasm")]
     {
         gpui_platform::web_init();

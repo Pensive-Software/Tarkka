@@ -26,6 +26,9 @@ use model::{
     LanguageGroup, LanguageServerBackend, ServerOptions, ServerProvider, Started, Starting,
 };
 use plugin::PluginServers;
+pub use plugin::{
+    HOST_FLAG as PLUGIN_HOST_FLAG, HostCommand as PluginHost, run_host as run_plugin_host,
+};
 
 use install::Installs;
 use servers::{ServerCommand, ServerKind};
@@ -46,19 +49,16 @@ impl LanguageServers {
         }
     }
 
-    /// Adds the servers of the plugins installed in `folder`, returning why any plugin or server
-    /// was left out. Call it before [`LanguageServerBackend::providers`], which Settings reads
-    /// once.
-    pub fn load_plugins(&self, folder: &Path) -> Vec<anyhow::Error> {
+    /// Adds the servers of the plugins installed in `folder`, each run in a process `host`
+    /// starts, returning why any plugin or server was left out. Call it before
+    /// [`LanguageServerBackend::providers`], which Settings reads once.
+    pub fn load_plugins(&self, folder: &Path, host: PluginHost) -> Vec<anyhow::Error> {
         let found = plugin::discover(folder);
         let builtin: Vec<&str> = ServerKind::ALL.iter().map(|kind| kind.program()).collect();
+        let mut plugins = self.plugins.write().unwrap_or_else(PoisonError::into_inner);
+        plugins.set_host(host);
         let mut problems = found.problems;
-        problems.extend(
-            self.plugins
-                .write()
-                .unwrap_or_else(PoisonError::into_inner)
-                .add(found.plugins, &builtin),
-        );
+        problems.extend(plugins.add(found.plugins, &builtin));
         problems
     }
 

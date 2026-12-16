@@ -56,22 +56,30 @@ A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI preview 1's files
 | `/plugin` | The plugin's own folder, for data it ships with | Read |
 | `/data` | `language-servers/plugin-data/<plugin id>` in the cache folder, for indexes it keeps between runs. Every worktree's server shares it. | Read and write |
 
-A server starts like any other: the first time a file in its language opens in a trusted repository. It runs in an instance of its plugin of its own, on a thread of its own. Its module is compiled the first time it starts, and kept in `language-servers/plugin-modules` in the cache folder, so later launches load it instead. Closing it interrupts a call in progress. A call that traps stops the server, and the notice says why.
+A server starts like any other: the first time a file in its language opens in a trusted repository. Its module is compiled the first time it starts, and kept in `language-servers/plugin-modules` in the cache folder, so later launches load it instead. A call that traps stops the server, and the notice says why.
+
+### The plugin host
+
+Each server runs in a process of its own, a plugin host, which is Tarkka's own executable started with `--plugin-host`. Tarkka sends it calls over its standard input and reads replies and the plugin's requests from its standard output, as the bytes the plugin encoded, and decodes and checks each one itself.
+
+Tarkka stops a server by killing its host, which ends a call in progress and every thread at once. That's why there's a process: Wasmtime's own way of interrupting a plugin, a check at every loop and call, made the Java engine about 1.5 times slower. The host also ends when Tarkka does, as its input closes. A plugin that crashes its host or runs out of memory takes only that process with it.
+
+Starting a host costs a process and, the first time, compiling the module. A call costs a trip through a pipe each way, which is small next to analysis.
 
 ### Threads
 
 A plugin built for `wasm32-wasip1-threads` can start threads, through `std::thread` or a pool such as rayon's, to index or check in parallel. Each thread is another instance of the module sharing its memory, so it runs at the speed of the plugin's other code. Every thread has the same folders, but a file one thread opens can't be used from another. WASI says there's one core, so a plugin sizes its pools by the `threads` its `Start` gives, which is the machine's cores. It can start four times that many threads, at least 16 and at most 256, past which starting another fails.
 
-When any of its threads traps, every one stops, and so does the server, with that thread's reason. A thread waiting on a lock or a condition never sees it was stopped, so stopping wakes every address in the plugin's memory until each thread is gone. That takes about a second for each GiB of memory, but only when a thread is waiting as the plugin stops.
+When any of its threads traps, its host ends, and the server with it, with that thread's reason.
 
 The plugin's allocator decides how well threads scale. The default one in `wasm32-wasip1-threads`'s libc has one lock, and 16 threads allocating at once spend most of their time waiting on it. A plugin that allocates from many threads needs one that caches per thread, which the SDK sets up.
 
 ## How it's built
 
 - `plugin-protocol` is the API, which both Tarkka and plugins build against.
-- `plugin` finds plugins, checks their manifests, and instantiates their modules in a sandbox, with their threads. Its `PluginServers` turns each language server into a `ServerProvider`, and a running one into a `LanguageSession`.
+- `plugin` finds plugins and checks their manifests. Its `process` module starts a plugin host for each server and talks to it, and its `wasm` module, in the host, runs the module and its threads in a sandbox. Its `PluginServers` turns each language server into a `ServerProvider`, and a running one into a `LanguageSession`.
 - `lsp` offers the plugins' servers next to its own, and starts one through `PluginServers`.
-- `tarkka` loads the plugins in the config folder as it starts.
+- `tarkka` loads the plugins in the config folder as it starts, and runs as a plugin host when started with `--plugin-host`.
 
 ## Not done yet
 
@@ -82,6 +90,7 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - **Progress.** Tarkka shows no progress for any language server yet. When it does, a `host` call for it would show a long first index.
 - **Reading many files at once.** Each file read through WASI costs about five times a native one. Most of what's left between the Java engine in WebAssembly and native is reading the project's files, and a `host` call that reads many in one go would close it.
 - **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
+- **Sandboxing the host.** The host runs as the user, and only Wasmtime keeps a plugin from what the user can reach. Lowering its rights as it starts, with an AppContainer on Windows, Seatbelt on macOS or seccomp and namespaces on Linux, would be a second wall.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** A page listing the plugins installed, and which loaded.
 

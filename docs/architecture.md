@@ -77,8 +77,8 @@ protocol's UTF-16 positions against the exact snapshot each request or version w
 definition in another file converts against Tarkka's copy when that file is open there, or
 else the file on disk, and one outside the worktree isn't reported.
 
-A plugin's server is a WebAssembly module instead of a process, which Tarkka calls through the
-typed API in the `plugin-protocol` crate, in UTF-8 byte offsets, on a thread of its own.
+A plugin's server is a WebAssembly module, which Tarkka runs in a process of its own, a plugin
+host, and calls through the typed API in the `plugin-protocol` crate, in UTF-8 byte offsets.
 It sees the worktree read-only at `/workspace`, and nothing outside its sandbox. The `plugin`
 crate checks every offset it answers with against the snapshot it was asked about.
 

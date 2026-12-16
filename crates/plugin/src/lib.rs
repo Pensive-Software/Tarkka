@@ -1,7 +1,8 @@
 //! Plugins: folders in Tarkka's config folder, each with a `plugin.toml` saying what it adds, and
 //! a WebAssembly module that does it, which Tarkka calls through the `plugin-protocol` crate.
 //!
-//! A plugin runs in a sandbox. Its module sees only the folders a [`Sandbox`] lends it,
+//! A plugin runs in a sandbox, in a process of its own. Its module sees only the folders a
+//! [`Sandbox`] lends it,
 //! read-only unless it says otherwise. It can't run programs, open sockets or read the
 //! environment, so a plugin can't reach past what it was given.
 
@@ -9,7 +10,8 @@
 pub mod fixtures;
 mod language;
 mod manifest;
-mod runtime;
+mod process;
+mod wasm;
 
 use std::{
     fs, io,
@@ -20,7 +22,8 @@ use anyhow::{Context as _, Result};
 
 pub use language::{DATA, PluginServers};
 pub use manifest::{Choice, Group, LanguageServer, Manifest, ServerOption};
-pub use runtime::{Mount, Runtime, Sandbox};
+pub use process::{HOST_FLAG, HostCommand, run_host};
+pub use wasm::{Mount, Sandbox};
 
 /// The file in a plugin's folder that declares it.
 pub const MANIFEST: &str = "plugin.toml";

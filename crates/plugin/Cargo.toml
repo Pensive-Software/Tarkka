@@ -1,7 +1,7 @@
 [package]
 name = "plugin"
 version = "0.1.0"
-description = "Finds the plugins installed in Tarkka's config folder, and runs their WebAssembly in a sandbox."
+description = "Finds the plugins installed in Tarkka's config folder, and runs their WebAssembly in a sandbox, in a process of its own."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

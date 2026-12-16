@@ -1,8 +1,9 @@
-//! A tiny plugin, built for wasm32-wasip1-threads from `fixtures/test-plugin`, for tests to install. See
-//! its `src/lib.rs` for what its language server does.
+//! A tiny plugin, built for wasm32-wasip1-threads from `fixtures/test-plugin`, for tests to
+//! install, and a plugin host for tests to run it in. See its `src/lib.rs` for what its language
+//! server does.
 
 use std::{
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -50,4 +51,33 @@ fn build() -> PathBuf {
         .expect("cargo runs");
     assert!(status.success(), "the test plugin didn't build");
     target.join("wasm32-wasip1-threads/debug/test_plugin.wasm")
+}
+
+/// Set in a test executable's environment to run it as a plugin host.
+const HOST_ENV: &str = "TARKKA_TEST_PLUGIN_HOST";
+
+/// How tests start a plugin host: this test executable, running only `test`, a test that calls
+/// [`serve_if_host`].
+pub fn host_command(test: &str) -> crate::HostCommand {
+    crate::HostCommand {
+        program: env::current_exe().expect("the test executable has a path"),
+        args: [test, "--exact", "--nocapture", "--test-threads=1"]
+            .map(Into::into)
+            .into(),
+        env: vec![(HOST_ENV.into(), "1".into())],
+    }
+}
+
+/// Runs this test executable as a plugin host, when [`host_command`] started it, and does nothing
+/// otherwise.
+pub fn serve_if_host() {
+    if env::var_os(HOST_ENV).is_some() {
+        std::process::exit(crate::run_host());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn plugin_host() {
+    serve_if_host();
 }

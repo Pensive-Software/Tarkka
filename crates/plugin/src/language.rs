@@ -40,11 +40,14 @@ use text::TextSnapshot;
 
 use crate::{
     LanguageServer, Plugin,
-    runtime::{COMPILED, Instance, Launch, Mount, Runtime, Sandbox, Stop, THREAD_STACK},
+    process::{self, HostCommand, Instance, Stop},
+    wasm::{Mount, Sandbox},
 };
 
 /// The folder in the cache folder that holds each plugin's `/data`, in a folder named by its ID.
 pub const DATA: &str = "plugin-data";
+/// The folder in the cache folder that keeps plugins' modules compiled before.
+pub(crate) const COMPILED: &str = "plugin-modules";
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
 
@@ -52,8 +55,8 @@ const VERSIONS_KEPT: usize = 8;
 #[derive(Debug, Default)]
 pub struct PluginServers {
     servers: Vec<PluginServer>,
-    /// Made when the first server starts, and shared by every one after.
-    runtime: Mutex<Option<Arc<Runtime>>>,
+    /// How to start the process each server runs in.
+    host: Option<HostCommand>,
 }
 
 #[derive(Clone, Debug)]
@@ -63,6 +66,11 @@ struct PluginServer {
 }
 
 impl PluginServers {
+    /// Starts each server's process with `host`, which no server can start without.
+    pub fn set_host(&mut self, host: HostCommand) {
+        self.host = Some(host);
+    }
+
     /// Adds the servers of `plugins`, except any whose ID is taken, as by one in `taken`.
     /// Returns why each server was left out.
     pub fn add(&mut self, plugins: Vec<Plugin>, taken: &[&str]) -> Vec<anyhow::Error> {
@@ -147,9 +155,8 @@ impl PluginServers {
             )))
             .boxed();
         };
-        let runtime = match self.runtime() {
-            Ok(runtime) => runtime,
-            Err(error) => return future::ready(Err(error)).boxed(),
+        let Some(host) = self.host.clone() else {
+            return future::ready(Err(anyhow!("Tarkka can't start plugins here"))).boxed();
         };
         let worktree = worktree.to_path_buf();
         let options: Vec<_> = options
@@ -163,9 +170,8 @@ impl PluginServers {
         let name = found.server.id.clone();
         let spawned = thread::Builder::new()
             .name(format!("{name} plugin"))
-            .stack_size(THREAD_STACK)
             .spawn(move || {
-                match start(&runtime, &found, &worktree, folder.as_deref(), options) {
+                match start(&host, &found, &worktree, folder.as_deref(), options) {
                     Ok((server, started, receiver, shared)) => {
                         // Tarkka stopped waiting, as when the language was turned off.
                         if answer.send(Ok(started)).is_ok() {
@@ -187,24 +193,14 @@ impl PluginServers {
         }
         .boxed()
     }
-
-    fn runtime(&self) -> Result<Arc<Runtime>> {
-        let mut runtime = self.runtime.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(runtime) = &*runtime {
-            return Ok(runtime.clone());
-        }
-        let made = Arc::new(Runtime::new().context("Couldn't set up plugins")?);
-        *runtime = Some(made.clone());
-        Ok(made)
-    }
 }
 
 /// A server that's started, and what its thread and session need.
 type Ready = (Server, Started, std_mpsc::Receiver<Message>, Arc<Shared>);
 
-/// Instantiates `found`'s module for `worktree` and starts its server.
+/// Starts a process for `found`'s module, with `host`, and starts its server for `worktree` in it.
 fn start(
-    runtime: &Runtime,
+    host: &HostCommand,
     found: &PluginServer,
     worktree: &Path,
     folder: Option<&Path>,
@@ -243,19 +239,18 @@ fn start(
     });
     let (sender, receiver) = std_mpsc::channel();
     let failed = sender.clone();
-    let compiled = folder.map(|folder| folder.join(COMPILED));
-    let (mut instance, stop) = runtime
-        .instantiate(Launch {
-            name: &plugin.manifest.name,
-            module: &plugin.module(server),
-            sandbox: &Sandbox { mounts },
-            compiled: compiled.as_deref(),
-            language: Some(shared.clone()),
-            failed: Box::new(move |reason| {
-                failed.send(Message::Failed(reason)).ok();
-            }),
-        })
-        .with_context(|| format!("Couldn't start {}", server.name))?;
+    let (mut instance, stop) = process::start(process::Start {
+        host,
+        name: &plugin.manifest.name,
+        module: &plugin.module(server),
+        sandbox: Sandbox { mounts },
+        compiled: folder.map(|folder| folder.join(COMPILED)),
+        language: Some(shared.clone()),
+        failed: Box::new(move |reason| {
+            failed.send(Message::Failed(reason)).ok();
+        }),
+    })
+    .with_context(|| format!("Couldn't start {}", server.name))?;
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let started = instance.call(calls::Start {
         id: server.id.clone(),
@@ -301,7 +296,7 @@ enum Message {
     Quit,
 }
 
-/// A call into the server. An error is a trap, after which the plugin can't be used.
+/// A call into the server. An error means the plugin failed, after which it can't be used.
 type Call = Box<dyn FnOnce(&mut Server) -> Result<()> + Send>;
 
 /// The instance a server runs in, with the documents open in it.
@@ -348,11 +343,14 @@ fn serve(mut server: Server, receiver: &std_mpsc::Receiver<Message>, shared: &Sh
         };
         if let Err(error) = result {
             // A call fails when another of the plugin's threads did, which says why.
-            let reason = server.instance.failure().unwrap_or(format!("{error:#}"));
+            let reason = server
+                .instance
+                .failure()
+                .unwrap_or_else(|| format!("{error:#}"));
             break format!("It failed: {reason}");
         }
     };
-    // Its other threads stop with it.
+    // Its other threads, and its process, stop with it.
     server.stop.stop();
     shared.stop(reason);
 }
@@ -821,6 +819,7 @@ mod tests {
             let found = crate::discover(plugins.path());
             assert!(found.problems.is_empty(), "{:?}", found.problems);
             let mut servers = PluginServers::default();
+            servers.set_host(crate::fixtures::host_command("fixtures::plugin_host"));
             assert!(servers.add(found.plugins, &[]).is_empty());
             Self {
                 servers,
@@ -1101,11 +1100,8 @@ mod tests {
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert!(kept[0].path().extension().is_some_and(|ext| ext == "cwasm"));
         // Another run loads it rather than compiling.
-        let module = crate::fixtures::test_module();
-        Runtime::new()
-            .unwrap()
-            .compile(&module, Some(&compiled))
-            .unwrap();
+        drop(fixture.start());
+        assert_eq!(fs::read_dir(&compiled).unwrap().count(), 1);
     }
 
     #[test]
