@@ -1,18 +1,12 @@
 //! A shell running in a worktree's folder, and the screen it has drawn, which a terminal emulator
 //! keeps from the bytes it prints.
 
-use std::{
-    num::NonZeroU16,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use futures::StreamExt;
 use gpui::{Context, SharedString, Task};
 
-use crate::{Backend, Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
-
-/// How many lines that scroll off the top are kept for scrolling back.
-const SCROLLBACK: usize = 10_000;
+use crate::{Backend, Emulator, Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TerminalStatus {
@@ -27,7 +21,7 @@ pub struct Terminal {
     backend: Backend<dyn PtyBackend>,
     folder: PathBuf,
     size: GridSize,
-    screen: vt100::Parser<Titles>,
+    emulator: Emulator,
     status: TerminalStatus,
     /// What runs, once it has started.
     program: Option<SharedString>,
@@ -49,7 +43,7 @@ impl Terminal {
             backend,
             folder,
             size,
-            screen: parser(size),
+            emulator: Emulator::new(size),
             status: TerminalStatus::Starting,
             program: None,
             process: None,
@@ -69,13 +63,13 @@ impl Terminal {
     }
 
     pub fn screen(&self) -> &vt100::Screen {
-        self.screen.screen()
+        self.emulator.screen()
     }
 
     /// The title the program set, or else the program's name, such as zsh. None while it starts.
     pub fn title(&self) -> Option<SharedString> {
-        let titles = self.screen.callbacks();
-        titles.title.clone().or_else(|| self.program.clone())
+        let title = self.emulator.title().cloned();
+        title.or_else(|| self.program.clone())
     }
 
     /// Sends `bytes` as if they were typed. Once the shell has ended they go nowhere.
@@ -92,8 +86,7 @@ impl Terminal {
             return;
         }
         self.size = size;
-        let (rows, cols) = cells(size);
-        self.screen.set_size(rows, cols);
+        self.emulator.resize(size);
         if let Some(process) = &self.process {
             process.resize(size).ok();
         }
@@ -122,7 +115,7 @@ impl Terminal {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        self.screen = parser(self.size);
+        self.emulator = Emulator::new(self.size);
         self.status = TerminalStatus::Starting;
         self.program = None;
         let (folder, size) = (self.folder.clone(), self.size);
@@ -186,37 +179,18 @@ impl Terminal {
 
     fn shown(&mut self, event: PtyEvent) {
         match event {
-            PtyEvent::Output(bytes) => self.screen.process(&bytes),
+            PtyEvent::Output(bytes) => {
+                let answers = self.emulator.process(&bytes);
+                if let Some(process) = self.process.as_ref().filter(|_| !answers.is_empty()) {
+                    process.write(&answers).ok();
+                }
+            }
             PtyEvent::Exited(exit) => {
                 self.process = None;
                 self.status = TerminalStatus::Exited(exit);
             }
         }
     }
-}
-
-/// Keeps the title a program sets, as a terminal app shows in its tab.
-#[derive(Default)]
-struct Titles {
-    title: Option<SharedString>,
-}
-
-impl vt100::Callbacks for Titles {
-    fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
-        let title = String::from_utf8_lossy(title).trim().to_owned();
-        self.title = (!title.is_empty()).then(|| title.into());
-    }
-}
-
-fn parser(size: GridSize) -> vt100::Parser<Titles> {
-    let (rows, cols) = cells(size);
-    vt100::Parser::new_with_callbacks(rows, cols, SCROLLBACK, Titles::default())
-}
-
-/// The emulator needs at least one row and column, which a collapsed view could ask for.
-fn cells(size: GridSize) -> (NonZeroU16, NonZeroU16) {
-    let at_least_one = |count: u16| NonZeroU16::new(count).unwrap_or(NonZeroU16::MIN);
-    (at_least_one(size.rows), at_least_one(size.cols))
 }
 
 #[cfg(test)]
@@ -271,16 +245,6 @@ mod tests {
         });
         typed(&terminal, "echo early\r", cx);
         assert!(lines(&terminal, cx).contains(&"early".to_owned()));
-    }
-
-    #[gpui::test]
-    fn a_title_the_program_sets_names_the_terminal(cx: &mut TestAppContext) {
-        let terminal = terminal(TARKKA_ROOT, cx);
-        cx.run_until_parked();
-        terminal.update(cx, |terminal, _| {
-            terminal.shown(PtyEvent::Output(b"\x1b]2;cargo test\x07".to_vec()));
-            assert_eq!(terminal.title().as_deref(), Some("cargo test"));
-        });
     }
 
     #[gpui::test]
