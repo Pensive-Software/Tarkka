@@ -20,6 +20,7 @@ mod notice;
 mod notices;
 mod project_file;
 mod projects;
+mod pty;
 mod queue;
 mod recent;
 mod toml_file;
@@ -63,6 +64,7 @@ pub use projects::{
     TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, stash_conflicted,
     stopped_on_conflicts,
 };
+pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
 pub use text::Rope;
 pub use toml_file::TomlFile;

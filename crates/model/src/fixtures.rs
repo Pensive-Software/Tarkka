@@ -6,6 +6,7 @@ pub mod contract;
 mod fake_config;
 mod fake_git;
 mod fake_language_server;
+mod fake_pty;
 mod fake_recent;
 pub mod states;
 
@@ -13,6 +14,7 @@ pub use changes::changes;
 pub use fake_config::FakeConfig;
 pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJECT_THEME};
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
+pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
 
 use std::{
