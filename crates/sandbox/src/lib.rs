@@ -1,5 +1,5 @@
 //! Runs a program that can read only the files and folders it's given, change only the folders
-//! it's given, and reach no network.
+//! it's given, and reach no network unless it's let.
 //!
 //! Tarkka runs each language server and plugin host in one. A server like rust-analyzer runs the
 //! repository's build scripts and proc macros, and a pull request under review can change those,
@@ -57,6 +57,10 @@ pub struct Policy {
     /// Where Tarkka keeps what it has set up for sandboxes, such as which folders it has finished
     /// granting on Windows. Without one, a grant cut short is only noticed at its top folder.
     pub state: Option<PathBuf>,
+    /// Whether it may reach the internet. On Windows it still can't reach the machine's own
+    /// ports or the local network, and on Linux it still can't reach another program's Unix
+    /// socket.
+    pub network: bool,
 }
 
 /// Where a sandboxed program's errors go.

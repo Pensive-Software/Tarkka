@@ -51,8 +51,26 @@ const BASE: &str = r#"(version 1)
   (literal "/dev/dtracehelper"))
 "#;
 
+/// What reaching the internet takes: sockets, name lookups, and the certificates TLS checks
+/// against.
+const NETWORK: &str = r#"(allow system-socket)
+(allow network-outbound (remote ip))
+(allow mach-lookup
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.trustd"))
+(allow file-read*
+  (subpath "/Library/Keychains")
+  (subpath "/private/var/run/resolv.conf")
+  (subpath "/private/var/db/mds"))
+"#;
+
 pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> {
     let mut profile = BASE.to_owned();
+    if policy.network {
+        profile.push_str(NETWORK);
+    }
     let mut args: Vec<OsString> = Vec::new();
     let mut add = |rule: &str, key: &str, path: &PathBuf| {
         // Seatbelt matches the real path, with links such as /var and /tmp followed.

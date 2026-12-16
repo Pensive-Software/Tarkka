@@ -170,7 +170,9 @@ fn run(
     folder: &Path,
 ) -> Result<Started> {
     let root_uri = uri::folder_uri(worktree)?;
-    let mut child = policy::command(kind, worktree, command, folder)?
+    let sandboxed = policy::command(kind, worktree, command, folder)?;
+    let mut child = sandboxed
+        .command
         .spawn()
         .with_context(|| format!("Couldn't run {}", command.program.display()))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -182,6 +184,7 @@ fn run(
         BufReader::new(stdout),
         stdin,
         Some(child),
+        sandboxed.lockfile,
     )
 }
 

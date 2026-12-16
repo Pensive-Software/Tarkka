@@ -5,19 +5,22 @@
 //! runs those. So every server can read only the worktree and its own install, can change only
 //! folders of its own, and reaches no network.
 //!
-//! rust-analyzer can also read the Rust toolchains and the crates Cargo has downloaded, but can't
-//! change them, so a pull request can't plant code in a crate the user's own builds compile. It
-//! builds into a target folder of its own for each worktree, for the same reason, and its Cargo
-//! home is a folder of its own that links to the downloaded crates, so it reads none of the
-//! user's Cargo settings or credentials. Its lockfile is a copy in its target folder too. With no
-//! network, Cargo works offline: a repository's crates must be downloaded already, by a build of
-//! the user's own.
+//! rust-analyzer can also read the Rust toolchains, but not change them. Its Cargo home is a
+//! folder of its own, with a registry of its own, so it reads none of the user's Cargo settings or
+//! credentials, and a pull request can't plant code in a crate the user's own builds compile. It
+//! builds into a target folder of its own for each worktree, for the same reason, and its lockfile
+//! is a copy there too.
+//!
+//! It may reach the internet, to download the crates a workspace needs, as it does again when a
+//! pull request adds one. So a pull request's code could send what's in the worktree somewhere,
+//! files Git ignores included, but nothing else of the user's.
 
 use std::{
     env,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 use anyhow::{Context as _, Result};
@@ -26,6 +29,15 @@ use sandbox::{Command, Policy, link_folder, path_key};
 
 use crate::servers::{ServerCommand, ServerKind};
 
+/// Changes to a sandboxed program's environment: a value to set, or `None` to remove.
+type Env = Vec<(String, Option<OsString>)>;
+
+/// A server's sandboxed command, and the copy of the worktree's lockfile it reads, if it has one.
+pub(crate) struct Sandboxed {
+    pub(crate) command: Command,
+    pub(crate) lockfile: Option<Lockfile>,
+}
+
 /// The sandboxed command that starts `kind` for `worktree`, from `command`. `folder` is where
 /// servers are installed, which holds the folders each sandbox has of its own.
 pub(crate) fn command(
@@ -33,18 +45,22 @@ pub(crate) fn command(
     worktree: &Path,
     command: &ServerCommand,
     folder: &Path,
-) -> Result<Command> {
+) -> Result<Sandboxed> {
     let state = folder.join(SANDBOX);
     let own = state.join(kind.program());
     let mut policy = Policy {
         name: kind.program().into(),
         read: vec![worktree.to_path_buf(), command.folder.clone()],
         write: Vec::new(),
-        state: Some(state.clone()),
+        state: Some(state),
+        network: false,
     };
-    let mut env = Vec::new();
+    let mut env = Env::new();
+    let mut lockfile = None;
     if kind == ServerKind::RustAnalyzer {
-        rust(worktree, &own, &mut policy, &mut env)?;
+        lockfile = Some(rust(worktree, &own, &mut policy, &mut env)?);
+        #[cfg(windows)]
+        msvc(&mut policy, &mut env);
     }
     let mut sandboxed = Command::new(&command.program, policy);
     sandboxed
@@ -57,50 +73,52 @@ pub(crate) fn command(
             None => sandboxed.env_remove(key),
         };
     }
-    Ok(sandboxed)
+    Ok(Sandboxed {
+        command: sandboxed,
+        lockfile,
+    })
 }
 
-/// Lets rust-analyzer's Cargo read the toolchains and downloaded crates, and build into folders
-/// of its own in `own`.
-fn rust(
-    worktree: &Path,
-    own: &Path,
-    policy: &mut Policy,
-    env: &mut Vec<(String, Option<OsString>)>,
-) -> Result<()> {
-    let home = env::home_dir();
+/// Lets rust-analyzer, with its folders in `own`, run Cargo for `worktree`: rustup's toolchains,
+/// and a Cargo home, target folder and lockfile of its own. Gives the copy of the lockfile.
+fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Result<Lockfile> {
+    let user_home = env::home_dir();
     let from_env = |key: &str, default: &str| {
         env::var_os(key)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
-            .or_else(|| home.as_ref().map(|home| home.join(default)))
+            .or_else(|| user_home.as_ref().map(|home| home.join(default)))
     };
-    let cargo_home = own.join("cargo-home");
-    policy.write.push(cargo_home.clone());
-    if let Some(cargo) = from_env("CARGO_HOME", ".cargo") {
-        // Not the folder itself, which holds the user's settings and credentials.
-        for shared in ["bin", "registry", "git"] {
-            let path = cargo.join(shared);
-            if path.is_dir() {
-                link_folder(&cargo_home.join(shared), &path)?;
-                policy.read.push(path);
-            }
+    let home = own.join("cargo-home");
+    // Its registry and git checkouts are its own, so only sandboxes ever change them. Earlier
+    // versions linked them to the user's.
+    for kept in ["registry", "git"] {
+        let path = home.join(kept);
+        if fs::read_link(&path).is_ok() {
+            fs::remove_dir(&path).ok();
         }
+    }
+    // rustup's proxies, so `cargo` and `rustc` follow the worktree's `rust-toolchain.toml`.
+    if let Some(bin) = from_env("CARGO_HOME", ".cargo")
+        .map(|cargo| cargo.join("bin"))
+        .filter(|bin| bin.is_dir())
+    {
+        link_folder(&home.join("bin"), &bin)?;
+        policy.read.push(bin);
     }
     if let Some(rustup) = from_env("RUSTUP_HOME", ".rustup") {
         policy.read.push(rustup.clone());
         env.push(("RUSTUP_HOME".into(), Some(rustup.into())));
     }
     let target = own.join("targets").join(path_key(worktree));
-    let lockfile = target.join("Cargo.lock");
-    seed_lockfile(worktree, &lockfile)?;
-    policy.write.push(target.clone());
-    env.push(("CARGO_HOME".into(), Some(cargo_home.into())));
-    env.push(("CARGO_RESOLVER_LOCKFILE_PATH".into(), Some(lockfile.into())));
-    env.push(("CARGO_TARGET_DIR".into(), Some(target.into())));
-    env.push(("CARGO_NET_OFFLINE".into(), Some("true".into())));
-    // A wrapper, such as a compiler cache, would share what rust-analyzer builds with the user's
-    // own builds.
+    let lockfile = Lockfile::new(worktree, target.join("Cargo.lock"))?;
+    env.push(("CARGO_HOME".into(), Some(home.clone().into())));
+    env.push(("CARGO_TARGET_DIR".into(), Some(target.clone().into())));
+    env.push((
+        "CARGO_RESOLVER_LOCKFILE_PATH".into(),
+        Some(lockfile.copy.clone().into()),
+    ));
+    // A wrapper, such as a compiler cache, would share what's built with the user's own builds.
     for wrapper in [
         "RUSTC_WRAPPER",
         "RUSTC_WORKSPACE_WRAPPER",
@@ -108,31 +126,59 @@ fn rust(
     ] {
         env.push((wrapper.into(), None));
     }
-    #[cfg(windows)]
-    msvc(policy, env);
-    Ok(())
+    policy.write.extend([home, target]);
+    policy.network = true;
+    Ok(lockfile)
 }
 
-/// Copies the worktree's `Cargo.lock` to `lockfile`, which Cargo uses in its place.
+/// The copy of a worktree's `Cargo.lock` that Cargo uses in its place.
 ///
 /// Cargo writes a workspace's lockfile when it resolves one without it, as for a library, which
 /// it can't do in the worktree, so rust-analyzer would fall back to no dependencies, and no proc
-/// macros. From Rust 1.97, Cargo takes `CARGO_RESOLVER_LOCKFILE_PATH` to keep it elsewhere. Each
-/// start copies the worktree's again, so it follows a pull request that changes it.
-fn seed_lockfile(worktree: &Path, lockfile: &Path) -> Result<()> {
-    if let Some(folder) = lockfile.parent() {
-        fs::create_dir_all(folder)
-            .with_context(|| format!("Couldn't make {}", folder.display()))?;
-    }
-    match fs::read(worktree.join("Cargo.lock")) {
-        Ok(locked) => fs::write(lockfile, locked)
-            .with_context(|| format!("Couldn't write {}", lockfile.display()))?,
-        // Cargo makes one, from the crates it has.
-        Err(_) => {
-            fs::remove_file(lockfile).ok();
+/// macros. From Rust 1.97, Cargo takes `CARGO_RESOLVER_LOCKFILE_PATH` to keep it elsewhere.
+pub(crate) struct Lockfile {
+    /// The worktree's.
+    source: PathBuf,
+    copy: PathBuf,
+    /// What was last copied from the worktree's, if anything.
+    copied: Mutex<Option<Vec<u8>>>,
+}
+
+impl Lockfile {
+    /// The copy at `copy` of `worktree`'s lockfile, copied again from it. Without one, the copy
+    /// Cargo last wrote is kept.
+    pub(crate) fn new(worktree: &Path, copy: PathBuf) -> Result<Self> {
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder)
+                .with_context(|| format!("Couldn't make {}", folder.display()))?;
         }
+        let lockfile = Self {
+            source: worktree.join("Cargo.lock"),
+            copy,
+            copied: Mutex::new(None),
+        };
+        lockfile.refresh()?;
+        Ok(lockfile)
     }
-    Ok(())
+
+    /// Copies the worktree's lockfile again, if it changed since it was last copied, so the copy
+    /// follows a pull request that changes it. Says whether it did.
+    pub(crate) fn refresh(&self) -> Result<bool> {
+        let Ok(locked) = fs::read(&self.source) else {
+            return Ok(false);
+        };
+        let mut copied = self
+            .copied
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if copied.as_ref() == Some(&locked) {
+            return Ok(false);
+        }
+        fs::write(&self.copy, &locked)
+            .with_context(|| format!("Couldn't write {}", self.copy.display()))?;
+        *copied = Some(locked);
+        Ok(true)
+    }
 }
 
 /// Tells Cargo and rustc where Visual Studio's linker and libraries are, which they can't find
@@ -140,7 +186,7 @@ fn seed_lockfile(worktree: &Path, lockfile: &Path) -> Result<()> {
 /// it, rustc falls back to whichever `link.exe` is first on the path, which may be another
 /// program's.
 #[cfg(windows)]
-fn msvc(policy: &mut Policy, env: &mut Vec<(String, Option<OsString>)>) {
+fn msvc(policy: &mut Policy, env: &mut Env) {
     let target = if cfg!(target_arch = "aarch64") {
         "aarch64-pc-windows-msvc"
     } else {

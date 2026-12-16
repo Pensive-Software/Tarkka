@@ -354,6 +354,7 @@ fn policy(start: &Start<'_>) -> Policy {
         read: vec![start.module.to_path_buf()],
         write: start.compiled.iter().cloned().collect(),
         state: start.sandbox_state.clone(),
+        network: false,
     };
     for mount in &start.sandbox.mounts {
         let paths = if mount.writable {

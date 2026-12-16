@@ -79,6 +79,7 @@ fn a_sandboxed_program_reaches_only_what_it_is_given() {
         read: vec![readable.clone()],
         write: vec![writable.clone()],
         state: Some(root.path().join("state")),
+        network: false,
     };
     let steps = [
         step("read", &readable.join("file.txt")),
@@ -148,4 +149,19 @@ fn a_program_that_isnt_there_fails_to_start() {
     let missing = std::env::temp_dir().join("tarkka-no-such-program");
     let command = Command::new(&missing, Policy::default());
     assert!(command.spawn().is_err());
+}
+
+/// Windows keeps a sandbox off the machine's own ports even with the internet, so only the other
+/// systems can reach a listener here.
+#[cfg(not(windows))]
+#[test]
+fn a_sandbox_with_network_reaches_it() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        network: true,
+        ..Policy::default()
+    };
+    let steps = [format!("connect {}", listener.local_addr().unwrap())];
+    assert_eq!(run_probe(policy, &steps), ["connect worked"]);
 }

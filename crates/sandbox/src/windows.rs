@@ -182,7 +182,13 @@ fn container_name(name: &str) -> String {
 /// The capability that lets its holder use `path` as `access` says.
 fn capability(path: &Path, access: Access) -> Result<(String, Sid)> {
     let name = format!("tarkka-{}-{}", access.word(), path_key(path));
-    let wide_name = wide(&name);
+    Ok((name.clone(), derive_capability(&name)?))
+}
+
+/// The capability called `name`, which is Windows' own for a name it knows, such as
+/// `internetClient`.
+fn derive_capability(name: &str) -> Result<Sid> {
+    let wide_name = wide(name);
     let (mut groups, mut group_count, mut sids, mut count) = (null_mut(), 0, null_mut(), 0);
     // SAFETY: the name ends in nul, and every SID and array it returns is freed with LocalFree.
     unsafe {
@@ -207,7 +213,7 @@ fn capability(path: &Path, access: Access) -> Result<(String, Sid)> {
             }
             LocalFree(array as HLOCAL);
         }
-        Ok((name, copy?))
+        copy
     }
 }
 
@@ -369,6 +375,11 @@ pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> 
     }
     for path in &policy.write {
         capabilities.push(grant(path, Access::Write, state)?);
+    }
+    // The internet, but not the local network, which is privateNetworkClientServer, nor the
+    // machine's own ports, which no AppContainer reaches without an exemption.
+    if policy.network {
+        capabilities.push(derive_capability("internetClient")?);
     }
     let mut attributes: Vec<SID_AND_ATTRIBUTES> = capabilities
         .iter()

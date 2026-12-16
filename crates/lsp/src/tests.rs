@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     io::{BufReader, PipeReader, PipeWriter},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::bail;
@@ -77,6 +77,7 @@ fn connect_at(root: &str) -> (Started, Peer) {
         BufReader::new(client_reader),
         client_writer,
         None,
+        None,
     )
     .unwrap();
     let peer = Peer {
@@ -106,6 +107,42 @@ fn open(
     session
         .open(Path::new("src/main.rs"), "rust", text.clone())
         .unwrap()
+}
+
+#[test]
+fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let worktree = folder.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::write(worktree.join("Cargo.lock"), "first").unwrap();
+    let copy = folder.path().join("target").join("Cargo.lock");
+    let lockfile = policy::Lockfile::new(&worktree, copy.clone()).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "first");
+    let (client_reader, server_writer) = std::io::pipe().unwrap();
+    let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let Started { session, .. } = Session::start(
+        "test",
+        ROOT.into(),
+        BufReader::new(client_reader),
+        client_writer,
+        None,
+        Some(lockfile),
+    )
+    .unwrap();
+    let mut peer = Peer {
+        reader: BufReader::new(server_reader),
+        writer: server_writer,
+    };
+    peer.initialize(json!({}));
+
+    // Neither another file nor the same lockfile asks for anything.
+    session.files_changed(Some(&[PathBuf::from("src/main.rs")]));
+    session.files_changed(None);
+    std::fs::write(worktree.join("Cargo.lock"), "second").unwrap();
+    session.files_changed(Some(&[PathBuf::from("Cargo.lock")]));
+
+    assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "second");
 }
 
 #[test]
@@ -553,6 +590,7 @@ impl PipedServers {
             BufReader::new(client_reader),
             client_writer,
             None,
+            None,
         )
     }
 }
@@ -758,9 +796,11 @@ pub fn probe(_: TokenStream) -> TokenStream {{
 "#
         ),
     );
+    // A crate from crates.io too, which rust-analyzer downloads, or it would load the workspace
+    // without its dependencies, and so without the proc macro.
     write(
         "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\nitoa = \"1\"\n",
     );
     let source = "probe::probe!();\n";
     write("app/src/lib.rs", source);

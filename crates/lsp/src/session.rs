@@ -7,7 +7,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     io::{BufRead, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
@@ -26,7 +26,7 @@ use sandbox::Child;
 use serde_json::{Value, json};
 use text::{Rope, TextSnapshot};
 
-use crate::{protocol, uri, wire};
+use crate::{policy::Lockfile, protocol, uri, wire};
 
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
@@ -40,6 +40,8 @@ const TOKENS_IN_FILE: &str = "textDocument/semanticTokens/full";
 pub(crate) struct Session {
     inner: Arc<Inner>,
     process: Mutex<Option<Child>>,
+    /// The copy of the worktree's lockfile that rust-analyzer's Cargo reads.
+    lockfile: Option<Lockfile>,
 }
 
 struct Inner {
@@ -95,12 +97,14 @@ enum Request {
 impl Session {
     /// Starts a session with the server that reads what's written to `writer` and answers on
     /// `reader`, analyzing the folder at `root_uri`. `process` is killed when it's dropped.
+    /// `lockfile` is the copy of the worktree's lockfile it reads, kept up with the worktree's.
     pub(crate) fn start(
         label: &str,
         root_uri: String,
         reader: impl BufRead + Send + 'static,
         mut writer: impl Write + Send + 'static,
         process: Option<Child>,
+        lockfile: Option<Lockfile>,
     ) -> Result<Started> {
         let (to_writer, outgoing) = std_mpsc::channel::<Value>();
         let (stopped, stopped_receiver) = oneshot::channel();
@@ -164,6 +168,7 @@ impl Session {
             session: Arc::new(Self {
                 inner,
                 process: Mutex::new(process),
+                lockfile,
             }),
             stopped: stopped_receiver,
         })
@@ -234,6 +239,27 @@ impl LanguageSession for Session {
 
     fn is_running(&self) -> bool {
         self.inner.running.load(Ordering::Acquire)
+    }
+
+    /// The server watches the worktree itself, but not the copy of its lockfile, which follows
+    /// the worktree's here. rust-analyzer loads its workspace again when the copy changes.
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        let Some(lockfile) = &self.lockfile else {
+            return;
+        };
+        let lockfile_changed =
+            paths.is_none_or(|paths| paths.iter().any(|path| path == Path::new("Cargo.lock")));
+        if !lockfile_changed || !matches!(lockfile.refresh(), Ok(true)) {
+            return;
+        }
+        let mut state = self.inner.state();
+        let id = state.next_id;
+        state.next_id += 1;
+        // Nothing waits for its answer.
+        self.inner.send(
+            &mut state,
+            request_message(id, "rust-analyzer/reloadWorkspace", Value::Null),
+        );
     }
 }
 

@@ -1,4 +1,5 @@
-//! Landlock limits which files the process opens, and a seccomp filter refuses it any socket.
+//! Landlock limits which files the process opens, and a seccomp filter refuses it any socket, or
+//! with network, any Unix socket.
 //!
 //! Both are set between fork and exec, where only calls that are safe after fork may run, so the
 //! rules and the filter are made beforehand and the child only applies them.
@@ -70,7 +71,7 @@ const SYSTEM_WRITE: &[&str] = &["/dev/null", "/dev/full"];
 
 pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> {
     let ruleset = ruleset(policy)?;
-    let filter = socket_filter();
+    let filter = socket_filter(policy.network);
     let (mut std, stdin, stdout) = unix::std_command(command, &command.program, &command.args)?;
     let ruleset_fd = ruleset.as_raw_fd();
     let filter_address = filter.as_ptr() as usize;
@@ -209,9 +210,11 @@ const JGE_K: u16 = 0x35;
 const RET_K: u16 = 0x06;
 const RET_ALLOW: u32 = 0x7fff_0000;
 const RET_ERRNO: u32 = 0x0005_0000;
-/// Where `seccomp_data` holds the system call's number, and the architecture it was made for.
+/// Where `seccomp_data` holds the system call's number, the architecture it was made for, and the
+/// low half of its first argument.
 const NR: u32 = 0;
 const ARCH: u32 = 4;
+const ARG_0: u32 = 16;
 /// Where x86-64's x32 system calls start, which the same architecture reports.
 const X32: u32 = 0x4000_0000;
 
@@ -220,9 +223,25 @@ fn op(code: u16, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
 }
 
 /// A seccomp filter that refuses every new socket, of any kind, and io_uring, which can make
-/// them too. Pipes and socket pairs still work. A call made for another architecture is refused.
-fn socket_filter() -> Vec<libc::sock_filter> {
+/// them too, or with `network`, only Unix sockets, which reach other programs, such as the
+/// session bus. Pipes and socket pairs still work. A call made for another architecture is
+/// refused.
+fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
     let refuse = RET_ERRNO | libc::EACCES as u32;
+    if network {
+        return vec![
+            op(LD_W_ABS, 0, 0, ARCH),
+            op(JEQ_K, 0, 7, AUDIT_ARCH),
+            op(LD_W_ABS, 0, 0, NR),
+            op(JGE_K, 5, 0, X32),
+            op(JEQ_K, 4, 0, libc::SYS_io_uring_setup as u32),
+            op(JEQ_K, 0, 2, libc::SYS_socket as u32),
+            op(LD_W_ABS, 0, 0, ARG_0),
+            op(JEQ_K, 1, 0, libc::AF_UNIX as u32),
+            op(RET_K, 0, 0, RET_ALLOW),
+            op(RET_K, 0, 0, refuse),
+        ];
+    }
     vec![
         op(LD_W_ABS, 0, 0, ARCH),
         op(JEQ_K, 0, 5, AUDIT_ARCH),
