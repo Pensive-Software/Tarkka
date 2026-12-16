@@ -13,26 +13,44 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
     ProjectView,
+    tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode},
     tabs::{FileTab, Tab},
 };
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
     pub(super) fn render_main_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match self.tabs.selected() {
-            Some(Tab::Item(item)) => Some(item.view().into_any_element()),
-            Some(Tab::File(tab)) => self
-                .file(&tab.key, cx)
-                .map(|file| self.render_file(&tab.key, file, cx).into_any_element()),
-            None => None,
+        let scope = self.scope();
+        let mode = TABS.get_in(scope, cx);
+        let path_row = mode == TabsMode::Off || PATH_ROW.get_in(scope, cx);
+        let file = match self.tabs.selected() {
+            Some(Tab::File(tab)) => self.file(&tab.key, cx).map(|file| (tab.key.clone(), file)),
+            _ => None,
         };
+        let content = match (self.tabs.selected(), &file) {
+            (Some(Tab::Item(item)), _) => Some(item.view().into_any_element()),
+            (Some(Tab::File(_)), Some((key, file))) => {
+                Some(self.render_file(key, file, path_row, cx).into_any_element())
+            }
+            _ => None,
+        };
+        let row = (mode != TabsMode::Off && self.tabs.len() > 0).then(|| {
+            let controls = file
+                .as_ref()
+                .filter(|_| !path_row)
+                .map(|(key, file)| self.file_controls(key, file, cx));
+            self.render_tab_bar(mode, path_row, cx)
+                .when_some(controls, |row, controls| {
+                    row.trailing(div().flex().items_center().gap_2().children(controls))
+                })
+        });
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
-            .children((self.tabs.len() > 0).then(|| self.render_tab_bar(cx)))
+            .children(row)
             .child(match content {
                 Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
                 None => {
@@ -49,7 +67,7 @@ impl ProjectView {
             })
     }
 
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> TabBar {
+    fn render_tab_bar(&self, mode: TabsMode, path_row: bool, cx: &mut Context<Self>) -> TabBar {
         let mut names = HashMap::<_, usize>::new();
         for tab in self.tabs.iter() {
             if let Tab::File(tab) = tab {
@@ -60,6 +78,8 @@ impl ProjectView {
             Tab::File(tab) => {
                 let shared = names[&tab.key.path.file_name()] > 1;
                 self.file_tab(tab, shared, cx)
+                    .preview(tab.preview && mode == TabsMode::Preview)
+                    .when(!path_row, |row| row.tooltip(self.tab_tooltip(tab, cx)))
             }
             Tab::Item(item) => components::Tab::new(item.label(cx))
                 .leading(Icon::new(item.icon(cx)).size(IconSize::Medium))
@@ -67,11 +87,15 @@ impl ProjectView {
         });
         TabBar::new("tabs", tabs.collect::<Vec<_>>())
             .selected(self.tabs.selected_index())
+            .shift_closes(SHIFT_CLOSES.get_in(self.scope(), cx))
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.select_tab(index, cx)
             }))
             .on_close(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.close_tab(index, cx)
+            }))
+            .on_keep(view_callback_with(cx, |this: &mut Self, index, _, cx| {
+                this.keep_tab(index, cx)
             }))
     }
 
@@ -92,7 +116,6 @@ impl ProjectView {
             .is_some_and(|file| file.is_conflicted());
         components::Tab::new(name.clone())
             .leading(FileIcon::file(&name))
-            .tooltip(path.display().to_string())
             .unsaved(tab.unsaved(cx))
             .when_some(folder.filter(|_| shared), components::Tab::detail)
             .when_some(
@@ -107,21 +130,33 @@ impl ProjectView {
             })
     }
 
-    /// Where the selected file is and how it's shown, then the file.
+    /// What resting on a file's tab shows while the path row doesn't: its path, then the symbol
+    /// picked in it when it's selected.
+    fn tab_tooltip(&self, tab: &FileTab, cx: &App) -> String {
+        let path = tab.key.path.display();
+        let symbol = (self.selected() == Some(&tab.key))
+            .then(|| self.file(&tab.key, cx))
+            .flatten()
+            .and_then(|file| Some(file.symbols.get(self.selected_symbol?)?.name.clone()));
+        match symbol {
+            Some(symbol) => format!("{path} › {symbol}"),
+            None => path.to_string(),
+        }
+    }
+
+    /// The selected file, under the path row unless `path_row` is off.
     fn render_file(
         &self,
         key: &FileKey,
-        file: FileChange,
+        file: &FileChange,
+        path_row: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let controls = path_row.then(|| self.file_controls(key, file, cx));
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let editor = self.editor.read(cx);
-        let mode = editor.mode();
-        let panes = editor.shows_panes();
-        let unsaved = editor
-            .document()
-            .is_some_and(|document| document.read(cx).is_dirty());
+        let unsaved =
+            (self.editor.read(cx).document()).is_some_and(|document| document.read(cx).is_dirty());
         let body = match self.selected_opened() {
             Some(Load::Ready(Opened::Binary)) => div()
                 .p_3()
@@ -140,52 +175,68 @@ impl ProjectView {
             }
             _ => self.editor.clone().into_any_element(),
         };
+        let path_row = controls.map(|controls| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .h(density.row_height + dp(8.))
+                .pl_3()
+                .pr_2()
+                .border_b_1()
+                .border_color(colors.border_subtle)
+                .typeset(density.small)
+                .text_color(colors.text_faint)
+                .child(
+                    div().flex().flex_1().min_w_0().child(
+                        Breadcrumb::new(self.crumbs(&key.source, file, unsaved, cx))
+                            .fade_start(|colors| colors.surface_app),
+                    ),
+                )
+                .children(controls)
+        });
         div()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .h(density.row_height + dp(8.))
-                    .pl_3()
-                    .pr_2()
-                    .border_b_1()
-                    .border_color(colors.border_subtle)
-                    .typeset(density.small)
-                    .text_color(colors.text_faint)
-                    .child(
-                        div().flex().flex_1().min_w_0().child(
-                            Breadcrumb::new(self.crumbs(&key.source, &file, unsaved, cx))
-                                .fade_start(|colors| colors.surface_app),
-                        ),
-                    )
-                    .children(self.render_conflict_controls(key, &file, cx))
-                    .children(self.render_conflict_layout(cx))
-                    // The three panes show the whole file whatever the mode.
-                    .when(!panes, |header| {
-                        header.child(
-                            SegmentedControl::icons(
-                                "editor-mode",
-                                Mode::VARIANTS.iter().map(|mode| mode.icon()),
-                                Mode::VARIANTS.iter().position(|&each| each == mode),
-                            )
-                            .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
-                            .on_select(view_callback_with(
-                                cx,
-                                move |this: &mut Self, index: usize, _, cx| {
-                                    this.set_editor_mode(Mode::VARIANTS[index], cx)
-                                },
-                            )),
-                        )
-                    })
-                    .child(DiffStat::new(file.added, file.removed)),
-            )
+            .children(path_row)
             .child(div().flex_1().min_h_0().child(body))
+    }
+
+    /// What the file's conflicts are, how it's shown, and how much it changes.
+    fn file_controls(
+        &self,
+        key: &FileKey,
+        file: &FileChange,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let editor = self.editor.read(cx);
+        let (mode, panes) = (editor.mode(), editor.shows_panes());
+        let mut controls = Vec::new();
+        controls.extend(self.render_conflict_controls(key, file, cx));
+        controls.extend(self.render_conflict_layout(cx));
+        // The three panes show the whole file whatever the mode.
+        if !panes {
+            controls.push(
+                SegmentedControl::icons(
+                    "editor-mode",
+                    Mode::VARIANTS.iter().map(|mode| mode.icon()),
+                    Mode::VARIANTS.iter().position(|&each| each == mode),
+                )
+                .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
+                .on_select(view_callback_with(
+                    cx,
+                    move |this: &mut Self, index: usize, _, cx| {
+                        this.set_editor_mode(Mode::VARIANTS[index], cx)
+                    },
+                ))
+                .into_any_element(),
+            );
+        }
+        controls.push(DiffStat::new(file.added, file.removed).into_any_element());
+        controls
     }
 
     /// The commit, if the file is in one, its folders, its name with whether it has unsaved

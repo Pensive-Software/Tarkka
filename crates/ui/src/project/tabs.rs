@@ -65,6 +65,9 @@ pub(super) struct FileTab {
     /// Whether the file had changes while the tab was open, so the tab closes once they're
     /// committed.
     pub changed: bool,
+    /// Whether the next file opened takes the tab, under the Preview setting, until it's typed in
+    /// or its tab is double-clicked.
+    pub preview: bool,
 }
 
 pub(super) struct ItemTab {
@@ -97,13 +100,14 @@ impl Tab {
 }
 
 impl FileTab {
-    pub fn new(key: FileKey, changed: bool) -> Self {
+    pub fn new(key: FileKey, changed: bool, preview: bool) -> Self {
         Self {
             key,
             opened: Load::Loading,
             opening: None,
             observed: None,
             changed,
+            preview,
         }
     }
 
@@ -153,6 +157,10 @@ impl Tabs {
         self.open.get(index)
     }
 
+    pub fn get_mut(&mut self, index: usize) -> Option<&mut Tab> {
+        self.open.get_mut(index)
+    }
+
     pub fn selected_index(&self) -> Option<usize> {
         self.selected
     }
@@ -179,6 +187,12 @@ impl Tabs {
         })
     }
 
+    pub fn preview(&self) -> Option<usize> {
+        self.open
+            .iter()
+            .position(|tab| matches!(tab, Tab::File(file) if file.preview))
+    }
+
     pub fn file_mut(&mut self, key: &FileKey) -> Option<&mut FileTab> {
         self.files_mut().find(|file| file.key == *key)
     }
@@ -196,6 +210,13 @@ impl Tabs {
         let index = self.open.len() - 1;
         self.select(index);
         index
+    }
+
+    /// Puts `tab` in place of the tab at `index`, and selects it.
+    pub fn replace(&mut self, index: usize, tab: Tab) {
+        let old = std::mem::replace(&mut self.open[index], tab).id();
+        self.recent.retain(|each| *each != old);
+        self.select(index);
     }
 
     /// Closes the tab at `index`. Closing the selected tab selects the one selected before it.
@@ -226,7 +247,7 @@ mod tests {
             source: Source::Uncommitted,
             path: name.into(),
         };
-        Tab::File(FileTab::new(key, false))
+        Tab::File(FileTab::new(key, false, false))
     }
 
     fn names(tabs: &Tabs) -> Vec<String> {

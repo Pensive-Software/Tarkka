@@ -14,6 +14,7 @@ use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb, TabItem,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
+    tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, Mode, SAVE, SaveMode},
@@ -350,6 +351,29 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "tabs_overflowing", |window, cx| {
             framed(|view, _, cx| open_tabs(view, usize::MAX, 0, cx), window, cx)
+        }),
+        mock_window::mock("project", "tabs_preview", |window, cx| {
+            TABS.set(TabsMode::Preview, cx);
+            framed(
+                |view, _, cx| {
+                    for index in 0..2 {
+                        view.select_uncommitted(index, cx);
+                        view.keep_tab(index, cx);
+                    }
+                    view.select_uncommitted(2, cx);
+                    view.select_uncommitted(3, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "tabs_without_path_row", |window, cx| {
+            PATH_ROW.set(false, cx);
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
+        }),
+        mock_window::mock("project", "tabs_off", |window, cx| {
+            TABS.set(TabsMode::Off, cx);
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
         }),
         mock_window::mock("project", "tab_of_another_kind", |window, cx| {
             framed(

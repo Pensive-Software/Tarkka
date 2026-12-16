@@ -21,6 +21,7 @@ mod new_file;
 mod reconcile;
 mod side_panel;
 mod stash;
+pub(crate) mod tab_options;
 mod tabs;
 mod tree;
 mod tree_menu;
@@ -52,6 +53,7 @@ pub(crate) use self::tabs::TabItem;
 use self::{
     changes_panel::ChangesPanel,
     files_panel::FilesPanel,
+    tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId, Tabs},
 };
 use crate::{
@@ -602,10 +604,22 @@ impl ProjectView {
                 }
             }
             None => {
+                let mode = TABS.get_in(self.scope(), cx);
                 let changed = self.changes(cx).find(&key).is_some();
-                self.tabs
-                    .push(Tab::File(FileTab::new(key.clone(), changed)));
+                let preview = mode == TabsMode::Preview;
+                let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
+                match self.tabs.preview().filter(|_| preview) {
+                    Some(index) => self.tabs.replace(index, tab),
+                    None => {
+                        self.tabs.push(tab);
+                    }
+                }
                 self.open(key.clone(), cx);
+                if mode == TabsMode::Off {
+                    // One file at a time, so the one shown before lets go of its document.
+                    let other = |tab: &Tab, cx: &App| matches!(tab, Tab::File(file) if file.key != key && !file.unsaved(cx));
+                    self.close_tabs(other, cx);
+                }
             }
         }
         if key.source == Source::Uncommitted {
@@ -645,9 +659,18 @@ impl ProjectView {
     /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
     /// document go.
     fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
-        let observed = opened
-            .document()
-            .map(|document| cx.observe(document, |_, _, cx| cx.notify()));
+        let of = key.clone();
+        let observed = opened.document().map(|document| {
+            cx.observe(document, move |this, document, cx| {
+                // Typing in a preview keeps it.
+                if document.read(cx).is_dirty()
+                    && let Some(tab) = this.tabs.file_mut(&of)
+                {
+                    tab.preview = false;
+                }
+                cx.notify()
+            })
+        });
         let Some(tab) = self.tabs.file_mut(&key) else {
             return;
         };
@@ -675,6 +698,15 @@ impl ProjectView {
                 cx.notify();
             }
             None => {}
+        }
+    }
+
+    /// Keeps the tab at `index` from being taken by the next file opened, as double-clicking a
+    /// preview's tab does.
+    fn keep_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Tab::File(tab)) = self.tabs.get_mut(index) {
+            tab.preview = false;
+            cx.notify();
         }
     }
 
@@ -2095,5 +2127,42 @@ mod tests {
                 "{key:?} was committed but its tab stayed"
             );
         }
+    }
+
+    fn set_tabs(mode: TabsMode, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| TABS.set(mode, cx));
+    }
+
+    #[gpui::test]
+    async fn in_preview_the_next_file_takes_the_preview_tab_until_its_typed_in(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        set_tabs(TabsMode::Preview, cx);
+        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
+        select(&view, &keys[1], cx);
+        select(&view, &keys[2], cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[0].clone(), keys[2].clone()]);
+
+        view.update(cx, |view, cx| {
+            let document = view.worktree_state.read(cx).document(&keys[2]).unwrap();
+            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
+        });
+        select(&view, &keys[3], cx);
+        let kept = vec![keys[0].clone(), keys[2].clone(), keys[3].clone()];
+        assert_eq!(open_tabs(&view, cx), kept);
+    }
+
+    #[gpui::test]
+    async fn with_tabs_off_a_file_takes_the_place_of_the_one_shown(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        set_tabs(TabsMode::Off, cx);
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        select(&view, &second, cx);
+        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
+        let open = view.read_with(cx, |view, cx| {
+            view.worktree_state.read(cx).document(&first).is_some()
+        });
+        assert!(!open, "nothing holds the file shown before");
     }
 }
