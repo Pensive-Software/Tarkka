@@ -91,6 +91,42 @@ pub struct Started {
     pub session: Arc<dyn LanguageSession>,
     /// Answers once, with why, when the server stops.
     pub stopped: oneshot::Receiver<String>,
+    /// The work it says it's doing, such as indexing, as it begins, goes on and ends.
+    pub progress: mpsc::UnboundedReceiver<ProgressUpdate>,
+}
+
+impl Started {
+    /// A session that never says what it's doing.
+    pub fn without_progress(
+        session: Arc<dyn LanguageSession>,
+        stopped: oneshot::Receiver<String>,
+    ) -> Self {
+        Self {
+            session,
+            stopped,
+            progress: mpsc::unbounded().1,
+        }
+    }
+}
+
+/// Work a running server says it's doing, which can take a while, such as indexing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerProgress {
+    /// What it's doing, such as "Indexing".
+    pub title: String,
+    /// More about it, such as the crate it's on.
+    pub message: Option<String>,
+    /// How far along it is, from 0 to 1, when it knows.
+    pub fraction: Option<f32>,
+}
+
+/// A change to the work a server is doing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgressUpdate {
+    /// Which of its work this is, as it can do more than one at once.
+    pub id: String,
+    /// The work as it is now, or `None` when it's done.
+    pub progress: Option<ServerProgress>,
 }
 
 /// One running server for one worktree.
@@ -106,6 +142,13 @@ pub trait LanguageSession: Send + Sync {
 
     /// Whether its process is still running. A stopped session never starts again.
     fn is_running(&self) -> bool;
+
+    /// Tells the server files in the worktree may have changed on disk: the ones in `paths`,
+    /// relative to the worktree, or any file when it's `None`. Servers that watch the worktree
+    /// themselves, as language server processes do, ignore it.
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        let _ = paths;
+    }
 }
 
 /// A file open in a session. Requests ask about the text of the last [`Self::change`].

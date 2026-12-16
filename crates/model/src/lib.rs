@@ -50,8 +50,8 @@ pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use language::{Comment, TokenRole, TokenSpan};
 pub use language_server::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageServerBackend, LanguageSession, Reply, ServerOption, ServerOptions,
-    ServerProvider, SessionFile, Stamped, Started, Starting,
+    LanguageGroup, LanguageServerBackend, LanguageSession, ProgressUpdate, Reply, ServerOption,
+    ServerOptions, ServerProgress, ServerProvider, SessionFile, Stamped, Started, Starting,
 };
 pub use load::Load;
 pub use notice::{FixtureGap, Notice, Origin, Severity};
@@ -59,7 +59,7 @@ pub use notices::{Held, Notices};
 pub use project_file::{PROJECT_FILE, ProjectFile, RunConfig};
 pub use projects::{
     Amended, Branch, Discarded, Finished, GitWork, Opened, Operation, PROJECT_THEMES, Project,
-    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, Tracking, Trust,
+    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking, Trust,
     TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, stash_conflicted,
     stopped_on_conflicts,
 };

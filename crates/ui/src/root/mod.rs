@@ -19,7 +19,7 @@ use std::{
 };
 
 use components::{
-    RunAction, RunButton, RunChoice, Spinner, TitleBar, TitleBarProject, TrustDialog,
+    Activity, RunAction, RunButton, RunChoice, Spinner, TitleBar, TitleBarProject, TrustDialog,
 };
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
@@ -796,6 +796,17 @@ impl Tarkka {
         self.projects.read(cx).branch(project, worktree).cloned()
     }
 
+    /// What the shown worktree's language servers are busy with, such as starting or indexing.
+    fn server_activity(&self, cx: &App) -> Option<Activity> {
+        let (_, worktree) = self.shown_worktree(cx)?;
+        let work = self.projects.read(cx).language_server_work(worktree)?;
+        let activity = match work.fraction {
+            Some(fraction) => Activity::progress("language-servers", fraction),
+            None => Activity::unknown("language-servers"),
+        };
+        Some(activity.label(work.label))
+    }
+
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> TitleBar {
         let projects = self.projects.read(cx);
         let project = self.project_id().and_then(|id| {
@@ -816,7 +827,11 @@ impl Tarkka {
         let (errors, warnings, list_open) = self.notices.read(cx).badge(cx);
         let settings_open = self.settings.is_some();
         let title_bar = TitleBar::new(project)
-            .when_some(self.made_activity(cx), TitleBar::activity)
+            // A clone is what the user is waiting on, so it shows over the servers' work.
+            .when_some(
+                self.made_activity(cx).or_else(|| self.server_activity(cx)),
+                TitleBar::activity,
+            )
             .controls(draws_window_controls(window))
             .notices(errors, warnings, list_open)
             .errors_reported(self.notices.read(cx).errors_reported(cx))

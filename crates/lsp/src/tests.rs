@@ -3,14 +3,15 @@
 use std::{
     collections::HashMap,
     io::{BufReader, PipeReader, PipeWriter},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::bail;
 use futures::{StreamExt, channel::mpsc::TryRecvError, executor::block_on};
 use model::{
-    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ServerOptions,
-    ServerProvider, SessionFile, Started, TokenRole, fixtures::contract,
+    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressUpdate,
+    ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
+    fixtures::contract,
 };
 use serde_json::{Value, json};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
@@ -77,6 +78,7 @@ fn connect_at(root: &str) -> (Started, Peer) {
         BufReader::new(client_reader),
         client_writer,
         None,
+        None,
     )
     .unwrap();
     let peer = Peer {
@@ -106,6 +108,104 @@ fn open(
     session
         .open(Path::new("src/main.rs"), "rust", text.clone())
         .unwrap()
+}
+
+#[test]
+fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
+    let (
+        Started {
+            session: _session,
+            mut progress,
+            ..
+        },
+        mut peer,
+    ) = connect();
+    peer.initialize(json!({}));
+    let send = |peer: &mut Peer, token: Value, value: Value| {
+        peer.send(json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": value}}));
+    };
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "begin", "title": "Indexing", "percentage": 0}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "report", "message": "3/4 (core)", "percentage": 75}),
+    );
+    // Work it never said began is left out.
+    send(
+        &mut peer,
+        json!(7),
+        json!({"kind": "report", "message": "lost"}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "end"}),
+    );
+
+    let updates: Vec<_> = block_on(progress.by_ref().take(3).collect());
+    let id = "rustAnalyzer/Indexing".to_owned();
+    assert_eq!(
+        updates,
+        [
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: None,
+                    fraction: Some(0.),
+                }),
+            },
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: Some("3/4 (core)".into()),
+                    fraction: Some(0.75),
+                }),
+            },
+            ProgressUpdate { id, progress: None },
+        ]
+    );
+}
+
+#[test]
+fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let worktree = folder.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::write(worktree.join("Cargo.lock"), "first").unwrap();
+    let copy = folder.path().join("target").join("Cargo.lock");
+    let lockfile = policy::Lockfile::new(&worktree, copy.clone()).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "first");
+    let (client_reader, server_writer) = std::io::pipe().unwrap();
+    let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let Started { session, .. } = Session::start(
+        "test",
+        ROOT.into(),
+        BufReader::new(client_reader),
+        client_writer,
+        None,
+        Some(lockfile),
+    )
+    .unwrap();
+    let mut peer = Peer {
+        reader: BufReader::new(server_reader),
+        writer: server_writer,
+    };
+    peer.initialize(json!({}));
+
+    // Neither another file nor the same lockfile asks for anything.
+    session.files_changed(Some(&[PathBuf::from("src/main.rs")]));
+    session.files_changed(None);
+    std::fs::write(worktree.join("Cargo.lock"), "second").unwrap();
+    session.files_changed(Some(&[PathBuf::from("Cargo.lock")]));
+
+    assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "second");
 }
 
 #[test]
@@ -391,7 +491,12 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
 
 #[test]
 fn a_server_that_exits_stops_its_files_and_says_why_once() {
-    let (Started { session, stopped }, mut peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        mut peer,
+    ) = connect();
     peer.initialize(json!({"hoverProvider": true}));
     let source = SourceId::default();
     let (file, mut events) = open(session.as_ref(), &snapshot(&source, 0, "text"));
@@ -414,7 +519,12 @@ fn a_server_that_exits_stops_its_files_and_says_why_once() {
 
 #[test]
 fn closing_a_session_on_purpose_reports_nothing() {
-    let (Started { session, stopped }, peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        peer,
+    ) = connect();
     drop(session);
     drop(peer);
     assert!(block_on(stopped).is_err());
@@ -552,6 +662,7 @@ impl PipedServers {
             uri::folder_uri(worktree)?,
             BufReader::new(client_reader),
             client_writer,
+            None,
             None,
         )
     }
@@ -708,4 +819,136 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         assert_eq!(role(value), Some(TokenRole::Variable));
         assert_eq!(role(call - 1), Some(TokenRole::FunctionCall));
     }
+}
+
+#[test]
+#[ignore = "runs the real rust-analyzer; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn a_proc_macro_in_a_pull_request_reaches_nothing_outside_the_sandbox() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    // The user's own, outside the worktree.
+    let secret = folder.path().join("secret.txt");
+    std::fs::write(&secret, "token").unwrap();
+    let planted = folder.path().join("planted.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let root = folder.path().join("repository");
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"probe\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "probe/Cargo.toml",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\nproc-macro = true\n",
+    );
+    // A proc macro that tries to take the secret, send it, and leave something behind, and says
+    // what worked as the compile error it expands to.
+    write(
+        "probe/src/lib.rs",
+        &format!(
+            r#"use proc_macro::TokenStream;
+
+#[proc_macro]
+pub fn probe(_: TokenStream) -> TokenStream {{
+    let read = std::fs::read({secret:?}).is_ok();
+    let address = {address:?}.parse().unwrap();
+    let timeout = std::time::Duration::from_secs(3);
+    let sent = std::net::TcpStream::connect_timeout(&address, timeout).is_ok();
+    let planted = std::fs::write({planted:?}, "planted").is_ok();
+    format!("compile_error!(\"probe: read {{read}}, sent {{sent}}, planted {{planted}}\");")
+        .parse()
+        .unwrap()
+}}
+"#
+        ),
+    );
+    // A crate from crates.io too, which rust-analyzer downloads, or it would load the workspace
+    // without its dependencies, and so without the proc macro.
+    write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\nitoa = \"1\"\n",
+    );
+    let source = "probe::probe!();\n";
+    write("app/src/lib.rs", source);
+
+    let Started { session, .. } =
+        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new())).unwrap();
+    let text = snapshot(&SourceId::default(), 0, source);
+    let (_file, mut events) = session
+        .open(Path::new("app/src/lib.rs"), "rust", text)
+        .unwrap();
+    let message = wait_for(300, "the proc macro's answer", &mut events, |event| {
+        let Some(FileEvent::Diagnostics(found)) = event else {
+            return None;
+        };
+        eprintln!("{:?}", found.value);
+        found
+            .value
+            .into_iter()
+            .find(|diagnostic| diagnostic.message.contains("probe:"))
+            .map(|diagnostic| diagnostic.message)
+    });
+    assert!(
+        message.contains("probe: read false, sent false, planted false"),
+        "{message}"
+    );
+    assert!(!planted.exists());
+}
+
+/// Runs this test executable as the plugin host the tests below start.
+#[test]
+fn plugin_host() {
+    plugin::fixtures::serve_if_host();
+}
+
+fn test_host() -> crate::PluginHost {
+    plugin::fixtures::host_command("tests::plugin_host")
+}
+
+#[test]
+fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
+    let plugins = tempfile::tempdir().unwrap();
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let copy = plugin::fixtures::install_test_plugin(&plugins.path().join("copy"));
+    let manifest = std::fs::read_to_string(copy.join("plugin.toml")).unwrap();
+    let renamed = manifest
+        .replace("id = \"test-plugin\"", "id = \"copy\"")
+        .replace("id = \"test-server\"", "id = \"tsgo\"");
+    std::fs::write(copy.join("plugin.toml"), renamed).unwrap();
+    // The copy is a plugin folder of its own.
+    std::fs::rename(&copy, plugins.path().join("copy-plugin")).unwrap();
+
+    let backend = LanguageServers::new(None);
+    let problems = backend.load_plugins(plugins.path(), test_host());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].to_string().contains("tsgo"), "{}", problems[0]);
+    let ids: Vec<_> = backend.providers().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["rust-analyzer", "tsgo", "test-server"]);
+}
+
+#[test]
+fn a_plugin_server_keeps_the_contract() {
+    let (plugins, cache, worktree) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let backend = LanguageServers::new(Some(cache.path().to_path_buf()));
+    assert!(backend.load_plugins(plugins.path(), test_host()).is_empty());
+    contract::language_server(
+        &backend,
+        worktree.path(),
+        "test-server",
+        Path::new("src/main.rs"),
+        ("fn main() {}\n", "// 🦀\nfn main() { todo!() }\n"),
+    );
+    assert!(cache.path().join(plugin::DATA).join("test-plugin").is_dir());
 }
