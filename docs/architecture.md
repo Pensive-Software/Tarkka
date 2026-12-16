@@ -31,6 +31,12 @@ arrive, never on a snapshot request. Background diff publication checks both sou
 and its request generation. Edits, grouped undo and redo, and disk reloads each publish
 one revision with ordered changes in UTF-8 byte coordinates.
 
+`Projects` keeps what it reads and opens in each worktree in a `WorktreeState` entity, which
+`Projects::worktree` hands out. A view observes the entity for the worktree it shows, so a
+read, write or save in one worktree redraws only the views on it. Each open file is one
+`Document`. It stays open while a view holds it, or while it has unsaved edits or a save
+queued or running. Once none of those holds it, it closes.
+
 `GitBackend::versions` retains both original paths and resolved commit origins in
 `FileVersions`; its fake obeys the same contract. `Document::source_snapshot` pairs each
 side's existing text snapshot with that context and a selection from the shared language
