@@ -2,6 +2,7 @@
 //! system's pseudo-terminal, which is ConPTY on Windows.
 
 use std::{
+    ffi::OsString,
     io::{self, ErrorKind, Read, Write},
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc as std_mpsc},
@@ -15,19 +16,33 @@ use portable_pty::{
     Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
 };
 
+/// Runs the user's login shell, as a terminal app starts one: `$SHELL` on Unix, or the shell the
+/// password database names, and `%COMSPEC%` on Windows.
 #[derive(Debug, Default)]
-pub struct Shells;
+pub struct Shells {
+    /// A command to run in place of the user's shell.
+    command: Option<Vec<OsString>>,
+}
+
+impl Shells {
+    pub fn running(command: impl IntoIterator<Item = impl Into<OsString>>) -> Self {
+        Self {
+            command: Some(command.into_iter().map(Into::into).collect()),
+        }
+    }
+}
 
 impl PtyBackend for Shells {
-    /// A login shell, as a terminal app starts one: `$SHELL` on Unix, or the shell the password
-    /// database names, and `%COMSPEC%` on Windows.
     fn shell(&self, folder: &Path, size: GridSize) -> Result<Pty> {
         // portable-pty would start it in the home folder instead.
         if !folder.is_dir() {
             bail!("{} isn't a folder", folder.display());
         }
         let pair = native_pty_system().openpty(pty_size(size))?;
-        let mut command = CommandBuilder::new_default_prog();
+        let mut command = match &self.command {
+            Some(command) => CommandBuilder::from_argv(command.clone()),
+            None => CommandBuilder::new_default_prog(),
+        };
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -177,17 +192,22 @@ mod tests {
     use super::*;
     use model::fixtures::contract;
 
-    /// Runs the user's own shell, so whatever their login files do runs too.
+    /// Runs a shell that reads none of the developer's startup files, since one that starts tmux
+    /// or asks a question would hang the test.
     #[test]
     fn keeps_the_contract() {
         let folder = tempfile::tempdir().unwrap();
         if cfg!(windows) {
-            contract::pty(&Shells, folder.path(), "cd", None);
+            // `/d` skips the AutoRun commands in the registry.
+            let shells = Shells::running(["cmd.exe", "/d"]);
+            contract::pty(&shells, folder.path(), "cd", None);
         } else {
+            // An interactive sh runs the file `$ENV` names.
+            let shells = Shells::running(["/usr/bin/env", "-u", "ENV", "/bin/sh"]);
             // A shell prints the folder with its symlinks resolved, as macOS's temporary folder
             // has one.
             let folder = folder.path().canonicalize().unwrap();
-            contract::pty(&Shells, &folder, "pwd", Some("stty size"));
+            contract::pty(&shells, &folder, "pwd", Some("stty size"));
         }
     }
 }
