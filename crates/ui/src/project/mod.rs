@@ -242,6 +242,9 @@ pub struct ProjectView {
     files_panel: FilesPanel,
     /// The files and other things open in the main view, and which one shows.
     tabs: Tabs,
+    /// Whether the user closed every tab, which leaves the main view empty until they select a
+    /// file, rather than showing the first change.
+    emptied: bool,
     /// A symbol of the selected file, picked in the symbol layout.
     selected_symbol: Option<usize>,
     hovered: Option<FileKey>,
@@ -351,6 +354,7 @@ impl ProjectView {
             changes_panel,
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
+            emptied: false,
             selected_symbol: None,
             hovered: None,
             tooltip: None,
@@ -408,9 +412,7 @@ impl ProjectView {
         for tab in self.tabs.files_mut() {
             tab.changed |= changes.find(&tab.key).is_some();
         }
-        if self.tabs.selected().is_none() {
-            self.select_first(cx);
-        }
+        self.show_first_if_none(cx);
         self.show_selected(cx);
         cx.notify()
     }
@@ -593,6 +595,7 @@ impl ProjectView {
 
     /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end.
     fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
+        self.emptied = false;
         match self.tabs.position(&TabId::File(key.clone())) {
             Some(index) => {
                 self.tabs.select(index);
@@ -707,15 +710,22 @@ impl ProjectView {
         }
     }
 
-    /// Closes the tab at `index`. Closing the selected tab shows the one selected before it.
+    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
+    /// before it.
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(id) = self.tabs.get(index).map(Tab::id) {
-            self.close_tabs(|tab, _| tab.id() == id, cx);
+            self.close_tabs_by_hand(|tab, _| tab.id() == id, cx);
         }
     }
 
+    /// Closes the tabs the user picked, leaving the main view empty once none is left.
+    fn close_tabs_by_hand(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
+        self.close_tabs(close, cx);
+        self.emptied = self.tabs.selected().is_none();
+    }
+
     /// Closes every tab that `close` picks, then shows the tab selected before the one that
-    /// showed if that one closed, or else the first change.
+    /// showed if that one closed, or else nothing.
     fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
         let shown = self.tabs.selected().map(Tab::id);
         let closing: Vec<usize> = (self.tabs.iter().enumerate())
@@ -730,13 +740,17 @@ impl ProjectView {
         }
         match self.tabs.selected() {
             Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
-            Some(Tab::Item(_)) => self.show_selected(cx),
-            None => {
-                self.select_first(cx);
-                self.show_selected(cx);
-            }
+            Some(Tab::Item(_)) | None => self.show_selected(cx),
         }
         cx.notify();
+    }
+
+    /// Shows the first change once no tab is left, as after a commit took every open file,
+    /// unless the user closed them all.
+    fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.selected().is_none() && !self.emptied {
+            self.select_first(cx);
+        }
     }
 
     /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
@@ -746,6 +760,7 @@ impl ProjectView {
         expect(dead_code, reason = "the terminal (PEN-112) is the first to open one")
     )]
     pub(crate) fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
+        self.emptied = false;
         match self.tabs.position(&TabId::Item(item.entity_id())) {
             Some(index) => self.tabs.select(index),
             None => {
@@ -1113,6 +1128,7 @@ impl ProjectView {
             },
             cx,
         );
+        self.show_first_if_none(cx);
     }
 
     /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
@@ -2067,6 +2083,22 @@ mod tests {
         select(&view, &keys[1], cx);
         middle_click_tab(2, cx);
         assert_eq!(shown(&view, cx), Some(keys[2].clone()));
+    }
+
+    #[gpui::test]
+    async fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let second = uncommitted(&view, 1, cx);
+        middle_click_tab(0, cx);
+        assert_eq!(shown(&view, cx), None);
+        // Changes read again don't open the first one in its place.
+        view.update(cx, |view, cx| view.follow_projects(cx));
+        assert_eq!(shown(&view, cx), None);
+        select(&view, &second, cx);
+        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
+        assert_eq!(shown(&view, cx), Some(second));
     }
 
     #[gpui::test]
