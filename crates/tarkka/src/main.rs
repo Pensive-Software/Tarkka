@@ -44,7 +44,7 @@ fn main() {
             ui::declare_language_settings(&language_servers.providers(), cx);
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
-            let projects = cx.new(|_| projects);
+            let projects = cx.new(|cx| projects(cx));
             match config {
                 Some(config) => config_sync::init(config, projects.clone(), cx),
                 // With nowhere to keep it, the list starts empty each launch.

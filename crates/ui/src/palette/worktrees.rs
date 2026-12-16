@@ -303,9 +303,7 @@ fn create_rows(query: &Query, project: &Project) -> Vec<Item> {
             Checkout::New(name.to_owned().into()),
         ));
     }
-    let changes = query
-        .shown_worktree()
-        .and_then(|it| query.projects.changes(it));
+    let changes = query.changes;
     let base = changes.and_then(|changes| {
         let remote = changes.upstream.as_ref().map(|it| it.remote.as_ref());
         let base = changes.base.as_ref()?;

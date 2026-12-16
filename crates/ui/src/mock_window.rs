@@ -14,7 +14,7 @@ pub(crate) fn tarkka(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Tarkka> {
-    tarkka_on(fixtures::projects(), project, window, cx)
+    tarkka_on(fixtures::projects(cx), project, window, cx)
 }
 
 /// [`tarkka`] on `projects`, a variation on the samples.

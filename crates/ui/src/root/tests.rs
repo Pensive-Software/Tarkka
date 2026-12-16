@@ -28,7 +28,7 @@ fn launching_window(
     cx: &mut TestAppContext,
 ) -> (Entity<Tarkka>, &mut VisualTestContext) {
     crate::test_support::init(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let executor = cx.executor();
     let opening = cx.executor().spawn(async move {
         executor.timer(takes).await;
@@ -80,7 +80,7 @@ fn each_window_draws_with_its_own_projects_theme(cx: &mut TestAppContext) {
         settings::Settings::load_project(HARBOR.0, "theme = \"tarkka-paper\"\n", cx);
         theme::apply(cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let mut window_on = |project| {
         let projects = projects.clone();
         let window =
@@ -105,7 +105,7 @@ fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
     cx.update(|cx| {
         settings::Settings::load_project(TARKKA.0, "editor.save = \"manual\"\n", cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let mut window_on = |project| {
         let projects = projects.clone();
         let window =
@@ -567,14 +567,19 @@ fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
 #[gpui::test]
 fn abort_merge_in_the_palette_ends_the_merge(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
     cx.run_until_parked();
     let merging = |cx: &mut VisualTestContext| {
         view.read_with(cx, |tarkka, cx| {
             let (_, worktree) = tarkka.shown_worktree(cx).unwrap();
-            let changes = tarkka.projects.read(cx).changes(worktree).cloned().unwrap();
+            let changes = tarkka
+                .projects
+                .read(cx)
+                .changes(worktree, cx)
+                .cloned()
+                .unwrap();
             (changes.merging().is_some(), changes.conflicted_count())
         })
     };
@@ -740,7 +745,7 @@ fn a_demo_starts_on_the_mock_it_names(cx: &mut TestAppContext) {
         theme::init(cx);
         crate::init(cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     // GPUI's test windows can't maximize, so the demo opens windowed.
     let size = Some(size(px(960.), px(640.)));
     let opened = cx
@@ -1040,14 +1045,14 @@ fn a_refused_create_toasts_while_another_window_is_the_active_one(cx: &mut TestA
 #[gpui::test]
 fn a_conflict_hides_what_git_would_refuse(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let shown = |projects: fn() -> Projects, cx: &mut TestAppContext| {
-        let projects = cx.new(|_| projects());
+    let shown = |projects: fn(&mut App) -> Projects, cx: &mut TestAppContext| {
+        let projects = cx.new(|cx| projects(cx));
         let (_, cx) =
             cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
         cx.run_until_parked();
         ["Stash", "Pull", "Stashed(Pop)"].map(|control| cx.debug_bounds(control).is_some())
     };
-    let stashed = || fixtures::stashed_projects(|_| {});
+    let stashed = |cx: &mut App| fixtures::stashed_projects(|_| {}, cx);
     assert_eq!(shown(stashed, cx), [true; 3]);
     assert_eq!(shown(fixtures::stash_popped_projects, cx), [false; 3]);
 }

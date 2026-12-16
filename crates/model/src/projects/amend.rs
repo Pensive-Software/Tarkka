@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use gpui::{Context, SharedString, Task};
 
-use super::{GitWork, Operation, Projects, UNDO_FOR};
+use super::{GitWork, Operation, Projects, UNDO_FOR, WorktreeState};
 use crate::{Changes, Failure};
 
 /// An amend that can still be undone.
@@ -24,26 +24,24 @@ pub(super) struct Pending {
     _expiry: Option<Task<()>>,
 }
 
-impl Projects {
-    /// The amend in `worktree` that can still be undone, if any.
-    pub fn amended(&self, worktree: &Path) -> Option<&Amended> {
-        let pending = self.worktree_state(worktree)?.amended.as_ref()?;
-        Some(&pending.amended)
+impl WorktreeState {
+    /// The amend that can still be undone, if any.
+    pub fn amended(&self) -> Option<&Amended> {
+        Some(&self.amended.as_ref()?.amended)
     }
 
-    /// Ends the offer to undo an amend in `worktree` once `changes` no longer start with the
-    /// commit it made, since undoing it then would take other commits with it.
-    pub(super) fn forget_stale_amend(&mut self, worktree: &Path, changes: &Changes) {
-        let Some(state) = self.worktrees.get_mut(worktree) else {
-            return;
-        };
+    /// Ends the offer to undo an amend once `changes` no longer start with the commit it made,
+    /// since undoing it then would take other commits with it.
+    pub(super) fn forget_stale_amend(&mut self, changes: &Changes) {
         let newest = changes.commits.first().map(|commit| &commit.sha);
-        let made = state.amended.as_ref().map(|it| &it.amended.commit);
+        let made = self.amended.as_ref().map(|it| &it.amended.commit);
         if made.is_some() && made != newest {
-            state.amended = None;
+            self.amended = None;
         }
     }
+}
 
+impl Projects {
     /// Replaces the newest commit in `worktree` with one that also takes what's staged, under
     /// `message`, and offers the old one back for [`UNDO_FOR`]. It runs as a commit, so a
     /// second one is refused meanwhile and the Commit button says how it went.
@@ -67,16 +65,20 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             let replaced: SharedString = amend.await?.into();
             this.update(cx, |this, cx| {
-                let newest = this.changes(&worktree).and_then(|it| it.commits.first());
+                let newest = this
+                    .changes(&worktree, cx)
+                    .and_then(|it| it.commits.first());
                 let Some(commit) = newest.map(|commit| commit.sha.clone()) else {
                     return;
                 };
                 let expiry = this.expire_amended(&worktree, cx);
-                this.worktree_state_mut(&worktree).amended = Some(Pending {
-                    amended: Amended { commit, replaced },
-                    _expiry: Some(expiry),
+                this.update_worktree(&worktree, cx, |state, cx| {
+                    state.amended = Some(Pending {
+                        amended: Amended { commit, replaced },
+                        _expiry: Some(expiry),
+                    });
+                    cx.notify();
                 });
-                cx.notify();
             })
         })
     }
@@ -84,11 +86,16 @@ impl Projects {
     /// Puts back the commit the amend in `worktree` replaced, with what the amend took staged
     /// again. Does nothing once the amend can't be undone.
     pub fn undo_amend(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let pending = self.worktrees.get_mut(worktree);
-        let Some(pending) = pending.and_then(|state| state.amended.take()) else {
+        let pending = self.update_worktree(worktree, cx, |state, cx| {
+            let pending = state.amended.take();
+            if pending.is_some() {
+                cx.notify();
+            }
+            pending
+        });
+        let Some(pending) = pending else {
             return Task::ready(Ok(()));
         };
-        cx.notify();
         let replaced = pending.amended.replaced;
         let failure = Failure::from("Couldn't undo the amend");
         self.write(worktree, failure, cx, move |git, worktree, trust| {
@@ -100,10 +107,11 @@ impl Projects {
     /// Undo, and starts its time over once it's let go.
     pub fn hold_amended(&mut self, worktree: &Path, held: bool, cx: &mut Context<Self>) {
         let expiry = (!held).then(|| self.expire_amended(worktree, cx));
-        let pending = self.worktrees.get_mut(worktree);
-        if let Some(pending) = pending.and_then(|state| state.amended.as_mut()) {
-            pending._expiry = expiry;
-        }
+        self.update_worktree(worktree, cx, |state, _| {
+            if let Some(pending) = state.amended.as_mut() {
+                pending._expiry = expiry;
+            }
+        });
     }
 
     /// Ends the offer to undo the amend in `worktree` once [`UNDO_FOR`] passes. Dropping the
@@ -113,10 +121,10 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_FOR).await;
             this.update(cx, |this, cx| {
-                if let Some(state) = this.worktrees.get_mut(&worktree) {
+                this.update_worktree(&worktree, cx, |state, cx| {
                     state.amended = None;
                     cx.notify();
-                }
+                })
             })
             .ok();
         })
@@ -134,15 +142,17 @@ impl Projects {
     /// Shows the newest commit in `worktree` as just amended, in place of the commit `replaced`,
     /// with no end to it, for a mock.
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn show_amended(&mut self, worktree: &Path, replaced: &str) {
-        let changes = self.changes(worktree).expect("the changes are read");
+    pub fn show_amended(&mut self, worktree: &Path, replaced: &str, cx: &mut gpui::App) {
+        let changes = self.changes(worktree, cx).expect("the changes are read");
         let commit = changes.commits[0].sha.clone();
-        self.worktree_state_mut(worktree).amended = Some(Pending {
-            amended: Amended {
-                commit,
-                replaced: replaced.to_owned().into(),
-            },
-            _expiry: None,
+        self.update_worktree(worktree, cx, |state, _| {
+            state.amended = Some(Pending {
+                amended: Amended {
+                    commit,
+                    replaced: replaced.to_owned().into(),
+                },
+                _expiry: None,
+            });
         });
     }
 }
@@ -170,14 +180,14 @@ mod tests {
     }
 
     fn newest(projects: &Entity<Projects>, root: &Path, cx: &mut TestAppContext) -> Commit {
-        projects.read_with(cx, |projects, _| {
-            projects.changes(root).unwrap().commits[0].clone()
+        projects.read_with(cx, |projects, cx| {
+            projects.changes(root, cx).unwrap().commits[0].clone()
         })
     }
 
     fn staged(projects: &Entity<Projects>, root: &Path, cx: &mut TestAppContext) -> Vec<PathBuf> {
-        projects.read_with(cx, |projects, _| {
-            let files = projects.changes(root).unwrap().uncommitted.iter();
+        projects.read_with(cx, |projects, cx| {
+            let files = projects.changes(root, cx).unwrap().uncommitted.iter();
             let staged = files.filter(|file| file.staging() != Staging::Unstaged);
             staged.map(|file| file.path.clone()).collect()
         })
@@ -198,7 +208,9 @@ mod tests {
         let amended = newest(&projects, &root, cx);
         assert_eq!(amended.title, "A better title");
         assert_ne!(amended.sha, old.sha);
-        let offered = projects.read_with(cx, |projects, _| projects.amended(&root).cloned());
+        let offered = projects.read_with(cx, |projects, cx| {
+            projects.read_worktree(&root, cx)?.amended().cloned()
+        });
         let offered = offered.expect("the amend can't be undone");
         assert_eq!(
             (offered.commit, offered.replaced),
@@ -210,7 +222,9 @@ mod tests {
         let back = newest(&projects, &root, cx);
         assert_eq!((back.sha, back.title), (old.sha, old.title));
         assert_eq!(staged(&projects, &root, cx), was_staged);
-        projects.read_with(cx, |projects, _| assert_eq!(projects.amended(&root), None));
+        projects.read_with(cx, |projects, cx| {
+            assert_eq!(projects.read_worktree(&root, cx).unwrap().amended(), None)
+        });
     }
 
     #[gpui::test]
@@ -219,7 +233,9 @@ mod tests {
     ) {
         let (projects, root) = read(cx).await;
         let offered = |cx: &mut TestAppContext| {
-            projects.read_with(cx, |projects, _| projects.amended(&root).is_some())
+            projects.read_with(cx, |projects, cx| {
+                (projects.read_worktree(&root, cx)).is_some_and(|it| it.amended().is_some())
+            })
         };
         let amend = |cx: &mut TestAppContext| {
             projects.update(cx, |projects, cx| {
@@ -243,8 +259,8 @@ mod tests {
         // A commit on top of the amended one would go too if the amend were undone.
         amend(cx).await.unwrap();
         assert!(offered(cx));
-        let unstaged = projects.read_with(cx, |projects, _| {
-            let files = &projects.changes(&root).unwrap().uncommitted;
+        let unstaged = projects.read_with(cx, |projects, cx| {
+            let files = &projects.changes(&root, cx).unwrap().uncommitted;
             files[0].path.clone()
         });
         projects.update(cx, |projects, cx| {
