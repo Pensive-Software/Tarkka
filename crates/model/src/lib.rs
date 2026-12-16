@@ -23,6 +23,8 @@ mod projects;
 mod pty;
 mod queue;
 mod recent;
+mod terminal;
+mod terminals;
 mod toml_file;
 mod unmerged;
 mod worktree_files;
@@ -66,6 +68,8 @@ pub use projects::{
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
+pub use terminal::{Terminal, TerminalStatus};
+pub use terminals::Terminals;
 pub use text::Rope;
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};

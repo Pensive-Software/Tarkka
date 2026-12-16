@@ -50,6 +50,7 @@ impl PtyBackend for FakePty {
         };
         shell.print(PROMPT);
         Ok(Pty {
+            program: "zsh".into(),
             process: Box::new(FakeProcess(Mutex::new(shell))),
             events: received,
         })
@@ -82,10 +83,7 @@ impl PtyProcess for FakeProcess {
     }
 
     fn kill(&self) -> Result<()> {
-        self.shell().exit(Exit {
-            code: 1,
-            signal: Some("Killed".into()),
-        });
+        self.shell().exit(Exit::killed());
         Ok(())
     }
 }

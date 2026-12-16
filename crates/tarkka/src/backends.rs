@@ -1,11 +1,11 @@
-//! The Git, config and language server backends Tarkka starts with: the real ones on the
+//! The Git, config, language server and terminal backends Tarkka starts with: the real ones on the
 //! desktop, and the sample ones in the browser and in a demo build.
 
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::App;
 
-use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, RecentBackend};
+use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, RecentBackend};
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
 use model::{GitProblem, Platform};
 
@@ -20,6 +20,8 @@ pub struct Startup {
     pub config: Option<Arc<dyn ConfigBackend>>,
     /// Starts the servers that analyze open files.
     pub language_servers: Arc<dyn LanguageServerBackend>,
+    /// Runs the user's shell in a terminal. Without one, Tarkka offers no terminal.
+    pub pty: Option<Arc<dyn PtyBackend>>,
     /// Declares the settings the backends read, and keeps the backends following them. The app
     /// calls it before loading the settings file.
     pub settings: Box<dyn FnOnce(&mut App)>,
@@ -49,6 +51,7 @@ pub fn startup() -> Startup {
         recent: recent.map(|file| Arc::new(file) as Arc<dyn RecentBackend>),
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
         language_servers: language_servers.clone(),
+        pty: Some(Arc::new(pty::Shells::default())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
         check: Box::new(move || problems(git.installed())),
     }
@@ -65,8 +68,9 @@ fn problems(found: Result<git::Git, GitProblem>) -> Vec<Notice> {
 }
 
 /// The sample projects, with settings kept in memory until the app closes, remembering nothing
-/// for the next launch. A browser tab has no `git` command or config folder, and a demo shouldn't
-/// read or change the real config, which mocks would otherwise save their settings into.
+/// for the next launch, and no terminal. A browser tab has no `git` command, config folder or
+/// shell. A demo shouldn't read or change the real config, which mocks would otherwise save their
+/// settings into, and its sample worktrees have no folder on disk for a shell to start in.
 #[cfg(feature = "demo")]
 pub fn startup() -> Startup {
     Startup {
@@ -75,6 +79,7 @@ pub fn startup() -> Startup {
         recent: None,
         config: Some(Arc::new(sample_config())),
         language_servers: Arc::new(model::fixtures::FakeLanguageServers),
+        pty: None,
         settings: Box::new(|_| {}),
         check: Box::new(Vec::new),
     }
