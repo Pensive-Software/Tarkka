@@ -1,0 +1,17 @@
+[package]
+name = "pty"
+version = "0.1.0"
+description = "A PTY backend that runs the user's shell with a terminal of its own."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+model.workspace = true
+portable-pty = "0.9"
+
+[dev-dependencies]
+model = { workspace = true, features = ["fixtures"] }
+tempfile.workspace = true

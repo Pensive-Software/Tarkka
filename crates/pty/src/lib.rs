@@ -1,0 +1,193 @@
+//! The PTY backend: it runs the user's shell with a terminal of its own, through the operating
+//! system's pseudo-terminal, which is ConPTY on Windows.
+
+use std::{
+    io::{self, ErrorKind, Read, Write},
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc as std_mpsc},
+    thread,
+};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use futures::channel::mpsc;
+use model::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
+use portable_pty::{
+    Child, ChildKiller, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system,
+};
+
+#[derive(Debug, Default)]
+pub struct Shells;
+
+impl PtyBackend for Shells {
+    /// A login shell, as a terminal app starts one: `$SHELL` on Unix, or the shell the password
+    /// database names, and `%COMSPEC%` on Windows.
+    fn shell(&self, folder: &Path, size: GridSize) -> Result<Pty> {
+        // portable-pty would start it in the home folder instead.
+        if !folder.is_dir() {
+            bail!("{} isn't a folder", folder.display());
+        }
+        let pair = native_pty_system().openpty(pty_size(size))?;
+        let mut command = CommandBuilder::new_default_prog();
+        command.cwd(folder);
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        let child = pair
+            .slave
+            .spawn_command(command)
+            .context("Couldn't start your shell")?;
+        // The shell has its own copy of this end. Holding ours would keep the output from ending
+        // when the shell exits.
+        drop(pair.slave);
+        let mut killer = child.clone_killer();
+        attach(pair.master, child).inspect_err(|_| {
+            killer.kill().ok();
+        })
+    }
+}
+
+/// Gives the shell's input, output and exit a thread each, since each of them blocks.
+fn attach(
+    master: Box<dyn MasterPty + Send>,
+    mut child: Box<dyn Child + Send + Sync>,
+) -> Result<Pty> {
+    let mut reader = master.try_clone_reader()?;
+    let mut writer = master.take_writer()?;
+    let killer = Mutex::new(child.clone_killer());
+    let master = Arc::new(Mutex::new(Some(master)));
+    let (input, typed) = std_mpsc::channel::<Vec<u8>>();
+    let (events, received) = mpsc::unbounded();
+    let (exited, exit) = std_mpsc::channel();
+    spawn("shell input", move || {
+        for bytes in typed {
+            if writer
+                .write_all(&bytes)
+                .and_then(|()| writer.flush())
+                .is_err()
+            {
+                break;
+            }
+        }
+    })?;
+    spawn("shell output", move || {
+        read_until_closed(reader.as_mut(), &events);
+        let exit = exit
+            .recv()
+            .unwrap_or_else(|_| exit_of(Err(io::Error::other("lost"))));
+        events.unbounded_send(PtyEvent::Exited(exit)).ok();
+    })?;
+    let closing = master.clone();
+    spawn("shell exit", move || {
+        exited.send(exit_of(child.wait())).ok();
+        // On Windows the output only ends once the pseudo-console closes.
+        locked(&closing).take();
+    })?;
+    Ok(Pty {
+        process: Box::new(Process {
+            input,
+            master,
+            killer,
+        }),
+        events: received,
+    })
+}
+
+fn read_until_closed(reader: &mut dyn Read, events: &mpsc::UnboundedSender<PtyEvent>) {
+    let mut buffer = [0; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(read) => {
+                events
+                    .unbounded_send(PtyEvent::Output(buffer[..read].to_vec()))
+                    .ok();
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            // Linux reports an error rather than the end once the shell's side closes.
+            Err(_) => return,
+        }
+    }
+}
+
+/// A shell Tarkka lost track of counts as killed.
+fn exit_of(status: io::Result<ExitStatus>) -> Exit {
+    match status {
+        Ok(status) => Exit {
+            code: status.exit_code(),
+            signal: status.signal().map(str::to_owned),
+        },
+        Err(_) => Exit {
+            code: 1,
+            signal: Some("Killed".into()),
+        },
+    }
+}
+
+struct Process {
+    input: std_mpsc::Sender<Vec<u8>>,
+    /// None once the shell has exited.
+    master: Arc<Mutex<Option<Box<dyn MasterPty + Send>>>>,
+    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+}
+
+impl PtyProcess for Process {
+    fn write(&self, bytes: &[u8]) -> Result<()> {
+        self.input
+            .send(bytes.to_vec())
+            .map_err(|_| anyhow!("The shell has exited"))
+    }
+
+    fn resize(&self, size: GridSize) -> Result<()> {
+        match locked(&self.master).as_ref() {
+            Some(master) => master.resize(pty_size(size)),
+            None => bail!("The shell has exited"),
+        }
+    }
+
+    fn kill(&self) -> Result<()> {
+        Ok(locked(&self.killer).kill()?)
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.kill().ok();
+    }
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<()> {
+    thread::Builder::new().name(name.into()).spawn(work)?;
+    Ok(())
+}
+
+fn pty_size(size: GridSize) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use model::fixtures::contract;
+
+    /// Runs the user's own shell, so whatever their login files do runs too.
+    #[test]
+    fn keeps_the_contract() {
+        let folder = tempfile::tempdir().unwrap();
+        if cfg!(windows) {
+            contract::pty(&Shells, folder.path(), "cd", None);
+        } else {
+            // A shell prints the folder with its symlinks resolved, as macOS's temporary folder
+            // has one.
+            let folder = folder.path().canonicalize().unwrap();
+            contract::pty(&Shells, &folder, "pwd", Some("stty size"));
+        }
+    }
+}
