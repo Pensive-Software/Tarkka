@@ -6,17 +6,17 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use futures::{StreamExt, executor::block_on};
+use futures::{StreamExt, channel::mpsc, executor::block_on};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 
 use gpui::SharedString;
 
 use crate::{
-    Changes, Checkout, ConfigBackend, Earlier, Exit, FileChange, FileEvent, FileKey, FileOrigin,
-    FileStatus, FileVersions, GitBackend, GridSize, InProgress, LanguageServerBackend, Loss,
-    Merged, Prompts, Pty, PtyBackend, PtyEvent, RecentBackend, RecentProject, Restore, Restored,
-    ServerOptions, SessionFile, Source, Staging, Started, TokenRole, TomlFile, Tracking, Trust,
-    Version, WorktreeFiles,
+    Changes, Checkout, ConfigBackend, Earlier, Emulator, Exit, FileChange, FileEvent, FileKey,
+    FileOrigin, FileStatus, FileVersions, GitBackend, GridSize, InProgress, LanguageServerBackend,
+    Loss, Merged, Prompts, Pty, PtyBackend, PtyEvent, PtyProcess, RecentBackend, RecentProject,
+    Restore, Restored, ServerOptions, SessionFile, Source, Staging, Started, TokenRole, TomlFile,
+    Tracking, Trust, Version, WorktreeFiles,
 };
 use Trust::{Restricted, Trusted};
 
@@ -355,6 +355,9 @@ const SHELL_SIZE: GridSize = GridSize {
     cols: 120,
 };
 
+/// How long a shell gets to exit once a check has typed `exit` or stopped it.
+const SHELL_EXITS_WITHIN: Duration = Duration::from_secs(30);
+
 fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &Path, pwd: &str) {
     let Pty {
         program,
@@ -367,7 +370,7 @@ fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &P
     process
         .write(format!("{echo}\r{pwd}\rexit\r").as_bytes())
         .unwrap();
-    let (lines, exit) = shown_until_exit(events, SHELL_SIZE);
+    let (lines, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
     assert!(exit.success(), "{exit:?}\n{lines:#?}");
     let echoed = lines
         .iter()
@@ -387,7 +390,7 @@ fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path,
     };
     process.resize(resized).unwrap();
     process.write(format!("{size}\rexit\r").as_bytes()).unwrap();
-    let (lines, _) = shown_until_exit(events, resized);
+    let (lines, _) = shown_until_exit(events, Some(&*process), resized);
     let expected = format!("{} {}", resized.rows, resized.cols);
     assert!(printed(&lines, &expected), "{lines:#?}");
 }
@@ -397,7 +400,7 @@ fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path)
         process, events, ..
     } = backend.shell(folder, SHELL_SIZE).unwrap();
     process.kill().unwrap();
-    let (_, exit) = shown_until_exit(events, SHELL_SIZE);
+    let (_, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
     assert!(!exit.success(), "{exit:?}");
 }
 
@@ -407,7 +410,7 @@ fn a_dropped_process_ends_the_events(backend: &dyn PtyBackend, folder: &Path) {
         process, events, ..
     } = backend.shell(folder, SHELL_SIZE).unwrap();
     drop(process);
-    shown_until_exit(events, SHELL_SIZE);
+    shown_until_exit(events, None, SHELL_SIZE);
 }
 
 /// A shell that reads what was typed before its prompt showed prints its answer after the prompt,
@@ -417,28 +420,51 @@ fn printed(lines: &[String], output: &str) -> bool {
 }
 
 /// The screen's lines once the events end, as a terminal of `size` shows them, and how the
-/// program exited.
+/// program exited. The terminal's answers to the program go to `process` while it's held. Fails
+/// with what the screen shows if the events haven't ended within [`SHELL_EXITS_WITHIN`].
 fn shown_until_exit(
-    mut events: futures::channel::mpsc::UnboundedReceiver<PtyEvent>,
+    mut events: mpsc::UnboundedReceiver<PtyEvent>,
+    process: Option<&dyn PtyProcess>,
     size: GridSize,
 ) -> (Vec<String>, Exit) {
-    let (rows, cols) = (size.rows.try_into().unwrap(), size.cols.try_into().unwrap());
-    let mut screen = vt100::Parser::new(rows, cols, 0);
+    const POLL: Duration = Duration::from_millis(10);
+    let mut emulator = Emulator::new(size);
+    let lines = |emulator: &Emulator| -> Vec<String> {
+        let contents = emulator.screen().contents();
+        contents.lines().map(str::to_owned).collect()
+    };
     let mut exit = None;
-    while let Some(event) = block_on(events.next()) {
-        assert!(exit.is_none(), "{event:?} came after the exit");
-        match event {
-            PtyEvent::Output(bytes) => screen.process(&bytes),
-            PtyEvent::Exited(exited) => exit = Some(exited),
+    let mut waited = Duration::ZERO;
+    loop {
+        match events.try_recv() {
+            Ok(event) => {
+                assert!(exit.is_none(), "{event:?} came after the exit");
+                match event {
+                    PtyEvent::Output(bytes) => {
+                        let answers = emulator.process(&bytes);
+                        if let Some(process) = process.filter(|_| !answers.is_empty()) {
+                            process.write(&answers).ok();
+                        }
+                    }
+                    PtyEvent::Exited(exited) => exit = Some(exited),
+                }
+            }
+            Err(mpsc::TryRecvError::Closed) => break,
+            Err(mpsc::TryRecvError::Empty) => {
+                let shown = lines(&emulator);
+                assert!(
+                    waited < SHELL_EXITS_WITHIN,
+                    "the events didn't end within {SHELL_EXITS_WITHIN:?}: {shown:#?}"
+                );
+                std::thread::sleep(POLL);
+                waited += POLL;
+            }
         }
     }
-    let lines = screen
-        .screen()
-        .contents()
-        .lines()
-        .map(str::to_owned)
-        .collect();
-    (lines, exit.expect("the events end with the exit"))
+    (
+        lines(&emulator),
+        exit.expect("the events end with the exit"),
+    )
 }
 
 fn lists_the_main_worktree_first(backend: &dyn GitBackend, worktree: &Path) {
