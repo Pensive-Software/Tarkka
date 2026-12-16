@@ -14,7 +14,7 @@ pub(crate) fn dialog(
     id: ElementId,
     icon: IconName,
     icon_color: ColorRole,
-    title: &'static str,
+    title: impl Into<SharedString>,
     subject: SharedString,
     cx: &App,
 ) -> Stateful<Div> {
@@ -66,7 +66,7 @@ pub(crate) fn dialog(
                             div()
                                 .typeset(density.title)
                                 .text_color(colors.text_strong)
-                                .child(title),
+                                .child(title.into()),
                         )
                         .child(
                             div()

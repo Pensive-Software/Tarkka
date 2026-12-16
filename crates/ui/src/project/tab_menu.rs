@@ -86,12 +86,12 @@ impl ProjectView {
         };
         let right: Vec<TabId> = self.tabs.iter().skip(at + 1).map(Tab::id).collect();
         match item {
-            Item::Close => self.close_tab(at, cx),
-            Item::CloseOthers => self.close_tabs_by_hand(|tab, _| tab.id() != on, cx),
+            Item::Close => self.close_tab(at, window, cx),
+            Item::CloseOthers => self.close_tabs_by_hand(|tab, _| tab.id() != on, window, cx),
             Item::CloseToTheRight => {
-                self.close_tabs_by_hand(|tab, _| right.contains(&tab.id()), cx)
+                self.close_tabs_by_hand(|tab, _| right.contains(&tab.id()), window, cx)
             }
-            Item::CloseSaved => self.close_tabs_by_hand(|tab, cx| !unsaved(tab, cx), cx),
+            Item::CloseSaved => self.close_tabs_by_hand(|tab, cx| !unsaved(tab, cx), window, cx),
             Item::CopyPath => {
                 if let TabId::File(key) = on {
                     let path = key.path.display().to_string();

@@ -362,6 +362,28 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "close_unsaved", |window, cx| {
+            SAVE.set(SaveMode::Manual, cx);
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 2, cx);
+                    view.ask_to_close(&[2], &[2], window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "close_unsaved_several", |window, cx| {
+            SAVE.set(SaveMode::Manual, cx);
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 0, cx);
+                    view.ask_to_close(&[1, 2], &[1, 2, 3], window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "tabs_preview", |window, cx| {
             TABS.set(TabsMode::Preview, cx);
             framed(

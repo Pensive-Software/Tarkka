@@ -1,5 +1,5 @@
 //! The dialog that warns before something that's hard to take back: what's about to happen, why
-//! to think twice, and the two answers.
+//! to think twice, and the answers.
 
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Typeset};
@@ -9,13 +9,14 @@ use crate::{Button, ButtonStyle, Callback, IconName, callback, child_id, dialog:
 #[derive(IntoElement)]
 pub struct WarningDialog {
     id: ElementId,
-    title: &'static str,
+    title: SharedString,
     subject: SharedString,
     text: SharedString,
-    confirm: &'static str,
+    confirm: SharedString,
     cancel_keys: Option<SharedString>,
     on_confirm: Option<Callback<()>>,
     on_cancel: Option<Callback<()>>,
+    discard: Option<(&'static str, Callback<()>)>,
 }
 
 impl WarningDialog {
@@ -23,20 +24,21 @@ impl WarningDialog {
     /// button that goes ahead says `confirm`.
     pub fn new(
         id: impl Into<ElementId>,
-        title: &'static str,
+        title: impl Into<SharedString>,
         subject: impl Into<SharedString>,
         text: impl Into<SharedString>,
-        confirm: &'static str,
+        confirm: impl Into<SharedString>,
     ) -> Self {
         Self {
             id: id.into(),
-            title,
+            title: title.into(),
             subject: subject.into(),
             text: text.into(),
-            confirm,
+            confirm: confirm.into(),
             cancel_keys: None,
             on_confirm: None,
             on_cancel: None,
+            discard: None,
         }
     }
 
@@ -53,6 +55,16 @@ impl WarningDialog {
 
     pub fn on_cancel(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_cancel = Some(callback(handler));
+        self
+    }
+
+    /// A third answer, which loses work, such as Don't save. It sits apart at the left, in red.
+    pub fn on_discard(
+        mut self,
+        label: &'static str,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.discard = Some((label, callback(handler)));
         self
     }
 }
@@ -77,6 +89,11 @@ impl RenderOnce for WarningDialog {
             Some(handler) => confirm.on_click(move |window, cx| handler((), window, cx)),
             None => confirm,
         };
+        let discard = self.discard.map(|(label, handler)| {
+            Button::new(child_id(&self.id, "discard"), label)
+                .style(ButtonStyle::Danger)
+                .on_click(move |window, cx| handler((), window, cx))
+        });
         let warning = |colors: &theme::ThemeColors| colors.diff_modified;
         let icon = IconName::TriangleAlert;
         dialog(self.id, icon, warning, self.title, self.subject, cx)
@@ -87,11 +104,20 @@ impl RenderOnce for WarningDialog {
                     .child(self.text),
             )
             .child(
-                div().flex().justify_end().gap_2().child(cancel).child(
-                    div()
-                        .debug_selector(|| "confirm-warning".into())
-                        .child(confirm),
-                ),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(div().flex().flex_1().children(discard.map(|discard| {
+                        div()
+                            .debug_selector(|| "discard-warning".into())
+                            .child(discard)
+                    })))
+                    .child(cancel)
+                    .child(
+                        div()
+                            .debug_selector(|| "confirm-warning".into())
+                            .child(confirm),
+                    ),
             )
     }
 }
@@ -122,6 +148,20 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 .into_any_element(),
                         ),
                         (
+                            "With an answer that loses work",
+                            WarningDialog::new(
+                                "discard",
+                                "Save row.rs before closing?",
+                                "crates/components/src/row.rs",
+                                "Its edits aren't saved. Don't save throws them away and leaves \
+                                 the file as it is on disk.",
+                                "Save",
+                            )
+                            .cancel_keys(Some("Esc".into()))
+                            .on_discard("Don't save", |_, _| {})
+                            .into_any_element(),
+                        ),
+                        (
                             "A long subject",
                             dialog(
                                 "long",
@@ -133,6 +173,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(1120., 330.),
+        .size(1120., 600.),
     ]
 }

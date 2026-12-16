@@ -6,6 +6,7 @@ pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
 mod changes_menu;
 mod changes_panel;
+mod close_unsaved;
 mod conflicts;
 mod deleted_side;
 mod discard;
@@ -53,6 +54,7 @@ use theme::Dp;
 pub(crate) use self::tabs::TabItem;
 use self::{
     changes_panel::ChangesPanel,
+    close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
     tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
@@ -246,6 +248,7 @@ pub struct ProjectView {
     /// The files and other things open in the main view, and which one shows.
     tabs: Tabs,
     tab_menu: Popover<TabMenu>,
+    unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the first change.
     emptied: bool,
@@ -359,6 +362,7 @@ impl ProjectView {
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
             tab_menu: Popover::default(),
+            unsaved_close: Popover::default(),
             emptied: false,
             selected_symbol: None,
             hovered: None,
@@ -717,16 +721,10 @@ impl ProjectView {
 
     /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
     /// before it.
-    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.tabs.get(index).map(Tab::id) {
-            self.close_tabs_by_hand(|tab, _| tab.id() == id, cx);
+            self.close_tabs_by_hand(|tab, _| tab.id() == id, window, cx);
         }
-    }
-
-    /// Closes the tabs the user picked, leaving the main view empty once none is left.
-    fn close_tabs_by_hand(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        self.close_tabs(close, cx);
-        self.emptied = self.tabs.selected().is_none();
     }
 
     /// Closes every tab that `close` picks, then shows the tab selected before the one that
@@ -1361,6 +1359,7 @@ impl Render for ProjectView {
                 self.side_panel(panel, window, cx)
             })
             .child(self.render_main_view(cx))
+            .children(self.unsaved_close_dialog(window, cx))
     }
 }
 
