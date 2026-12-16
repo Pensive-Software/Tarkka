@@ -180,6 +180,7 @@ impl ProjectView {
                 let undone =
                     |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if tab.key.source == shown);
                 this.close_tabs(undone, cx);
+                this.show_first_if_none(cx);
                 cx.notify();
             })
             .ok();
