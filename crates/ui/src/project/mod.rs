@@ -245,14 +245,12 @@ pub struct ProjectView {
     claiming: Cell<bool>,
     /// The file being created, while the backend makes it.
     creating_file: Option<Task<()>>,
-    /// What the panel beside the rail shows.
     panel: Panel,
     /// How wide its edge was dragged, before it's kept within the window.
     panel_width: Dp,
     rail_hovered: Option<usize>,
     gear_hovered: bool,
     message: Entity<TextInput>,
-    /// Shows the selected file.
     editor: Entity<Editor>,
     focus_handle: FocusHandle,
     /// The conflicted file a step between conflicts is on its way into, and which end of it to
@@ -387,7 +385,6 @@ impl ProjectView {
         &self.editor
     }
 
-    /// The settings it reads, its project's.
     fn scope(&self) -> Scope {
         Scope::Project(self.project.0)
     }
@@ -728,7 +725,6 @@ impl ProjectView {
         self.claims.get_mut().clear();
     }
 
-    /// Takes away the notice on `control`, if it shows one.
     fn clear_notice(&mut self, control: Control) {
         self.notice.clear(control);
     }

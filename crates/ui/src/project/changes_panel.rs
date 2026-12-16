@@ -361,7 +361,6 @@ struct TimelineInputs {
     branch: Option<SharedString>,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
-    /// Whether merge commits are listed.
     merges: bool,
     layout: FileLayout,
     uncommitted_open: bool,
@@ -498,7 +497,6 @@ impl ProjectView {
         }
     }
 
-    /// The rows of the timeline, of which the list draws only those on screen.
     fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .size_full()
@@ -663,7 +661,6 @@ impl ProjectView {
         view_callback(cx, move |this: &mut Self, _, cx| this.sync(control, cx))
     }
 
-    /// The node that stages everything, the label that folds the files, and the layout switcher.
     fn uncommitted(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();

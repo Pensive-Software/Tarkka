@@ -573,7 +573,6 @@ impl SettingsView {
                 .iter()
                 .any(|anchor| matches!(anchor, Anchor::Page(_)));
         if !laid_out {
-            // Render again once it is.
             cx.notify();
             return;
         }

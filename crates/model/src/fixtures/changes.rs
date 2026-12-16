@@ -89,7 +89,6 @@ struct WorktreeSamples {
     base: Option<Base>,
     upstream: Option<Upstream>,
     uncommitted: Vec<Sample>,
-    /// The base's commits from where the branch started, newest first.
     earlier: Vec<SampleCommit>,
     commits: Vec<SampleCommit>,
 }

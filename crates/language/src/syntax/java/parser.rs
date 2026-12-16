@@ -214,8 +214,8 @@ impl Parser<'_> {
         if self.depth < 32 || self.cancellation.is_cancelled() {
             return None;
         }
-        // Ordinary shallow files retain the existing parser path without a
-        // delimiter inventory allocation or a second token walk.
+        // Built on first use, so shallow files never pay for the delimiter
+        // inventory or its second token walk.
         if self.delimiter_ends.is_empty() {
             self.prepare_delimiters().await;
         }

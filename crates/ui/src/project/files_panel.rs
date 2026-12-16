@@ -120,7 +120,6 @@ impl FilesPanel {
         }
     }
 
-    /// Closes every folder, or opens all of `files`' when none is open.
     fn fold_all(&mut self, files: Option<&WorktreeFiles>) {
         if !self.open.is_empty() {
             self.open.clear();
@@ -597,9 +596,7 @@ fn folder_statuses(statuses: &HashMap<PathBuf, FileStatus>) -> HashMap<PathBuf, 
 
 /// How a status shows in the tree.
 enum TreeColor {
-    /// A file's name in the status color, or a dot after a folder's.
     Name(ColorRole),
-    /// A letter after the name, such as M.
     Letter(char, ColorRole),
 }
 

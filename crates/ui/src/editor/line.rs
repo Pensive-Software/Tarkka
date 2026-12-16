@@ -89,7 +89,6 @@ pub(super) fn shape(display: &DisplayLine, style: &TextStyle, window: &Window) -
             || pair[0].underline != pair[1].underline
             || pair[0].strikethrough != pair[1].strikethrough
     }) {
-        // Shape across paint-only boundaries but retain real font changes.
         for run in &mut runs {
             run.color = style.color;
             run.underline = None;

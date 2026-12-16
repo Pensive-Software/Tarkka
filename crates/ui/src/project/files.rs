@@ -12,8 +12,7 @@ use super::{
     tree::{Entry, Open, RowKind, Shape, rows},
 };
 
-/// One row of a list of changed files in the current layout. Rows are laid out once and drawn
-/// only while they're on screen, so a commit with thousands of files stays quick.
+/// One row of a list of changed files in the current layout.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FileRow {
     /// The file at this index of the list, `depth` folders in.

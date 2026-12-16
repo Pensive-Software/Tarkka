@@ -53,7 +53,6 @@ impl ConfigFolder {
     }
 }
 
-/// The text of the file at `path`, empty when there's no file.
 fn read_or_empty(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
