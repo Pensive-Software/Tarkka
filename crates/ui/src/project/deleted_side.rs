@@ -131,10 +131,10 @@ impl ProjectView {
                     document.update(cx, |document, cx| document.discard_edits(cx));
                 }
                 if deleted && this.selected() == Some(&key) {
-                    match &next {
-                        Some(next) => this.select_uncommitted_path(next, cx),
-                        None => this.close_gone_files(cx),
+                    if let Some(next) = &next {
+                        this.select_uncommitted_path(next, cx);
                     }
+                    this.close_gone_files(cx);
                 }
                 cx.notify();
             })
@@ -150,12 +150,12 @@ mod tests {
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use model::{
-        FileStatus, GitBackend as _, Projects, Staging, Version,
+        FileKey, FileStatus, GitBackend as _, Projects, Source, Staging, Version,
         fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR_ROOT, RefusedWrite},
     };
 
     use super::*;
-    use crate::test_support::ProjectWindow;
+    use crate::{project::tabs::TabId, test_support::ProjectWindow};
 
     /// The file after both deleted ones, which a merge left a conflict in.
     const NEXT: &str = "src/gui/layout.rs";
@@ -244,6 +244,13 @@ mod tests {
         // HEAD never had it, so nothing is left to commit.
         assert_eq!(listed(&projects, DELETED_ON_OURS, cx), None);
         assert_eq!(selected(&view, cx), Path::new(DELETED_ON_THEIRS));
+        let deleted_tab = view.read_with(cx, |view, _| {
+            view.tabs.position(&TabId::File(FileKey {
+                source: Source::Uncommitted,
+                path: DELETED_ON_OURS.into(),
+            }))
+        });
+        assert_eq!(deleted_tab, None);
         assert_eq!(delete_state(&view, cx), ConfirmState::Idle);
     }
 
