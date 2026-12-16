@@ -11,9 +11,20 @@ pub(crate) struct Queue {
     last: Option<Task<()>>,
     /// Jobs pushed that haven't finished.
     unfinished: Rc<Cell<usize>>,
+    /// Whether the model is notified once its last job finishes.
+    notifies_when_idle: bool,
 }
 
 impl Queue {
+    /// A queue that notifies its model once the last job pushed finishes, for an observer that
+    /// waits on [`Self::is_busy`].
+    pub(crate) fn notifying_when_idle() -> Self {
+        Self {
+            notifies_when_idle: true,
+            ..Self::default()
+        }
+    }
+
     /// Runs `job` once every job pushed before it has finished.
     pub(crate) fn push<M: 'static>(
         &mut self,
@@ -23,12 +34,16 @@ impl Queue {
         let previous = self.last.take();
         let unfinished = self.unfinished.clone();
         unfinished.set(unfinished.get() + 1);
-        self.last = Some(cx.spawn(async move |this, cx| {
+        let notifies_when_idle = self.notifies_when_idle;
+        self.last = Some(cx.spawn(async move |this: WeakEntity<M>, cx| {
             if let Some(previous) = previous {
                 previous.await;
             }
-            job(this, cx).await;
+            job(this.clone(), cx).await;
             unfinished.set(unfinished.get() - 1);
+            if notifies_when_idle && unfinished.get() == 0 {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
         }));
     }
 

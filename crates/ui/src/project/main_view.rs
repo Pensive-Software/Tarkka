@@ -34,7 +34,7 @@ impl ProjectView {
         let unsaved = editor
             .document()
             .is_some_and(|document| document.read(cx).is_dirty());
-        let body = match self.projects.read(cx).opened(&self.worktree, key) {
+        let body = match self.selected_opened() {
             Some(Load::Ready(Opened::Binary)) => div()
                 .p_3()
                 .typeset(density.small)

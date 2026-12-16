@@ -492,7 +492,6 @@ fn follow_diagnostics(diagnostics: &mut [Diagnostic], changes: &[TextChange]) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use gpui::{AppContext as _, Entity, TestAppContext};
 
@@ -514,19 +513,16 @@ mod tests {
             source,
             path: path.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        })
+        document
     }
 
     fn text(document: &Document) -> String {

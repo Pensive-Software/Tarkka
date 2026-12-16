@@ -128,7 +128,7 @@ impl ProjectView {
             this.update(cx, |this, cx| {
                 this.delete_file = ConfirmState::Idle;
                 if let Some(document) = document.filter(|_| deleted) {
-                    document.update(cx, |document, _| document.discard_edits());
+                    document.update(cx, |document, cx| document.discard_edits(cx));
                 }
                 if deleted && this.selected.as_ref() == Some(&key) {
                     match &next {
@@ -200,8 +200,8 @@ mod tests {
         path: &str,
         cx: &mut VisualTestContext,
     ) -> Option<(FileStatus, Staging)> {
-        projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(Path::new(HARBOR_ROOT)).unwrap();
+        projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(Path::new(HARBOR_ROOT), cx).unwrap();
             let file = changes.file(Path::new(path))?;
             Some((file.status(), file.staging()))
         })

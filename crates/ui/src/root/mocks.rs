@@ -61,7 +61,7 @@ fn worktrees(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
+    let view = mock_window::tarkka_on(fixtures::leftover_projects(cx), Some(HARBOR), window, cx);
     let palette = view.update(cx, |tarkka, cx| {
         tarkka.open_palette_scoped(Keyword::Worktree, window, cx);
         tarkka.palette.clone()
@@ -79,7 +79,7 @@ fn title_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
+    let view = mock_window::tarkka_on(fixtures::leftover_projects(cx), Some(HARBOR), window, cx);
     let palette = view.update(cx, |tarkka, cx| {
         tarkka.open_menu(menu, window, cx);
         tarkka.palette.clone()
@@ -92,7 +92,7 @@ fn title_menu(
 /// The first window waiting at `launch`, without the timer that moves it on.
 fn launching(launch: Launch, window: &mut Window, cx: &mut App) -> AnyView {
     crate::declare_settings(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     cx.new(|cx| {
         let mut tarkka = Tarkka::blank(projects, window, cx);
         tarkka.screen = Screen::Launching(launch);
@@ -183,14 +183,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             window(Some(TARKKA), Some(Tab::Commands), untouched, w, cx)
         }),
         mock_window::mock("root", "stashes", |w, cx| {
-            stashes(fixtures::stashed_projects(|_| {}), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
         }),
         mock_window::fixed("root", "stashes_dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            stashes(fixtures::stashed_projects(|_| {}), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
         }),
         mock_window::mock("root", "no_stashes", |w, cx| {
-            stashes(fixtures::projects(), w, cx)
+            stashes(fixtures::projects(cx), w, cx)
         }),
         mock_window::mock("root", "scoped", |w, cx| {
             window(
