@@ -358,14 +358,18 @@ const SHELL_SIZE: GridSize = GridSize {
 fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &Path, pwd: &str) {
     let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
     let marker = "tarkka-contract";
+    let echo = format!("echo {marker}");
     process
-        .write(format!("echo {marker}\r{pwd}\rexit\r").as_bytes())
+        .write(format!("{echo}\r{pwd}\rexit\r").as_bytes())
         .unwrap();
     let (lines, exit) = shown_until_exit(events, SHELL_SIZE);
     assert!(exit.success(), "{exit:?}\n{lines:#?}");
-    assert!(lines.iter().any(|line| line == marker), "{lines:#?}");
+    let echoed = lines
+        .iter()
+        .any(|line| line.ends_with(marker) && !line.ends_with(&echo));
+    assert!(echoed, "{lines:#?}");
     let folder = folder.display().to_string();
-    assert!(lines.contains(&folder), "not in {folder}: {lines:#?}");
+    assert!(printed(&lines, &folder), "not in {folder}: {lines:#?}");
 }
 
 fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path, size: &str) {
@@ -378,7 +382,7 @@ fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path,
     process.write(format!("{size}\rexit\r").as_bytes()).unwrap();
     let (lines, _) = shown_until_exit(events, resized);
     let expected = format!("{} {}", resized.rows, resized.cols);
-    assert!(lines.contains(&expected), "{lines:#?}");
+    assert!(printed(&lines, &expected), "{lines:#?}");
 }
 
 fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path) {
@@ -393,6 +397,12 @@ fn a_dropped_process_ends_the_events(backend: &dyn PtyBackend, folder: &Path) {
     let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
     drop(process);
     shown_until_exit(events, SHELL_SIZE);
+}
+
+/// A shell that reads what was typed before its prompt showed prints its answer after the prompt,
+/// on the same line.
+fn printed(lines: &[String], output: &str) -> bool {
+    lines.iter().any(|line| line.ends_with(output))
 }
 
 /// The screen's lines once the events end, as a terminal of `size` shows them, and how the
