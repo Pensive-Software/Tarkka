@@ -7,19 +7,18 @@ A plugin is a folder in the `plugins` folder of Tarkka's config folder:
 - `~/.config/tarkka/plugins/` on Linux and macOS
 - `%APPDATA%\Tarkka\plugins\` on Windows
 
-Its `plugin.toml` says what it adds, and its WebAssembly component does the work. Tarkka reads the plugins when it starts. A plugin it can't use shows as a notice saying why, and the other plugins still load.
+Its `plugin.toml` says what it adds, and its WebAssembly module does the work. Tarkka reads the plugins when it starts. A plugin it can't use shows as a notice saying why, and the other plugins still load.
 
 ## The API
 
-The component is built against the `plugin` world in [`crates/plugin/wit/plugin.wit`](../crates/plugin/wit/plugin.wit), a [WIT](https://component-model.bytecodealliance.org/design/wit.html) package. That file is the API: what Tarkka calls, and what a plugin can call back.
+The API is the [`plugin-protocol`](../crates/plugin-protocol/src/lib.rs) crate: plain Rust types for every call, which cross as [postcard](https://docs.rs/postcard) through a small calling convention the crate's docs describe. A plugin exports `tarkka_call`, which answers what Tarkka asks, and imports `tarkka.call`, to ask Tarkka for something. A request or reply is bytes in the plugin's memory, and Tarkka copies them out before it reads them.
 
-- `host` is what any plugin can ask of Tarkka, such as writing to its log.
-- `language-server` is what a plugin exports to analyze files: a `server` resource for each worktree, and a `document` resource for each file open in it, with hover, definition, inlay hints and semantic tokens. A server's `start` can refuse, as for options it can't use, and the notice shows its reason. Its `files-changed` says files in the worktree may have changed on disk. Tarkka has no watcher yet, so it only says so, without paths, when its window comes back to the front.
-- `language-events` is what a server tells Tarkka between calls: diagnostics, and that its analysis changed.
+- `calls` is what Tarkka asks of a plugin. For language servers that's starting a server for a worktree, opening each file in it, and hover, definition, inlay hints and semantic tokens on an open file. `Start` can refuse, as for options it can't use, and the notice shows the reason. `FilesChanged` says files in the worktree may have changed on disk. Tarkka has no watcher yet, so it only says so, without paths, when its window comes back to the front.
+- `host` is what a plugin asks of Tarkka, from any of its threads: writing to its log, a file's diagnostics, and that its analysis changed.
 
-Offsets are UTF-8 bytes in the text Tarkka last gave the server, so neither side converts positions, and every answer is checked against that text before Tarkka uses it. A server is called from one thread, one call at a time. Between calls Tarkka calls its `work` while it says more is waiting, so it can index or check in steps rather than all at once.
+Servers and files are numbers the plugin hands out. Offsets are UTF-8 bytes in the text Tarkka last gave the server, so neither side converts positions, and every answer is checked against that text before Tarkka uses it. Tarkka makes its calls from one thread, one at a time. Between calls it calls `Work` while the server says more is waiting, so it can check in steps, or wait on its own threads.
 
-A feature that isn't about languages becomes an interface of its own in the same world. A plugin exports every interface in the world, and Tarkka only calls the ones its manifest declares.
+A plugin is built with the protocol's `VERSION`, which it exports, and Tarkka runs only a plugin built with its own. A feature that isn't about languages adds calls of its own, and Tarkka only makes the calls a plugin's manifest says it has.
 
 ## A language server plugin
 
@@ -45,11 +44,11 @@ choices = [{ value = "all", label = "All" }, { value = "errors", label = "Errors
 
 A server whose group already has servers, such as `rust`, is offered as an alternative to them. A server named like one Tarkka already knows, such as `tsgo`, is left out.
 
-In Rust, a plugin is a `cdylib` crate built for `wasm32-wasip2`. The plugin SDK in the `tarkka-plugins` repository wraps the API in plain traits, with helpers for offsets, files, options and background work, so start there. A plugin in another language generates its side of the API from the WIT with a bindings generator such as [`wit-bindgen`](https://crates.io/crates/wit-bindgen), as [`crates/plugin/fixtures/test-plugin`](../crates/plugin/fixtures/test-plugin), the one the tests install, does in Rust. `plugin::WIT` is the WIT a build of Tarkka has, so a plugin's tests can check they agree with it.
+In Rust, a plugin is a `cdylib` crate built for `wasm32-wasip1-threads`, or `wasm32-wasip1` if it starts no threads. The plugin SDK in the `tarkka-plugins` repository wraps the protocol in plain traits, with helpers for offsets, files, options and background work, so start there. Without it, the protocol crate's `guest` feature has the calling convention, as [`crates/plugin/fixtures/test-plugin`](../crates/plugin/fixtures/test-plugin), the one the tests install, uses. A plugin in another language implements the convention and postcard itself. `plugin::PROTOCOL` is the version a build of Tarkka speaks.
 
 ## The sandbox
 
-A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI 0.2's filesystem, clocks and random numbers, so `std` works, but it can't run programs, open sockets or read the environment, and what it prints goes to Tarkka's standard error. A language server sees three folders and nothing else:
+A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI preview 1's files, clocks and random numbers, so `std` works, but it can't run programs, open sockets or read the environment, and what it prints goes to Tarkka's standard error. A language server sees three folders and nothing else:
 
 | Path | What it is | Access |
 |---|---|---|
@@ -57,34 +56,44 @@ A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI 0.2's filesystem,
 | `/plugin` | The plugin's own folder, for data it ships with | Read |
 | `/data` | `language-servers/plugin-data/<plugin id>` in the cache folder, for indexes it keeps between runs. Every worktree's server shares it. | Read and write |
 
-A server starts like any other: the first time a file in its language opens in a trusted repository. It runs on a thread of its own. Its component is compiled the first time it starts after Tarkka launches. Closing it interrupts a call in progress. A call that traps stops the server, and the notice says why.
+A server starts like any other: the first time a file in its language opens in a trusted repository. It runs in an instance of its plugin of its own, on a thread of its own. Its module is compiled the first time it starts, and kept in `language-servers/plugin-modules` in the cache folder, so later launches load it instead. Closing it interrupts a call in progress. A call that traps stops the server, and the notice says why.
+
+### Threads
+
+A plugin built for `wasm32-wasip1-threads` can start threads, through `std::thread` or a pool such as rayon's, to index or check in parallel. Each thread is another instance of the module sharing its memory, so it runs at the speed of the plugin's other code. Every thread has the same folders, but a file one thread opens can't be used from another. WASI says there's one core, so a plugin sizes its pools by the `threads` its `Start` gives, which is the machine's cores. It can start four times that many threads, at least 16 and at most 256, past which starting another fails.
+
+When any of its threads traps, every one stops, and so does the server, with that thread's reason. A thread waiting on a lock or a condition never sees it was stopped, so stopping wakes every address in the plugin's memory until each thread is gone. That takes about a second for each GiB of memory, but only when a thread is waiting as the plugin stops.
+
+The plugin's allocator decides how well threads scale. The default one in `wasm32-wasip1-threads`'s libc has one lock, and 16 threads allocating at once spend most of their time waiting on it. A plugin that allocates from many threads needs one that caches per thread, which the SDK sets up.
 
 ## How it's built
 
-- `plugin` finds plugins, checks their manifests, and instantiates their components in a sandbox. Its `PluginServers` turns each language server into a `ServerProvider`, and a running one into a `LanguageSession`.
+- `plugin-protocol` is the API, which both Tarkka and plugins build against.
+- `plugin` finds plugins, checks their manifests, and instantiates their modules in a sandbox, with their threads. Its `PluginServers` turns each language server into a `ServerProvider`, and a running one into a `LanguageSession`.
 - `lsp` offers the plugins' servers next to its own, and starts one through `PluginServers`.
 - `tarkka` loads the plugins in the config folder as it starts.
 
 ## Not done yet
 
 - **Folders a plugin asks for.** A Java server needs the JDK's class library and the build's dependency jars, which aren't in the worktree. A manifest could ask for folders, such as `JAVA_HOME` or `~/.m2/repository`, that the user lends it read-only.
-- **A compile cache.** A large component, such as a whole Java engine, takes seconds to compile, and that happens every time Tarkka launches. Wasmtime can keep compiled code in the cache folder.
 - **Edits.** A change sends the whole text. Sending the edits instead would save copying a large file on each keystroke.
 - **More of the editor.** Completion, references, rename, code lenses and the rest of what Soopy Code's engine does need interfaces, and Tarkka needs the features they'd fill.
-- **Watching the worktree.** `files-changed` never names the files yet. A watcher would let it, so a server could skip checking the rest.
-- **Progress.** Tarkka shows no progress for any language server yet. When it does, a `language-events` call for it would show a long first index.
-- **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB.
+- **Watching the worktree.** `FilesChanged` never names the files yet. A watcher would let it, so a server could skip checking the rest.
+- **Progress.** Tarkka shows no progress for any language server yet. When it does, a `host` call for it would show a long first index.
+- **Reading many files at once.** Each file read through WASI costs about five times a native one. Most of what's left between the Java engine in WebAssembly and native is reading the project's files, and a `host` call that reads many in one go would close it.
+- **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** A page listing the plugins installed, and which loaded.
 
 ## Converting Soopy Code's Java engine
 
-Soopy Code's engine (`ide-java`, `ide-java-ide`, `ide-java-inspections`, `ide-java-lombok`) already builds for `wasm32`, for its web build, and type-checks for wasm32-wasip2 as it is. Its `cfg(target_arch = "wasm32")` gates also apply to wasm32-wasip2, so it builds without threads, sqlite, `notify` or Gradle and Maven imports. What a plugin needs:
+Soopy Code's engine (`ide-java`, `ide-java-ide`, `ide-java-inspections`, `ide-java-lombok`) already builds for `wasm32`, for its web build. Its `cfg(target_arch = "wasm32")` gates also apply to `wasm32-wasip1-threads`, so as it is it builds without threads, sqlite, `notify` or Gradle and Maven imports. What a plugin needs:
 
-1. **A plugin crate.** A `cdylib` built for wasm32-wasip2 with the plugin SDK implements a server and its documents by calling `JavaQueries` and `JavaPlugin` directly, without `Workbench`. The engine counts offsets in characters, and `TextSnapshot` converts them to and from the API's bytes.
-2. **Files.** `LocalFs` is gated off on wasm32 because of `notify`. A `FileSystem` over `std::fs` rooted at `/workspace` works under WASI.
-3. **The project model and class library.** On wasm32 the host gives the engine a `ProjectModel` and each archive's bytes through `add_archive`. The plugin can guess source roots from the usual layouts. The JDK's `java.base.jmod` or `ct.sym`, and dependency jars, need the folders a plugin asks for, above.
-4. **Background work.** On wasm32 the engine's indexing is a queue that `advance()` drains a step at a time, which is what `work` is for. Its `files_changed` takes what `files-changed` says.
-5. **Stack.** Inferring nested generics recurses deeply, and native builds give it a 16 MiB thread. Tarkka allows 32 MiB of WebAssembly stack, and the plugin should link with a large shadow stack too, such as `-C link-arg=-zstack-size=16777216`.
+1. **A plugin crate.** A `cdylib` built for `wasm32-wasip1-threads` with the plugin SDK implements a server and its documents by calling `JavaQueries` and `JavaPlugin` directly, without `Workbench`. The engine counts offsets in characters, and `TextSnapshot` converts them to and from the API's bytes.
+2. **Threads.** The engine's wasm32 gates turn off its worker threads along with what WASI can't do. Gating threads on a feature of their own, rather than on wasm32, keeps them in the plugin. With them, and an allocator that caches per thread, indexing a large project took 2.5 times as long as native, against 15 times on one thread.
+3. **Files.** `LocalFs` is gated off on wasm32 because of `notify`. A `FileSystem` over `std::fs` rooted at `/workspace` works under WASI.
+4. **The project model and class library.** On wasm32 the host gives the engine a `ProjectModel` and each archive's bytes through `add_archive`. The plugin can guess source roots from the usual layouts. The JDK's `java.base.jmod` or `ct.sym`, and dependency jars, need the folders a plugin asks for, above.
+5. **Background work.** On wasm32 the engine's indexing is a queue that `advance()` drains a step at a time, which is what `Work` is for. Its `files_changed` takes what `FilesChanged` says.
+6. **Stack.** Inferring nested generics recurses deeply, and native builds give it a 16 MiB thread. Tarkka allows 32 MiB of WebAssembly stack, and the plugin should link with a large shadow stack too, such as `-C link-arg=-zstack-size=16777216`, and give its own threads large ones.
 
 The engine reports parameter-name hints but not inferred types. Its highlighting comes from `analyze`, not a query, and the plugin turns it into tokens.

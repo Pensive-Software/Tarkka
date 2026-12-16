@@ -104,9 +104,11 @@ impl LanguageServerBackend for LanguageServers {
     /// None of its own servers has options yet. A plugin's get theirs as they start.
     fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
         if self.plugins().has(provider) {
-            // Each plugin keeps its data next to the servers Tarkka installs.
-            let data = self.folder().map(|folder| folder.join(plugin::DATA));
-            return self.plugins().start(worktree, provider, options, data);
+            // Each plugin keeps its data, and its compiled modules, next to the servers Tarkka
+            // installs.
+            return self
+                .plugins()
+                .start(worktree, provider, options, self.folder());
         }
         let Some(kind) = ServerKind::named(provider) else {
             return future::ready(Err(anyhow!(

@@ -1,15 +1,15 @@
 [package]
 name = "test-plugin"
 version = "0.1.0"
-description = "A tiny plugin for wasm32-wasip2 that the plugin and lsp tests install."
+description = "A tiny plugin for wasm32-wasip1-threads that the plugin and lsp tests install."
 edition = "2024"
 publish = false
 
-# Built on its own for wasm32-wasip2, not as part of Tarkka's workspace.
+# Built on its own for wasm32-wasip1-threads, not as part of Tarkka's workspace.
 [workspace]
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-wit-bindgen = "0.64"
+plugin-protocol = { path = "../../../plugin-protocol", features = ["guest"] }

@@ -1,4 +1,5 @@
-//! A plugin just big enough to test Tarkka's side of `wit/plugin.wit` with.
+//! A plugin just big enough to test Tarkka's side of the plugin protocol with. It uses the
+//! protocol crate's calling convention directly, without the plugin SDK.
 //!
 //! Its language server:
 //! - Refuses to start when its `depth` option is `refuse`.
@@ -9,153 +10,156 @@
 //!   - `probe`: what the sandbox lets it do, one `name: ok` or `name: error` per line.
 //!   - `spin`: never answers.
 //!   - `trap`: panics, which traps.
-//!   - `changes`: each `files-changed` it heard, one per line: the paths, or `any`.
+//!   - `changes`: each `files_changed` it heard, one per line: the paths, or `any`.
+//!   - `threads`: reads the file on disk from four threads at once, which each log.
+//!   - `thread-trap`: starts a thread that panics, and waits for it forever.
+//!   - `idle-thread`: starts a thread that waits forever, as an idle pool's do, and answers.
 //! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`.
 //! - Gives a hint at the start of the span asked about, and one past the end of the file.
 //! - Colors bytes 0..2 as a keyword, plus a token overlapping it and one past the end.
 
-use std::{
-    cell::{Cell, RefCell},
-    fs,
-    rc::{Rc, Weak},
+use std::{collections::HashMap, fs, thread};
+
+use plugin_protocol::{
+    Diagnostic, DocumentId, Hover, InlayHint, InlayHintKind, Location, LogLevel, ServerId,
+    Severity, Span, Token, TokenRole,
+    calls::{self, Handler},
+    guest, host,
 };
 
-wit_bindgen::generate!({
-    path: "../../wit",
-    world: "plugin",
-});
+plugin_protocol::export!(Plugin);
 
-use exports::tarkka::plugin::language_server::{
-    Document, Guest, GuestDocument, GuestServer, Server as ServerHandle,
-};
-use tarkka::plugin::{
-    host::{LogLevel, log},
-    language_events::{publish_diagnostics, refresh},
-    language_types::{
-        Diagnostic, Hover, InlayHint, InlayHintKind, Location, OptionValue, Severity, Span, Token,
-        TokenRole,
-    },
-};
-
-struct Plugin;
-
-export!(Plugin);
-
-impl Guest for Plugin {
-    type Server = Server;
-    type Document = Open;
+#[derive(Default)]
+struct Plugin {
+    /// The plugin's one server, once started.
+    server: Option<Server>,
+    documents: HashMap<DocumentId, Document>,
+    next_document: u32,
 }
 
 struct Server {
     options: String,
-    documents: RefCell<Vec<Weak<State>>>,
-    /// Each `files-changed` it heard.
-    changes: Rc<RefCell<Vec<String>>>,
+    threads: u32,
+    /// Each `files_changed` it heard.
+    changes: Vec<String>,
 }
 
-struct State {
+struct Document {
     path: String,
-    text: RefCell<String>,
-    revision: Cell<u64>,
+    text: String,
+    revision: u64,
     /// The revision its diagnostics were last published for.
-    published: Cell<Option<u64>>,
+    published: Option<u64>,
 }
 
-struct Open {
-    state: Rc<State>,
-    options: String,
-    changes: Rc<RefCell<Vec<String>>>,
+impl Plugin {
+    fn text(&self, document: DocumentId) -> &str {
+        &self.documents[&document].text
+    }
+
+    fn server(&self) -> &Server {
+        self.server
+            .as_ref()
+            .expect("Tarkka starts the server first")
+    }
 }
 
-impl GuestServer for Server {
-    fn start(id: String, options: Vec<OptionValue>) -> Result<ServerHandle, String> {
-        if options.iter().any(|option| option.value == "refuse") {
-            return Err(format!("{id} was told to refuse"));
+impl Handler for Plugin {
+    fn start(&mut self, call: calls::Start) -> Result<ServerId, String> {
+        if call.options.iter().any(|option| option.value == "refuse") {
+            return Err(format!("{} was told to refuse", call.id));
         }
-        log(LogLevel::Info, &format!("{id} started"));
-        let options = options
+        guest::log(LogLevel::Info, format!("{} started", call.id));
+        let options = call
+            .options
             .iter()
             .map(|option| format!("{}={}", option.key, option.value))
             .collect::<Vec<_>>()
             .join(",");
-        Ok(ServerHandle::new(Self {
+        self.server = Some(Server {
             options,
-            documents: RefCell::new(Vec::new()),
-            changes: Rc::default(),
-        }))
+            threads: call.threads,
+            changes: Vec::new(),
+        });
+        Ok(ServerId(0))
     }
 
-    fn files_changed(&self, paths: Option<Vec<String>>) {
-        let heard = paths.map_or_else(|| "any".to_owned(), |paths| paths.join(","));
-        self.changes.borrow_mut().push(heard);
+    fn files_changed(&mut self, call: calls::FilesChanged) {
+        let heard = call
+            .paths
+            .map_or_else(|| "any".to_owned(), |paths| paths.join(","));
+        self.server.as_mut().unwrap().changes.push(heard);
     }
 
-    fn open(&self, path: String, _language: String, text: String) -> Result<Document, String> {
-        if path == "unopenable.rs" {
+    fn open(&mut self, call: calls::Open) -> Result<DocumentId, String> {
+        if call.path == "unopenable.rs" {
             return Err("it can't be opened".into());
         }
-        let state = Rc::new(State {
-            path,
-            text: RefCell::new(text),
-            revision: Cell::new(0),
-            published: Cell::new(None),
-        });
-        self.documents.borrow_mut().push(Rc::downgrade(&state));
-        Ok(Document::new(Open {
-            state,
-            options: self.options.clone(),
-            changes: self.changes.clone(),
-        }))
+        let id = DocumentId(self.next_document);
+        self.next_document += 1;
+        self.documents.insert(
+            id,
+            Document {
+                path: call.path,
+                text: call.text,
+                revision: 0,
+                published: None,
+            },
+        );
+        Ok(id)
     }
 
-    fn work(&self) -> bool {
-        let mut documents = self.documents.borrow_mut();
-        documents.retain(|document| document.strong_count() > 0);
-        let Some(state) = documents
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|state| state.published.get() != Some(state.revision.get()))
+    fn work(&mut self, _: calls::Work) -> bool {
+        let Some(document) = self
+            .documents
+            .values_mut()
+            .find(|document| document.published != Some(document.revision))
         else {
             return false;
         };
-        let revision = state.revision.get();
+        let revision = document.revision;
         let message = if revision == 0 {
-            match fs::read(format!("/workspace/{}", state.path)) {
+            match fs::read(format!("/workspace/{}", document.path)) {
                 Ok(bytes) => format!("{} bytes on disk", bytes.len()),
                 Err(error) => format!("couldn't read it: {error}"),
             }
         } else {
-            format!("revision {revision} has {} bytes", state.text.borrow().len())
+            format!("revision {revision} has {} bytes", document.text.len())
         };
-        let end = state.text.borrow().len().min(1) as u32;
-        publish_diagnostics(
-            &state.path,
+        let end = document.text.len().min(1) as u32;
+        guest::call(host::PublishDiagnostics {
+            path: document.path.clone(),
             revision,
-            &[Diagnostic {
+            diagnostics: vec![Diagnostic {
                 span: Span { start: 0, end },
                 severity: Severity::Warning,
                 message,
                 source: Some("test".into()),
             }],
-        );
-        state.published.set(Some(revision));
-        refresh();
+        });
+        document.published = Some(revision);
+        guest::call(host::Refresh {});
         true
     }
-}
 
-impl GuestDocument for Open {
-    fn change(&self, revision: u64, text: String) {
-        *self.state.text.borrow_mut() = text;
-        self.state.revision.set(revision);
+    fn change(&mut self, call: calls::Change) {
+        if let Some(document) = self.documents.get_mut(&call.document) {
+            document.text = call.text;
+            document.revision = call.revision;
+        }
     }
 
-    fn saved(&self) {}
+    fn saved(&mut self, _: calls::Saved) {}
 
-    fn hover(&self, _offset: u32) -> Result<Option<Hover>, String> {
-        let text = self.state.text.borrow().clone();
+    fn close(&mut self, call: calls::Close) {
+        self.documents.remove(&call.document);
+    }
+
+    fn hover(&mut self, call: calls::Hover) -> Result<Option<Hover>, String> {
+        let text = self.text(call.document);
+        let path = &self.documents[&call.document].path;
         let markdown = if text.starts_with("probe") {
-            probe(&self.state.path)
+            probe(path)
         } else if text.starts_with("spin") {
             let mut n = 0u64;
             loop {
@@ -164,11 +168,26 @@ impl GuestDocument for Open {
         } else if text.starts_with("trap") {
             panic!("asked to trap");
         } else if text.starts_with("changes") {
-            self.changes.borrow().join("\n")
+            self.server().changes.join("\n")
+        } else if text.starts_with("thread-trap") {
+            let thread = thread::spawn(|| panic!("asked to trap on a thread"));
+            thread.join().ok();
+            loop {
+                thread::park();
+            }
+        } else if text.starts_with("idle-thread") {
+            thread::spawn(|| {
+                loop {
+                    thread::park();
+                }
+            });
+            "started".into()
+        } else if text.starts_with("threads") {
+            read_on_threads(path, self.server().threads)
         } else if text.starts_with("refuse") {
             return Err("no hover here".into());
         } else {
-            format!("options: {}", self.options)
+            format!("options: {}", self.server().options)
         };
         Ok(Some(Hover {
             span: Some(Span { start: 0, end: 1 }),
@@ -176,25 +195,28 @@ impl GuestDocument for Open {
         }))
     }
 
-    fn definition(&self, _offset: u32) -> Result<Option<Location>, String> {
-        let escape = self.state.text.borrow().starts_with("escape");
+    fn definition(&mut self, call: calls::Definition) -> Result<Option<Location>, String> {
+        let escape = self.text(call.document).starts_with("escape");
         Ok(Some(Location {
             path: if escape { "../outside.txt" } else { "b.txt" }.into(),
             offset: 0,
         }))
     }
 
-    fn inlay_hints(&self, span: Span) -> Result<Vec<InlayHint>, String> {
+    fn inlay_hints(&mut self, call: calls::InlayHints) -> Result<Vec<InlayHint>, String> {
         let hint = |offset, label: &str| InlayHint {
             offset,
             label: label.into(),
             kind: InlayHintKind::Type,
             tooltip: None,
         };
-        Ok(vec![hint(1_000_000, "past the end"), hint(span.start, ": hint")])
+        Ok(vec![
+            hint(1_000_000, "past the end"),
+            hint(call.span.start, ": hint"),
+        ])
     }
 
-    fn semantic_tokens(&self, _span: Span) -> Result<Vec<Token>, String> {
+    fn semantic_tokens(&mut self, _: calls::SemanticTokens) -> Result<Vec<Token>, String> {
         let token = |start, end, role| Token {
             span: Span { start, end },
             role,
@@ -205,6 +227,26 @@ impl GuestDocument for Open {
             token(1_000_000, 1_000_001, TokenRole::Variable),
         ])
     }
+}
+
+/// Reads the file at `path` on disk from four threads at once, each opening it on its own and
+/// logging, and says what they read.
+fn read_on_threads(path: &str, cores: u32) -> String {
+    let threads: Vec<_> = (0..4)
+        .map(|index| {
+            let path = format!("/workspace/{path}");
+            thread::spawn(move || {
+                let read = fs::read(path).map_or(0, |bytes| bytes.len());
+                guest::log(LogLevel::Debug, format!("thread {index} read {read} bytes"));
+                read
+            })
+        })
+        .collect();
+    let reads: Vec<String> = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap().to_string())
+        .collect();
+    format!("read {}\ncores: {}", reads.join(","), cores > 0)
 }
 
 /// What the sandbox lets the server do, with the open file at `path`.

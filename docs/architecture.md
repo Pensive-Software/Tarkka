@@ -16,13 +16,14 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
 | `lsp` | The language server backend, which starts rust-analyzer and tsgo over the Language Server Protocol, from pinned releases it installs in a cache folder of its own, and the servers plugins add. | `model`, `text`, `plugin` |
-| `plugin` | Finds the plugins in the config folder, and runs their WebAssembly components in a sandbox, against the API in `wit/plugin.wit`. See [plugins.md](plugins.md). | `model`, `text` |
+| `plugin` | Finds the plugins in the config folder, and runs their WebAssembly in a sandbox, through the API in `plugin-protocol`. See [plugins.md](plugins.md). | `model`, `text`, `plugin-protocol` |
+| `plugin-protocol` | The calls Tarkka and plugins make to each other, and how they cross into a plugin's WebAssembly. Plugins build against it too. | |
 | `settings` | Declared settings, and the store that holds the settings file's text and the values in it. It does no I/O. | |
 | `theme` | Color, type and spacing roles, with user themes and the appearance settings. | `settings` |
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `plugin`, `text` and `language` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `plugin`, `plugin-protocol`, `text` and `language` also depends on `gpui`.
 
 `model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
 It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source
@@ -76,8 +77,8 @@ protocol's UTF-16 positions against the exact snapshot each request or version w
 definition in another file converts against Tarkka's copy when that file is open there, or
 else the file on disk, and one outside the worktree isn't reported.
 
-A plugin's server is a WebAssembly component instead of a process, which Tarkka calls through
-the typed API in `crates/plugin/wit/plugin.wit`, in UTF-8 byte offsets, on a thread of its own.
+A plugin's server is a WebAssembly module instead of a process, which Tarkka calls through the
+typed API in the `plugin-protocol` crate, in UTF-8 byte offsets, on a thread of its own.
 It sees the worktree read-only at `/workspace`, and nothing outside its sandbox. The `plugin`
 crate checks every offset it answers with against the snapshot it was asked about.
 

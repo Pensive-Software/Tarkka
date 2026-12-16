@@ -1,7 +1,7 @@
 //! Plugins: folders in Tarkka's config folder, each with a `plugin.toml` saying what it adds, and
-//! a WebAssembly component that does it, built against the `plugin` world in `wit/plugin.wit`.
+//! a WebAssembly module that does it, which Tarkka calls through the `plugin-protocol` crate.
 //!
-//! A plugin runs in a sandbox. Its component sees only the folders a [`Sandbox`] lends it,
+//! A plugin runs in a sandbox. Its module sees only the folders a [`Sandbox`] lends it,
 //! read-only unless it says otherwise. It can't run programs, open sockets or read the
 //! environment, so a plugin can't reach past what it was given.
 
@@ -10,14 +10,6 @@ pub mod fixtures;
 mod language;
 mod manifest;
 mod runtime;
-
-/// The host's side of `wit/plugin.wit`.
-mod bindings {
-    wasmtime::component::bindgen!({
-        path: "wit",
-        world: "plugin",
-    });
-}
 
 use std::{
     fs, io,
@@ -33,13 +25,13 @@ pub use runtime::{Mount, Runtime, Sandbox};
 /// The file in a plugin's folder that declares it.
 pub const MANIFEST: &str = "plugin.toml";
 
-/// The API plugins are built against, as WIT, for tools that check they agree with this build.
-pub const WIT: &str = include_str!("../wit/plugin.wit");
+/// The version of the plugin protocol this Tarkka speaks, which a plugin must be built with.
+pub const PROTOCOL: u32 = plugin_protocol::VERSION;
 
 /// An installed plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plugin {
-    /// The folder it's installed in, which holds its manifest and components.
+    /// The folder it's installed in, which holds its manifest and modules.
     pub folder: PathBuf,
     pub manifest: Manifest,
 }
@@ -58,7 +50,7 @@ impl Plugin {
         })
     }
 
-    /// Where `server`'s component is.
+    /// Where `server`'s module is.
     pub fn module(&self, server: &LanguageServer) -> PathBuf {
         self.folder.join(&server.module)
     }

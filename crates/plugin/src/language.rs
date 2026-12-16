@@ -1,8 +1,8 @@
-//! Language servers that plugins add, as `language-server` in `wit/plugin.wit` declares them.
+//! Language servers that plugins add, as [`plugin_protocol::calls`] describes them.
 //!
-//! Each server runs in an instance of its plugin's component on a thread of its own, which makes
-//! every call into it, one at a time, in the order Tarkka asked. While nothing is asked, the
-//! thread calls the server's `work` until it says it's done.
+//! Each server runs in an instance of its plugin on a thread of its own, which makes every call
+//! into it, one at a time, in the order Tarkka asked. While nothing is asked, the thread calls the
+//! server's `work` until it says it's done. The server can start threads of its own.
 //!
 //! A server sees three folders and nothing else:
 //! - `/workspace`, the worktree, read-only.
@@ -13,6 +13,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
+    num::NonZeroUsize,
     ops::Range,
     path::{Component as PathComponent, Path, PathBuf},
     sync::{
@@ -34,16 +35,12 @@ use model::{
     LanguageGroup, LanguageSession, Reply, ServerOption, ServerOptions, ServerProvider,
     SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
 };
+use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
 use text::TextSnapshot;
-use wasmtime::{Store, component::ResourceAny};
 
 use crate::{
     LanguageServer, Plugin,
-    bindings::{
-        exports::tarkka::plugin::language_server::Guest as Api,
-        tarkka::plugin::language_types as wit,
-    },
-    runtime::{Guest, Instance, Mount, Runtime, Sandbox, Stop, THREAD_STACK},
+    runtime::{COMPILED, Instance, Launch, Mount, Runtime, Sandbox, Stop, THREAD_STACK},
 };
 
 /// The folder in the cache folder that holds each plugin's `/data`, in a folder named by its ID.
@@ -129,15 +126,15 @@ impl PluginServers {
         self.servers.iter().any(|found| found.server.id == provider)
     }
 
-    /// Starts the server `provider` names for `worktree`, with `/data` in its folder in `data`
-    /// when there's a cache folder. Compiling a large component can take seconds, so starting
-    /// happens on the server's own thread.
+    /// Starts the server `provider` names for `worktree`. When there's a `folder` to keep things
+    /// in, its `/data` is in [`DATA`] there, and its compiled module in [`COMPILED`]. Compiling a
+    /// large module can take seconds, so starting happens on the server's own thread.
     pub fn start(
         &self,
         worktree: &Path,
         provider: &str,
         options: &ServerOptions,
-        data: Option<PathBuf>,
+        folder: Option<PathBuf>,
     ) -> Starting {
         let Some(found) = self
             .servers
@@ -157,7 +154,7 @@ impl PluginServers {
         let worktree = worktree.to_path_buf();
         let options: Vec<_> = options
             .iter()
-            .map(|(key, value)| wit::OptionValue {
+            .map(|(key, value)| protocol::OptionValue {
                 key: key.clone(),
                 value: value.clone(),
             })
@@ -168,12 +165,11 @@ impl PluginServers {
             .name(format!("{name} plugin"))
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let data = data.map(|data| data.join(&found.plugin.manifest.id));
-                match start(&runtime, &found, &worktree, data, &options) {
-                    Ok((instance, server, started, receiver, shared)) => {
+                match start(&runtime, &found, &worktree, folder.as_deref(), options) {
+                    Ok((server, started, receiver, shared)) => {
                         // Tarkka stopped waiting, as when the language was turned off.
                         if answer.send(Ok(started)).is_ok() {
-                            serve(instance, server, &receiver, &shared);
+                            serve(server, &receiver, &shared);
                         }
                     }
                     Err(error) => {
@@ -204,21 +200,15 @@ impl PluginServers {
 }
 
 /// A server that's started, and what its thread and session need.
-type Ready = (
-    Instance,
-    ResourceAny,
-    Started,
-    std_mpsc::Receiver<Message>,
-    Arc<Shared>,
-);
+type Ready = (Server, Started, std_mpsc::Receiver<Message>, Arc<Shared>);
 
-/// Instantiates `found`'s component for `worktree` and makes its server.
+/// Instantiates `found`'s module for `worktree` and starts its server.
 fn start(
     runtime: &Runtime,
     found: &PluginServer,
     worktree: &Path,
-    data: Option<PathBuf>,
-    options: &[wit::OptionValue],
+    folder: Option<&Path>,
+    options: Vec<protocol::OptionValue>,
 ) -> Result<Ready> {
     let PluginServer { plugin, server } = found;
     let mut mounts = vec![
@@ -233,7 +223,8 @@ fn start(
             writable: false,
         },
     ];
-    if let Some(data) = data {
+    if let Some(folder) = folder {
+        let data = folder.join(DATA).join(&plugin.manifest.id);
         fs::create_dir_all(&data)
             .with_context(|| format!("Couldn't make {} for {}", data.display(), server.name))?;
         mounts.push(Mount {
@@ -250,67 +241,81 @@ fn start(
             stopped: Some(stopped),
         }),
     });
-    let (mut instance, stop) = runtime
-        .instantiate(
-            &plugin.manifest.name,
-            &plugin.module(server),
-            &Sandbox { mounts },
-            Some(shared.clone()),
-        )
-        .with_context(|| format!("Couldn't start {}", server.name))?;
-    let Instance { store, bindings } = &mut instance;
-    let made = bindings
-        .tarkka_plugin_language_server()
-        .server()
-        .call_start(store, &server.id, options)
-        .map_err(anyhow::Error::from)
-        .with_context(|| format!("{} failed as it started", server.name))?
-        // The plugin's own reason, which the notice shows as it is.
-        .map_err(|reason| anyhow!(reason))?;
     let (sender, receiver) = std_mpsc::channel();
+    let failed = sender.clone();
+    let compiled = folder.map(|folder| folder.join(COMPILED));
+    let (mut instance, stop) = runtime
+        .instantiate(Launch {
+            name: &plugin.manifest.name,
+            module: &plugin.module(server),
+            sandbox: &Sandbox { mounts },
+            compiled: compiled.as_deref(),
+            language: Some(shared.clone()),
+            failed: Box::new(move |reason| {
+                failed.send(Message::Failed(reason)).ok();
+            }),
+        })
+        .with_context(|| format!("Couldn't start {}", server.name))?;
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let started = instance.call(calls::Start {
+        id: server.id.clone(),
+        options,
+        threads: u32::try_from(threads).unwrap_or(u32::MAX),
+    });
+    let id = match started {
+        Ok(Ok(id)) => id,
+        // The plugin's own reason, which the notice shows as it is.
+        Ok(Err(reason)) => {
+            stop.stop();
+            bail!(reason);
+        }
+        Err(error) => {
+            stop.stop();
+            return Err(error.context(format!("{} failed as it started", server.name)));
+        }
+    };
     let session = Arc::new(PluginSession {
-        sender: sender.clone(),
-        stop,
+        sender,
+        stop: stop.clone(),
         shared: shared.clone(),
     });
     let started = Started {
         session,
         stopped: stopped_receiver,
     };
-    Ok((instance, made, started, receiver, shared))
+    let server = Server {
+        instance,
+        stop,
+        id,
+        documents: HashMap::new(),
+    };
+    Ok((server, started, receiver, shared))
 }
 
 /// What the server's thread is asked to do.
 enum Message {
     Call(Call),
+    /// One of the plugin's own threads failed.
+    Failed(String),
     /// The session was dropped.
     Quit,
 }
 
-/// A call into the server. An error is a trap, after which the instance can't be used.
-type Call = Box<dyn FnOnce(&mut Server) -> wasmtime::Result<()> + Send>;
+/// A call into the server. An error is a trap, after which the plugin can't be used.
+type Call = Box<dyn FnOnce(&mut Server) -> Result<()> + Send>;
 
 /// The instance a server runs in, with the documents open in it.
 struct Server {
     instance: Instance,
-    server: ResourceAny,
+    stop: Stop,
+    id: ServerId,
     /// By path.
-    documents: HashMap<String, ResourceAny>,
+    documents: HashMap<String, DocumentId>,
 }
 
 /// Makes the calls `receiver` asks for, and the server's background work between them, until
-/// the session is dropped or the server traps.
-fn serve(
-    instance: Instance,
-    server: ResourceAny,
-    receiver: &std_mpsc::Receiver<Message>,
-    shared: &Shared,
-) {
-    let mut server = Server {
-        instance,
-        server,
-        documents: HashMap::new(),
-    };
+/// the session is dropped or the server fails.
+fn serve(mut server: Server, receiver: &std_mpsc::Receiver<Message>, shared: &Shared) {
     let mut working = true;
     let reason = loop {
         let message = if working {
@@ -327,24 +332,28 @@ fn serve(
         };
         let result = match message {
             Some(Message::Quit) => break "It was closed.".to_owned(),
+            Some(Message::Failed(reason)) => break format!("It failed: {reason}"),
             Some(Message::Call(call)) => {
                 // A call can leave work to do, such as checking an edit.
                 working = true;
                 call(&mut server)
             }
             None => {
-                let Instance { store, bindings } = &mut server.instance;
-                bindings
-                    .tarkka_plugin_language_server()
-                    .server()
-                    .call_work(store, server.server)
+                let id = server.id;
+                server
+                    .instance
+                    .call(calls::Work { server: id })
                     .map(|more| working = more)
             }
         };
         if let Err(error) = result {
-            break format!("It failed: {error:#}");
+            // A call fails when another of the plugin's threads did, which says why.
+            let reason = server.instance.failure().unwrap_or(format!("{error:#}"));
+            break format!("It failed: {reason}");
         }
     };
+    // Its other threads stop with it.
+    server.stop.stop();
     shared.stop(reason);
 }
 
@@ -384,38 +393,32 @@ impl Shared {
                 .ok();
         }
     }
-}
 
-impl wit::Host for Guest {}
-
-impl crate::bindings::tarkka::plugin::language_events::Host for Guest {
-    fn publish_diagnostics(
-        &mut self,
-        path: String,
-        revision: u64,
-        diagnostics: Vec<wit::Diagnostic>,
-    ) {
-        let Some(shared) = &self.language else {
-            return;
-        };
-        let state = shared.state();
-        let Some(file) = state.files.get(&path) else {
+    /// The server's diagnostics for an open file, from any of its threads.
+    pub(crate) fn publish_diagnostics(&self, call: host::PublishDiagnostics) {
+        let state = self.state();
+        let Some(file) = state.files.get(&call.path) else {
             return;
         };
         // Diagnostics for a revision Tarkka no longer keeps are out of date anyway.
-        let Some((_, text)) = file.versions.iter().find(|(kept, _)| *kept == revision) else {
+        let Some((_, text)) = file
+            .versions
+            .iter()
+            .find(|(kept, _)| *kept == call.revision)
+        else {
             return;
         };
-        let value = diagnostics
+        let value = call
+            .diagnostics
             .into_iter()
             .filter_map(|diagnostic| {
                 Some(Diagnostic {
                     range: span(text, diagnostic.span)?,
                     severity: match diagnostic.severity {
-                        wit::Severity::Error => DiagnosticSeverity::Error,
-                        wit::Severity::Warning => DiagnosticSeverity::Warning,
-                        wit::Severity::Information => DiagnosticSeverity::Information,
-                        wit::Severity::Hint => DiagnosticSeverity::Hint,
+                        protocol::Severity::Error => DiagnosticSeverity::Error,
+                        protocol::Severity::Warning => DiagnosticSeverity::Warning,
+                        protocol::Severity::Information => DiagnosticSeverity::Information,
+                        protocol::Severity::Hint => DiagnosticSeverity::Hint,
                     },
                     message: diagnostic.message,
                     source: diagnostic.source,
@@ -430,20 +433,27 @@ impl crate::bindings::tarkka::plugin::language_events::Host for Guest {
             .ok();
     }
 
-    fn refresh(&mut self) {
-        if let Some(shared) = &self.language {
-            for file in shared.state().files.values() {
-                file.events.unbounded_send(FileEvent::Refresh).ok();
-            }
+    /// Hints and tokens the server gave before are out of date.
+    pub(crate) fn refresh(&self) {
+        for file in self.state().files.values() {
+            file.events.unbounded_send(FileEvent::Refresh).ok();
         }
     }
 }
 
 /// `span` as a range of bytes in `text`, if it's one.
-fn span(text: &TextSnapshot, span: wit::Span) -> Option<Range<usize>> {
+fn span(text: &TextSnapshot, span: protocol::Span) -> Option<Range<usize>> {
     let range = span.start as usize..span.end as usize;
     text::validate_range(text.rope(), &range).ok()?;
     Some(range)
+}
+
+/// `range` as a span, which it fits in as files Tarkka opens are under 4 GiB.
+fn to_span(range: &Range<usize>) -> protocol::Span {
+    protocol::Span {
+        start: range.start as u32,
+        end: range.end as u32,
+    }
 }
 
 /// A running server, for one worktree.
@@ -493,12 +503,13 @@ impl LanguageSession for PluginSession {
         let (path, language, contents) =
             (key.clone(), language.to_owned(), text.rope().to_string());
         let call: Call = Box::new(move |server: &mut Server| {
-            let Instance { store, bindings } = &mut server.instance;
-            match bindings
-                .tarkka_plugin_language_server()
-                .server()
-                .call_open(store, server.server, &path, &language, &contents)?
-            {
+            let opened = server.instance.call(calls::Open {
+                server: server.id,
+                path: path.clone(),
+                language,
+                text: contents,
+            })?;
+            match opened {
                 Ok(document) => {
                     server.documents.insert(path, document);
                 }
@@ -532,11 +543,10 @@ impl LanguageSession for PluginSession {
                 .collect()
         });
         let call: Call = Box::new(move |server: &mut Server| {
-            let Instance { store, bindings } = &mut server.instance;
-            bindings
-                .tarkka_plugin_language_server()
-                .server()
-                .call_files_changed(store, server.server, paths.as_deref())
+            server.instance.call(calls::FilesChanged {
+                server: server.id,
+                paths,
+            })
         });
         // A server that stopped has nothing to update.
         self.sender.send(Message::Call(call)).ok();
@@ -556,15 +566,12 @@ impl PluginFile {
     /// Calls `call` with the document, or `None` if the server wouldn't open it.
     fn call(
         &self,
-        call: impl FnOnce(&Api, &mut Store<Guest>, Option<ResourceAny>) -> wasmtime::Result<()>
-        + Send
-        + 'static,
+        call: impl FnOnce(&mut Instance, Option<DocumentId>) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         let path = self.path.clone();
         let boxed: Call = Box::new(move |server: &mut Server| {
             let document = server.documents.get(&path).copied();
-            let Instance { store, bindings } = &mut server.instance;
-            call(bindings.tarkka_plugin_language_server(), store, document)
+            call(&mut server.instance, document)
         });
         self.sender
             .send(Message::Call(boxed))
@@ -574,9 +581,7 @@ impl PluginFile {
     /// Asks the server about the latest text with `ask`, converting its answer with `convert`.
     fn ask<A: Send + 'static, T: Send + 'static>(
         &self,
-        ask: impl FnOnce(&Api, &mut Store<Guest>, ResourceAny) -> wasmtime::Result<Result<A, String>>
-        + Send
-        + 'static,
+        ask: impl FnOnce(&mut Instance, DocumentId) -> Result<Result<A, String>> + Send + 'static,
         convert: impl FnOnce(A, &TextSnapshot) -> T + Send + 'static,
     ) -> Reply<T> {
         let (answer, answered) = oneshot::channel();
@@ -584,7 +589,7 @@ impl PluginFile {
         let text = self.latest.clone();
         let cancelled_call = cancelled.clone();
         let path = self.path.clone();
-        let sent = self.call(move |api, store, document| {
+        let sent = self.call(move |instance, document| {
             if cancelled_call.load(Ordering::Acquire) {
                 return Ok(());
             }
@@ -594,7 +599,7 @@ impl PluginFile {
                     .ok();
                 return Ok(());
             };
-            let answered = ask(api, store, document)?;
+            let answered = ask(instance, document)?;
             answer
                 .send(
                     answered
@@ -621,7 +626,7 @@ impl Drop for PluginFile {
         let close: Call =
             Box::new(
                 move |server: &mut Server| match server.documents.remove(&path) {
-                    Some(document) => document.resource_drop(&mut server.instance.store),
+                    Some(document) => server.instance.call(calls::Close { document }),
                     None => Ok(()),
                 },
             );
@@ -640,18 +645,20 @@ impl SessionFile for PluginFile {
                 file.versions.pop_front();
             }
         }
-        let contents = text.rope().to_string();
-        self.call(move |api, store, document| match document {
-            Some(document) => api
-                .document()
-                .call_change(store, document, revision, &contents),
+        let text = text.rope().to_string();
+        self.call(move |instance, document| match document {
+            Some(document) => instance.call(calls::Change {
+                document,
+                revision,
+                text,
+            }),
             None => Ok(()),
         })
     }
 
     fn saved(&mut self) -> Result<()> {
-        self.call(|api, store, document| match document {
-            Some(document) => api.document().call_saved(store, document),
+        self.call(|instance, document| match document {
+            Some(document) => instance.call(calls::Saved { document }),
             None => Ok(()),
         })
     }
@@ -659,8 +666,8 @@ impl SessionFile for PluginFile {
     fn hover(&self, offset: usize) -> Reply<Option<Hover>> {
         let offset = offset as u32;
         self.ask(
-            move |api, store, document| api.document().call_hover(store, document, offset),
-            |hover: Option<wit::Hover>, text| {
+            move |instance, document| instance.call(calls::Hover { document, offset }),
+            |hover: Option<protocol::Hover>, text| {
                 hover.map(|hover| Hover {
                     range: hover.span.and_then(|found| span(text, found)),
                     markdown: hover.markdown,
@@ -672,8 +679,8 @@ impl SessionFile for PluginFile {
     fn definition(&self, offset: usize) -> Reply<Option<Definition>> {
         let offset = offset as u32;
         self.ask(
-            move |api, store, document| api.document().call_definition(store, document, offset),
-            |location: Option<wit::Location>, _| {
+            move |instance, document| instance.call(calls::Definition { document, offset }),
+            |location: Option<protocol::Location>, _| {
                 let location = location?;
                 let path = PathBuf::from(&location.path);
                 // A plugin can't send Tarkka outside the worktree.
@@ -690,13 +697,10 @@ impl SessionFile for PluginFile {
     }
 
     fn inlay_hints(&self, range: Range<usize>) -> Reply<Vec<InlayHint>> {
-        let asked = wit::Span {
-            start: range.start as u32,
-            end: range.end as u32,
-        };
+        let span = to_span(&range);
         self.ask(
-            move |api, store, document| api.document().call_inlay_hints(store, document, asked),
-            |hints: Vec<wit::InlayHint>, text| {
+            move |instance, document| instance.call(calls::InlayHints { document, span }),
+            |hints: Vec<protocol::InlayHint>, text| {
                 let mut hints: Vec<_> = hints
                     .into_iter()
                     .filter_map(|hint| {
@@ -706,9 +710,9 @@ impl SessionFile for PluginFile {
                             offset,
                             label: hint.label,
                             kind: match hint.kind {
-                                wit::InlayHintKind::Type => InlayHintKind::Type,
-                                wit::InlayHintKind::Parameter => InlayHintKind::Parameter,
-                                wit::InlayHintKind::Other => InlayHintKind::Other,
+                                protocol::InlayHintKind::Type => InlayHintKind::Type,
+                                protocol::InlayHintKind::Parameter => InlayHintKind::Parameter,
+                                protocol::InlayHintKind::Other => InlayHintKind::Other,
                             },
                             tooltip: hint.tooltip,
                         })
@@ -721,13 +725,10 @@ impl SessionFile for PluginFile {
     }
 
     fn semantic_tokens(&self, range: Range<usize>) -> Reply<Vec<TokenSpan>> {
-        let asked = wit::Span {
-            start: range.start as u32,
-            end: range.end as u32,
-        };
+        let span = to_span(&range);
         self.ask(
-            move |api, store, document| api.document().call_semantic_tokens(store, document, asked),
-            move |tokens: Vec<wit::Token>, text| {
+            move |instance, document| instance.call(calls::SemanticTokens { document, span }),
+            move |tokens: Vec<protocol::Token>, text| {
                 let rope = text.rope();
                 // Only the lines asked about, whatever the server sends.
                 let lines = |end: usize| rope.byte_to_line(end.min(rope.len_bytes()));
@@ -764,35 +765,35 @@ impl SessionFile for PluginFile {
     }
 }
 
-fn role(role: wit::TokenRole) -> TokenRole {
-    use wit::TokenRole as Wit;
+fn role(role: protocol::TokenRole) -> TokenRole {
+    use protocol::TokenRole as Sent;
     match role {
-        Wit::Keyword => TokenRole::Keyword,
-        Wit::String => TokenRole::String,
-        Wit::Number => TokenRole::Number,
-        Wit::Comment => TokenRole::Comment,
-        Wit::Type => TokenRole::Type,
-        Wit::AbstractClass => TokenRole::AbstractClass,
-        Wit::Interface => TokenRole::Interface,
-        Wit::Enum => TokenRole::Enum,
-        Wit::Function => TokenRole::Function,
-        Wit::FunctionCall => TokenRole::FunctionCall,
-        Wit::Method => TokenRole::Method,
-        Wit::StaticMethod => TokenRole::StaticMethod,
-        Wit::AbstractMethod => TokenRole::AbstractMethod,
-        Wit::MethodCall => TokenRole::MethodCall,
-        Wit::Variable => TokenRole::Variable,
-        Wit::Parameter => TokenRole::Parameter,
-        Wit::Property => TokenRole::Property,
-        Wit::Constant => TokenRole::Constant,
-        Wit::Annotation => TokenRole::Annotation,
-        Wit::TypeParameter => TokenRole::TypeParameter,
-        Wit::Operator => TokenRole::Operator,
-        Wit::Plain => TokenRole::Plain,
-        Wit::Tag => TokenRole::Tag,
-        Wit::TagAttribute => TokenRole::TagAttribute,
-        Wit::TagValue => TokenRole::TagValue,
-        Wit::CapturedVariable => TokenRole::CapturedVariable,
+        Sent::Keyword => TokenRole::Keyword,
+        Sent::String => TokenRole::String,
+        Sent::Number => TokenRole::Number,
+        Sent::Comment => TokenRole::Comment,
+        Sent::Type => TokenRole::Type,
+        Sent::AbstractClass => TokenRole::AbstractClass,
+        Sent::Interface => TokenRole::Interface,
+        Sent::Enum => TokenRole::Enum,
+        Sent::Function => TokenRole::Function,
+        Sent::FunctionCall => TokenRole::FunctionCall,
+        Sent::Method => TokenRole::Method,
+        Sent::StaticMethod => TokenRole::StaticMethod,
+        Sent::AbstractMethod => TokenRole::AbstractMethod,
+        Sent::MethodCall => TokenRole::MethodCall,
+        Sent::Variable => TokenRole::Variable,
+        Sent::Parameter => TokenRole::Parameter,
+        Sent::Property => TokenRole::Property,
+        Sent::Constant => TokenRole::Constant,
+        Sent::Annotation => TokenRole::Annotation,
+        Sent::TypeParameter => TokenRole::TypeParameter,
+        Sent::Operator => TokenRole::Operator,
+        Sent::Plain => TokenRole::Plain,
+        Sent::Tag => TokenRole::Tag,
+        Sent::TagAttribute => TokenRole::TagAttribute,
+        Sent::TagValue => TokenRole::TagValue,
+        Sent::CapturedVariable => TokenRole::CapturedVariable,
     }
 }
 
@@ -842,10 +843,10 @@ mod tests {
 
         fn start_with(&self, depth: &str) -> Result<Started> {
             let options = ServerOptions::from([("depth".to_owned(), depth.to_owned())]);
-            let data = Some(self.cache.path().join(DATA));
+            let folder = Some(self.cache.path().to_path_buf());
             block_on(
                 self.servers
-                    .start(self.worktree.path(), "test-server", &options, data),
+                    .start(self.worktree.path(), "test-server", &options, folder),
             )
         }
     }
@@ -1062,6 +1063,49 @@ mod tests {
         wait_for(&mut events, |event| {
             matches!(event, FileEvent::Stopped(_)).then_some(())
         });
+    }
+
+    #[test]
+    fn a_server_reads_files_from_threads_of_its_own() {
+        let fixture = Fixture::new();
+        fixture.write("src/main.rs", "on disk");
+        let Started { session, .. } = fixture.start();
+        let text = snapshot(&SourceId::default(), 0, "threads");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+        assert_eq!(hover.markdown, "read 7,7,7,7\ncores: true");
+    }
+
+    #[test]
+    fn a_thread_that_traps_stops_the_server_and_says_why() {
+        let fixture = Fixture::new();
+        let Started { session, stopped } = fixture.start();
+        // Its main thread waits on the one that traps, so only being woken stops it.
+        let text = snapshot(&SourceId::default(), 0, "thread-trap");
+        let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
+        assert!(block_on(file.hover(0)).is_err());
+        let reason = block_on(stopped).unwrap();
+        assert!(reason.starts_with("It failed: thread 1 failed"), "{reason}");
+        assert!(!session.is_running());
+        wait_for(&mut events, |event| {
+            matches!(event, FileEvent::Stopped(_)).then_some(())
+        });
+    }
+
+    #[test]
+    fn a_compiled_module_is_kept_for_the_next_run() {
+        let fixture = Fixture::new();
+        drop(fixture.start());
+        let compiled = fixture.cache.path().join(COMPILED);
+        let kept: Vec<_> = fs::read_dir(&compiled).unwrap().flatten().collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].path().extension().is_some_and(|ext| ext == "cwasm"));
+        // Another run loads it rather than compiling.
+        let module = crate::fixtures::test_module();
+        Runtime::new()
+            .unwrap()
+            .compile(&module, Some(&compiled))
+            .unwrap();
     }
 
     #[test]

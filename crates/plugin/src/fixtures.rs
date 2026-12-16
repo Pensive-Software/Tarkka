@@ -1,4 +1,4 @@
-//! A tiny plugin, built for wasm32-wasip2 from `fixtures/test-plugin`, for tests to install. See
+//! A tiny plugin, built for wasm32-wasip1-threads from `fixtures/test-plugin`, for tests to install. See
 //! its `src/lib.rs` for what its language server does.
 
 use std::{
@@ -15,13 +15,13 @@ pub fn install_test_plugin(plugins: &Path) -> PathBuf {
     fs::create_dir_all(&folder).expect("the plugin's folder can be made");
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/test-plugin");
     fs::copy(source.join("plugin.toml"), folder.join("plugin.toml")).expect("a manifest");
-    fs::copy(test_component(), folder.join("plugin.wasm")).expect("a component");
+    fs::copy(test_module(), folder.join("plugin.wasm")).expect("a module");
     folder
 }
 
-/// The test plugin's component, built the first time it's asked for. Building needs the
-/// wasm32-wasip2 target, which `rust-toolchain.toml` installs.
-pub fn test_component() -> PathBuf {
+/// The test plugin's module, built the first time it's asked for. Building needs the
+/// wasm32-wasip1-threads target, which `rust-toolchain.toml` installs.
+pub fn test_module() -> PathBuf {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT.get_or_init(build).clone()
 }
@@ -37,7 +37,7 @@ fn build() -> PathBuf {
             "build",
             "--quiet",
             "--target",
-            "wasm32-wasip2",
+            "wasm32-wasip1-threads",
             "--manifest-path",
         ])
         .arg(&manifest)
@@ -49,5 +49,5 @@ fn build() -> PathBuf {
         .status()
         .expect("cargo runs");
     assert!(status.success(), "the test plugin didn't build");
-    target.join("wasm32-wasip2/debug/test_plugin.wasm")
+    target.join("wasm32-wasip1-threads/debug/test_plugin.wasm")
 }
