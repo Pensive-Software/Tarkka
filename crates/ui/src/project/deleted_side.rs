@@ -105,7 +105,7 @@ impl ProjectView {
     /// Deletes the selected file, edits and all, which settles its conflict, then shows the next
     /// conflicted file.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.selected.clone() else {
+        let Some(key) = self.selected().cloned() else {
             return;
         };
         if !self.trusted_or_ask(cx) {
@@ -130,10 +130,10 @@ impl ProjectView {
                 if let Some(document) = document.filter(|_| deleted) {
                     document.update(cx, |document, cx| document.discard_edits(cx));
                 }
-                if deleted && this.selected.as_ref() == Some(&key) {
+                if deleted && this.selected() == Some(&key) {
                     match &next {
                         Some(next) => this.select_uncommitted_path(next, cx),
-                        None => this.reselect_if_gone(cx),
+                        None => this.close_gone_files(cx),
                     }
                 }
                 cx.notify();
@@ -184,7 +184,7 @@ mod tests {
     }
 
     fn selected(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> PathBuf {
-        view.read_with(cx, |view, _| view.selected.clone().unwrap().path)
+        view.read_with(cx, |view, _| view.selected().cloned().unwrap().path)
     }
 
     fn deleted_on(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<String> {

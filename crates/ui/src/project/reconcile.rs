@@ -173,7 +173,7 @@ impl ProjectView {
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.continue_rebase(worktree, cx),
-            |this, _, cx| this.reselect_if_gone(cx),
+            |this, _, cx| this.close_gone_files(cx),
             cx,
         );
     }
@@ -186,7 +186,7 @@ impl ProjectView {
             Some(InProgress::Rebase(_)) => self.run_git(
                 Control::Abort,
                 |projects, worktree, cx| projects.abort_rebase(worktree, cx),
-                |this, (), cx| this.reselect_if_gone(cx),
+                |this, (), cx| this.close_gone_files(cx),
                 cx,
             ),
             None => {}
