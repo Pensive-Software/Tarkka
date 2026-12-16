@@ -30,8 +30,9 @@ macro_rules! bundled {
 }
 
 /// Geist and Geist Mono ship too, so both pairings can be compared in the running app.
-const BUNDLED: [&[u8]; 10] = bundled![
+const BUNDLED: [&[u8]; 11] = bundled![
     "inter/Inter-Regular.ttf",
+    "inter/Inter-Italic.ttf",
     "inter/Inter-Medium.ttf",
     "inter/Inter-SemiBold.ttf",
     "jetbrains-mono/JetBrainsMono-Regular.ttf",
