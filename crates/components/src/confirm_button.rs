@@ -11,7 +11,9 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, child_id, outcome,
+    Callback, Icon, IconName, OnClick as _, Spinner, Tone,
+    animation::{SizedWhile as _, phase},
+    callback, child_id, outcome,
     tooltip::text_tooltip,
     transition::{mix, transition},
 };
@@ -337,10 +339,7 @@ fn label(
         Animation::new(total),
         move |label, delta| {
             let elapsed = total.mul_f32(delta);
-            let progress = |since: Duration, over: Duration| {
-                let into = elapsed.saturating_sub(since).as_secs_f32() / over.as_secs_f32();
-                ease(into.min(1.))
-            };
+            let progress = |since, over| ease(phase(elapsed, since, over));
             let (shown, slid) = match change {
                 Change::Appears => (
                     progress(LABEL_LAG, LABEL_FADE),
@@ -352,15 +351,11 @@ fn label(
                 ),
                 Change::Swaps => (1., 1.),
             };
-            let label = label.opacity(shown).pl(gap + SLIDE * (1. - slid));
-            match (delta < 1., change) {
-                (true, _) | (false, Change::Leaves) => {
-                    let stretched = progress(Duration::ZERO, STRETCH);
-                    label.w(from + (width - from) * stretched)
-                }
-                // Let go of the width once it's reached, so the label keeps its own.
-                (false, _) => label,
-            }
+            let stretched = progress(Duration::ZERO, STRETCH);
+            label.opacity(shown).pl(gap + SLIDE * (1. - slid)).w_while(
+                delta < 1. || matches!(change, Change::Leaves),
+                from + (width - from) * stretched,
+            )
         },
     );
     Some(label.into_any_element())

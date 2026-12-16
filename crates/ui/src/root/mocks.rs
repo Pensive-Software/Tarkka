@@ -54,34 +54,46 @@ fn stashes(projects: Projects, window: &mut Window, cx: &mut App) -> AnyView {
     view.into()
 }
 
-/// Harbor's window on the worktrees agents left behind, with the palette open on `worktree:`
-/// and set up by `setup`.
+/// Harbor's window with the palette open on `worktree:` and set up by `setup`.
 fn worktrees(
     setup: fn(&mut PaletteView, &mut Context<PaletteView>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
-    let palette = view.update(cx, |tarkka, cx| {
-        tarkka.open_palette_scoped(Keyword::Worktree, window, cx);
-        tarkka.palette.clone()
-    });
-    // After the palette hears its query was cleared, which puts the selection back on top.
-    cx.defer(move |cx| palette.update(cx, setup));
-    view.into()
+    harbor(
+        |tarkka, window, cx| tarkka.open_palette_scoped(Keyword::Worktree, window, cx),
+        setup,
+        window,
+        cx,
+    )
 }
 
-/// Harbor's window on the worktrees agents left behind, with `menu` open under the title bar and
-/// set up by `setup`.
+/// Harbor's window with `menu` open under the title bar and set up by `setup`.
 fn title_menu(
     menu: TitleMenu,
     setup: fn(&mut PaletteView, &mut Context<PaletteView>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
+    harbor(
+        move |tarkka, window, cx| tarkka.open_menu(menu, window, cx),
+        setup,
+        window,
+        cx,
+    )
+}
+
+/// Harbor's window on the worktrees agents left behind, with the palette `open` shows and set up
+/// by `setup`.
+fn harbor(
+    open: impl FnOnce(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
+    setup: fn(&mut PaletteView, &mut Context<PaletteView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
     let palette = view.update(cx, |tarkka, cx| {
-        tarkka.open_menu(menu, window, cx);
+        open(tarkka, window, cx);
         tarkka.palette.clone()
     });
     // After the palette hears its query was cleared, which puts the selection back on top.

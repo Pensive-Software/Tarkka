@@ -29,9 +29,8 @@ impl ProjectView {
         let upstream = changes.upstream.as_ref();
         let behind = upstream.map_or(0, |upstream| upstream.behind);
         let ahead = changes.ahead_of_upstream();
-        // It stays while its outcome shows, though its count is gone by then.
         let offered = behind > 0 && changes.can_merge();
-        if !offered && self.notice.on(Control::Pull).is_none() {
+        if !self.shows(Control::Pull, offered) {
             return None;
         }
         let diverged = offered && ahead > 0;
@@ -94,8 +93,7 @@ impl ProjectView {
             None => None,
         };
         let aborting = self.is_running(Control::Abort, cx);
-        // It stays while its outcome shows, though nothing is left to abort by then.
-        if what.is_none() && !aborting && self.notice.on(Control::Abort).is_none() {
+        if !self.shows(Control::Abort, what.is_some() || aborting) {
             return None;
         }
         let state = match self.notice.tone(Control::Abort) {

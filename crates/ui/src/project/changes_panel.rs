@@ -633,23 +633,19 @@ impl ProjectView {
             )
             .children(self.render_abort(changes, cx))
             .children(self.render_pull(changes, cx))
-            // It stays while its outcome shows, though its count is gone by then.
-            .when(
-                ahead > 0 || self.notice.on(Control::Push).is_some(),
-                |header| {
-                    header.child(
-                        self.with_notice(
-                            Control::Push,
-                            self.result_button("push", Control::Push, ahead.to_string())
-                                .icon(IconName::ArrowUpFromLine)
-                                .small()
-                                .busy(self.is_running(Control::Push, cx))
-                                .on_click(self.on_sync(Control::Push, cx)),
-                            cx,
-                        ),
-                    )
-                },
-            )
+            .when(self.shows(Control::Push, ahead > 0), |header| {
+                header.child(
+                    self.with_notice(
+                        Control::Push,
+                        self.result_button("push", Control::Push, ahead.to_string())
+                            .icon(IconName::ArrowUpFromLine)
+                            .small()
+                            .busy(self.is_running(Control::Push, cx))
+                            .on_click(self.on_sync(Control::Push, cx)),
+                        cx,
+                    ),
+                )
+            })
             .children(self.header_tooltip())
     }
 

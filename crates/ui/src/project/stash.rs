@@ -130,24 +130,21 @@ impl ProjectView {
                             .child(format!("{count} on this branch")),
                     ),
             )
-            .when(
-                changes.can_apply_stash() || self.notice.on(control).is_some(),
-                |row| {
-                    row.child(
-                        self.with_notice(
-                            control,
-                            self.result_button("pop", control, "Pop")
-                                .style(ButtonStyle::Outline)
-                                .small()
-                                .busy(busy)
-                                .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                                    this.use_stash(StashVerb::Pop, sha.clone(), cx)
-                                })),
-                            cx,
-                        ),
-                    )
-                },
-            )
+            .when(self.shows(control, changes.can_apply_stash()), |row| {
+                row.child(
+                    self.with_notice(
+                        control,
+                        self.result_button("pop", control, "Pop")
+                            .style(ButtonStyle::Outline)
+                            .small()
+                            .busy(busy)
+                            .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                                this.use_stash(StashVerb::Pop, sha.clone(), cx)
+                            })),
+                        cx,
+                    ),
+                )
+            })
             .into_any_element()
     }
 }

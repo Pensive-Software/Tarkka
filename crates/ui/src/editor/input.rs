@@ -10,8 +10,7 @@ use super::Editor;
 use crate::text_editing::utf16;
 
 impl Editor {
-    /// `range`, counted in UTF-16, as bytes.
-    fn bytes(&self, range: Option<Range<usize>>, cx: &App) -> Option<Range<usize>> {
+    fn range_from_utf16(&self, range: Option<Range<usize>>, cx: &App) -> Option<Range<usize>> {
         Some(utf16::range_from_utf16(self.text(cx)?, &range?))
     }
 }
@@ -49,7 +48,7 @@ impl EntityInputHandler for Editor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(range) = self.bytes(Some(range_utf16), cx) {
+        if let Some(range) = self.range_from_utf16(Some(range_utf16), cx) {
             self.selection.select(range);
             self.goal = None;
             cx.notify();
@@ -81,7 +80,7 @@ impl EntityInputHandler for Editor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = self.bytes(range_utf16, cx);
+        let range = self.range_from_utf16(range_utf16, cx);
         self.insert(range, new_text, cx);
     }
 
@@ -96,7 +95,9 @@ impl EntityInputHandler for Editor {
         if !self.editable(cx) {
             return;
         }
-        let range = self.selection.replaced(self.bytes(range_utf16, cx));
+        let range = self
+            .selection
+            .replaced(self.range_from_utf16(range_utf16, cx));
         self.insert(Some(range.clone()), new_text, cx);
         let Some(text) = self.text(cx) else {
             return;

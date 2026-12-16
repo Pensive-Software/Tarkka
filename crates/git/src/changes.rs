@@ -189,9 +189,9 @@ fn tracking(cli: &Runner<'_>, branch: &str) -> Result<Option<Tracking>> {
         return Ok(None);
     };
     // The upstream is configured but hasn't been fetched yet.
-    let Some(reference) = resolve(cli, &reference) else {
+    if !exists(cli, &reference) {
         return Ok(None);
-    };
+    }
     let range = format!("HEAD..{reference}");
     let behind = text(Some(cli.git(&["rev-list", "--count", &range, "--"])?))
         .and_then(|count| count.parse().ok())
@@ -249,16 +249,13 @@ fn base_refs(cli: &Runner<'_>, remote: &str, name: &str) -> Option<(String, Vec<
     // A name such as `main:README` resolves too, to a file, so only a commit counts.
     references.retain(|reference| {
         let commit = format!("{reference}^{{commit}}");
-        resolve(cli, &commit).is_some()
+        exists(cli, &commit)
     });
     (!references.is_empty()).then(|| (name.to_owned(), references))
 }
 
-/// `reference` if it exists.
-fn resolve(cli: &Runner<'_>, reference: &str) -> Option<String> {
-    cli.git(&["rev-parse", "-q", "--verify", reference])
-        .is_ok()
-        .then(|| reference.to_owned())
+fn exists(cli: &Runner<'_>, reference: &str) -> bool {
+    cli.git(&["rev-parse", "-q", "--verify", reference]).is_ok()
 }
 
 pub(crate) fn versions(
@@ -297,7 +294,7 @@ fn committed_version(
 ) -> Result<(Version, FileOrigin)> {
     let resolved = match cli.git(&["rev-parse", "--verify", &format!("{revision}^{{commit}}")]) {
         Ok(output) => String::from_utf8(output)?.trim().to_owned(),
-        Err(_) if resolve(cli, revision).is_none() => {
+        Err(_) if !exists(cli, revision) => {
             return Ok((Version::Missing, FileOrigin::Commit(None)));
         }
         Err(error) => return Err(error),
@@ -335,7 +332,7 @@ fn blob(cli: &Runner<'_>, revision: &str, path: &Path) -> Result<Version> {
         path.into(),
     ]) {
         Ok(listed) => listed,
-        Err(_) if resolve(cli, revision).is_none() => return Ok(Version::Missing),
+        Err(_) if !exists(cli, revision) => return Ok(Version::Missing),
         Err(error) => return Err(error),
     };
     // Nothing listed means the revision has no file at `path`.

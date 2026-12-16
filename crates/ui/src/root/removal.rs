@@ -86,30 +86,20 @@ mod tests {
     use std::path::Path;
 
     use components::PaletteEntry;
-    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-    use model::{
-        Checkout, TrustedRepositories,
-        fixtures::{self, HARBOR},
-    };
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use model::{Checkout, TrustedRepositories, fixtures::HARBOR};
 
     use super::*;
-    use crate::palette::{Action, Keyword};
+    use crate::{
+        palette::{Action, Keyword},
+        test_support::harbor_window,
+    };
 
     const ROOT: &str = "~/code/harbor";
     /// On `fix/tooltip-clip`, which is merged and has nothing uncommitted. The list's third row.
     const MERGED: &str = "~/code/harbor-wt/tooltip-clip";
     /// On `agent/settings-search`, with uncommitted files and commits master lacks. The second.
     const SEARCH: &str = "~/code/harbor-wt/settings-search";
-
-    /// Harbor's window on the worktrees agents left behind.
-    fn harbor(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-        crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::leftover_projects());
-        let (view, cx) =
-            cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
-        cx.run_until_parked();
-        (view, cx)
-    }
 
     fn list_worktrees(view: &Entity<Tarkka>, cx: &mut VisualTestContext) {
         view.update_in(cx, |view, window, cx| {
@@ -163,7 +153,7 @@ mod tests {
     fn a_merged_worktree_goes_at_once_with_its_branch_and_the_list_stays_open(
         cx: &mut TestAppContext,
     ) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         cx.simulate_keystrokes("down down shift-delete");
         cx.run_until_parked();
@@ -175,7 +165,7 @@ mod tests {
 
     #[gpui::test]
     fn a_worktree_with_uncommitted_files_asks_and_goes_on_enter(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         cx.simulate_keystrokes("down shift-delete");
         cx.run_until_parked();
@@ -204,7 +194,7 @@ mod tests {
     fn a_deleted_worktrees_row_folds_shut_and_the_branch_it_kept_opens_below(
         cx: &mut TestAppContext,
     ) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         let worktrees = "Worktrees in harbor";
         let search = Action::Open {
@@ -242,7 +232,7 @@ mod tests {
 
     #[gpui::test]
     fn moving_off_a_row_that_asks_takes_the_question_back(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         cx.simulate_keystrokes("down shift-delete down up enter");
         cx.run_until_parked();
@@ -256,7 +246,7 @@ mod tests {
 
     #[gpui::test]
     fn a_click_off_the_question_only_takes_it_back(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         // On the row's name, clear of its trash.
         let click_row = |row: &'static str, cx: &mut VisualTestContext| {
@@ -287,7 +277,7 @@ mod tests {
 
     #[gpui::test]
     fn enter_is_no_answer_once_the_row_that_asked_is_gone(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         list_worktrees(&view, cx);
         cx.simulate_keystrokes("down shift-delete");
         // Something else deletes it first, so the merged worktree takes its row.
@@ -306,7 +296,7 @@ mod tests {
 
     #[gpui::test]
     fn deleting_in_an_untrusted_repository_asks_for_trust(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         view.update(cx, |tarkka, cx| {
             tarkka.projects.update(cx, |projects, cx| {
                 projects.set_trusted_repositories(TrustedRepositories::default(), cx)
@@ -331,7 +321,7 @@ mod tests {
 
     #[gpui::test]
     fn a_window_on_a_worktree_that_is_deleted_moves_to_the_main_one(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         view.update_in(cx, |tarkka, window, cx| {
             tarkka.show_worktree(HARBOR, MERGED.into(), window, cx)
         });

@@ -10,7 +10,10 @@ use gpui::{
 use theme::{ColorRole, Density, Dp, IconSize, Theme, Typeset, dp, faded};
 
 use super::KeyHint;
-use crate::{Icon, IconName, Kbd};
+use crate::{
+    Icon, IconName, Kbd,
+    animation::{SizedWhile as _, phase},
+};
 
 /// What sits at the start of a row.
 #[derive(Clone)]
@@ -402,11 +405,7 @@ pub(super) fn moving(row: Stateful<Div>, moving: Moving) -> AnyElement {
         highlight,
     } = moving;
     let ease = ease_out_quint();
-    // How far `elapsed` is through the part of a motion that starts at `since` and lasts `over`.
-    let part = move |elapsed: Duration, since: Duration, over: Duration| {
-        let into = elapsed.saturating_sub(since).as_secs_f32() / over.as_secs_f32();
-        ease(into.min(1.))
-    };
+    let part = move |elapsed, since, over| ease(phase(elapsed, since, over));
     match motion {
         None => row.into_any_element(),
         Some(Motion::Leaving(id)) => row
@@ -432,11 +431,7 @@ pub(super) fn moving(row: Stateful<Div>, moving: Moving) -> AnyElement {
                         Some(fill) => row.bg(faded(fill, 1. - cleared)),
                         None => row,
                     };
-                    // Let go of the height once it's reached, so the row keeps its own.
-                    match opened < 1. {
-                        true => row.h(height * opened),
-                        false => row,
-                    }
+                    row.h_while(opened < 1., height * opened)
                 })
                 .into_any_element()
         }
