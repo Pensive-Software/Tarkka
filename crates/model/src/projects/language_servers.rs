@@ -195,7 +195,7 @@ impl Projects {
             .collect();
         let documents: Vec<_> = self
             .open_documents()
-            .map(|(worktree, _, document)| (worktree.to_path_buf(), document.clone()))
+            .map(|(worktree, _, document)| (worktree.to_path_buf(), document))
             .collect();
         for (worktree, document) in documents {
             let chosen = self.chosen_servers(&worktree);
@@ -221,7 +221,7 @@ impl Projects {
     pub(super) fn attach_language_servers(&mut self, cx: &mut Context<Self>) {
         let documents: Vec<_> = self
             .open_documents()
-            .map(|(worktree, _, document)| (worktree.to_path_buf(), document.clone()))
+            .map(|(worktree, _, document)| (worktree.to_path_buf(), document))
             .collect();
         for (worktree, document) in documents {
             self.attach_language_server(&worktree, &document, cx);
@@ -289,7 +289,7 @@ impl Projects {
         let documents: Vec<_> = self
             .open_documents()
             .filter(|(worktree, _, _)| self.trust(worktree) == Trust::Restricted)
-            .map(|(_, _, document)| document.clone())
+            .map(|(_, _, document)| document)
             .collect();
         for document in documents {
             document.update(cx, |document, cx| document.detach_language_server(cx));
@@ -513,19 +513,16 @@ mod tests {
                 source: Source::Uncommitted,
                 path: path.into(),
             };
-            projects
+            let document = projects
                 .update(cx, |projects, cx| {
                     projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
                 })
                 .await
-                .unwrap();
+                .document()
+                .unwrap()
+                .clone();
             cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                projects
-                    .document(Path::new(TARKKA_ROOT), &key)
-                    .unwrap()
-                    .clone()
-            })
+            document
         };
         // Lets the oldest start still waiting finish.
         let release = || servers.gates.lock().unwrap().remove(0).send(()).unwrap();
@@ -577,17 +574,15 @@ mod tests {
             source: Source::Uncommitted,
             path: SYNTAX_SAMPLE.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        let document = projects.read_with(cx, |projects, _| {
-            let document = projects.document(Path::new(TARKKA_ROOT), &key);
-            document.unwrap().clone()
-        });
         let server = |cx: &mut TestAppContext| {
             document.read_with(cx, |document, _| {
                 document.language_server().map(str::to_owned)
@@ -638,17 +633,15 @@ mod tests {
             source: Source::Uncommitted,
             path: SYNTAX_SAMPLE.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        let document = projects.read_with(cx, |projects, _| {
-            let document = projects.document(Path::new(TARKKA_ROOT), &key);
-            document.unwrap().clone()
-        });
         let [_, java_next] = FAKE_JAVA_SERVERS;
         let choose = |indexing: &str, cx: &mut TestAppContext| {
             let choices = ServerChoices {

@@ -219,7 +219,7 @@ impl Document {
             syntax: syntax::DocumentSyntax::default(),
             semantic: semantic::DocumentSemantic::default(),
             history: History::default(),
-            saves: Queue::default(),
+            saves: Queue::notifying_when_idle(),
             save_timer: None,
             git,
         }
@@ -321,6 +321,11 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// Whether a save is queued or running. Dropping the document would cancel it.
+    pub fn is_saving(&self) -> bool {
+        self.saves.is_busy()
+    }
+
     /// Drops the save auto-save is waiting to make, for a file about to be deleted. The edits
     /// stay unsaved, and the next one waits again.
     pub fn cancel_pending_save(&mut self) {
@@ -329,9 +334,10 @@ impl Document {
 
     /// Lets go of the edits that aren't saved, writing nothing, for a file that was deleted.
     /// The text stays until the file is read again.
-    pub fn discard_edits(&mut self) {
+    pub fn discard_edits(&mut self, cx: &mut Context<Self>) {
         self.cancel_pending_save();
         self.saved_revision = self.revision;
+        cx.notify();
     }
 
     /// Whether the file changed on disk while it had edits, so saving would overwrite someone
@@ -734,13 +740,7 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
+        let document = open.await.document().unwrap().clone();
         (document, git)
     }
 

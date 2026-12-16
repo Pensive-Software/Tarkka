@@ -24,7 +24,7 @@ pub use amend::Amended;
 use anyhow::{Result, anyhow, bail};
 use changes::ChangesRead;
 pub use discard::Discarded;
-pub use documents::Opened;
+pub use documents::{Opened, Opening};
 use futures::future::Shared;
 use gpui::{Context, EventEmitter, SharedString, Task};
 pub use language_servers::ServerChoices;
@@ -212,9 +212,8 @@ struct WorktreeState {
     /// How many of the base's commits the changes are read with.
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,
-    /// Files that have been shown. They stay open, so edits that aren't saved survive switching
-    /// files, and one being opened makes a second request wait for it.
-    documents: HashMap<FileKey, Load<Opened>>,
+    /// Files open as documents, or being read as one.
+    documents: HashMap<FileKey, documents::Entry>,
     /// Discards that can still be undone, oldest first.
     discarded: Vec<discard::Pending>,
     /// The amend that can still be undone.

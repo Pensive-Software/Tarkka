@@ -189,13 +189,13 @@ impl Projects {
         count > before
     }
 
-    fn start_read(&mut self, worktree: &Path) -> Ticket<ChangesRead> {
+    pub(super) fn start_read(&mut self, worktree: &Path) -> Ticket<ChangesRead> {
         self.worktree_state_mut(worktree).reads.advance()
     }
 
     /// Caches what read `ticket` found, unless a newer read started since, or it failed after
     /// changes were read. Returns whether it did.
-    fn finish_read(
+    pub(super) fn finish_read(
         &mut self,
         worktree: &Path,
         ticket: Ticket<ChangesRead>,

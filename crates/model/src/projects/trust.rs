@@ -361,19 +361,15 @@ mod tests {
             source: Source::Uncommitted,
             path: LANGUAGE_SAMPLE.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        let document = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
         (projects, document)
     }
 
@@ -570,7 +566,8 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(root.clone(), committed.clone(), cx)
         });
-        open.await.unwrap();
+        let opened = open.await;
+        assert!(opened.document().is_some());
         let read_with =
             || [None, Some(committed.path.as_path())].map(|file| git.read_with(&root, file));
         assert_eq!(read_with(), [Some(Trust::Restricted); 2]);

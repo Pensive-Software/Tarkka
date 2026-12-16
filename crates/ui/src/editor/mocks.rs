@@ -349,10 +349,10 @@ fn open(
     });
     let editor = cx.new(|cx| {
         cx.spawn_in(window, async move |editor, cx| {
-            open.await.expect("the sample opens");
+            let document = open.await.document().cloned();
+            assert!(document.is_some(), "the sample opens");
             editor
                 .update_in(cx, |editor: &mut Editor, window, cx| {
-                    let document = projects.read(cx).document(Path::new(root), &key).cloned();
                     editor.set_mode(mode, cx);
                     editor.set_document(document, cx);
                     then(editor, &projects, window, cx);
