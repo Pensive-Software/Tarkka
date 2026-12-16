@@ -21,6 +21,7 @@ mod new_file;
 mod reconcile;
 mod side_panel;
 mod stash;
+mod tab_menu;
 pub(crate) mod tab_options;
 mod tabs;
 mod tree;
@@ -53,6 +54,7 @@ pub(crate) use self::tabs::TabItem;
 use self::{
     changes_panel::ChangesPanel,
     files_panel::FilesPanel,
+    tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId, Tabs},
 };
@@ -61,6 +63,7 @@ use crate::{
     control_notice::ControlNotice,
     editor::{ConflictStep, ConflictsPassed, Editor, Mode, OpenDefinition},
     key_binding,
+    popover::Popover,
     rail_gear::{GearClicked, rail_gear},
     text_input::TextInput,
     view_callback_with,
@@ -242,6 +245,7 @@ pub struct ProjectView {
     files_panel: FilesPanel,
     /// The files and other things open in the main view, and which one shows.
     tabs: Tabs,
+    tab_menu: Popover<TabMenu>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the first change.
     emptied: bool,
@@ -354,6 +358,7 @@ impl ProjectView {
             changes_panel,
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
+            tab_menu: Popover::default(),
             emptied: false,
             selected_symbol: None,
             hovered: None,
@@ -2164,5 +2169,45 @@ mod tests {
             view.worktree_state.read(cx).document(&first).is_some()
         });
         assert!(!open, "nothing holds the file shown before");
+    }
+
+    /// Picks the `item`th entry of the menu on the tab at `tab`.
+    fn pick_from_tab_menu(
+        view: &Entity<ProjectView>,
+        tab: usize,
+        item: usize,
+        cx: &mut VisualTestContext,
+    ) {
+        view.update_in(cx, |view, window, cx| {
+            view.open_tab_menu(tab, Point::default(), window, cx);
+            view.pick_tab_item(item, window, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    async fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(
+        cx: &mut TestAppContext,
+    ) {
+        const OTHERS: usize = 1;
+        const TO_THE_RIGHT: usize = 2;
+        const SAVED: usize = 3;
+        let (view, _, _, cx) = project_window(cx).await;
+        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
+        for key in &keys[1..] {
+            select(&view, key, cx);
+        }
+        view.update(cx, |view, cx| {
+            let document = view.worktree_state.read(cx).document(&keys[1]).unwrap();
+            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
+        });
+
+        pick_from_tab_menu(&view, 2, TO_THE_RIGHT, cx);
+        assert_eq!(open_tabs(&view, cx), keys[..3].to_vec());
+        pick_from_tab_menu(&view, 0, SAVED, cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[1].clone()]);
+        select(&view, &keys[3], cx);
+        pick_from_tab_menu(&view, 1, OTHERS, cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[3].clone()]);
     }
 }
