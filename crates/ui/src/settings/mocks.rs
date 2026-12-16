@@ -15,6 +15,8 @@ use crate::mock_window;
 const PALETTE: usize = 1;
 /// The Editor category, with one page.
 const EDITOR: usize = 2;
+/// The Editor category's Tabs page, declared after its own.
+const EDITOR_TABS: usize = 3;
 /// The Languages category's Java page, the sample servers' second, with a choice of two.
 const JAVA: Spot = Spot {
     category: 3,
@@ -147,6 +149,22 @@ pub(crate) fn mocks() -> Vec<Mock> {
                         Spot {
                             category: EDITOR,
                             page: 0,
+                        },
+                        None,
+                        cx,
+                    )
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "tabs", |w, cx| {
+            window(
+                |view, cx| {
+                    view.jump_to(
+                        Spot {
+                            category: EDITOR,
+                            page: EDITOR_TABS,
                         },
                         None,
                         cx,
