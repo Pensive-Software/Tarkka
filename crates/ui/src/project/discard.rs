@@ -116,6 +116,7 @@ impl ProjectView {
         }
         let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
         self.close_tabs(shown, cx);
+        self.show_first_if_none(cx);
     }
 
     /// Brings back the discard whose stash is at `sha`, and shows its first file again.
