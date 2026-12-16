@@ -66,19 +66,40 @@ impl Terminal {
         self.emulator.screen()
     }
 
+    /// What runs, such as zsh. None while it starts, or if it didn't.
+    pub fn program(&self) -> Option<&SharedString> {
+        self.program.as_ref()
+    }
+
     /// The title the program set, or else the program's name, such as zsh. None while it starts.
     pub fn title(&self) -> Option<SharedString> {
         let title = self.emulator.title().cloned();
         title.or_else(|| self.program.clone())
     }
 
-    /// Sends `bytes` as if they were typed. Once the shell has ended they go nowhere.
-    pub fn write(&mut self, bytes: &[u8]) {
+    /// Sends `bytes` as if they were typed, showing the newest output again. Once the shell has
+    /// ended they go nowhere.
+    pub fn write(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        if self.emulator.scrolled_back() > 0 {
+            self.emulator.scroll_back(0);
+            cx.notify();
+        }
         if let Some(process) = &self.process {
             process.write(bytes).ok();
         } else if self.status == TerminalStatus::Starting {
             self.typed.extend_from_slice(bytes);
         }
+    }
+
+    /// Scrolls `lines` toward older output, or toward newer output for a negative count.
+    pub fn scroll(&mut self, lines: isize, cx: &mut Context<Self>) {
+        let back = self.emulator.scrolled_back().saturating_add_signed(lines);
+        self.emulator.scroll_back(back);
+        cx.notify();
+    }
+
+    pub fn size(&self) -> GridSize {
+        self.size
     }
 
     pub fn resize(&mut self, size: GridSize, cx: &mut Context<Self>) {
@@ -214,14 +235,21 @@ mod tests {
     }
 
     fn typed(terminal: &Entity<Terminal>, text: &str, cx: &mut TestAppContext) {
-        terminal.update(cx, |terminal, _| terminal.write(text.as_bytes()));
+        terminal.update(cx, |terminal, cx| terminal.write(text.as_bytes(), cx));
         cx.run_until_parked();
     }
 
     fn lines(terminal: &Entity<Terminal>, cx: &mut TestAppContext) -> Vec<String> {
         terminal.read_with(cx, |terminal, _| {
-            let contents = terminal.screen().contents();
-            contents.lines().map(str::to_owned).collect()
+            let rows = terminal
+                .screen()
+                .rows(0, SIZE.cols)
+                .map(|row| row.trim_end().to_owned());
+            let mut rows: Vec<_> = rows.collect();
+            while rows.last().is_some_and(String::is_empty) {
+                rows.pop();
+            }
+            rows
         })
     }
 
@@ -230,7 +258,7 @@ mod tests {
         let terminal = terminal(TARKKA_ROOT, cx);
         cx.run_until_parked();
         typed(&terminal, "echo hello\r", cx);
-        assert_eq!(lines(&terminal, cx), ["❯ echo hello", "hello", "❯ "]);
+        assert_eq!(lines(&terminal, cx), ["❯ echo hello", "hello", "❯"]);
         terminal.read_with(cx, |terminal, _| {
             assert_eq!(terminal.status(), &TerminalStatus::Running);
             assert_eq!(terminal.title().as_deref(), Some("zsh"));
@@ -248,6 +276,20 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typing_shows_the_newest_output_again(cx: &mut TestAppContext) {
+        let terminal = terminal(TARKKA_ROOT, cx);
+        cx.run_until_parked();
+        typed(&terminal, "cargo test\r", cx);
+        let newest = lines(&terminal, cx);
+        terminal.update(cx, |terminal, cx| terminal.scroll(3, cx));
+        let scrolled = lines(&terminal, cx);
+        assert_ne!(scrolled, newest);
+        assert_eq!(scrolled[3..6], newest[..3]);
+        typed(&terminal, "e", cx);
+        assert_eq!(lines(&terminal, cx).last().unwrap(), "❯ e");
+    }
+
+    #[gpui::test]
     fn an_exited_shell_restarts_on_an_empty_screen(cx: &mut TestAppContext) {
         let terminal = terminal(TARKKA_ROOT, cx);
         cx.run_until_parked();
@@ -261,7 +303,7 @@ mod tests {
         });
         terminal.update(cx, |terminal, cx| terminal.restart(cx));
         cx.run_until_parked();
-        assert_eq!(lines(&terminal, cx), ["❯ "]);
+        assert_eq!(lines(&terminal, cx), ["❯"]);
         terminal.read_with(cx, |terminal, _| {
             assert_eq!(terminal.status(), &TerminalStatus::Running);
         });

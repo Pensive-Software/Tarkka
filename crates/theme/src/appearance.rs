@@ -394,6 +394,8 @@ fn build(scope: Scope, cx: &App) -> (Theme, Density, Vec<String>) {
         let size = size as f32;
         density.code.size = dp(size);
         density.code.line_height = dp((size * 1.5).round());
+        density.terminal.size = dp(size);
+        density.terminal.line_height = dp((size * 1.3).round());
     }
     (theme, density, problems)
 }

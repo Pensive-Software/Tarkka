@@ -38,6 +38,16 @@ impl Emulator {
         std::mem::take(&mut self.parser.callbacks_mut().answers)
     }
 
+    /// How many lines back from the newest output the screen shows.
+    pub fn scrolled_back(&self) -> usize {
+        self.parser.screen().scrollback()
+    }
+
+    /// Shows the screen `lines` back from the newest output, as far back as it keeps.
+    pub fn scroll_back(&mut self, lines: usize) {
+        self.parser.screen_mut().set_scrollback(lines);
+    }
+
     pub fn resize(&mut self, size: GridSize) {
         let (rows, cols) = cells(size);
         self.parser.set_size(rows, cols);
