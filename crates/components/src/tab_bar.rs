@@ -118,6 +118,8 @@ impl TabBar {
     }
 }
 
+impl FluentBuilder for Tab {}
+
 impl Tab {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {

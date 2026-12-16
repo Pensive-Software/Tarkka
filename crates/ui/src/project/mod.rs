@@ -21,6 +21,7 @@ mod new_file;
 mod reconcile;
 mod side_panel;
 mod stash;
+mod tabs;
 mod tree;
 mod tree_menu;
 mod undo_line;
@@ -47,7 +48,12 @@ use settings::Scope;
 use strum::VariantArray;
 use theme::Dp;
 
-use self::{changes_panel::ChangesPanel, files_panel::FilesPanel};
+pub(crate) use self::tabs::TabItem;
+use self::{
+    changes_panel::ChangesPanel,
+    files_panel::FilesPanel,
+    tabs::{FileTab, Tab, TabId, Tabs},
+};
 use crate::{
     PANEL, clear_after,
     control_notice::ControlNotice,
@@ -232,11 +238,11 @@ pub struct ProjectView {
     worktree_state: Entity<WorktreeState>,
     changes_panel: ChangesPanel,
     files_panel: FilesPanel,
-    selected: Option<FileKey>,
-    /// The selected file as opened, or being opened. Holding it keeps its document open.
-    opened: Option<(FileKey, Load<Opened>)>,
-    /// Waits for the selected file to open.
-    opening: Option<Task<()>>,
+    /// The files and other things open in the main view, and which one shows.
+    tabs: Tabs,
+    /// Whether the user closed every tab, which leaves the main view empty until they select a
+    /// file, rather than showing the first change.
+    emptied: bool,
     /// A symbol of the selected file, picked in the symbol layout.
     selected_symbol: Option<usize>,
     hovered: Option<FileKey>,
@@ -345,9 +351,8 @@ impl ProjectView {
             worktree_state,
             changes_panel,
             files_panel: FilesPanel::new(cx),
-            selected: None,
-            opened: None,
-            opening: None,
+            tabs: Tabs::default(),
+            emptied: false,
             selected_symbol: None,
             hovered: None,
             tooltip: None,
@@ -401,9 +406,11 @@ impl ProjectView {
     /// Follows what's read of the worktree and its project. Changes read after the view opened
     /// select their first file, as if they'd been there from the start.
     fn follow_projects(&mut self, cx: &mut Context<Self>) {
-        if self.selected.is_none() {
-            self.select_first(cx);
+        let changes = self.changes(cx);
+        for tab in self.tabs.files_mut() {
+            tab.changed |= changes.find(&tab.key).is_some();
         }
+        self.show_first_if_none(cx);
         self.show_selected(cx);
         cx.notify()
     }
@@ -574,20 +581,38 @@ impl ProjectView {
     /// Picks the `index`th symbol of the selected file, as clicking it in the symbol layout does.
     #[cfg(feature = "mocks")]
     pub fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(key) = self.selected.clone() {
+        if let Some(key) = self.selected().cloned() {
             self.select(key, Some(index), cx);
         }
     }
 
-    /// Shows the file `key` names, opening it unless it's open.
+    /// The selected file, unless what's selected is a tab of another kind or nothing.
+    fn selected(&self) -> Option<&FileKey> {
+        self.tabs.selected_file().map(|tab| &tab.key)
+    }
+
+    /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end.
     fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
-        self.open(key.clone(), cx);
+        self.emptied = false;
+        match self.tabs.position(&TabId::File(key.clone())) {
+            Some(index) => {
+                self.tabs.select(index);
+                if matches!(self.selected_opened(), Some(Load::Failed(_))) {
+                    self.open(key.clone(), cx);
+                }
+            }
+            None => {
+                let changed = self.changes(cx).find(&key).is_some();
+                self.tabs
+                    .push(Tab::File(FileTab::new(key.clone(), changed)));
+                self.open(key.clone(), cx);
+            }
+        }
         if key.source == Source::Uncommitted {
             self.files_panel.follow(&key.path, self.scope(), cx);
         }
         self.entering_conflicts
             .take_if(|(entering, _)| *entering != key);
-        self.selected = Some(key);
         self.selected_symbol = symbol;
         self.resolving = None;
         self.delete_file = ConfirmState::Idle;
@@ -595,54 +620,134 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Opens the file `key` names, or again after it failed to open, and holds it until another
-    /// file is selected. A failure shows in the main view, and Projects reports it.
+    /// Opens the file in `key`'s tab, or again after it failed to open. A failure shows in the
+    /// main view, and Projects reports it.
     fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
         // A file that's open already shows at once.
         if let Some(document) = self.worktree_state.read(cx).document(&key) {
-            let selected = self.selected.as_ref() == Some(&key);
-            self.opened = Some((key, Load::Ready(Opened::Document(document))));
-            self.opening = None;
-            if selected {
-                self.show_selected(cx);
-            }
-            return;
+            return self.opened(key, Load::Ready(Opened::Document(document)), cx);
         }
         let worktree = self.worktree.clone();
         let opening = self.projects.update(cx, |projects, cx| {
             projects.open_document(worktree, key.clone(), cx)
         });
-        self.opened = Some((key.clone(), Load::Loading));
-        self.opening = Some(cx.spawn(async move |this, cx| {
+        let of = key.clone();
+        let opening = cx.spawn(async move |this, cx| {
             let opened = opening.await;
-            this.update(cx, |this, cx| {
-                this.opened = Some((key, opened));
-                this.show_selected(cx);
-                cx.notify();
-            })
-            .ok();
-        }));
+            this.update(cx, |this, cx| this.opened(of, opened, cx)).ok();
+        });
+        if let Some(tab) = self.tabs.file_mut(&key) {
+            tab.opened = Load::Loading;
+            tab.opening = Some(opening);
+        }
+    }
+
+    /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
+    /// document go.
+    fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
+        let observed = opened
+            .document()
+            .map(|document| cx.observe(document, |_, _, cx| cx.notify()));
+        let Some(tab) = self.tabs.file_mut(&key) else {
+            return;
+        };
+        tab.opened = opened;
+        tab.opening = None;
+        tab.observed = observed;
+        if self.selected() == Some(&key) {
+            self.show_selected(cx);
+        }
+        cx.notify();
     }
 
     /// How opening the selected file went.
     fn selected_opened(&self) -> Option<&Load<Opened>> {
-        let (key, opened) = self.opened.as_ref()?;
-        (self.selected.as_ref() == Some(key)).then_some(opened)
+        self.tabs.selected_file().map(|tab| &tab.opened)
+    }
+
+    /// Shows the tab at `index`, as clicking it does.
+    fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        match self.tabs.get(index) {
+            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
+            Some(Tab::Item(_)) => {
+                self.tabs.select(index);
+                self.show_selected(cx);
+                cx.notify();
+            }
+            None => {}
+        }
+    }
+
+    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
+    /// before it.
+    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(id) = self.tabs.get(index).map(Tab::id) {
+            self.close_tabs_by_hand(|tab, _| tab.id() == id, cx);
+        }
+    }
+
+    /// Closes the tabs the user picked, leaving the main view empty once none is left.
+    fn close_tabs_by_hand(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
+        self.close_tabs(close, cx);
+        self.emptied = self.tabs.selected().is_none();
+    }
+
+    /// Closes every tab that `close` picks, then shows the tab selected before the one that
+    /// showed if that one closed, or else nothing.
+    fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
+        let shown = self.tabs.selected().map(Tab::id);
+        let closing: Vec<usize> = (self.tabs.iter().enumerate())
+            .filter(|(_, tab)| close(tab, cx))
+            .map(|(index, _)| index)
+            .collect();
+        for &index in closing.iter().rev() {
+            self.tabs.close(index);
+        }
+        if self.tabs.selected().map(Tab::id) == shown {
+            return cx.notify();
+        }
+        match self.tabs.selected() {
+            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
+            Some(Tab::Item(_)) | None => self.show_selected(cx),
+        }
+        cx.notify();
+    }
+
+    /// Shows the first change once no tab is left, as after a commit took every open file,
+    /// unless the user closed them all.
+    fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
+        if self.tabs.selected().is_none() && !self.emptied {
+            self.select_first(cx);
+        }
+    }
+
+    /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
+    /// it has one.
+    #[cfg_attr(
+        not(any(test, feature = "mocks")),
+        expect(dead_code, reason = "the terminal (PEN-112) is the first to open one")
+    )]
+    pub(crate) fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
+        self.emptied = false;
+        match self.tabs.position(&TabId::Item(item.entity_id())) {
+            Some(index) => self.tabs.select(index),
+            None => {
+                let observed = cx.observe(&item, |_, _, cx| cx.notify());
+                self.tabs.push(Tab::item(item, observed));
+            }
+        }
+        self.show_selected(cx);
+        cx.notify();
     }
 
     /// Puts the selected file's document in the editor, once it's open, and says whether its
-    /// conflicts are there to settle. A file no longer selected is let go, so its document can
-    /// close.
+    /// conflicts are there to settle.
     fn show_selected(&mut self, cx: &mut Context<Self>) {
-        if self.selected_opened().is_none() {
-            self.opened = None;
-            self.opening = None;
-        }
         let document = self.selected_opened().and_then(Load::document).cloned();
-        let selected = self.selected.as_ref().and_then(|key| self.file(key, cx));
+        let selected = self.selected().and_then(|key| self.file(key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
         let arrived = document.is_some()
-            && self.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected.as_ref();
+            && self.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected();
         let entering = arrived.then(|| self.entering_conflicts.take()).flatten();
         let shown = document.is_some();
         let branch = self.branch(cx);
@@ -971,21 +1076,27 @@ impl ProjectView {
     fn committed(&mut self, cx: &mut Context<Self>) {
         self.message
             .update(cx, |message, cx| message.set_text("", cx));
-        self.reselect_if_gone(cx);
+        self.close_gone_files(cx);
     }
 
-    /// Moves off a selected uncommitted file that's no longer uncommitted.
-    fn reselect_if_gone(&mut self, cx: &mut Context<Self>) {
+    /// Closes the tabs of uncommitted files whose changes are gone, such as by a commit, unless
+    /// they have unsaved edits. A file that never had changes, opened from the Files panel,
+    /// stays.
+    fn close_gone_files(&mut self, cx: &mut Context<Self>) {
         let changes = self.changes(cx);
-        let gone = self
-            .selected
-            .as_ref()
-            .is_some_and(|key| key.source == Source::Uncommitted && changes.find(key).is_none());
-        if gone {
-            self.selected = None;
-            self.select_first(cx);
-            self.show_selected(cx);
-        }
+        self.close_tabs(
+            |tab, cx| match tab {
+                Tab::File(tab) => {
+                    tab.key.source == Source::Uncommitted
+                        && tab.changed
+                        && changes.find(&tab.key).is_none()
+                        && !tab.unsaved(cx)
+                }
+                Tab::Item(_) => false,
+            },
+            cx,
+        );
+        self.show_first_if_none(cx);
     }
 
     /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
@@ -1002,10 +1113,7 @@ impl ProjectView {
             if change.await.is_ok() {
                 this.update(cx, |this, cx| {
                     this.changes_panel.close_commit();
-                    this.selected = None;
-                    this.select_first(cx);
-                    this.show_selected(cx);
-                    cx.notify();
+                    this.close_gone_files(cx);
                 })
                 .ok();
             }
@@ -1325,7 +1433,7 @@ mod tests {
     #[gpui::test]
     async fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContext) {
         let (view, projects, _, cx) = project_window(cx).await;
-        view.update(cx, |view, _| assert!(view.selected.is_some()));
+        view.update(cx, |view, _| assert!(view.selected().is_some()));
         let paths = |changes: &Changes| -> Vec<_> {
             let files = changes.uncommitted.iter();
             files.map(|file| file.path.clone()).collect()
@@ -1336,7 +1444,7 @@ mod tests {
         cx.run_until_parked();
         let stashed = changes(&projects, cx);
         assert_eq!(paths(&stashed), Vec::<PathBuf>::new());
-        view.update(cx, |view, _| assert_eq!(view.selected, None));
+        view.update(cx, |view, _| assert_eq!(view.selected(), None));
         let sha = stashed.stashes_on("feat/command-palette").next().unwrap();
         let sha = sha.sha.clone();
         view.update(cx, |view, cx| {
@@ -1419,7 +1527,7 @@ mod tests {
         view.update(cx, |view, cx| view.read_changes(cx));
         cx.run_until_parked();
         assert!(matches!(load(cx), Some(Load::Ready(_))));
-        let selected = view.read_with(cx, |view, _| view.selected.clone());
+        let selected = view.read_with(cx, |view, _| view.selected().cloned());
         assert!(selected.is_some(), "the first file wasn't selected");
     }
 
@@ -1538,7 +1646,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            view.read_with(cx, |view, _| view.selected.clone()),
+            view.read_with(cx, |view, _| view.selected().cloned()),
             Some(key.clone())
         );
         editor.read_with(cx, |editor, cx| {
@@ -1566,7 +1674,7 @@ mod tests {
     #[gpui::test]
     async fn ctrl_n_creates_a_file_beside_the_open_one_and_opens_it(cx: &mut TestAppContext) {
         let (view, projects, _, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected.clone().unwrap().path);
+        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
         let folder = open.parent().unwrap().to_path_buf();
         view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
         cx.simulate_keystrokes(&crate::test_support::secondary("n"));
@@ -1595,7 +1703,7 @@ mod tests {
     #[gpui::test]
     async fn a_name_thats_taken_keeps_the_row_open_and_escape_closes_it(cx: &mut TestAppContext) {
         let (view, _, git, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected.clone().unwrap().path);
+        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
         let text = git.read_file(Path::new(TARKKA_ROOT), &open).unwrap();
 
         name_new_file(&view, &open.file_name().unwrap().to_string_lossy(), cx);
@@ -1616,7 +1724,7 @@ mod tests {
     #[gpui::test]
     async fn a_file_the_tree_doesnt_list_yet_is_refused_by_the_backend(cx: &mut TestAppContext) {
         let (view, _, git, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected.clone().unwrap().path);
+        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
         let unlisted = open.parent().unwrap().join("unlisted.rs");
         git.write_file(Path::new(TARKKA_ROOT), &unlisted, "kept\n")
             .unwrap();
@@ -1828,5 +1936,164 @@ mod tests {
         );
         answer(&view, cx, |view, cx| view.stash(cx));
         assert_eq!(toasts_and_errors(cx), (1, 1));
+    }
+
+    fn uncommitted(
+        view: &Entity<ProjectView>,
+        index: usize,
+        cx: &mut VisualTestContext,
+    ) -> FileKey {
+        view.read_with(cx, |view, cx| FileKey {
+            source: Source::Uncommitted,
+            path: view.changes(cx).uncommitted[index].path.clone(),
+        })
+    }
+
+    fn select(view: &Entity<ProjectView>, key: &FileKey, cx: &mut VisualTestContext) {
+        view.update(cx, |view, cx| view.select(key.clone(), None, cx));
+        cx.run_until_parked();
+    }
+
+    fn open_tabs(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Vec<FileKey> {
+        view.read_with(cx, |view, _| {
+            let files = view.tabs.iter().filter_map(|tab| match tab {
+                Tab::File(tab) => Some(tab.key.clone()),
+                Tab::Item(_) => None,
+            });
+            files.collect()
+        })
+    }
+
+    /// The file the editor shows.
+    fn shown(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<FileKey> {
+        view.read_with(cx, |view, cx| {
+            let document = view.editor.read(cx).document()?;
+            Some(document.read(cx).key().clone())
+        })
+    }
+
+    fn middle_click_tab(index: usize, cx: &mut VisualTestContext) {
+        let name = ["tab-0", "tab-1", "tab-2"][index];
+        let tab = cx.debug_bounds(name).expect("the tab is drawn");
+        cx.simulate_mouse_down(tab.center(), MouseButton::Middle, Modifiers::none());
+        cx.simulate_mouse_up(tab.center(), MouseButton::Middle, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    async fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        select(&view, &second, cx);
+        select(&view, &first, cx);
+        assert_eq!(open_tabs(&view, cx), [first.clone(), second]);
+        assert_eq!(shown(&view, cx), Some(first));
+    }
+
+    #[gpui::test]
+    async fn a_middle_clicked_tab_lets_its_document_close(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        select(&view, &second, cx);
+        let open = |view: &Entity<ProjectView>, cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, cx| {
+                view.worktree_state.read(cx).document(&first).is_some()
+            })
+        };
+        assert!(open(&view, cx), "its tab holds the first file");
+
+        middle_click_tab(0, cx);
+        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
+        assert!(!open(&view, cx), "nothing holds the first file");
+        assert_eq!(shown(&view, cx), Some(second));
+    }
+
+    struct Note;
+
+    impl Render for Note {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl TabItem for Note {
+        fn label(&self, _: &App) -> SharedString {
+            "Note".into()
+        }
+
+        fn icon(&self) -> IconName {
+            IconName::ScrollText
+        }
+    }
+
+    #[gpui::test]
+    async fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let first = uncommitted(&view, 0, cx);
+        view.update(cx, |view, cx| {
+            let note = cx.new(|_| Note);
+            view.open_tab(note, cx)
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.selected().cloned()), None);
+        assert_eq!(shown(&view, cx), None);
+
+        select(&view, &first, cx);
+        assert_eq!(view.read_with(cx, |view, _| view.tabs.len()), 2);
+        assert_eq!(shown(&view, cx), Some(first));
+    }
+
+    #[gpui::test]
+    async fn closing_the_shown_tab_shows_the_one_shown_before(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let keys: Vec<_> = (0..3).map(|index| uncommitted(&view, index, cx)).collect();
+        // The first file opens with the view, so the tabs are the first, third and second.
+        select(&view, &keys[2], cx);
+        select(&view, &keys[1], cx);
+        middle_click_tab(2, cx);
+        assert_eq!(shown(&view, cx), Some(keys[2].clone()));
+    }
+
+    #[gpui::test]
+    async fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let second = uncommitted(&view, 1, cx);
+        middle_click_tab(0, cx);
+        assert_eq!(shown(&view, cx), None);
+        // Changes read again don't open the first one in its place.
+        view.update(cx, |view, cx| view.follow_projects(cx));
+        assert_eq!(shown(&view, cx), None);
+        select(&view, &second, cx);
+        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
+        assert_eq!(shown(&view, cx), Some(second));
+    }
+
+    #[gpui::test]
+    async fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
+        let (view, projects, _, cx) = project_window(cx).await;
+        let count = changes(&projects, cx).uncommitted.len();
+        for index in 0..count {
+            let key = uncommitted(&view, index, cx);
+            select(&view, &key, cx);
+        }
+        open_from_files(&view, cx);
+        type_message(&view, "Commit from the view", cx);
+        press_commit(&view, cx);
+
+        let left = changes(&projects, cx);
+        let unchanged = PathBuf::from(fixtures::LANGUAGE_SAMPLE);
+        let open = open_tabs(&view, cx);
+        assert!(open.len() < count, "the commit took some files");
+        assert!(
+            open.iter().any(|key| key.path == unchanged),
+            "a file it never changed stays"
+        );
+        for key in open.iter().filter(|key| key.path != unchanged) {
+            assert!(
+                left.find(key).is_some(),
+                "{key:?} was committed but its tab stayed"
+            );
+        }
     }
 }

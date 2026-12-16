@@ -105,7 +105,7 @@ impl ProjectView {
     /// Deletes the selected file, edits and all, which settles its conflict, then shows the next
     /// conflicted file.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.selected.clone() else {
+        let Some(key) = self.selected().cloned() else {
             return;
         };
         if !self.trusted_or_ask(cx) {
@@ -130,11 +130,11 @@ impl ProjectView {
                 if let Some(document) = document.filter(|_| deleted) {
                     document.update(cx, |document, cx| document.discard_edits(cx));
                 }
-                if deleted && this.selected.as_ref() == Some(&key) {
-                    match &next {
-                        Some(next) => this.select_uncommitted_path(next, cx),
-                        None => this.reselect_if_gone(cx),
+                if deleted && this.selected() == Some(&key) {
+                    if let Some(next) = &next {
+                        this.select_uncommitted_path(next, cx);
                     }
+                    this.close_gone_files(cx);
                 }
                 cx.notify();
             })
@@ -150,12 +150,12 @@ mod tests {
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use model::{
-        FileStatus, GitBackend as _, Projects, Staging, Version,
+        FileKey, FileStatus, GitBackend as _, Projects, Source, Staging, Version,
         fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR_ROOT, RefusedWrite},
     };
 
     use super::*;
-    use crate::test_support::ProjectWindow;
+    use crate::{project::tabs::TabId, test_support::ProjectWindow};
 
     /// The file after both deleted ones, which a merge left a conflict in.
     const NEXT: &str = "src/gui/layout.rs";
@@ -184,7 +184,7 @@ mod tests {
     }
 
     fn selected(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> PathBuf {
-        view.read_with(cx, |view, _| view.selected.clone().unwrap().path)
+        view.read_with(cx, |view, _| view.selected().cloned().unwrap().path)
     }
 
     fn deleted_on(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<String> {
@@ -244,6 +244,13 @@ mod tests {
         // HEAD never had it, so nothing is left to commit.
         assert_eq!(listed(&projects, DELETED_ON_OURS, cx), None);
         assert_eq!(selected(&view, cx), Path::new(DELETED_ON_THEIRS));
+        let deleted_tab = view.read_with(cx, |view, _| {
+            view.tabs.position(&TabId::File(FileKey {
+                source: Source::Uncommitted,
+                path: DELETED_ON_OURS.into(),
+            }))
+        });
+        assert_eq!(deleted_tab, None);
         assert_eq!(delete_state(&view, cx), ConfirmState::Idle);
     }
 

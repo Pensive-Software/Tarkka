@@ -41,7 +41,7 @@ impl ProjectView {
         self.run_git(
             Control::Stash,
             |projects, worktree, cx| projects.stash(worktree, cx),
-            |this, (), cx| this.reselect_if_gone(cx),
+            |this, (), cx| this.close_gone_files(cx),
             cx,
         );
     }
@@ -66,7 +66,7 @@ impl ProjectView {
             control,
             move |projects, worktree, cx| projects.restore_stash(worktree, sha, restore, cx),
             |this, _, cx| {
-                if this.selected.is_none() {
+                if this.selected().is_none() {
                     this.select_first(cx);
                     this.show_selected(cx);
                 }

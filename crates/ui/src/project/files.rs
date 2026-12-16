@@ -148,7 +148,7 @@ impl ProjectView {
         } else {
             ring
         };
-        let selected = self.selected.as_ref() == Some(&key) && self.selected_symbol.is_none();
+        let selected = self.selected() == Some(&key) && self.selected_symbol.is_none();
         let uncommitted = key.source == Source::Uncommitted;
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let row = ListRow::new(element_id("file", &key), file.name())
@@ -204,7 +204,7 @@ impl ProjectView {
             SymbolKind::Type => IconName::Box,
             SymbolKind::Heading => IconName::Hash,
         };
-        let selected = self.selected.as_ref() == Some(key) && self.selected_symbol == Some(index);
+        let selected = self.selected() == Some(key) && self.selected_symbol == Some(index);
         ListRow::new(
             ElementId::Name(format!("{}-symbol-{index}", element_name(key)).into()),
             symbol.name.clone(),

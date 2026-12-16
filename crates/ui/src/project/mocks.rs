@@ -1,17 +1,17 @@
 //! One mock per board on the app shell canvas: the tarkka project's window in each state,
 //! built from the sample changes, then harbor's window partway through a merge.
 
-use gpui::{AnyView, App, Context, Window};
+use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    FileChange, Notice, Notices, Origin, ProjectId, Projects, Restore,
+    FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source,
     fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
     stash_conflicted,
 };
-use theme::{DensityPreset, Theme};
+use theme::{ActiveTheme, DensityPreset, Theme};
 
 use super::{
-    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
+    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb, TabItem,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
 };
@@ -345,6 +345,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "tabs", |window, cx| {
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
+        }),
+        mock_window::mock("project", "tabs_overflowing", |window, cx| {
+            framed(|view, _, cx| open_tabs(view, usize::MAX, 0, cx), window, cx)
+        }),
+        mock_window::mock("project", "tab_of_another_kind", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    open_tabs(view, 2, 0, cx);
+                    let log = cx.new(|_| Log);
+                    view.open_tab(log, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "renamed_and_conflicted", |window, cx| {
             mock_window::tarkka(Some(HARBOR), window, cx).into()
         }),
@@ -598,6 +615,50 @@ fn at(window: &Window, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
 }
 
 fn untouched(_: &mut ProjectView, _: &mut Window, _: &mut Context<ProjectView>) {}
+
+/// Opens up to `count` uncommitted files each in a tab, and with `usize::MAX` every commit's files
+/// too, then selects the `selected`th uncommitted one.
+fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Context<ProjectView>) {
+    let uncommitted = view.changes(cx).uncommitted.len();
+    for index in 0..uncommitted.min(count) {
+        view.select_uncommitted(index, cx);
+    }
+    if count == usize::MAX {
+        for commit in view.changes(cx).commits.iter() {
+            for file in commit.files.iter() {
+                let source = Source::Commit(commit.sha.clone());
+                let path = file.path.clone();
+                view.select(FileKey { source, path }, None, cx);
+            }
+        }
+    }
+    view.select_uncommitted(selected, cx);
+}
+
+/// A tab that holds something besides a file, as the terminal and the log viewer will.
+struct Log;
+
+impl Render for Log {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().colors.text_faint)
+            .child("The log viewer shows here")
+    }
+}
+
+impl TabItem for Log {
+    fn label(&self, _: &App) -> SharedString {
+        "Log".into()
+    }
+
+    fn icon(&self) -> components::IconName {
+        components::IconName::ScrollText
+    }
+}
 
 /// The tarkka project's window on the sample changes, with its view set up by `setup`.
 fn framed(
