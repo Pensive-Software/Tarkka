@@ -14,7 +14,7 @@ use crate::{
     Ticket,
 };
 
-/// One read of a worktree's changes. Only the latest one's result is kept.
+/// One read of a worktree's changes.
 pub(super) enum ChangesRead {}
 
 impl WorktreeState {

@@ -957,7 +957,6 @@ async fn refusing_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut Visua
     (view, cx)
 }
 
-/// Starts a push Git refuses.
 fn start_refused_push(view: &Entity<Tarkka>, cx: &mut VisualTestContext) {
     let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
     project.update(cx, |project, cx| {

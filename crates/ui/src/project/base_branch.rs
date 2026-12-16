@@ -40,7 +40,6 @@ pub fn follow_base_branches(projects: Entity<Projects>, cx: &mut App) {
     cx.observe_global::<Settings>(apply).detach();
 }
 
-/// Lists `projects`' branches in the setting.
 fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
     cx.set_global(OpenProjects(projects));
 }

@@ -25,7 +25,6 @@ struct LanguageSettings {
 impl Global for LanguageSettings {}
 
 struct GroupSettings {
-    /// The group's ID.
     id: String,
     /// Whether a server analyzes the group.
     on: &'static Setting<bool>,

@@ -454,7 +454,6 @@ impl PaletteView {
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     }
 
-    /// The scope of this window's project.
     fn scope(&self) -> Scope {
         self.shown
             .as_ref()

@@ -202,7 +202,6 @@ pub(crate) static DENSITY: Setting<DensityPreset> = Setting {
     }),
 };
 
-/// The zoom levels, in percent.
 const ZOOM_LEVELS: [u32; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
 
 pub(crate) static ZOOM: Setting<u32> = Setting {
@@ -218,8 +217,8 @@ pub(crate) static ZOOM: Setting<u32> = Setting {
     }),
 };
 
-/// Code sizes in pixels at 100% zoom. Unset follows Density, so it's the choice at Density's size,
-/// and a file can still name that size.
+/// Unset follows Density, so it's the choice at Density's size, and a file can still name that
+/// size.
 pub(crate) static CODE_SIZE: Setting<Option<u32>> = Setting {
     key: "code_size",
     name: "Code size",

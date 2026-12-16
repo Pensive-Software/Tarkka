@@ -94,7 +94,6 @@ fn lay_out_cards(page: &mut Page, mut settings: Vec<Carded>) {
 /// Every declared setting that can be set and is shown in `scope`, by category and page.
 pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
     let mut categories: Vec<Category> = Vec::new();
-    // Each page's settings with the card each is listed in, by category and page name.
     let mut listed: Vec<(Listing, Vec<Carded>)> = Vec::new();
     let declared = cx
         .try_global::<Settings>()

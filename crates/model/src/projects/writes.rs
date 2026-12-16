@@ -389,7 +389,6 @@ impl Projects {
         let files = changes.map(|changes| &changes.uncommitted[..]);
         let message = stash_message(files.unwrap_or_default());
         self.write_work(worktree, GitWork::Stash, cx, move |git, worktree, trust| {
-            // Git would stash a merge whose conflicts are resolved, and drop the merge.
             if !offered {
                 anyhow::bail!("Finish or abort the merge first");
             }
@@ -650,7 +649,6 @@ mod tests {
         });
     }
 
-    /// Git would stash harbor's merge once its conflict is resolved, and drop the merge.
     #[gpui::test]
     async fn a_merge_left_to_finish_is_kept_from_a_stash(cx: &mut TestAppContext) {
         let root = PathBuf::from("~/code/harbor");

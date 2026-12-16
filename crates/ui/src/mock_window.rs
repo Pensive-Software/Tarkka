@@ -25,7 +25,6 @@ pub(crate) fn tarkka_on(
     cx: &mut App,
 ) -> Entity<Tarkka> {
     crate::declare_settings(cx);
-    // The servers the demo offers.
     crate::languages::declare_settings(&fixtures::FakeLanguageServers.providers(), cx);
     let projects = cx.new(|_| projects);
     crate::project::base_branch::list_branches_unless_listed(projects.clone(), cx);

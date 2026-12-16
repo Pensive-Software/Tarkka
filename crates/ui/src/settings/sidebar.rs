@@ -14,7 +14,6 @@ use theme::{ActiveTheme, IconSize, Typeset};
 use super::{CATEGORY_IN, CATEGORY_OUT, SettingsView, Spot, Tool, outline::Category, search::Hits};
 use crate::{rail_gear::rail_gear, shortcut::shortcut, view_callback, view_callback_with};
 
-/// A row of a category's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ListRow {
     Page(usize),

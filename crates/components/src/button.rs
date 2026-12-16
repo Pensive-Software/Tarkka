@@ -1,4 +1,4 @@
-//! A labeled button in one of four emphases or as a warning that it discards work, with an
+//! A labeled button in one of five emphases or as a warning that it discards work, with an
 //! optional icon and shortcut, that can show its work running.
 
 use gpui::{App, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*};

@@ -266,7 +266,6 @@ impl FakeGit {
         }
     }
 
-    /// The trust the changes in `worktree` were last read with, or the versions of `file`.
     /// Each fetch, pull and push so far, in the order they ran.
     pub fn reached_remote(&self) -> Vec<RemoteCall> {
         self.reached_remote.lock().expect("not poisoned").clone()
@@ -276,6 +275,7 @@ impl FakeGit {
         self.reached_remote.lock().expect("not poisoned").push(call);
     }
 
+    /// The trust the changes in `worktree` were last read with, or the versions of `file`.
     pub fn read_with(&self, worktree: &Path, file: Option<&Path>) -> Option<Trust> {
         let read = (worktree.to_path_buf(), file.map(Path::to_path_buf));
         self.read_with
@@ -424,7 +424,6 @@ impl FakeGit {
         let when = SystemTime::UNIX_EPOCH;
         git.make(&root, "main".into(), when, branches, Vec::new())
             .expect("nothing is at the path");
-        // Git detaches HEAD for as long as a rebase runs.
         if matches!(
             state,
             State::Detached | State::RebaseStopped | State::RebaseResolved
@@ -835,7 +834,6 @@ impl GitBackend for FakeGit {
     /// The worktree keeps its files, index and HEAD whichever branch it's on.
     fn check_out(&self, worktree: &Path, trust: Trust, checkout: &Checkout) -> Result<()> {
         trust.allow_write()?;
-        // A new branch at HEAD leaves the index as it is, so conflicts come along.
         let allows = match checkout {
             Checkout::New(_) => Changes::can_start_branch,
             _ => Changes::can_switch,

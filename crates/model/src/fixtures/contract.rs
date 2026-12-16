@@ -749,7 +749,6 @@ fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Pat
     assert_eq!(read(Trusted), before);
 }
 
-/// Deleting a modified file takes it off the disk and stages its deletion.
 fn a_deleted_file_leaves_the_disk_and_is_staged(backend: &dyn GitBackend, worktree: &Path) {
     let changes = backend
         .changes(worktree, Trusted, Earlier::up_to(0), None)
@@ -1595,8 +1594,7 @@ fn find<'a>(
         .unwrap_or_else(|| panic!("the worktree needs {what}"))
 }
 
-/// What to pass `set_staged` for all of each file. Unstaging a rename takes the path it came from
-/// too.
+/// What to pass `set_staged` for all of each file.
 fn paths(files: &[FileChange], staged: bool) -> Vec<PathBuf> {
     files
         .iter()

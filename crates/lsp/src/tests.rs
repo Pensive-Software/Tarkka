@@ -67,7 +67,6 @@ fn connect() -> (Started, Peer) {
     connect_at(ROOT)
 }
 
-/// [`connect`] for the worktree at `root`.
 fn connect_at(root: &str) -> (Started, Peer) {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
@@ -161,12 +160,10 @@ const TOKENS_TEXT: &str = "let a = 1;\n🦀 let b = a;\n";
 /// `b` and its value `a`, on the second line of [`TOKENS_TEXT`], counted from the line before.
 const SECOND_LINE_TOKENS: [u64; 10] = [1, 7, 1, 0, 1, 0, 4, 1, 0, 0];
 
-/// A legend with one token type, `variable`, and one modifier, `declaration`.
 fn legend() -> Value {
     json!({"tokenTypes": ["variable"], "tokenModifiers": ["declaration"]})
 }
 
-/// Each token's text and role.
 fn token_words(text: &str, spans: &[model::TokenSpan]) -> Vec<(String, TokenRole)> {
     spans
         .iter()

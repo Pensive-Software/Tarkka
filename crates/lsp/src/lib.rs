@@ -122,7 +122,6 @@ fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<ServerCommand> {
         .with_context(|| format!("Couldn't set up {} support", kind.label()))
 }
 
-/// Starts `kind` for `worktree` with `command`.
 fn run(kind: ServerKind, worktree: &Path, command: ServerCommand) -> Result<Started> {
     let root_uri = uri::folder_uri(worktree)?;
     let mut process = Command::new(&command.program);

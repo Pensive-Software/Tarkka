@@ -34,7 +34,6 @@ pub(super) struct DocumentSemantic {
     /// The server its project chose for each language a server analyzes, by canonical language
     /// ID, or `None` where it chose none. A language not listed uses the registry's.
     chosen: HashMap<String, Option<String>>,
-    /// In the current text, ordered by where they start.
     diagnostics: Vec<Diagnostic>,
     /// The latest edits, oldest first, so a result for an earlier revision can follow them.
     changes: VecDeque<TextChange>,

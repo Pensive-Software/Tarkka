@@ -100,7 +100,6 @@ pub struct Editor {
     /// Whether the next frame scrolls to show the cursor.
     autoscroll: bool,
     layouts: Layouts,
-    /// The find field, while it's open.
     find: Option<find::Find>,
     /// What the pointer rests on, for the hover card.
     hover: Option<HoverState>,
@@ -1007,7 +1006,7 @@ mod tests {
         cx.simulate_keystrokes("tab");
         assert_eq!(text(&editor, cx), "        one\n\n        two\nthree");
 
-        // A selection inside one line is typed over, as before.
+        // A selection inside one line is typed over.
         cx.simulate_keystrokes("down home shift-right tab");
         assert_eq!(text(&editor, cx), "        one\n\n        two\n    hree");
     }
@@ -1412,7 +1411,7 @@ mod tests {
             sliding(cx),
             Some((ConflictSide::Ours, Landing::Lines(2..3)))
         );
-        // An edit drops a slide under way, since its lines may have moved.
+        // An edit drops a slide under way.
         cx.simulate_input("x");
         assert_eq!(sliding(cx), None);
     }

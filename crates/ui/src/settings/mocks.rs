@@ -49,7 +49,6 @@ fn window(
     view.into()
 }
 
-/// Shows the project's settings.
 fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     view.show_scope(Scope::Project(TARKKA.0), cx);
 }
