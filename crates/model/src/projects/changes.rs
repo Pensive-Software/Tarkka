@@ -10,7 +10,8 @@ use gpui::{Context, SharedString, Task};
 
 use super::{ProjectId, Projects, WorktreeState};
 use crate::{
-    Changes, Load, Notice, Notices, Origin, PROJECT_FILE, ProjectFile, Severity, Source, Ticket,
+    Changes, Earlier, Load, Notice, Notices, Origin, PROJECT_FILE, ProjectFile, Severity, Source,
+    Ticket,
 };
 
 /// One read of a worktree's changes. Only the latest one's result is kept.
@@ -57,11 +58,27 @@ impl Projects {
         }
         *chosen = base;
         self.reread_unmerged(project, cx);
+        self.reread_changes(project, cx);
+    }
+
+    /// Lists merge commits among the base's commits in `project`'s changes from now on, or only
+    /// the commits they brought in. Changes already read, or being read, are read again.
+    pub fn set_merges_shown(&mut self, project: ProjectId, shown: bool, cx: &mut Context<Self>) {
+        let state = self.project_state_mut(project);
+        if state.hides_merges == !shown {
+            return;
+        }
+        state.hides_merges = !shown;
+        self.reread_changes(project, cx);
+    }
+
+    /// Reads the changes again in each of `project`'s worktrees that has some, since a read still
+    /// running would finish against what was chosen before.
+    fn reread_changes(&mut self, project: ProjectId, cx: &mut Context<Self>) {
         let worktrees = self.project(project).into_iter().flat_map(|project| {
             let worktrees = project.repository.worktrees.iter();
             worktrees.map(|worktree| worktree.path.clone())
         });
-        // A read still running would finish against the old base.
         let read: Vec<_> = worktrees
             .filter(|path| {
                 self.worktree_state(path)
@@ -95,12 +112,16 @@ impl Projects {
             self.worktree_state_mut(&worktree).changes = Some(Load::Loading);
             cx.notify();
         }
-        let earlier = self
-            .worktree_state(&worktree)
-            .map_or(0, |state| state.earlier);
-        let chosen = self
+        let project = self
             .project_at(&worktree)
-            .and_then(|project| self.project_state(project)?.chosen_base.clone());
+            .and_then(|project| self.project_state(project));
+        let earlier = Earlier {
+            count: self
+                .worktree_state(&worktree)
+                .map_or(0, |state| state.earlier),
+            merges: project.is_none_or(|project| !project.hides_merges),
+        };
+        let chosen = project.and_then(|project| project.chosen_base.clone());
         let read = self.call_git(
             &worktree,
             "Couldn't read changes",
@@ -372,6 +393,33 @@ mod tests {
                 .collect();
             assert_eq!(held, [(Severity::Warning, Origin::Config)]);
         });
+    }
+
+    #[gpui::test]
+    async fn hiding_merges_reads_the_earlier_commits_again_without_them(cx: &mut TestAppContext) {
+        let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+        let root = PathBuf::from(fixtures::TARKKA_ROOT);
+        let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
+        let project = open.await.unwrap();
+        projects.update(cx, |projects, cx| {
+            projects.set_earlier(root.clone(), usize::MAX, cx)
+        });
+        let read = projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx));
+        read.await.unwrap();
+        let merges = |shown, cx: &mut TestAppContext| {
+            projects.update(cx, |projects, cx| {
+                projects.set_merges_shown(project, shown, cx)
+            });
+            cx.run_until_parked();
+            projects.read_with(cx, |projects, _| {
+                let earlier = &projects.changes(&root).unwrap().earlier;
+                (earlier.len(), earlier.iter().filter(|it| it.merge).count())
+            })
+        };
+        let (all, merged) = merges(true, cx);
+        assert!(merged > 0, "the sample's base has merges");
+        assert_eq!(merges(false, cx), (all - merged, 0));
+        assert_eq!(merges(true, cx), (all, merged));
     }
 
     #[gpui::test]

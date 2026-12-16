@@ -344,7 +344,11 @@ fn tarkka() -> WorktreeSamples {
             ),
         ]
         .into_iter()
-        .map(|(sha, title)| SampleCommit::new(sha, title, true, Vec::new()))
+        .map(|(sha, title)| {
+            let mut commit = SampleCommit::new(sha, title, true, Vec::new());
+            commit.commit.merge = title.starts_with("Merge pull request");
+            commit
+        })
         .collect(),
         commits: vec![
             SampleCommit::new(
@@ -841,7 +845,7 @@ impl Build for FileChange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GitBackend, Trust, fixtures::FakeGit};
+    use crate::{Earlier, GitBackend, Trust, fixtures::FakeGit};
 
     /// Each sample worktree's files, index and HEAD read back as the changes its samples list.
     #[test]
@@ -850,7 +854,7 @@ mod tests {
         for (repository, _) in super::super::repositories() {
             let root = repository.root;
             let read = git
-                .changes(&root, Trust::Trusted, usize::MAX, None)
+                .changes(&root, Trust::Trusted, Earlier::up_to(usize::MAX), None)
                 .unwrap();
             let declared = samples_in(&root).unwrap().changes();
             assert_eq!(format!("{read:#?}"), format!("{declared:#?}"), "{root:?}");

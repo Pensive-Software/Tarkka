@@ -28,14 +28,14 @@ pub trait GitBackend: Send + Sync + Debug {
     fn make_trust_key(&self, path: &Path, trust: Trust) -> Result<String>;
 
     /// Reads the uncommitted changes and the branch's commits in the worktree at `worktree`, with
-    /// each file's line counts but not its lines, then up to `earlier` of the base's commits from
-    /// where the branch started. The base is the branch named `base` when the repository has it,
-    /// and otherwise a guess.
+    /// each file's line counts but not its lines, then the base's commits from where the branch
+    /// started that `earlier` asks for. The base is the branch named `base` when the repository
+    /// has it, and otherwise a guess.
     fn changes(
         &self,
         worktree: &Path,
         trust: Trust,
-        earlier: usize,
+        earlier: Earlier,
         base: Option<&str>,
     ) -> Result<Changes>;
 
@@ -233,6 +233,25 @@ pub trait GitBackend: Send + Sync + Debug {
         paths: &[PathBuf],
         message: &str,
     ) -> Result<String>;
+}
+
+/// Which of the base's commits from where the branch started a read of the changes lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    /// The most it lists, newest first.
+    pub count: usize,
+    /// Whether merge commits are among them, or only the commits they brought in.
+    pub merges: bool,
+}
+
+impl Earlier {
+    /// Up to `count` of them, merges included.
+    pub fn up_to(count: usize) -> Self {
+        Self {
+            count,
+            merges: true,
+        }
+    }
 }
 
 /// Whether Git may ask for a password, in a window a credential helper or SSH opens. Git never

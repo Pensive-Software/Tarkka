@@ -324,7 +324,14 @@ mod tests {
     fn harbor() -> Changes {
         let git = model::fixtures::FakeGit::default();
         let harbor = std::path::Path::new("~/code/harbor");
-        model::GitBackend::changes(&git, harbor, model::Trust::Trusted, 0, None).unwrap()
+        model::GitBackend::changes(
+            &git,
+            harbor,
+            model::Trust::Trusted,
+            model::Earlier::up_to(0),
+            None,
+        )
+        .unwrap()
     }
 
     /// Mid-merge, the commands Git would refuse aren't listed.

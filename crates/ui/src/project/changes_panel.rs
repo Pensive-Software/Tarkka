@@ -45,6 +45,8 @@ pub(super) struct ChangesPanel {
     uncommitted_open: bool,
     /// Whether every earlier commit read shows, rather than the first few.
     earlier_expanded: bool,
+    /// Whether merge commits show, as the setting says for the project.
+    merges_shown: bool,
     open_commit: Option<SharedString>,
     hovered_commit: Option<SharedString>,
     /// Files whose symbols are hidden in the symbol layout.
@@ -76,6 +78,7 @@ impl ChangesPanel {
             layout: FileLayout::List,
             uncommitted_open: true,
             earlier_expanded: false,
+            merges_shown: true,
             open_commit: None,
             hovered_commit: None,
             folded: Vec::new(),
@@ -157,6 +160,7 @@ impl ChangesPanel {
             branch,
             discarded,
             amended,
+            merges: self.merges_shown,
             layout: self.layout,
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
@@ -175,7 +179,7 @@ impl ChangesPanel {
     /// The work stashed on `branch`, the uncommitted work and its files, with a line where each
     /// of `discarded` was, then HEAD, the branch's commits newest first with origin where pushed
     /// work starts and a line under one just amended, then the base's from before the branch, as
-    /// the line fades out.
+    /// the line fades out. Merge commits are left out unless `merges` says to list them.
     fn timeline_items(&self, changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
         let mut items = Vec::new();
@@ -203,8 +207,10 @@ impl ChangesPanel {
             items.extend(rows);
         }
         items.push(Item::Head);
+        // Git's next read leaves the base's merges out as well, so the folded list still fills.
+        let listed = |commit: &&Commit| inputs.merges || !commit.merge;
         let mut origin_shown = changes.upstream.is_none();
-        for commit in &changes.commits {
+        for commit in changes.commits.iter().filter(listed) {
             if commit.pushed && !origin_shown {
                 items.push(Item::Origin);
                 origin_shown = true;
@@ -215,14 +221,15 @@ impl ChangesPanel {
                 items.push(Item::Amended(amended.replaced.clone()));
             }
         }
+        let earlier: Vec<_> = changes.earlier.iter().filter(listed).collect();
         let folded = !self.earlier_expanded;
-        let more = changes.earlier.len() > EARLIER_FOLDED;
+        let more = earlier.len() > EARLIER_FOLDED;
         let shown = if folded {
             EARLIER_FOLDED
         } else {
-            changes.earlier.len()
+            earlier.len()
         };
-        for (index, commit) in changes.earlier.iter().take(shown).enumerate() {
+        for (index, commit) in earlier.into_iter().take(shown).enumerate() {
             let era = if folded && more && index + 1 == shown {
                 Era::Fading
             } else {
@@ -354,6 +361,8 @@ struct TimelineInputs {
     branch: Option<SharedString>,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
+    /// Whether merge commits are listed.
+    merges: bool,
     layout: FileLayout,
     uncommitted_open: bool,
     earlier_expanded: bool,
@@ -368,6 +377,7 @@ impl PartialEq for TimelineInputs {
             && self.branch == other.branch
             && self.discarded == other.discarded
             && self.amended == other.amended
+            && self.merges == other.merges
             && self.layout == other.layout
             && self.uncommitted_open == other.uncommitted_open
             && self.earlier_expanded == other.earlier_expanded
@@ -435,6 +445,7 @@ impl ProjectView {
         let projects = self.projects.read(cx);
         let discarded = projects.discarded(&self.worktree).cloned().collect();
         let amended = projects.amended(&self.worktree).cloned();
+        self.changes_panel.merges_shown = self.shows_merges(cx);
         self.changes_panel
             .update_timeline(changes, branch, discarded, amended, window, cx);
         let colors = &cx.theme().colors;
@@ -1093,4 +1104,50 @@ fn description_chip(cx: &mut Context<ProjectView>) -> impl IntoElement {
                 .size(IconSize::Small)
                 .color(colors.text_muted),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use model::fixtures;
+
+    use super::*;
+
+    #[test]
+    fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() {
+        let mut changes = fixtures::changes();
+        // A pushed merge of the base, under the unpushed commits.
+        let mut merge = changes.commits[2].clone();
+        (merge.sha, merge.merge) = ("9c4e1a7".into(), true);
+        changes.commits.insert(2, merge);
+        let changes = Arc::new(changes);
+        let mut panel = ChangesPanel::new();
+        panel.earlier_expanded = true;
+        let rows = |merges| -> Vec<SharedString> {
+            let inputs = TimelineInputs {
+                changes: changes.clone(),
+                branch: None,
+                discarded: Vec::new(),
+                amended: None,
+                merges,
+                layout: FileLayout::List,
+                uncommitted_open: false,
+                earlier_expanded: true,
+                open_commit: None,
+                folded: Vec::new(),
+            };
+            let items = panel.timeline_items(&changes, &inputs);
+            let rows = items.into_iter().filter_map(|item| match item {
+                Item::Origin => Some("origin".into()),
+                Item::Commit { sha, .. } => Some(sha),
+                _ => None,
+            });
+            rows.collect()
+        };
+        let is_merge = |sha: &SharedString| changes.commit(sha).is_some_and(|it| it.merge);
+        let shown = rows(true);
+        assert_eq!(shown[2..4], ["origin", "9c4e1a7"]);
+        let mut without = shown;
+        without.retain(|sha| !is_merge(sha));
+        assert_eq!(rows(false), without);
+    }
 }

@@ -44,7 +44,7 @@ pub use languages::{
 #[cfg(feature = "mocks")]
 pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
-pub use project::base_branch::follow_base_branches;
+pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window};
 
 /// A view's panel beside the rail, such as the project's changes or Settings' pages. Every view
@@ -84,6 +84,7 @@ fn declare_settings(cx: &mut App) {
     editor::declare_wrap_settings(cx);
     project::files_options::declare_settings(cx);
     project::base_branch::declare_settings(cx);
+    project::merge_commits::declare_settings(cx);
     project::worktree_folder::declare_settings(cx);
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);

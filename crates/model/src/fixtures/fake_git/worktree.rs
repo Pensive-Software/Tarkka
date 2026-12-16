@@ -10,8 +10,8 @@ use anyhow::{Result, bail};
 use gpui::SharedString;
 
 use crate::{
-    Base, Changes, Commit, FileChange, FileKey, FileOrigin, FileSource, FileStatus, FileVersions,
-    InProgress, LineDiff, Source, Tracking, Upstream, Version,
+    Base, Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileSource, FileStatus,
+    FileVersions, InProgress, LineDiff, Source, Tracking, Upstream, Version,
 };
 
 /// Each file's contents, by its path.
@@ -64,15 +64,19 @@ pub(crate) struct Described {
 pub(crate) type SetAside = (PathBuf, Option<Version>, Option<Version>);
 
 impl FakeWorktree {
-    /// The changes, with the commits and up to `earlier` of the base's.
-    pub fn changes(&self, earlier: usize) -> Changes {
+    /// The changes, with the commits and the base's that `earlier` asks for.
+    pub fn changes(&self, earlier: Earlier) -> Changes {
+        let listed = |commit: &&Commit| earlier.merges || !commit.merge;
         Changes {
             base: self.base.clone(),
             unknown_base: None,
             upstream: self.upstream.clone(),
             uncommitted: self.uncommitted(),
             commits: self.commits.iter().map(|it| it.commit.clone()).collect(),
-            earlier: self.earlier.iter().take(earlier).cloned().collect(),
+            earlier: (self.earlier.iter().filter(listed))
+                .take(earlier.count)
+                .cloned()
+                .collect(),
             in_progress: self.in_progress.clone(),
             stashes: Vec::new(),
         }
@@ -242,7 +246,7 @@ impl FakeWorktree {
 
     /// Commits what's staged as the commit `sha`, with `message`'s first line as its title.
     pub fn commit(&mut self, sha: SharedString, message: &str) -> Result<()> {
-        let changes = self.changes(0);
+        let changes = self.changes(Earlier::up_to(0));
         if !changes.can_commit() {
             match changes.conflicted_count() {
                 0 => bail!("nothing is staged"),
@@ -306,7 +310,7 @@ impl FakeWorktree {
         let newest = self
             .commits
             .first()
-            .filter(|_| self.changes(0).can_rewrite())?;
+            .filter(|_| self.changes(Earlier::up_to(0)).can_rewrite())?;
         let mut tree = self.head.clone();
         for (file, (old, _)) in newest.commit.files.iter().zip(&newest.versions) {
             tree.remove(&file.path);
