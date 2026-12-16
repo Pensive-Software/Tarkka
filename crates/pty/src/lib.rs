@@ -172,7 +172,13 @@ impl PtyProcess for Process {
     }
 
     fn kill(&self) -> Result<()> {
-        Ok(locked(&self.killer).kill()?)
+        let killed = locked(&self.killer).kill();
+        // portable-pty 0.9's Windows killer reads TerminateProcess's result backwards: it fails
+        // when the shell is stopped, and succeeds when it isn't. The exit event says which.
+        if cfg!(windows) {
+            return Ok(());
+        }
+        Ok(killed?)
     }
 }
 
