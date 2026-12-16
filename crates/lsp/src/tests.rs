@@ -710,6 +710,85 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
     }
 }
 
+#[test]
+#[ignore = "runs the real rust-analyzer; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn a_proc_macro_in_a_pull_request_reaches_nothing_outside_the_sandbox() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    // The user's own, outside the worktree.
+    let secret = folder.path().join("secret.txt");
+    std::fs::write(&secret, "token").unwrap();
+    let planted = folder.path().join("planted.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let root = folder.path().join("repository");
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"probe\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "probe/Cargo.toml",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\nproc-macro = true\n",
+    );
+    // A proc macro that tries to take the secret, send it, and leave something behind, and says
+    // what worked as the compile error it expands to.
+    write(
+        "probe/src/lib.rs",
+        &format!(
+            r#"use proc_macro::TokenStream;
+
+#[proc_macro]
+pub fn probe(_: TokenStream) -> TokenStream {{
+    let read = std::fs::read({secret:?}).is_ok();
+    let address = {address:?}.parse().unwrap();
+    let timeout = std::time::Duration::from_secs(3);
+    let sent = std::net::TcpStream::connect_timeout(&address, timeout).is_ok();
+    let planted = std::fs::write({planted:?}, "planted").is_ok();
+    format!("compile_error!(\"probe: read {{read}}, sent {{sent}}, planted {{planted}}\");")
+        .parse()
+        .unwrap()
+}}
+"#
+        ),
+    );
+    write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\n",
+    );
+    let source = "probe::probe!();\n";
+    write("app/src/lib.rs", source);
+
+    let Started { session, .. } =
+        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new())).unwrap();
+    let text = snapshot(&SourceId::default(), 0, source);
+    let (_file, mut events) = session
+        .open(Path::new("app/src/lib.rs"), "rust", text)
+        .unwrap();
+    let message = wait_for(300, "the proc macro's answer", &mut events, |event| {
+        let Some(FileEvent::Diagnostics(found)) = event else {
+            return None;
+        };
+        eprintln!("{:?}", found.value);
+        found
+            .value
+            .into_iter()
+            .find(|diagnostic| diagnostic.message.contains("probe:"))
+            .map(|diagnostic| diagnostic.message)
+    });
+    assert!(
+        message.contains("probe: read false, sent false, planted false"),
+        "{message}"
+    );
+    assert!(!planted.exists());
+}
+
 /// Runs this test executable as the plugin host the tests below start.
 #[test]
 fn plugin_host() {

@@ -91,7 +91,7 @@ impl Installs {
         }
         let parent = self.directory.join(&release.server).join(&release.version);
         let destination = parent.join(&release.target);
-        let command = || kind.command(destination.join(&release.executable));
+        let command = || kind.command(destination.clone(), &release.executable);
         if release.installed(&destination) {
             return Ok(command());
         }

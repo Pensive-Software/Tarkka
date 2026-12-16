@@ -6,6 +6,11 @@
 //! times slower. A plugin that crashes its host, or runs out of memory, takes only that process
 //! with it.
 //!
+//! The host runs in a sandbox of its own, which can read only the plugin's module and the folders
+//! it mounts, change only its writable mounts and its compiled modules, and reach no network.
+//! Wasmtime keeps the plugin to its mounts, and the sandbox keeps the host to them too, should a
+//! plugin ever get out of Wasmtime.
+//!
 //! The host is Tarkka's own executable, started with [`HOST_FLAG`]. It writes [`MAGIC`] first,
 //! then each side writes frames: a header, encoded with postcard, and the bytes it carries,
 //! each after its length as a little-endian `u32`. Requests and replies cross as the plugin
@@ -14,9 +19,8 @@
 use std::{
     collections::HashMap,
     ffi::OsString,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufReader, BufWriter, PipeWriter, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -27,6 +31,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use plugin_protocol::{Call, LogLevel, calls, decode, encode, host};
+use sandbox::{Child, Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
@@ -234,12 +239,16 @@ pub fn run_host() -> i32 {
 /// What [`start`] starts.
 pub(crate) struct Start<'a> {
     pub host: &'a HostCommand,
+    /// The plugin's ID, which names its sandbox.
+    pub id: &'a str,
     /// The plugin's name, for its log.
     pub name: &'a str,
     pub module: &'a Path,
     pub sandbox: Sandbox,
     /// Where compiled modules are kept between runs, if anywhere.
     pub compiled: Option<PathBuf>,
+    /// Where Tarkka keeps what it set up for sandboxes, if anywhere.
+    pub sandbox_state: Option<PathBuf>,
     /// The language server session it serves, which its events go to.
     pub language: Option<Arc<Shared>>,
     /// Called once if the plugin fails outside a call, as when one of its threads traps, with
@@ -249,7 +258,7 @@ pub(crate) struct Start<'a> {
 
 /// A plugin running in a host, called from one thread.
 pub(crate) struct Instance {
-    input: Arc<Mutex<ChildStdin>>,
+    input: Arc<Mutex<PipeWriter>>,
     replies: mpsc::Receiver<Vec<u8>>,
     process: Arc<Process>,
 }
@@ -271,14 +280,13 @@ pub(crate) struct Stop {
 
 /// Starts a host for a plugin, as `start` says, and starts the plugin in it.
 pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
-    let mut command = Command::new(&start.host.program);
+    let mut command = sandbox::Command::new(&start.host.program, policy(&start));
     command
         .args(&start.host.args)
-        .envs(start.host.env.iter().map(|(key, value)| (key, value)))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit());
-    hide_window(&mut command);
+        .stderr(sandbox::Stderr::Inherit);
+    for (key, value) in &start.host.env {
+        command.env(key, value);
+    }
     let mut child = command
         .spawn()
         .with_context(|| format!("Couldn't start a process for {}", start.name))?;
@@ -339,6 +347,25 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
     Ok((instance, stop))
 }
 
+/// What a plugin's host may reach: its module, its mounts, and its compiled modules.
+fn policy(start: &Start<'_>) -> Policy {
+    let mut policy = Policy {
+        name: format!("plugin.{}", start.id),
+        read: vec![start.module.to_path_buf()],
+        write: start.compiled.iter().cloned().collect(),
+        state: start.sandbox_state.clone(),
+    };
+    for mount in &start.sandbox.mounts {
+        let paths = if mount.writable {
+            &mut policy.write
+        } else {
+            &mut policy.read
+        };
+        paths.push(mount.host.clone());
+    }
+    policy
+}
+
 /// Reads past whatever the host printed before [`MAGIC`].
 fn skip_preamble(output: &mut impl Read) -> Result<()> {
     let mut seen = Vec::new();
@@ -355,24 +382,12 @@ fn skip_preamble(output: &mut impl Read) -> Result<()> {
     Ok(())
 }
 
-/// Keeps a console program from opening a window on Windows.
-fn hide_window(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
-}
-
 /// Reads what a host writes, answering the plugin's requests, until it ends.
 struct Reader {
     name: String,
     language: Option<Arc<Shared>>,
     failed: Box<dyn Fn(String) + Send + Sync>,
-    input: Arc<Mutex<ChildStdin>>,
+    input: Arc<Mutex<PipeWriter>>,
     process: Arc<Process>,
     replies: mpsc::Sender<Vec<u8>>,
 }
@@ -486,7 +501,10 @@ impl Stop {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::{
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
 
     use plugin_protocol::{DocumentId, ServerId};
 
@@ -529,10 +547,10 @@ mod tests {
         assert_eq!(hover.markdown, "started");
     }
 
-    /// Waits for `child` to end, for a while.
-    fn wait_for_end(child: &Mutex<Child>) {
+    /// Waits for `ended` to say a host ended, for a while.
+    fn wait_for_end(mut ended: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
-        while lock(child).try_wait().unwrap().is_none() {
+        while !ended() {
             assert!(Instant::now() < deadline, "the host never ended");
             thread::sleep(Duration::from_millis(10));
         }
@@ -543,17 +561,19 @@ mod tests {
         let module = test_module();
         let (mut instance, stop) = start(Start {
             host: &host(),
+            id: "test-plugin",
             name: "test-plugin",
             module: &module,
             sandbox: Sandbox::default(),
             compiled: None,
+            sandbox_state: None,
             language: None,
             failed: Box::new(|_| {}),
         })
         .unwrap();
         start_idle_thread(&mut instance);
         stop.stop();
-        wait_for_end(&instance.process.child);
+        wait_for_end(|| lock(&instance.process.child).try_wait().unwrap().is_some());
         // Being stopped isn't failing.
         assert_eq!(instance.failure(), None);
         assert!(
@@ -605,6 +625,6 @@ mod tests {
         ));
 
         drop(input);
-        wait_for_end(&Mutex::new(child));
+        wait_for_end(|| child.try_wait().unwrap().is_some());
     }
 }

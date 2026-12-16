@@ -20,7 +20,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 
-pub use language::{DATA, PluginServers};
+pub use language::{DATA, PluginServers, SANDBOX};
 pub use manifest::{Choice, Group, LanguageServer, Manifest, ServerOption};
 pub use process::{HOST_FLAG, HostCommand, run_host};
 pub use wasm::{Mount, Sandbox};

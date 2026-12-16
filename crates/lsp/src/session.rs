@@ -8,7 +8,6 @@ use std::{
     collections::{HashMap, VecDeque},
     io::{BufRead, Write},
     path::Path,
-    process::Child,
     sync::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
@@ -23,6 +22,7 @@ use model::{
     Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, Reply, SessionFile,
     Stamped, Started, TokenSpan,
 };
+use sandbox::Child;
 use serde_json::{Value, json};
 use text::{Rope, TextSnapshot};
 

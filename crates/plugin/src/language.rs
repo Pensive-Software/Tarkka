@@ -48,6 +48,8 @@ use crate::{
 pub const DATA: &str = "plugin-data";
 /// The folder in the cache folder that keeps plugins' modules compiled before.
 pub(crate) const COMPILED: &str = "plugin-modules";
+/// Where, in the folder Tarkka installs servers in, it keeps what it set up for sandboxes.
+pub const SANDBOX: &str = "sandbox";
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
 
@@ -241,10 +243,13 @@ fn start(
     let failed = sender.clone();
     let (mut instance, stop) = process::start(process::Start {
         host,
+        id: &plugin.manifest.id,
         name: &plugin.manifest.name,
         module: &plugin.module(server),
         sandbox: Sandbox { mounts },
-        compiled: folder.map(|folder| folder.join(COMPILED)),
+        // Each plugin's of its own, as a plugin's host may change them.
+        compiled: folder.map(|folder| folder.join(COMPILED).join(&plugin.manifest.id)),
+        sandbox_state: folder.map(|folder| folder.join(SANDBOX)),
         language: Some(shared.clone()),
         failed: Box::new(move |reason| {
             failed.send(Message::Failed(reason)).ok();
@@ -1095,7 +1100,7 @@ mod tests {
     fn a_compiled_module_is_kept_for_the_next_run() {
         let fixture = Fixture::new();
         drop(fixture.start());
-        let compiled = fixture.cache.path().join(COMPILED);
+        let compiled = fixture.cache.path().join(COMPILED).join("test-plugin");
         let kept: Vec<_> = fs::read_dir(&compiled).unwrap().flatten().collect();
         assert_eq!(kept.len(), 1, "{kept:?}");
         assert!(kept[0].path().extension().is_some_and(|ext| ext == "cwasm"));

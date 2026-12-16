@@ -1,11 +1,14 @@
 //! The language server backend: it starts rust-analyzer and tsgo over the Language Server
 //! Protocol, from the pinned releases it installs in a folder of its own. A server in a project,
-//! such as one in `node_modules`, never runs, as a repository under review could plant one.
+//! such as one in `node_modules`, never runs, as a repository under review could plant one. Each
+//! runs in a sandbox, since what a server runs from the repository, such as rust-analyzer's build
+//! scripts and proc macros, a pull request under review can change. See [`policy`].
 //!
 //! It also starts the servers plugins add, which run as WebAssembly in a sandbox. See the
 //! `plugin` crate.
 
 mod install;
+mod policy;
 mod protocol;
 mod servers;
 mod session;
@@ -15,7 +18,6 @@ mod wire;
 use std::{
     io::BufReader,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{PoisonError, RwLock, RwLockReadGuard},
     thread,
 };
@@ -128,7 +130,10 @@ impl LanguageServerBackend for LanguageServers {
                     return;
                 }
                 answer
-                    .send(installed.and_then(|command| run(kind, &worktree, command)))
+                    .send(
+                        installed
+                            .and_then(|(command, folder)| run(kind, &worktree, &command, &folder)),
+                    )
                     .ok();
             });
         if let Err(error) = spawned {
@@ -143,31 +148,29 @@ impl LanguageServerBackend for LanguageServers {
     }
 }
 
-/// Installs `kind` into `folder` when it isn't there, and says how to run it.
-fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<ServerCommand> {
+/// Installs `kind` into `folder` when it isn't there, and says how to run it, and the folder.
+fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<(ServerCommand, PathBuf)> {
     let Some(folder) = folder else {
         bail!(
             "There's no folder to install {} in. Set cache.folder in settings.toml to choose one",
             kind.program()
         );
     };
-    Installs::new(folder)
+    let command = Installs::new(folder.clone())
         .install_for(kind)
-        .with_context(|| format!("Couldn't set up {} support", kind.label()))
+        .with_context(|| format!("Couldn't set up {} support", kind.label()))?;
+    Ok((command, folder))
 }
 
-/// Starts `kind` for `worktree` with `command`.
-fn run(kind: ServerKind, worktree: &Path, command: ServerCommand) -> Result<Started> {
+/// Starts `kind` for `worktree` with `command`, in a sandbox whose folders are in `folder`.
+fn run(
+    kind: ServerKind,
+    worktree: &Path,
+    command: &ServerCommand,
+    folder: &Path,
+) -> Result<Started> {
     let root_uri = uri::folder_uri(worktree)?;
-    let mut process = Command::new(&command.program);
-    process
-        .args(&command.args)
-        .current_dir(worktree)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    hide_window(&mut process);
-    let mut child = process
+    let mut child = policy::command(kind, worktree, command, folder)?
         .spawn()
         .with_context(|| format!("Couldn't run {}", command.program.display()))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
@@ -180,18 +183,6 @@ fn run(kind: ServerKind, worktree: &Path, command: ServerCommand) -> Result<Star
         stdin,
         Some(child),
     )
-}
-
-/// Keeps a console program from opening a window on Windows.
-fn hide_window(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
 }
 
 #[cfg(test)]

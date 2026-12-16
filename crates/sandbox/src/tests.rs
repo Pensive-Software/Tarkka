@@ -1,0 +1,151 @@
+use std::{io::Read as _, net::TcpListener, path::Path};
+
+use super::*;
+
+/// Set to what [`probe`] tries, when this executable runs as a sandboxed program.
+const PROBE: &str = "TARKKA_SANDBOX_PROBE";
+
+/// Not a test of its own: in a sandbox, with [`PROBE`] set, it tries each of its steps, such as
+/// `read <path>`, separated by `|`, and prints whether each worked.
+#[test]
+fn probe() {
+    let Some(plan) = std::env::var_os(PROBE) else {
+        return;
+    };
+    for step in plan.to_string_lossy().split('|') {
+        let (what, target) = step.split_once(' ').unwrap();
+        let worked = match what {
+            "read" => fs::read(target).is_ok(),
+            "write" => fs::write(target, "written").is_ok(),
+            // Windows drops a sandbox's packets rather than refuse them, so this doesn't wait
+            // for the system's own timeout.
+            "connect" => std::net::TcpStream::connect_timeout(
+                &target.parse().unwrap(),
+                std::time::Duration::from_secs(3),
+            )
+            .is_ok(),
+            // Waits until Tarkka closes its input, or kills it.
+            "wait" => std::io::stdin().read_to_end(&mut Vec::new()).is_ok(),
+            _ => panic!("no step called {what}"),
+        };
+        println!(
+            "probe: {what} {}",
+            if worked { "worked" } else { "refused" }
+        );
+    }
+}
+
+/// Runs [`probe`] in a sandbox with `policy`, and returns what it printed about each step.
+fn run_probe(policy: Policy, steps: &[String]) -> Vec<String> {
+    let mut command = Command::new(std::env::current_exe().unwrap(), policy);
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, steps.join("|"));
+    let mut child = command.spawn().unwrap();
+    drop(child.stdin.take());
+    let mut output = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut output)
+        .unwrap();
+    child.wait().unwrap();
+    output
+        .lines()
+        // The harness prints the first on the line naming the test.
+        .filter_map(|line| line.split_once("probe: "))
+        .map(|(_, step)| step.to_owned())
+        .collect()
+}
+
+fn step(what: &str, path: &Path) -> String {
+    format!("{what} {}", path.display())
+}
+
+#[test]
+fn a_sandboxed_program_reaches_only_what_it_is_given() {
+    let root = tempfile::tempdir().unwrap();
+    let readable = root.path().join("readable");
+    let writable = root.path().join("writable");
+    let hidden = root.path().join("hidden");
+    for folder in [&readable, &hidden] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("file.txt"), "there").unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: vec![readable.clone()],
+        write: vec![writable.clone()],
+        state: Some(root.path().join("state")),
+    };
+    let steps = [
+        step("read", &readable.join("file.txt")),
+        step("read", &hidden.join("file.txt")),
+        step("write", &writable.join("new.txt")),
+        step("write", &readable.join("new.txt")),
+        step("write", &hidden.join("new.txt")),
+        format!("connect {}", listener.local_addr().unwrap()),
+    ];
+    let expected = [
+        "read worked",
+        "read refused",
+        "write worked",
+        "write refused",
+        "write refused",
+        "connect refused",
+    ];
+    assert_eq!(run_probe(policy.clone(), &steps), expected);
+    assert_eq!(
+        fs::read_to_string(writable.join("new.txt")).unwrap(),
+        "written"
+    );
+    // A second start finds its folders granted already, and reaches the same.
+    assert_eq!(run_probe(policy, &steps), expected);
+}
+
+#[test]
+fn a_linked_folder_leads_to_its_target_and_is_replaced_when_it_leads_elsewhere() {
+    let root = tempfile::tempdir().unwrap();
+    let (first, second) = (root.path().join("first"), root.path().join("second"));
+    for (folder, text) in [(&first, "first"), (&second, "second")] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("file.txt"), text).unwrap();
+    }
+    let link = root.path().join("home").join("link");
+    link_folder(&link, &first).unwrap();
+    assert_eq!(fs::read_to_string(link.join("file.txt")).unwrap(), "first");
+    link_folder(&link, &first).unwrap();
+    link_folder(&link, &second).unwrap();
+    assert_eq!(fs::read_to_string(link.join("file.txt")).unwrap(), "second");
+    // Replacing a link leaves what it led to.
+    assert_eq!(fs::read_to_string(first.join("file.txt")).unwrap(), "first");
+}
+
+#[test]
+fn a_killed_program_ends() {
+    let mut command = Command::new(
+        std::env::current_exe().unwrap(),
+        Policy {
+            name: "tarkka-sandbox-test".into(),
+            ..Policy::default()
+        },
+    );
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, "wait -");
+    let mut child = command.spawn().unwrap();
+    // Its input stays open, so only killing it ends it.
+    let _input = child.stdin.take();
+    assert!(child.try_wait().unwrap().is_none());
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+}
+
+#[test]
+fn a_program_that_isnt_there_fails_to_start() {
+    let missing = std::env::temp_dir().join("tarkka-no-such-program");
+    let command = Command::new(&missing, Policy::default());
+    assert!(command.spawn().is_err());
+}

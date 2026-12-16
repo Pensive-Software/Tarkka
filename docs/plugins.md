@@ -56,13 +56,15 @@ A plugin runs in [Wasmtime](https://wasmtime.dev). It has WASI preview 1's files
 | `/plugin` | The plugin's own folder, for data it ships with | Read |
 | `/data` | `language-servers/plugin-data/<plugin id>` in the cache folder, for indexes it keeps between runs. Every worktree's server shares it. | Read and write |
 
-A server starts like any other: the first time a file in its language opens in a trusted repository. Its module is compiled the first time it starts, and kept in `language-servers/plugin-modules` in the cache folder, so later launches load it instead. A call that traps stops the server, and the notice says why.
+A server starts like any other: the first time a file in its language opens in a trusted repository. Its module is compiled the first time it starts, and kept in `language-servers/plugin-modules/<plugin id>` in the cache folder, so later launches load it instead. A call that traps stops the server, and the notice says why.
 
 ### The plugin host
 
 Each server runs in a process of its own, a plugin host, which is Tarkka's own executable started with `--plugin-host`. Tarkka sends it calls over its standard input and reads replies and the plugin's requests from its standard output, as the bytes the plugin encoded, and decodes and checks each one itself.
 
 Tarkka stops a server by killing its host, which ends a call in progress and every thread at once. That's why there's a process: Wasmtime's own way of interrupting a plugin, a check at every loop and call, made the Java engine about 1.5 times slower. The host also ends when Tarkka does, as its input closes. A plugin that crashes its host or runs out of memory takes only that process with it.
+
+The host runs in a sandbox of its own, as language servers do, which can read only Tarkka's executable, the plugin's folder and the worktree, change only `/data` and the plugin's compiled modules, and reach no network. Wasmtime keeps a plugin to its folders, and the sandbox keeps the host to them too, should a plugin ever get out of Wasmtime. See [sandbox.md](sandbox.md).
 
 Starting a host costs a process and, the first time, compiling the module. A call costs a trip through a pipe each way, which is small next to analysis.
 
@@ -90,7 +92,6 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - **Progress.** Tarkka shows no progress for any language server yet. When it does, a `host` call for it would show a long first index.
 - **Reading many files at once.** Each file read through WASI costs about five times a native one. Most of what's left between the Java engine in WebAssembly and native is reading the project's files, and a `host` call that reads many in one go would close it.
 - **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
-- **Sandboxing the host.** The host runs as the user, and only Wasmtime keeps a plugin from what the user can reach. Lowering its rights as it starts, with an AppContainer on Windows, Seatbelt on macOS or seccomp and namespaces on Linux, would be a second wall.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** A page listing the plugins installed, and which loaded.
 
