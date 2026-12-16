@@ -128,7 +128,7 @@ impl ProjectView {
             this.update(cx, |this, cx| {
                 this.delete_file = ConfirmState::Idle;
                 if let Some(document) = document.filter(|_| deleted) {
-                    document.update(cx, |document, _| document.discard_edits());
+                    document.update(cx, |document, cx| document.discard_edits(cx));
                 }
                 if deleted && this.selected.as_ref() == Some(&key) {
                     match &next {

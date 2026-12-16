@@ -21,11 +21,13 @@ const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl WorktreeState {
     /// Stages `paths` in the cached changes, or unstages them, and returns the pathspecs that
-    /// do the same in Git's index. None before changes are read.
+    /// do the same in Git's index. None before changes are read. A read already running finds
+    /// the index as it was, so it's dropped, and the read after the write takes its place.
     fn set_staged(&mut self, paths: &[PathBuf], staged: bool) -> Option<Vec<PathBuf>> {
         let Some(Load::Ready(changes)) = self.changes.as_mut() else {
             return None;
         };
+        self.reads.advance();
         let changes = Arc::make_mut(changes);
         changes.set_staged_paths(paths, staged);
         Some(changes.staging_pathspecs(paths, staged))
@@ -573,6 +575,28 @@ mod tests {
         Notices, Staging, TrustedRepositories,
         fixtures::{self, FakeGit, RefusedWrite, RemoteCall},
     };
+
+    #[test]
+    fn a_read_that_started_before_staging_cant_unstage() {
+        let mut projects = Projects::new(Arc::new(FakeGit::default()));
+        let root = Path::new(fixtures::TARKKA_ROOT);
+        projects.insert_changes(root.into(), Load::Ready(fixtures::changes()));
+        let started = projects.start_read(root);
+        let state = projects.worktree_state_mut(root);
+        let paths: Vec<_> = (state
+            .changes
+            .as_ref()
+            .and_then(Load::ready)
+            .unwrap()
+            .uncommitted)
+            .iter()
+            .map(|file| file.path.clone())
+            .collect();
+        state.set_staged(&paths, true);
+        // It read the index before the staging was written.
+        assert!(!projects.finish_read(root, started, Load::Ready(fixtures::changes())));
+        assert_eq!(projects.changes(root).unwrap().staging(), Staging::Staged);
+    }
 
     #[gpui::test]
     async fn staging_is_written_to_git_and_survives_the_next_read(cx: &mut TestAppContext) {

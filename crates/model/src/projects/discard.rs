@@ -109,7 +109,7 @@ impl Projects {
                     source: Source::Uncommitted,
                     path: path.clone(),
                 };
-                let document = self.document(worktree, &key)?.clone();
+                let document = self.document(worktree, &key)?;
                 let dirty = document.read(cx).is_dirty();
                 dirty.then(|| (path.clone(), document.update(cx, |it, cx| it.saved(cx))))
             })
@@ -471,10 +471,7 @@ mod tests {
         let open = sample.projects.update(cx, |projects, cx| {
             projects.open_document(sample.root.clone(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = sample.projects.read_with(cx, |projects, _| {
-            projects.document(&sample.root, &key).unwrap().clone()
-        });
+        let document = open.await.document().unwrap().clone();
         document.update(cx, |document, cx| document.edit(0..0, "// typed\n", cx));
         let typed = document.read_with(cx, |document, _| document.text().to_string());
 
@@ -510,10 +507,7 @@ mod tests {
         let open = sample.projects.update(cx, |projects, cx| {
             projects.open_document(sample.root.clone(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = sample.projects.read_with(cx, |projects, _| {
-            projects.document(&sample.root, &key).unwrap().clone()
-        });
+        let document = open.await.document().unwrap().clone();
         document.update(cx, |document, cx| document.edit(0..0, "// typed\n", cx));
         let elsewhere = "changed by another program\n";
         (sample.git)
