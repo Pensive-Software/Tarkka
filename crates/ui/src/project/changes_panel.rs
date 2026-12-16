@@ -441,9 +441,9 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let branch = self.branch(cx);
-        let projects = self.projects.read(cx);
-        let discarded = projects.discarded(&self.worktree).cloned().collect();
-        let amended = projects.amended(&self.worktree).cloned();
+        let state = self.worktree_state.read(cx);
+        let discarded = state.discarded().cloned().collect();
+        let amended = state.amended().cloned();
         self.changes_panel.merges_shown = self.shows_merges(cx);
         self.changes_panel
             .update_timeline(changes, branch, discarded, amended, window, cx);
@@ -483,7 +483,7 @@ impl ProjectView {
     /// What shows in place of the timeline until the changes are read: a spinner, or why the
     /// read failed. The view starts a read when there's none, so no read yet is one to come.
     fn changes_message(&self, cx: &mut Context<Self>) -> Option<PanelMessage> {
-        match self.projects.read(cx).changes_load(&self.worktree) {
+        match self.worktree_state.read(cx).changes_load() {
             Some(Load::Ready(_)) => None,
             Some(Load::Failed(why)) => Some(
                 PanelMessage::failed("changes-message", "Couldn't read changes", why.clone())

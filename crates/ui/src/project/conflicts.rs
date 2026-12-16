@@ -426,7 +426,9 @@ mod tests {
         cx.run_until_parked();
         let on_disk = git.read_file(root, Path::new(OTHER)).unwrap();
         assert_eq!(on_disk, Version::Text(settled.to_owned()));
-        let changes = projects.read_with(cx, |projects, _| projects.changes(root).unwrap().clone());
+        let changes = projects.read_with(cx, |projects, cx| {
+            projects.changes(root, cx).unwrap().clone()
+        });
         let file = changes.file(Path::new(OTHER)).unwrap();
         assert!(!file.is_conflicted());
         assert_eq!(file.staging(), Staging::Staged);

@@ -50,7 +50,7 @@ mod tests {
     /// Harbor's window on the worktrees agents left behind.
     fn harbor(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
         crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::leftover_projects());
+        let projects = cx.new(|cx| fixtures::leftover_projects(cx));
         let (view, cx) =
             cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
         cx.run_until_parked();

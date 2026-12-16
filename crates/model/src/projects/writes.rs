@@ -50,7 +50,7 @@ impl Projects {
 
     /// [`Self::set_staged`] for every uncommitted file.
     pub fn set_all_staged(&mut self, worktree: &Path, staged: bool, cx: &mut Context<Self>) {
-        let paths = self.changes(worktree).map_or_else(Vec::new, |changes| {
+        let paths = self.changes(worktree, cx).map_or_else(Vec::new, |changes| {
             changes
                 .uncommitted
                 .iter()
@@ -67,11 +67,16 @@ impl Projects {
         staged: bool,
         cx: &mut Context<Self>,
     ) {
-        let state = self.worktrees.get_mut(worktree);
-        let Some(pathspecs) = state.and_then(|state| state.set_staged(paths, staged)) else {
+        let pathspecs = self.update_worktree(worktree, cx, |state, cx| {
+            let pathspecs = state.set_staged(paths, staged);
+            if pathspecs.is_some() {
+                cx.notify();
+            }
+            pathspecs
+        });
+        let Some(pathspecs) = pathspecs else {
             return;
         };
-        cx.notify();
 
         let title = if staged {
             "Couldn't stage"
@@ -386,7 +391,7 @@ impl Projects {
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
     /// after its files, unless the changes say Tarkka doesn't offer one.
     pub fn stash(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let changes = self.changes(worktree);
+        let changes = self.changes(worktree, cx);
         let offered = changes.is_none_or(|changes| changes.offers_stash());
         let files = changes.map(|changes| &changes.uncommitted[..]);
         let message = stash_message(files.unwrap_or_default());
@@ -576,26 +581,23 @@ mod tests {
         fixtures::{self, FakeGit, RefusedWrite, RemoteCall},
     };
 
-    #[test]
-    fn a_read_that_started_before_staging_cant_unstage() {
+    #[gpui::test]
+    fn a_read_that_started_before_staging_cant_unstage(cx: &mut gpui::App) {
         let mut projects = Projects::new(Arc::new(FakeGit::default()));
         let root = Path::new(fixtures::TARKKA_ROOT);
-        projects.insert_changes(root.into(), Load::Ready(fixtures::changes()));
-        let started = projects.start_read(root);
-        let state = projects.worktree_state_mut(root);
-        let paths: Vec<_> = (state
-            .changes
-            .as_ref()
-            .and_then(Load::ready)
-            .unwrap()
-            .uncommitted)
+        projects.insert_changes(root, Load::Ready(fixtures::changes()), cx);
+        let started = projects.start_read(root, cx);
+        let paths: Vec<_> = (projects.changes(root, cx).unwrap().uncommitted)
             .iter()
             .map(|file| file.path.clone())
             .collect();
-        state.set_staged(&paths, true);
+        projects.update_worktree(root, cx, |state, _| state.set_staged(&paths, true));
         // It read the index before the staging was written.
-        assert!(!projects.finish_read(root, started, Load::Ready(fixtures::changes())));
-        assert_eq!(projects.changes(root).unwrap().staging(), Staging::Staged);
+        assert!(!projects.finish_read(root, started, Load::Ready(fixtures::changes()), cx));
+        assert_eq!(
+            projects.changes(root, cx).unwrap().staging(),
+            Staging::Staged
+        );
     }
 
     #[gpui::test]
@@ -603,9 +605,9 @@ mod tests {
         let root = PathBuf::from(fixtures::TARKKA_ROOT);
         let projects = cx.new(|_| fixtures::trusting(Arc::default()));
         let staging = |cx: &mut TestAppContext, path: &Path| {
-            projects.read_with(cx, |projects, _| {
+            projects.read_with(cx, |projects, cx| {
                 projects
-                    .changes(&root)
+                    .changes(&root, cx)
                     .unwrap()
                     .file(path)
                     .unwrap()
@@ -616,8 +618,8 @@ mod tests {
             .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
             .await
             .unwrap();
-        let path = projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
+        let path = projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(&root, cx).unwrap();
             let unstaged = changes.uncommitted.iter();
             let mut unstaged = unstaged.filter(|file| file.staging() == Staging::Unstaged);
             unstaged.next().unwrap().path.clone()
@@ -644,8 +646,8 @@ mod tests {
             .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
             .await
             .unwrap();
-        let path = projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
+        let path = projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(&root, cx).unwrap();
             let mut uncommitted = changes.uncommitted.iter();
             let unstaged = uncommitted.find(|file| file.staging() == Staging::Unstaged);
             unstaged.unwrap().path.clone()
@@ -658,8 +660,8 @@ mod tests {
             projects.commit(&root, "Stage, then commit".into(), cx)
         });
         commit.await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
+        projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(&root, cx).unwrap();
             assert_eq!(changes.commits[0].title, "Stage, then commit");
             assert!(changes.file(&path).is_none());
         });
@@ -679,8 +681,8 @@ mod tests {
         let stashed = projects.update(cx, |projects, cx| projects.stash(&root, cx));
         assert!(stashed.await.is_err(), "stashed a merge left to finish");
         read(cx).await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            assert!(projects.changes(&root).unwrap().merging().is_some());
+        projects.read_with(cx, |projects, cx| {
+            assert!(projects.changes(&root, cx).unwrap().merging().is_some());
         });
     }
 

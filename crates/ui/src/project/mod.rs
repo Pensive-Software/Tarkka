@@ -41,7 +41,7 @@ use gpui::{
 use model::{
     Changes, Checkout, Claim, FileChange, FileKey, Finished, GitWork, Load, Merged, Notice,
     Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
-    WorktreeFiles,
+    WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 use strum::VariantArray;
@@ -228,6 +228,8 @@ pub struct ProjectView {
     project: ProjectId,
     /// The worktree shown, the project's main one or a linked one.
     worktree: PathBuf,
+    /// What's read and opened in the worktree, which redraws the view when it changes.
+    worktree_state: Entity<WorktreeState>,
     changes_panel: ChangesPanel,
     files_panel: FilesPanel,
     selected: Option<FileKey>,
@@ -274,7 +276,7 @@ pub struct ProjectView {
     conflict_sides: Option<(FileKey, Task<()>)>,
     /// The last file whose sides were read, whether or not the read succeeded.
     conflict_sides_read: Option<FileKey>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl ProjectView {
@@ -297,7 +299,8 @@ impl ProjectView {
         projects.update(cx, |projects, cx| {
             projects.set_earlier(worktree.clone(), earlier, cx)
         });
-        let read = projects.read(cx).changes_load(&worktree);
+        let worktree_state = projects.update(cx, |projects, cx| projects.worktree(&worktree, cx));
+        let read = worktree_state.read(cx).changes_load();
         if !matches!(read, Some(Load::Loading | Load::Ready(_))) {
             // A failure shows in place of the timeline, and Projects reports it.
             projects
@@ -306,17 +309,10 @@ impl ProjectView {
                 })
                 .detach();
         }
-        let subscription = cx.observe(&projects, |this: &mut Self, _, cx| {
-            // Changes read after the view opened select their first file, as if they'd been
-            // there from the start.
-            if this.selected.is_none() {
-                this.select_first(cx);
-            }
-            this.show_selected(cx);
-            cx.notify()
-        });
+        let followed = cx.observe(&worktree_state, |this, _, cx| this.follow_projects(cx));
+        let subscription = cx.observe(&projects, |this, _, cx| this.follow_projects(cx));
         let finished = cx.subscribe(&projects, Self::finished);
-        if projects.read(cx).files(&worktree).is_none() {
+        if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
                 .detach();
@@ -346,6 +342,7 @@ impl ProjectView {
             projects,
             project,
             worktree,
+            worktree_state,
             changes_panel,
             files_panel: FilesPanel::new(cx),
             selected: None,
@@ -376,6 +373,7 @@ impl ProjectView {
             conflict_sides: None,
             conflict_sides_read: None,
             _subscriptions: [
+                followed,
                 subscription,
                 editing,
                 definition,
@@ -398,6 +396,16 @@ impl ProjectView {
 
     pub(crate) fn worktree(&self) -> &Path {
         &self.worktree
+    }
+
+    /// Follows what's read of the worktree and its project. Changes read after the view opened
+    /// select their first file, as if they'd been there from the start.
+    fn follow_projects(&mut self, cx: &mut Context<Self>) {
+        if self.selected.is_none() {
+            self.select_first(cx);
+        }
+        self.show_selected(cx);
+        cx.notify()
     }
 
     fn select_first(&mut self, cx: &mut Context<Self>) {
@@ -427,16 +435,13 @@ impl ProjectView {
     /// The worktree's changes as cached, or none until they've been read. Shared with the cache,
     /// so this copies no files.
     fn changes(&self, cx: &App) -> Arc<Changes> {
-        self.projects
-            .read(cx)
-            .changes(&self.worktree)
-            .cloned()
-            .unwrap_or_default()
+        let state = self.worktree_state.read(cx);
+        state.changes().cloned().unwrap_or_default()
     }
 
     /// The worktree's files as cached, or none until they've been read.
     fn files(&self, cx: &App) -> Option<Arc<WorktreeFiles>> {
-        self.projects.read(cx).files(&self.worktree).cloned()
+        self.worktree_state.read(cx).files().cloned()
     }
 
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
@@ -594,7 +599,7 @@ impl ProjectView {
     /// file is selected. A failure shows in the main view, and Projects reports it.
     fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
         // A file that's open already shows at once.
-        if let Some(document) = self.projects.read(cx).document(&self.worktree, &key) {
+        if let Some(document) = self.worktree_state.read(cx).document(&key) {
             let selected = self.selected.as_ref() == Some(&key);
             self.opened = Some((key, Load::Ready(Opened::Document(document))));
             self.opening = None;
@@ -1223,8 +1228,11 @@ mod tests {
     }
 
     fn changes(projects: &Entity<Projects>, cx: &mut VisualTestContext) -> Arc<Changes> {
-        projects.read_with(cx, |projects, _| {
-            projects.changes(Path::new(TARKKA_ROOT)).unwrap().clone()
+        projects.read_with(cx, |projects, cx| {
+            projects
+                .changes(Path::new(TARKKA_ROOT), cx)
+                .unwrap()
+                .clone()
         })
     }
 
@@ -1400,7 +1408,10 @@ mod tests {
         let (view, projects, git, cx) = project_window_on(failing, cx).await;
         let root = Path::new(TARKKA_ROOT);
         let load = |cx: &mut VisualTestContext| {
-            projects.read_with(cx, |projects, _| projects.changes_load(root).cloned())
+            projects.read_with(cx, |projects, cx| {
+                let state = projects.read_worktree(root, cx)?;
+                state.changes_load().cloned()
+            })
         };
         assert!(matches!(load(cx), Some(Load::Failed(_))));
 
@@ -1415,13 +1426,14 @@ mod tests {
     #[gpui::test]
     fn a_view_waits_for_the_read_already_loading(cx: &mut TestAppContext) {
         crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::loading_projects());
+        let projects = cx.new(|cx| fixtures::loading_projects(cx));
         let (_, cx) = cx.add_window_view(|window, cx| {
             ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
         });
         cx.run_until_parked();
-        let load = projects.read_with(cx, |projects, _| {
-            projects.changes_load(Path::new(TARKKA_ROOT)).cloned()
+        let load = projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(Path::new(TARKKA_ROOT), cx)?;
+            state.changes_load().cloned()
         });
         assert!(matches!(load, Some(Load::Loading)), "a second read started");
     }
@@ -1564,8 +1576,9 @@ mod tests {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let path = folder.join("rows/new.rs");
-        let listed = projects.read_with(cx, |projects, _| {
-            let files = projects.files(Path::new(TARKKA_ROOT)).unwrap();
+        let listed = projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(Path::new(TARKKA_ROOT), cx).unwrap();
+            let files = state.files().unwrap();
             files.files.contains(&path)
         });
         assert!(listed, "the tree doesn't list {}", path.display());

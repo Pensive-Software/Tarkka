@@ -194,7 +194,7 @@ impl Projects {
             .cloned()
             .collect();
         let documents: Vec<_> = self
-            .open_documents()
+            .open_documents(cx)
             .map(|(worktree, _, document)| (worktree.to_path_buf(), document))
             .collect();
         for (worktree, document) in documents {
@@ -220,7 +220,7 @@ impl Projects {
     /// Opens every open document that wants a server in it.
     pub(super) fn attach_language_servers(&mut self, cx: &mut Context<Self>) {
         let documents: Vec<_> = self
-            .open_documents()
+            .open_documents(cx)
             .map(|(worktree, _, document)| (worktree.to_path_buf(), document))
             .collect();
         for (worktree, document) in documents {
@@ -287,7 +287,7 @@ impl Projects {
             .cloned()
             .collect();
         let documents: Vec<_> = self
-            .open_documents()
+            .open_documents(cx)
             .filter(|(worktree, _, _)| self.trust(worktree) == Trust::Restricted)
             .map(|(_, _, document)| document)
             .collect();

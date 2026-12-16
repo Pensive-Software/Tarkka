@@ -200,8 +200,8 @@ mod tests {
         path: &str,
         cx: &mut VisualTestContext,
     ) -> Option<(FileStatus, Staging)> {
-        projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(Path::new(HARBOR_ROOT)).unwrap();
+        projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(Path::new(HARBOR_ROOT), cx).unwrap();
             let file = changes.file(Path::new(path))?;
             Some((file.status(), file.staging()))
         })
