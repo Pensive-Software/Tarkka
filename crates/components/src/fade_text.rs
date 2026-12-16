@@ -8,7 +8,7 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, Dp, dp};
 
 /// How far before the end the fade starts.
-const FADE: Dp = dp(28.);
+pub(crate) const FADE: Dp = dp(28.);
 
 #[derive(IntoElement)]
 pub struct FadeText {
