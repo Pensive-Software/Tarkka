@@ -1,9 +1,12 @@
 //! Whether Git stopped a command on conflicts, as a merge or a stash restore does when the
-//! changes it brings in clash.
+//! changes it brings in clash, and the two sides of a file it stopped on.
 
-use anyhow::Result;
+use std::{ffi::OsString, path::Path};
 
-use crate::command::Runner;
+use anyhow::{Result, bail};
+use model::{ConflictSide, ConflictSides, Version};
+
+use crate::{changes::object, command::Runner};
 
 /// Whether the index has a conflict left to resolve.
 pub(crate) fn any(cli: &Runner<'_>) -> Result<bool> {
@@ -14,4 +17,52 @@ pub(crate) fn any(cli: &Runner<'_>) -> Result<bool> {
 /// were none. Git refuses outright when conflicts are left already.
 pub(crate) fn stopped_on(cli: &Runner<'_>, before: bool) -> Result<bool> {
     Ok(!before && any(cli)?)
+}
+
+/// The conflicted file at `path` as each branch has it, from the index, where a side that
+/// deleted the file has no entry.
+pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
+    let unmerged = cli.git(&[
+        OsString::from("ls-files"),
+        "--unmerged".into(),
+        "--".into(),
+        path.into(),
+    ])?;
+    if unmerged.is_empty() {
+        bail!("{} has no conflict in the index", path.display());
+    }
+    let side = |side| {
+        let entry = index_entry(side, path);
+        match cli.git(&[
+            OsString::from("rev-parse"),
+            "-q".into(),
+            "--verify".into(),
+            entry,
+        ]) {
+            Ok(id) => object(cli, String::from_utf8_lossy(&id).trim(), path),
+            Err(_) => Ok(Version::Missing),
+        }
+    };
+    Ok(ConflictSides {
+        ours: side(ConflictSide::Ours)?,
+        theirs: side(ConflictSide::Theirs)?,
+    })
+}
+
+/// How Git names `side` of the conflicted file at `path` in the index, such as `:2:src/main.rs`
+/// for ours. Git reads the path with forward slashes on every platform.
+fn index_entry(side: ConflictSide, path: &Path) -> OsString {
+    let stage = match side {
+        ConflictSide::Base => 1,
+        ConflictSide::Ours => 2,
+        ConflictSide::Theirs => 3,
+    };
+    let mut entry = OsString::from(format!(":{stage}:"));
+    for (nth, part) in path.components().enumerate() {
+        if nth > 0 {
+            entry.push("/");
+        }
+        entry.push(part);
+    }
+    entry
 }

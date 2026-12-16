@@ -1,7 +1,10 @@
 //! The projects Tarkka knows about, with their worktrees and branches.
 
+mod amend;
 mod changes;
+mod conflicts;
 mod create;
+mod discard;
 mod documents;
 mod language_servers;
 mod operations;
@@ -17,17 +20,17 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+pub use amend::Amended;
 use anyhow::{Result, anyhow, bail};
 use changes::ChangesRead;
+pub use discard::Discarded;
 pub use documents::Opened;
 use futures::future::Shared;
 use gpui::{Context, EventEmitter, SharedString, Task};
 pub use language_servers::{ServerChoices, ServerWork};
 pub use operations::{Finished, GitWork, Operation};
-#[cfg(any(test, feature = "fixtures"))]
-pub(crate) use removal::sample_notices as leftover_notices;
 pub use trust::{Trust, TrustedRepositories};
-pub use writes::stash_conflicted;
+pub use writes::{stash_conflicted, stopped_on_conflicts};
 
 use crate::{
     Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Notice, Notices, Origin,
@@ -174,6 +177,9 @@ pub enum ProjectsEvent {
 
 impl EventEmitter<ProjectsEvent> for Projects {}
 
+/// How long a discard or an amend can be undone once nothing holds it.
+pub const UNDO_FOR: Duration = Duration::from_secs(8);
+
 /// Where a repository shares its themes, which only apply in that project.
 pub const PROJECT_THEMES: &str = ".tarkka/themes";
 
@@ -187,6 +193,8 @@ struct ProjectState {
     themes: Option<Vec<TomlFile>>,
     /// When a background fetch last started.
     fetched: Option<SystemTime>,
+    /// When a fetch last finished, the user's or a background one.
+    fetch_finished: Option<SystemTime>,
     /// The last background fetch, which says whether a remote branch moved, at once once done.
     fetching: Option<Shared<Task<bool>>>,
     /// The commits the base lacks of each branch. None until read.
@@ -205,6 +213,10 @@ struct WorktreeState {
     /// Files that have been shown. They stay open, so edits that aren't saved survive switching
     /// files, and one being opened makes a second request wait for it.
     documents: HashMap<FileKey, Load<Opened>>,
+    /// Discards that can still be undone, oldest first.
+    discarded: Vec<discard::Pending>,
+    /// The amend that can still be undone.
+    amended: Option<amend::Pending>,
 }
 
 /// Every known project, cached so that reading it never runs Git.

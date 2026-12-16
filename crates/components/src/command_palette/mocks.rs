@@ -4,10 +4,10 @@ use std::iter::once;
 
 use gpui::{AnyElement, AnyView, App, div, prelude::*};
 use mock::Mock;
-use theme::DensityPreset;
+use theme::{DensityPreset, dp};
 
 use super::{CommandPalette, KeyHint, PaletteChip, PaletteEntry, PaletteSection, TrailingText};
-use crate::{Button, ButtonStyle, IconButton, IconName, SegmentedControl, Select, Toggle};
+use crate::{ConfirmButton, ConfirmState, IconName, SegmentedControl, Select, Toggle};
 
 const TABS: [&str; 3] = ["All", "Active", "Commands"];
 const ALL: Option<usize> = Some(0);
@@ -32,6 +32,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         calm("find_settings", || framed(find_settings())),
         calm("trailing", || framed(trailing())),
         calm("asking", || framed(asking())),
+        calm("menu", || framed(menu())),
         dense("project_dense", |_, cx| in_dense(cx, || framed(project()))),
         dense("settings_dense", |_, cx| {
             in_dense(cx, || framed(settings()))
@@ -496,7 +497,7 @@ fn find_settings() -> CommandPalette {
 }
 
 /// A row whose trash shows while it's selected, and one asking before it discards work: its
-/// second line says what goes, and its button is the answer.
+/// trash has stretched into the question, and Enter answers it.
 fn asking() -> CommandPalette {
     let worktree = |branch: &str| {
         PaletteEntry::new(branch.to_string())
@@ -506,6 +507,8 @@ fn asking() -> CommandPalette {
     let merged = TrailingText::new("Merged")
         .icon(IconName::Check)
         .color(|colors| colors.diff_added);
+    let uncommitted = TrailingText::new("3 uncommitted").color(|colors| colors.diff_modified);
+    let delete = |id: &'static str| ConfirmButton::new(id, IconName::Trash2, "Delete?");
     CommandPalette::new()
         .chip(PaletteChip::new("worktree:").removable())
         .placeholder("Branch name")
@@ -516,16 +519,16 @@ fn asking() -> CommandPalette {
                 [
                     worktree("fix/tooltip-clip")
                         .detail("~/code/harbor-wt/tooltip-clip")
-                        .hover_control(IconButton::new("delete", IconName::Trash2))
+                        .hover_control(delete("merged"))
                         .trailing(merged)
                         .when("5h"),
                     worktree("agent/settings-search")
-                        .loses("Discards 3 uncommitted files")
-                        .control(
-                            Button::new("confirm", "Delete")
-                                .style(ButtonStyle::Danger)
-                                .small(),
-                        )
+                        .detail("~/code/harbor-wt/settings-search")
+                        .hover_control(delete("asking").state(ConfirmState::Armed))
+                        .show_control()
+                        .trailing(uncommitted)
+                        .trailing(TrailingText::new("Not pushed"))
+                        .when("1h")
                         .hints([
                             KeyHint::new("Enter", "Delete"),
                             KeyHint::new("Esc", "Cancel"),
@@ -535,6 +538,51 @@ fn asking() -> CommandPalette {
             .aside("Compared with master"),
         )
         .selected(1)
+}
+
+/// As a menu under the control that opened it: a short field, a few rows, and its commands under
+/// a rule.
+pub(crate) fn menu() -> CommandPalette {
+    let branch = |name: &str, when: &str| {
+        PaletteEntry::new(name.to_string())
+            .icon(IconName::GitBranch)
+            .code()
+            .when(when.to_string())
+    };
+    let remote = |name: &str, when: &str| branch(name, when).icon(IconName::Cloud);
+    CommandPalette::new()
+        .menu(dp(460.))
+        .placeholder("Search branches")
+        .section(PaletteSection::new(
+            "Local",
+            [
+                branch("morgan/gui-tooltips", "1d").trailing(
+                    TrailingText::new("2")
+                        .icon(IconName::ArrowUpFromLine)
+                        .color(|colors| colors.diff_added),
+                ),
+                branch("fix/crash-on-resize", "1w").trailing(TrailingText::new("Remote deleted")),
+                branch("master", "2w").trailing(
+                    TrailingText::new("12")
+                        .icon(IconName::ArrowDownToLine)
+                        .color(|colors| colors.accent_fg),
+                ),
+            ],
+        ))
+        .section(
+            PaletteSection::new(
+                "Remote",
+                [
+                    remote("origin/release/1.9", "2d"),
+                    remote("origin/agent/color-roles", "1w"),
+                ],
+            )
+            .aside("Fetched 4m ago"),
+        )
+        .section(PaletteSection::ruled([
+            PaletteEntry::new("New branch…").icon(IconName::Plus)
+        ]))
+        .selected(0)
 }
 
 /// What a scope can put before the time. Only the gray time is the default.

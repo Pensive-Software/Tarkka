@@ -8,19 +8,25 @@ use components::{
     SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow,
 };
 use gpui::{
-    AnyElement, App, Context, ListAlignment, ListState, Pixels, SharedString, Window, div, list,
-    prelude::*, px,
+    AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
+    SharedString, Window, div, list, prelude::*, px,
 };
-use model::{Changes, Commit, FileKey, Load, Merging, Staging, short_sha};
+use model::{Amended, Changes, Commit, Discarded, FileKey, InProgress, Load, Staging, short_sha};
 use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     Control, FileLayout, ProjectView, Source,
+    amend::Rewrite,
+    changes_menu::ChangesMenu,
     files::{FileRow, file_rows},
 };
 use crate::{
-    editor::Mode, list_splice::splice_keyed, shortcut::shortcut, smooth_scroll::SmoothScroll,
+    editor::Mode,
+    list_splice::splice_keyed,
+    popover::{self, Popover},
+    shortcut::shortcut,
+    smooth_scroll::SmoothScroll,
     view_callback, view_callback_with,
 };
 
@@ -44,6 +50,14 @@ pub(super) struct ChangesPanel {
     /// Files whose symbols are hidden in the symbol layout.
     folded: Vec<FileKey>,
     timeline: Timeline,
+    /// The menu on an uncommitted file's row, or the More button's.
+    pub(super) menu: Popover<ChangesMenu>,
+    /// The commit the commit box is amending, which only counts while it's the newest.
+    pub(super) amending: Option<SharedString>,
+    /// The warning about changing a pushed commit, while it waits for an answer.
+    pub(super) warning: Popover<Rewrite>,
+    /// The commit last undone, whose description the next commit takes if it keeps the title.
+    pub(super) undone: Option<Commit>,
     /// How the editor shows files while this panel is shown: their changes, until another mode
     /// is picked here.
     pub editor_mode: Mode,
@@ -66,6 +80,10 @@ impl ChangesPanel {
             hovered_commit: None,
             folded: Vec::new(),
             timeline: Timeline::new(),
+            menu: Popover::default(),
+            amending: None,
+            warning: Popover::default(),
+            undone: None,
             editor_mode: Mode::Changes,
         }
     }
@@ -120,6 +138,8 @@ impl ChangesPanel {
         &mut self,
         changes: &Arc<Changes>,
         branch: Option<SharedString>,
+        discarded: Vec<Discarded>,
+        amended: Option<Amended>,
         window: &Window,
         cx: &App,
     ) {
@@ -135,6 +155,8 @@ impl ChangesPanel {
         let inputs = TimelineInputs {
             changes: changes.clone(),
             branch,
+            discarded,
+            amended,
             layout: self.layout,
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
@@ -144,16 +166,18 @@ impl ChangesPanel {
         if self.timeline.inputs.as_ref() == Some(&inputs) {
             return;
         }
-        let items = self.timeline_items(changes, inputs.branch.as_deref());
+        let items = self.timeline_items(changes, &inputs);
         splice_keyed(&self.timeline.list, &self.timeline.items, &items);
         self.timeline.items = items;
         self.timeline.inputs = Some(inputs);
     }
 
-    /// The work stashed on `branch`, the uncommitted work and its files, then HEAD, the branch's
-    /// commits newest first with origin where pushed work starts, then the base's from before
-    /// the branch, as the line fades out.
-    fn timeline_items(&self, changes: &Changes, branch: Option<&str>) -> Vec<Item> {
+    /// The work stashed on `branch`, the uncommitted work and its files, with a line where each
+    /// of `discarded` was, then HEAD, the branch's commits newest first with origin where pushed
+    /// work starts and a line under one just amended, then the base's from before the branch, as
+    /// the line fades out.
+    fn timeline_items(&self, changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
+        let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
         let mut items = Vec::new();
         if let Some(branch) = branch
             && changes.stashes_on(branch).next().is_some()
@@ -161,17 +185,22 @@ impl ChangesPanel {
             items.push(Item::Stashed);
         }
         items.push(Item::Uncommitted);
-        if self.uncommitted_open && !changes.uncommitted.is_empty() {
-            items.extend(
-                file_rows(
-                    self.layout,
-                    &self.folded,
-                    &Source::Uncommitted,
-                    &changes.uncommitted,
-                )
-                .into_iter()
-                .map(Item::UncommittedFile),
-            );
+        if self.uncommitted_open {
+            let files = &changes.uncommitted;
+            let rows = file_rows(self.layout, &self.folded, &Source::Uncommitted, files);
+            let mut rows: Vec<_> = rows.into_iter().map(Item::UncommittedFile).collect();
+            for discarded in discarded {
+                // Before the file that came after them, or last once that one is gone too.
+                let after = |row: &Item| match row {
+                    Item::UncommittedFile(FileRow::File { index, .. }) => {
+                        Some(&files[*index].path) == discarded.before.as_ref()
+                    }
+                    _ => false,
+                };
+                let at = rows.iter().position(after).unwrap_or(rows.len());
+                rows.insert(at, Item::Discarded(discarded.sha.clone()));
+            }
+            items.extend(rows);
         }
         items.push(Item::Head);
         let mut origin_shown = changes.upstream.is_none();
@@ -181,6 +210,10 @@ impl ChangesPanel {
                 origin_shown = true;
             }
             self.commit_items(commit, Era::Branch, &mut items);
+            let amended = inputs.amended.as_ref();
+            if let Some(amended) = amended.filter(|amended| amended.commit == commit.sha) {
+                items.push(Item::Amended(amended.replaced.clone()));
+            }
         }
         let folded = !self.earlier_expanded;
         let more = changes.earlier.len() > EARLIER_FOLDED;
@@ -241,6 +274,10 @@ enum Item {
     /// The node that stages everything, the label that folds the files, and the layout switcher.
     Uncommitted,
     UncommittedFile(FileRow),
+    /// What the discard whose stash has this sha took away, and Undo.
+    Discarded(SharedString),
+    /// The commit with this sha that the amend above replaced, and Undo.
+    Amended(SharedString),
     /// The marker where committed work starts.
     Head,
     /// The marker where pushed work starts.
@@ -315,6 +352,8 @@ struct TimelineInputs {
     changes: Arc<Changes>,
     /// The branch whose stashes show.
     branch: Option<SharedString>,
+    discarded: Vec<Discarded>,
+    amended: Option<Amended>,
     layout: FileLayout,
     uncommitted_open: bool,
     earlier_expanded: bool,
@@ -327,6 +366,8 @@ impl PartialEq for TimelineInputs {
         // Changes are replaced, never changed in place, while anything else holds them.
         Arc::ptr_eq(&self.changes, &other.changes)
             && self.branch == other.branch
+            && self.discarded == other.discarded
+            && self.amended == other.amended
             && self.layout == other.layout
             && self.uncommitted_open == other.uncommitted_open
             && self.earlier_expanded == other.earlier_expanded
@@ -391,8 +432,11 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let branch = self.branch(cx);
+        let projects = self.projects.read(cx);
+        let discarded = projects.discarded(&self.worktree).cloned().collect();
+        let amended = projects.amended(&self.worktree).cloned();
         self.changes_panel
-            .update_timeline(changes, branch, window, cx);
+            .update_timeline(changes, branch, discarded, amended, window, cx);
         let colors = &cx.theme().colors;
         div()
             .flex()
@@ -405,8 +449,9 @@ impl ProjectView {
             .child(self.header(changes, cx))
             .children(
                 changes
-                    .merging()
-                    .map(|merging| merging_strip(merging, changes.conflicted_count(), cx)),
+                    .in_progress
+                    .as_ref()
+                    .map(|unfinished| unfinished_strip(unfinished, changes.conflicted_count(), cx)),
             )
             .child(
                 div()
@@ -421,6 +466,8 @@ impl ProjectView {
                     }),
             )
             .child(self.commit_box(changes, cx))
+            .children(self.changes_menu(cx))
+            .children(self.rewrite_warning(window, cx))
     }
 
     /// What shows in place of the timeline until the changes are read: a spinner, or why the
@@ -460,7 +507,10 @@ impl ProjectView {
                 )
                 .size_full(),
             )
-            .child(self.changes_panel.timeline.scroll.wheel_layer(cx))
+            .child(
+                (self.changes_panel.timeline.scroll)
+                    .wheel_layer_then(cx, popover::close_on_scroll::<ChangesMenu, _>(cx)),
+            )
     }
 
     /// Draws the timeline's row at `index`, which the list asks for only while it's on screen.
@@ -477,6 +527,12 @@ impl ProjectView {
                 self.render_file_row(&Source::Uncommitted, &changes.uncommitted, &row, cx),
             )
             .into_any_element(),
+            Item::Discarded(sha) => {
+                file_line(TimelineLine::Dashed, self.discarded_line(&sha, cx)).into_any_element()
+            }
+            Item::Amended(replaced) => {
+                file_line(TimelineLine::Solid, self.amended_line(&replaced, cx)).into_any_element()
+            }
             Item::Head => marker("HEAD", TimelineLine::Dashed, cx).into_any_element(),
             Item::Origin => {
                 let remote = changes
@@ -523,10 +579,6 @@ impl ProjectView {
         let colors = &cx.theme().colors;
         let density = cx.density();
         // A branch with no upstream yet has every commit to push.
-        let behind = changes
-            .upstream
-            .as_ref()
-            .map_or(0, |upstream| upstream.behind);
         let ahead = changes.ahead_of_upstream();
         div()
             .relative()
@@ -570,23 +622,9 @@ impl ProjectView {
                     cx,
                 ),
             )
-            // Each stays while its outcome shows, though its count is gone by then.
-            .when(
-                (behind > 0 && changes.can_merge()) || self.notice.on(Control::Pull).is_some(),
-                |header| {
-                    header.child(
-                        self.with_notice(
-                            Control::Pull,
-                            self.result_button("pull", Control::Pull, behind.to_string())
-                                .icon(IconName::ArrowDownToLine)
-                                .small()
-                                .busy(self.is_running(Control::Pull, cx))
-                                .on_click(self.on_sync(Control::Pull, cx)),
-                            cx,
-                        ),
-                    )
-                },
-            )
+            .children(self.render_abort(changes, cx))
+            .children(self.render_pull(changes, cx))
+            // It stays while its outcome shows, though its count is gone by then.
             .when(
                 ahead > 0 || self.notice.on(Control::Push).is_some(),
                 |header| {
@@ -690,7 +728,7 @@ impl ProjectView {
                         )
                     }),
             )
-            .children(self.stash_button(changes.offers_stash(), cx))
+            .children(self.more_button(changes.offers_stash(), cx))
             .child(
                 SegmentedControl::icons(
                     "file-layout",
@@ -730,7 +768,10 @@ impl ProjectView {
         let colors = cx.theme().colors.clone();
         let density = cx.density().clone();
         let open = self.changes_panel.is_open(&commit.sha);
-        let hovered = self.changes_panel.hovered_commit.as_ref() == Some(&commit.sha);
+        let rewritable = self.rewritable(cx);
+        let newest = rewritable.is_some_and(|newest| newest.sha == commit.sha);
+        let menu_open = newest && self.commit_menu_open();
+        let hovered = menu_open || self.changes_panel.hovered_commit.as_ref() == Some(&commit.sha);
         let sha = commit.sha.clone();
         let title = div()
             .id(sha.clone())
@@ -740,6 +781,16 @@ impl ProjectView {
             .px_1()
             .rounded(density.radius_md)
             .hover(|title| title.bg(colors.surface_raised))
+            .when(menu_open, |title| title.bg(colors.surface_raised))
+            .when(newest, |title| {
+                title.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_commit_menu(event.position, window, cx)
+                    }),
+                )
+            })
             .on_click(cx.listener({
                 let sha = sha.clone();
                 move |this, _, _, cx| this.toggle_commit(sha.clone(), cx)
@@ -830,18 +881,30 @@ impl ProjectView {
 
     /// The message box and the Commit button, which stays on screen however long the list gets.
     fn commit_box(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
+        let amending = self.amending(cx);
+        let amending_line = amending
+            .as_ref()
+            .map(|commit| self.amending_line(commit, cx));
         let colors = &cx.theme().colors;
         let density = cx.density();
         let staged = changes.staged_count();
         let committing = self.is_running(Control::Commit, cx);
+        let rebasing = changes.rebasing();
         let label = match staged {
+            _ if committing && rebasing.is_some() => "Continuing…".to_string(),
+            _ if committing && amending.is_some() => "Amending…".to_string(),
             _ if committing => "Committing…".to_string(),
+            _ if rebasing.is_some() => "Continue rebase".to_string(),
+            0 if amending.is_some() => "Amend message".to_string(),
+            1 if amending.is_some() => "Amend with 1 file".to_string(),
+            staged if amending.is_some() => format!("Amend with {staged} files"),
             _ if changes.merging().is_some() => "Commit merge".to_string(),
             0 => "Nothing staged".to_string(),
             1 => "Commit 1 file".to_string(),
             staged => format!("Commit {staged} files"),
         };
         let shown = self.notice.on(Control::Commit).is_some();
+        let ready = changes.offers_commit() || changes.can_continue_rebase();
         div()
             .flex()
             .flex_col()
@@ -850,6 +913,7 @@ impl ProjectView {
             .p_2()
             .border_t_1()
             .border_color(colors.border_subtle)
+            .children(amending_line)
             .child(
                 div()
                     .h(density.row_height * 2. - dp(4.))
@@ -858,10 +922,18 @@ impl ProjectView {
                     .rounded(density.radius_md)
                     .border_1()
                     .border_color(colors.border_subtle)
-                    .bg(colors.surface_raised)
                     .typeset(density.body)
-                    .text_color(colors.text_strong)
-                    .child(self.message.clone()),
+                    // Continuing a rebase keeps the commit's own message, so there's none to type.
+                    .map(|message| match rebasing {
+                        Some(rebasing) => message
+                            .overflow_hidden()
+                            .text_color(colors.text_muted)
+                            .child(rebasing.message.clone()),
+                        None => message
+                            .bg(colors.surface_raised)
+                            .text_color(colors.text_strong)
+                            .child(self.message.clone()),
+                    }),
             )
             .child(
                 div().flex().justify_end().child(
@@ -870,7 +942,7 @@ impl ProjectView {
                         self.result_button("commit", Control::Commit, label)
                             .style(ButtonStyle::Outline)
                             .when_some(shortcut(&super::CommitStaged, cx), Button::shortcut)
-                            .disabled(!changes.can_commit() && !committing && !shown)
+                            .disabled(!ready && amending.is_none() && !committing && !shown)
                             .busy(committing)
                             .on_click(|window: &mut Window, cx| {
                                 window.dispatch_action(Box::new(super::CommitStaged), cx)
@@ -882,16 +954,39 @@ impl ProjectView {
     }
 }
 
-/// What a merge left to finish brings in, and how many conflicts are left before it can be
-/// committed. The name gets its own line, since a remote branch's is often long.
-fn merging_strip(merging: &Merging, conflicts: usize, cx: &App) -> impl IntoElement {
+/// What a merge or a rebase left to finish is bringing together, and how many conflicted files
+/// are left before it can go on. The name gets its own line, since a remote branch's is often
+/// long. A rebase also says which of the branch's commits it stopped on.
+fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
-    let left = match conflicts {
-        0 => "Ready to commit".to_string(),
-        1 => "1 conflict".to_string(),
-        conflicts => format!("{conflicts} conflicts"),
+    let (icon, doing, ready, name, stopped) = match unfinished {
+        InProgress::Merge(merging) => (
+            IconName::GitMerge,
+            "Merging",
+            "Ready to commit",
+            merging.from.clone(),
+            None,
+        ),
+        InProgress::Rebase(rebasing) => {
+            let title = rebasing.message.lines().next().unwrap_or_default();
+            let stopped = format!("Commit {} of {} · {title}", rebasing.step, rebasing.total);
+            (
+                IconName::GitCommitHorizontal,
+                "Rebasing onto",
+                "Ready to continue",
+                rebasing.onto.clone(),
+                Some(stopped),
+            )
+        }
     };
+    let left = match conflicts {
+        0 => ready.to_string(),
+        1 => "1 conflicted file".to_string(),
+        conflicts => format!("{conflicts} conflicted files"),
+    };
+    let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
+    let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
     div()
         .flex()
         .flex_col()
@@ -913,11 +1008,11 @@ fn merging_strip(merging: &Merging, conflicts: usize, cx: &App) -> impl IntoElem
                 .gap_2()
                 .text_color(colors.diff_modified)
                 .child(
-                    Icon::new(IconName::GitMerge)
+                    Icon::new(icon)
                         .size(IconSize::Small)
                         .color(colors.diff_modified),
                 )
-                .child("Merging")
+                .child(doing)
                 .child(
                     div()
                         .ml_auto()
@@ -927,15 +1022,16 @@ fn merging_strip(merging: &Merging, conflicts: usize, cx: &App) -> impl IntoElem
                 ),
         )
         .child(
-            div()
-                .min_w_0()
-                .pl(density.icon_sm + dp(8.))
+            under_the_name()
                 .font_family(theme.fonts.code.clone())
                 .text_color(colors.text_strong)
-                .child(
-                    FadeText::new(merging.from.clone()).background(|colors| colors.surface_raised),
-                ),
+                .child(faded(name)),
         )
+        .children(stopped.map(|stopped| {
+            under_the_name()
+                .text_color(colors.text_faint)
+                .child(faded(stopped.into()))
+        }))
 }
 
 /// A row of a file list on the timeline, beside `line`.

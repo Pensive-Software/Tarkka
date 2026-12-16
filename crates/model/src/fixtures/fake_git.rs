@@ -21,9 +21,10 @@ use gpui::SharedString;
 use super::changes;
 use super::states::State;
 use crate::{
-    Base, Branch, Changes, Checkout, FileKey, FileSource, FileVersions, FixtureGap, GitBackend,
-    Loss, Merged, Prompts, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile,
-    Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
+    Base, Branch, Changes, Checkout, ConflictSides, FileKey, FileSource, FileVersions, FixtureGap,
+    GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch, Repository,
+    Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version,
+    Worktree, WorktreeFiles, clock,
 };
 use worktree::git_order;
 pub(super) use worktree::{Described, FakeWorktree, Recorded, SetAside, set};
@@ -101,6 +102,8 @@ pub enum RefusedWrite {
     Stash,
     /// Keeping a trust key, as on a read-only mount.
     TrustKey,
+    /// Deleting a file, as when another Git holds the index's lock.
+    Delete,
 }
 
 /// A stash made in a worktree, with the files it set aside.
@@ -126,6 +129,41 @@ impl Default for FakeGit {
 }
 
 impl FakeGit {
+    /// Leaves the merge in `root` stopped on [`super::DELETED_ON_THEIRS`], which HEAD changed and
+    /// the branch merged in deleted, and on [`super::DELETED_ON_OURS`], the other way round. Git
+    /// keeps the side that has the file on disk.
+    pub fn delete_on_each_side(&self, root: &Path) {
+        let text =
+            |lines: &[&str]| Version::Text(lines.iter().map(|it| format!("{it}\n")).collect());
+        let ours = text(&[
+            "//! Scale factors for high-density displays.",
+            "",
+            "pub fn hidpi_scale(window: &Window, settings: &Settings) -> f32 {",
+            "    window.scale_factor().max(settings.min_scale)",
+            "}",
+        ]);
+        let theirs = text(&[
+            "//! Shaped glyphs, kept for each font size.",
+            "",
+            "pub struct FontCache {",
+            "    sizes: Vec<f32>,",
+            "    max_entries: usize,",
+            "}",
+        ]);
+        self.in_worktree(root, |state| {
+            let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
+            for tree in [&mut state.head, &mut state.index, &mut state.disk] {
+                tree.insert(deleted_on_theirs.clone(), ours.clone());
+            }
+            state.conflicts.insert(deleted_on_theirs, Version::Missing);
+            let deleted_on_ours = PathBuf::from(super::DELETED_ON_OURS);
+            state.disk.insert(deleted_on_ours.clone(), theirs.clone());
+            state.conflicts.insert(deleted_on_ours, theirs);
+            Ok(())
+        })
+        .expect("a sample repository");
+    }
+
     /// The sample repositories with nothing changed in any of them.
     pub fn clean() -> Self {
         Self::with_samples(false)
@@ -137,6 +175,17 @@ impl FakeGit {
             failing: Mutex::new(Some(read)),
             ..Self::default()
         }
+    }
+
+    /// The sample repositories, with tarkka's newest stash just popped onto a conflict.
+    pub fn with_stash_popped() -> Self {
+        let git = Self::default();
+        let popped = git.in_worktree(Path::new(super::TARKKA_ROOT), |state| {
+            changes::pop_conflicting_stash(state);
+            Ok(())
+        });
+        popped.expect("a sample worktree");
+        git
     }
 
     /// The sample repositories, each main worktree with its sample changes when `changed` says so.
@@ -210,6 +259,10 @@ impl FakeGit {
                 "`git config --local tarkka.trust` failed in {worktree}: \
                  error: could not lock config file .git/config: Read-only file system"
             ),
+            RefusedWrite::Delete => bail!(
+                "`git rm --quiet --force` failed in {worktree}: \
+                 fatal: Unable to create '.git/index.lock': File exists."
+            ),
         }
     }
 
@@ -250,6 +303,17 @@ impl FakeGit {
             );
         }
         Ok(())
+    }
+
+    /// Leaves the worktree at `worktree` partway through `rebasing`, as a pull that rebases and
+    /// stops on a conflict does. Its files stay as they are, conflicted ones too.
+    pub fn start_rebase(&self, worktree: &Path, rebasing: Rebasing) {
+        let started = self.in_worktree(worktree, |state| {
+            state.before_rebase = Some(state.head.clone());
+            state.in_progress = Some(InProgress::Rebase(rebasing));
+            Ok(())
+        });
+        started.expect("a sample worktree");
     }
 
     /// Runs `run` on the files, index and HEAD of the worktree at `path`.
@@ -360,7 +424,11 @@ impl FakeGit {
         let when = SystemTime::UNIX_EPOCH;
         git.make(&root, "main".into(), when, branches, Vec::new())
             .expect("nothing is at the path");
-        if state == State::Detached {
+        // Git detaches HEAD for as long as a rebase runs.
+        if matches!(
+            state,
+            State::Detached | State::RebaseStopped | State::RebaseResolved
+        ) {
             let mut repositories = git.repositories.lock().expect("not poisoned");
             let made = repositories.last_mut().expect("the repository was made");
             made.worktrees[0].branch = None;
@@ -397,6 +465,32 @@ impl FakeGit {
     fn new_sha(&self, prefix: &str) -> SharedString {
         let made = self.shas_made.fetch_add(1, Ordering::Relaxed);
         format!("{prefix}{made:036x}").into()
+    }
+
+    /// Lists `files` set aside in `worktree` as its repository's newest stash, and returns its
+    /// sha.
+    fn keep_stash(
+        &self,
+        worktree: &Path,
+        message: &str,
+        files: Vec<SetAside>,
+    ) -> Result<SharedString> {
+        let repository = self.sample(worktree)?;
+        let branch = repository.worktrees.iter().find(|it| it.path == worktree);
+        let stash = Stash {
+            sha: self.new_sha("57a5"),
+            branch: branch.and_then(|it| it.branch.clone()),
+            message: message.to_owned().into(),
+            made: crate::clock::now(),
+        };
+        let sha = stash.sha.clone();
+        self.stashes
+            .lock()
+            .expect("not poisoned")
+            .entry(repository.root)
+            .or_default()
+            .insert(0, MadeStash { stash, files });
+        Ok(sha)
     }
 
     /// Refuses as Git does, saying why it's `refused`, unless the worktree's changes say it
@@ -545,6 +639,20 @@ impl GitBackend for FakeGit {
         })
     }
 
+    fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
+        self.note_read(worktree, Some(path), trust);
+        self.in_worktree(worktree, |state| {
+            let Some(theirs) = state.conflicts.get(path) else {
+                bail!("{} has no conflict in the index", path.display());
+            };
+            let ours = state.head.get(path).cloned();
+            Ok(ConflictSides {
+                ours: ours.unwrap_or(Version::Missing),
+                theirs: theirs.clone(),
+            })
+        })
+    }
+
     fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {
         self.in_worktree(worktree, |state| {
             let mut files: Vec<_> = state.disk.keys().cloned().collect();
@@ -608,10 +716,33 @@ impl GitBackend for FakeGit {
         self.in_worktree(worktree, |state| state.set_staged(paths, staged))
     }
 
+    fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.refuse_write(RefusedWrite::Delete, worktree)?;
+        self.in_worktree(worktree, |state| state.delete(path))
+    }
+
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {
         trust.allow_write()?;
         let sha = self.new_sha("fa4e");
         self.in_worktree(worktree, |state| state.commit(sha, message))
+    }
+
+    fn amend(&self, worktree: &Path, trust: Trust, message: &str) -> Result<String> {
+        trust.allow_write()?;
+        let sha = self.new_sha("a3e4");
+        let replaced = self.in_worktree(worktree, |state| state.amend(sha, message))?;
+        Ok(replaced.to_string())
+    }
+
+    fn undo_amend(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.undo_amend(sha))
+    }
+
+    fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, FakeWorktree::undo_commit)
     }
 
     /// The samples' remotes have nothing new.
@@ -635,6 +766,50 @@ impl GitBackend for FakeGit {
                 bail!("the branch has no upstream to pull from");
             };
             upstream.behind = 0;
+            Ok(())
+        })
+    }
+
+    /// The samples' upstreams never conflict with their branches.
+    fn pull_with(&self, worktree: &Path, trust: Trust, how: Reconcile) -> Result<Merged> {
+        trust.allow_write()?;
+        self.reach_remote(RemoteCall::Pull);
+        let (allows, refused): (fn(&Changes) -> bool, _) = match how {
+            Reconcile::Merge => (
+                Changes::can_merge,
+                "a merge or a conflict is left to finish",
+            ),
+            Reconcile::Rebase => (
+                Changes::can_rebase,
+                "cannot pull with rebase: You have unstaged changes.",
+            ),
+        };
+        self.refuse_unless(worktree, allows, refused)?;
+        self.in_worktree(worktree, |state| {
+            let Some(upstream) = &mut state.upstream else {
+                bail!("the branch has no upstream to pull from");
+            };
+            upstream.behind = 0;
+            Ok(Merged::Done)
+        })
+    }
+
+    fn continue_rebase(&self, worktree: &Path, trust: Trust) -> Result<Merged> {
+        trust.allow_write()?;
+        let refused = "no rebase to continue, or a conflict is left to resolve";
+        self.refuse_unless(worktree, Changes::can_continue_rebase, refused)?;
+        self.in_worktree(worktree, |state| {
+            state.continue_rebase();
+            Ok(Merged::Done)
+        })
+    }
+
+    fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()> {
+        trust.allow_write()?;
+        let refused = "no rebase in progress";
+        self.refuse_unless(worktree, Changes::can_abort_rebase, refused)?;
+        self.in_worktree(worktree, |state| {
+            state.abort_rebase();
             Ok(())
         })
     }
@@ -780,22 +955,8 @@ impl GitBackend for FakeGit {
             Changes::can_stash,
             "there are no changes to stash, or a conflict is left to resolve",
         )?;
-        let repository = self.sample(worktree)?;
         let files = self.in_worktree(worktree, |state| Ok(state.set_aside()))?;
-        let branch = repository.worktrees.iter().find(|it| it.path == worktree);
-        let stash = Stash {
-            sha: self.new_sha("57a5"),
-            branch: branch.and_then(|it| it.branch.clone()),
-            message: message.to_owned().into(),
-            made: crate::clock::now(),
-        };
-        self.stashes
-            .lock()
-            .expect("not poisoned")
-            .entry(repository.root)
-            .or_default()
-            .insert(0, MadeStash { stash, files });
-        Ok(())
+        self.keep_stash(worktree, message, files).map(drop)
     }
 
     /// Never conflicts, and refuses when a file it brings back is uncommitted.
@@ -836,6 +997,33 @@ impl GitBackend for FakeGit {
             bail!("there's no stash {sha}");
         }
         Ok(())
+    }
+
+    fn discard(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        paths: &[PathBuf],
+        message: &str,
+    ) -> Result<String> {
+        trust.allow_write()?;
+        self.refuse_write(RefusedWrite::Stash, worktree)?;
+        self.refuse_unless(
+            worktree,
+            Changes::can_stash,
+            "there are no changes to stash, or a conflict is left to resolve",
+        )?;
+        let files = self.in_worktree(worktree, |state| {
+            if state.deletion_is_staged(paths) {
+                bail!("a staged deletion did not match any files");
+            }
+            Ok(state.set_aside_at(paths))
+        })?;
+        if files.is_empty() {
+            bail!("there are no changes to stash");
+        }
+        let sha = self.keep_stash(worktree, message, files)?;
+        Ok(sha.to_string())
     }
 
     /// A clone of a sample, named by one of its worktrees' paths, is on that worktree's branch.
@@ -996,6 +1184,23 @@ mod tests {
     #[test]
     fn keeps_the_git_contract_mid_merge() {
         contract::git(&FakeGit::default(), Path::new(HARBOR_ROOT));
+    }
+
+    /// Harbor's merge, committed once its conflicted file is staged.
+    #[test]
+    fn keeps_the_contract_for_a_merge_commit() {
+        let (git, harbor) = (FakeGit::default(), Path::new(HARBOR_ROOT));
+        let changes = git.changes(harbor, Trust::Trusted, 0, None).unwrap();
+        let conflicted = changes
+            .uncommitted
+            .iter()
+            .filter(|file| file.is_conflicted());
+        let conflicted: Vec<_> = conflicted.map(|file| file.path.clone()).collect();
+        git.set_staged(harbor, Trust::Trusted, &conflicted, true)
+            .unwrap();
+        git.commit(harbor, Trust::Trusted, "Merge the other branch")
+            .unwrap();
+        contract::merge_commit(&git, harbor);
     }
 
     #[test]

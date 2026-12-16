@@ -60,6 +60,20 @@ pub(crate) fn editor_sample(worktree: &Path, path: &Path) -> Option<(Version, Ve
     Some(sample.versions)
 }
 
+/// Leaves tarkka's main worktree `state` as popping its newest stash does, which stops on a
+/// conflict in palette.rs.
+pub(crate) fn pop_conflicting_stash(state: &mut FakeWorktree) {
+    file(
+        "crates/components/src/palette.rs",
+        FileStatus::Conflicted,
+        (5, 0),
+        Staging::Unstaged,
+    )
+    .symbol(SymbolKind::Function, "PaletteRow::render", (5, 0))
+    .lines(POPPED_PALETTE_ROW)
+    .apply(state);
+}
+
 fn editor_samples() -> [(&'static str, Sample); 2] {
     [
         (super::SYNTAX_SAMPLE, syntax_sample()),
@@ -203,6 +217,7 @@ impl SampleCommit {
                 title: SharedString::from(title.to_string()),
                 description: None,
                 pushed,
+                merge: false,
                 files: Arc::default(),
             },
             files,
@@ -252,8 +267,9 @@ impl Sample {
             }
             Staging::Unstaged => {}
         }
-        if self.change.is_conflicted() {
-            state.conflicts.insert(path.clone());
+        if let (true, Version::Text(merged)) = (self.change.is_conflicted(), new) {
+            let theirs = crate::taking(&merged.as_str().into(), crate::ConflictSide::Theirs);
+            state.conflicts.insert(path.clone(), Version::Text(theirs));
         }
         state.described.push(Described {
             change: self.change,
@@ -678,6 +694,37 @@ const PALETTE_ROW: &[(char, &str)] = &[
     (' ', "        h_flex()"),
     ('-', "            .h(px(28.))"),
     ('+', "            .h(density.row_height)"),
+    (' ', "            .gap(density.row_gap)"),
+    (' ', "            .child(self.icon)"),
+    (
+        ' ',
+        "            .child(highlighted(self.label, &self.matches))",
+    ),
+    (' ', "            .child(self.status)"),
+    (' ', "    }"),
+    (' ', "}"),
+];
+
+/// HEAD's palette row against the stash's, with the lines Git merged and the one it couldn't.
+const POPPED_PALETTE_ROW: &[(char, &str)] = &[
+    (' ', "pub struct PaletteRow {"),
+    (' ', "    pub label: SharedString,"),
+    (' ', "    pub detail: Option<SharedString>,"),
+    (' ', "}"),
+    (' ', ""),
+    (' ', "impl RenderOnce for PaletteRow {"),
+    (
+        ' ',
+        "    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {",
+    ),
+    (' ', "        let theme = cx.theme();"),
+    ('+', "        let density = cx.density();"),
+    (' ', "        h_flex()"),
+    ('+', "<<<<<<< Updated upstream"),
+    (' ', "            .h(px(28.))"),
+    ('+', "======="),
+    ('+', "            .h(density.row_height)"),
+    ('+', ">>>>>>> Stashed changes"),
     (' ', "            .gap(density.row_gap)"),
     (' ', "            .child(self.icon)"),
     (

@@ -5,12 +5,12 @@ use std::{ops::Range, path::PathBuf};
 
 use components::{IconName, KeyHint, PaletteEntry, TrailingText};
 use gpui::SharedString;
-use model::{Checkout, Operation, Project, ProjectId, Worktree};
+use model::{Branch, Checkout, Project, ProjectId, Worktree};
 
 use super::{
     Action, Confirm, ConfirmSecondary, CreateBranch, DeleteRow,
     deletion::Deletion,
-    items::{Candidate, ListedBranch, branch_entry, open_hints, rank, upstream_marks},
+    items::{Candidate, ListedBranch, branch_entry, open_hints, rank, remote_only, upstream_marks},
     results::{Item, Query, Results, Section, kbd, section},
 };
 use crate::age::age;
@@ -20,6 +20,8 @@ pub(super) struct ListedWorktree<'a> {
     project: &'a Project,
     worktree: &'a Worktree,
     path: SharedString,
+    /// Deleted, and folding shut.
+    leaving: bool,
 }
 
 impl ListedWorktree<'_> {
@@ -50,6 +52,7 @@ impl ListedWorktree<'_> {
             true => vec![TrailingText::new("This window")],
             false => self.marks(query),
         };
+        let leaving = format!("leaving-{}", self.path);
         let entry = PaletteEntry::new(self.label().to_owned())
             .icon(icon)
             .code()
@@ -62,6 +65,9 @@ impl ListedWorktree<'_> {
             .fold(entry, PaletteEntry::trailing)
             .when(age(query.projects.now(), worktree.last_change))
             .hints(open_hints(query, "Switch").into_iter().chain(delete));
+        if self.leaving {
+            return Item::leaving(entry, leaving);
+        }
         Item {
             entry,
             action: open(false),
@@ -101,6 +107,16 @@ pub(super) struct FreeBranch<'a> {
     project: ProjectId,
     branch: ListedBranch<'a>,
     folder: PathBuf,
+    moving: Option<Moving>,
+}
+
+/// A local branch row on its way out of the list or into it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moving {
+    /// Deleted, and folding shut.
+    Leaving,
+    /// Left behind by the deleted worktree folding shut above it.
+    Arriving,
 }
 
 impl FreeBranch<'_> {
@@ -109,13 +125,7 @@ impl FreeBranch<'_> {
     }
 
     pub fn item(self, query: &Query, matches: Vec<Range<usize>>) -> Item {
-        let checkout = match self.branch {
-            ListedBranch::Local(branch) => Checkout::Existing(branch.name.clone()),
-            ListedBranch::Remote(branch) => Checkout::Track {
-                branch: branch.name().to_owned().into(),
-                upstream: branch.full_name().clone(),
-            },
-        };
+        let checkout = self.branch.checkout();
         let merged = match self.branch {
             ListedBranch::Local(branch) => merged_mark(query, self.project, &branch.name),
             ListedBranch::Remote(_) => None,
@@ -123,7 +133,16 @@ impl FreeBranch<'_> {
         let entry = branch_entry(query, self.project, self.branch, matches)
             .detail(query.desktop.shown(&self.folder));
         let entry = merged.into_iter().fold(entry, PaletteEntry::trailing);
-        add(entry, query, self.project, self.folder, checkout)
+        let id = format!("branch-{}", self.branch.label());
+        let item = add(entry, query, self.project, self.folder, checkout);
+        match self.moving {
+            None => item,
+            Some(Moving::Leaving) => Item::leaving(item.entry, format!("leaving-{id}")),
+            Some(Moving::Arriving) => Item {
+                entry: item.entry.arriving(format!("arriving-{id}")),
+                ..item
+            },
+        }
     }
 }
 
@@ -149,18 +168,8 @@ pub(super) fn results(query: &Query) -> Results {
         };
     };
     let (local, remote) = free_branches(query, project);
-    let worktrees = worktrees(query, project);
-    let mut worktrees = section(
-        &format!("Worktrees in {}", project.name),
-        rank(query, worktrees.into_iter().map(Candidate::Worktree)),
-    );
-    let base = query.projects.unmerged(project.id);
-    let base = base.and_then(|unmerged| unmerged.base.as_ref());
-    if let Some(worktrees) = &mut worktrees {
-        worktrees.aside = base.map(|base| format!("Compared with {base}").into());
-    }
     let sections: Vec<Section> = [
-        worktrees,
+        listed(query, project),
         section(
             "Branches without a worktree",
             rank(query, local.into_iter().map(Candidate::FreeBranch)),
@@ -183,6 +192,21 @@ pub(super) fn results(query: &Query) -> Results {
     }
 }
 
+/// The project's worktrees that match the query, under the base their branches are compared with.
+pub(super) fn listed(query: &Query, project: &Project) -> Option<Section> {
+    let worktrees = worktrees(query, project);
+    let mut listed = section(
+        &format!("Worktrees in {}", project.name),
+        rank(query, worktrees.into_iter().map(Candidate::Worktree)),
+    );
+    let base = query.projects.unmerged(project.id);
+    let base = base.and_then(|unmerged| unmerged.base.as_ref());
+    if let Some(listed) = &mut listed {
+        listed.aside = base.map(|base| format!("Compared with {base}").into());
+    }
+    listed
+}
+
 /// Why there's nothing to list: nothing matches, or the repository is bare and empty.
 fn nothing_listed(query: &Query) -> (SharedString, SharedString) {
     match query.text.trim() {
@@ -197,66 +221,61 @@ fn nothing_listed(query: &Query) -> (SharedString, SharedString) {
     }
 }
 
-/// The project's worktrees, the one this window shows first and then the newest change first. One
-/// that's being deleted is left out.
-fn worktrees<'a>(query: &Query, project: &'a Project) -> Vec<ListedWorktree<'a>> {
-    let deleting = |worktree: &Worktree| {
-        let folder = worktree.path.clone();
-        (query.projects).running(&Operation::RemoveWorktree { folder })
-    };
-    let worktrees = project.repository.worktrees.iter();
-    let mut worktrees: Vec<_> = worktrees.filter(|it| !deleting(it)).collect();
-    worktrees.sort_by_key(|worktree| {
+/// The project's worktrees, the one this window shows first and then the newest change first. A
+/// deleted one stays where it was while it folds shut.
+fn worktrees<'a>(query: &Query<'a>, project: &'a Project) -> Vec<ListedWorktree<'a>> {
+    let listed = project.repository.worktrees.iter().map(|it| (it, false));
+    let leaving = query.leaving.iter().filter_map(|it| it.worktree(project));
+    let mut worktrees: Vec<_> = listed.chain(leaving.map(|it| (it, true))).collect();
+    worktrees.sort_by_key(|(worktree, _)| {
         let shown = query.shown_worktree() == Some(&worktree.path);
         (!shown, std::cmp::Reverse(worktree.last_change))
     });
-    let listed = worktrees.into_iter().map(|worktree| ListedWorktree {
-        project,
-        worktree,
-        path: query.desktop.shown(&worktree.path),
-    });
+    let listed = worktrees
+        .into_iter()
+        .map(|(worktree, leaving)| ListedWorktree {
+            project,
+            worktree,
+            path: query.desktop.shown(&worktree.path),
+            leaving,
+        });
     listed.collect()
 }
 
 /// The local branches no worktree has checked out, then the remote branches with no local branch
-/// of their name. Of several remotes' copies of one branch, the newest is listed. A branch that's
-/// being deleted is left out.
+/// of their name. A deleted branch stays where it was while it folds shut, and one a deleted
+/// worktree leaves behind opens into the list.
 fn free_branches<'a>(
-    query: &Query,
+    query: &Query<'a>,
     project: &'a Project,
 ) -> (Vec<FreeBranch<'a>>, Vec<FreeBranch<'a>>) {
     let repository = &project.repository;
-    let local_exists = |name: &str| repository.branches.iter().any(|it| it.name == name);
-    let deleting = |branch: &SharedString| {
-        let (root, branch) = (repository.root.clone(), branch.clone());
-        (query.projects).running(&Operation::DeleteBranch { root, branch })
-    };
-    let free = |branch: ListedBranch<'a>| FreeBranch {
+    let free = |branch: ListedBranch<'a>, moving| FreeBranch {
         project: project.id,
         branch,
         folder: repository.worktree_folder(branch.local_name(), query.worktree_parent),
+        moving,
     };
-    let local = repository.branches.iter();
-    let local = local
-        .filter(|branch| repository.checked_out(&branch.name).is_none() && !deleting(&branch.name))
-        .map(|branch| free(ListedBranch::Local(branch)));
-    let mut remote: Vec<FreeBranch> = Vec::new();
-    for branch in &repository.remote_branches {
-        if local_exists(branch.name()) {
-            continue;
-        }
-        let copy = remote
-            .iter_mut()
-            .find(|it| it.branch.local_name() == branch.name());
-        match copy {
-            Some(listed) if listed.branch.last_commit() < branch.last_commit => {
-                *listed = free(ListedBranch::Remote(branch));
-            }
-            Some(_) => {}
-            None => remote.push(free(ListedBranch::Remote(branch))),
-        }
+    let left_behind: Vec<&str> = (query.leaving.iter())
+        .filter_map(|it| it.left_behind(project))
+        .collect();
+    let arriving = |branch: &Branch| {
+        let arriving = left_behind.contains(&branch.name.as_ref());
+        arriving.then_some(Moving::Arriving)
+    };
+    let mut local: Vec<(&Branch, Option<Moving>)> = (repository.branches.iter())
+        .map(|branch| (branch, arriving(branch)))
+        .collect();
+    for (branch, at) in query.leaving.iter().filter_map(|it| it.branch(project)) {
+        local.insert(at.min(local.len()), (branch, Some(Moving::Leaving)));
     }
-    (local.collect(), remote)
+    let local = local
+        .into_iter()
+        .filter(|(branch, _)| repository.checked_out(&branch.name).is_none())
+        .map(|(branch, moving)| free(ListedBranch::Local(branch), moving));
+    let remote = remote_only(repository).into_iter();
+    let remote = remote.map(|branch| free(ListedBranch::Remote(branch), None));
+    (local.collect(), remote.collect())
 }
 
 /// Once the query names a branch the project doesn't have: one row starting it on the branch this

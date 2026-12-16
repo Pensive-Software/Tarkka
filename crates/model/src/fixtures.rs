@@ -16,15 +16,15 @@ pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServe
 pub use fake_recent::FakeRecent;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
 use crate::{
     Branch, Changes, FileChange, GitBackend, Identity, InProgress, Load, Merging, ProjectId,
-    Projects, RemoteBranch, Repository, Stash, Tracking, Trust, TrustedRepositories, Worktree,
-    WorktreeFiles,
+    Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust, TrustedRepositories,
+    Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -43,6 +43,14 @@ pub const SYNTAX_SAMPLE: &str = "review/Greeting.java";
 /// the timeline.
 pub const LANGUAGE_SAMPLE: &str = "review/greeting.rs";
 pub const HARBOR: ProjectId = ProjectId(1);
+/// Where the sample harbor repository is. It's partway through a merge, with a conflicted file.
+pub const HARBOR_ROOT: &str = "~/code/harbor";
+/// The file in [`HARBOR_ROOT`] that two conflicts are left in.
+pub const CONFLICTED_SAMPLE: &str = "src/gui/scale.rs";
+/// A file harbor's branch changed and master deleted, in [`deleted_side_projects`].
+pub const DELETED_ON_THEIRS: &str = "src/gui/hidpi.rs";
+/// A file harbor's branch deleted and master changed, in [`deleted_side_projects`].
+pub const DELETED_ON_OURS: &str = "src/gui/font_cache.rs";
 pub const LANTERN: ProjectId = ProjectId(2);
 pub const GLYPH_UI: ProjectId = ProjectId(3);
 pub const DOTFILES: ProjectId = ProjectId(4);
@@ -54,8 +62,8 @@ pub fn projects() -> Projects {
     with_samples_read(projects_on(FakeGit::default()))
 }
 
-/// The same projects, with the worktrees agents left behind in harbor, and the commits harbor's
-/// base lacks of each branch counted.
+/// The same projects, with the worktrees agents left behind in harbor, the commits harbor's
+/// base lacks of each branch counted, and harbor fetched four minutes ago.
 pub fn leftover_projects() -> Projects {
     let git = FakeGit::with_leftovers();
     let unmerged = git
@@ -63,12 +71,25 @@ pub fn leftover_projects() -> Projects {
         .expect("a sample repository");
     let mut projects = with_samples_read(projects_on(git));
     projects.insert_unmerged(HARBOR, unmerged);
+    projects.insert_fetched(HARBOR, as_of() - Duration::from_secs(4 * 60));
     projects
 }
 
-/// What deleting two of those worktrees says, as [`Projects::remove_worktree`] posts it.
-pub fn leftover_notices() -> [crate::Notice; 2] {
-    crate::projects::leftover_notices()
+/// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
+/// which one side changed and the other deleted. With `rebase`, it's partway through
+/// [`rebasing`] in place of its merge.
+pub fn deleted_side_projects(rebase: bool) -> Projects {
+    let git = FakeGit::default();
+    if rebase {
+        git.start_rebase(Path::new(HARBOR_ROOT), rebasing());
+    }
+    git.delete_on_each_side(Path::new(HARBOR_ROOT));
+    let changes = git
+        .changes(Path::new(HARBOR_ROOT), Trust::Trusted, usize::MAX, None)
+        .expect("a sample repository");
+    let mut projects = with_samples_read(projects_on(git));
+    projects.insert_changes(HARBOR_ROOT.into(), Load::Ready(changes));
+    projects
 }
 
 /// `projects` with each main worktree's sample changes and files read.
@@ -76,9 +97,7 @@ fn with_samples_read(mut projects: Projects) -> Projects {
     let samples = FakeGit::default();
     for (repository, _) in repositories() {
         let root = repository.root;
-        let changes = samples
-            .changes(&root, Trust::Trusted, usize::MAX, None)
-            .expect("a sample repository");
+        let changes = all_changes(&samples, &root);
         projects.want_earlier(root.clone(), usize::MAX);
         let files = samples
             .files(&root, Trust::Trusted)
@@ -89,6 +108,12 @@ fn with_samples_read(mut projects: Projects) -> Projects {
     let file = crate::ProjectFile::parse(fake_git::SAMPLE_PROJECT_FILE).expect("the sample parses");
     projects.insert_run_configs(TARKKA, file.run);
     projects
+}
+
+/// The changes `git` reads in the sample worktree at `root`, with every earlier commit.
+fn all_changes(git: &FakeGit, root: &Path) -> Changes {
+    git.changes(root, Trust::Trusted, usize::MAX, None)
+        .expect("a sample repository")
 }
 
 /// The tarkka sample's files: its changed files that are on disk, and enough around them for a
@@ -136,6 +161,76 @@ pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>)) -> Projects {
     let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
     changes.stashes = stashes();
     uncommitted(&mut changes.uncommitted);
+    projects.insert_changes(root, Load::Ready(changes));
+    projects
+}
+
+/// The same projects, with tarkka's [`stashes`] and the newest one just popped, which stopped on a
+/// conflict in palette.rs.
+pub fn stash_popped_projects() -> Projects {
+    let git = FakeGit::with_stash_popped();
+    let root = PathBuf::from(TARKKA_ROOT);
+    let mut changes = all_changes(&git, &root);
+    changes.stashes = stashes();
+    let mut projects = with_samples_read(projects_on(git));
+    projects.insert_changes(root, Load::Ready(changes));
+    projects
+}
+
+/// The same projects, with tarkka's changes as `change` leaves them.
+pub fn changed_projects(change: fn(&mut Changes)) -> Projects {
+    let mut projects = projects();
+    let root = PathBuf::from(TARKKA_ROOT);
+    let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
+    change(&mut changes);
+    projects.insert_changes(root, Load::Ready(changes));
+    projects
+}
+
+/// The same projects, with tarkka's newest commit just amended under another title.
+pub fn amended_projects() -> Projects {
+    let mut projects = changed_projects(|changes| {
+        let amended = &mut changes.commits[0];
+        amended.title = "feat: open the palette with Ctrl K".into();
+        amended.sha = "9c41d07".into();
+    });
+    projects.show_amended(&PathBuf::from(TARKKA_ROOT), "5e35ea9");
+    projects
+}
+
+/// The same projects, with what `discarded` picks of tarkka's uncommitted files just discarded.
+pub fn discarded_projects(discarded: fn(&FileChange) -> bool) -> Projects {
+    let mut projects = projects();
+    let root = PathBuf::from(TARKKA_ROOT);
+    let files = &projects
+        .changes(&root)
+        .expect("the samples are read")
+        .uncommitted;
+    let paths: Vec<_> = files.iter().filter(|file| discarded(file)).collect();
+    let paths: Vec<_> = paths.into_iter().map(|file| file.path.clone()).collect();
+    projects.show_discarded(&root, &paths);
+    projects
+}
+
+/// The rebase the samples stop partway through: onto harbor's upstream, on the first of the
+/// branch's three commits.
+pub fn rebasing() -> Rebasing {
+    Rebasing {
+        onto: "origin/morgan/ui-scaling".into(),
+        commit: "a3f19c2".into(),
+        step: 1,
+        total: 3,
+        message: "feat: scale the GUI with the display".into(),
+    }
+}
+
+/// The same projects with harbor partway through [`rebasing`] in place of its merge.
+pub fn rebasing_projects() -> Projects {
+    let mut projects = projects();
+    let root = PathBuf::from(HARBOR_ROOT);
+    let git = FakeGit::default();
+    git.start_rebase(&root, rebasing());
+    let changes = all_changes(&git, &root);
     projects.insert_changes(root, Load::Ready(changes));
     projects
 }
@@ -326,9 +421,9 @@ fn repositories() -> Vec<(Repository, SystemTime)> {
             2 * MINUTE,
         ),
         repository(
-            "~/code/harbor",
+            HARBOR_ROOT,
             vec![
-                worktree("~/code/harbor", "morgan/ui-scaling", 26 * MINUTE),
+                worktree(HARBOR_ROOT, "morgan/ui-scaling", 26 * MINUTE),
                 worktree(
                     "~/code/harbor-wt/settings-search",
                     "agent/settings-search",

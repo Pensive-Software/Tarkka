@@ -3,7 +3,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anyhow::Result;
@@ -12,8 +12,8 @@ use gpui::{Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
-    Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts, Restore,
-    Restored, Severity,
+    Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts, Reconcile,
+    Restore, Restored, Severity,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -99,6 +99,21 @@ impl Projects {
         );
     }
 
+    /// Deletes the file at `path` from `worktree`'s disk and index, as `git rm` does, which
+    /// resolves a conflict left in it. Edits no commit has go with it.
+    pub fn delete_file(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let title = format!("Couldn't delete {}", path.display());
+        let path = path.to_path_buf();
+        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
+            git.delete_file(worktree, trust, &path)
+        })
+    }
+
     /// Commits what's staged in `worktree` with `message`. A failure, such as nothing staged, is
     /// reported and returned. A second commit while one runs is refused, so its message is never
     /// taken for the first's.
@@ -124,14 +139,35 @@ impl Projects {
             git.fetch(worktree, trust, Prompts::Allowed)
         });
         cx.spawn(async move |this, cx| {
-            if fetch.await?
-                && let Some(project) = project
-            {
-                let read = this.update(cx, |this, cx| this.read_repository(project, cx))?;
+            let moved = fetch.await?;
+            let Some(project) = project else {
+                return Ok(());
+            };
+            let read = this.update(cx, |this, cx| {
+                this.note_fetched(project);
+                moved.then(|| this.read_repository(project, cx))
+            })?;
+            if let Some(read) = read {
                 read.await.ok();
             }
             Ok(())
         })
+    }
+
+    /// When a fetch of `project` last finished, the user's or a background one, which is how
+    /// old its remote branches may be. None until one has.
+    pub fn fetched(&self, project: ProjectId) -> Option<SystemTime> {
+        self.project_state(project)?.fetch_finished
+    }
+
+    fn note_fetched(&mut self, project: ProjectId) {
+        self.project_state_mut(project).fetch_finished = Some(self.now());
+    }
+
+    /// Says `project` was last fetched at `at`.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(crate) fn insert_fetched(&mut self, project: ProjectId, at: SystemTime) {
+        self.project_state_mut(project).fetch_finished = Some(at);
     }
 
     /// [`Self::fetch`] that the user didn't ask for, skipped in a repository that isn't trusted,
@@ -161,7 +197,13 @@ impl Projects {
             cx,
         );
         let fetching = cx
-            .spawn(async move |_, _| fetch.await.unwrap_or(false))
+            .spawn(async move |this, cx| {
+                let moved = fetch.await;
+                if moved.is_ok() {
+                    this.update(cx, |this, _| this.note_fetched(project)).ok();
+                }
+                moved.unwrap_or(false)
+            })
             .shared();
         let state = self.project_states.entry(project).or_default();
         state.fetching = Some(fetching.clone());
@@ -204,6 +246,53 @@ impl Projects {
         self.write_work(worktree, GitWork::Pull, cx, |git, worktree, trust| {
             git.pull(worktree, trust)
         })
+    }
+
+    /// Brings an upstream `worktree`'s branch has diverged from into it, by a merge or a rebase.
+    /// Stopping on conflicts isn't a failure: it's posted as a warning, and the changes then show
+    /// what's left to finish.
+    pub fn pull_with(
+        &mut self,
+        worktree: &Path,
+        how: Reconcile,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Merged>> {
+        let stopped = move |merged: &Merged| {
+            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(how))
+        };
+        self.write_work_saying(
+            worktree,
+            GitWork::Pull,
+            stopped,
+            cx,
+            move |git, at, trust| git.pull_with(at, trust, how),
+        )
+    }
+
+    /// Goes on with the rebase left to finish in `worktree`. Stopping again on the next commit
+    /// that conflicts isn't a failure, and is posted as a warning.
+    pub fn continue_rebase(
+        &mut self,
+        worktree: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Merged>> {
+        let stopped = |merged: &Merged| {
+            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(Reconcile::Rebase))
+        };
+        let work = GitWork::ContinueRebase;
+        self.write_work_saying(worktree, work, stopped, cx, |git, worktree, trust| {
+            git.continue_rebase(worktree, trust)
+        })
+    }
+
+    /// Puts `worktree` and its branch back as they were before the rebase left to finish.
+    pub fn abort_rebase(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+        self.write_work(
+            worktree,
+            GitWork::AbortRebase,
+            cx,
+            |git, worktree, trust| git.abort_rebase(worktree, trust),
+        )
     }
 
     /// Sends `worktree`'s commits to its upstream, setting one up when there's none.
@@ -287,12 +376,9 @@ impl Projects {
 
     /// Puts `worktree` back as it was before the merge left to finish.
     pub fn abort_merge(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.write(
-            worktree,
-            "Couldn't abort the merge".into(),
-            cx,
-            |git, worktree, trust| git.abort_merge(worktree, trust),
-        )
+        self.write_work(worktree, GitWork::AbortMerge, cx, |git, worktree, trust| {
+            git.abort_merge(worktree, trust)
+        })
     }
 
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
@@ -361,13 +447,26 @@ impl Projects {
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
+        self.write_work_saying(worktree, work, |_| None, cx, git_work)
+    }
+
+    /// [`Self::write_work`], posting what `said` gives for the result in place of the work's own
+    /// word for done.
+    fn write_work_saying<T: Send + 'static>(
+        &mut self,
+        worktree: &Path,
+        work: GitWork,
+        said: impl FnOnce(&T) -> Option<Notice> + 'static,
+        cx: &mut Context<Self>,
+        git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
         let project = self.project_at(worktree).filter(|_| work.reaches_remote());
         let state = project.and_then(|project| self.project_states.get(&project));
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
             |this, failure, cx| this.write_after(fetching, worktree, failure, cx, git_work),
-            |_| None,
+            said,
             cx,
         )
     }
@@ -419,6 +518,26 @@ impl Projects {
     }
 }
 
+/// The warning that a pull stopped on conflicts, with a merge or a rebase left to finish.
+pub fn stopped_on_conflicts(how: Reconcile) -> Notice {
+    let (title, detail) = match how {
+        Reconcile::Merge => (
+            "Merge stopped on conflicts",
+            "Settle each file's conflicts, then commit the merge",
+        ),
+        Reconcile::Rebase => (
+            "Rebase stopped on conflicts",
+            "Settle each file's conflicts, then continue",
+        ),
+    };
+    Notice {
+        severity: Severity::Warning,
+        origin: Origin::Git,
+        title: title.into(),
+        detail: Some(detail.into()),
+    }
+}
+
 /// The warning that a stash came back with conflicts to resolve, and was kept.
 pub fn stash_conflicted(restore: Restore) -> Notice {
     let title = match restore {
@@ -434,12 +553,13 @@ pub fn stash_conflicted(restore: Restore) -> Notice {
 }
 
 /// The names of the first two `files`, and how many more there are.
-fn stash_message(files: &[FileChange]) -> String {
-    let names: Vec<_> = files.iter().take(2).map(FileChange::name).collect();
-    let names = names.join(", ");
-    match files.len() {
-        0..=2 => names,
-        count => format!("{names} and {} more", count - 2),
+pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> String {
+    let names: Vec<_> = files.into_iter().map(FileChange::name).collect();
+    match &names[..] {
+        [first, second, more @ ..] if !more.is_empty() => {
+            format!("{first}, {second} and {} more", more.len())
+        }
+        names => names.join(", "),
     }
 }
 
@@ -548,6 +668,37 @@ mod tests {
         projects.read_with(cx, |projects, _| {
             assert!(projects.changes(&root).unwrap().merging().is_some());
         });
+    }
+
+    #[gpui::test]
+    async fn a_fetch_that_finishes_says_when_and_one_that_fails_does_not(cx: &mut TestAppContext) {
+        let root = PathBuf::from(fixtures::TARKKA_ROOT);
+        let git = Arc::new(FakeGit::default());
+        let projects = cx.new(|_| fixtures::trusting(git.clone()));
+        let at = fixtures::as_of();
+        let fetched = |cx: &mut TestAppContext| {
+            projects.read_with(cx, |projects, _| projects.fetched(fixtures::TARKKA))
+        };
+        assert_eq!(fetched(cx), None);
+        projects.update(cx, |projects, cx| {
+            projects.as_of = Some(at);
+            projects.fetch_in_background(&root, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(fetched(cx), Some(at), "a background fetch");
+
+        let later = at + Duration::from_secs(60);
+        git.refuse_writes(Some(RefusedWrite::Fetch));
+        let fetch = projects.update(cx, |projects, cx| {
+            projects.as_of = Some(later);
+            projects.fetch(&root, cx)
+        });
+        assert!(fetch.await.is_err());
+        assert_eq!(fetched(cx), Some(at), "a fetch that failed");
+        git.refuse_writes(None);
+        let fetch = projects.update(cx, |projects, cx| projects.fetch(&root, cx));
+        fetch.await.unwrap();
+        assert_eq!(fetched(cx), Some(later), "the user's fetch");
     }
 
     /// Every fetch that runs fails, so each shows in the notices: held without a toast, and in

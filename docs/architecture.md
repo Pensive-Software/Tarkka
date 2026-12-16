@@ -56,6 +56,19 @@ use this representation. Painting, hit testing, selection and input-method geome
 the same byte mapping. A click inside anchored text resolves to its anchor, and the
 caret at that offset sits before the text.
 
+`model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
+shows them as their sides only in a file Git has as conflicted, which the project view tells
+it, so marker lines in any other file stay text. Each side takes one answer. The first waits
+in the editor and follows its conflict through edits elsewhere. The second replaces the
+conflict with the sides that were accepted, in the order they were answered, as one undo step.
+
+In an editor wide enough for it, a conflicted file opens in three panes: ours, the result and
+theirs. `Projects::open_conflict_sides` reads both sides from Git's index as one read-only
+document, ours as its base and theirs as its text, so each side has its lines and colors. The
+result is the file's own document and stays editable. The editor lines the three up row by
+row, by diffing each side against the merged text as taking that side everywhere leaves it,
+and shows a conflict as a band the cursor steps over.
+
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
 the first time a document there selects it, if its repository is trusted. `trusted.toml` in the

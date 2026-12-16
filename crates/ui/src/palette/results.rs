@@ -6,7 +6,7 @@ use std::{
 };
 
 use components::{IconName, KeyHint, PaletteEntry};
-use gpui::{Keymap, SharedString};
+use gpui::{ElementId, Keymap, SharedString};
 use model::{Changes, Checkout, Desktop, Document, ProjectId, Projects, Work};
 use settings::{AnySetting, ControlState};
 
@@ -14,7 +14,10 @@ use super::{
     Action, Confirm, ConfirmSecondary, CreateBranch, Keyword, NewRepository, Tab,
     commands::{Command, Listed, commands},
     items::{Candidate, project_item, rank},
-    lines, merges,
+    leaving::Leaving,
+    lines,
+    menu::{self, TitleMenu},
+    merges,
     options::days_label,
     worktrees,
 };
@@ -28,6 +31,8 @@ pub(crate) struct Query<'a> {
     pub projects: &'a Projects,
     /// The project open in this window, and the worktree of it shown.
     pub shown: Option<(ProjectId, &'a Path)>,
+    /// The uncommitted file the window shows.
+    pub open_file: Option<&'a Path>,
     /// The file this window's editor shows.
     pub file: Option<&'a Document>,
     /// The folder the current project's new worktrees go in, when one is picked.
@@ -36,6 +41,10 @@ pub(crate) struct Query<'a> {
     pub desktop: &'a Desktop,
     pub tab: Tab,
     pub keyword: Option<&'a Keyword>,
+    /// Rows deleted from the worktree list, while they fold shut.
+    pub leaving: &'a [Leaving],
+    /// The title bar menu the palette is shown as, which lists in place of a tab or keyword.
+    pub menu: Option<TitleMenu>,
     pub text: &'a str,
     pub settings: &'a [SettingRow],
     /// How far back the Active tab looks.
@@ -69,7 +78,7 @@ impl Query<'_> {
     }
 
     /// The changes in the worktree this window shows, once they're read.
-    fn changes(&self) -> Option<&Changes> {
+    pub fn changes(&self) -> Option<&Changes> {
         let changes = self
             .shown_worktree()
             .and_then(|it| self.projects.changes(it));
@@ -102,8 +111,21 @@ pub(crate) struct Item {
     pub narrow: Option<Keyword>,
 }
 
+impl Item {
+    /// The row of something deleted, folding shut as it leaves the list. It does nothing.
+    pub fn leaving(entry: PaletteEntry, id: impl Into<ElementId>) -> Self {
+        Self {
+            entry: entry.hints([]).leaving(id),
+            action: Action::None,
+            secondary: Action::None,
+            narrow: None,
+        }
+    }
+}
+
 pub(crate) struct Section {
-    pub label: SharedString,
+    /// `None` for the commands that end a menu, under a rule.
+    pub label: Option<SharedString>,
     pub aside: Option<SharedString>,
     pub items: Vec<Item>,
 }
@@ -121,6 +143,9 @@ impl Results {
 }
 
 pub(crate) fn results(query: &Query) -> Results {
+    if let Some(menu) = query.menu {
+        return menu::results(query, menu);
+    }
     match (query.keyword, query.tab) {
         (Some(Keyword::Project(Some(id))), _) => in_project(query, *id),
         (Some(Keyword::Project(None)), _) => one_section(
@@ -201,7 +226,7 @@ pub(super) fn one_section(label: &str, items: Vec<Item>) -> Results {
 /// A section, or nothing when it has no rows.
 pub(super) fn section(label: &str, items: Vec<Item>) -> Option<Section> {
     (!items.is_empty()).then(|| Section {
-        label: label.to_string().into(),
+        label: Some(label.to_string().into()),
         aside: None,
         items,
     })
@@ -620,7 +645,12 @@ fn clone(query: &Query, repo: Repo) -> Results {
 }
 
 fn available_commands(query: &Query) -> Vec<(Listed, Command)> {
-    commands(query.branch(), query.changes(), query.keymap)
+    commands(
+        query.branch(),
+        query.changes(),
+        query.open_file,
+        query.keymap,
+    )
 }
 
 /// `entry` showing `keys` at its end, when there are some.
@@ -682,7 +712,10 @@ mod tests {
         results
             .sections
             .into_iter()
-            .map(|section| format!("{} ({})", section.label, section.items.len()))
+            .map(|section| {
+                let label = section.label.unwrap_or_default();
+                format!("{label} ({})", section.items.len())
+            })
             .collect()
     }
 
@@ -693,6 +726,7 @@ mod tests {
         text: &'a str,
     ) -> Query<'a> {
         Query {
+            open_file: None,
             projects,
             shown: Some((TARKKA, Path::new(fixtures::TARKKA_ROOT))),
             file: None,
@@ -700,6 +734,8 @@ mod tests {
             desktop: Box::leak(Box::default()),
             tab,
             keyword,
+            leaving: &[],
+            menu: None,
             text,
             settings: &[],
             active_days: 7,
@@ -727,6 +763,7 @@ mod tests {
         };
         let url = "git@github.com:zed-industries/zed.git";
         let query = Query {
+            open_file: None,
             projects_folder: Some(&folder),
             ..query(&projects, Tab::All, None, url)
         };
@@ -752,6 +789,7 @@ mod tests {
         };
         let typed = |text| {
             let query = Query {
+                open_file: None,
                 projects_folder: Some(&folder),
                 ..query(&projects, Tab::All, Some(&keyword), text)
             };
@@ -812,6 +850,7 @@ mod tests {
             .collect();
         let keyword = Keyword::Setting;
         let search = |text| Query {
+            open_file: None,
             settings: &rows,
             ..query(&projects, Tab::All, Some(&keyword), text)
         };
@@ -838,6 +877,7 @@ mod tests {
     fn active_only_looks_back_as_far_as_the_setting_says() {
         let projects = fixtures::projects();
         let three_days = Query {
+            open_file: None,
             active_days: 3,
             ..query(&projects, Tab::Active, None, "")
         };
@@ -952,6 +992,7 @@ mod tests {
     fn on_detached_head<'a>(query: Query<'a>) -> Query<'a> {
         let detached = Path::new(fixtures::TARKKA_DETACHED);
         Query {
+            open_file: None,
             shown: Some((TARKKA, detached)),
             ..query
         }
@@ -1011,6 +1052,7 @@ mod tests {
         let projects = fixtures::projects();
         let actions = |(project, root): (ProjectId, &str)| -> Vec<Action> {
             let query = Query {
+                open_file: None,
                 shown: Some((project, Path::new(root))),
                 ..query(&projects, Tab::Commands, None, "")
             };
@@ -1041,6 +1083,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Worktree;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "release")
         };
@@ -1062,6 +1105,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Worktree;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "")
         };
@@ -1101,6 +1145,7 @@ mod tests {
         let projects = fixtures::projects();
         let keyword = Keyword::Merge;
         let harbor = Query {
+            open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
             ..query(&projects, Tab::All, Some(&keyword), "mirror")
         };

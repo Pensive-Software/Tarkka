@@ -51,6 +51,10 @@ pub trait GitBackend: Send + Sync + Debug {
         renamed_from: Option<&Path>,
     ) -> Result<FileVersions>;
 
+    /// Reads the two sides of the conflicted file at `path` as Git's index holds them. Fails when
+    /// the file isn't conflicted.
+    fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides>;
+
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
 
@@ -79,10 +83,31 @@ pub trait GitBackend: Send + Sync + Debug {
         staged: bool,
     ) -> Result<()>;
 
+    /// Deletes the file at `path`, relative to the worktree's root, from the disk and the index,
+    /// as `git rm` does, which resolves a conflict left in it. Git deletes it even when it has
+    /// edits no commit has.
+    fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
+
     /// Commits what's staged in the worktree, with `message`'s first line as the title and the
     /// rest as the description. Fails with nothing staged, an empty message, or a conflict left
     /// to resolve.
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()>;
+
+    /// Replaces the branch's newest commit with one that also takes what's staged, under
+    /// `message`, and returns the sha of the commit it replaced, for [`Self::undo_amend`]. Fails
+    /// with an empty message, when the branch has no commit of its own, and while a merge or a
+    /// conflict is left to finish.
+    fn amend(&self, worktree: &Path, trust: Trust, message: &str) -> Result<String>;
+
+    /// Puts back the commit at `sha` that an amend replaced, and leaves what the amend took
+    /// staged again.
+    fn undo_amend(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()>;
+
+    /// Takes the branch's newest commit off it and leaves that commit's changes staged, beside
+    /// whatever was staged already. Fails when the branch has no commit of its own, while a
+    /// merge or a conflict is left to finish, and when that commit is a merge, whose changes
+    /// would commit again as an ordinary commit.
+    fn undo_commit(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Downloads what the remotes have, so the changes can say how far behind the upstream is.
     /// Returns whether a remote branch moved.
@@ -91,6 +116,21 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Moves the branch up to its upstream. Fails rather than merge or rebase when both have
     /// commits the other doesn't, and while a merge is left to finish.
     fn pull(&self, worktree: &Path, trust: Trust) -> Result<()>;
+
+    /// Brings in an upstream the branch has diverged from, by merging it in with Git's message or
+    /// by rebasing the branch's commits onto it. Either stops on conflicts, which it leaves to
+    /// resolve. Git refuses while something is left to finish, and a rebase while anything is
+    /// uncommitted.
+    fn pull_with(&self, worktree: &Path, trust: Trust, how: Reconcile) -> Result<Merged>;
+
+    /// Goes on with the rebase left to finish, committing the commit that stopped as it's now
+    /// resolved, with its own message. Stops again on the next commit that conflicts. Fails with
+    /// no rebase, and while a conflict is left to resolve.
+    fn continue_rebase(&self, worktree: &Path, trust: Trust) -> Result<Merged>;
+
+    /// Puts the branch and the worktree back as they were before the rebase left to finish.
+    /// Fails with none.
+    fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
     /// Sends the branch's commits to its upstream, setting one up on the repository's remote when
     /// the branch has none.
@@ -179,6 +219,20 @@ pub trait GitBackend: Send + Sync + Debug {
 
     /// Deletes the stash at `sha` without bringing it back.
     fn drop_stash(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()>;
+
+    /// Sets aside the uncommitted changes to the files at `paths`, staged and unstaged, as a
+    /// stash with `message`, and returns its sha, so [`Self::restore_stash`] can undo it. Each
+    /// file is left as the last commit has it, which deletes one no commit has. A renamed file
+    /// needs the path it came from too. Fails when none of them has a change, while a conflict
+    /// is left to resolve, and when one of them is a deletion that's staged, which Git's stash
+    /// can't set aside on its own: unstage it first, and stage it again once it's back.
+    fn discard(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        paths: &[PathBuf],
+        message: &str,
+    ) -> Result<String>;
 }
 
 /// Whether Git may ask for a password, in a window a credential helper or SSH opens. Git never
@@ -190,12 +244,30 @@ pub enum Prompts {
     Never,
 }
 
-/// How a merge went.
+/// A conflicted file as each branch has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictSides {
+    /// The branch that was checked out. Missing when it deleted the file.
+    pub ours: Version,
+    /// The branch coming in. Missing when it deleted the file.
+    pub theirs: Version,
+}
+
+/// How a pull brings in an upstream the branch has diverged from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reconcile {
+    /// Merges the upstream in, with a merge commit.
+    Merge,
+    /// Puts the branch's own commits on top of the upstream's.
+    Rebase,
+}
+
+/// How a merge or a rebase went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Merged {
-    /// Committed, or there was nothing to merge.
+    /// Finished, or there was nothing to bring in.
     Done,
-    /// Stopped on conflicts, with the merge left to finish.
+    /// Stopped on conflicts, with the merge or the rebase left to finish.
     Conflicted,
 }
 

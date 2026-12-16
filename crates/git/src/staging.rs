@@ -1,6 +1,10 @@
-//! Moves whole files into Git's index, and back out to their committed state.
+//! Moves whole files into Git's index, and back out to their committed state, or deletes one
+//! from both the index and the disk.
 
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 
@@ -14,11 +18,7 @@ pub(crate) fn set_staged(cli: &Runner<'_>, paths: &[PathBuf], staged: bool) -> R
     if paths.is_empty() {
         return Ok(());
     }
-    let mut input = Vec::new();
-    for path in paths {
-        input.extend_from_slice(path.as_os_str().as_encoded_bytes());
-        input.push(0);
-    }
+    let input = nul_separated(paths);
     let command: &[&str] = if staged {
         &["add", "--all"]
     } else {
@@ -29,4 +29,29 @@ pub(crate) fn set_staged(cli: &Runner<'_>, paths: &[PathBuf], staged: bool) -> R
     cli.git_with_input(&args, Some(&input)).map(drop)
 }
 
-const PATHS_FROM_STDIN: &[&str] = &["--pathspec-from-file=-", "--pathspec-file-nul"];
+/// Deletes the file at `path` from the index and the disk, as `git rm` does. Forced, since Git
+/// would refuse a file with edits outside a conflict, though it deletes one in a conflict.
+pub(crate) fn delete(cli: &Runner<'_>, path: &Path) -> Result<()> {
+    let args: [OsString; 6] = [
+        "--literal-pathspecs".into(),
+        "rm".into(),
+        "--quiet".into(),
+        "--force".into(),
+        "--".into(),
+        path.into(),
+    ];
+    cli.git(&args).map(drop)
+}
+
+/// Takes the pathspecs from [`nul_separated`] on standard input. They're only literal after
+/// `--literal-pathspecs`, which goes before the command.
+pub(crate) const PATHS_FROM_STDIN: &[&str] = &["--pathspec-from-file=-", "--pathspec-file-nul"];
+
+pub(crate) fn nul_separated(paths: &[PathBuf]) -> Vec<u8> {
+    let mut input = Vec::new();
+    for path in paths {
+        input.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        input.push(0);
+    }
+    input
+}

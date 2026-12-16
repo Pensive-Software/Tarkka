@@ -27,6 +27,8 @@ pub struct ThemeColors {
     pub scrim: Hsla,
     /// Selected text in the editor and in text fields.
     pub selection: Hsla,
+    /// The fill behind each of find's matches but the current one, which is the selection.
+    pub find_match: Hsla,
 
     /// Dividers inside a panel.
     pub border_subtle: Hsla,
@@ -78,6 +80,8 @@ pub struct ThemeColors {
     pub diff_removed_word: Hsla,
     /// The fold between changes, which hides the unchanged lines.
     pub fold_fill: Hsla,
+    /// The label over each side of a conflict.
+    pub conflict_fill: Hsla,
 
     #[refineable]
     pub syntax: SyntaxColors,
@@ -157,6 +161,7 @@ impl ThemeColors {
             role("Surfaces", "window_shadow", self.window_shadow),
             role("Surfaces", "scrim", self.scrim),
             role("Surfaces", "selection", self.selection),
+            role("Surfaces", "find_match", self.find_match),
             role("Borders", "border_subtle", self.border_subtle),
             role("Borders", "border", self.border),
             role("Borders", "border_focus", self.border_focus),
@@ -180,6 +185,7 @@ impl ThemeColors {
             role("Diff", "diff_added_word", self.diff_added_word),
             role("Diff", "diff_removed_word", self.diff_removed_word),
             role("Diff", "fold_fill", self.fold_fill),
+            role("Diff", "conflict_fill", self.conflict_fill),
         ];
         roles.extend(self.syntax.roles());
         roles.extend([

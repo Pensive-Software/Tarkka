@@ -31,8 +31,14 @@ pub(crate) struct FakeWorktree {
     pub base: Option<Base>,
     pub upstream: Option<Upstream>,
     pub in_progress: Option<InProgress>,
-    /// Files with a conflict left to resolve, until they're staged or unstaged.
-    pub conflicts: BTreeSet<PathBuf>,
+    /// Files with a conflict left to resolve, until they're staged or unstaged, each as the
+    /// branch coming in has it. HEAD has ours.
+    pub conflicts: Tree,
+    /// The files as the branch had them before the rebase left to finish, which aborting it
+    /// brings back.
+    pub before_rebase: Option<Tree>,
+    /// The commit the last amend replaced, and HEAD's files as they were with it.
+    pub replaced: Option<(Recorded, Tree)>,
     /// Folders `.gitignore` leaves out whole.
     pub ignored_folders: Vec<PathBuf>,
     /// Line counts and symbols for files whose versions are the ones they describe.
@@ -97,7 +103,7 @@ impl FakeWorktree {
                 status => status,
             });
         }
-        for path in &self.conflicts {
+        for path in self.conflicts.keys() {
             let file = files
                 .entry(path.clone())
                 .or_insert_with(|| unchanged(path.clone()));
@@ -222,6 +228,18 @@ impl FakeWorktree {
         Ok(())
     }
 
+    /// Deletes the file at `path` from the disk and the index, which resolves its conflict.
+    pub fn delete(&mut self, path: &Path) -> Result<()> {
+        let known = [&self.disk, &self.index, &self.conflicts];
+        if known.iter().all(|tree| !tree.contains_key(path)) {
+            bail!("pathspec '{}' did not match any files", path.display());
+        }
+        self.disk.remove(path);
+        self.index.remove(path);
+        self.conflicts.remove(path);
+        Ok(())
+    }
+
     /// Commits what's staged as the commit `sha`, with `message`'s first line as its title.
     pub fn commit(&mut self, sha: SharedString, message: &str) -> Result<()> {
         let changes = self.changes(0);
@@ -231,12 +249,82 @@ impl FakeWorktree {
                 _ => bail!("a conflict is left to resolve"),
             }
         }
+        let recorded = self.record(&self.head, sha, message)?;
+        self.commits.insert(0, recorded);
+        self.head = self.index.clone();
+        self.end_merge();
+        Ok(())
+    }
+
+    /// Replaces the newest commit with the commit `sha`, which also takes what's staged, and
+    /// returns the sha of the one it replaced.
+    pub fn amend(&mut self, sha: SharedString, message: &str) -> Result<SharedString> {
+        let Some(parent) = self.parent_tree() else {
+            bail!("a merge or a conflict is left to finish, or there's no commit to amend");
+        };
+        let mut amended = self.record(&parent, sha, message)?;
+        amended.commit.merge = self.commits[0].commit.merge;
+        let replaced = std::mem::replace(&mut self.commits[0], amended);
+        let sha = replaced.commit.sha.clone();
+        let head = std::mem::replace(&mut self.head, self.index.clone());
+        self.replaced = Some((replaced, head));
+        Ok(sha)
+    }
+
+    /// Puts back the commit at `sha` that the last amend replaced. The index stays as it is.
+    pub fn undo_amend(&mut self, sha: &str) -> Result<()> {
+        match self.replaced.take() {
+            Some((replaced, head)) if replaced.commit.sha == sha && !self.commits.is_empty() => {
+                self.commits[0] = replaced;
+                self.head = head;
+                Ok(())
+            }
+            other => {
+                self.replaced = other;
+                bail!("there's no commit {sha}")
+            }
+        }
+    }
+
+    /// Takes the newest commit off the branch. The index stays, so its changes are staged.
+    pub fn undo_commit(&mut self) -> Result<()> {
+        let Some(parent) = self.parent_tree() else {
+            bail!("a merge or a conflict is left to finish, or there's no commit to undo");
+        };
+        if self.commits[0].commit.merge {
+            bail!("the newest commit is a merge, which committing again wouldn't make");
+        }
+        self.commits.remove(0);
+        self.head = parent;
+        self.replaced = None;
+        Ok(())
+    }
+
+    /// The files as the commit before the newest has them, when the changes say the newest can
+    /// be rewritten: HEAD's, with each file the newest commit changed as it was before.
+    fn parent_tree(&self) -> Option<Tree> {
+        let newest = self
+            .commits
+            .first()
+            .filter(|_| self.changes(0).can_rewrite())?;
+        let mut tree = self.head.clone();
+        for (file, (old, _)) in newest.commit.files.iter().zip(&newest.versions) {
+            tree.remove(&file.path);
+            let old = (*old != Version::Missing).then(|| old.clone());
+            set(&mut tree, old_path(file), old);
+        }
+        Some(tree)
+    }
+
+    /// The commit `sha` that takes the index over the files in `from`, with `message`'s first
+    /// line as its title.
+    fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
         let message = message.trim();
         let (title, description) = message.split_once('\n').unwrap_or((message, ""));
         if title.trim().is_empty() {
             bail!("the commit message is empty");
         }
-        let staged = tree_changes(&self.head, &self.index, true);
+        let staged = tree_changes(from, &self.index, true);
         let (files, versions) = staged
             .into_iter()
             .map(|(path, renamed_from, status)| {
@@ -245,7 +333,7 @@ impl FakeWorktree {
                     index: Some(status),
                     ..unchanged(path)
                 };
-                let old = read(&self.head, old_path(&file));
+                let old = read(from, old_path(&file));
                 let new = read(&self.index, &file.path);
                 (self.counted(file, &old, &new), (old, new))
             })
@@ -257,17 +345,51 @@ impl FakeWorktree {
             description: (!description.is_empty())
                 .then(|| SharedString::from(description.to_owned())),
             pushed: false,
+            merge: matches!(self.in_progress, Some(InProgress::Merge(_))),
             files: files.into(),
         };
-        self.commits.insert(0, Recorded { commit, versions });
+        Ok(Recorded { commit, versions })
+    }
+
+    /// Ends a merge left to finish, as a commit or a stash does. A rebase stays.
+    fn end_merge(&mut self) {
+        if matches!(self.in_progress, Some(InProgress::Merge(_))) {
+            self.in_progress = None;
+        }
+    }
+
+    /// Commits the stopped commit as the index has it, and ends the rebase: the samples' only
+    /// stop on one commit.
+    pub fn continue_rebase(&mut self) {
         self.head = self.index.clone();
+        self.before_rebase = None;
         self.in_progress = None;
-        Ok(())
+    }
+
+    /// Puts every file back as the branch had it before the rebase, and ends it.
+    pub fn abort_rebase(&mut self) {
+        let before = self.before_rebase.take().unwrap_or_default();
+        for path in self
+            .head
+            .keys()
+            .chain(self.index.keys())
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            set(&mut self.disk, &path, before.get(&path).cloned());
+        }
+        for (path, version) in &before {
+            self.disk.insert(path.clone(), version.clone());
+        }
+        self.index = before.clone();
+        self.head = before;
+        self.conflicts.clear();
+        self.in_progress = None;
     }
 
     /// Puts each conflicted file back as HEAD has it, and ends the merge.
     pub fn abort_merge(&mut self) {
-        for path in std::mem::take(&mut self.conflicts) {
+        for path in std::mem::take(&mut self.conflicts).into_keys() {
             let committed = self.head.get(&path).cloned();
             set(&mut self.index, &path, committed.clone());
             set(&mut self.disk, &path, committed);
@@ -278,10 +400,30 @@ impl FakeWorktree {
     /// Every changed file, untracked ones too, with what the index and the disk had, leaving each
     /// as HEAD has it, and no merge in progress, as Git's stash leaves it.
     pub fn set_aside(&mut self) -> Vec<SetAside> {
-        self.in_progress = None;
+        self.end_merge();
         let changed = self.changed_paths();
-        let mut set_aside = Vec::with_capacity(changed.len());
-        for path in changed {
+        self.leave_as_committed(changed)
+    }
+
+    /// [`Self::set_aside`] for the changed files among `paths` alone, which leaves a merge in
+    /// progress as it is.
+    pub fn set_aside_at(&mut self, paths: &[PathBuf]) -> Vec<SetAside> {
+        let mut changed = self.changed_paths();
+        changed.retain(|path| paths.contains(path));
+        self.leave_as_committed(changed)
+    }
+
+    /// Whether one of `paths` is a committed file the index no longer has.
+    pub fn deletion_is_staged(&self, paths: &[PathBuf]) -> bool {
+        let staged =
+            |path: &&PathBuf| self.head.contains_key(*path) && !self.index.contains_key(*path);
+        paths.iter().any(|path| staged(&path))
+    }
+
+    /// Leaves each file at `paths` as HEAD has it, and returns what the index and the disk had.
+    fn leave_as_committed(&mut self, paths: BTreeSet<PathBuf>) -> Vec<SetAside> {
+        let mut set_aside = Vec::with_capacity(paths.len());
+        for path in paths {
             let committed = self.head.get(&path).cloned();
             let index = set(&mut self.index, &path, committed.clone());
             let disk = set(&mut self.disk, &path, committed);

@@ -1,12 +1,18 @@
 //! Stateless building blocks that render from props and the theme.
 
+mod action_menu;
 mod activity;
+mod answer_buttons;
 mod breadcrumb;
 mod button;
 mod button_group;
 mod card;
 mod command_palette;
+mod confirm_button;
+mod conflict_panes;
+mod conflict_row;
 mod context_menu;
+mod dialog;
 mod diff;
 mod diff_stat;
 mod fade_text;
@@ -49,12 +55,15 @@ mod tone;
 mod tooltip;
 mod transition;
 mod trust_dialog;
+mod warning_dialog;
 
 use std::{rc::Rc, sync::Arc};
 
 use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
+pub use action_menu::{ActionMenu, MenuAction};
 pub use activity::Activity;
+pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
@@ -62,6 +71,9 @@ pub use card::Card;
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
+pub use confirm_button::{ConfirmButton, ConfirmState};
+pub use conflict_panes::{Pane, PaneGap, PaneHeads, PaneRow, SideLine, Unresolved};
+pub use conflict_row::{ConflictEdge, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind};
 pub use diff_stat::DiffStat;
@@ -95,12 +107,13 @@ pub use stepper::Stepper;
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
-pub use title_bar::{TitleBar, TitleBarProject};
+pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;
 pub use tooltip::Tooltip;
 pub use trust_dialog::TrustDialog;
+pub use warning_dialog::WarningDialog;
 
 /// How a component reports a change: called with the new value. An `Rc`, so a component can
 /// share one callback among its children.
@@ -140,6 +153,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         theme_gallery::mocks(),
         command_palette::mocks(),
         context_menu::mocks(),
+        action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
         kbd::mocks(),
@@ -158,6 +172,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         button::mocks(),
         button_group::mocks(),
         icon_button::mocks(),
+        confirm_button::mocks(),
         spinner::mocks(),
         panel_message::mocks(),
         breadcrumb::mocks(),
@@ -169,6 +184,9 @@ pub fn mocks() -> Vec<mock::Mock> {
         timeline_row::mocks(),
         title_bar::mocks(),
         diff::mocks(),
+        conflict_panes::mocks(),
+        conflict_row::mocks(),
+        answer_buttons::mocks(),
         fade_text::mocks(),
         rail::mocks(),
         resize_handle::mocks(),
@@ -178,6 +196,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         settings_heading::mocks(),
         next_card::mocks(),
         trust_dialog::mocks(),
+        warning_dialog::mocks(),
     ]
     .into_iter()
     .flatten()
@@ -226,7 +245,7 @@ mod tests {
     #[gpui::test]
     fn a_control_takes_its_click_from_the_row_around_it(cx: &mut TestAppContext) {
         cx.update(theme::init);
-        let controls: [(&str, Control); 6] = [
+        let controls: [(&str, Control); 7] = [
             ("Button", |clicks| {
                 Button::new("control", "Stage")
                     .on_click(count(clicks))
@@ -235,6 +254,11 @@ mod tests {
             ("IconButton", |clicks| {
                 IconButton::new("control", IconName::Plus)
                     .on_click(count(clicks))
+                    .into_any_element()
+            }),
+            ("ConfirmButton", |clicks| {
+                ConfirmButton::new("control", IconName::Trash2, "Delete?")
+                    .on_arm(count(clicks))
                     .into_any_element()
             }),
             ("StatusRing", |clicks| {

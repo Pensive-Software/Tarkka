@@ -51,7 +51,7 @@ impl EntityInputHandler for Editor {
     ) {
         if let Some(range) = self.bytes(Some(range_utf16), cx) {
             self.selection.select(range);
-            self.goal_column = None;
+            self.goal = None;
             cx.notify();
         }
     }
@@ -118,12 +118,17 @@ impl EntityInputHandler for Editor {
         let line = text.byte_to_line(range.start);
         let layouts = self.layouts.borrow();
         let layout = layouts.iter().find(|layout| layout.line == line)?;
+        // The range's first row, which is where the input method puts its window.
+        let start = layout.position_of(range.start, self.scroll_x);
+        let end = layout.position_of(range.end, self.scroll_x);
+        let right = if end.y == start.y {
+            end.x
+        } else {
+            layout.bounds.right()
+        };
         Some(Bounds::from_corners(
-            point(layout.x_of(range.start, self.scroll_x), layout.bounds.top()),
-            point(
-                layout.x_of(range.end, self.scroll_x),
-                layout.bounds.bottom(),
-            ),
+            start,
+            point(right, start.y + layout.line_height()),
         ))
     }
 

@@ -90,6 +90,11 @@ impl FileChange {
         self.index.or(self.worktree).unwrap_or(FileStatus::Modified)
     }
 
+    /// Whether no commit has it, so discarding its changes deletes it.
+    pub fn is_new(&self) -> bool {
+        matches!(self.status(), FileStatus::Added | FileStatus::Untracked)
+    }
+
     /// Whether it has a conflict left to resolve.
     pub fn is_conflicted(&self) -> bool {
         self.status() == FileStatus::Conflicted
@@ -148,6 +153,8 @@ pub struct Commit {
     pub description: Option<SharedString>,
     /// Whether the upstream has it.
     pub pushed: bool,
+    /// Whether it's a merge, with more than one commit before it.
+    pub merge: bool,
     /// Each file's change sits on its `index` side, so it shows as staged: all of it is in. A
     /// commit never changes, so its files are shared: copying the changes to stage a file
     /// doesn't copy every commit's files too.
@@ -180,10 +187,26 @@ pub struct Base {
     pub named: bool,
 }
 
-/// Something Git stopped partway through, which a commit or an abort finishes.
+/// Something Git stopped partway through, which finishing it or an abort ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InProgress {
     Merge(Merging),
+    Rebase(Rebasing),
+}
+
+impl InProgress {
+    /// Where each side of a conflict it left comes from, ours then theirs, as a branch's name or a
+    /// commit's short SHA. A merge is into the worktree's `branch`, or HEAD when it's on none. A
+    /// rebase replays a commit onto a branch, so ours is that branch and theirs the commit.
+    pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
+        match self {
+            InProgress::Merge(merging) => [
+                branch.cloned().unwrap_or_else(|| "HEAD".into()),
+                merging.from.clone(),
+            ],
+            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), rebasing.commit.clone()],
+        }
+    }
 }
 
 /// A merge Git stopped partway through, which a commit finishes.
@@ -192,6 +215,23 @@ pub struct Merging {
     /// What's being merged in, as Git's message names it.
     pub from: SharedString,
     /// Git's message for the merge commit.
+    pub message: SharedString,
+}
+
+/// A rebase Git stopped partway through, on a commit that conflicts with what it's rebased
+/// onto. Continuing commits that one as resolved and goes on to the next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rebasing {
+    /// What the branch's commits are being put on top of: a branch's name, or a short SHA when
+    /// no branch is there.
+    pub onto: SharedString,
+    /// The short SHA of the commit that stopped, which Git calls theirs.
+    pub commit: SharedString,
+    /// Which of the branch's commits stopped, counted from 1.
+    pub step: usize,
+    /// How many commits the rebase moves.
+    pub total: usize,
+    /// The message of the commit that stopped, which continuing keeps.
     pub message: SharedString,
 }
 
@@ -244,7 +284,15 @@ impl Changes {
     pub fn merging(&self) -> Option<&Merging> {
         match &self.in_progress {
             Some(InProgress::Merge(merging)) => Some(merging),
-            None => None,
+            Some(InProgress::Rebase(_)) | None => None,
+        }
+    }
+
+    /// The rebase left to finish, if that's what's in progress.
+    pub fn rebasing(&self) -> Option<&Rebasing> {
+        match &self.in_progress {
+            Some(InProgress::Rebase(rebasing)) => Some(rebasing),
+            Some(InProgress::Merge(_)) | None => None,
         }
     }
 
@@ -254,14 +302,21 @@ impl Changes {
         self.conflicted_count() == 0 && (self.staged_count() > 0 || self.merging().is_some())
     }
 
+    /// Whether Tarkka offers to commit: Git would, and no rebase is in progress, which Continue
+    /// commits for.
+    pub fn offers_commit(&self) -> bool {
+        self.can_commit() && self.rebasing().is_none()
+    }
+
     /// Whether Git stashes the uncommitted work: something is uncommitted and nothing is
-    /// conflicted. A merge in progress is dropped, though its conflicts are all resolved.
+    /// conflicted. A merge in progress is dropped, though its conflicts are all resolved, and a
+    /// rebase stays.
     pub fn can_stash(&self) -> bool {
         self.conflicted_count() == 0 && !self.uncommitted.is_empty()
     }
 
-    /// Whether Tarkka offers to stash: Git would, and no merge is in progress for Git's stash to
-    /// drop.
+    /// Whether Tarkka offers to stash: Git would, and nothing is in progress. Git's stash drops a
+    /// merge, and takes the resolved files out from under a rebase.
     pub fn offers_stash(&self) -> bool {
         self.can_stash() && self.in_progress.is_none()
     }
@@ -287,9 +342,38 @@ impl Changes {
         self.conflicted_count() == 0 && self.in_progress.is_none()
     }
 
+    /// Whether Git can amend the branch's newest commit or take it off: the branch has one of
+    /// its own, and nothing is conflicted or in progress.
+    pub fn can_rewrite(&self) -> bool {
+        self.can_switch() && !self.commits.is_empty()
+    }
+
+    /// Whether the branch's newest commit can be taken off it and made again as it was: Git can
+    /// rewrite it, and it isn't a merge, which committing its changes again would turn into an
+    /// ordinary commit that no longer joins the two branches.
+    pub fn can_undo_commit(&self) -> bool {
+        self.can_rewrite() && self.commits.first().is_some_and(|newest| !newest.merge)
+    }
+
     /// Whether Git can merge a branch in, or pull: nothing is conflicted or in progress.
     pub fn can_merge(&self) -> bool {
         self.can_switch()
+    }
+
+    /// Whether Git can rebase the branch onto its upstream: it could merge, and nothing is
+    /// uncommitted, which a rebase refuses to start over.
+    pub fn can_rebase(&self) -> bool {
+        self.can_merge() && self.uncommitted.is_empty()
+    }
+
+    /// Whether Git can go on with the rebase left to finish: nothing is conflicted.
+    pub fn can_continue_rebase(&self) -> bool {
+        self.rebasing().is_some() && self.conflicted_count() == 0
+    }
+
+    /// Whether there's a rebase for Git to abort.
+    pub fn can_abort_rebase(&self) -> bool {
+        self.rebasing().is_some()
     }
 
     /// Files with at least part of their change staged.
@@ -388,6 +472,25 @@ impl Changes {
 mod tests {
     use super::*;
     use crate::fixtures;
+
+    #[test]
+    fn a_merge_names_its_sides_by_branch_and_a_rebase_its_commit_by_sha() {
+        let merging = InProgress::Merge(Merging {
+            from: "master".into(),
+            message: "Merge branch 'master'".into(),
+        });
+        let branch = SharedString::from("morgan/ui-scaling");
+        assert_eq!(
+            merging.sides(Some(&branch)),
+            ["morgan/ui-scaling", "master"]
+        );
+        assert_eq!(merging.sides(None), ["HEAD", "master"]);
+        let rebasing = InProgress::Rebase(fixtures::rebasing());
+        assert_eq!(
+            rebasing.sides(Some(&branch)),
+            ["origin/morgan/ui-scaling", "a3f19c2"]
+        );
+    }
 
     #[test]
     fn staging_a_conflicted_file_resolves_it() {

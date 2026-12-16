@@ -243,7 +243,7 @@ impl Editor {
             reversed: self.selection.reversed,
             marked: None,
         };
-        self.goal_column = None;
+        self.goal = None;
         self.reveal_cursor(cx);
     }
 }
