@@ -191,9 +191,7 @@ impl ProjectView {
         offered: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        // It stays while a stash's outcome shows, though the files are gone by then.
-        let shown = offered || self.notice.on(Control::Stash).is_some();
-        shown.then(|| {
+        self.shows(Control::Stash, offered).then(|| {
             let button = IconButton::new("more", IconName::Ellipsis)
                 .tooltip("More")
                 .busy(self.is_running(Control::Stash, cx))

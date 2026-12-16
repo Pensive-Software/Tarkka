@@ -733,6 +733,12 @@ impl ProjectView {
         self.notice.on(control)
     }
 
+    /// Whether `control` shows: while it's `offered`, and after its work leaves nothing to offer
+    /// for as long as the outcome shows.
+    fn shows(&self, control: Control, offered: bool) -> bool {
+        offered || self.notice.on(control).is_some()
+    }
+
     /// Answers a control with nothing behind it yet.
     fn use_control(&mut self, control: Control, cx: &mut Context<Self>) {
         self.show_notice(control, Notice::not_wired(control.name()), cx);

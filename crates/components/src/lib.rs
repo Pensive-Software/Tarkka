@@ -2,6 +2,7 @@
 
 mod action_menu;
 mod activity;
+mod animation;
 mod answer_buttons;
 mod breadcrumb;
 mod button;

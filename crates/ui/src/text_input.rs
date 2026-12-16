@@ -129,8 +129,7 @@ impl TextInput {
         inserted
     }
 
-    /// `range`, counted in UTF-16, as bytes.
-    fn bytes(&self, range: &Range<usize>) -> Range<usize> {
+    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
         utf16::range_from_utf16(&self.text_rope(), range)
     }
 
@@ -215,7 +214,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = self.bytes(&range_utf16);
+        let range = self.range_from_utf16(&range_utf16);
         self.selection.select(range);
         self.selection_changed(window, cx);
     }
@@ -250,7 +249,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16.map(|range| self.bytes(&range));
+        let range = range_utf16.map(|range| self.range_from_utf16(&range));
         self.replace(range, new_text, window, cx);
     }
 
@@ -262,7 +261,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = range_utf16.map(|range| self.bytes(&range));
+        let range = range_utf16.map(|range| self.range_from_utf16(&range));
         let range = self.selection.replaced(range);
         let inserted = self.splice(range.clone(), new_text);
         let text = self.text_rope();
@@ -282,7 +281,7 @@ impl EntityInputHandler for TextInput {
         if last_layout.text != self.content {
             return None;
         }
-        let range = self.bytes(&range_utf16);
+        let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
                 bounds.left() + last_layout.x_for_index(range.start),

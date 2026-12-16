@@ -36,26 +36,14 @@ impl Tarkka {
 #[cfg(test)]
 #[expect(clippy::disallowed_methods, reason = "tests click at window pixels")]
 mod tests {
-    use gpui::{
-        AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext, point, px,
-    };
-    use model::fixtures::{self, HARBOR};
+    use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext, point, px};
+    use model::fixtures::HARBOR;
 
     use super::*;
     use crate::{
         palette::Keyword,
-        test_support::{click, tarkka_window},
+        test_support::{click, harbor_window, tarkka_window},
     };
-
-    /// Harbor's window on the worktrees agents left behind.
-    fn harbor(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-        crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::leftover_projects());
-        let (view, cx) =
-            cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
-        cx.run_until_parked();
-        (view, cx)
-    }
 
     /// The menu open under the title bar, and the keyword of the palette's list.
     fn open(
@@ -77,7 +65,7 @@ mod tests {
 
     #[gpui::test]
     fn each_part_of_the_title_bar_opens_its_menu_with_the_search_focused(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         for (crumb, menu) in [
             ("project", TitleMenu::Project),
             ("branch", TitleMenu::Branch),
@@ -100,7 +88,7 @@ mod tests {
 
     #[gpui::test]
     fn a_click_outside_a_menu_closes_it_and_so_does_one_on_its_crumb(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         click_crumb("branch", cx);
         click(cx, point(px(900.), px(600.)));
         cx.run_until_parked();
@@ -128,7 +116,7 @@ mod tests {
 
     #[gpui::test]
     fn a_menus_command_goes_on_to_the_palettes_list_over_the_window(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         click_crumb("worktrees", cx);
         // Up from the first row wraps to the last, the command under the rule.
         cx.simulate_keystrokes("up enter");
@@ -143,7 +131,7 @@ mod tests {
 
     #[gpui::test]
     fn the_worktree_menus_trash_deletes_a_merged_worktree(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         click_crumb("worktrees", cx);
         // fix/tooltip-clip, the third row, is merged and has nothing uncommitted.
         let palette = view.read_with(cx, |tarkka, _| tarkka.palette.clone());
@@ -160,7 +148,7 @@ mod tests {
 
     #[gpui::test]
     fn a_keyword_typed_in_a_menu_is_searched_for_as_typed(cx: &mut TestAppContext) {
-        let (view, cx) = harbor(cx);
+        let (view, cx) = harbor_window(cx);
         click_crumb("project", cx);
         cx.simulate_input("branch:");
         cx.simulate_keystrokes("tab");

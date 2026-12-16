@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{AppContext, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
 use model::{
-    Projects,
+    ProjectId, Projects,
     fixtures::{self, FakeGit},
 };
 
@@ -20,10 +20,23 @@ pub(crate) fn init(cx: &mut TestAppContext) {
 
 /// A window on the sample tarkka project, laid out and idle.
 pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    window_on(fixtures::projects(), fixtures::TARKKA, cx)
+}
+
+/// Harbor's window on the worktrees agents left behind, laid out and idle.
+pub(crate) fn harbor_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    window_on(fixtures::leftover_projects(), fixtures::HARBOR, cx)
+}
+
+fn window_on(
+    projects: Projects,
+    project: ProjectId,
+    cx: &mut TestAppContext,
+) -> (Entity<Tarkka>, &mut VisualTestContext) {
     init(cx);
-    let projects = cx.new(|_| fixtures::projects());
+    let projects = cx.new(|_| projects);
     let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
+        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(project), window, cx));
     cx.run_until_parked();
     (view, cx)
 }

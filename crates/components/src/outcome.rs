@@ -10,7 +10,9 @@ use gpui::{
 use theme::{ActiveTheme, Dp, IconSize, TextSize, faded};
 
 use crate::{
-    Icon, Tone, child_id,
+    Icon, Tone,
+    animation::SizedWhile as _,
+    child_id,
     transition::{mix, transition},
 };
 
@@ -124,10 +126,10 @@ pub(crate) fn label(
         .with_animation(
             child_id(id, format!("label-{generation}")),
             Animation::new(EASE).with_easing(ease_in_out),
-            // Let go of the width once it's reached, so the label keeps its own.
-            move |label, delta| match delta < 1. {
-                true => label.w(from + (width - from) * delta).opacity(delta),
-                false => label,
+            move |label, delta| {
+                label
+                    .w_while(delta < 1., from + (width - from) * delta)
+                    .opacity(delta)
             },
         )
         .into_any_element()
