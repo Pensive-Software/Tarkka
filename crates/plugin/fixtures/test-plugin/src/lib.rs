@@ -167,6 +167,11 @@ impl Handler for Plugin {
             }
         } else if text.starts_with("trap") {
             panic!("asked to trap");
+        } else if text.starts_with("progress") {
+            let work = guest::progress("Indexing");
+            work.report(Some("3 of 4".into()), Some(0.75));
+            drop(work);
+            "reported".into()
         } else if text.starts_with("changes") {
             self.server().changes.join("\n")
         } else if text.starts_with("thread-trap") {

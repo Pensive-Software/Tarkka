@@ -452,6 +452,23 @@ impl host::Handler for HostCalls<'_> {
             language.refresh();
         }
     }
+
+    fn progress(&mut self, call: host::Progress) {
+        if let Some(language) = &self.reader.language {
+            let progress = model::ServerProgress {
+                title: call.title,
+                message: call.message,
+                fraction: call.fraction,
+            };
+            language.progress(call.id, Some(progress));
+        }
+    }
+
+    fn progress_end(&mut self, call: host::ProgressEnd) {
+        if let Some(language) = &self.reader.language {
+            language.progress(call.id, None);
+        }
+    }
 }
 
 impl Instance {

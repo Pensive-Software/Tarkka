@@ -19,8 +19,8 @@ use std::{
 use anyhow::{Result, anyhow, bail};
 use futures::channel::{mpsc, oneshot};
 use model::{
-    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, Reply, SessionFile,
-    Stamped, Started, TokenSpan,
+    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, ProgressUpdate, Reply,
+    ServerProgress, SessionFile, Stamped, Started, TokenSpan,
 };
 use sandbox::Child;
 use serde_json::{Value, json};
@@ -50,6 +50,8 @@ struct Inner {
     /// To the writer thread.
     writer: std_mpsc::Sender<Value>,
     running: AtomicBool,
+    /// To the session's progress.
+    progress: mpsc::UnboundedSender<ProgressUpdate>,
 }
 
 struct State {
@@ -65,6 +67,9 @@ struct State {
     requests: HashMap<u64, Request>,
     /// Taken when the session stops, or when it's closed on purpose so nothing reports it.
     stopped: Option<oneshot::Sender<String>>,
+    /// The title of each piece of work the server said it began, by its token, as only its
+    /// beginning has one.
+    work_titles: HashMap<String, String>,
 }
 
 struct OpenFile {
@@ -108,6 +113,7 @@ impl Session {
     ) -> Result<Started> {
         let (to_writer, outgoing) = std_mpsc::channel::<Value>();
         let (stopped, stopped_receiver) = oneshot::channel();
+        let (progress, progress_receiver) = mpsc::unbounded();
         let name = root_uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -125,9 +131,11 @@ impl Session {
                 files: HashMap::new(),
                 requests: HashMap::new(),
                 stopped: Some(stopped),
+                work_titles: HashMap::new(),
             }),
             writer: to_writer,
             running: AtomicBool::new(true),
+            progress,
         });
         inner
             .writer
@@ -171,6 +179,7 @@ impl Session {
                 lockfile,
             }),
             stopped: stopped_receiver,
+            progress: progress_receiver,
         })
     }
 }
@@ -596,6 +605,7 @@ impl Inner {
                 let diagnostics = protocol::diagnostics(text.rope(), &params["diagnostics"]);
                 deliver(state, &key, text, diagnostics);
             }
+            "$/progress" => self.progressed(state, params),
             "experimental/serverStatus" => {
                 let Some(quiescent) = params["quiescent"].as_bool() else {
                     return;
@@ -615,6 +625,50 @@ impl Inner {
             }
             _ => {}
         }
+    }
+
+    /// Work the server says it's doing, as it begins, goes on and ends.
+    fn progressed(&self, state: &mut State, params: &Value) {
+        let id = match &params["token"] {
+            Value::String(token) => token.clone(),
+            token @ Value::Number(_) => token.to_string(),
+            _ => return,
+        };
+        let value = &params["value"];
+        let title = match value["kind"].as_str() {
+            Some("begin") => {
+                let title = value["title"].as_str().unwrap_or_default().to_owned();
+                state.work_titles.insert(id.clone(), title.clone());
+                title
+            }
+            Some("report") => match state.work_titles.get(&id) {
+                Some(title) => title.clone(),
+                None => return,
+            },
+            Some("end") => {
+                if state.work_titles.remove(&id).is_some() {
+                    self.progress
+                        .unbounded_send(ProgressUpdate { id, progress: None })
+                        .ok();
+                }
+                return;
+            }
+            _ => return,
+        };
+        let progress = ServerProgress {
+            title,
+            message: value["message"].as_str().map(str::to_owned),
+            // Out of 100.
+            fraction: value["percentage"]
+                .as_f64()
+                .map(|percentage| (percentage / 100.).clamp(0., 1.) as f32),
+        };
+        self.progress
+            .unbounded_send(ProgressUpdate {
+                id,
+                progress: Some(progress),
+            })
+            .ok();
     }
 
     fn responded(&self, state: &mut State, message: Value) {

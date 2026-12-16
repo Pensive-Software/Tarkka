@@ -541,6 +541,19 @@ pub mod host {
         /// The analysis changed without an edit, such as when the project finished loading, so
         /// hints and tokens Tarkka asked for before are out of date.
         refresh => Refresh {} -> ();
+
+        /// Work the server is doing that can take a while, such as indexing, which Tarkka shows
+        /// in its title bar, or how that work is going now. `id` tells it from other work going on
+        /// at once. `fraction` is how far along it is, from 0 to 1, when the server knows.
+        progress => Progress {
+            id: String,
+            title: String,
+            message: Option<String>,
+            fraction: Option<f32>,
+        } -> ();
+
+        /// The work `id` names is done.
+        progress_end => ProgressEnd { id: String } -> ();
     }
 }
 

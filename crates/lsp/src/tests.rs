@@ -9,8 +9,9 @@ use std::{
 use anyhow::bail;
 use futures::{StreamExt, channel::mpsc::TryRecvError, executor::block_on};
 use model::{
-    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ServerOptions,
-    ServerProvider, SessionFile, Started, TokenRole, fixtures::contract,
+    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressUpdate,
+    ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
+    fixtures::contract,
 };
 use serde_json::{Value, json};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
@@ -107,6 +108,68 @@ fn open(
     session
         .open(Path::new("src/main.rs"), "rust", text.clone())
         .unwrap()
+}
+
+#[test]
+fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
+    let (
+        Started {
+            session: _session,
+            mut progress,
+            ..
+        },
+        mut peer,
+    ) = connect();
+    peer.initialize(json!({}));
+    let send = |peer: &mut Peer, token: Value, value: Value| {
+        peer.send(json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": value}}));
+    };
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "begin", "title": "Indexing", "percentage": 0}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "report", "message": "3/4 (core)", "percentage": 75}),
+    );
+    // Work it never said began is left out.
+    send(
+        &mut peer,
+        json!(7),
+        json!({"kind": "report", "message": "lost"}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "end"}),
+    );
+
+    let updates: Vec<_> = block_on(progress.by_ref().take(3).collect());
+    let id = "rustAnalyzer/Indexing".to_owned();
+    assert_eq!(
+        updates,
+        [
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: None,
+                    fraction: Some(0.),
+                }),
+            },
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: Some("3/4 (core)".into()),
+                    fraction: Some(0.75),
+                }),
+            },
+            ProgressUpdate { id, progress: None },
+        ]
+    );
 }
 
 #[test]
@@ -428,7 +491,12 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
 
 #[test]
 fn a_server_that_exits_stops_its_files_and_says_why_once() {
-    let (Started { session, stopped }, mut peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        mut peer,
+    ) = connect();
     peer.initialize(json!({"hoverProvider": true}));
     let source = SourceId::default();
     let (file, mut events) = open(session.as_ref(), &snapshot(&source, 0, "text"));
@@ -451,7 +519,12 @@ fn a_server_that_exits_stops_its_files_and_says_why_once() {
 
 #[test]
 fn closing_a_session_on_purpose_reports_nothing() {
-    let (Started { session, stopped }, peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        peer,
+    ) = connect();
     drop(session);
     drop(peer);
     assert!(block_on(stopped).is_err());

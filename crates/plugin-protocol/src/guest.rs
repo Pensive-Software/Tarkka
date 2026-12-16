@@ -79,6 +79,47 @@ pub fn log(level: crate::LogLevel, message: impl Into<String>) {
     });
 }
 
+/// Shows `title` in Tarkka's title bar as work going on, such as indexing, until [`Progress`]
+/// is dropped.
+pub fn progress(title: impl Into<String>) -> Progress {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let progress = Progress {
+        id: NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
+        title: title.into(),
+    };
+    progress.report(None, None);
+    progress
+}
+
+/// Work shown in Tarkka's title bar, which ends when it's dropped.
+pub struct Progress {
+    id: String,
+    title: String,
+}
+
+impl Progress {
+    /// Says how the work is going: `message` says more, such as what it's on, and `fraction`
+    /// how far along it is, from 0 to 1, when that's known.
+    pub fn report(&self, message: Option<String>, fraction: Option<f32>) {
+        call(host::Progress {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            message,
+            fraction,
+        });
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        call(host::ProgressEnd {
+            id: self.id.clone(),
+        });
+    }
+}
+
 #[cfg(target_family = "wasm")]
 #[link(wasm_import_module = "tarkka")]
 unsafe extern "C" {

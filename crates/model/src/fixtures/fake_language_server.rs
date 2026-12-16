@@ -97,13 +97,13 @@ impl LanguageServerBackend for FakeLanguageServers {
         }
         // It never stops, so the sender goes with the session.
         let (stop, stopped) = oneshot::channel();
-        future::ready(Ok(Started {
-            session: Arc::new(FakeSession {
+        future::ready(Ok(Started::without_progress(
+            Arc::new(FakeSession {
                 open: Arc::default(),
                 _stop: Mutex::new(Some(stop)),
             }),
             stopped,
-        }))
+        )))
         .boxed()
     }
 }

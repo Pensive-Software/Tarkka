@@ -32,8 +32,8 @@ use futures::{
 };
 use model::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageSession, Reply, ServerOption, ServerOptions, ServerProvider,
-    SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
+    LanguageGroup, LanguageSession, ProgressUpdate, Reply, ServerOption, ServerOptions,
+    ServerProgress, ServerProvider, SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
 };
 use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
 use text::TextSnapshot;
@@ -232,8 +232,10 @@ fn start(
         });
     }
     let (stopped, stopped_receiver) = oneshot::channel();
+    let (progress, progress_receiver) = mpsc::unbounded();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
+        progress,
         state: Mutex::new(SharedState {
             files: HashMap::new(),
             stopped: Some(stopped),
@@ -282,6 +284,7 @@ fn start(
     let started = Started {
         session,
         stopped: stopped_receiver,
+        progress: progress_receiver,
     };
     let server = Server {
         instance,
@@ -364,6 +367,8 @@ fn serve(mut server: Server, receiver: &std_mpsc::Receiver<Message>, shared: &Sh
 pub(crate) struct Shared {
     running: AtomicBool,
     state: Mutex<SharedState>,
+    /// To the session's progress.
+    progress: mpsc::UnboundedSender<ProgressUpdate>,
 }
 
 struct SharedState {
@@ -433,6 +438,13 @@ impl Shared {
                 stamp: text.stamp().clone(),
                 value,
             }))
+            .ok();
+    }
+
+    /// The work `id` names, as it is now, or `None` when it's done.
+    pub(crate) fn progress(&self, id: String, progress: Option<ServerProgress>) {
+        self.progress
+            .unbounded_send(ProgressUpdate { id, progress })
             .ok();
     }
 
@@ -938,6 +950,39 @@ mod tests {
     }
 
     #[test]
+    fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
+        let fixture = Fixture::new();
+        let Started {
+            session,
+            mut progress,
+            ..
+        } = fixture.start();
+        let text = snapshot(&SourceId::default(), 0, "progress");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap();
+        let mut next = || progress.try_recv().unwrap();
+        let begun = next();
+        let indexing = |message: Option<&str>, fraction| {
+            Some(ServerProgress {
+                title: "Indexing".into(),
+                message: message.map(str::to_owned),
+                fraction,
+            })
+        };
+        assert_eq!(begun.progress, indexing(None, None));
+        let reported = next();
+        assert_eq!(reported.id, begun.id);
+        assert_eq!(reported.progress, indexing(Some("3 of 4"), Some(0.75)));
+        assert_eq!(
+            next(),
+            ProgressUpdate {
+                id: begun.id,
+                progress: None
+            }
+        );
+    }
+
+    #[test]
     fn diagnostics_from_background_work_are_stamped_with_their_revision() {
         let fixture = Fixture::new();
         fixture.write("src/main.rs", "fn main() {}");
@@ -1057,7 +1102,9 @@ mod tests {
     #[test]
     fn a_trap_stops_the_server_and_says_why() {
         let fixture = Fixture::new();
-        let Started { session, stopped } = fixture.start();
+        let Started {
+            session, stopped, ..
+        } = fixture.start();
         let text = snapshot(&SourceId::default(), 0, "trap");
         let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
         assert!(block_on(file.hover(0)).is_err());
@@ -1083,7 +1130,9 @@ mod tests {
     #[test]
     fn a_thread_that_traps_stops_the_server_and_says_why() {
         let fixture = Fixture::new();
-        let Started { session, stopped } = fixture.start();
+        let Started {
+            session, stopped, ..
+        } = fixture.start();
         // Its main thread waits on the one that traps, so only being woken stops it.
         let text = snapshot(&SourceId::default(), 0, "thread-trap");
         let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
@@ -1112,7 +1161,9 @@ mod tests {
     #[test]
     fn closing_a_session_interrupts_a_call_that_never_ends() {
         let fixture = Fixture::new();
-        let Started { session, stopped } = fixture.start();
+        let Started {
+            session, stopped, ..
+        } = fixture.start();
         let text = snapshot(&SourceId::default(), 0, "spin");
         let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
         let reply = file.hover(0);

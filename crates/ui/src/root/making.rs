@@ -225,6 +225,22 @@ impl Tarkka {
             .update(cx, |projects, _| projects.show_running(operation));
     }
 
+    /// Shows the shown worktree's language server doing `progress`, as if it had just said so.
+    #[cfg(feature = "mocks")]
+    pub(super) fn show_language_server_work(
+        &mut self,
+        progress: model::ServerProgress,
+        cx: &mut App,
+    ) {
+        let Some((_, worktree)) = self.shown_worktree(cx) else {
+            return;
+        };
+        let worktree = worktree.to_path_buf();
+        self.projects.update(cx, |projects, _| {
+            projects.show_language_server_work(&worktree, model::fixtures::FAKE_SERVER, progress)
+        });
+    }
+
     /// Shows `name` cloning when another clone was just asked for.
     #[cfg(feature = "mocks")]
     pub(super) fn show_cloning_asked_again(&mut self, name: &str, cx: &mut App) {
