@@ -21,7 +21,7 @@ pub(crate) fn init(cx: &mut TestAppContext) {
 /// A window on the sample tarkka project, laid out and idle.
 pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
     init(cx);
-    let projects = cx.new(|_| fixtures::projects());
+    let projects = cx.new(|cx| fixtures::projects(cx));
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
     cx.run_until_parked();

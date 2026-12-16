@@ -49,6 +49,14 @@ pub(super) enum Entry {
 }
 
 impl WorktreeState {
+    /// The file `key` names, while it's open as a document.
+    pub fn document(&self, key: &FileKey) -> Option<Entity<Document>> {
+        match self.documents.get(key)? {
+            Entry::Open { document, .. } => document.upgrade(),
+            Entry::Reading(_) => None,
+        }
+    }
+
     fn open_documents(&self) -> impl Iterator<Item = (&FileKey, Entity<Document>)> {
         self.documents
             .iter()
@@ -56,6 +64,25 @@ impl WorktreeState {
                 Entry::Open { document, .. } => Some((key, document.upgrade()?)),
                 Entry::Reading(_) => None,
             })
+    }
+
+    /// Keeps `document` as the file `key` names, holding it while it has edits that aren't saved
+    /// or a save to finish, and forgetting it once it closes.
+    fn keep(&mut self, key: FileKey, document: &Entity<Document>, cx: &mut Context<Self>) {
+        cx.observe(document, {
+            let key = key.clone();
+            move |this, document, cx| this.hold_unsaved(&key, document, cx)
+        })
+        .detach();
+        cx.observe_release(document, {
+            let (key, released) = (key.clone(), document.entity_id());
+            move |this, _, _| this.forget_closed(&key, released)
+        })
+        .detach();
+        let document = document.downgrade();
+        let unsaved = None;
+        self.documents
+            .insert(key, Entry::Open { document, unsaved });
     }
 
     /// Holds `document` while it has edits that aren't saved or a save to finish, and lets go
@@ -82,20 +109,14 @@ impl WorktreeState {
 }
 
 impl Projects {
-    /// The file `key` names, while it's open as a document.
-    pub fn document(&self, worktree: &Path, key: &FileKey) -> Option<Entity<Document>> {
-        match self.worktree_state(worktree)?.documents.get(key)? {
-            Entry::Open { document, .. } => document.upgrade(),
-            Entry::Reading(_) => None,
-        }
-    }
-
     /// The documents open, with the worktree each is in.
-    pub(super) fn open_documents(
-        &self,
-    ) -> impl Iterator<Item = (&Path, &FileKey, Entity<Document>)> {
+    pub(super) fn open_documents<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (&'a Path, &'a FileKey, Entity<Document>)> {
         self.worktrees.iter().flat_map(|(worktree, state)| {
             state
+                .read(cx)
                 .open_documents()
                 .map(|(key, document)| (worktree.as_path(), key, document))
         })
@@ -111,10 +132,8 @@ impl Projects {
         key: FileKey,
         cx: &mut Context<Self>,
     ) -> Opening {
-        match self
-            .worktree_state(&worktree)
-            .and_then(|state| state.documents.get(&key))
-        {
+        let state = self.read_worktree(&worktree, cx);
+        match state.and_then(|state| state.documents.get(&key)) {
             Some(Entry::Reading(opening)) => return opening.clone(),
             Some(Entry::Open { document, .. }) => {
                 if let Some(document) = document.upgrade() {
@@ -142,9 +161,9 @@ impl Projects {
                 }
             })
             .shared();
-        self.worktree_state_mut(&worktree)
-            .documents
-            .insert(key, Entry::Reading(opening.clone()));
+        self.update_worktree(&worktree, cx, |state, _| {
+            state.documents.insert(key, Entry::Reading(opening.clone()))
+        });
         opening
     }
 
@@ -156,7 +175,7 @@ impl Projects {
         contents: Result<Option<Contents>>,
         cx: &mut Context<Self>,
     ) -> Load<Opened> {
-        self.worktree_state_mut(&worktree).documents.remove(&key);
+        self.update_worktree(&worktree, cx, |state, _| state.documents.remove(&key));
         let contents = match contents {
             Ok(Some(contents)) => contents,
             Ok(None) => return Load::Ready(Opened::Binary),
@@ -174,29 +193,7 @@ impl Projects {
             DocumentEvent::Changed(_) => {}
         })
         .detach();
-        cx.observe(&document, {
-            let (worktree, key) = (worktree.clone(), key.clone());
-            move |this, document, cx| {
-                this.worktree_state_mut(&worktree)
-                    .hold_unsaved(&key, document, cx)
-            }
-        })
-        .detach();
-        cx.observe_release(&document, {
-            let (worktree, key, released) = (worktree.clone(), key.clone(), document.entity_id());
-            move |this, _, _| {
-                this.worktree_state_mut(&worktree)
-                    .forget_closed(&key, released)
-            }
-        })
-        .detach();
-        self.worktree_state_mut(&worktree).documents.insert(
-            key,
-            Entry::Open {
-                document: document.downgrade(),
-                unsaved: None,
-            },
-        );
+        self.update_worktree(&worktree, cx, |state, cx| state.keep(key, &document, cx));
         self.attach_language_server(&worktree, &document, cx);
         Load::Ready(Opened::Document(document))
     }
@@ -206,7 +203,8 @@ impl Projects {
     pub fn set_languages(&mut self, languages: Arc<language::Registry>, cx: &mut Context<Self>) {
         self.languages = self.with_language_servers(&languages);
         self.configured_languages = languages;
-        for (_, _, document) in self.open_documents() {
+        let documents: Vec<_> = self.open_documents(cx).map(|(.., it)| it).collect();
+        for document in documents {
             document.update(cx, |document, cx| {
                 document.set_languages(self.languages.clone(), cx)
             });
@@ -223,7 +221,7 @@ impl Projects {
         cx: &mut Context<Self>,
     ) -> Task<Result<FileVersions>> {
         let renamed_from = self
-            .changes(worktree)
+            .changes(worktree, cx)
             .and_then(|changes| changes.find(key))
             .and_then(|file| file.renamed_from.clone());
         let key = key.clone();
@@ -246,18 +244,16 @@ impl Projects {
         which: impl Fn(&Source) -> bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.worktree_state(worktree) else {
+        let Some(state) = self.read_worktree(worktree, cx) else {
             return;
         };
-        let open: Vec<_> = state
-            .open_documents()
+        let open: Vec<_> = (state.open_documents())
             .filter(|(key, _)| which(&key.source))
-            .map(|(key, document)| {
-                let stamp = document.update(cx, |document, _| document.start_refresh());
-                (key.clone(), document.downgrade(), stamp)
-            })
+            .map(|(key, document)| (key.clone(), document))
             .collect();
-        for (key, document, stamp) in open {
+        for (key, document) in open {
+            let stamp = document.update(cx, |document, _| document.start_refresh());
+            let document = document.downgrade();
             let read = self.read_versions(worktree, &key, cx);
             let worktree = worktree.to_path_buf();
             cx.spawn(async move |this, cx| {
@@ -307,9 +303,10 @@ mod tests {
     }
 
     fn is_open(projects: &Entity<Projects>, key: &FileKey, cx: &mut TestAppContext) -> bool {
-        projects.read_with(cx, |projects, _| {
+        projects.read_with(cx, |projects, cx| {
             projects
-                .document(Path::new(fixtures::TARKKA_ROOT), key)
+                .read_worktree(Path::new(fixtures::TARKKA_ROOT), cx)
+                .and_then(|state| state.document(key))
                 .is_some()
         })
     }

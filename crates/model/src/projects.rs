@@ -26,7 +26,7 @@ use changes::ChangesRead;
 pub use discard::Discarded;
 pub use documents::{Opened, Opening};
 use futures::future::Shared;
-use gpui::{Context, EventEmitter, SharedString, Task};
+use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
 pub use trust::{Trust, TrustedRepositories};
@@ -203,9 +203,10 @@ struct ProjectState {
     unmerged: Option<Arc<Unmerged>>,
 }
 
-/// What Tarkka has read and opened in one worktree.
+/// What Tarkka has read and opened in one worktree. The views showing the worktree observe it, so
+/// a change in one worktree redraws only them.
 #[derive(Default)]
-struct WorktreeState {
+pub struct WorktreeState {
     /// None until a read starts.
     changes: Option<Load<Arc<Changes>>>,
     reads: Generation<ChangesRead>,
@@ -227,7 +228,7 @@ pub struct Projects {
     /// otherwise.
     pub as_of: Option<SystemTime>,
     /// By path, once something about the worktree is asked for.
-    worktrees: HashMap<PathBuf, WorktreeState>,
+    worktrees: HashMap<PathBuf, Entity<WorktreeState>>,
     /// Once something about the project is read or chosen.
     project_states: HashMap<ProjectId, ProjectState>,
     /// The languages [`Self::set_languages`] was given.
@@ -251,6 +252,13 @@ pub struct Projects {
     git_claims: Claims<(PathBuf, GitWork)>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
+}
+
+impl WorktreeState {
+    /// The files in the worktree, once read. Shared, as the changes are.
+    pub fn files(&self) -> Option<&Arc<WorktreeFiles>> {
+        self.files.as_ref()
+    }
 }
 
 impl Projects {
@@ -378,11 +386,6 @@ impl Projects {
         })
     }
 
-    /// The files in the worktree at `worktree`, once read. Shared, as the changes are.
-    pub fn files(&self, worktree: &Path) -> Option<&Arc<WorktreeFiles>> {
-        self.worktree_state(worktree)?.files.as_ref()
-    }
-
     /// Lists the files in the worktree at `worktree` off the UI thread, replacing what's cached.
     pub fn read_files(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
         let read = self.call_git(
@@ -393,10 +396,7 @@ impl Projects {
         );
         cx.spawn(async move |this, cx| {
             let files = read.await?;
-            this.update(cx, |this, cx| {
-                this.insert_files(worktree, files);
-                cx.notify();
-            })
+            this.update(cx, |this, cx| this.insert_files(&worktree, files, cx))
         })
     }
 
@@ -431,8 +431,11 @@ impl Projects {
         })
     }
 
-    pub(crate) fn insert_files(&mut self, worktree: PathBuf, files: WorktreeFiles) {
-        self.worktree_state_mut(&worktree).files = Some(Arc::new(files));
+    pub(crate) fn insert_files(&mut self, worktree: &Path, files: WorktreeFiles, cx: &mut App) {
+        self.update_worktree(worktree, cx, |state, cx| {
+            state.files = Some(Arc::new(files));
+            cx.notify();
+        });
     }
 
     /// The themes `project` shares, once they're read.
@@ -545,12 +548,28 @@ impl Projects {
         self.project_states.entry(project).or_default()
     }
 
-    fn worktree_state(&self, worktree: &Path) -> Option<&WorktreeState> {
-        self.worktrees.get(worktree)
+    /// What's read and opened in the worktree at `worktree`, for a view to show and observe.
+    pub fn worktree(&mut self, worktree: &Path, cx: &mut App) -> Entity<WorktreeState> {
+        let state = self.worktrees.entry(worktree.to_path_buf());
+        state
+            .or_insert_with(|| cx.new(|_| WorktreeState::default()))
+            .clone()
     }
 
-    fn worktree_state_mut(&mut self, worktree: &Path) -> &mut WorktreeState {
-        self.worktrees.entry(worktree.to_path_buf()).or_default()
+    /// What's read and opened in the worktree at `worktree`, once anything is.
+    pub fn read_worktree<'a>(&self, worktree: &Path, cx: &'a App) -> Option<&'a WorktreeState> {
+        Some(self.worktrees.get(worktree)?.read(cx))
+    }
+
+    /// Changes what's read and opened in the worktree at `worktree`. Only `update` notifies its
+    /// views, and only when they'd show something new.
+    fn update_worktree<R>(
+        &mut self,
+        worktree: &Path,
+        cx: &mut App,
+        update: impl FnOnce(&mut WorktreeState, &mut Context<WorktreeState>) -> R,
+    ) -> R {
+        self.worktree(worktree, cx).update(cx, update)
     }
 
     /// Keeps `project_id` in the Git config of `id`'s repository, off the UI thread, so its settings
@@ -653,17 +672,19 @@ impl Projects {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext};
+    use std::{cell::Cell, rc::Rc};
+
+    use gpui::TestAppContext;
 
     use super::*;
     use crate::{
-        Notices,
+        FileKey, Notices, Source,
         fixtures::{self, FakeGit},
     };
 
-    #[test]
-    fn a_checked_out_branch_shows_once_as_its_worktree() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_checked_out_branch_shows_once_as_its_worktree(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let work = projects.work();
         let scopes: Vec<_> = work
             .iter()
@@ -694,18 +715,18 @@ mod tests {
         assert!(projects.active(day).is_empty());
     }
 
-    #[test]
-    fn active_leaves_out_work_older_than_the_window() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn active_leaves_out_work_older_than_the_window(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let week = Duration::from_secs(7 * 24 * 60 * 60);
         let active = projects.active(week);
         assert!(active.iter().all(|work| work.name != "hotfix/1.8.2"));
         assert!(active.iter().any(|work| work.name == "feat/palette-scopes"));
     }
 
-    #[test]
-    fn a_new_project_takes_an_unused_id() {
-        let mut projects = fixtures::projects();
+    #[gpui::test]
+    fn a_new_project_takes_an_unused_id(cx: &mut gpui::App) {
+        let mut projects = fixtures::projects(cx);
         let taken: Vec<_> = projects.projects.iter().map(|project| project.id).collect();
         let repository = Repository {
             root: "~/code/new".into(),
@@ -761,7 +782,7 @@ mod tests {
 
     #[gpui::test]
     async fn adding_a_theme_never_replaces_one(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
+        let projects = cx.new(|cx| fixtures::projects(cx));
         let mut add = |name: &str| {
             projects.update(cx, |projects, cx| {
                 projects.add_theme(fixtures::TARKKA, name.into(), "# new".into(), cx)
@@ -785,5 +806,43 @@ mod tests {
             // FakeGit has no such repository, which is a gap in the samples, not a Git failure.
             assert_eq!(held[0].notice.origin, Origin::Fixture);
         });
+    }
+
+    /// How many times `entity` notifies its observers from now on.
+    fn notifications<T: 'static>(entity: &Entity<T>, cx: &mut TestAppContext) -> Rc<Cell<usize>> {
+        let count = Rc::new(Cell::new(0));
+        let counted = count.clone();
+        cx.update(|cx| cx.observe(entity, move |_, _| counted.set(counted.get() + 1)))
+            .detach();
+        count
+    }
+
+    #[gpui::test]
+    async fn a_save_redraws_only_the_views_on_its_worktree(cx: &mut TestAppContext) {
+        let projects = cx.new(|cx| fixtures::projects(cx));
+        let [tarkka, harbor] = [fixtures::TARKKA_ROOT, fixtures::HARBOR_ROOT]
+            .map(|root| projects.update(cx, |projects, cx| projects.worktree(Path::new(root), cx)));
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: "crates/theme/src/colors.rs".into(),
+        };
+        let opened = projects
+            .update(cx, |projects, cx| {
+                projects.open_document(fixtures::TARKKA_ROOT.into(), key, cx)
+            })
+            .await;
+        cx.run_until_parked();
+        let notified = [&tarkka, &harbor].map(|worktree| notifications(worktree, cx));
+        let projects_notified = notifications(&projects, cx);
+
+        let saved = opened.document().unwrap().update(cx, |document, cx| {
+            document.edit(0..0, "// typed\n", cx);
+            document.saved(cx)
+        });
+        assert!(saved.await);
+        cx.run_until_parked();
+        assert!(notified[0].get() > 0, "the save didn't reread its worktree");
+        assert_eq!(notified[1].get(), 0);
+        assert_eq!(projects_notified.get(), 0);
     }
 }

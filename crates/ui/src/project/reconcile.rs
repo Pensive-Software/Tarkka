@@ -225,8 +225,8 @@ mod tests {
         root: &str,
         cx: &mut VisualTestContext,
     ) -> Arc<Changes> {
-        projects.read_with(cx, |projects, _| {
-            projects.changes(Path::new(root)).unwrap().clone()
+        projects.read_with(cx, |projects, cx| {
+            projects.changes(Path::new(root), cx).unwrap().clone()
         })
     }
 

@@ -487,12 +487,16 @@ impl PaletteView {
         let file = editor
             .as_ref()
             .and_then(|editor| editor.read(cx).document());
+        let projects = self.projects.read(cx);
+        let worktree =
+            (self.shown.as_ref()).map(|(project, worktree)| (*project, worktree.as_path()));
         results(&Query {
             file: file.map(|file| file.read(cx)),
             projects_folder: projects_folder.as_ref(),
             keymap: &keymap,
-            projects: self.projects.read(cx),
-            shown: (self.shown.as_ref()).map(|(project, worktree)| (*project, worktree.as_path())),
+            projects,
+            shown: worktree,
+            changes: worktree.and_then(|(_, worktree)| projects.changes(worktree, cx)),
             open_file: self.open_file.as_deref(),
             worktree_parent: worktree_parent.as_deref(),
             desktop: &Desktop::global(cx),
@@ -1098,7 +1102,7 @@ mod tests {
     /// The palette alone in a window, on the sample projects, with its input focused.
     fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, &mut VisualTestContext) {
         crate::test_support::init(cx);
-        let projects = cx.new(|_| fixtures::projects());
+        let projects = cx.new(|cx| fixtures::projects(cx));
         let (view, cx) = cx.add_window_view(|_, cx| PaletteView::new(projects, cx));
         view.update_in(cx, |view, window, cx| {
             window.focus(&view.focus_handle(cx), cx)

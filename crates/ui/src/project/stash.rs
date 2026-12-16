@@ -34,7 +34,7 @@ impl ProjectView {
     /// shows, since its Stash button reports how it went.
     pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
         self.show_panel(Panel::Changes, cx);
-        let read = self.projects.read(cx).changes(&self.worktree);
+        let read = self.worktree_state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
         }

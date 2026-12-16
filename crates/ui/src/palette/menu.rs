@@ -97,7 +97,7 @@ fn branches(query: &Query, project: &Project) -> Results {
     let name = query.text.trim();
     let typed = !name.is_empty();
     if !typed {
-        let base = query.changes().and_then(|changes| changes.base.as_ref());
+        let base = query.changes.and_then(|changes| changes.base.as_ref());
         let base = base.and_then(|base| work.iter().position(|work| work.name == base.branch));
         let base = base.map(|at| work.remove(at));
         let base = base.filter(|base| Some(&base.name) != query.branch());
@@ -193,7 +193,7 @@ fn command(
 mod tests {
     use std::{path::Path, sync::Arc};
 
-    use gpui::AppContext as _;
+    use gpui::{App, AppContext as _};
     use model::{
         GitBackend as _, Projects, Trust,
         fixtures::{self, FakeGit, HARBOR},
@@ -208,10 +208,11 @@ mod tests {
     /// the rule, and its rows' labels.
     fn listed(
         projects: &Projects,
+        cx: &App,
         menu: TitleMenu,
         text: &str,
     ) -> Vec<(Option<String>, Vec<Action>)> {
-        let results = results(&query(projects, menu, text), menu);
+        let results = results(&query(projects, cx, menu, text), menu);
         let sections = results.sections.into_iter();
         let rows = |section: Section| section.items.into_iter().map(|item| item.action).collect();
         sections
@@ -224,10 +225,12 @@ mod tests {
             .collect()
     }
 
-    fn query<'a>(projects: &'a Projects, menu: TitleMenu, text: &'a str) -> Query<'a> {
+    fn query<'a>(projects: &'a Projects, cx: &'a App, menu: TitleMenu, text: &'a str) -> Query<'a> {
+        let root = Path::new(ROOT);
         Query {
             projects,
-            shown: Some((HARBOR, Path::new(ROOT))),
+            shown: Some((HARBOR, root)),
+            changes: projects.changes(root, cx),
             open_file: None,
             file: None,
             worktree_parent: None,
@@ -287,7 +290,9 @@ mod tests {
         let read = projects.update(cx, |projects, cx| projects.read_changes(ROOT.into(), cx));
         cx.run_until_parked();
         drop(read);
-        let listed = projects.read_with(cx, |projects, _| listed(projects, TitleMenu::Branch, ""));
+        let listed = projects.read_with(cx, |projects, cx| {
+            listed(projects, cx, TitleMenu::Branch, "")
+        });
         let (local, remote, rule) = (&listed[0], &listed[1], &listed[2]);
         assert_eq!(local.0.as_deref(), Some("Local"));
         assert_eq!(local.1.len(), RECENT_BRANCHES + 1, "{:?}", local.1);
@@ -310,12 +315,14 @@ mod tests {
         assert_eq!(*rule, (None, vec![Action::Narrow(Keyword::Branch)]));
     }
 
-    #[test]
-    fn the_remote_branches_say_when_they_were_last_fetched_until_something_is_typed() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn the_remote_branches_say_when_they_were_last_fetched_until_something_is_typed(
+        cx: &mut gpui::App,
+    ) {
+        let projects = fixtures::leftover_projects(cx);
         let aside = |text| {
             let results = results(
-                &query(&projects, TitleMenu::Branch, text),
+                &query(&projects, cx, TitleMenu::Branch, text),
                 TitleMenu::Branch,
             );
             let mut sections = results.sections.into_iter();
@@ -326,10 +333,12 @@ mod tests {
         assert_eq!(aside("release"), None);
     }
 
-    #[test]
-    fn typing_in_the_branch_menu_searches_every_branch_and_shows_a_worktrees_branch_as_it() {
-        let projects = fixtures::leftover_projects();
-        let found = listed(&projects, TitleMenu::Branch, "fix");
+    #[gpui::test]
+    fn typing_in_the_branch_menu_searches_every_branch_and_shows_a_worktrees_branch_as_it(
+        cx: &mut gpui::App,
+    ) {
+        let projects = fixtures::leftover_projects(cx);
+        let found = listed(&projects, cx, TitleMenu::Branch, "fix");
         let create = Action::CheckOut {
             project: HARBOR,
             checkout: Checkout::New("fix".into()),
@@ -342,7 +351,7 @@ mod tests {
         ];
         let heading = Some("Branches and worktrees in harbor".to_owned());
         assert_eq!(found, [(heading, matches.into()), (None, vec![create])]);
-        let found = listed(&projects, TitleMenu::Branch, "release");
+        let found = listed(&projects, cx, TitleMenu::Branch, "release");
         let remote = (
             Some("Remote".to_owned()),
             vec![track("origin", "release/1.9")],
@@ -350,19 +359,19 @@ mod tests {
         assert_eq!(found[0], remote);
     }
 
-    #[test]
-    fn a_name_a_branch_has_offers_no_new_branch() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn a_name_a_branch_has_offers_no_new_branch(cx: &mut gpui::App) {
+        let projects = fixtures::leftover_projects(cx);
         for taken in ["master", "morgan/ui-scaling", "fix/tooltip-clip"] {
-            let listed = listed(&projects, TitleMenu::Branch, taken);
+            let listed = listed(&projects, cx, TitleMenu::Branch, taken);
             let rules = listed.iter().filter(|(label, _)| label.is_none()).count();
             assert_eq!(rules, 0, "offered to create {taken}");
         }
     }
 
-    #[test]
-    fn a_menu_says_when_nothing_matches_and_keeps_its_command() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn a_menu_says_when_nothing_matches_and_keeps_its_command(cx: &mut gpui::App) {
+        let projects = fixtures::leftover_projects(cx);
         let expected = [
             (
                 TitleMenu::Project,
@@ -376,7 +385,7 @@ mod tests {
             ),
         ];
         for (menu, title, command) in expected {
-            let results = results(&query(&projects, menu, "zzz"), menu);
+            let results = results(&query(&projects, cx, menu, "zzz"), menu);
             let empty = results.empty.as_ref().map(|(title, _)| title.to_string());
             assert_eq!(empty.as_deref(), Some(title));
             let actions: Vec<_> = results.into_items().map(|item| item.action).collect();
@@ -384,13 +393,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_project_menu_lists_this_windows_project_first_and_the_worktree_menu_only_worktrees() {
-        let projects = fixtures::leftover_projects();
-        let listed_projects = listed(&projects, TitleMenu::Project, "");
+    #[gpui::test]
+    fn the_project_menu_lists_this_windows_project_first_and_the_worktree_menu_only_worktrees(
+        cx: &mut gpui::App,
+    ) {
+        let projects = fixtures::leftover_projects(cx);
+        let listed_projects = listed(&projects, cx, TitleMenu::Project, "");
         assert_eq!(listed_projects[0].1[0], show(None));
         assert_eq!(listed_projects[1], (None, vec![Action::OpenFolder]));
-        let worktrees = listed(&projects, TitleMenu::Worktrees, "");
+        let worktrees = listed(&projects, cx, TitleMenu::Worktrees, "");
         let names: Vec<_> = worktrees
             .iter()
             .map(|(label, _)| label.as_deref())

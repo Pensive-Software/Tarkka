@@ -124,7 +124,7 @@ impl ProjectView {
     fn undo_discard(&mut self, sha: SharedString, cx: &mut Context<Self>) {
         let worktree = self.worktree.clone();
         let first = {
-            let mut discarded = self.projects.read(cx).discarded(&worktree);
+            let mut discarded = self.worktree_state.read(cx).discarded();
             let discarded = discarded.find(|discarded| discarded.sha == sha);
             discarded.and_then(|discarded| discarded.paths.first().cloned())
         };
@@ -150,7 +150,7 @@ impl ProjectView {
     /// doesn't end while the pointer is on it.
     pub(super) fn discarded_line(&self, sha: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         let found = {
-            let mut discarded = self.projects.read(cx).discarded(&self.worktree);
+            let mut discarded = self.worktree_state.read(cx).discarded();
             let discarded = discarded.find(|discarded| discarded.sha == *sha);
             discarded.map(|it| (DiscardVerb::deleting(it.deleted), files_named(it)))
         };
@@ -227,8 +227,9 @@ mod tests {
         assert!(!is_uncommitted(PALETTE, &view, cx));
         // The file under it takes its place in the editor.
         assert_eq!(selected(&view, cx).as_deref(), Some(Path::new(ROW)));
-        let discarded = projects.read_with(cx, |projects, _| {
-            let discarded = projects.discarded(Path::new(fixtures::TARKKA_ROOT));
+        let discarded = projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(Path::new(fixtures::TARKKA_ROOT), cx);
+            let discarded = state.unwrap().discarded();
             discarded.map(|it| it.paths.clone()).collect::<Vec<_>>()
         });
         assert_eq!(discarded, [[PathBuf::from(PALETTE)]]);
@@ -286,8 +287,9 @@ mod tests {
             assert!(view.changes(cx).uncommitted.is_empty())
         });
         assert_eq!(selected(&view, cx), None);
-        let discards = projects.read_with(cx, |projects, _| {
-            projects.discarded(Path::new(fixtures::TARKKA_ROOT)).count()
+        let discards = projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(Path::new(fixtures::TARKKA_ROOT), cx);
+            state.unwrap().discarded().count()
         });
         assert_eq!(discards, 1);
         assert!(cx.debug_bounds("undo-discard").is_some());
