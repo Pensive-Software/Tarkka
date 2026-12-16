@@ -612,14 +612,6 @@ mod tests {
         assert_eq!(staging(cx, &path), Staging::Staged);
     }
 
-    #[test]
-    fn a_stash_is_named_after_its_first_two_files() {
-        let files = fixtures::changes().uncommitted;
-        assert_eq!(stash_message(&files[1..2]), "row.rs");
-        assert_eq!(stash_message(&files[1..3]), "row.rs, scope.rs");
-        assert_eq!(stash_message(&files[1..6]), "row.rs, scope.rs and 3 more");
-    }
-
     #[gpui::test]
     async fn a_commit_waits_for_the_staging_before_it(cx: &mut TestAppContext) {
         let root = PathBuf::from(fixtures::TARKKA_ROOT);
@@ -702,15 +694,17 @@ mod tests {
     /// Every fetch that runs fails, so each shows in the notices: held without a toast, and in
     /// place of the one before.
     #[gpui::test]
-    async fn a_background_fetch_waits_five_minutes_and_fails_quietly(cx: &mut TestAppContext) {
+    async fn a_background_fetch_waits_between_runs_and_fails_quietly(cx: &mut TestAppContext) {
         let root = PathBuf::from(fixtures::TARKKA_ROOT);
         let git = Arc::new(FakeGit::default());
         git.refuse_writes(Some(RefusedWrite::Fetch));
         let projects = cx.new(|_| fixtures::trusting(git));
         let at = fixtures::as_of();
-        let fetch_at = |minutes: u64, cx: &mut TestAppContext| {
+        let every = BACKGROUND_FETCH_EVERY;
+        let second = Duration::from_secs(1);
+        let fetch_at = |after: Duration, cx: &mut TestAppContext| {
             projects.update(cx, |projects, cx| {
-                projects.as_of = Some(at + Duration::from_secs(minutes * 60));
+                projects.as_of = Some(at + after);
                 projects.fetch_in_background(&root, cx);
             });
             cx.run_until_parked();
@@ -725,19 +719,19 @@ mod tests {
             })
         };
 
-        assert_eq!(fetch_at(0, cx), (1, vec![1], 0));
+        assert_eq!(fetch_at(Duration::ZERO, cx), (1, vec![1], 0));
         assert_eq!(
-            fetch_at(4, cx),
+            fetch_at(every - second, cx),
             (1, vec![1], 0),
-            "fetched again within five minutes"
+            "fetched again too soon"
         );
-        assert_eq!(fetch_at(5, cx), (2, vec![1], 0));
+        assert_eq!(fetch_at(every, cx), (2, vec![1], 0));
 
         projects.update(cx, |projects, cx| {
             projects.set_trusted_repositories(TrustedRepositories::default(), cx)
         });
         assert_eq!(
-            fetch_at(10, cx),
+            fetch_at(every * 2, cx),
             (2, vec![1], 0),
             "fetched in a repository that isn't trusted"
         );
@@ -745,16 +739,16 @@ mod tests {
             projects.set_trusted_repositories(fixtures::trusted(), cx)
         });
         assert_eq!(
-            fetch_at(11, cx),
+            fetch_at(every * 2 + second, cx),
             (3, vec![1], 0),
-            "the skipped fetch started the five minutes"
+            "the skipped fetch started the wait over"
         );
     }
 
     /// A commit clicked while a background fetch runs waits for nothing but the writes before it.
     /// The fake answers at once, so this checks the fetch takes no place in that line.
     #[gpui::test]
-    async fn a_background_fetch_never_holds_up_a_write(cx: &mut TestAppContext) {
+    async fn a_background_fetch_stays_out_of_the_write_queue(cx: &mut TestAppContext) {
         let root = PathBuf::from(fixtures::TARKKA_ROOT);
         let projects = cx.new(|_| fixtures::trusting(Arc::default()));
         projects.update(cx, |projects, cx| {

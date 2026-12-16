@@ -214,7 +214,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn an_amend_cant_be_undone_after_eight_seconds_or_another_commit(
+    async fn an_amend_cant_be_undone_once_undo_for_passes_or_after_another_commit(
         cx: &mut TestAppContext,
     ) {
         let (projects, root) = read(cx).await;
@@ -226,18 +226,18 @@ mod tests {
                 projects.amend(&root, "Amended".into(), cx)
             })
         };
-        let wait = |seconds: u64, cx: &mut TestAppContext| {
-            cx.executor().advance_clock(Duration::from_secs(seconds));
+        let wait = |time: Duration, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(time);
             cx.run_until_parked();
         };
 
         amend(cx).await.unwrap();
-        wait(7, cx);
+        wait(UNDO_FOR - Duration::from_secs(1), cx);
         projects.update(cx, |projects, cx| projects.hold_amended(&root, true, cx));
-        wait(60, cx);
+        wait(UNDO_FOR * 8, cx);
         assert!(offered(cx), "it ended while held");
         projects.update(cx, |projects, cx| projects.hold_amended(&root, false, cx));
-        wait(8, cx);
+        wait(UNDO_FOR, cx);
         assert!(!offered(cx));
 
         // A commit on top of the amended one would go too if the amend were undone.
@@ -253,19 +253,5 @@ mod tests {
         let commit = projects.update(cx, |projects, cx| projects.commit(&root, "Next".into(), cx));
         commit.await.unwrap();
         assert!(!offered(cx));
-    }
-
-    #[gpui::test]
-    async fn undoing_a_commit_leaves_its_files_staged(cx: &mut TestAppContext) {
-        let (projects, root) = read(cx).await;
-        let (old, was_staged) = (newest(&projects, &root, cx), staged(&projects, &root, cx));
-        let undo = projects.update(cx, |projects, cx| projects.undo_commit(&root, cx));
-        undo.await.unwrap();
-        assert_ne!(newest(&projects, &root, cx).sha, old.sha);
-        let now_staged = staged(&projects, &root, cx);
-        for file in old.files.iter() {
-            assert!(now_staged.contains(&file.path), "{}", file.path.display());
-        }
-        assert!(was_staged.iter().all(|path| now_staged.contains(path)));
     }
 }

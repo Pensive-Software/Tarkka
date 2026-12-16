@@ -52,7 +52,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_mock_and_a_size_in_any_order() {
+    fn reads_a_mock_and_a_size() {
         let expected = Options {
             mock: Some("project/unsaved".into()),
             size: Some(size(px(1280.), px(800.))),

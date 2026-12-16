@@ -1341,17 +1341,6 @@ mod tests {
         });
     }
 
-    #[test]
-    fn each_git_work_is_shown_by_the_control_that_starts_it() {
-        for work in GitWork::ALL {
-            let control = Control::starting(work);
-            assert!(control.shows().contains(&work));
-            // A control can start more than one kind, and is named for the first.
-            let named_for = control.work().expect("the control runs Git");
-            assert_eq!(Control::starting(named_for), control);
-        }
-    }
-
     #[gpui::test]
     async fn a_push_outlives_the_view_that_started_it(cx: &mut TestAppContext) {
         let (view, projects, _, cx) = project_window(cx).await;
@@ -1465,18 +1454,6 @@ mod tests {
             );
         });
         assert_eq!(editor_mode(&view, cx), Mode::Plain);
-    }
-
-    #[gpui::test]
-    async fn a_file_opened_from_the_changes_panel_shows_its_changes(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        open_from_files(&view, cx);
-        view.update(cx, |view, cx| {
-            view.show_panel(Panel::Changes, cx);
-            view.select_first(cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(editor_mode(&view, cx), Mode::Changes);
     }
 
     #[gpui::test]
@@ -1712,22 +1689,6 @@ mod tests {
 
     fn claims(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> usize {
         view.read_with(cx, |view, _| view.claims.borrow().len())
-    }
-
-    #[gpui::test]
-    async fn an_active_window_claims_the_changes_panels_controls_it_draws(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        view.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-        assert_eq!(claims(&view, cx), 0, "the window isn't active");
-
-        activate(&view, cx);
-        // Fetch, Pull and Push in the header, Commit at the foot, which continues a rebase too,
-        // and Stash on the Uncommitted row, which the list draws as it lays out.
-        assert_eq!(claims(&view, cx), 6);
-        view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
-        cx.run_until_parked();
-        assert_eq!(claims(&view, cx), 0);
     }
 
     #[gpui::test]

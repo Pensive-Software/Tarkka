@@ -379,7 +379,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn a_discard_ends_after_eight_seconds_unless_its_held(cx: &mut TestAppContext) {
+    async fn a_discard_ends_once_undo_for_passes_unless_its_held(cx: &mut TestAppContext) {
         let sample = Sample::read(cx).await;
         let stashes = sample.stashes(cx);
         let sha = sample.discard(COLORS, cx).await;
@@ -388,24 +388,25 @@ mod tests {
                 projects.hold_discarded(&sample.root, &sha, held, cx)
             })
         };
-        let wait = |seconds: u64, cx: &mut TestAppContext| {
-            cx.executor().advance_clock(Duration::from_secs(seconds));
+        let wait = |time: Duration, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(time);
             cx.run_until_parked();
         };
+        let second = Duration::from_secs(1);
 
-        wait(7, cx);
+        wait(UNDO_FOR - second, cx);
         assert_eq!(sample.pending(cx), 1);
         hold(true, cx);
-        wait(60, cx);
+        wait(UNDO_FOR * 8, cx);
         assert_eq!(sample.pending(cx), 1, "it ended while held");
         hold(false, cx);
-        wait(7, cx);
+        wait(UNDO_FOR - second, cx);
         assert_eq!(
             sample.pending(cx),
             1,
             "letting go didn't start its time over"
         );
-        wait(1, cx);
+        wait(second, cx);
         assert_eq!(sample.pending(cx), 0);
         assert_eq!(sample.stashes(cx), stashes, "its stash wasn't dropped");
         assert_eq!(sample.file(COLORS, cx), None);

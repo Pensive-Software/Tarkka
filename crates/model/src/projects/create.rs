@@ -129,7 +129,14 @@ mod tests {
             projects.clone_repository(TARKKA_ROOT.into(), path, cx)
         });
         let project = clone.await.unwrap();
-        projects.read_with(cx, |projects, _| assert!(projects.untrusted(project)));
+        projects.read_with(cx, |projects, _| {
+            assert!(projects.untrusted(project));
+            assert_eq!(
+                projects.trusted_repositories(),
+                Some(&TrustedRepositories::default()),
+                "the old trust stayed listed"
+            );
+        });
     }
 
     #[gpui::test]
