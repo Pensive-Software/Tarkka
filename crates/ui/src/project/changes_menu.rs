@@ -403,8 +403,9 @@ mod tests {
         view.update_in(cx, |view, window, cx| view.pick_changes_menu(1, window, cx));
         cx.run_until_parked();
         assert_eq!(uncommitted(&view, cx), Vec::<PathBuf>::new());
-        let discards = projects.read_with(cx, |projects, _| {
-            projects.discarded(Path::new(fixtures::TARKKA_ROOT)).count()
+        let discards = projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(Path::new(fixtures::TARKKA_ROOT), cx);
+            state.unwrap().discarded().count()
         });
         assert_eq!(discards, 1, "it stashed instead, or did nothing");
     }

@@ -6,7 +6,7 @@ use std::{
 };
 
 use anyhow::Result;
-use gpui::{Context, SharedString, Task};
+use gpui::{App, Context, SharedString, Task};
 
 use super::{ProjectId, Projects, WorktreeState};
 use crate::{
@@ -18,6 +18,17 @@ use crate::{
 pub(super) enum ChangesRead {}
 
 impl WorktreeState {
+    /// The changes in the worktree, once read. They're shared, so a view can keep them without
+    /// copying every file and commit.
+    pub fn changes(&self) -> Option<&Arc<Changes>> {
+        self.changes.as_ref().and_then(Load::ready)
+    }
+
+    /// How reading the changes in the worktree went, or none before a read starts.
+    pub fn changes_load(&self) -> Option<&Load<Arc<Changes>>> {
+        self.changes.as_ref()
+    }
+
     fn finish_read(&mut self, ticket: Ticket<ChangesRead>, read: Load<Changes>) -> bool {
         let replaced = self.reads.current() != ticket;
         let failed_again =
@@ -31,15 +42,9 @@ impl WorktreeState {
 }
 
 impl Projects {
-    /// The changes in the worktree at `worktree`, once read. They're shared, so a view can keep
-    /// them without copying every file and commit.
-    pub fn changes(&self, worktree: &Path) -> Option<&Arc<Changes>> {
-        self.changes_load(worktree).and_then(Load::ready)
-    }
-
-    /// How reading the changes in the worktree at `worktree` went, or none before a read starts.
-    pub fn changes_load(&self, worktree: &Path) -> Option<&Load<Arc<Changes>>> {
-        self.worktree_state(worktree)?.changes.as_ref()
+    /// The changes in the worktree at `worktree`, once read.
+    pub fn changes<'a>(&self, worktree: &Path, cx: &'a App) -> Option<&'a Arc<Changes>> {
+        self.read_worktree(worktree, cx)?.changes()
     }
 
     /// Reads `project`'s changes against `base` from now on, over the base branch its project
@@ -81,7 +86,7 @@ impl Projects {
         });
         let read: Vec<_> = worktrees
             .filter(|path| {
-                self.worktree_state(path)
+                self.read_worktree(path, cx)
                     .is_some_and(|state| state.changes.is_some())
             })
             .collect();
@@ -107,18 +112,19 @@ impl Projects {
     /// files never change. Reads can finish in any order, so one that finishes after a newer one
     /// started is dropped.
     pub fn read_changes(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let ticket = self.start_read(&worktree);
-        if self.changes(&worktree).is_none() {
-            self.worktree_state_mut(&worktree).changes = Some(Load::Loading);
-            cx.notify();
-        }
+        let ticket = self.start_read(&worktree, cx);
+        let earlier = self.update_worktree(&worktree, cx, |state, cx| {
+            if state.changes().is_none() {
+                state.changes = Some(Load::Loading);
+                cx.notify();
+            }
+            state.earlier
+        });
         let project = self
             .project_at(&worktree)
             .and_then(|project| self.project_state(project));
         let earlier = Earlier {
-            count: self
-                .worktree_state(&worktree)
-                .map_or(0, |state| state.earlier),
+            count: earlier,
             merges: project.is_none_or(|project| !project.hides_merges),
         };
         let chosen = project.and_then(|project| project.chosen_base.clone());
@@ -153,11 +159,13 @@ impl Projects {
             this.update(cx, |this, cx| {
                 // Every read finds it again, so only a change warns.
                 let notice = read.ready().and_then(|changes| {
-                    let before = this.changes(&worktree).map(|it| it.unknown_base.clone());
+                    let before = this
+                        .changes(&worktree, cx)
+                        .map(|it| it.unknown_base.clone());
                     unknown_base_notice(changes)
                         .filter(|_| before.as_ref() != Some(&changes.unknown_base))
                 });
-                if this.finish_read(&worktree, ticket, read) {
+                if this.finish_read(&worktree, ticket, read, cx) {
                     if let Some(notice) = notice {
                         Notices::post(notice, cx);
                     }
@@ -165,7 +173,6 @@ impl Projects {
                         let uncommitted = |source: &Source| *source == Source::Uncommitted;
                         this.refresh_documents(&worktree, uncommitted, cx);
                     }
-                    cx.notify();
                 }
             })?;
             result
@@ -176,7 +183,7 @@ impl Projects {
     /// where the branch started, from now on. They're read again only when that's more than
     /// before: with fewer, the extra ones stay until the next read.
     pub fn set_earlier(&mut self, worktree: PathBuf, count: usize, cx: &mut Context<Self>) {
-        if self.want_earlier(worktree.clone(), count) && self.changes(&worktree).is_some() {
+        if self.want_earlier(&worktree, count, cx) && self.changes(&worktree, cx).is_some() {
             // A failure leaves the earlier commits as they were, and is reported.
             self.read_changes(worktree, cx).detach();
         }
@@ -184,35 +191,47 @@ impl Projects {
 
     /// Notes that reads of `worktree` want `count` earlier commits, and returns whether that's
     /// more than before.
-    pub(crate) fn want_earlier(&mut self, worktree: PathBuf, count: usize) -> bool {
-        let before = std::mem::replace(&mut self.worktree_state_mut(&worktree).earlier, count);
+    pub(crate) fn want_earlier(&mut self, worktree: &Path, count: usize, cx: &mut App) -> bool {
+        let before = self.update_worktree(worktree, cx, |state, _| {
+            std::mem::replace(&mut state.earlier, count)
+        });
         count > before
     }
 
-    fn start_read(&mut self, worktree: &Path) -> Ticket<ChangesRead> {
-        self.worktree_state_mut(worktree).reads.advance()
+    pub(super) fn start_read(&mut self, worktree: &Path, cx: &mut App) -> Ticket<ChangesRead> {
+        self.update_worktree(worktree, cx, |state, _| state.reads.advance())
     }
 
     /// Caches what read `ticket` found, unless a newer read started since, or it failed after
-    /// changes were read. Returns whether it did.
-    fn finish_read(
+    /// changes were read. Returns whether it did, which notifies the worktree's views.
+    pub(super) fn finish_read(
         &mut self,
         worktree: &Path,
         ticket: Ticket<ChangesRead>,
         mut read: Load<Changes>,
+        cx: &mut App,
     ) -> bool {
         if let Load::Ready(changes) = &mut read {
-            self.hide_discarded(changes);
-            self.forget_stale_amend(worktree, changes);
+            self.hide_discarded(changes, cx);
         }
-        self.worktrees
-            .get_mut(worktree)
-            .is_some_and(|state| state.finish_read(ticket, read))
+        self.update_worktree(worktree, cx, |state, cx| {
+            if let Load::Ready(changes) = &read {
+                state.forget_stale_amend(changes);
+            }
+            let finished = state.finish_read(ticket, read);
+            if finished {
+                cx.notify();
+            }
+            finished
+        })
     }
 
     #[cfg(any(test, feature = "fixtures"))]
-    pub(crate) fn insert_changes(&mut self, worktree: PathBuf, changes: Load<Changes>) {
-        self.worktree_state_mut(&worktree).changes = Some(changes.map(Arc::new));
+    pub(crate) fn insert_changes(&mut self, worktree: &Path, changes: Load<Changes>, cx: &mut App) {
+        self.update_worktree(worktree, cx, |state, cx| {
+            state.changes = Some(changes.map(Arc::new));
+            cx.notify();
+        });
     }
 }
 
@@ -243,37 +262,44 @@ mod tests {
         fixtures::{self, FailingRead, FakeGit},
     };
 
-    #[test]
-    fn a_read_that_finishes_after_a_newer_one_started_is_dropped() {
+    #[gpui::test]
+    fn a_read_that_finishes_after_a_newer_one_started_is_dropped(cx: &mut App) {
         let mut projects = Projects::new(Arc::new(FakeGit::default()));
         let root = Path::new(fixtures::TARKKA_ROOT);
-        let oldest = projects.start_read(root);
-        let older = projects.start_read(root);
-        let newer = projects.start_read(root);
+        let oldest = projects.start_read(root, cx);
+        let older = projects.start_read(root, cx);
+        let newer = projects.start_read(root, cx);
         let mut staged = fixtures::changes();
         staged.set_all_staged(true);
 
         let failed = Load::Failed("fatal: unable to read tree".into());
-        assert!(!projects.finish_read(root, oldest, failed));
-        assert!(projects.changes_load(root).is_none());
-        assert!(projects.finish_read(root, newer, Load::Ready(staged)));
+        assert!(!projects.finish_read(root, oldest, failed, cx));
+        assert!(
+            projects
+                .read_worktree(root, cx)
+                .unwrap()
+                .changes_load()
+                .is_none()
+        );
+        assert!(projects.finish_read(root, newer, Load::Ready(staged), cx));
         let unstaged = Load::Ready(fixtures::changes());
-        assert!(!projects.finish_read(root, older, unstaged));
-        let cached = projects.changes(root).unwrap();
+        assert!(!projects.finish_read(root, older, unstaged, cx));
+        let cached = projects.changes(root, cx).unwrap();
         assert_eq!(cached.staging(), Staging::Staged);
     }
 
-    #[test]
-    fn a_read_that_fails_after_changes_were_read_keeps_them() {
+    #[gpui::test]
+    fn a_read_that_fails_after_changes_were_read_keeps_them(cx: &mut App) {
         let mut projects = Projects::new(Arc::new(FakeGit::default()));
         let root = Path::new(fixtures::TARKKA_ROOT);
-        let first = projects.start_read(root);
-        assert!(projects.finish_read(root, first, Load::Ready(fixtures::changes())));
+        let first = projects.start_read(root, cx);
+        assert!(projects.finish_read(root, first, Load::Ready(fixtures::changes()), cx));
 
-        let again = projects.start_read(root);
+        let again = projects.start_read(root, cx);
         let failed = Load::Failed("fatal: index file corrupt".into());
-        assert!(!projects.finish_read(root, again, failed));
-        assert!(matches!(projects.changes_load(root), Some(Load::Ready(_))));
+        assert!(!projects.finish_read(root, again, failed, cx));
+        let load = projects.read_worktree(root, cx).unwrap().changes_load();
+        assert!(matches!(load, Some(Load::Ready(_))));
     }
 
     #[gpui::test]
@@ -285,7 +311,9 @@ mod tests {
             projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
         };
         let load = |cx: &mut TestAppContext| {
-            projects.read_with(cx, |projects, _| projects.changes_load(&root).cloned())
+            projects.read_with(cx, |projects, cx| {
+                projects.read_worktree(&root, cx)?.changes_load().cloned()
+            })
         };
 
         let first = read(cx);
@@ -312,8 +340,10 @@ mod tests {
                 projects.set_earlier(root.clone(), count, cx)
             });
             cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                projects.changes(&root).map(|changes| changes.earlier.len())
+            projects.read_with(cx, |projects, cx| {
+                projects
+                    .changes(&root, cx)
+                    .map(|changes| changes.earlier.len())
             })
         };
         assert_eq!(earlier(2, cx), None, "nothing reads before the changes do");
@@ -342,8 +372,8 @@ mod tests {
                 projects.read_changes(root.clone(), cx).detach();
             });
             cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                let base = projects.changes(&root).unwrap().base.clone();
+            projects.read_with(cx, |projects, cx| {
+                let base = projects.changes(&root, cx).unwrap().base.clone();
                 base.map(|base| base.branch.to_string())
             })
         };
@@ -380,8 +410,8 @@ mod tests {
             .unwrap();
         let read = projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx));
         read.await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            let base = projects.changes(&root).unwrap().base.as_ref().unwrap();
+        projects.read_with(cx, |projects, cx| {
+            let base = projects.changes(&root, cx).unwrap().base.as_ref().unwrap();
             assert_eq!(base.branch, "master");
         });
         cx.update(|cx| {
@@ -411,8 +441,8 @@ mod tests {
                 projects.set_merges_shown(project, shown, cx)
             });
             cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                let earlier = &projects.changes(&root).unwrap().earlier;
+            projects.read_with(cx, |projects, cx| {
+                let earlier = &projects.changes(&root, cx).unwrap().earlier;
                 (earlier.len(), earlier.iter().filter(|it| it.merge).count())
             })
         };
@@ -434,8 +464,8 @@ mod tests {
             projects.set_base_branch(project, Some("feat/command-palette".into()), cx);
         });
         cx.run_until_parked();
-        projects.read_with(cx, |projects, _| {
-            assert!(projects.changes(&root).unwrap().base.is_none());
+        projects.read_with(cx, |projects, cx| {
+            assert!(projects.changes(&root, cx).unwrap().base.is_none());
         });
     }
 }

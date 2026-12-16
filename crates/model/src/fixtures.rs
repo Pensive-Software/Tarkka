@@ -23,6 +23,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use gpui::App;
+
 use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Identity, InProgress, Load, Merging,
     ProjectId, Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust,
@@ -60,18 +62,18 @@ pub const ZED: ProjectId = ProjectId(5);
 
 /// Six projects with worktrees and branches of every age the palette groups by, read through
 /// `FakeGit`. Each main worktree's sample changes and files are already read.
-pub fn projects() -> Projects {
-    with_samples_read(projects_on(FakeGit::default()))
+pub fn projects(cx: &mut App) -> Projects {
+    with_samples_read(projects_on(FakeGit::default()), cx)
 }
 
 /// The same projects, with the worktrees agents left behind in harbor, the commits harbor's
 /// base lacks of each branch counted, and harbor fetched four minutes ago.
-pub fn leftover_projects() -> Projects {
+pub fn leftover_projects(cx: &mut App) -> Projects {
     let git = FakeGit::with_leftovers();
     let unmerged = git
         .unmerged("~/code/harbor".as_ref(), Trust::Trusted, None)
         .expect("a sample repository");
-    let mut projects = with_samples_read(projects_on(git));
+    let mut projects = with_samples_read(projects_on(git), cx);
     projects.insert_unmerged(HARBOR, unmerged);
     projects.insert_fetched(HARBOR, as_of() - Duration::from_secs(4 * 60));
     projects
@@ -80,7 +82,7 @@ pub fn leftover_projects() -> Projects {
 /// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
 /// which one side changed and the other deleted. With `rebase`, it's partway through
 /// [`rebasing`] in place of its merge.
-pub fn deleted_side_projects(rebase: bool) -> Projects {
+pub fn deleted_side_projects(rebase: bool, cx: &mut App) -> Projects {
     let git = FakeGit::default();
     if rebase {
         git.start_rebase(Path::new(HARBOR_ROOT), rebasing());
@@ -94,23 +96,23 @@ pub fn deleted_side_projects(rebase: bool) -> Projects {
             None,
         )
         .expect("a sample repository");
-    let mut projects = with_samples_read(projects_on(git));
-    projects.insert_changes(HARBOR_ROOT.into(), Load::Ready(changes));
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_changes(Path::new(HARBOR_ROOT), Load::Ready(changes), cx);
     projects
 }
 
 /// `projects` with each main worktree's sample changes and files read.
-fn with_samples_read(mut projects: Projects) -> Projects {
+fn with_samples_read(mut projects: Projects, cx: &mut App) -> Projects {
     let samples = FakeGit::default();
     for (repository, _) in repositories() {
         let root = repository.root;
         let changes = all_changes(&samples, &root);
-        projects.want_earlier(root.clone(), usize::MAX);
+        projects.want_earlier(&root, usize::MAX, cx);
         let files = samples
             .files(&root, Trust::Trusted)
             .expect("a sample repository");
-        projects.insert_changes(root.clone(), Load::Ready(changes));
-        projects.insert_files(root, files);
+        projects.insert_changes(&root, Load::Ready(changes), cx);
+        projects.insert_files(&root, files, cx);
     }
     let file = crate::ProjectFile::parse(fake_git::SAMPLE_PROJECT_FILE).expect("the sample parses");
     projects.insert_run_configs(TARKKA, file.run);
@@ -162,60 +164,63 @@ pub fn worktree_files() -> WorktreeFiles {
 
 /// The same projects, with tarkka's [`stashes`] and its uncommitted files as `uncommitted`
 /// leaves them, such as none right after a stash.
-pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>)) -> Projects {
-    let mut projects = projects();
+pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>), cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
-    let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
+    let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
     changes.stashes = stashes();
     uncommitted(&mut changes.uncommitted);
-    projects.insert_changes(root, Load::Ready(changes));
+    projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
 /// The same projects, with tarkka's [`stashes`] and the newest one just popped, which stopped on a
 /// conflict in palette.rs.
-pub fn stash_popped_projects() -> Projects {
+pub fn stash_popped_projects(cx: &mut App) -> Projects {
     let git = FakeGit::with_stash_popped();
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = all_changes(&git, &root);
     changes.stashes = stashes();
-    let mut projects = with_samples_read(projects_on(git));
-    projects.insert_changes(root, Load::Ready(changes));
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
 /// The same projects, with tarkka's changes as `change` leaves them.
-pub fn changed_projects(change: fn(&mut Changes)) -> Projects {
-    let mut projects = projects();
+pub fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
-    let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
+    let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
     change(&mut changes);
-    projects.insert_changes(root, Load::Ready(changes));
+    projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
 /// The same projects, with tarkka's newest commit just amended under another title.
-pub fn amended_projects() -> Projects {
-    let mut projects = changed_projects(|changes| {
-        let amended = &mut changes.commits[0];
-        amended.title = "feat: open the palette with Ctrl K".into();
-        amended.sha = "9c41d07".into();
-    });
-    projects.show_amended(&PathBuf::from(TARKKA_ROOT), "5e35ea9");
+pub fn amended_projects(cx: &mut App) -> Projects {
+    let mut projects = changed_projects(
+        |changes| {
+            let amended = &mut changes.commits[0];
+            amended.title = "feat: open the palette with Ctrl K".into();
+            amended.sha = "9c41d07".into();
+        },
+        cx,
+    );
+    projects.show_amended(Path::new(TARKKA_ROOT), "5e35ea9", cx);
     projects
 }
 
 /// The same projects, with what `discarded` picks of tarkka's uncommitted files just discarded.
-pub fn discarded_projects(discarded: fn(&FileChange) -> bool) -> Projects {
-    let mut projects = projects();
+pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let files = &projects
-        .changes(&root)
+        .changes(&root, cx)
         .expect("the samples are read")
         .uncommitted;
     let paths: Vec<_> = files.iter().filter(|file| discarded(file)).collect();
     let paths: Vec<_> = paths.into_iter().map(|file| file.path.clone()).collect();
-    projects.show_discarded(&root, &paths);
+    projects.show_discarded(&root, &paths, cx);
     projects
 }
 
@@ -232,29 +237,29 @@ pub fn rebasing() -> Rebasing {
 }
 
 /// The same projects with harbor partway through [`rebasing`] in place of its merge.
-pub fn rebasing_projects() -> Projects {
-    let mut projects = projects();
+pub fn rebasing_projects(cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
     let root = PathBuf::from(HARBOR_ROOT);
     let git = FakeGit::default();
     git.start_rebase(&root, rebasing());
     let changes = all_changes(&git, &root);
-    projects.insert_changes(root, Load::Ready(changes));
+    projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
 /// The same projects with tarkka's detached worktree read. It has the main worktree's changes,
 /// partway through merging master when `merging` is set.
-pub fn detached_projects(merging: bool) -> Projects {
-    let mut projects = projects();
+pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
-    let mut changes = Changes::clone(projects.changes(&root).expect("the samples are read"));
+    let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
     changes.in_progress = merging.then(|| {
         InProgress::Merge(Merging {
             from: "master".into(),
             message: "Merge branch 'master'".into(),
         })
     });
-    projects.insert_changes(TARKKA_DETACHED.into(), Load::Ready(changes));
+    projects.insert_changes(Path::new(TARKKA_DETACHED), Load::Ready(changes), cx);
     projects
 }
 
@@ -296,10 +301,10 @@ pub fn clean_projects() -> Projects {
 }
 
 /// The same projects with each main worktree's changes still being read.
-pub fn loading_projects() -> Projects {
+pub fn loading_projects(cx: &mut App) -> Projects {
     let mut projects = projects_on(FakeGit::default());
     for (repository, _) in repositories() {
-        projects.insert_changes(repository.root, Load::Loading);
+        projects.insert_changes(&repository.root, Load::Loading, cx);
     }
     projects
 }

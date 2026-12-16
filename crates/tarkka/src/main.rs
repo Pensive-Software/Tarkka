@@ -45,7 +45,7 @@ fn main() {
             ui::declare_language_settings(&language_servers.providers(), cx);
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
-            let projects = cx.new(|_| projects);
+            let projects = cx.new(|cx| projects(cx));
             let terminals = cx.new(|_| Terminals::new(pty));
             Terminals::set_global(terminals, cx);
             match config {

@@ -510,8 +510,7 @@ impl ProjectView {
 
     /// The selected file's path, unless it's a commit's, which the tree doesn't list.
     pub(crate) fn selected_uncommitted(&self) -> Option<&Path> {
-        self.selected
-            .as_ref()
+        self.selected()
             .filter(|key| key.source == Source::Uncommitted)
             .map(|key| key.path.as_path())
     }

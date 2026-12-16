@@ -1,0 +1,273 @@
+//! The main view's open tabs: what each one holds, which is selected, and which to go back to
+//! when it closes.
+
+use components::IconName;
+use gpui::{AnyView, App, Entity, EntityId, Render, SharedString, Subscription, Task};
+use model::{FileKey, Load, Opened};
+
+/// Something besides a file that a tab can hold, such as a terminal or the log viewer. Open one
+/// with `ProjectView::open_tab`.
+pub(crate) trait TabItem: Render {
+    fn label(&self, cx: &App) -> SharedString;
+
+    fn icon(&self) -> IconName;
+
+    /// Whether closing it would lose work, such as a terminal still running a command.
+    fn unsaved(&self, _cx: &App) -> bool {
+        false
+    }
+}
+
+/// A [`TabItem`] whatever its type.
+trait ItemHandle {
+    fn id(&self) -> EntityId;
+    fn label(&self, cx: &App) -> SharedString;
+    fn icon(&self, cx: &App) -> IconName;
+    fn unsaved(&self, cx: &App) -> bool;
+    fn view(&self) -> AnyView;
+}
+
+impl<T: TabItem> ItemHandle for Entity<T> {
+    fn id(&self) -> EntityId {
+        self.entity_id()
+    }
+
+    fn label(&self, cx: &App) -> SharedString {
+        self.read(cx).label(cx)
+    }
+
+    fn icon(&self, cx: &App) -> IconName {
+        self.read(cx).icon()
+    }
+
+    fn unsaved(&self, cx: &App) -> bool {
+        self.read(cx).unsaved(cx)
+    }
+
+    fn view(&self) -> AnyView {
+        self.clone().into()
+    }
+}
+
+pub(super) enum Tab {
+    File(FileTab),
+    Item(ItemTab),
+}
+
+/// A file's tab. Holding what the file opened to keeps its document open until the tab closes.
+pub(super) struct FileTab {
+    pub key: FileKey,
+    pub opened: Load<Opened>,
+    /// Waits for the file to open.
+    pub opening: Option<Task<()>>,
+    /// Redraws the view when the document's text or saved state changes, for its unsaved dot.
+    pub observed: Option<Subscription>,
+    /// Whether the file had changes while the tab was open, so the tab closes once they're
+    /// committed.
+    pub changed: bool,
+}
+
+pub(super) struct ItemTab {
+    item: Box<dyn ItemHandle>,
+    /// Redraws the view when the item changes, such as its label.
+    _observed: Subscription,
+}
+
+/// What a tab holds, to find its tab again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TabId {
+    File(FileKey),
+    Item(EntityId),
+}
+
+impl Tab {
+    pub fn id(&self) -> TabId {
+        match self {
+            Tab::File(file) => TabId::File(file.key.clone()),
+            Tab::Item(item) => TabId::Item(item.item.id()),
+        }
+    }
+
+    pub fn item<T: TabItem>(item: Entity<T>, observed: Subscription) -> Self {
+        Tab::Item(ItemTab {
+            item: Box::new(item),
+            _observed: observed,
+        })
+    }
+}
+
+impl FileTab {
+    pub fn new(key: FileKey, changed: bool) -> Self {
+        Self {
+            key,
+            opened: Load::Loading,
+            opening: None,
+            observed: None,
+            changed,
+        }
+    }
+
+    pub fn unsaved(&self, cx: &App) -> bool {
+        self.opened
+            .document()
+            .is_some_and(|document| document.read(cx).is_dirty())
+    }
+}
+
+impl ItemTab {
+    pub fn label(&self, cx: &App) -> SharedString {
+        self.item.label(cx)
+    }
+
+    pub fn icon(&self, cx: &App) -> IconName {
+        self.item.icon(cx)
+    }
+
+    pub fn unsaved(&self, cx: &App) -> bool {
+        self.item.unsaved(cx)
+    }
+
+    pub fn view(&self) -> AnyView {
+        self.item.view()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Tabs {
+    open: Vec<Tab>,
+    selected: Option<usize>,
+    /// Every open tab, the one selected longest ago first.
+    recent: Vec<TabId>,
+}
+
+impl Tabs {
+    pub fn iter(&self) -> impl Iterator<Item = &Tab> {
+        self.open.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.open.len()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Tab> {
+        self.open.get(index)
+    }
+
+    pub fn selected_index(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn selected(&self) -> Option<&Tab> {
+        self.open.get(self.selected?)
+    }
+
+    pub fn selected_file(&self) -> Option<&FileTab> {
+        match self.selected()? {
+            Tab::File(file) => Some(file),
+            Tab::Item(_) => None,
+        }
+    }
+
+    pub fn position(&self, id: &TabId) -> Option<usize> {
+        self.open.iter().position(|tab| tab.id() == *id)
+    }
+
+    pub fn files_mut(&mut self) -> impl Iterator<Item = &mut FileTab> {
+        self.open.iter_mut().filter_map(|tab| match tab {
+            Tab::File(file) => Some(file),
+            Tab::Item(_) => None,
+        })
+    }
+
+    pub fn file_mut(&mut self, key: &FileKey) -> Option<&mut FileTab> {
+        self.files_mut().find(|file| file.key == *key)
+    }
+
+    pub fn select(&mut self, index: usize) {
+        let id = self.open[index].id();
+        self.recent.retain(|each| *each != id);
+        self.recent.push(id);
+        self.selected = Some(index);
+    }
+
+    /// Adds `tab` at the end of the row and selects it.
+    pub fn push(&mut self, tab: Tab) -> usize {
+        self.open.push(tab);
+        let index = self.open.len() - 1;
+        self.select(index);
+        index
+    }
+
+    /// Closes the tab at `index`. Closing the selected tab selects the one selected before it.
+    pub fn close(&mut self, index: usize) -> Tab {
+        let tab = self.open.remove(index);
+        let id = tab.id();
+        self.recent.retain(|each| *each != id);
+        self.selected = match self.selected {
+            Some(selected) if selected == index => self
+                .recent
+                .last()
+                .and_then(|previous| self.position(previous)),
+            Some(selected) if selected > index => Some(selected - 1),
+            selected => selected,
+        };
+        tab
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use model::Source;
+
+    use super::*;
+
+    fn file(name: &str) -> Tab {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: name.into(),
+        };
+        Tab::File(FileTab::new(key, false))
+    }
+
+    fn names(tabs: &Tabs) -> Vec<String> {
+        tabs.iter()
+            .map(|tab| match tab {
+                Tab::File(file) => file.key.path.display().to_string(),
+                Tab::Item(_) => unreachable!("only files here"),
+            })
+            .collect()
+    }
+
+    fn selected(tabs: &Tabs) -> Option<String> {
+        let file = tabs.selected_file()?;
+        Some(file.key.path.display().to_string())
+    }
+
+    #[test]
+    fn closing_the_selected_tab_goes_back_to_the_one_selected_before() {
+        let mut tabs = Tabs::default();
+        for name in ["a", "b", "c"] {
+            tabs.push(file(name));
+        }
+        tabs.select(0);
+        tabs.select(2);
+        tabs.close(2);
+        assert_eq!(selected(&tabs).as_deref(), Some("a"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs), None);
+    }
+
+    #[test]
+    fn closing_another_tab_keeps_the_selected_one() {
+        let mut tabs = Tabs::default();
+        for name in ["a", "b", "c"] {
+            tabs.push(file(name));
+        }
+        tabs.select(1);
+        tabs.close(0);
+        assert_eq!(names(&tabs), ["b", "c"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+    }
+}

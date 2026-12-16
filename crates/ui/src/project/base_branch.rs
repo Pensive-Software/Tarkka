@@ -69,7 +69,7 @@ fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
     let automatic = Choice::new(None, "Automatic");
     let note = projects
         .zip(project)
-        .and_then(|(projects, project)| automatic_base(projects, project));
+        .and_then(|(projects, project)| automatic_base(projects, project, cx));
     let automatic = match note {
         Some(note) => automatic.note(note),
         None => automatic,
@@ -86,12 +86,12 @@ fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
 
 /// The base Automatic reads `project`'s changes against, and where it came from, once a worktree's
 /// changes are read with one.
-fn automatic_base(projects: &Projects, project: &Project) -> Option<String> {
+fn automatic_base(projects: &Projects, project: &Project, cx: &App) -> Option<String> {
     let base = project
         .repository
         .worktrees
         .iter()
-        .find_map(|worktree| projects.changes(&worktree.path)?.base.clone())?;
+        .find_map(|worktree| projects.changes(&worktree.path, cx)?.base.clone())?;
     Some(match base.named {
         true => format!("{}, from {PROJECT_FILE}", base.branch),
         false => format!("{}, guessed", base.branch),
@@ -109,15 +109,15 @@ mod tests {
 
     #[gpui::test]
     fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
+        let projects = cx.new(|cx| fixtures::projects(cx));
         cx.update(|cx| {
             crate::declare_settings(cx);
             follow_base_branches(projects.clone(), cx);
         });
         let base = |cx: &mut TestAppContext| {
             cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                let changes = projects.changes(Path::new(TARKKA_ROOT)).unwrap();
+            projects.read_with(cx, |projects, cx| {
+                let changes = projects.changes(Path::new(TARKKA_ROOT), cx).unwrap();
                 changes.base.as_ref().map(|base| base.branch.to_string())
             })
         };

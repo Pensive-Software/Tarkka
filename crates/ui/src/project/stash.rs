@@ -34,14 +34,14 @@ impl ProjectView {
     /// shows, since its Stash button reports how it went.
     pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
         self.show_panel(Panel::Changes, cx);
-        let read = self.projects.read(cx).changes(&self.worktree);
+        let read = self.worktree_state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
         }
         self.run_git(
             Control::Stash,
             |projects, worktree, cx| projects.stash(worktree, cx),
-            |this, (), cx| this.reselect_if_gone(cx),
+            |this, (), cx| this.close_gone_files(cx),
             cx,
         );
     }
@@ -66,7 +66,7 @@ impl ProjectView {
             control,
             move |projects, worktree, cx| projects.restore_stash(worktree, sha, restore, cx),
             |this, _, cx| {
-                if this.selected.is_none() {
+                if this.selected().is_none() {
                     this.select_first(cx);
                     this.show_selected(cx);
                 }

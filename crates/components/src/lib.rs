@@ -43,6 +43,7 @@ mod spinner;
 mod status_mark;
 mod status_ring;
 mod stepper;
+mod tab_bar;
 mod tab_strip;
 mod tag;
 #[cfg(feature = "mocks")]
@@ -104,6 +105,7 @@ pub use spinner::Spinner;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
 pub use stepper::Stepper;
+pub use tab_bar::{Tab, TabBar};
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
@@ -169,6 +171,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         run_button::mocks(),
         scroll_to_change::mocks(),
         tab_strip::mocks(),
+        tab_bar::mocks(),
         button::mocks(),
         button_group::mocks(),
         icon_button::mocks(),

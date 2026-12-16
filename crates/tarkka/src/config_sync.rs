@@ -156,7 +156,7 @@ mod tests {
     /// The app's globals, kept in step with `config` as the app keeps them, with the sample
     /// projects open.
     fn synced(config: &Arc<FakeConfig>, cx: &mut TestAppContext) -> Entity<Projects> {
-        let projects = cx.new(|_| model::fixtures::projects());
+        let projects = cx.new(|cx| model::fixtures::projects(cx));
         cx.update(|cx| {
             theme::init(cx);
             ui::init(cx);

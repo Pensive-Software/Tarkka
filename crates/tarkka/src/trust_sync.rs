@@ -60,7 +60,7 @@ mod tests {
         config: &Arc<FakeConfig>,
         cx: &mut TestAppContext,
     ) -> (Entity<Projects>, Entity<ConfigFiles>) {
-        let projects = cx.new(|_| model::fixtures::projects());
+        let projects = cx.new(|cx| model::fixtures::projects(cx));
         let files = cx.new(|_| ConfigFiles::new(config.clone()));
         cx.update(|cx| init(files.clone(), projects.clone(), cx));
         files.update(cx, |files, cx| files.load(cx));
