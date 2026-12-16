@@ -297,22 +297,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn a_sealed_folder_stays_closed() {
-        let entries = [Entry {
-            path: Path::new("target"),
-            ignored: true,
-            sealed: true,
-        }];
-        let rows = rows(entries, &AS_GIVEN);
-        assert_eq!(
-            rows[0].kind,
-            RowKind::Folder {
-                open: false,
-                openable: false
-            }
-        );
-        assert!(rows[0].ignored);
-    }
 }

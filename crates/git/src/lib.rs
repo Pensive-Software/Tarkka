@@ -830,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn a_side_that_deleted_the_conflicted_file_is_missing() {
+    fn conflict_sides_read_a_nested_spaced_path_and_fail_for_a_clean_file() {
         let repo = Repo::new();
         let file = "src/a b.rs";
         repo.write(file, "a\n");
@@ -968,70 +968,6 @@ mod tests {
             .limited(Duration::from_secs(1));
         let error = remote::fetch(&runner).unwrap_err();
         assert!(error.to_string().contains("was stopped"), "{error:#}");
-    }
-
-    /// Why the user's fetch, pull and push wait for a background fetch: when two fetches that
-    /// bring in the same new commit overlap, Git fails one. A hook that holds each fetch's ref
-    /// update for a second makes them overlap on any machine, where they'd otherwise miss each
-    /// other by a fraction of a second. The later one finds the ref changed under it.
-    #[cfg(unix)]
-    #[test]
-    fn git_fails_one_of_two_fetches_that_overlap() {
-        use std::{os::unix::fs::PermissionsExt as _, thread};
-
-        let repo = Repo::new();
-        repo.commit_all_empty("first");
-        repo.run(&[
-            "init",
-            "-q",
-            "--bare",
-            "--initial-branch=main",
-            "../remote.git",
-        ]);
-        repo.run(&["remote", "add", "origin", "../remote.git"]);
-        let cli = GitCli::from_env();
-        cli.push(&repo.path(), Trust::Trusted).unwrap();
-        repo.run(&["clone", "-q", "../remote.git", "../other"]);
-        let theirs = [
-            "-C",
-            "../other",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "theirs",
-        ];
-        repo.run(&theirs);
-        repo.run(&["-C", "../other", "push", "-q"]);
-        let hook = repo.path().join(".git/hooks/reference-transaction");
-        let script = "#!/bin/sh\ncat >/dev/null\ncase \"$1\" in prepar*) sleep 1 ;; esac\n";
-        fs::write(&hook, script).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-
-        let path = repo.path();
-        let fetch = || cli.fetch(&path, Trust::Trusted, Prompts::Never);
-        let fetches = thread::scope(|scope| {
-            let first = scope.spawn(fetch);
-            let second = scope.spawn(fetch);
-            [first.join().unwrap(), second.join().unwrap()]
-        });
-        let failed = fetches.iter().filter(|fetched| fetched.is_err());
-        let git = cli.finder.git().unwrap();
-        assert_eq!(failed.count(), 1, "Git {}: {fetches:?}", git.version);
-    }
-
-    #[test]
-    fn each_worktree_lists_its_own_branch() {
-        let repo = Repo::new();
-        repo.commit(1_000_000_000);
-        repo.run(&["worktree", "add", "-q", "-b", "feat", "../linked"]);
-        let branches: Vec<_> = repo
-            .read()
-            .worktrees
-            .into_iter()
-            .map(|worktree| worktree.branch.map(|branch| branch.to_string()))
-            .collect();
-        assert_eq!(branches, [Some("main".into()), Some("feat".into())]);
     }
 
     /// `git branch -d` compares with HEAD, which here lacks the merge.

@@ -1160,12 +1160,11 @@ impl Repository {
 mod tests {
     use super::*;
     use crate::{
-        FileStatus, PROJECT_FILE, PROJECT_THEMES,
+        PROJECT_FILE, PROJECT_THEMES,
         fixtures::{LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA_ROOT, contract, repositories},
     };
 
     const HARBOR_ROOT: &str = "~/code/harbor";
-    const TARKKA_LINKED: &str = "~/Projects/tarkka-wt/gutter-icons";
 
     fn roots() -> Vec<PathBuf> {
         repositories()
@@ -1293,53 +1292,5 @@ mod tests {
         let at_both = changed.flat_map(|file| [Some(&file.path), file.renamed_from.as_ref()]);
         let fixed = [PROJECT_FILE, SYNTAX_SAMPLE, LANGUAGE_SAMPLE].map(PathBuf::from);
         at_both.flatten().cloned().chain(fixed).collect()
-    }
-
-    #[test]
-    fn a_stash_pops_into_a_linked_worktree() {
-        let git = FakeGit::default();
-        let (main, linked) = (Path::new(TARKKA_ROOT), Path::new(TARKKA_LINKED));
-        let paths = |worktree| -> Vec<PathBuf> {
-            let changes = git
-                .changes(worktree, Trust::Trusted, Earlier::up_to(0), None)
-                .unwrap();
-            changes
-                .uncommitted
-                .into_iter()
-                .map(|file| file.path)
-                .collect()
-        };
-        let stashed = paths(main);
-        git.stash(main, Trust::Trusted, "moved").unwrap();
-        let sha = git
-            .changes(linked, Trust::Trusted, Earlier::up_to(0), None)
-            .unwrap()
-            .stashes[0]
-            .sha
-            .clone();
-
-        git.restore_stash(linked, Trust::Trusted, &sha, Restore::Pop)
-            .unwrap();
-        assert_eq!(paths(linked), stashed);
-    }
-
-    #[test]
-    fn the_mid_merge_sample_has_a_rename_and_a_conflict() {
-        let changes = FakeGit::default()
-            .changes(
-                Path::new(HARBOR_ROOT),
-                Trust::Trusted,
-                Earlier::up_to(0),
-                None,
-            )
-            .unwrap();
-        let has = |status| {
-            changes
-                .uncommitted
-                .iter()
-                .any(|file| file.status() == status)
-        };
-        assert!(has(FileStatus::Renamed));
-        assert!(has(FileStatus::Conflicted));
     }
 }

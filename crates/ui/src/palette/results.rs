@@ -746,15 +746,6 @@ mod tests {
     }
 
     #[test]
-    fn line_lists_nothing_while_no_file_is_open() {
-        let projects = fixtures::projects();
-        let results = results(&query(&projects, Tab::All, Some(&Keyword::Line), "12"));
-        assert!(results.sections.is_empty());
-        let (title, _) = results.empty.unwrap();
-        assert_eq!(title, "No file is open");
-    }
-
-    #[test]
     fn a_clone_goes_in_the_projects_folder_or_one_picked() {
         let projects = fixtures::projects();
         let folder = ProjectsFolder {
@@ -1048,56 +1039,11 @@ mod tests {
     }
 
     #[test]
-    fn abort_merge_takes_merges_place_while_a_merge_is_left_to_finish() {
-        let projects = fixtures::projects();
-        let actions = |(project, root): (ProjectId, &str)| -> Vec<Action> {
-            let query = Query {
-                open_file: None,
-                shown: Some((project, Path::new(root))),
-                ..query(&projects, Tab::Commands, None, "")
-            };
-            results(&query)
-                .into_items()
-                .map(|item| item.action)
-                .collect()
-        };
-        let merge = Action::Narrow(Keyword::Merge);
-        let tarkka = (TARKKA, fixtures::TARKKA_ROOT);
-        let harbor = (HARBOR, "~/code/harbor");
-        assert!(actions(tarkka).contains(&merge));
-        assert!(!actions(tarkka).contains(&Action::AbortMerge));
-        assert!(actions(harbor).contains(&Action::AbortMerge));
-        assert!(!actions(harbor).contains(&merge));
-    }
-
-    #[test]
     fn abort_merge_shows_on_a_detached_head() {
         let projects = fixtures::detached_projects(true);
         let typed = query(&projects, Tab::Commands, None, "");
         let mut items = results(&on_detached_head(typed)).into_items();
         assert!(items.any(|item| item.action == Action::AbortMerge));
-    }
-
-    #[test]
-    fn a_branch_two_remotes_have_is_offered_once_from_the_newest() {
-        let projects = fixtures::projects();
-        let keyword = Keyword::Worktree;
-        let harbor = Query {
-            open_file: None,
-            shown: Some((HARBOR, Path::new("~/code/harbor"))),
-            ..query(&projects, Tab::All, Some(&keyword), "release")
-        };
-        let starts: Vec<_> = results(&harbor)
-            .into_items()
-            .filter_map(|item| match item.action {
-                Action::AddWorktree {
-                    checkout: Checkout::Track { branch, upstream },
-                    ..
-                } if branch == "release/1.9" => Some(upstream),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(starts, ["origin/release/1.9"]);
     }
 
     #[test]

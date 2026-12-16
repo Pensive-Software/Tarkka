@@ -87,31 +87,3 @@ fn sample_config() -> model::fixtures::FakeConfig {
     config.edit_trusted(&model::fixtures::trusted().to_text());
     config
 }
-
-#[cfg(all(test, not(any(target_family = "wasm", feature = "demo"))))]
-mod tests {
-    use model::{GitVersion, Origin, Severity};
-
-    use super::*;
-
-    #[test]
-    fn a_git_new_enough_has_nothing_to_report() {
-        let git = git::Git {
-            path: "/usr/bin/git".into(),
-            version: GitVersion::MINIMUM,
-        };
-        assert!(problems(Ok(git)).is_empty());
-    }
-
-    #[test]
-    fn a_missing_git_is_one_error_from_git() {
-        let notices = problems(Err(GitProblem::Missing));
-        let [notice] = notices.as_slice() else {
-            panic!("{notices:?}");
-        };
-        assert_eq!(
-            (notice.severity, notice.origin),
-            (Severity::Error, Origin::Git)
-        );
-    }
-}

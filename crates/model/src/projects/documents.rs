@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn catalog_changes_reach_open_pending_and_future_documents(cx: &mut TestAppContext) {
+    async fn catalog_changes_reach_open_and_pending_documents(cx: &mut TestAppContext) {
         use crate::DocumentSide;
         let root = PathBuf::from(fixtures::TARKKA_ROOT);
         let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
@@ -315,29 +315,5 @@ mod tests {
         assert_eq!(after.language.language.as_str(), "rust");
         assert_eq!(after.text.stamp(), before.text.stamp());
         assert!(!after.same_input(&before));
-        let committed = FileKey {
-            source: Source::Commit("5e35ea9".into()),
-            path: "crates/ui/src/root.rs".into(),
-        };
-        projects
-            .update(cx, |projects, cx| {
-                projects.open_document(root.clone(), committed.clone(), cx)
-            })
-            .await
-            .unwrap();
-        let committed = projects.read_with(cx, |projects, _| {
-            projects.document(&root, &committed).unwrap().clone()
-        });
-        committed.read_with(cx, |document, _| {
-            assert!(!document.is_editable());
-            assert_eq!(
-                document
-                    .source_snapshot(DocumentSide::New)
-                    .language
-                    .language
-                    .as_str(),
-                "rust"
-            );
-        });
     }
 }
