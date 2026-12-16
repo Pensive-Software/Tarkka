@@ -24,7 +24,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use plugin_protocol::abi;
+use plugin_protocol::{abi, host};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasmtime::{
@@ -32,6 +32,8 @@ use wasmtime::{
     Memory, Module, SharedMemory, Store, TypedFunc,
 };
 use wasmtime_wasi::{FsPerms, WasiCtx, p1::WasiP1Ctx};
+
+use crate::files::Folders;
 
 /// The stack a plugin's thread runs on. Analysis can recurse deeply, as when inferring nested
 /// generic types, so it's far larger than a thread's usual 2 MiB.
@@ -82,6 +84,8 @@ struct Guest {
 /// What every thread of a running plugin shares.
 struct Running {
     sandbox: Sandbox,
+    /// The folders `sandbox` lends, for the calls that read many files at once.
+    folders: Folders,
     host_calls: HostCalls,
     failed: Failed,
     /// Set before anything in the plugin runs.
@@ -122,8 +126,15 @@ pub(crate) fn instantiate(
         |caller: Caller<'_, Guest>, start: i32| caller.data().plugin.clone().spawn(start),
     )?;
     let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let folders = Folders::new(
+        sandbox
+            .mounts
+            .iter()
+            .map(|mount| (mount.guest.clone(), mount.host.clone())),
+    );
     let plugin = Arc::new(Running {
         sandbox,
+        folders,
         host_calls,
         failed,
         pre: OnceLock::new(),
@@ -315,7 +326,18 @@ fn host_call(mut caller: Caller<'_, Guest>, ptr: u32, len: u32) -> wasmtime::Res
     (|| -> Result<u64> {
         let memory = GuestMemory::of(caller.get_export("memory"))?;
         let request = memory.read(&caller, ptr, len)?;
-        let reply = (caller.data().plugin.host_calls)(request)?;
+        let plugin = &caller.data().plugin;
+        // Files are read here, where the plugin's folders are, and everything else is Tarkka's
+        // to answer.
+        let reply = match plugin_protocol::decode::<host::Request>(&request) {
+            Ok(host::Request::ListFiles(call)) => {
+                plugin_protocol::encode(&plugin.folders.list_files(call))
+            }
+            Ok(host::Request::ReadFiles(call)) => {
+                plugin_protocol::encode(&plugin.folders.read_files(call))
+            }
+            _ => (plugin.host_calls)(request)?,
+        };
         if reply.is_empty() {
             return Ok(0);
         }

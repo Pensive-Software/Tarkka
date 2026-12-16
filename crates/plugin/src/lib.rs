@@ -6,6 +6,7 @@
 //! read-only unless it says otherwise. It can't run programs, open sockets or read the
 //! environment, so a plugin can't reach past what it was given.
 
+mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod language;

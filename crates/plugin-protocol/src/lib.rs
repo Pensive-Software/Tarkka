@@ -384,6 +384,18 @@ pub struct OptionValue {
     pub value: String,
 }
 
+/// Why a file couldn't be read or a folder listed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FileError {
+    /// There's nothing at the path.
+    NotFound,
+    /// The path isn't in a folder Tarkka lends the plugin, or leads out of one, as through `..`
+    /// or a link.
+    Refused,
+    /// The system couldn't read it, with why.
+    Failed(String),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LogLevel {
     Error,
@@ -554,6 +566,19 @@ pub mod host {
 
         /// The work `id` names is done.
         progress_end => ProgressEnd { id: String } -> ();
+
+        /// Every file under `folder`, such as `/workspace`, and in the folders under it, as paths
+        /// relative to it. Folders named in `skip`, such as `.git` or `target`, are left out
+        /// wherever they are, and so are links to folders. Much faster than listing each folder
+        /// through WASI.
+        list_files => ListFiles { folder: String, skip: Vec<String> }
+            -> Result<Vec<String>, FileError>;
+
+        /// The bytes of each file at `paths`, such as `/workspace/src/main.rs`, in order. Tarkka
+        /// reads them in parallel, much faster than reading each through WASI. The reply holds
+        /// them all at once, so a plugin reading a whole project asks for a few hundred files at a
+        /// time.
+        read_files => ReadFiles { paths: Vec<String> } -> Vec<Result<Vec<u8>, FileError>>;
     }
 }
 

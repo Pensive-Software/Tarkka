@@ -950,6 +950,19 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_lists_and_reads_many_files_at_once_only_in_its_folders() {
+        let fixture = Fixture::new();
+        fixture.write("src/a.rs", "a");
+        fixture.write("src/b.rs", "b");
+        fixture.write("skipped/c.rs", "c");
+        let Started { session, .. } = fixture.start();
+        let text = snapshot(&SourceId::default(), 0, "bulk");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+        assert_eq!(hover.markdown, "src/a.rs,src/b.rs\na,b,Refused");
+    }
+
+    #[test]
     fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
         let fixture = Fixture::new();
         let Started {

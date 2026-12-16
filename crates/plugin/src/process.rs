@@ -30,7 +30,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use plugin_protocol::{Call, LogLevel, calls, decode, encode, host};
+use plugin_protocol::{Call, FileError, LogLevel, calls, decode, encode, host};
 use sandbox::{Child, Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -468,6 +468,16 @@ impl host::Handler for HostCalls<'_> {
         if let Some(language) = &self.reader.language {
             language.progress(call.id, None);
         }
+    }
+
+    // The host answers these itself, where the plugin's folders are, so they never get here.
+
+    fn list_files(&mut self, _: host::ListFiles) -> Result<Vec<String>, FileError> {
+        Err(FileError::Refused)
+    }
+
+    fn read_files(&mut self, call: host::ReadFiles) -> Vec<Result<Vec<u8>, FileError>> {
+        vec![Err(FileError::Refused); call.paths.len()]
     }
 }
 

@@ -79,6 +79,23 @@ pub fn log(level: crate::LogLevel, message: impl Into<String>) {
     });
 }
 
+/// Every file under `folder`, such as `/workspace`, as paths relative to it, leaving out folders
+/// named in `skip`, such as `.git`, wherever they are.
+pub fn list_files(
+    folder: impl Into<String>,
+    skip: &[&str],
+) -> Result<Vec<String>, crate::FileError> {
+    call(host::ListFiles {
+        folder: folder.into(),
+        skip: skip.iter().map(|name| (*name).to_owned()).collect(),
+    })
+}
+
+/// The bytes of each file at `paths`, such as `/workspace/src/main.rs`, in order.
+pub fn read_files(paths: Vec<String>) -> Vec<Result<Vec<u8>, crate::FileError>> {
+    call(host::ReadFiles { paths })
+}
+
 /// Shows `title` in Tarkka's title bar as work going on, such as indexing, until [`Progress`]
 /// is dropped.
 pub fn progress(title: impl Into<String>) -> Progress {

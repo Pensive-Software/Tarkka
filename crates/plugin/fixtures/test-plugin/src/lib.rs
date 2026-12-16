@@ -167,6 +167,19 @@ impl Handler for Plugin {
             }
         } else if text.starts_with("trap") {
             panic!("asked to trap");
+        } else if text.starts_with("bulk") {
+            // Lists the worktree, then reads what it found and a path out of it.
+            let listed = guest::list_files("/workspace", &["skipped"]).unwrap();
+            let mut paths: Vec<_> = listed.iter().map(|path| format!("/workspace/{path}")).collect();
+            paths.push("/workspace/../plugin.toml".into());
+            let read: Vec<_> = guest::read_files(paths)
+                .into_iter()
+                .map(|read| match read {
+                    Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                    Err(error) => format!("{error:?}"),
+                })
+                .collect();
+            format!("{}\n{}", listed.join(","), read.join(","))
         } else if text.starts_with("progress") {
             let work = guest::progress("Indexing");
             work.report(Some("3 of 4".into()), Some(0.75));

@@ -74,6 +74,17 @@ A plugin built for `wasm32-wasip1-threads` can start threads, through `std::thre
 
 When any of its threads traps, its host ends, and the server with it, with that thread's reason.
 
+### Reading many files
+
+Each file read through WASI is several calls into the host, each checked and copied, and costs about five times a native read. Listing folders costs more still. A plugin that reads a whole project, as an index does, asks for many files at once instead:
+
+- `ListFiles` gives every file under a folder, such as `/workspace`, as paths relative to it, leaving out folders it names to skip, such as `.git` or `target`, wherever they are.
+- `ReadFiles` gives the bytes of each file at the paths it's given, in order, each or why it couldn't be read.
+
+The plugin host answers both itself, rather than Tarkka, reading natively and in parallel from the folders WASI lends the plugin. They keep to those folders as WASI does: a path can't climb out with `..`, and a link is followed only to somewhere in the same folder. Links to folders aren't listed. A reply holds every file it read, so a plugin asks for a few hundred at a time.
+
+On the Java engine's benchmark, reading its 5,148 sources this way took its first index from 4.38 to 3.40 seconds with 16 threads, against 2.04 natively, and reading and parsing them from 2.21 to 1.28 seconds, against 0.70.
+
 ### Progress
 
 Work that takes a while, such as a first index, shows in Tarkka's title bar while the user has the worktree open. A plugin begins or updates it with the `Progress` host call, which names the work with an ID of its own choosing, a title such as "Indexing", and, when it knows, how far along it is, from 0 to 1. `ProgressEnd` ends it. When more than one is going on, the one begun last shows. The guest's `progress` gives a handle that ends the work when it's dropped, so a panic doesn't leave it showing.
@@ -93,7 +104,6 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - **Edits.** A change sends the whole text. Sending the edits instead would save copying a large file on each keystroke.
 - **More of the editor.** Completion, references, rename, code lenses and the rest of what Soopy Code's engine does need interfaces, and Tarkka needs the features they'd fill.
 - **Watching the worktree.** `FilesChanged` never names the files yet. A watcher would let it, so a server could skip checking the rest.
-- **Reading many files at once.** Each file read through WASI costs about five times a native one. Most of what's left between the Java engine in WebAssembly and native is reading the project's files, and a `host` call that reads many in one go would close it.
 - **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** A page listing the plugins installed, and which loaded.
