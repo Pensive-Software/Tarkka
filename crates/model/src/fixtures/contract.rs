@@ -359,7 +359,12 @@ const SHELL_SIZE: GridSize = GridSize {
 const SHELL_EXITS_WITHIN: Duration = Duration::from_secs(30);
 
 fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &Path, pwd: &str) {
-    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let Pty {
+        program,
+        process,
+        events,
+    } = backend.shell(folder, SHELL_SIZE).unwrap();
+    assert!(!program.is_empty(), "the shell has no name");
     let marker = "tarkka-contract";
     let echo = format!("echo {marker}");
     process
@@ -376,7 +381,9 @@ fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &P
 }
 
 fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path, size: &str) {
-    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let Pty {
+        process, events, ..
+    } = backend.shell(folder, SHELL_SIZE).unwrap();
     let resized = GridSize {
         rows: 30,
         cols: 100,
@@ -389,7 +396,9 @@ fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path,
 }
 
 fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path) {
-    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let Pty {
+        process, events, ..
+    } = backend.shell(folder, SHELL_SIZE).unwrap();
     process.kill().unwrap();
     let (_, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
     assert!(!exit.success(), "{exit:?}");
@@ -397,7 +406,9 @@ fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path)
 
 /// Closing a terminal drops its process, and nothing else would end the shell.
 fn a_dropped_process_ends_the_events(backend: &dyn PtyBackend, folder: &Path) {
-    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let Pty {
+        process, events, ..
+    } = backend.shell(folder, SHELL_SIZE).unwrap();
     drop(process);
     shown_until_exit(events, None, SHELL_SIZE);
 }

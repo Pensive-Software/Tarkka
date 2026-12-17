@@ -23,6 +23,8 @@ pub trait PtyBackend: Send + Sync + Debug {
 
 /// A program running with a terminal of its own.
 pub struct Pty {
+    /// What runs, such as zsh, for a terminal to name while the program sets no title.
+    pub program: String,
     pub process: Box<dyn PtyProcess>,
     /// What the program writes, then how it exited, after which the events end.
     pub events: mpsc::UnboundedReceiver<PtyEvent>,
@@ -54,6 +56,14 @@ pub struct Exit {
 }
 
 impl Exit {
+    /// How a program Tarkka stopped, or lost track of, exits.
+    pub fn killed() -> Self {
+        Self {
+            code: 1,
+            signal: Some("Killed".into()),
+        }
+    }
+
     pub fn success(&self) -> bool {
         self.code == 0 && self.signal.is_none()
     }

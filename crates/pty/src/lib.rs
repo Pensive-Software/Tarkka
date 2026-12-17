@@ -43,6 +43,7 @@ impl PtyBackend for Shells {
             Some(command) => CommandBuilder::from_argv(command.clone()),
             None => CommandBuilder::new_default_prog(),
         };
+        let program = program_name(&command);
         command.cwd(folder);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -54,14 +55,28 @@ impl PtyBackend for Shells {
         // when the shell exits.
         drop(pair.slave);
         let mut killer = child.clone_killer();
-        attach(pair.master, child).inspect_err(|_| {
+        attach(program, pair.master, child).inspect_err(|_| {
             killer.kill().ok();
         })
     }
 }
 
+/// The file name of what `command` runs, without an extension, such as zsh or cmd.
+fn program_name(command: &CommandBuilder) -> String {
+    let program = match command.get_argv().first() {
+        Some(program) if !command.is_default_prog() => program.clone(),
+        _ => command.get_shell().into(),
+    };
+    Path::new(&program)
+        .file_stem()
+        .unwrap_or(&program)
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Gives the shell's input, output and exit a thread each, since each of them blocks.
 fn attach(
+    program: String,
     master: Box<dyn MasterPty + Send>,
     mut child: Box<dyn Child + Send + Sync>,
 ) -> Result<Pty> {
@@ -97,6 +112,7 @@ fn attach(
         locked(&closing).take();
     })?;
     Ok(Pty {
+        program,
         process: Box::new(Process {
             input,
             master,
@@ -130,10 +146,7 @@ fn exit_of(status: io::Result<ExitStatus>) -> Exit {
             code: status.exit_code(),
             signal: status.signal().map(str::to_owned),
         },
-        Err(_) => Exit {
-            code: 1,
-            signal: Some("Killed".into()),
-        },
+        Err(_) => Exit::killed(),
     }
 }
 

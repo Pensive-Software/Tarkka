@@ -6,7 +6,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 
 | Crate | Job | Depends on |
 |---|---|---|
-| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `config` and `lsp` on the desktop, `settings`, `theme`, `assets` |
+| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
 | `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
 | `components` | Stateless building blocks that render from props and the theme. | `theme` |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
@@ -132,6 +132,6 @@ crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `g
 
 ## The browser build
 
-`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder or language servers, so `git`, `config` and `lsp` are desktop-only dependencies. In their place the app opens the sample projects, keeps settings in memory and analyzes files with `model::fixtures::FakeLanguageServers`. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
+`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
 
 The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there, and each card in the mock browser says "Rendering" where the desktop shows a thumbnail.

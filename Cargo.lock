@@ -6675,6 +6675,7 @@ dependencies = [
  "lsp",
  "mock",
  "model",
+ "pty",
  "serde",
  "settings",
  "theme",

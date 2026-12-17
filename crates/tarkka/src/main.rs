@@ -11,7 +11,7 @@ mod project_files;
 mod trust_sync;
 
 use gpui::{App, AppContext};
-use model::Notices;
+use model::{Notices, Terminals};
 
 #[cfg(all(target_family = "wasm", not(feature = "demo")))]
 compile_error!("the browser build is a demo build: build it with `--features demo`");
@@ -31,6 +31,7 @@ fn main() {
         recent,
         config,
         language_servers,
+        pty,
         settings,
         check,
     } = backends::startup();
@@ -45,6 +46,8 @@ fn main() {
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
             let projects = cx.new(|cx| projects(cx));
+            let terminals = cx.new(|_| Terminals::new(pty));
+            Terminals::set_global(terminals, cx);
             match config {
                 Some(config) => config_sync::init(config, projects.clone(), cx),
                 // With nowhere to keep it, the list starts empty each launch.
