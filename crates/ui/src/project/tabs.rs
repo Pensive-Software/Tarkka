@@ -5,6 +5,8 @@ use components::IconName;
 use gpui::{AnyView, App, Entity, EntityId, Render, SharedString, Subscription, Task};
 use model::{FileKey, Load, Opened};
 
+use crate::editor::Place;
+
 /// Something besides a file that a tab can hold, such as a terminal or the log viewer. Open one
 /// with `ProjectView::open_tab`.
 pub(crate) trait TabItem: Render {
@@ -68,6 +70,8 @@ pub(super) struct FileTab {
     /// Whether the next file opened takes the tab, under the Preview setting, until it's typed in
     /// or its tab is double-clicked.
     pub preview: bool,
+    /// Where the editor was in the file when another tab showed, to show it there again.
+    pub place: Option<Box<Place>>,
 }
 
 pub(super) struct ItemTab {
@@ -108,6 +112,7 @@ impl FileTab {
             observed: None,
             changed,
             preview,
+            place: None,
         }
     }
 

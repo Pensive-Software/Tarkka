@@ -42,8 +42,8 @@ use gpui::{
     SharedString, Subscription, Task, Window, actions, anchored, deferred, div, prelude::*,
 };
 use model::{
-    Changes, Checkout, Claim, FileChange, FileKey, Finished, GitWork, Load, Merged, Notice,
-    Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
+    Changes, Checkout, Claim, Document, FileChange, FileKey, Finished, GitWork, Load, Merged,
+    Notice, Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
     WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
@@ -61,7 +61,7 @@ use self::{
 use crate::{
     PANEL, clear_after,
     control_notice::ControlNotice,
-    editor::{ConflictStep, ConflictsPassed, Editor, Mode, OpenDefinition},
+    editor::{ConflictStep, ConflictsPassed, Editor, Mode, OpenDefinition, Place},
     key_binding,
     popover::Popover,
     rail_gear::{GearClicked, rail_gear},
@@ -790,15 +790,33 @@ impl ProjectView {
         let branch = self.branch(cx);
         let in_progress = self.changes(cx).in_progress.clone();
         let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
+        let place = self.trade_places(document.as_ref(), cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_side_places(places, cx);
-            editor.set_document(document, cx);
+            editor.set_document_at(document, place, cx);
             editor.set_conflicted(conflicted, cx);
             if let Some((_, step)) = entering {
                 editor.enter_conflicts(step, cx);
             }
         });
         self.read_conflict_sides(conflicted && shown, cx);
+    }
+
+    /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`
+    /// in its place, and takes where the editor was in `document` from its tab.
+    fn trade_places(&mut self, document: Option<&Entity<Document>>, cx: &App) -> Option<Place> {
+        let editor = self.editor.read(cx);
+        let shown = editor.document();
+        if shown == document {
+            return None;
+        }
+        if let Some(shown) = shown
+            && let Some(tab) = self.tabs.file_mut(shown.read(cx).key())
+        {
+            tab.place = Some(Box::new(editor.place()));
+        }
+        let key = document?.read(cx).key();
+        self.tabs.file_mut(key)?.place.take().map(|place| *place)
     }
 
     /// Stages all of the file at `path`, or unstages it once it's fully staged.
@@ -2025,6 +2043,23 @@ mod tests {
         select(&view, &first, cx);
         assert_eq!(open_tabs(&view, cx), [first.clone(), second]);
         assert_eq!(shown(&view, cx), Some(first));
+    }
+
+    #[gpui::test]
+    async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        let editor = view.read_with(cx, |view, _| view.editor.clone());
+        let place = |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.place());
+        editor.update_in(cx, |editor, window, cx| {
+            window.focus(&editor.focus_handle(cx), cx)
+        });
+        cx.simulate_keystrokes("down down");
+        let left = place(cx);
+        select(&view, &second, cx);
+        assert_ne!(place(cx), left);
+        select(&view, &first, cx);
+        assert_eq!(place(cx), left);
     }
 
     #[gpui::test]

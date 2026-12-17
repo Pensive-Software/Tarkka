@@ -27,9 +27,9 @@ use std::ops::Range;
 
 use conflicts::Conflicts;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Refineable, ScrollEvent, Subscription, Task,
-    TextStyleRefinement, Window, px,
+    App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Refineable, ScrollEvent,
+    Subscription, Task, TextStyleRefinement, Window, px,
 };
 use hover::{HOVER_DELAY, HoverState};
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
@@ -74,6 +74,18 @@ enum Goal {
     reason = "measured against the viewport in pixels"
 )]
 const OVERDRAW: Pixels = px(200.);
+
+/// Where the editor was in a document, to show it there again.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Place {
+    selection: Selection,
+    goal: Option<Goal>,
+    revealed: Vec<Range<usize>>,
+    /// The rows `scroll_top` counts, which another mode lays out differently.
+    mode: Mode,
+    scroll_top: ListOffset,
+    scroll_x: Pixels,
+}
 
 pub struct Editor {
     document: Option<Entity<Document>>,
@@ -165,6 +177,16 @@ impl Editor {
     /// until [`Self::set_conflicted`] says so. With auto-save, the document it replaces saves
     /// first.
     pub fn set_document(&mut self, document: Option<Entity<Document>>, cx: &mut Context<Self>) {
+        self.set_document_at(document, None, cx);
+    }
+
+    /// [`Self::set_document`], back at `place` unless it opened for a definition.
+    pub(crate) fn set_document_at(
+        &mut self,
+        document: Option<Entity<Document>>,
+        place: Option<Place>,
+        cx: &mut Context<Self>,
+    ) {
         if self.document == document {
             return;
         }
@@ -221,8 +243,42 @@ impl Editor {
         self.rows_from = None;
         self.scroll.stop();
         self.list.reset(0);
+        match place.filter(|_| start.is_none()) {
+            Some(place) => self.return_to(place, cx),
+            None => {
+                self.search(cx);
+                self.reveal_cursor(cx);
+            }
+        }
+    }
+
+    /// Where the editor is in its document, for [`Self::set_document_at`].
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            selection: self.selection.clone(),
+            goal: self.goal,
+            revealed: self.revealed.clone(),
+            mode: self.mode,
+            scroll_top: self.list.logical_scroll_top(),
+            scroll_x: self.scroll_x,
+        }
+    }
+
+    /// Puts the cursor, the lines opened from folds and the scroll back where `place` had them,
+    /// or scrolls to the cursor when the mode changed since.
+    fn return_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.selection = place.selection;
+        self.clamp_selection(cx);
+        self.goal = place.goal;
+        self.revealed = place.revealed;
+        self.scroll_x = place.scroll_x;
         self.search(cx);
-        self.reveal_cursor(cx);
+        if place.mode != self.mode {
+            return self.reveal_cursor(cx);
+        }
+        self.update_rows(cx);
+        self.list.scroll_to(place.scroll_top);
+        self.autoscroll = false;
     }
 
     fn release_syntax_viewport(&mut self, cx: &mut App) {
@@ -929,6 +985,31 @@ mod tests {
         cx.executor().advance_clock(AUTO_SAVE_DELAY);
         cx.run_until_parked();
         assert!(on_disk(&git).starts_with("abc"));
+    }
+
+    #[gpui::test]
+    async fn a_document_shown_again_at_its_place_has_its_cursor_and_scroll_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (editor, _, cx) = editor(cx).await;
+        editor.update_in(cx, |editor, _, cx| editor.set_mode(Mode::Plain, cx));
+        cx.simulate_keystrokes("down down end");
+        editor.update_in(cx, |editor, _, cx| {
+            editor.list.scroll_to(ListOffset {
+                item_ix: 20,
+                offset_in_item: Pixels::ZERO,
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (document, place) =
+            editor.read_with(cx, |editor, _| (editor.document.clone(), editor.place()));
+        editor.update_in(cx, |editor, _, cx| {
+            editor.set_document(None, cx);
+            editor.set_document_at(document, Some(place.clone()), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(editor.read_with(cx, |editor, _| editor.place()), place);
     }
 
     #[gpui::test]
