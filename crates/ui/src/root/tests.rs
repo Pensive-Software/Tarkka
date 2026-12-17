@@ -1150,13 +1150,23 @@ fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppCont
     use crate::terminal::options::{CTRL_KEYS, CtrlKeys};
 
     let (view, cx) = terminal_window(cx);
+    let echoed = |cx: &mut VisualTestContext| {
+        let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
+        let terminal = project.read_with(cx, |project, cx| project.shown_terminal(cx).unwrap());
+        let screen = terminal.read_with(cx, |terminal, _| terminal.screen().contents());
+        screen.matches("^G").count()
+    };
     cx.simulate_keystrokes("ctrl-g");
+    cx.run_until_parked();
     assert!(
         !palette_open(&view, cx),
         "Go to line opened instead of the shell getting it"
     );
+    assert_eq!(echoed(cx), 1, "the shell didn't get Ctrl G once");
 
     cx.update(|_, cx| CTRL_KEYS.set(CtrlKeys::Tarkka, cx));
     cx.simulate_keystrokes("ctrl-g");
+    cx.run_until_parked();
     assert!(palette_open(&view, cx), "Go to line didn't open");
+    assert_eq!(echoed(cx), 1, "the shell got Ctrl G too");
 }
