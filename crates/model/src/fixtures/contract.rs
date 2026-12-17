@@ -12,10 +12,11 @@ use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 use gpui::SharedString;
 
 use crate::{
-    Changes, Checkout, ConfigBackend, Earlier, FileChange, FileEvent, FileKey, FileOrigin,
-    FileStatus, FileVersions, GitBackend, InProgress, LanguageServerBackend, Loss, Merged, Prompts,
-    RecentBackend, RecentProject, Restore, Restored, ServerOptions, SessionFile, Source, Staging,
-    Started, TokenRole, TomlFile, Tracking, Trust, Version, WorktreeFiles,
+    Changes, Checkout, ConfigBackend, Earlier, Exit, FileChange, FileEvent, FileKey, FileOrigin,
+    FileStatus, FileVersions, GitBackend, GridSize, InProgress, LanguageServerBackend, Loss,
+    Merged, Prompts, Pty, PtyBackend, PtyEvent, RecentBackend, RecentProject, Restore, Restored,
+    ServerOptions, SessionFile, Source, Staging, Started, TokenRole, TomlFile, Tracking, Trust,
+    Version, WorktreeFiles,
 };
 use Trust::{Restricted, Trusted};
 
@@ -328,6 +329,95 @@ fn tokens_are_ordered_and_on_the_lines_asked_for(file: &dyn SessionFile, latest:
         .filter(|token| rope.byte_to_line(token.bytes().start) == line)
         .collect();
     assert_eq!(one_line.value, on_line);
+}
+
+/// Checks `backend`'s shell in `folder`, which must exist, with `pwd` as the command that prints
+/// its working folder there and `size`, when that shell has one, as the command that prints its
+/// rows and columns. What a check types ends with `exit`, so a shell that runs nothing still ends
+/// its events.
+pub fn pty(backend: &dyn PtyBackend, folder: &Path, pwd: &str, size: Option<&str>) {
+    assert!(
+        backend
+            .shell(&folder.join("no-such-folder"), SHELL_SIZE)
+            .is_err(),
+        "a shell starts in a folder that doesn't exist"
+    );
+    a_shell_runs_what_is_typed_in_its_folder(backend, folder, pwd);
+    if let Some(size) = size {
+        a_resized_terminal_reaches_the_shell(backend, folder, size);
+    }
+    a_killed_shell_exits_without_success(backend, folder);
+    a_dropped_process_ends_the_events(backend, folder);
+}
+
+const SHELL_SIZE: GridSize = GridSize {
+    rows: 40,
+    cols: 120,
+};
+
+fn a_shell_runs_what_is_typed_in_its_folder(backend: &dyn PtyBackend, folder: &Path, pwd: &str) {
+    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let marker = "tarkka-contract";
+    process
+        .write(format!("echo {marker}\r{pwd}\rexit\r").as_bytes())
+        .unwrap();
+    let (lines, exit) = shown_until_exit(events, SHELL_SIZE);
+    assert!(exit.success(), "{exit:?}\n{lines:#?}");
+    assert!(lines.iter().any(|line| line == marker), "{lines:#?}");
+    let folder = folder.display().to_string();
+    assert!(lines.contains(&folder), "not in {folder}: {lines:#?}");
+}
+
+fn a_resized_terminal_reaches_the_shell(backend: &dyn PtyBackend, folder: &Path, size: &str) {
+    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    let resized = GridSize {
+        rows: 30,
+        cols: 100,
+    };
+    process.resize(resized).unwrap();
+    process.write(format!("{size}\rexit\r").as_bytes()).unwrap();
+    let (lines, _) = shown_until_exit(events, resized);
+    let expected = format!("{} {}", resized.rows, resized.cols);
+    assert!(lines.contains(&expected), "{lines:#?}");
+}
+
+fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path) {
+    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    process.kill().unwrap();
+    let (_, exit) = shown_until_exit(events, SHELL_SIZE);
+    assert!(!exit.success(), "{exit:?}");
+}
+
+/// Closing a terminal drops its process, and nothing else would end the shell.
+fn a_dropped_process_ends_the_events(backend: &dyn PtyBackend, folder: &Path) {
+    let Pty { process, events } = backend.shell(folder, SHELL_SIZE).unwrap();
+    drop(process);
+    shown_until_exit(events, SHELL_SIZE);
+}
+
+/// The screen's lines once the events end, as a terminal of `size` shows them, and how the
+/// program exited.
+fn shown_until_exit(
+    mut events: futures::channel::mpsc::UnboundedReceiver<PtyEvent>,
+    size: GridSize,
+) -> (Vec<String>, Exit) {
+    let (rows, cols) = (size.rows.try_into().unwrap(), size.cols.try_into().unwrap());
+    let mut screen = vt100::Parser::new(rows, cols, 0);
+    let mut exit = None;
+    while let Some(event) = block_on(events.next()) {
+        assert!(exit.is_none(), "{event:?} came after the exit");
+        match event {
+            PtyEvent::Output(bytes) => screen.process(&bytes),
+            PtyEvent::Exited(exited) => exit = Some(exited),
+        }
+    }
+    let lines = screen
+        .screen()
+        .contents()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    (lines, exit.expect("the events end with the exit"))
 }
 
 fn lists_the_main_worktree_first(backend: &dyn GitBackend, worktree: &Path) {
