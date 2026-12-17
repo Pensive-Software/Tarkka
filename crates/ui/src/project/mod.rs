@@ -1272,6 +1272,16 @@ impl ProjectView {
         }
     }
 
+    /// Shows `panel`, as clicking it on the rail does. A panel of files also brings the main view
+    /// back on the first change after the user closed every tab.
+    fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.show_panel(panel, cx);
+        if panel != Panel::PullRequests {
+            self.emptied = false;
+            self.show_first_if_none(cx);
+        }
+    }
+
     fn filter_files(&mut self, _: &FilterFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Files, cx);
         self.files_panel.focus_filter(window, cx);
@@ -1308,7 +1318,7 @@ impl ProjectView {
                 cx,
             )])
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.show_panel(Panel::VARIANTS[index], cx)
+                this.press_rail(Panel::VARIANTS[index], cx)
             }))
             .on_hover(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.rail_hovered = index;
@@ -2138,6 +2148,21 @@ mod tests {
         select(&view, &second, cx);
         assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
         assert_eq!(shown(&view, cx), Some(second));
+    }
+
+    #[gpui::test]
+    async fn the_rail_brings_back_the_first_change_once_every_tab_is_closed(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let first = uncommitted(&view, 0, cx);
+        middle_click_tab(0, cx);
+        view.update(cx, |view, cx| view.press_rail(Panel::PullRequests, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), None);
+        view.update(cx, |view, cx| view.press_rail(Panel::Files, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), Some(first));
     }
 
     #[gpui::test]
