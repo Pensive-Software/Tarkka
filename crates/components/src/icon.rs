@@ -14,6 +14,7 @@ pub enum IconName {
     ArchiveRestore,
     ArrowDown,
     ArrowDownToLine,
+    ArrowRightLeft,
     ArrowUp,
     ArrowUpFromLine,
     Bell,
@@ -30,6 +31,8 @@ pub enum IconName {
     CircleHelpFilled,
     CircleX,
     Cloud,
+    #[strum(serialize = "columns-2")]
+    Columns2,
     #[strum(serialize = "columns-3")]
     Columns3,
     Command,
@@ -67,6 +70,8 @@ pub enum IconName {
     Plus,
     RefreshCw,
     RotateCcw,
+    #[strum(serialize = "rows-2")]
+    Rows2,
     #[strum(serialize = "rows-3")]
     Rows3,
     ScrollText,
