@@ -6,6 +6,7 @@ pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
 mod changes_menu;
 mod changes_panel;
+mod close_unsaved;
 mod conflicts;
 mod deleted_side;
 mod discard;
@@ -21,6 +22,8 @@ mod new_file;
 mod reconcile;
 mod side_panel;
 mod stash;
+mod tab_menu;
+pub(crate) mod tab_options;
 mod tabs;
 mod tree;
 mod tree_menu;
@@ -40,8 +43,8 @@ use gpui::{
     SharedString, Subscription, Task, Window, actions, anchored, deferred, div, prelude::*,
 };
 use model::{
-    Changes, Checkout, Claim, FileChange, FileKey, Finished, GitWork, Load, Merged, Notice,
-    Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
+    Changes, Checkout, Claim, Document, FileChange, FileKey, Finished, GitWork, Load, Merged,
+    Notice, Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
     WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
@@ -51,14 +54,18 @@ use theme::Dp;
 pub(crate) use self::tabs::TabItem;
 use self::{
     changes_panel::ChangesPanel,
+    close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
+    tab_menu::TabMenu,
+    tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId, Tabs},
 };
 use crate::{
     PANEL, clear_after,
     control_notice::ControlNotice,
-    editor::{ConflictStep, ConflictsPassed, Editor, Mode, OpenDefinition},
+    editor::{ConflictStep, ConflictsPassed, Editor, Mode, OpenDefinition, Place},
     key_binding,
+    popover::Popover,
     rail_gear::{GearClicked, rail_gear},
     text_input::TextInput,
     view_callback_with,
@@ -240,6 +247,8 @@ pub struct ProjectView {
     files_panel: FilesPanel,
     /// The files and other things open in the main view, and which one shows.
     tabs: Tabs,
+    tab_menu: Popover<TabMenu>,
+    unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the first change.
     emptied: bool,
@@ -352,6 +361,8 @@ impl ProjectView {
             changes_panel,
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
+            tab_menu: Popover::default(),
+            unsaved_close: Popover::default(),
             emptied: false,
             selected_symbol: None,
             hovered: None,
@@ -602,10 +613,22 @@ impl ProjectView {
                 }
             }
             None => {
+                let mode = TABS.get_in(self.scope(), cx);
                 let changed = self.changes(cx).find(&key).is_some();
-                self.tabs
-                    .push(Tab::File(FileTab::new(key.clone(), changed)));
+                let preview = mode == TabsMode::Preview;
+                let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
+                match self.tabs.preview().filter(|_| preview) {
+                    Some(index) => self.tabs.replace(index, tab),
+                    None => {
+                        self.tabs.push(tab);
+                    }
+                }
                 self.open(key.clone(), cx);
+                if mode == TabsMode::Off {
+                    // One file at a time, so the one shown before lets go of its document.
+                    let other = |tab: &Tab, cx: &App| matches!(tab, Tab::File(file) if file.key != key && !file.unsaved(cx));
+                    self.close_tabs(other, cx);
+                }
             }
         }
         if key.source == Source::Uncommitted {
@@ -645,9 +668,18 @@ impl ProjectView {
     /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
     /// document go.
     fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
-        let observed = opened
-            .document()
-            .map(|document| cx.observe(document, |_, _, cx| cx.notify()));
+        let of = key.clone();
+        let observed = opened.document().map(|document| {
+            cx.observe(document, move |this, document, cx| {
+                // Typing in a preview keeps it.
+                if document.read(cx).is_dirty()
+                    && let Some(tab) = this.tabs.file_mut(&of)
+                {
+                    tab.preview = false;
+                }
+                cx.notify()
+            })
+        });
         let Some(tab) = self.tabs.file_mut(&key) else {
             return;
         };
@@ -678,18 +710,21 @@ impl ProjectView {
         }
     }
 
-    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
-    /// before it.
-    fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(id) = self.tabs.get(index).map(Tab::id) {
-            self.close_tabs_by_hand(|tab, _| tab.id() == id, cx);
+    /// Keeps the tab at `index` from being taken by the next file opened, as double-clicking a
+    /// preview's tab does.
+    fn keep_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Tab::File(tab)) = self.tabs.get_mut(index) {
+            tab.preview = false;
+            cx.notify();
         }
     }
 
-    /// Closes the tabs the user picked, leaving the main view empty once none is left.
-    fn close_tabs_by_hand(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        self.close_tabs(close, cx);
-        self.emptied = self.tabs.selected().is_none();
+    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
+    /// before it.
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.tabs.get(index).map(Tab::id) {
+            self.close_tabs_by_hand(|tab, _| tab.id() == id, window, cx);
+        }
     }
 
     /// Closes every tab that `close` picks, then shows the tab selected before the one that
@@ -753,15 +788,33 @@ impl ProjectView {
         let branch = self.branch(cx);
         let in_progress = self.changes(cx).in_progress.clone();
         let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
+        let place = self.trade_places(document.as_ref(), cx);
         self.editor.update(cx, |editor, cx| {
             editor.set_side_places(places, cx);
-            editor.set_document(document, cx);
+            editor.set_document_at(document, place, cx);
             editor.set_conflicted(conflicted, cx);
             if let Some((_, step)) = entering {
                 editor.enter_conflicts(step, cx);
             }
         });
         self.read_conflict_sides(conflicted && shown, cx);
+    }
+
+    /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`
+    /// in its place, and takes where the editor was in `document` from its tab.
+    fn trade_places(&mut self, document: Option<&Entity<Document>>, cx: &App) -> Option<Place> {
+        let editor = self.editor.read(cx);
+        let shown = editor.document();
+        if shown == document {
+            return None;
+        }
+        if let Some(shown) = shown
+            && let Some(tab) = self.tabs.file_mut(shown.read(cx).key())
+        {
+            tab.place = Some(Box::new(editor.place()));
+        }
+        let key = document?.read(cx).key();
+        self.tabs.file_mut(key)?.place.take().map(|place| *place)
     }
 
     /// Stages all of the file at `path`, or unstages it once it's fully staged.
@@ -1219,6 +1272,16 @@ impl ProjectView {
         }
     }
 
+    /// Shows `panel`, as clicking it on the rail does. A panel of files also brings the main view
+    /// back on the first change after the user closed every tab.
+    fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.show_panel(panel, cx);
+        if panel != Panel::PullRequests {
+            self.emptied = false;
+            self.show_first_if_none(cx);
+        }
+    }
+
     fn filter_files(&mut self, _: &FilterFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Files, cx);
         self.files_panel.focus_filter(window, cx);
@@ -1255,7 +1318,7 @@ impl ProjectView {
                 cx,
             )])
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.show_panel(Panel::VARIANTS[index], cx)
+                this.press_rail(Panel::VARIANTS[index], cx)
             }))
             .on_hover(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.rail_hovered = index;
@@ -1306,6 +1369,7 @@ impl Render for ProjectView {
                 self.side_panel(panel, window, cx)
             })
             .child(self.render_main_view(cx))
+            .children(self.unsaved_close_dialog(window, cx))
     }
 }
 
@@ -1991,6 +2055,23 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        let editor = view.read_with(cx, |view, _| view.editor.clone());
+        let place = |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.place());
+        editor.update_in(cx, |editor, window, cx| {
+            window.focus(&editor.focus_handle(cx), cx)
+        });
+        cx.simulate_keystrokes("down down");
+        let left = place(cx);
+        select(&view, &second, cx);
+        assert_ne!(place(cx), left);
+        select(&view, &first, cx);
+        assert_eq!(place(cx), left);
+    }
+
+    #[gpui::test]
     async fn a_middle_clicked_tab_lets_its_document_close(cx: &mut TestAppContext) {
         let (view, _, _, cx) = project_window(cx).await;
         let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
@@ -2070,6 +2151,21 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn the_rail_brings_back_the_first_change_once_every_tab_is_closed(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        let first = uncommitted(&view, 0, cx);
+        middle_click_tab(0, cx);
+        view.update(cx, |view, cx| view.press_rail(Panel::PullRequests, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), None);
+        view.update(cx, |view, cx| view.press_rail(Panel::Files, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), Some(first));
+    }
+
+    #[gpui::test]
     async fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
         let (view, projects, _, cx) = project_window(cx).await;
         let count = changes(&projects, cx).uncommitted.len();
@@ -2095,5 +2191,82 @@ mod tests {
                 "{key:?} was committed but its tab stayed"
             );
         }
+    }
+
+    fn set_tabs(mode: TabsMode, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| TABS.set(mode, cx));
+    }
+
+    #[gpui::test]
+    async fn in_preview_the_next_file_takes_the_preview_tab_until_its_typed_in(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, _, cx) = project_window(cx).await;
+        set_tabs(TabsMode::Preview, cx);
+        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
+        select(&view, &keys[1], cx);
+        select(&view, &keys[2], cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[0].clone(), keys[2].clone()]);
+
+        view.update(cx, |view, cx| {
+            let document = view.worktree_state.read(cx).document(&keys[2]).unwrap();
+            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
+        });
+        select(&view, &keys[3], cx);
+        let kept = vec![keys[0].clone(), keys[2].clone(), keys[3].clone()];
+        assert_eq!(open_tabs(&view, cx), kept);
+    }
+
+    #[gpui::test]
+    async fn with_tabs_off_a_file_takes_the_place_of_the_one_shown(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        set_tabs(TabsMode::Off, cx);
+        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
+        select(&view, &second, cx);
+        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
+        let open = view.read_with(cx, |view, cx| {
+            view.worktree_state.read(cx).document(&first).is_some()
+        });
+        assert!(!open, "nothing holds the file shown before");
+    }
+
+    /// Picks the `item`th entry of the menu on the tab at `tab`.
+    fn pick_from_tab_menu(
+        view: &Entity<ProjectView>,
+        tab: usize,
+        item: usize,
+        cx: &mut VisualTestContext,
+    ) {
+        view.update_in(cx, |view, window, cx| {
+            view.open_tab_menu(tab, Point::default(), window, cx);
+            view.pick_tab_item(item, window, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    async fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(
+        cx: &mut TestAppContext,
+    ) {
+        const OTHERS: usize = 1;
+        const TO_THE_RIGHT: usize = 2;
+        const SAVED: usize = 3;
+        let (view, _, _, cx) = project_window(cx).await;
+        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
+        for key in &keys[1..] {
+            select(&view, key, cx);
+        }
+        view.update(cx, |view, cx| {
+            let document = view.worktree_state.read(cx).document(&keys[1]).unwrap();
+            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
+        });
+
+        pick_from_tab_menu(&view, 2, TO_THE_RIGHT, cx);
+        assert_eq!(open_tabs(&view, cx), keys[..3].to_vec());
+        pick_from_tab_menu(&view, 0, SAVED, cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[1].clone()]);
+        select(&view, &keys[3], cx);
+        pick_from_tab_menu(&view, 1, OTHERS, cx);
+        assert_eq!(open_tabs(&view, cx), vec![keys[3].clone()]);
     }
 }

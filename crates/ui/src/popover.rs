@@ -1,13 +1,15 @@
-//! A popover a view shows, such as a menu: focused while it's open, closed by Escape, a click
-//! outside it, losing the focus or a scroll under it, and handing the focus back when it closes.
+//! A popover a view shows, such as a menu or a dialog: focused while it's open, closed by Escape,
+//! a click outside it, losing the focus or a scroll under it, and handing the focus back when it
+//! closes.
 
 use components::{MENU_CONTEXT, Opened};
 use gpui::{
-    App, Context, FocusHandle, Focusable, ScrollEvent, Subscription, WeakFocusHandle, Window,
-    actions,
+    AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Point, ScrollEvent,
+    Subscription, WeakFocusHandle, Window, actions, anchored, deferred, div, prelude::*,
 };
+use settings::Scope;
 
-use crate::{key_binding, view_callback};
+use crate::{key_binding, palette::scrim, view_callback};
 
 actions!(popover, [ClosePopover]);
 
@@ -123,6 +125,35 @@ pub(crate) fn dismiss<K: 'static, V: PopoverHost<K>>(
     view_callback(cx, <V as PopoverHost<K>>::close_popover)
 }
 
+/// `dialog` over the whole window, on the scrim, as the popover open as `opened`. Escape or a
+/// click beside the dialog closes it.
+pub(crate) fn modal<K: 'static, V: PopoverHost<K>>(
+    dialog: impl IntoElement,
+    opened: Opened,
+    scope: Scope,
+    window: &Window,
+    cx: &Context<V>,
+) -> AnyElement {
+    let dismiss = dismiss::<K, V>(cx);
+    let viewport = window.viewport_size();
+    let layer = div()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(viewport.width)
+        .h(viewport.height)
+        .bg(scrim(scope, cx))
+        .key_context(MENU_CONTEXT)
+        .when_some(opened.focus, |layer, focus| layer.track_focus(&focus))
+        .on_action(close_on_escape::<K, V>(cx))
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| dismiss(window, cx))
+        .child(dialog);
+    deferred(anchored().position(Point::default()).child(layer))
+        .priority(3)
+        .into_any_element()
+}
+
 /// Closes the popover when what it's anchored to scrolls, for the scroll container's wheel.
 pub(crate) fn close_on_scroll<K: 'static, V: PopoverHost<K>>(
     cx: &Context<V>,
@@ -135,8 +166,7 @@ pub(crate) fn close_on_scroll<K: 'static, V: PopoverHost<K>>(
 mod tests {
     use components::{ContextMenu, IconName};
     use gpui::{
-        Entity, KeyBinding, Modifiers, MouseButton, ScrollDelta, TestAppContext, VisualTestContext,
-        div, point, prelude::*,
+        Entity, KeyBinding, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point,
     };
     use theme::dp;
 
