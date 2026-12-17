@@ -71,7 +71,7 @@ pub use projects::{
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
 pub use terminal::{Terminal, TerminalStatus};
-pub use terminals::Terminals;
+pub use terminals::{Closing, Terminals};
 pub use text::Rope;
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};

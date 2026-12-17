@@ -4,7 +4,7 @@
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*, relative};
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
-use crate::{Callback, IconButton, IconName, Tag, Tone, callback};
+use crate::{Button, ButtonStyle, Callback, IconButton, IconName, Tag, Tone, callback};
 
 /// Wide enough for a path in its detail before it wraps.
 const WIDTH: Dp = dp(340.);
@@ -17,6 +17,7 @@ pub struct Toast {
     tag: Option<Tag>,
     detail: Option<SharedString>,
     timer: Option<f32>,
+    action: Option<(SharedString, Callback<()>)>,
     on_close: Option<Callback<()>>,
     on_hover: Option<Callback<bool>>,
 }
@@ -30,6 +31,7 @@ impl Toast {
             tag: None,
             detail: None,
             timer: None,
+            action: None,
             on_close: None,
             on_hover: None,
         }
@@ -53,6 +55,16 @@ impl Toast {
         self
     }
 
+    /// A button before the x, such as Undo.
+    pub fn action(
+        mut self,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some((label.into(), callback(handler)));
+        self
+    }
+
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(callback(handler));
         self
@@ -69,9 +81,9 @@ impl RenderOnce for Toast {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
-        let hue = self.tone.mark(colors).map(|(_, hue)| hue);
+        let hue = (self.tone.mark(colors)).map_or(colors.text_faint, |(_, hue)| hue);
         // Inset by the corner radius, so the line stays clear of the rounded corners.
-        let line = self.timer.zip(hue).map(|(left, hue)| {
+        let line = self.timer.map(|left| {
             div()
                 .absolute()
                 .bottom_0()
@@ -126,12 +138,30 @@ impl RenderOnce for Toast {
                     })),
             )
             .child(
-                IconButton::new("close", IconName::X)
-                    .size(dp(20.))
-                    .color(|colors| colors.text_faint)
-                    .when_some(self.on_close, |button, handler| {
-                        button.on_click(move |window, cx| handler((), window, cx))
-                    }),
+                div()
+                    .self_start()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .children(self.action.map(|(label, handler)| {
+                        let selector = format!("toast-{}", label.to_lowercase());
+                        div().debug_selector(|| selector).child(
+                            Button::new("action", label)
+                                .style(ButtonStyle::Outline)
+                                .small()
+                                .on_click(move |window, cx| handler((), window, cx)),
+                        )
+                    }))
+                    .child(
+                        div().debug_selector(|| "toast-close".into()).child(
+                            IconButton::new("close", IconName::X)
+                                .size(dp(20.))
+                                .color(|colors| colors.text_faint)
+                                .when_some(self.on_close, |button, handler| {
+                                    button.on_click(move |window, cx| handler((), window, cx))
+                                }),
+                        ),
+                    ),
             )
             .children(line)
             .when_some(self.on_hover, |toast, handler| {
@@ -159,6 +189,14 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 .into_any_element(),
                         ),
                         (
+                            "Neutral, with an action",
+                            Toast::new("action", Tone::Neutral, "Closed cargo test")
+                                .detail("Its shell stops in 8 seconds")
+                                .action("Undo", |_, _| {})
+                                .timer(0.6)
+                                .into_any_element(),
+                        ),
+                        (
                             "Success",
                             Toast::new("success", Tone::Success, "Cloned harbor")
                                 .tag(Tag::new("Git"))
@@ -169,6 +207,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 320.),
+        .size(960., 360.),
     ]
 }

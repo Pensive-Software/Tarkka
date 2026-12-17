@@ -5,11 +5,12 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, SystemTime},
 };
 
-use gpui::{App, AppContext, Context, Entity, EntityId, Global, Task};
+use gpui::{App, AppContext, Context, Entity, Global, Task};
 
-use crate::{Backend, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR};
+use crate::{Backend, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR, clock};
 
 #[derive(Default)]
 pub struct Terminals {
@@ -17,8 +18,40 @@ pub struct Terminals {
     backend: Option<Backend<dyn PtyBackend>>,
     /// Each worktree's terminals by its folder, the one used last first.
     open: HashMap<PathBuf, Vec<Entity<Terminal>>>,
-    /// Terminals whose tab closed, which end once [`UNDO_FOR`] passes unless reopened.
-    closing: HashMap<EntityId, (Entity<Terminal>, Task<()>)>,
+    /// Terminals whose tab closed, which end once [`UNDO_FOR`] passes unless reopened, in the
+    /// order they closed.
+    closing: Vec<Closing>,
+    /// The time a closing terminal's time is measured from, fixed in mocks so they don't change.
+    /// The clock otherwise.
+    pub as_of: Option<SystemTime>,
+}
+
+/// A terminal whose tab closed, and how much of its time to come back is left.
+pub struct Closing {
+    terminal: Entity<Terminal>,
+    left: Duration,
+    /// While its time runs: since when, and the task that ends it once `left` runs out.
+    running: Option<(SystemTime, Task<()>)>,
+}
+
+impl Closing {
+    pub fn terminal(&self) -> &Entity<Terminal> {
+        &self.terminal
+    }
+
+    /// Whether its time is held, as while the pointer is on its Undo.
+    pub fn held(&self) -> bool {
+        self.running.is_none()
+    }
+
+    pub fn left_at(&self, now: SystemTime) -> Duration {
+        match &self.running {
+            Some((since, _)) => self
+                .left
+                .saturating_sub(now.duration_since(*since).unwrap_or_default()),
+            None => self.left,
+        }
+    }
 }
 
 struct GlobalTerminals(Entity<Terminals>);
@@ -93,28 +126,85 @@ impl Terminals {
         }
     }
 
+    pub fn now(&self) -> SystemTime {
+        self.as_of.unwrap_or_else(clock::now)
+    }
+
+    /// The terminals closing in the worktree at `folder`, in the order they closed.
+    pub fn closing_in<'a>(
+        &'a self,
+        folder: &'a Path,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Closing> {
+        (self.closing.iter()).filter(move |closing| closing.terminal.read(cx).folder() == folder)
+    }
+
     /// Takes `terminal` off its worktree's list and ends it once [`UNDO_FOR`] passes, for a tab
     /// that closed and can come back.
     pub fn close(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
         if !self.take(terminal, cx) {
             return;
         }
-        let id = terminal.entity_id();
-        let expiry = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_FOR).await;
-            this.update(cx, |terminals, cx| {
-                if let Some((terminal, _)) = terminals.closing.remove(&id) {
-                    terminal.update(cx, |terminal, cx| terminal.end(cx));
-                }
-            })
-            .ok();
+        self.closing.push(Closing {
+            terminal: terminal.clone(),
+            left: UNDO_FOR,
+            running: None,
         });
-        self.closing.insert(id, (terminal.clone(), expiry));
+        self.run_out(terminal, cx);
+    }
+
+    /// Keeps closing `terminal` from ending while `held`, as while the pointer is on its Undo,
+    /// and lets the rest of its time run once it's let go.
+    pub fn hold_closing(
+        &mut self,
+        terminal: &Entity<Terminal>,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.now();
+        let Some(closing) = self
+            .closing
+            .iter_mut()
+            .find(|closing| &closing.terminal == terminal)
+        else {
+            return;
+        };
+        // Running means not held, so a repeated hover event changes nothing.
+        match (held, closing.held()) {
+            (true, false) => {
+                closing.left = closing.left_at(now);
+                closing.running = None;
+                cx.notify();
+            }
+            (false, true) => self.run_out(terminal, cx),
+            _ => {}
+        }
+    }
+
+    /// Ends closing `terminal` once the rest of its time passes.
+    fn run_out(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
+        let now = self.now();
+        let Some(closing) = self
+            .closing
+            .iter_mut()
+            .find(|closing| &closing.terminal == terminal)
+        else {
+            return;
+        };
+        let left = closing.left;
+        let terminal = terminal.clone();
+        let end = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(left).await;
+            this.update(cx, |terminals, cx| terminals.end(&terminal, cx))
+                .ok();
+        });
+        closing.running = Some((now, end));
+        cx.notify();
     }
 
     /// Lists a terminal [`Self::close`] took off again, first, before it ends.
     pub fn reopen(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
-        if self.closing.remove(&terminal.entity_id()).is_none() {
+        if !self.stop_closing(terminal, cx) {
             return;
         }
         let folder = terminal.read(cx).folder().to_path_buf();
@@ -128,8 +218,19 @@ impl Terminals {
     /// Ends `terminal` now, such as one ended from the list rather than from its tab.
     pub fn end(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
         self.take(terminal, cx);
-        self.closing.remove(&terminal.entity_id());
+        self.stop_closing(terminal, cx);
         terminal.update(cx, |terminal, cx| terminal.end(cx));
+    }
+
+    /// Takes `terminal` off the closing list, returning whether it was there.
+    fn stop_closing(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) -> bool {
+        let before = self.closing.len();
+        self.closing.retain(|closing| &closing.terminal != terminal);
+        let stopped = self.closing.len() < before;
+        if stopped {
+            cx.notify();
+        }
+        stopped
     }
 
     /// Takes `terminal` off its worktree's list, returning whether it was there.
@@ -153,7 +254,7 @@ impl Terminals {
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{EntityId, TestAppContext};
 
     use super::*;
     use crate::{
@@ -248,6 +349,44 @@ mod tests {
         cx.run_until_parked();
         assert!(running(&terminal, cx));
         assert_eq!(listed(&terminals, TARKKA_ROOT, cx), [terminal.entity_id()]);
+    }
+
+    #[gpui::test]
+    fn a_held_terminal_keeps_the_time_it_had_left(cx: &mut TestAppContext) {
+        let terminals = terminals(cx);
+        let terminal = open(&terminals, TARKKA_ROOT, cx);
+        let start = crate::fixtures::as_of();
+        terminals.update(cx, |terminals, cx| {
+            terminals.as_of = Some(start);
+            terminals.close(&terminal, cx);
+        });
+        // Moves the clock the time left is read from with the one the shell ends by.
+        let pass = |by: Duration, cx: &mut TestAppContext| {
+            terminals.update(cx, |terminals, _| {
+                terminals.as_of = Some(terminals.now() + by)
+            });
+            cx.executor().advance_clock(by);
+            cx.run_until_parked();
+        };
+        let hold = |held: bool, cx: &mut TestAppContext| {
+            terminals.update(cx, |terminals, cx| {
+                terminals.hold_closing(&terminal, held, cx)
+            });
+        };
+        pass(UNDO_FOR / 2, cx);
+        hold(true, cx);
+        pass(UNDO_FOR * 2, cx);
+        assert!(running(&terminal, cx));
+
+        hold(false, cx);
+        pass(UNDO_FOR / 4, cx);
+        assert!(running(&terminal, cx));
+        pass(UNDO_FOR / 2, cx);
+        assert!(!running(&terminal, cx));
+        let closing = terminals.read_with(cx, |terminals, cx| {
+            terminals.closing_in(Path::new(TARKKA_ROOT), cx).count()
+        });
+        assert_eq!(closing, 0);
     }
 
     #[gpui::test]
