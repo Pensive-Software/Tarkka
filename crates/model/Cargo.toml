@@ -24,6 +24,12 @@ web-time = "1"
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+arborium-javascript = "=2.18.2"
+arborium-json = "=2.18.2"
+arborium-rust = "=2.18.2"
+arborium-typescript = "=2.18.2"
+
 [features]
 # Sample projects, worktrees and branches for mocks and tests.
 fixtures = []

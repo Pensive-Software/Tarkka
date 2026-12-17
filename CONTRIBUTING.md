@@ -79,7 +79,7 @@ The entry also adds Tarkka to your app launcher. The launcher runs `tarkka` from
 
 ## Inspecting dependencies in a debugger
 
-Debug builds keep only line tables for dependencies such as gpui. Backtraces show the file and line of every frame, and a debugger can still break on a line in gpui and step through it. What it can't show is gpui's local variables and types. Once tests are built, this saves about 3 GB in `target/`.
+Debug builds keep `limited` debug info for Tarkka's own crates (local variables and Tarkka's types, without duplicating type definitions from external crates) and only line tables for dependencies such as gpui. Backtraces show the file and line of every frame, and a debugger can still break on a line in gpui and step through it. What it can't show is gpui's local variables and types. This cuts both compile times and `target/` size substantially.
 
 To inspect gpui's variables in a debugger, build with full debug info for every dependency:
 
@@ -111,6 +111,12 @@ Each slot is locked with `git worktree lock`, so a tool that deletes a worktree 
 ```toml
 [build]
 rustc-wrapper = "sccache"  # compiles each dependency once for every worktree
+
+# Optional faster linkers, if installed on your machine:
+# [target.x86_64-pc-windows-msvc]
+# linker = "lld-link"
+# [target.x86_64-unknown-linux-gnu]
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 ```
 
 `.cargo/config.toml` wins where both set a value, so this file can add settings but not change the repo's.

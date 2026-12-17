@@ -68,3 +68,66 @@ pub use text::Rope;
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};
 pub use worktree_files::WorktreeFiles;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn install_test_grammars() {
+    use std::sync::OnceLock;
+
+    use language::CompiledGrammar;
+
+    fn lookup(language: &str) -> Option<&'static CompiledGrammar> {
+        match language {
+            "javascript" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "javascript",
+                            arborium_javascript::language(),
+                            arborium_javascript::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            "json" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "json",
+                            arborium_json::language(),
+                            arborium_json::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            "rust" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "rust",
+                            arborium_rust::language(),
+                            arborium_rust::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            "typescript" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "typescript",
+                            arborium_typescript::language(),
+                            &arborium_typescript::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            _ => None,
+        }
+    }
+
+    language::install_grammars(lookup);
+}

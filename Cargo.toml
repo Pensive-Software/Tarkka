@@ -13,6 +13,7 @@ components = { path = "crates/components" }
 config = { path = "crates/config" }
 disk = { path = "crates/disk" }
 git = { path = "crates/git" }
+grammars = { path = "crates/grammars" }
 language = { path = "crates/language" }
 lsp = { path = "crates/lsp" }
 mock = { path = "crates/mock" }
@@ -54,23 +55,92 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0"
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }
 refineable = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }
 
+# `limited` keeps local variables and types for Tarkka's own crates in a debugger
+# while omitting duplicated type definitions from external crates like gpui.
+[profile.dev]
+debug = "limited"
+
+# Build scripts and proc-macros don't need debug info; skipping it avoids emitting
+# ~1 GB of build-script PDBs across the bundled grammars and speeds up cold builds.
+[profile.dev.build-override]
+debug = false
+
 # Line tables keep file and line numbers in backtraces through gpui, and
-# take far less disk than full debug info. Optimized dependencies make
-# `cargo mocks` about 8 times faster; Tarkka's own crates stay unoptimized,
-# so they still build fast.
+# take far less disk than full debug info. `opt-level = 1` keeps dependencies
+# fast enough for interactive dev while cutting LLVM compile time; hot pixel
+# and raster crates stay at 2 for `cargo mocks`, and heavy FFI/cold crates stay
+# at 0. Tarkka's own crates stay unoptimized, so they still build fast.
 [profile.dev.package."*"]
 debug = "line-tables-only"
-opt-level = 2
+opt-level = 1
 
-# The mock crate is the exception: it loops over every pixel of each render,
-# which takes longer unoptimized than drawing the render did.
+# Heavy non-rendering dependencies (Win32/Vulkan FFI bindings, serializers, TLS,
+# unused image codecs) gain nothing from LLVM optimization in dev builds.
+[profile.dev.package.windows]
+opt-level = 0
+[profile.dev.package.windows-core]
+opt-level = 0
+[profile.dev.package.ash]
+opt-level = 0
+[profile.dev.package.gpui_windows]
+opt-level = 0
+[profile.dev.package.toml]
+opt-level = 0
+[profile.dev.package.toml_edit]
+opt-level = 0
+[profile.dev.package.serde_json]
+opt-level = 0
+[profile.dev.package.rustls]
+opt-level = 0
+[profile.dev.package.ureq]
+opt-level = 0
+[profile.dev.package.zip]
+opt-level = 0
+[profile.dev.package.exr]
+opt-level = 0
+[profile.dev.package.tiff]
+opt-level = 0
+[profile.dev.package.gif]
+opt-level = 0
+[profile.dev.package.image-webp]
+opt-level = 0
+[profile.dev.package.zune-jpeg]
+opt-level = 0
+[profile.dev.package.moxcms]
+opt-level = 0
+[profile.dev.package.pxfm]
+opt-level = 0
+[profile.dev.package.schemars]
+opt-level = 0
+[profile.dev.package.chrono]
+opt-level = 0
+[profile.dev.package.proptest]
+opt-level = 0
+
+# Per-pixel mock rendering, PNG encoding, and software rasterization stay at
+# opt-level 2 so `cargo mocks` remains fast.
 [profile.dev.package.mock]
+opt-level = 2
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.png]
+opt-level = 2
+[profile.dev.package.fdeflate]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+[profile.dev.package.tiny-skia]
+opt-level = 2
+[profile.dev.package.resvg]
 opt-level = 2
 
 # Opt-in full debug info for dependencies, unoptimized so a debugger can step
 # through them. See CONTRIBUTING.md.
 [profile.debug-deps]
 inherits = "dev"
+debug = "full"
 
 [profile.debug-deps.package."*"]
 debug = "full"

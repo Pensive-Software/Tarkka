@@ -37,79 +37,58 @@ fn has_role(source: &str, spans: &[TokenSpan], needle: &str, role: TokenRole) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn bundled_queries_compile_and_are_reachable_through_the_registry() {
-    let registry = Registry::default();
-    let mut failed = Vec::new();
-    for &id in grammars::LANGUAGES {
-        if native::Native::new(id).is_none() {
-            eprintln!("incompatible query for {id}");
-            failed.push(id);
-        }
-        let registration = crate::catalog::registrations()
-            .into_iter()
-            .find(|entry| entry.id == id)
-            .unwrap();
-        let selection = registry.resolve(&format!("file.{}", registration.extensions[0]));
-        assert_eq!(selection.language.as_str(), id);
-        assert_eq!(selection.syntax.as_deref(), Some(TREE_SITTER));
-        assert_eq!(selection.semantic, None);
-    }
-    assert!(failed.is_empty(), "incompatible queries: {failed:?}");
-}
+fn install_test_grammars() {
+    use std::sync::OnceLock;
 
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn bundled_queries_respect_predicates() {
-    let registry = Registry::default();
-    for (path, source, expected, rejected) in [
-        (
-            "CMakeLists.txt",
-            "set(my_var value FOO)\n",
-            ("FOO", TokenRole::Constant),
-            ("value", TokenRole::Constant),
-        ),
-        (
-            "main.odin",
-            "package main\nCOUNT :: 1\nmain :: proc() { name := COUNT }\n",
-            ("COUNT", TokenRole::Constant),
-            ("name", TokenRole::Constant),
-        ),
-        (
-            "struct.mm",
-            "struct Example { int member; }; int local = 1;\n",
-            ("member", TokenRole::Property),
-            ("local", TokenRole::Property),
-        ),
-        (
-            "build.groovy",
-            "def local = 1\n",
-            ("local", TokenRole::Variable),
-            ("local", TokenRole::Parameter),
-        ),
-    ] {
-        let spans = tokens(
-            &mut SyntaxState::default(),
-            &snapshot(source),
-            &registry.resolve(path),
-        );
-        has_role(source, &spans, expected.0, expected.1);
-        let start = source.find(rejected.0).unwrap();
-        let end = start + rejected.0.len();
-        assert!(
-            !spans.iter().any(|span| span.role() == rejected.1
-                && span.bytes().start < end
-                && start < span.bytes().end),
-            "{path}: unexpected {:?} for {:?}: {spans:?}",
-            rejected.1,
-            rejected.0
-        );
+    fn lookup(language: &str) -> Option<&'static CompiledGrammar> {
+        match language {
+            "rust" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "rust",
+                            arborium_rust::language(),
+                            arborium_rust::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            "xml" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "xml",
+                            arborium_xml::language(),
+                            arborium_xml::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            "markdown" => {
+                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
+                GRAMMAR
+                    .get_or_init(|| {
+                        CompiledGrammar::new(
+                            "markdown",
+                            arborium_markdown::language(),
+                            arborium_markdown::HIGHLIGHTS_QUERY,
+                        )
+                    })
+                    .as_ref()
+            }
+            _ => None,
+        }
     }
+
+    install_grammars(lookup);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rust_precedence_and_hidden_multiline_context_are_preserved_in_byte_ranges() {
+    install_test_grammars();
     let source = format!(
         "#[doc = \"déjà\"]\r\nfn read(n: usize) -> bool {{\r\n/*{}\r\n still 🦀 a comment\r\n*/ n == 42 || true\r\n}}",
         " x".repeat(2048)
@@ -149,6 +128,7 @@ fn rust_precedence_and_hidden_multiline_context_are_preserved_in_byte_ranges() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn sparse_queries_skip_a_gap_that_would_exhaust_the_capture_budget() {
+    install_test_grammars();
     let first = "const FIRST: u32 = 1;\n";
     let last = "const LAST: u32 = 2;\n";
     let source = format!("{first}{}{last}", "// hidden\n".repeat(MAX_SPANS + 1));
@@ -178,6 +158,7 @@ fn sparse_queries_skip_a_gap_that_would_exhaust_the_capture_budget() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn xml_attributes_and_markdown_eof_use_source_bytes() {
+    install_test_grammars();
     let registry = Registry::default();
     for (path, source, expected) in [
         (
@@ -285,6 +266,7 @@ fn java_declarations_take_the_role_their_kind_and_modifiers_give() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn rust_traits_enums_and_associated_functions_without_self_take_their_roles() {
+    install_test_grammars();
     let source = "enum Shape { Unit }\n\
         struct Point;\n\
         trait Area { fn new() -> Self; fn area(&self) -> f64; fn scaled(self) -> Self { self } }\n\
@@ -390,6 +372,8 @@ fn java_block_comment_spans_reach_eof_until_the_comment_is_closed() {
 
 #[test]
 fn ordered_batches_and_missed_revisions_match_cold_tokens() {
+    #[cfg(not(target_arch = "wasm32"))]
+    install_test_grammars();
     let registry = Registry::default();
     let examples = [
         (

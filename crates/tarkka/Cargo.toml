@@ -22,6 +22,7 @@ ui.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 config.workspace = true
 git.workspace = true
+grammars.workspace = true
 image = { workspace = true, optional = true }
 lsp.workspace = true
 mock = { workspace = true, optional = true }

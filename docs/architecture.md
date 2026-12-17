@@ -6,12 +6,13 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 
 | Crate | Job | Depends on |
 |---|---|---|
-| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `config` and `lsp` on the desktop, `settings`, `theme`, `assets` |
+| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config` and `lsp` on the desktop, `settings`, `theme`, `assets` |
 | `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
 | `components` | Stateless building blocks that render from props and the theme. | `theme` |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
 | `text` | Immutable Rope snapshots, source stamps, validated byte coordinates and ordered edit records. No I/O or mutable document owner. | |
-| `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and desktop builds also include Tree-sitter grammars. | `text` |
+| `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and the Tree-sitter engine runs grammars supplied by `grammars` on desktop builds. | `text` |
+| `grammars` | Bundled Tree-sitter grammars and upstream highlight queries for desktop builds. Kept separate from `language` so test binaries outside `tarkka` and `grammars` don't link every grammar table. | `language` |
 | `git` | The Git backend, which runs the `git` command line. | `model`, `disk` |
 | `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
@@ -21,7 +22,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `text` and `language` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `text`, `language` and `grammars` also depends on `gpui`.
 
 `model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
 It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source

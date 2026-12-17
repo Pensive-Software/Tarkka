@@ -6,6 +6,11 @@ mod native;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use grammars::{LANGUAGES as TREE_SITTER_LANGUAGES, install as install_grammars};
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::CompiledGrammar;
+
 use std::{
     ops::Range,
     sync::{
