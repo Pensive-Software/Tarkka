@@ -20,6 +20,7 @@ pub struct TabBar {
     id: ElementId,
     tabs: Vec<Tab>,
     selected: Option<usize>,
+    quiet: bool,
     trailing: Option<AnyElement>,
     shift_closes: bool,
     on_select: Option<Callback<usize>>,
@@ -61,6 +62,7 @@ impl TabBar {
             id: id.into(),
             tabs: tabs.into_iter().collect(),
             selected: None,
+            quiet: false,
             trailing: None,
             shift_closes: true,
             on_select: None,
@@ -73,6 +75,12 @@ impl TabBar {
     /// The selected tab, scrolled into view whenever it changes.
     pub fn selected(mut self, selected: Option<usize>) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Outlines the selected tab rather than filling it, as the half of a split not used last does.
+    pub fn quiet(mut self, quiet: bool) -> Self {
+        self.quiet = quiet;
         self
     }
 
@@ -245,16 +253,12 @@ impl RenderOnce for TabBar {
         let tabs = self.tabs.into_iter().enumerate().map(|(index, tab)| {
             let hovered = tab.hovered || hovered == Some(index);
             let id = child_id(&self.id, format!("tab-{index}"));
-            render_tab(
-                id,
-                tab,
-                index,
-                self.selected == Some(index),
-                hovered,
-                &handlers,
-                cx,
-            )
-            .on_hover({
+            let selected = match self.selected == Some(index) {
+                false => Selected::No,
+                true if self.quiet => Selected::Outlined,
+                true => Selected::Filled,
+            };
+            render_tab(id, tab, index, selected, hovered, &handlers, cx).on_hover({
                 let kept = kept.clone();
                 move |&entered, _, cx| {
                     kept.update(cx, |kept, cx| {
@@ -339,11 +343,19 @@ struct Handlers {
     on_menu: Option<Callback<(usize, Point<Pixels>)>>,
 }
 
+/// How a tab shows that it's the selected one.
+#[derive(Clone, Copy, PartialEq)]
+enum Selected {
+    No,
+    Filled,
+    Outlined,
+}
+
 fn render_tab(
     id: ElementId,
     tab: Tab,
     index: usize,
-    selected: bool,
+    selected: Selected,
     hovered: bool,
     handlers: &Handlers,
     cx: &App,
@@ -351,12 +363,15 @@ fn render_tab(
     let theme = cx.theme();
     let colors = &theme.colors;
     let density = cx.density();
-    let (background, text, faint): (ColorRole, _, _) = if selected {
+    let outlined = selected == Selected::Outlined;
+    let (background, text, faint): (ColorRole, _, _) = if selected == Selected::Filled {
         (
             |colors| colors.surface_selected,
             colors.text_strong,
             colors.text_muted,
         )
+    } else if outlined && !hovered {
+        (|colors| colors.surface_app, colors.text, colors.text_muted)
     } else if hovered {
         (
             |colors| colors.surface_raised,
@@ -370,6 +385,7 @@ fn render_tab(
             colors.text_faint,
         )
     };
+    let selected = selected != Selected::No;
     let shows_close = hovered || (selected && !tab.unsaved);
     let close = div()
         .id(child_id(&id, "close"))
@@ -408,8 +424,15 @@ fn render_tab(
         .gap(dp(7.))
         .max_w(dp(200.))
         .h(density.row_height - dp(4.))
-        .pl(dp(9.))
-        .pr(dp(4.))
+        .map(|tab| match outlined {
+            // The outline takes the place of a point of padding, so the tab keeps its width.
+            true => tab
+                .pl(dp(8.))
+                .pr(dp(3.))
+                .border_1()
+                .border_color(colors.border),
+            false => tab.pl(dp(9.)).pr(dp(4.)),
+        })
         .rounded(density.radius_md)
         .bg(background(colors))
         .text_color(text)
@@ -499,6 +522,14 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         )
     }
 
+    /// The tab, selected in the half of a split not used last.
+    fn quiet(tab: Tab) -> AnyElement {
+        framed(
+            dp(220.),
+            TabBar::new("bar", [tab]).selected(Some(0)).quiet(true),
+        )
+    }
+
     #[derive(IntoElement)]
     struct Framed(theme::Dp, TabBar);
 
@@ -565,6 +596,11 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     (
                         "Selected, pointer on x",
                         alone(file("mod.rs").close_hovered(true), true),
+                    ),
+                    ("Selected in the other half", quiet(file("mod.rs"))),
+                    (
+                        "In the other half, hovered",
+                        quiet(file("mod.rs").hovered(true)),
                     ),
                     ("Unsaved", alone(file("mod.rs").unsaved(true), false)),
                     (
@@ -648,12 +684,12 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     }
 
     vec![
-        mock::Mock::component("tab_bar", "gallery", gallery).size(800., 1060.),
+        mock::Mock::component("tab_bar", "gallery", gallery).size(800., 1140.),
         mock::Mock::new("tab_bar", "dense", |_, cx| {
             cx.set_global(DensityPreset::Dense.density());
             mock::element_view(cx, gallery)
         })
-        .size(800., 1060.),
+        .size(800., 1140.),
     ]
 }
 

@@ -107,6 +107,115 @@ pub(crate) fn pick<T: Clone + 'static>(
     }
 }
 
+/// One action in an [`ActionMenu`](crate::ActionMenu) or a [`ContextMenu`](crate::ContextMenu).
+pub struct MenuAction {
+    icon: IconName,
+    label: SharedString,
+    enabled: bool,
+    why: Option<SharedString>,
+    divided: bool,
+}
+
+impl MenuAction {
+    pub fn new(icon: IconName, label: impl Into<SharedString>) -> Self {
+        Self {
+            icon,
+            label: label.into(),
+            enabled: true,
+            why: None,
+            divided: false,
+        }
+    }
+
+    /// Grays the action out and ignores clicks on it, with `why` under it.
+    pub fn unavailable(mut self, why: Option<impl Into<SharedString>>) -> Self {
+        self.why = why.map(Into::into);
+        self.enabled = self.why.is_none();
+        self
+    }
+
+    /// Grays the action out and ignores clicks on it unless `enabled`.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Puts a line above it, to start a group.
+    pub fn divided(mut self) -> Self {
+        self.divided = true;
+        self
+    }
+}
+
+impl<S: Into<SharedString>> From<(IconName, S)> for MenuAction {
+    fn from((icon, label): (IconName, S)) -> Self {
+        Self::new(icon, label)
+    }
+}
+
+/// The rows of `actions`, the one at `highlighted` filled, each with the id `id` gives its index.
+/// A click on one that's enabled is a [`pick`] of its index.
+pub(crate) fn action_rows(
+    actions: Vec<MenuAction>,
+    highlighted: Option<usize>,
+    id: impl Fn(usize) -> ElementId,
+    on_pick: &Option<Callback<usize>>,
+    on_close: &Option<Callback<()>>,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    for (index, action) in actions.into_iter().enumerate() {
+        if action.divided {
+            rows.push(menu_divider(cx));
+        }
+        rows.push(if action.enabled {
+            menu_row(
+                id(index),
+                Leading::Icon(action.icon),
+                highlighted == Some(index),
+                cx,
+            )
+            .child(action.label)
+            .on_click(pick(index, on_pick, on_close))
+            .into_any_element()
+        } else {
+            unavailable_row(id(index), action, cx)
+        });
+    }
+    rows
+}
+
+fn unavailable_row(id: ElementId, action: MenuAction, cx: &App) -> AnyElement {
+    let colors = &cx.theme().colors;
+    let density = cx.density();
+    let row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(density.row_height)
+        .px_2()
+        .whitespace_nowrap()
+        .text_color(colors.text_disabled)
+        .child(
+            Icon::new(action.icon)
+                .size(CHECK)
+                .color(colors.text_disabled),
+        )
+        .child(action.label);
+    // Under the label, past the icon and the gap after it.
+    let why = action.why.map(|why| {
+        div()
+            .pl(density.icon(CHECK) + dp(16.))
+            .pr_2()
+            .pb_1p5()
+            .mt_neg_1()
+            .typeset(density.small)
+            .text_color(colors.text_faint)
+            .child(why)
+    });
+    div().id(id).child(row).children(why).into_any_element()
+}
+
 /// What leads an option, in a column of its own so the labels line up.
 pub(crate) enum Leading {
     /// The current option, drawn in `text_strong`.

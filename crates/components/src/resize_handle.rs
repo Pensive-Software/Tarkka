@@ -1,5 +1,6 @@
-//! A strip along the inside of a panel's right edge that resizes the panel when dragged, and asks
-//! to reset it on a double-click. The edge lights up blue under the pointer and while dragged.
+//! A strip along the inside of a panel's right or bottom edge that resizes the panel when dragged,
+//! and asks to reset it on a double-click. The edge lights up blue under the pointer and while
+//! dragged.
 
 use gpui::{App, Context, CursorStyle, ElementId, Empty, Pixels, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, dp};
@@ -15,6 +16,7 @@ const GROUP: &str = "resize-handle";
 #[derive(IntoElement)]
 pub struct ResizeHandle {
     id: ElementId,
+    bottom: bool,
     lit: bool,
     on_resize: Option<Callback<Pixels>>,
     on_reset: Option<Callback<()>>,
@@ -34,10 +36,17 @@ impl ResizeHandle {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            bottom: false,
             lit: false,
             on_resize: None,
             on_reset: None,
         }
+    }
+
+    /// Puts it on the bottom edge instead of the right.
+    pub fn bottom(mut self) -> Self {
+        self.bottom = true;
+        self
     }
 
     /// Lights the edge as the pointer does.
@@ -46,7 +55,8 @@ impl ResizeHandle {
         self
     }
 
-    /// Called while it's dragged, with how far right of the edge the pointer is. Negative is left.
+    /// Called while it's dragged, with how far past the edge the pointer is: right of it, or below
+    /// it on the bottom edge. Negative is left or above.
     pub fn on_resize(mut self, handler: impl Fn(Pixels, &mut Window, &mut App) + 'static) -> Self {
         self.on_resize = Some(std::rc::Rc::new(handler));
         self
@@ -64,19 +74,32 @@ impl RenderOnce for ResizeHandle {
         let accent = cx.theme().colors.accent_solid;
         let id = self.id.clone();
         let selector = self.id.to_string();
-        div()
+        let bottom = self.bottom;
+        let handle = div()
             .id(self.id.clone())
             .debug_selector(|| selector)
             .group(GROUP)
             .occlude()
             .absolute()
-            .top_0()
-            .bottom_0()
             .right_0()
-            .w(GRAB)
+            .bottom_0()
             .flex()
-            .justify_end()
-            .cursor(CursorStyle::ResizeLeftRight)
+            .justify_end();
+        let handle = if bottom {
+            handle
+                .left_0()
+                .h(GRAB)
+                .flex_col()
+                .cursor(CursorStyle::ResizeUpDown)
+        } else {
+            handle.top_0().w(GRAB).cursor(CursorStyle::ResizeLeftRight)
+        };
+        let line = if bottom {
+            div().w_full().h(LINE)
+        } else {
+            div().h_full().w(LINE)
+        };
+        handle
             .on_drag(Dragged(self.id), |dragged, _, _, cx| {
                 cx.stop_propagation();
                 cx.new(|_| dragged.clone())
@@ -84,7 +107,12 @@ impl RenderOnce for ResizeHandle {
             .when_some(self.on_resize, |handle, handler| {
                 handle.on_drag_move::<Dragged>(move |event, window, cx| {
                     if event.drag(cx).0 == id {
-                        handler(event.event.position.x - event.bounds.right(), window, cx);
+                        let past = if bottom {
+                            event.event.position.y - event.bounds.bottom()
+                        } else {
+                            event.event.position.x - event.bounds.right()
+                        };
+                        handler(past, window, cx);
                     }
                 })
             })
@@ -96,20 +124,18 @@ impl RenderOnce for ResizeHandle {
                 })
             })
             .child(
-                div()
-                    .h_full()
-                    .w(LINE)
-                    .when(self.lit, |line| line.bg(accent))
+                line.when(self.lit, |line| line.bg(accent))
                     .group_hover(GROUP, |line| line.bg(accent))
                     .group_drag_over::<Dragged>(GROUP, |line| line.bg(accent)),
             )
     }
 }
 
-/// A stand-in panel with a handle on its edge.
+/// A stand-in panel with a handle on its right edge, or its bottom one.
 #[cfg(feature = "mocks")]
 #[derive(IntoElement)]
 struct MockPanel {
+    bottom: bool,
     lit: bool,
 }
 
@@ -117,14 +143,17 @@ struct MockPanel {
 impl RenderOnce for MockPanel {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
+        let handle = ResizeHandle::new("handle").lit(self.lit);
         div()
             .relative()
             .w(dp(160.))
             .h(dp(96.))
-            .border_r_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
-            .child(ResizeHandle::new("handle").lit(self.lit))
+            .map(|panel| match self.bottom {
+                true => panel.border_b_1().child(handle.bottom()),
+                false => panel.border_r_1().child(handle),
+            })
     }
 }
 
@@ -132,14 +161,15 @@ impl RenderOnce for MockPanel {
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("resize_handle", "gallery", || {
+            let panels = |bottom| {
+                [("At rest", false), ("Lit", true)]
+                    .map(|(label, lit)| (label, MockPanel { bottom, lit }.into_any_element()))
+            };
             crate::Gallery::new("ResizeHandle")
-                .section(
-                    "States",
-                    [("At rest", false), ("Lit", true)]
-                        .map(|(label, lit)| (label, MockPanel { lit }.into_any_element())),
-                )
+                .section("Right edge", panels(false))
+                .section("Bottom edge", panels(true))
                 .into_any_element()
         })
-        .size(480., 240.),
+        .size(480., 420.),
     ]
 }
