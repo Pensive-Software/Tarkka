@@ -11,30 +11,48 @@ use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, ScrollEvent,
     SharedString, Subscription, Window, div, prelude::*,
 };
-use model::{Desktop, Exit, Terminal, TerminalStatus};
+use model::{Desktop, Exit, Terminal, TerminalStatus, Terminals};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 pub(crate) use keys::bind_keys;
 
-use crate::view_callback;
+use crate::{project::TabItem, view_callback};
 
 pub(crate) struct TerminalView {
     terminal: Entity<Terminal>,
     focus_handle: FocusHandle,
     /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
     scrolled: f32,
-    _observed: Subscription,
+    /// Redraws it as the shell prints, and marks it used once it has the focus.
+    _subscriptions: [Subscription; 2],
 }
 
 impl TerminalView {
-    pub(crate) fn new(terminal: Entity<Terminal>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        terminal: Entity<Terminal>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
         let observed = cx.observe(&terminal, |_, _, cx| cx.notify());
+        let focused = cx.on_focus_in(&focus_handle, window, |this, _, cx| {
+            let terminal = this.terminal.clone();
+            Terminals::global(cx).update(cx, |terminals, cx| terminals.used(&terminal, cx));
+        });
         Self {
             terminal,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             scrolled: 0.,
-            _observed: observed,
+            _subscriptions: [observed, focused],
         }
+    }
+
+    pub(crate) fn terminal(&self) -> &Entity<Terminal> {
+        &self.terminal
+    }
+
+    fn title(&self, cx: &App) -> SharedString {
+        title(self.terminal.read(cx))
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -83,9 +101,8 @@ impl TerminalView {
     fn render_header(&self, ended: bool, cx: &mut Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let terminal = self.terminal.read(cx);
-        let title = terminal.title().unwrap_or_else(|| "Terminal".into());
-        let folder = Desktop::global(cx).shown(terminal.folder());
+        let title = self.title(cx);
+        let folder = Desktop::global(cx).shown(self.terminal.read(cx).folder());
         div()
             .flex()
             .flex_none()
@@ -117,6 +134,11 @@ impl TerminalView {
                 )
             })
     }
+}
+
+/// What runs in `terminal`, such as the command its shell runs, or else the shell.
+pub(crate) fn title(terminal: &Terminal) -> SharedString {
+    terminal.title().unwrap_or_else(|| "Terminal".into())
 }
 
 /// The line under an ended shell's output that says how it ended.
@@ -210,6 +232,22 @@ impl Render for TerminalView {
                             .child(ended)
                     })),
             )
+    }
+}
+
+impl TabItem for TerminalView {
+    fn label(&self, cx: &App) -> SharedString {
+        self.title(cx)
+    }
+
+    fn icon(&self) -> IconName {
+        IconName::SquareTerminal
+    }
+
+    /// Ends the shell once the time to undo passes.
+    fn closed(&mut self, cx: &mut Context<Self>) {
+        let terminal = self.terminal.clone();
+        Terminals::global(cx).update(cx, |terminals, cx| terminals.close(&terminal, cx));
     }
 }
 
