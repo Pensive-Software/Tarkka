@@ -2,7 +2,9 @@
 //! when it closes.
 
 use components::IconName;
-use gpui::{AnyView, App, Context, Entity, EntityId, Render, SharedString, Subscription, Task};
+use gpui::{
+    AnyView, App, Context, Entity, EntityId, FocusHandle, Render, SharedString, Subscription, Task,
+};
 use model::{FileKey, Load, Opened};
 
 use crate::editor::Place;
@@ -21,6 +23,11 @@ pub(crate) trait TabItem: Render {
 
     /// Called once the user closes its tab, such as to end a terminal's shell.
     fn closed(&mut self, _cx: &mut Context<Self>) {}
+
+    /// What takes the keyboard when its tab shows, if anything in it does.
+    fn focus(&self, _cx: &App) -> Option<FocusHandle> {
+        None
+    }
 }
 
 /// A [`TabItem`] whatever its type.
@@ -30,6 +37,7 @@ trait ItemHandle {
     fn icon(&self, cx: &App) -> IconName;
     fn unsaved(&self, cx: &App) -> bool;
     fn closed(&self, cx: &mut App);
+    fn focus(&self, cx: &App) -> Option<FocusHandle>;
     fn view(&self) -> AnyView;
 }
 
@@ -52,6 +60,10 @@ impl<T: TabItem> ItemHandle for Entity<T> {
 
     fn closed(&self, cx: &mut App) {
         self.update(cx, |item, cx| item.closed(cx));
+    }
+
+    fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.read(cx).focus(cx)
     }
 
     fn view(&self) -> AnyView {
@@ -146,6 +158,10 @@ impl ItemTab {
 
     pub fn closed(&self, cx: &mut App) {
         self.item.closed(cx)
+    }
+
+    pub fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.item.focus(cx)
     }
 
     pub fn view(&self) -> AnyView {

@@ -249,6 +249,10 @@ impl TabItem for TerminalView {
         let terminal = self.terminal.clone();
         Terminals::global(cx).update(cx, |terminals, cx| terminals.close(&terminal, cx));
     }
+
+    fn focus(&self, _: &App) -> Option<FocusHandle> {
+        Some(self.focus_handle.clone())
+    }
 }
 
 impl Focusable for TerminalView {

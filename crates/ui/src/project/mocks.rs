@@ -1,11 +1,13 @@
 //! One mock per board on the app shell canvas: the tarkka project's window in each state,
 //! built from the sample changes, then harbor's window partway through a merge.
 
+use std::sync::Arc;
+
 use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source,
-    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
+    FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source, Terminals,
+    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, FakePty, HARBOR, TARKKA},
     stash_conflicted,
 };
 use theme::{ActiveTheme, DensityPreset, Theme};
@@ -432,6 +434,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "split_terminal", |window, cx| {
+            framed(split_terminal, window, cx)
+        }),
         // The menu once split, on a tab of the half used last, which has two.
         mock_window::mock("project", "split_tab_menu", |window, cx| {
             framed(
@@ -744,7 +749,23 @@ fn split_log(
     view.split_tab(3, down, window, cx);
 }
 
-/// A tab that holds something besides a file, as the terminal and the log viewer will.
+/// Opens three uncommitted files, then a terminal on the sample shell with a command typed, and
+/// moves the terminal into a half of its own right of the files.
+fn split_terminal(view: &mut ProjectView, window: &mut Window, cx: &mut Context<ProjectView>) {
+    open_tabs(view, 3, 1, cx);
+    let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+    Terminals::set_global(terminals, cx);
+    view.open_terminal(window, cx);
+    let terminal = view
+        .shown_terminal(cx)
+        .expect("the sample shell is available");
+    terminal.update(cx, |terminal, cx| {
+        terminal.write(b"cargo test palette\r", cx)
+    });
+    view.split_tab(3, false, window, cx);
+}
+
+/// A tab that holds something besides a file, as the log viewer will.
 struct Log;
 
 impl Render for Log {

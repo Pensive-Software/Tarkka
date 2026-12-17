@@ -68,7 +68,7 @@ impl ProjectView {
 
     /// The view in the tab that shows `terminal`, if one does.
     fn terminal_tab(&self, terminal: &Entity<Terminal>, cx: &App) -> Option<Entity<TerminalView>> {
-        (self.tabs.iter())
+        (self.tabs_of_both_halves())
             .filter_map(terminal_view)
             .find(|view| view.read(cx).terminal() == terminal)
     }

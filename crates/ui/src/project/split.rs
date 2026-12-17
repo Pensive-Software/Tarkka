@@ -6,8 +6,8 @@ use std::{cell::Cell, mem, rc::Rc};
 
 use components::ConfirmState;
 use gpui::{
-    AnyElement, Bounds, Context, Entity, Focusable, Pixels, Subscription, Task, Window, canvas,
-    div, prelude::*, relative,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Task,
+    Window, canvas, div, prelude::*, relative,
 };
 use model::FileKey;
 use settings::Settings;
@@ -111,9 +111,7 @@ impl ProjectView {
             None => self.tabs.push(tab),
         };
         self.select_tab(index, cx);
-        if let TabId::File(_) = id {
-            window.focus(&self.editor.focus_handle(cx), cx);
-        }
+        window.focus(&self.shown_focus(cx), cx);
     }
 
     /// Makes the other half the one used last.
@@ -212,13 +210,19 @@ impl ProjectView {
     pub(super) fn refocus_after_join(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
         cx.on_focus_lost(window, |this, window, cx| {
             if mem::take(&mut this.joined) {
-                let shown = match this.tabs.selected() {
-                    Some(Tab::File(_)) => this.editor.focus_handle(cx),
-                    Some(Tab::Item(_)) | None => this.focus_handle.clone(),
-                };
-                window.focus(&shown, cx);
+                window.focus(&this.shown_focus(cx), cx);
             }
         })
+    }
+
+    /// What takes the keyboard for the tab this half shows: the editor for a file, or else what
+    /// the tab's item offers, or the view.
+    fn shown_focus(&self, cx: &App) -> FocusHandle {
+        match self.tabs.selected() {
+            Some(Tab::File(_)) => self.editor.focus_handle(cx),
+            Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
+            None => self.focus_handle.clone(),
+        }
     }
 
     fn swap_halves(&mut self) {
@@ -242,6 +246,12 @@ impl ProjectView {
             &mut other.conflict_sides_read,
         );
         split.other_first = !split.other_first;
+    }
+
+    /// The tabs of the half used last, then those of the other half.
+    pub(super) fn tabs_of_both_halves(&self) -> impl Iterator<Item = &Tab> {
+        let other = self.split.iter().flat_map(|split| split.other.tabs.iter());
+        self.tabs.iter().chain(other)
     }
 
     /// Whether the view is split, as a tab's menu asks.
@@ -334,10 +344,16 @@ impl ProjectView {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::{
+        path::{Path, PathBuf},
+        sync::Arc,
+    };
 
     use gpui::{TestAppContext, VisualTestContext};
-    use model::{Source, fixtures::TARKKA_ROOT};
+    use model::{
+        Source, Terminals,
+        fixtures::{FakePty, TARKKA_ROOT},
+    };
 
     use super::*;
     use crate::test_support::{click, project_window_on};
@@ -475,6 +491,36 @@ mod tests {
         let [used, _] = halves(&view, cx);
         assert_eq!(used, [&paths[2], &paths[0], &paths[1]].map(Clone::clone));
         assert_eq!(shown(&view, cx), Some(paths[2].clone()));
+    }
+
+    #[gpui::test]
+    async fn a_terminal_in_the_other_half_shows_there_rather_than_in_a_new_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, cx) = three_open(cx).await;
+        cx.update(|_, cx| {
+            let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+            Terminals::set_global(terminals, cx);
+        });
+        view.update_in(cx, |view, window, cx| view.open_terminal(window, cx));
+        cx.run_until_parked();
+        let terminal = view.read_with(cx, |view, cx| view.shown_terminal(cx).unwrap());
+        split(&view, 3, cx);
+        let focused = view.update_in(cx, |view, window, cx| {
+            view.shown_focus(cx).is_focused(window)
+        });
+        assert!(focused, "the terminal moved with the focus");
+
+        view.update(cx, |view, cx| view.use_other_half(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.show_terminal(terminal.clone(), window, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            let items = view.tabs_of_both_halves();
+            assert_eq!(items.filter(|tab| matches!(tab, Tab::Item(_))).count(), 1);
+            assert_eq!(view.shown_terminal(cx), Some(terminal));
+        });
     }
 
     #[gpui::test]
