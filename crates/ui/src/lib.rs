@@ -23,13 +23,6 @@ mod setting_control;
 mod settings;
 mod shortcut;
 mod smooth_scroll;
-#[cfg_attr(
-    not(feature = "mocks"),
-    expect(
-        dead_code,
-        reason = "only mocks show one until the title bar button (PEN-112) opens it"
-    )
-)]
 mod terminal;
 #[cfg(test)]
 mod test_support;

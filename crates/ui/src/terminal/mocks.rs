@@ -44,7 +44,7 @@ fn shell(folder: &str, typed: &str, focused: bool, window: &mut Window, cx: &mut
         })
         .expect("the sample shell is available");
     terminal.update(cx, |terminal, cx| terminal.write(typed.as_bytes(), cx));
-    let view = cx.new(|cx| TerminalView::new(terminal, cx));
+    let view = cx.new(|cx| TerminalView::new(terminal, window, cx));
     if focused {
         window.focus(&view.focus_handle(cx), cx);
     }

@@ -46,6 +46,7 @@ mod stepper;
 mod tab_bar;
 mod tab_strip;
 mod tag;
+mod terminal_button;
 #[cfg(feature = "mocks")]
 mod theme_gallery;
 mod timeline_row;
@@ -108,6 +109,7 @@ pub use stepper::Stepper;
 pub use tab_bar::{Tab, TabBar};
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
+pub use terminal_button::{TerminalAction, TerminalButton, TerminalChoice};
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
 pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
@@ -169,6 +171,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         stepper::mocks(),
         activity::mocks(),
         run_button::mocks(),
+        terminal_button::mocks(),
         scroll_to_change::mocks(),
         tab_strip::mocks(),
         tab_bar::mocks(),

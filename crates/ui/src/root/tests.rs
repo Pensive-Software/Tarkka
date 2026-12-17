@@ -1118,7 +1118,9 @@ fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
 fn escape_closes_the_run_picker_and_gives_the_focus_back(cx: &mut TestAppContext) {
     let (view, cx) = active_window(cx);
     let before = cx.update(|window, cx| window.focused(cx)).unwrap();
-    view.update_in(cx, |tarkka, window, cx| tarkka.open_popover((), window, cx));
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.open_popover(ButtonMenu::Run, window, cx)
+    });
     cx.run_until_parked();
     assert!(menu_open(&view, cx));
 

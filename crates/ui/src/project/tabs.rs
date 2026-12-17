@@ -2,7 +2,7 @@
 //! when it closes.
 
 use components::IconName;
-use gpui::{AnyView, App, Entity, EntityId, Render, SharedString, Subscription, Task};
+use gpui::{AnyView, App, Context, Entity, EntityId, Render, SharedString, Subscription, Task};
 use model::{FileKey, Load, Opened};
 
 use crate::editor::Place;
@@ -18,6 +18,9 @@ pub(crate) trait TabItem: Render {
     fn unsaved(&self, _cx: &App) -> bool {
         false
     }
+
+    /// Called once the user closes its tab, such as to end a terminal's shell.
+    fn closed(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// A [`TabItem`] whatever its type.
@@ -26,6 +29,7 @@ trait ItemHandle {
     fn label(&self, cx: &App) -> SharedString;
     fn icon(&self, cx: &App) -> IconName;
     fn unsaved(&self, cx: &App) -> bool;
+    fn closed(&self, cx: &mut App);
     fn view(&self) -> AnyView;
 }
 
@@ -44,6 +48,10 @@ impl<T: TabItem> ItemHandle for Entity<T> {
 
     fn unsaved(&self, cx: &App) -> bool {
         self.read(cx).unsaved(cx)
+    }
+
+    fn closed(&self, cx: &mut App) {
+        self.update(cx, |item, cx| item.closed(cx));
     }
 
     fn view(&self) -> AnyView {
@@ -134,6 +142,10 @@ impl ItemTab {
 
     pub fn unsaved(&self, cx: &App) -> bool {
         self.item.unsaved(cx)
+    }
+
+    pub fn closed(&self, cx: &mut App) {
+        self.item.closed(cx)
     }
 
     pub fn view(&self) -> AnyView {
