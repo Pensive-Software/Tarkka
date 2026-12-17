@@ -9,7 +9,7 @@ use gpui::{Action, AnyElement, App, Context, div, prelude::*};
 use model::{DocumentEvent, FileChange, FileKey, Source};
 use theme::{ActiveTheme, dp};
 
-use super::ProjectView;
+use super::{ProjectView, tabs::TabId};
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, ConflictStep, NextConflict, PreviousConflict},
     shortcut::shortcut,
@@ -118,11 +118,13 @@ impl ProjectView {
                 // A failure is reported, and the conflicts show inline without the sides.
                 let sides = read.await.ok().flatten();
                 this.update(cx, |this, cx| {
-                    if this.selected() == Some(&of) {
-                        this.editor
-                            .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
-                    }
-                    this.conflict_sides_read = Some(of);
+                    this.in_half_with(&TabId::File(of.clone()), |this| {
+                        if this.selected() == Some(&of) {
+                            this.editor
+                                .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
+                        }
+                        this.conflict_sides_read = Some(of);
+                    });
                     cx.notify();
                 })
                 .ok();

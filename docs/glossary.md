@@ -18,6 +18,7 @@ Words that mean something specific in Tarkka. Where a term also exists in GPUI o
 | Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call them on a sample worktree or config folder. |
 | Document | A changed file open in the main view, in `model`: its text and the committed text it's compared with. An uncommitted file's document edits and saves. A commit's is read-only. |
 | Tab | Something open in the main view: a file, or a view of another kind such as the terminal. A file's tab holds its document open until the tab closes. |
+| Half | One side of the main view once a tab's menu splits it, with its own tabs and editor. There are only ever two, and files selected in a panel open in the half used last. Not a pane, which is one of the conflict editor's three columns. |
 | Language server | A program that analyzes a language, such as rust-analyzer, which Tarkka talks to over the Language Server Protocol. One runs for each worktree and language it covers. It reports diagnostics, inlay hints, semantic tokens, hovers and where symbols are defined for the uncommitted files open there. |
 | Diagnostic | A problem a language server reports in a file, such as an error or a warning, with the bytes it's about. The editor underlines it and the hover card shows its message. |
 | Inlay hint | Text a language server asks the editor to show in a line without it being in the file, such as a binding's inferred type. It's anchored text in the line's `DisplayLine`. |

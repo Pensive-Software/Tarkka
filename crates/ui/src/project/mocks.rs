@@ -418,6 +418,45 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "split_right", |window, cx| {
+            framed(
+                |view, window, cx| split_log(view, false, window, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "split_down", |window, cx| {
+            framed(
+                |view, window, cx| split_log(view, true, window, cx),
+                window,
+                cx,
+            )
+        }),
+        // The menu once split, on a tab of the half used last, which has two.
+        mock_window::mock("project", "split_tab_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    split_log(view, false, window, cx);
+                    view.use_half_with(&super::tabs::TabId::File(FileKey {
+                        source: Source::Uncommitted,
+                        path: view.changes(cx).uncommitted[0].path.clone(),
+                    }));
+                    view.show_tab_menu(1, at(window, 520., 56.), Some(4), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        // A half's only tab can't leave it.
+        mock_window::mock("project", "tab_menu_alone", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    view.show_tab_menu(0, at(window, 440., 56.), None, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "renamed_and_conflicted", |window, cx| {
             mock_window::tarkka(Some(HARBOR), window, cx).into()
         }),
@@ -689,6 +728,20 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
         }
     }
     view.select_uncommitted(selected, cx);
+}
+
+/// Opens three uncommitted files and the log, then moves the log into a half of its own, right
+/// of the files or below them.
+fn split_log(
+    view: &mut ProjectView,
+    down: bool,
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    open_tabs(view, 3, 1, cx);
+    let log = cx.new(|_| Log);
+    view.open_tab(log, cx);
+    view.split_tab(3, down, window, cx);
 }
 
 /// A tab that holds something besides a file, as the terminal and the log viewer will.
