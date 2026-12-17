@@ -1128,3 +1128,35 @@ fn escape_closes_the_run_picker_and_gives_the_focus_back(cx: &mut TestAppContext
     assert!(!menu_open(&view, cx));
     cx.update(|window, _| assert!(before.is_focused(window)));
 }
+
+/// An active window on the tarkka sample, with the sample shell shown and focused in a terminal.
+fn terminal_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        let terminals =
+            cx.new(|_| model::Terminals::new(Some(Arc::new(fixtures::FakePty::default()))));
+        model::Terminals::set_global(terminals, cx);
+    });
+    let (view, cx) = active_window(cx);
+    let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
+    project.update_in(cx, |project, window, cx| {
+        project.show_last_terminal(window, cx)
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[gpui::test]
+fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppContext) {
+    use crate::terminal::options::{CTRL_KEYS, CtrlKeys};
+
+    let (view, cx) = terminal_window(cx);
+    cx.simulate_keystrokes("ctrl-g");
+    assert!(
+        !palette_open(&view, cx),
+        "Go to line opened instead of the shell getting it"
+    );
+
+    cx.update(|_, cx| CTRL_KEYS.set(CtrlKeys::Tarkka, cx));
+    cx.simulate_keystrokes("ctrl-g");
+    assert!(palette_open(&view, cx), "Go to line didn't open");
+}

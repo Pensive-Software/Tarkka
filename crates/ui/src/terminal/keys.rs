@@ -1,7 +1,7 @@
 //! The keys a terminal takes from the app, and the bytes it sends a program for each keystroke,
 //! as xterm sends them.
 
-use gpui::{App, Keystroke, NoAction, actions};
+use gpui::{App, Keystroke, actions};
 
 use crate::key_binding;
 
@@ -16,12 +16,22 @@ pub(crate) fn bind_keys(cx: &mut App) {
         return;
     }
     cx.bind_keys([key_binding("ctrl-shift-v", Paste, context, cx)]);
-    // Elsewhere the app's shortcuts take Ctrl, and these are a shell's: tmux's prefix, killing
-    // the rest of the line, running a command from history and cancelling a search.
-    cx.bind_keys(
-        ["ctrl-b", "ctrl-k", "ctrl-o", "ctrl-g"]
-            .map(|keys| key_binding(keys, NoAction, context, cx)),
-    );
+}
+
+/// Whether the shell gets `keystroke` before Tarkka's shortcuts, under Shell first: any Ctrl key
+/// but Ctrl Shift with a character, which stays with Tarkka.
+pub(super) fn shell_first(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    modifiers.control
+        && !modifiers.platform
+        && !modifiers.function
+        && !ctrl_shift_character(keystroke)
+}
+
+/// Ctrl Shift with a character, such as Ctrl Shift C, which never reaches the shell as plain Ctrl.
+fn ctrl_shift_character(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    modifiers.control && modifiers.shift && keystroke.key.chars().count() == 1
 }
 
 /// What to send for `keystroke`, or None for one the app keeps, such as one with Cmd.
@@ -29,7 +39,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// End send different bytes.
 pub(super) fn bytes(keystroke: &Keystroke, application_cursor: bool) -> Option<Vec<u8>> {
     let modifiers = &keystroke.modifiers;
-    if modifiers.platform || modifiers.function {
+    if modifiers.platform || modifiers.function || ctrl_shift_character(keystroke) {
         return None;
     }
     // xterm numbers a combination as 1 plus 1 for Shift, 2 for Alt and 4 for Ctrl.
@@ -170,7 +180,26 @@ mod tests {
     }
 
     #[test]
-    fn the_app_keeps_cmd() {
+    fn the_app_keeps_cmd_and_ctrl_shift_characters() {
         assert_eq!(sent("cmd-v"), None);
+        assert_eq!(sent("ctrl-shift-c"), None);
+        assert_eq!(sent("ctrl-shift-left").as_deref(), Some("\x1b[1;6D"));
+    }
+
+    #[test]
+    fn under_shell_first_the_shell_gets_ctrl_keys_but_ctrl_shift_characters() {
+        let shell_first = |keys: &'static str| shell_first(&Keystroke::parse(keys).unwrap());
+        for keys in [
+            "ctrl-p",
+            "ctrl-enter",
+            "ctrl-,",
+            "ctrl-0",
+            "ctrl-shift-left",
+        ] {
+            assert!(shell_first(keys), "{keys}");
+        }
+        for keys in ["ctrl-shift-c", "ctrl-shift-v", "p", "alt-p", "cmd-p"] {
+            assert!(!shell_first(keys), "{keys}");
+        }
     }
 }

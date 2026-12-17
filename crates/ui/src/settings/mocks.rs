@@ -29,6 +29,8 @@ const GIT: Spot = Spot {
     category: 5,
     page: 0,
 };
+/// The Terminal category, last on the rail, which only an app that can run a shell declares.
+const TERMINAL: usize = 7;
 /// Appearance's Size page.
 const SIZE: Spot = Spot {
     category: 0,
@@ -148,6 +150,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     view.jump_to(
                         Spot {
                             category: EDITOR,
+                            page: 0,
+                        },
+                        None,
+                        cx,
+                    )
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "terminal", |w, cx| {
+            crate::declare_terminal_settings(cx);
+            window(
+                |view, cx| {
+                    view.jump_to(
+                        Spot {
+                            category: TERMINAL,
                             page: 0,
                         },
                         None,
