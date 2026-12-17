@@ -62,7 +62,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
-pub use action_menu::{ActionMenu, MenuAction};
+pub use action_menu::ActionMenu;
 pub use activity::Activity;
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
@@ -88,7 +88,7 @@ pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use kbd::Kbd;
 pub use list_row::ListRow;
-pub use menu::{MENU_CONTEXT, Opened};
+pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
