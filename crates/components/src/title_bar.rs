@@ -1,6 +1,6 @@
 //! The title bar Tarkka draws: project › branch and the worktree count on the left, each opening
-//! a menu under it, and background work, the notice badge, the Run button and the window
-//! controls, with the empty space dragging the window.
+//! a menu under it, and background work, the notice badge, the Terminal and Run buttons and the
+//! window controls, with the empty space dragging the window.
 
 use std::time::Duration;
 
@@ -65,6 +65,7 @@ pub struct TitleBar {
     restricted: bool,
     on_restricted: Option<Callback<()>>,
     activity: Option<AnyElement>,
+    terminal: Option<AnyElement>,
     run: Option<AnyElement>,
     settings_open: bool,
 }
@@ -95,6 +96,7 @@ impl TitleBar {
             restricted: false,
             on_restricted: None,
             activity: None,
+            terminal: None,
             run: None,
             settings_open: false,
         }
@@ -175,6 +177,12 @@ impl TitleBar {
     /// Background work, left of the badge. Nothing shows there while idle.
     pub fn activity(mut self, activity: impl IntoElement) -> Self {
         self.activity = Some(activity.into_any_element());
+        self
+    }
+
+    /// The Terminal button, just before Run.
+    pub fn terminal(mut self, terminal: impl IntoElement) -> Self {
+        self.terminal = Some(terminal.into_any_element());
         self
     }
 
@@ -457,6 +465,7 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .children(self.activity)
                     .children(badge)
+                    .children(self.terminal)
                     .children(self.run)
                     .children(controls),
             )

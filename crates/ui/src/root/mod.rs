@@ -9,6 +9,7 @@ mod mock_mode;
 mod mocks;
 mod removal;
 mod screen;
+mod terminal_button;
 #[cfg(test)]
 mod tests;
 pub(crate) mod window;
@@ -98,6 +99,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq)]
 struct RunControl;
 
+/// The title bar button whose menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonMenu {
+    Terminals,
+    Run,
+}
+
 pub struct Tarkka {
     projects: Entity<Projects>,
     screen: Screen,
@@ -106,8 +114,8 @@ pub struct Tarkka {
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
-    /// The Run button's picker.
-    run_menu: Popover<()>,
+    /// The Terminal button's menu or the Run button's picker.
+    button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
     /// New repositories this window asked for, until Git has made them.
     creating: Vec<PathBuf>,
@@ -207,7 +215,7 @@ impl Tarkka {
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
-            run_menu: Popover::default(),
+            button_menu: Popover::default(),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
             made_claims: Vec::new(),
@@ -830,6 +838,7 @@ impl Tarkka {
         let restricted =
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();
         let title_bar = title_bar
+            .when_some(self.terminal_button(shown, cx), TitleBar::terminal)
             .run(self.run_button(shown, cx))
             .restricted(restricted)
             .on_restricted(view_callback(cx, |this: &mut Self, window, cx| {
@@ -867,9 +876,9 @@ impl Tarkka {
             .collect();
         let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
         RunButton::new(choices, selected)
-            .opened(self.run_menu.opened(&()))
+            .opened(self.button_menu.opened(&ButtonMenu::Run))
             .on_open(view_callback(cx, |this: &mut Self, window, cx| {
-                this.open_popover((), window, cx)
+                this.open_popover(ButtonMenu::Run, window, cx)
             }))
             .on_close(popover::dismiss(cx))
             .notice(
@@ -1108,8 +1117,8 @@ impl Focusable for Tarkka {
     }
 }
 
-impl PopoverHost<()> for Tarkka {
-    fn popover(&mut self) -> &mut Popover<()> {
-        &mut self.run_menu
+impl PopoverHost<ButtonMenu> for Tarkka {
+    fn popover(&mut self) -> &mut Popover<ButtonMenu> {
+        &mut self.button_menu
     }
 }

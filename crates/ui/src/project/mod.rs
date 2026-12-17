@@ -26,6 +26,7 @@ mod stash;
 mod tab_menu;
 pub(crate) mod tab_options;
 mod tabs;
+mod terminals;
 mod tree;
 mod tree_menu;
 mod undo_line;
@@ -773,7 +774,9 @@ impl ProjectView {
             .map(|(index, _)| index)
             .collect();
         for &index in closing.iter().rev() {
-            self.tabs.close(index);
+            if let Tab::Item(item) = self.tabs.close(index) {
+                item.closed(cx);
+            }
         }
         if self.tabs.selected().map(Tab::id) == shown {
             return cx.notify();
@@ -795,10 +798,6 @@ impl ProjectView {
 
     /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
     /// it has one.
-    #[cfg_attr(
-        not(any(test, feature = "mocks")),
-        expect(dead_code, reason = "the terminal (PEN-112) is the first to open one")
-    )]
     pub(crate) fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
         self.emptied = false;
         self.use_half_with(&TabId::Item(item.entity_id()));

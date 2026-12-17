@@ -26,6 +26,7 @@ pub enum TextRole {
     Small,
     Label,
     Code,
+    Terminal,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray, IntoStaticStr)]
@@ -56,6 +57,9 @@ pub struct Density {
     pub label: TextSize,
     /// Code text. Its line height is also the diff line height.
     pub code: TextSize,
+    /// A terminal's text, whose lines sit closer than code's so the box-drawing characters that
+    /// programs such as htop draw borders with meet.
+    pub terminal: TextSize,
     /// List rows such as files and commits.
     pub row_height: Dp,
     pub row_padding: Dp,
@@ -86,6 +90,7 @@ impl DensityPreset {
                 small: text(13., 18., FontWeight::NORMAL),
                 label: text(12., 16., FontWeight::MEDIUM),
                 code: text(14., 22., FontWeight::NORMAL),
+                terminal: text(14., 18., FontWeight::NORMAL),
                 row_height: dp(30.),
                 row_padding: dp(13.),
                 row_gap: dp(11.),
@@ -104,6 +109,7 @@ impl DensityPreset {
                 small: text(12., 16., FontWeight::NORMAL),
                 label: text(11., 16., FontWeight::MEDIUM),
                 code: text(12., 18., FontWeight::NORMAL),
+                terminal: text(12., 16., FontWeight::NORMAL),
                 row_height: dp(24.),
                 row_padding: dp(8.),
                 row_gap: dp(8.),
@@ -128,6 +134,7 @@ impl Density {
             TextRole::Small => self.small,
             TextRole::Label => self.label,
             TextRole::Code => self.code,
+            TextRole::Terminal => self.terminal,
         }
     }
 

@@ -23,6 +23,7 @@ mod setting_control;
 mod settings;
 mod shortcut;
 mod smooth_scroll;
+mod terminal;
 #[cfg(test)]
 mod test_support;
 mod text_editing;
@@ -70,6 +71,7 @@ fn bind_keys(cx: &mut App) {
     project::bind_keys(cx);
     root::bind_keys(cx);
     settings::bind_keys(cx);
+    terminal::bind_keys(cx);
     #[cfg(feature = "mocks")]
     mock_browser::bind_keys(cx);
 }
@@ -146,6 +148,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         project::mocks(),
         editor::mocks::mocks(),
         settings::mocks(),
+        terminal::mocks::mocks(),
         notices::mocks(),
         mock_browser::mocks(),
     ]

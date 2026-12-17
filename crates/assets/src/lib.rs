@@ -94,6 +94,7 @@ const FILES: &[(&str, &[u8])] = bundled![
     "icons/settings.svg",
     "icons/shield-off.svg",
     "icons/square.svg",
+    "icons/square-terminal.svg",
     "icons/trash-2.svg",
     "icons/triangle-alert.svg",
     "icons/window-close.svg",

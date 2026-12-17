@@ -35,12 +35,17 @@ impl Terminals {
 
     /// The app's terminals, made with none available on first use.
     pub fn global(cx: &mut App) -> Entity<Self> {
-        if let Some(terminals) = cx.try_global::<GlobalTerminals>() {
-            return terminals.0.clone();
+        if let Some(terminals) = Self::try_global(cx) {
+            return terminals;
         }
         let terminals = cx.new(|_| Self::default());
         Self::set_global(terminals.clone(), cx);
         terminals
+    }
+
+    /// The app's terminals, unless none were made yet.
+    pub fn try_global(cx: &App) -> Option<Entity<Self>> {
+        Some(cx.try_global::<GlobalTerminals>()?.0.clone())
     }
 
     pub fn set_global(terminals: Entity<Self>, cx: &mut App) {

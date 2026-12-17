@@ -1,20 +1,23 @@
 //! The root view's mocks: the first window waiting at launch, the landing screen, a project, and
-//! the command palette, the title bar's menus and the trust dialog over them.
+//! the command palette, the title bar's menus and the trust dialog over them, and a terminal in
+//! the main view.
 
 use std::sync::Arc;
 
 use gpui::{AnyView, App, AppContext as _, Context, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, TrustedRepositories,
-    fixtures::{self, FakeGit, HARBOR, TARKKA},
+    ProjectId, Projects, Terminals, TrustedRepositories,
+    fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
 
-use super::{Launch, RunControl, Screen, Tarkka};
+use super::{ButtonMenu, Launch, RunControl, Screen, Tarkka};
 use crate::{
     mock_window,
     palette::{Keyword, PaletteView, Tab, TitleMenu},
+    popover::PopoverHost,
+    project::tab_options::{TABS, TabsMode},
 };
 
 /// Makes ~ the home folder, where the samples live, so the Projects folder is beside them.
@@ -86,6 +89,37 @@ fn title_menu(
     });
     // After the palette hears its query was cleared, which puts the selection back on top.
     cx.defer(move |cx| palette.update(cx, setup));
+    view.into()
+}
+
+/// The tarkka project's window under the `mode` Tabs setting, where the title bar's button
+/// started the sample shell after a file was opened, and `cargo test` was typed in it. Then
+/// `setup` sets it up further.
+fn terminal(
+    mode: TabsMode,
+    setup: fn(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    TABS.set(mode, cx);
+    let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+    Terminals::set_global(terminals, cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        let project = tarkka
+            .project_view()
+            .expect("the window opens on a project");
+        project.update(cx, |project, cx| {
+            project.select_uncommitted(1, cx);
+            project.show_last_terminal(window, cx);
+            if let Some(terminal) = project.shown_terminal(cx) {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.write(b"cargo test palette\r", cx)
+                });
+            }
+        });
+        setup(tarkka, window, cx);
+    });
     view.into()
 }
 
@@ -164,6 +198,33 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 tarkka.run_notice.show_lasting(RunControl, notice);
             });
             view.into()
+        }),
+        mock_window::mock("root", "terminal", |w, cx| {
+            terminal(TabsMode::PerFile, |_, _, _| {}, w, cx)
+        }),
+        mock_window::mock("root", "terminal_tabs_off", |w, cx| {
+            terminal(TabsMode::Off, |_, _, _| {}, w, cx)
+        }),
+        // A file opened after the terminal, which keeps running in its tab.
+        mock_window::mock("root", "terminal_then_file", |w, cx| {
+            let open_file = |tarkka: &mut Tarkka, _: &mut Window, cx: &mut Context<Tarkka>| {
+                let project = tarkka
+                    .project_view()
+                    .expect("the window opens on a project");
+                project.update(cx, |project, cx| project.select_uncommitted(2, cx));
+            };
+            terminal(TabsMode::PerFile, open_file, w, cx)
+        }),
+        // A second terminal started, and the menu open over it.
+        mock_window::mock("root", "terminal_menu", |w, cx| {
+            let open_menu = |tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>| {
+                let project = tarkka
+                    .project_view()
+                    .expect("the window opens on a project");
+                project.update(cx, |project, cx| project.open_terminal(window, cx));
+                tarkka.open_popover(ButtonMenu::Terminals, window, cx);
+            };
+            terminal(TabsMode::PerFile, open_menu, w, cx)
         }),
         mock_window::mock("root", "palette", |w, cx| {
             window(Some(TARKKA), Some(Tab::All), untouched, w, cx)

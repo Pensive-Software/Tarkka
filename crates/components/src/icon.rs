@@ -80,6 +80,7 @@ pub enum IconName {
     Settings,
     ShieldOff,
     Square,
+    SquareTerminal,
     #[strum(serialize = "trash-2")]
     Trash2,
     TriangleAlert,

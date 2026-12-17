@@ -1,5 +1,6 @@
 //! A PTY backend whose shell is a script, so tests and mocks run one with no process. It echoes
-//! what's typed as a terminal does, and knows `echo`, `pwd`, `stty size` and `exit`.
+//! what's typed as a terminal does, and knows `echo`, `pwd`, `stty size` and `exit`, and prints a
+//! sample run with a failing test for `cargo test`.
 
 use std::{
     path::{Path, PathBuf},
@@ -13,7 +14,32 @@ use crate::{Exit, FixtureGap, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 
 use super::{HARBOR_ROOT, TARKKA_ROOT};
 
-const PROMPT: &str = "❯ ";
+const PROMPT: &str = "\x1b[32m❯\x1b[0m ";
+
+/// What `cargo test` prints, in color: one of four tests fails.
+const CARGO_TEST: &str = "\
+\x1b[1;32m   Compiling\x1b[0m components v0.1.0 (~/Projects/tarkka/crates/components)\r
+\x1b[1;32m    Finished\x1b[0m `test` profile [unoptimized + debuginfo] target(s) in 4.21s\r
+\x1b[1;32m     Running\x1b[0m unittests src/lib.rs (target/debug/deps/components-3f2a91c0)\r
+\r
+running 4 tests\r
+test palette::tests::matches_are_highlighted ... \x1b[32mok\x1b[0m\r
+test palette::tests::rows_keep_their_order ... \x1b[32mok\x1b[0m\r
+test palette::tests::status_shows_on_the_right ... \x1b[31mFAILED\x1b[0m\r
+test palette::tests::empty_query_lists_all ... \x1b[32mok\x1b[0m\r
+\r
+failures:\r
+\r
+---- palette::tests::status_shows_on_the_right stdout ----\r
+thread 'palette::tests::status_shows_on_the_right' panicked at crates/components/src/palette.rs:88:9:\r
+assertion `left == right` failed\r
+  left: \x1b[33mSome(Right)\x1b[0m\r
+ right: \x1b[33mSome(Left)\x1b[0m\r
+\r
+test result: \x1b[31mFAILED\x1b[0m. 3 passed; 1 failed; 0 ignored; 0 measured; 41 filtered out\r
+\r
+\x1b[1;31merror\x1b[0m: test failed, to rerun pass `-p components --lib`\r
+";
 
 /// Starts shells only in the folders it knows, the sample main worktrees unless it's made with
 /// others.
@@ -141,7 +167,10 @@ impl Shell {
             "echo" => format!("{rest}\r\n"),
             "pwd" => format!("{}\r\n", self.folder.display()),
             "stty" if rest == "size" => format!("{} {}\r\n", self.size.rows, self.size.cols),
-            _ => format!("{name}: the sample shell only knows echo, pwd, stty size and exit\r\n"),
+            "cargo" if rest.starts_with("test") => CARGO_TEST.into(),
+            _ => format!(
+                "{name}: the sample shell only knows echo, pwd, stty size, cargo test and exit\r\n"
+            ),
         };
         self.print(&answer);
         self.print(PROMPT);
