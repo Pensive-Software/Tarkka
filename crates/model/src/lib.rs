@@ -9,6 +9,7 @@ mod conflict;
 mod desktop;
 mod diff;
 mod document;
+mod emulator;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod generation;
@@ -42,6 +43,7 @@ pub use diff::{
 pub use document::{
     Document, DocumentEvent, DocumentSide, DocumentSnapshot, LinesStamp, SyntaxViewport,
 };
+pub use emulator::Emulator;
 pub(crate) use generation::Ticket;
 pub use git::{
     Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts, Reconcile, Repository,
