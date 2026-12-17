@@ -12,7 +12,7 @@ const STARTING_SIZE: GridSize = GridSize { rows: 24, cols: 80 };
 impl ProjectView {
     /// The terminal the main view shows, if it shows one.
     pub(crate) fn shown_terminal(&self, cx: &App) -> Option<Entity<Terminal>> {
-        let view = terminal_view(self.tabs.selected()?)?;
+        let view = terminal_view(self.half.tabs.selected()?)?;
         Some(view.read(cx).terminal().clone())
     }
 
@@ -164,7 +164,7 @@ mod tests {
         );
         assert_eq!(shown(&view, cx).as_ref(), started.first());
         let items = view.read_with(cx, |view, _| {
-            (view.tabs.iter())
+            (view.half.tabs.iter())
                 .filter(|tab| matches!(tab, Tab::Item(_)))
                 .count()
         });
@@ -211,7 +211,10 @@ mod tests {
 
         let index = view.read_with(cx, |view, cx| {
             let tab = view.terminal_tab(&first, cx).unwrap();
-            view.tabs.position(&TabId::Item(tab.entity_id())).unwrap()
+            view.half
+                .tabs
+                .position(&TabId::Item(tab.entity_id()))
+                .unwrap()
         });
         view.update(cx, |view, cx| view.select_tab(index, cx));
         run_frames(cx, Duration::from_millis(20));
@@ -234,7 +237,7 @@ mod tests {
         press_button(&view, cx);
         let terminal = shown(&view, cx).unwrap();
         view.update_in(cx, |view, window, cx| {
-            let index = view.tabs.selected_index().unwrap();
+            let index = view.half.tabs.selected_index().unwrap();
             view.close_tab(index, window, cx)
         });
         cx.run_until_parked();
