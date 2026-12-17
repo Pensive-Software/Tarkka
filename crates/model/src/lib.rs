@@ -75,4 +75,6 @@ pub use terminals::Terminals;
 pub use text::Rope;
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};
+/// The terminal emulator a [`Terminal`]'s screen comes from.
+pub use vt100;
 pub use worktree_files::WorktreeFiles;
