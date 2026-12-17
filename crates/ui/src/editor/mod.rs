@@ -48,7 +48,6 @@ pub use rows::Mode;
 use rows::{Row, rows};
 use saving::AUTO_SAVE_DELAY;
 pub(crate) use saving::{CATEGORY, declare_settings};
-#[cfg(any(test, feature = "mocks"))]
 pub(crate) use saving::{SAVE, SaveMode};
 pub(crate) use wrap::declare_settings as declare_wrap_settings;
 use wrap::{Wrap, WrapIndent, WrappedLine};

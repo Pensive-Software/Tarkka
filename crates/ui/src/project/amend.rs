@@ -1,17 +1,13 @@
 //! Amending the branch's newest commit from the commit box and taking it back off the branch,
 //! with a warning before either changes a commit that's already pushed.
 
-use components::{IconButton, IconName, MENU_CONTEXT, WarningDialog};
-use gpui::{
-    AnyElement, App, Context, Focusable as _, MouseButton, SharedString, Window, anchored,
-    deferred, div, prelude::*,
-};
+use components::{IconButton, IconName, WarningDialog};
+use gpui::{AnyElement, App, Context, Focusable as _, SharedString, Window, div, prelude::*};
 use model::{Commit, Source, short_sha};
 use theme::{ActiveTheme, Typeset};
 
 use super::{Control, Panel, ProjectView, tabs::Tab, undo_line::UndoLine};
 use crate::{
-    palette::scrim,
     popover::{self, ClosePopover, Popover, PopoverHost},
     shortcut::shortcut,
     view_callback,
@@ -234,26 +230,13 @@ impl ProjectView {
         .cancel_keys(shortcut(&ClosePopover, cx))
         .on_cancel(popover::dismiss::<Rewrite, _>(cx))
         .on_confirm(view_callback(cx, Self::confirm_rewrite));
-        let dismiss = popover::dismiss::<Rewrite, _>(cx);
-        let viewport = window.viewport_size();
-        let layer = div()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .w(viewport.width)
-            .h(viewport.height)
-            .bg(scrim(self.scope(), cx))
-            .key_context(MENU_CONTEXT)
-            .when_some(opened.focus, |layer, focus| layer.track_focus(&focus))
-            .on_action(popover::close_on_escape::<Rewrite, _>(cx))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| dismiss(window, cx))
-            .child(dialog);
-        Some(
-            deferred(anchored().position(gpui::Point::default()).child(layer))
-                .priority(3)
-                .into_any_element(),
-        )
+        Some(popover::modal::<Rewrite, _>(
+            dialog,
+            opened,
+            self.scope(),
+            window,
+            cx,
+        ))
     }
 
     /// The line over the commit box's message while it amends `commit`: which commit, and the

@@ -280,9 +280,9 @@ mod tests {
     async fn discarding_the_one_open_file_shows_the_next_in_its_tab(cx: &mut TestAppContext) {
         let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
         let files = changed(&view, cx);
-        view.update(cx, |view, cx| {
+        view.update_in(cx, |view, window, cx| {
             view.select(uncommitted(&files[1]), None, cx);
-            view.close_tab(0, cx);
+            view.close_tab(0, window, cx);
             view.discard(vec![files[1].clone()], cx)
         });
         cx.run_until_parked();

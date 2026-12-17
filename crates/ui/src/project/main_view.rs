@@ -92,9 +92,10 @@ impl ProjectView {
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.select_tab(index, cx)
             }))
-            .on_close(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.close_tab(index, cx)
-            }))
+            .on_close(view_callback_with(
+                cx,
+                |this: &mut Self, index, window, cx| this.close_tab(index, window, cx),
+            ))
             .on_keep(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.keep_tab(index, cx)
             }))
