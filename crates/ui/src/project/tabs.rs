@@ -217,6 +217,13 @@ impl Tabs {
         index
     }
 
+    /// Adds `other`'s tabs at the end of the row, as selected before any of these, and keeps
+    /// the selection.
+    pub fn append(&mut self, other: Tabs) {
+        self.open.extend(other.open);
+        self.recent.splice(0..0, other.recent);
+    }
+
     /// Puts `tab` in place of the tab at `index`, and selects it.
     pub fn replace(&mut self, index: usize, tab: Tab) {
         let old = std::mem::replace(&mut self.open[index], tab).id();
@@ -295,5 +302,25 @@ mod tests {
         tabs.close(0);
         assert_eq!(names(&tabs), ["b", "c"]);
         assert_eq!(selected(&tabs).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn appended_tabs_go_at_the_end_as_selected_before_the_others() {
+        let mut tabs = Tabs::default();
+        let mut other = Tabs::default();
+        for name in ["a", "b"] {
+            tabs.push(file(name));
+        }
+        for name in ["c", "d"] {
+            other.push(file(name));
+        }
+        tabs.select(0);
+        tabs.append(other);
+        assert_eq!(names(&tabs), ["a", "b", "c", "d"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("a"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs).as_deref(), Some("d"));
     }
 }

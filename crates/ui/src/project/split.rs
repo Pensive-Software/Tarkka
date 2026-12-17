@@ -10,11 +10,13 @@ use gpui::{
     div, prelude::*, relative,
 };
 use model::FileKey;
+use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     ProjectView,
-    tabs::{TabId, Tabs},
+    tab_options::{TABS, TabsMode},
+    tabs::{Tab, TabId, Tabs},
 };
 use crate::{
     editor::{ConflictStep, Editor},
@@ -177,12 +179,46 @@ impl ProjectView {
         let Some(split) = &self.split else {
             return;
         };
-        if split.other.tabs.len() == 0 {
-            self.split = None;
-        } else if self.tabs.len() == 0 {
+        let (used_empty, other_empty) = (self.tabs.len() == 0, split.other.tabs.len() == 0);
+        if used_empty && !other_empty {
             self.swap_halves();
-            self.split = None;
         }
+        if used_empty || other_empty {
+            self.join_halves();
+        }
+    }
+
+    /// Moves the other half's tabs to the end of this half's row, and lets this half take the
+    /// whole main view.
+    fn join_halves(&mut self) {
+        let Some(split) = self.split.take() else {
+            return;
+        };
+        self.tabs.append(split.other.tabs);
+        self.joined = true;
+    }
+
+    /// Joins the halves once tabs are turned off, since only one half shows without them.
+    pub(super) fn join_when_tabs_off(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<Settings>(|this, cx| {
+            if this.split.is_some() && TABS.get_in(this.scope(), cx) == TabsMode::Off {
+                this.join_halves();
+                cx.notify();
+            }
+        })
+    }
+
+    /// Gives the focus to what the main view shows once the half that held it was joined away.
+    pub(super) fn refocus_after_join(window: &mut Window, cx: &mut Context<Self>) -> Subscription {
+        cx.on_focus_lost(window, |this, window, cx| {
+            if mem::take(&mut this.joined) {
+                let shown = match this.tabs.selected() {
+                    Some(Tab::File(_)) => this.editor.focus_handle(cx),
+                    Some(Tab::Item(_)) | None => this.focus_handle.clone(),
+                };
+                window.focus(&shown, cx);
+            }
+        })
     }
 
     fn swap_halves(&mut self) {
@@ -303,7 +339,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
     use model::{Source, fixtures::TARKKA_ROOT};
 
-    use super::{super::tabs::Tab, *};
+    use super::*;
     use crate::test_support::{click, project_window_on};
 
     /// A project window with its first three uncommitted files open, the third selected, and
@@ -413,6 +449,32 @@ mod tests {
         assert!(view.read_with(cx, |view, _| view.split.is_none()));
         assert_eq!(halves(&view, cx)[0], paths[..2]);
         assert_eq!(shown(&view, cx), Some(paths[1].clone()));
+    }
+
+    #[gpui::test]
+    async fn the_focus_goes_to_the_half_left_when_its_own_half_is_joined_away(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, _, cx) = three_open(cx).await;
+        split(&view, 2, cx);
+        view.update_in(cx, |view, window, cx| view.close_tab(0, window, cx));
+        cx.run_until_parked();
+        let focused = view.update_in(cx, |view, window, cx| {
+            view.editor.focus_handle(cx).is_focused(window)
+        });
+        assert!(focused);
+    }
+
+    #[gpui::test]
+    async fn turning_tabs_off_joins_the_halves(cx: &mut TestAppContext) {
+        let (view, paths, cx) = three_open(cx).await;
+        split(&view, 2, cx);
+        cx.update(|_, cx| TABS.set(TabsMode::Off, cx));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.split.is_none()));
+        let [used, _] = halves(&view, cx);
+        assert_eq!(used, [&paths[2], &paths[0], &paths[1]].map(Clone::clone));
+        assert_eq!(shown(&view, cx), Some(paths[2].clone()));
     }
 
     #[gpui::test]

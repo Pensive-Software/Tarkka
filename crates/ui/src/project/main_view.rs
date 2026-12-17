@@ -19,11 +19,9 @@ use super::{
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
-    /// The halves, once the view is split and shows tabs, or else the one main view.
+    /// The halves, once the view is split, or else the one main view.
     pub(super) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let halves = (TABS.get_in(self.scope(), cx) != TabsMode::Off)
-            .then(|| self.render_halves(Self::render_half, cx))
-            .flatten();
+        let halves = self.render_halves(Self::render_half, cx);
         halves.unwrap_or_else(|| self.render_half(false, cx))
     }
 

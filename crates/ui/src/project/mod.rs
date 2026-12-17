@@ -252,6 +252,8 @@ pub struct ProjectView {
     /// shows, and `split` keeps the other half's.
     tabs: Tabs,
     split: Option<Split>,
+    /// Whether the halves joined since the focus was last lost, which takes it to what's left.
+    joined: bool,
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
@@ -297,7 +299,7 @@ pub struct ProjectView {
     conflict_sides: Option<(FileKey, Task<()>)>,
     /// The last file whose sides were read, whether or not the read succeeded.
     conflict_sides_read: Option<FileKey>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 6],
 }
 
 impl ProjectView {
@@ -361,6 +363,7 @@ impl ProjectView {
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
             split: None,
+            joined: false,
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
@@ -389,7 +392,14 @@ impl ProjectView {
             pull_menu_highlighted: None,
             conflict_sides: None,
             conflict_sides_read: None,
-            _subscriptions: [followed, subscription, refocused, finished],
+            _subscriptions: [
+                followed,
+                subscription,
+                refocused,
+                finished,
+                Self::join_when_tabs_off(cx),
+                Self::refocus_after_join(window, cx),
+            ],
         };
         view.select_first(cx);
         view
