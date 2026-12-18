@@ -134,10 +134,9 @@ impl RenderOnce for Select {
         });
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let selector = format!("select:{}", self.id);
         div()
+            .debug_selector(|| format!("select:{}", self.id))
             .id(self.id)
-            .debug_selector(move || selector)
             .relative()
             .flex()
             .flex_none()

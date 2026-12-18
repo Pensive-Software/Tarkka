@@ -249,7 +249,7 @@ impl PaletteEntry {
             font_weight: Some(FontWeight::SEMIBOLD),
             ..Default::default()
         };
-        let row_selector = format!("palette-row:{}", self.label);
+        let named = self.label.clone();
         let label = StyledText::new(self.label)
             .with_highlights(self.matches.into_iter().map(|range| (range, highlight)));
         let font = |code: bool| {
@@ -312,7 +312,7 @@ impl PaletteEntry {
                             .min_w_0()
                             .child(
                                 div()
-                                    .debug_selector(|| row_selector)
+                                    .debug_selector(|| format!("palette-row:{named}"))
                                     .flex_none()
                                     .whitespace_nowrap()
                                     .font_family(font(self.code))

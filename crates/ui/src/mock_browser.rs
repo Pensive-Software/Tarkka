@@ -553,11 +553,11 @@ impl MockMode {
         let Some(shown) = &self.shown else {
             return self.browser.clone().into_any_element();
         };
-        let selector = format!("mock:{}", shown.mock.id());
+        let selector = || format!("mock:{}", shown.mock.id());
         if !shown.component {
             return div()
                 .size_full()
-                .debug_selector(move || selector)
+                .debug_selector(selector)
                 .child(shown.view.clone())
                 .into_any_element();
         }
@@ -597,7 +597,7 @@ impl MockMode {
             .flex()
             .flex_col()
             .size_full()
-            .debug_selector(move || selector)
+            .debug_selector(selector)
             .child(title_bar(
                 &[shown.mock.subject, shown.mock.name],
                 window,
