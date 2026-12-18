@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use crate::{Checkout, Earlier, GitBackend, Prompts, Tracking, Trust};
+use crate::{Checkout, GitBackend, Prompts, Tracking, Trust};
 use Trust::Trusted;
 
-use super::support::{as_ruled, branch_upstream, resolved};
+use super::support::{as_ruled, branch_upstream, changes, resolved};
 
 /// A new branch is checked out where it starts, and switching back returns to the first one. A
 /// taken name and a branch checked out in another worktree are refused, and so is any change of
@@ -19,9 +19,7 @@ pub(super) fn a_new_branch_is_checked_out_and_switched_back_from(
         repository.worktrees[0].branch.clone()
     };
     let first = branch().expect("the worktree is on a branch");
-    let allowed = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let allowed = changes(backend, worktree);
     let new = Checkout::New("contract/new".into());
     let created = backend.check_out(worktree, Trusted, &new);
     if !as_ruled(created, allowed.can_start_branch(), "making a branch") {
@@ -60,28 +58,22 @@ pub(super) fn the_upstream_has_every_commit_after_a_push(
     let moved = backend.fetch(worktree, Trusted, Prompts::Never).unwrap();
     assert!(!moved, "a second fetch moved a remote branch");
     backend.push(worktree, Trusted).unwrap();
-    let changes = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
-    assert!(changes.upstream.is_some(), "the push set up no upstream");
-    assert_eq!(changes.ahead_of_upstream(), 0, "commits left unpushed");
+    let pushed = changes(backend, worktree);
+    assert!(pushed.upstream.is_some(), "the push set up no upstream");
+    assert_eq!(pushed.ahead_of_upstream(), 0, "commits left unpushed");
     assert_eq!(
         branch_upstream(backend, worktree),
         Some(Tracking::Counts {
             ahead: 0,
-            behind: changes.upstream.as_ref().map_or(0, |it| it.behind),
+            behind: pushed.upstream.as_ref().map_or(0, |it| it.behind),
         }),
         "the branch list and the changes disagree about the upstream"
     );
     let pulled = backend.pull(worktree, Trusted);
-    if !as_ruled(pulled, changes.can_merge(), "pulling") {
+    if !as_ruled(pulled, pushed.can_merge(), "pulling") {
         return;
     }
-    let upstream = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .upstream
-        .unwrap();
+    let upstream = changes(backend, worktree).upstream.unwrap();
     assert_eq!(upstream.behind, 0, "the pull left commits behind");
 }
 
@@ -123,9 +115,7 @@ pub(super) fn a_clone_and_a_new_repository_open_where_they_were_made(
     assert!(branch(&new).is_some(), "the new repository is on no branch");
     let repository = backend.repository(&new, Trusted).unwrap();
     assert!(repository.branches.is_empty(), "a branch with no commits");
-    let changes = backend
-        .changes(&new, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let changes = changes(backend, &new);
     assert!(changes.commits.is_empty() && changes.uncommitted.is_empty());
     assert!(
         backend.init(worktree).is_err(),

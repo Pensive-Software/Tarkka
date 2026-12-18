@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use crate::{Earlier, FileChange, FileStatus, GitBackend, Staging, Trust, Version};
+use crate::{FileChange, FileStatus, GitBackend, Staging, Trust, Version};
 use Trust::Trusted;
 
-use super::support::{assert_staged, paths};
+use super::support::{assert_staged, changes, paths};
 
 /// Staging all of the files, none of them, then one, shows that way when the changes are read.
 pub(super) fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &Path) {
@@ -14,15 +14,9 @@ pub(super) fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &
         backend
             .set_staged(worktree, Trusted, &paths, staged)
             .unwrap();
-        backend
-            .changes(worktree, Trusted, Earlier::up_to(0), None)
-            .unwrap()
-            .uncommitted
+        changes(backend, worktree).uncommitted
     };
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
 
     let uncommitted = set_staged(&uncommitted, true);
     assert_staged(&uncommitted, |_| true);
@@ -39,10 +33,8 @@ pub(super) fn a_deleted_file_leaves_the_disk_and_is_staged(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
-    let changes = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
-    let modified = changes
+    let before = changes(backend, worktree);
+    let modified = before
         .uncommitted
         .iter()
         .find(|file| file.status() == FileStatus::Modified && file.renamed_from.is_none());
@@ -52,10 +44,8 @@ pub(super) fn a_deleted_file_leaves_the_disk_and_is_staged(
         backend.read_file(worktree, &path).unwrap(),
         Version::Missing
     );
-    let changes = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
-    let file = changes.file(&path).expect("the deletion is uncommitted");
+    let after = changes(backend, worktree);
+    let file = after.file(&path).expect("the deletion is uncommitted");
     assert_eq!(
         (file.status(), file.staging()),
         (FileStatus::Deleted, Staging::Staged)

@@ -3,31 +3,19 @@
 use std::path::Path;
 
 use crate::{
-    Changes, Earlier, FileChange, FileKey, FileStatus, GitBackend, Restore, Restored, Source,
-    Trust, Version,
+    Changes, FileChange, FileKey, FileStatus, GitBackend, Restore, Restored, Source, Trust, Version,
 };
 use Trust::Trusted;
 
-use super::support::as_ruled;
+use super::support::{as_ruled, changes, uncommitted_files};
 
 /// A stash leaves nothing uncommitted, every file as committed, and is listed first, on the
 /// worktree's branch. Applying it brings every file back as it was, staged or not, and keeps it,
 /// and applying it again over those files is refused, as is applying it once dropped. Popping
 /// drops it. Stashing nothing is refused, and so is stashing while a conflict is left to resolve.
 pub(super) fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktree: &Path) {
-    let read = || {
-        backend
-            .changes(worktree, Trusted, Earlier::up_to(0), None)
-            .unwrap()
-    };
-    let files = |changes: &Changes| -> Vec<_> {
-        let files = changes.uncommitted.iter();
-        let file = |file: &FileChange| {
-            let text = backend.read_file(worktree, &file.path).unwrap();
-            (file.path.clone(), file.status(), file.staging(), text)
-        };
-        files.map(file).collect()
-    };
+    let read = || changes(backend, worktree);
+    let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);
     let before = read();
     let committed: Vec<_> = before
         .uncommitted
@@ -95,18 +83,8 @@ pub(super) fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
-    let read = || {
-        backend
-            .changes(worktree, Trusted, Earlier::up_to(0), None)
-            .unwrap()
-    };
-    let files = |changes: &Changes| -> Vec<_> {
-        let file = |file: &FileChange| {
-            let text = backend.read_file(worktree, &file.path).unwrap();
-            (file.path.clone(), file.status(), file.staging(), text)
-        };
-        changes.uncommitted.iter().map(file).collect()
-    };
+    let read = || changes(backend, worktree);
+    let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);
     let before = read();
     let unchanged = backend.discard(worktree, Trusted, &["no/such/file".into()], "Nothing");
     assert!(unchanged.is_err(), "discarded a file with no change");
@@ -174,11 +152,7 @@ pub(super) fn a_stash_sets_a_created_file_aside_and_brings_it_back(
 ) {
     let path = Path::new("created/stashed.txt");
     backend.create_file(worktree, path).unwrap();
-    let read = || {
-        backend
-            .changes(worktree, Trusted, Earlier::up_to(0), None)
-            .unwrap()
-    };
+    let read = || changes(backend, worktree);
     let listed = || backend.files(worktree, Trusted).unwrap().files;
     let allowed = read().can_stash();
     let stashed = backend.stash(worktree, Trusted, "Stash a created file");

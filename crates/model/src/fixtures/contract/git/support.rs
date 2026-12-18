@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use gpui::SharedString;
 
 use crate::{
-    Commit, Earlier, FileChange, FileKey, FileOrigin, FileStatus, FileVersions, GitBackend,
-    InProgress, Source, Staging, Tracking, Trust, Version, WorktreeFiles,
+    Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileStatus, FileVersions,
+    GitBackend, InProgress, Source, Staging, Tracking, Trust, Version, WorktreeFiles,
 };
 use Trust::Trusted;
 
@@ -30,10 +30,6 @@ impl Snapshot {
         let changes = backend
             .changes(worktree, trust, Earlier::up_to(0), None)
             .unwrap();
-        let uncommitted = changes.uncommitted.iter().map(|file| {
-            let text = backend.read_file(worktree, &file.path).unwrap();
-            (file.path.clone(), file.status(), file.staging(), text)
-        });
         let shas = |commits: Vec<Commit>| commits.into_iter().map(|it| it.sha).collect();
         Self {
             worktrees: (repository.worktrees.iter())
@@ -43,13 +39,32 @@ impl Snapshot {
             remote_branches: (repository.remote_branches.iter())
                 .map(|it| it.full_name().to_string())
                 .collect(),
-            uncommitted: uncommitted.collect(),
+            uncommitted: uncommitted_files(backend, worktree, &changes),
             commits: shas(changes.commits),
             in_progress: changes.in_progress,
             stashes: changes.stashes.into_iter().map(|it| it.sha).collect(),
             files: backend.files(worktree, trust).unwrap(),
         }
     }
+}
+
+/// The changes at `worktree`, read trusted, without any of the base's commits.
+pub(super) fn changes(backend: &dyn GitBackend, worktree: &Path) -> Changes {
+    let changes = backend.changes(worktree, Trusted, Earlier::up_to(0), None);
+    changes.unwrap()
+}
+
+/// Each uncommitted file in `changes`, with its status, what of it is staged, and its text on disk.
+pub(super) fn uncommitted_files(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    changes: &Changes,
+) -> Vec<(PathBuf, FileStatus, Staging, Version)> {
+    let file = |file: &FileChange| {
+        let text = backend.read_file(worktree, &file.path).unwrap();
+        (file.path.clone(), file.status(), file.staging(), text)
+    };
+    changes.uncommitted.iter().map(file).collect()
 }
 
 /// How the branch checked out at `worktree` compares with its upstream, as the branch list says.

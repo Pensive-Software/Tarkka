@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use crate::fixtures::states::{self, Outcome, State, Unfinished};
-use crate::{Earlier, GitBackend, InProgress, Trust::Trusted, Version};
+use crate::{GitBackend, InProgress, Trust::Trusted, Version};
 
-use super::support::Snapshot;
+use super::support::{Snapshot, changes};
 
 /// Checks every cell of the table in [`states`]. `set_up` makes a backend with a worktree in the
 /// state given, then calls back with them, once for each action, so each starts afresh. A write
@@ -32,9 +32,7 @@ fn a_write_goes_ahead_as_the_table_says(
     outcome: Outcome,
 ) {
     let at = format!("{action:?} in {state:?}");
-    let changes = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let changes = changes(backend, worktree);
     let repository = backend.repository(worktree, Trusted).unwrap();
     let (files, unfinished) = state.reads_as();
     let read: Vec<_> = (changes.uncommitted.iter())

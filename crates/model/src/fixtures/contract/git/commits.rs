@@ -2,33 +2,27 @@
 
 use std::path::Path;
 
-use crate::{Changes, Earlier, FileChange, FileStatus, GitBackend, Source, Staging, Trust};
+use crate::{Changes, FileChange, FileStatus, GitBackend, Source, Staging, Trust};
 use Trust::Trusted;
 
-use super::support::{as_ruled, assert_staged, checked_versions, paths};
+use super::support::{
+    as_ruled, assert_staged, changes, checked_versions, paths, uncommitted_files,
+};
 
 /// A commit takes the staged file and leaves the others uncommitted. It's refused with an empty
 /// message, and whenever the changes say it can't be made, as with nothing staged outside a merge.
 pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
     backend
         .set_staged(worktree, Trusted, &paths(&uncommitted, false), false)
         .unwrap();
-    let unstaged = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let unstaged = changes(backend, worktree);
     as_ruled(
         backend.commit(worktree, Trusted, "Nothing staged"),
         unstaged.can_commit(),
         "committing nothing staged",
     );
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
     let first = uncommitted
         .iter()
         .find(|file| !file.is_conflicted())
@@ -47,9 +41,7 @@ pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree
         "committed with an empty message"
     );
 
-    let before = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let before = changes(backend, worktree);
     let committed = backend.commit(
         worktree,
         Trusted,
@@ -58,9 +50,7 @@ pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree
     if !as_ruled(committed, before.can_commit(), "committing") {
         return;
     }
-    let after = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let after = changes(backend, worktree);
     assert_eq!(after.commits.len(), before.commits.len() + 1);
     let commit = &after.commits[0];
     assert_eq!(commit.title, "Commit from the contract");
@@ -93,9 +83,7 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
     for created in [path, left] {
         backend.create_file(worktree, created).unwrap();
     }
-    let before = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let before = changes(backend, worktree);
     let unstage = paths(&before.uncommitted, false);
     backend
         .set_staged(worktree, Trusted, &unstage, false)
@@ -104,17 +92,13 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
     backend
         .set_staged(worktree, Trusted, &staged, true)
         .unwrap();
-    let allowed = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let allowed = changes(backend, worktree);
     let committed = backend.commit(worktree, Trusted, "Commit a created file");
     if !as_ruled(committed, allowed.can_commit(), "committing") {
         return;
     }
 
-    let after = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let after = changes(backend, worktree);
     let commit = &after.commits[0];
     let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
     assert_eq!(files, [path]);
@@ -149,18 +133,8 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
 /// refused whenever the changes say the commit can't be rewritten, and an amend with an empty
 /// message is too. The commit is made again at the end, from nothing staged but its own files.
 pub(super) fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, worktree: &Path) {
-    let read = || {
-        backend
-            .changes(worktree, Trusted, Earlier::up_to(0), None)
-            .unwrap()
-    };
-    let files = |changes: &Changes| -> Vec<_> {
-        let file = |file: &FileChange| {
-            let text = backend.read_file(worktree, &file.path).unwrap();
-            (file.path.clone(), file.status(), file.staging(), text)
-        };
-        changes.uncommitted.iter().map(file).collect()
-    };
+    let read = || changes(backend, worktree);
+    let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);
     let shas = |changes: &Changes| -> Vec<_> {
         let commits = changes.commits.iter();
         commits.map(|commit| commit.sha.clone()).collect()

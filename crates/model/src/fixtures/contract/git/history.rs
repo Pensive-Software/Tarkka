@@ -5,13 +5,10 @@ use std::path::Path;
 use crate::{Changes, Earlier, FileStatus, GitBackend, Source, Trust};
 use Trust::Trusted;
 
-use super::support::{checked_versions, find};
+use super::support::{changes, checked_versions, find};
 
 pub(super) fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktree: &Path) {
-    let commits = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .commits;
+    let commits = changes(backend, worktree).commits;
     let files = || commits.iter().flat_map(|commit| commit.files.iter());
     find(
         files(),
@@ -75,9 +72,7 @@ pub(super) fn a_base_the_repository_lacks_is_reported_and_guessed(
     backend: &dyn GitBackend,
     worktree: &Path,
 ) {
-    let guessed = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap();
+    let guessed = changes(backend, worktree);
     assert_eq!(guessed.unknown_base, None);
     let named = backend
         .changes(worktree, Trusted, Earlier::up_to(0), Some("no-such-branch"))

@@ -2,16 +2,13 @@
 
 use std::path::Path;
 
-use crate::{Earlier, FileStatus, GitBackend, Source, TomlFile, Trust, Version};
+use crate::{FileStatus, GitBackend, Source, TomlFile, Trust, Version};
 use Trust::Trusted;
 
-use super::support::{checked_versions, find};
+use super::support::{changes, checked_versions, find};
 
 pub(super) fn a_written_file_reads_back(backend: &dyn GitBackend, worktree: &Path) {
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
     let modified = find(&uncommitted, &[FileStatus::Modified], "a modified file");
     let text = "written by the contract\n";
     backend.write_file(worktree, &modified.path, text).unwrap();
@@ -23,10 +20,7 @@ pub(super) fn a_written_file_reads_back(backend: &dyn GitBackend, worktree: &Pat
 
 /// An uncommitted file's new version is the file as it is on disk.
 pub(super) fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, worktree: &Path) {
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
     find(
         &uncommitted,
         &[FileStatus::Added, FileStatus::Untracked],
@@ -44,11 +38,7 @@ pub(super) fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, wor
 /// Every uncommitted file on disk is listed, and a deleted one isn't.
 pub(super) fn files_are_what_is_on_disk(backend: &dyn GitBackend, worktree: &Path) {
     let listed = backend.files(worktree, Trusted).unwrap();
-    for file in backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted
-    {
+    for file in changes(backend, worktree).uncommitted {
         let deleted = [file.index, file.worktree].contains(&Some(FileStatus::Deleted));
         assert_eq!(
             listed.files.contains(&file.path),
@@ -83,10 +73,7 @@ pub(super) fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, wo
             .files
             .contains(&path.to_path_buf())
     );
-    let uncommitted = backend
-        .changes(worktree, Trusted, Earlier::up_to(0), None)
-        .unwrap()
-        .uncommitted;
+    let uncommitted = changes(backend, worktree).uncommitted;
     let created = uncommitted.iter().find(|file| file.path == path);
     let created = created.expect("the created file is uncommitted");
     assert_eq!(created.status(), FileStatus::Untracked);
