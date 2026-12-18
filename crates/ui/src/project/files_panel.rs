@@ -345,6 +345,7 @@ impl ProjectView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .typeset(density.body)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(colors.text_strong)

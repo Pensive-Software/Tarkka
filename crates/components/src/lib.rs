@@ -44,6 +44,8 @@ mod spinner;
 mod status_mark;
 mod status_ring;
 mod stepper;
+#[cfg(all(test, feature = "mocks"))]
+mod subpixel;
 mod tab_bar;
 mod tab_strip;
 mod tag;
@@ -117,7 +119,7 @@ pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;
-pub use tooltip::Tooltip;
+pub use tooltip::{Tooltip, text_tooltip};
 pub use trust_dialog::TrustDialog;
 pub use warning_dialog::WarningDialog;
 

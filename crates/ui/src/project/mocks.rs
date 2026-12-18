@@ -16,6 +16,7 @@ use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
+    side_panel::NARROWEST,
     split::Side,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
@@ -45,6 +46,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "uncommitted_folded", |window, cx| {
             framed(
                 |view, _, cx| view.set_uncommitted_open(false, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "uncommitted_folded_narrowest", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    view.set_panel_width(NARROWEST);
+                    view.set_uncommitted_open(false, cx)
+                },
                 window,
                 cx,
             )
@@ -506,6 +517,15 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "rebase_stopped_narrowest", |window, cx| {
+            framed_on(
+                fixtures::rebasing_projects(cx),
+                HARBOR,
+                |view, _, _| view.set_panel_width(NARROWEST),
+                window,
+                cx,
+            )
+        }),
         mock_window::fixed("project", "rebase_stopped_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             framed_on(
@@ -540,6 +560,15 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 view.settle_when_open(false, cx)
             };
             framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
+        }),
+        mock_window::mock("project", "merge_settled", |window, cx| {
+            framed_on(
+                fixtures::merge_settled_projects(cx),
+                TARKKA,
+                untouched,
+                window,
+                cx,
+            )
         }),
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconButton, IconName, PanelMessage, RingFill,
-    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow,
+    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -690,11 +690,15 @@ impl ProjectView {
             .below(TimelineLine::Dashed)
             .node(TimelineNode::Mark(ring.into_any_element()))
             .child(
+                // What doesn't fit wraps to a line the row clips, the word files first and then the
+                // count. Only then does the name shorten.
                 div()
                     .id("uncommitted")
                     .flex()
+                    .flex_wrap()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .gap_1()
                     .h(density.row_height)
@@ -707,33 +711,50 @@ impl ProjectView {
                     )
                     .child(
                         div()
-                            .typeset(density.body)
-                            .text_color(colors.text_strong)
-                            .child("Uncommitted"),
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .h(density.row_height)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .typeset(density.body)
+                                    .text_color(colors.text_strong)
+                                    .child("Uncommitted"),
+                            )
+                            .when(total > 0, |name| {
+                                name.child(
+                                    Icon::new(if open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size(IconSize::Small)
+                                    .color(colors.text_faint),
+                                )
+                            }),
                     )
-                    .when(total > 0, |label| {
-                        label.child(
-                            Icon::new(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(IconSize::Small)
-                            .color(colors.text_faint),
-                        )
-                    })
                     .when(!open || total == 0, |label| {
-                        label.child(
+                        let count = |text: SharedString| {
                             div()
-                                .ml_0p5()
+                                .flex()
+                                .items_center()
+                                .h(density.row_height)
+                                .whitespace_nowrap()
                                 .typeset(density.small)
                                 .text_color(colors.text_faint)
-                                .child(match total {
-                                    0 => "none".to_string(),
-                                    1 => "1 file".to_string(),
-                                    total => format!("{total} files"),
-                                }),
-                        )
+                                .child(text)
+                        };
+                        let (number, unit) = match total {
+                            0 => ("none".into(), None),
+                            1 => ("1".into(), Some("file".into())),
+                            total => (total.to_string().into(), Some("files".into())),
+                        };
+                        label
+                            .child(count(number).ml_0p5())
+                            .children(unit.map(count))
                     }),
             )
             .children(self.more_button(changes.offers_stash(), cx))
@@ -963,8 +984,9 @@ impl ProjectView {
 }
 
 /// What a merge or a rebase left to finish is bringing together, and how many conflicted files
-/// are left before it can go on. The name gets its own line, since a remote branch's is often
-/// long. A rebase also says which of the branch's commits it stopped on.
+/// are left before it can go on: a warning with the count, or a check once there are none. The
+/// name gets its own line, since a remote branch's is often long. A rebase also says which of the
+/// branch's commits it stopped on.
 fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
@@ -988,10 +1010,13 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
             )
         }
     };
-    let left = match conflicts {
-        0 => ready.to_string(),
-        1 => "1 conflicted file".to_string(),
-        conflicts => format!("{conflicts} conflicted files"),
+    let (left_icon, left) = match conflicts {
+        0 => (IconName::Check, ready.to_string()),
+        1 => (IconName::TriangleAlert, "1 conflicted file".to_string()),
+        conflicts => (
+            IconName::TriangleAlert,
+            format!("{conflicts} conflicted files"),
+        ),
     };
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
     let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
@@ -1023,10 +1048,20 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
                 .child(doing)
                 .child(
                     div()
+                        .id("left-to-finish")
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .ml_auto()
                         .flex_none()
                         .text_color(colors.text_faint)
-                        .child(left),
+                        .tooltip(text_tooltip(left.into()))
+                        .child(
+                            Icon::new(left_icon)
+                                .size(IconSize::Small)
+                                .color(colors.text_faint),
+                        )
+                        .children((conflicts > 0).then(|| conflicts.to_string())),
                 ),
         )
         .child(

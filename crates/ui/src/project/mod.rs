@@ -1421,7 +1421,7 @@ mod tests {
         fixtures::{self, FailingRead, FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT},
     };
 
-    use super::{tree_menu::TreeMenu, *};
+    use super::{split::Side, tree_menu::TreeMenu, *};
     use crate::{
         popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
     };
@@ -1735,7 +1735,9 @@ mod tests {
             view.update(cx, |view, cx| view.select(key, None, cx));
         }
         cx.run_until_parked();
-        view.update_in(cx, |view, window, cx| view.split_tab(0, false, window, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.split_tab(0, Side::Right, window, cx)
+        });
         view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
         let modes = view.update(cx, |view, cx| {
             let mut modes = Vec::new();

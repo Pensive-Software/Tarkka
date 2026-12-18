@@ -253,14 +253,26 @@ pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    changes.in_progress = merging.then(|| {
-        InProgress::Merge(Merging {
-            from: "master".into(),
-            message: "Merge branch 'master'".into(),
-        })
-    });
+    changes.in_progress = merging.then(merging_master);
     projects.insert_changes(Path::new(TARKKA_DETACHED), Load::Ready(changes), cx);
     projects
+}
+
+/// The samples with tarkka partway through merging master, and none of its files conflicted.
+pub fn merge_settled_projects(cx: &mut App) -> Projects {
+    let mut projects = projects(cx);
+    let root = PathBuf::from(TARKKA_ROOT);
+    let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
+    changes.in_progress = Some(merging_master());
+    projects.insert_changes(&root, Load::Ready(changes), cx);
+    projects
+}
+
+fn merging_master() -> InProgress {
+    InProgress::Merge(Merging {
+        from: "master".into(),
+        message: "Merge branch 'master'".into(),
+    })
 }
 
 /// Tarkka's stashes, newest first: two on its branch, then one on a linked worktree's branch
