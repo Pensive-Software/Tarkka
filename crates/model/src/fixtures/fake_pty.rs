@@ -5,7 +5,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use anyhow::{Result, bail};
@@ -65,6 +68,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\r
 #[derive(Debug)]
 pub struct FakePty {
     folders: Vec<PathBuf>,
+    running: Arc<AtomicUsize>,
 }
 
 impl Default for FakePty {
@@ -75,7 +79,15 @@ impl Default for FakePty {
 
 impl FakePty {
     pub fn new(folders: Vec<PathBuf>) -> Self {
-        Self { folders }
+        Self {
+            folders,
+            running: Arc::default(),
+        }
+    }
+
+    /// How many of the shells and commands it started haven't ended yet.
+    pub fn running(&self) -> usize {
+        self.running.load(Ordering::SeqCst)
     }
 }
 
@@ -109,11 +121,13 @@ impl FakePty {
             );
         }
         let (events, received) = mpsc::unbounded();
+        self.running.fetch_add(1, Ordering::SeqCst);
         let shell = Shell {
             folder: folder.to_path_buf(),
             size,
             line: String::new(),
             events: Some(events),
+            running: self.running.clone(),
         };
         Ok((shell, received))
     }
@@ -179,6 +193,8 @@ struct Shell {
     line: String,
     /// None once it has exited.
     events: Option<mpsc::UnboundedSender<PtyEvent>>,
+    /// The count of its backend's shells that haven't ended, which it leaves when it exits.
+    running: Arc<AtomicUsize>,
 }
 
 impl Shell {
@@ -259,6 +275,7 @@ impl Shell {
 
     fn exit(&mut self, exit: Exit) {
         if let Some(events) = self.events.take() {
+            self.running.fetch_sub(1, Ordering::SeqCst);
             events.unbounded_send(PtyEvent::Exited(exit)).ok();
         }
     }

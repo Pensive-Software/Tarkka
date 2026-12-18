@@ -26,6 +26,8 @@ pub struct App {
     /// Whether the windows' input waits for what it starts, which [`Self::before_git_answers`]
     /// turns off.
     waits: Rc<Cell<bool>>,
+    /// What runs the terminals' shells, once [`Self::with_shell`] gives them one.
+    shells: Option<Arc<FakePty>>,
 }
 
 impl App {
@@ -71,6 +73,7 @@ impl App {
             git,
             projects,
             waits: Rc::new(Cell::new(true)),
+            shells: None,
         }
     }
 
@@ -84,10 +87,12 @@ impl App {
 
     /// Gives terminals and runs the sample shell, which the browser build doesn't have, and
     /// declares the terminal's settings, as the app does where a shell runs.
-    pub fn with_shell(self) -> Self {
+    pub fn with_shell(mut self) -> Self {
+        let shells = Arc::new(FakePty::default());
+        self.shells = Some(shells.clone());
         self.cx.update(|cx| {
             ui::declare_terminal_settings(cx);
-            let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+            let terminals = cx.new(|_| Terminals::new(Some(shells)));
             Terminals::set_global(terminals, cx);
             let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
             Runs::set_global(runs, cx);
@@ -266,6 +271,11 @@ impl App {
             let terminal = terminals.last().expect("a terminal in the worktree");
             terminal.read(cx).screen().contents()
         })
+    }
+
+    /// How many terminals' shells are running, started and not yet ended.
+    pub fn shells_running(&self) -> usize {
+        self.shells.as_ref().expect("the app has a shell").running()
     }
 
     fn git(&self) -> &FakeGit {

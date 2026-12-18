@@ -463,13 +463,14 @@ impl Render for Editor {
         let syntax = rows.clone();
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
-        let file = (self.document.as_ref())
-            .and_then(|document| document.read(cx).key().path.file_name())
-            .map(|name| name.to_string_lossy().into_owned());
         let editor = div()
             .id("editor")
             .track_focus(&self.focus_handle)
-            .debug_selector(move || format!("editor:{}", file.as_deref().unwrap_or_default()));
+            .debug_selector(|| {
+                let file = (self.document.as_ref())
+                    .and_then(|document| document.read(cx).key().path.file_name());
+                format!("editor:{}", file.unwrap_or_default().to_string_lossy())
+            });
         let editor = text_editing::attach(editor, CONTEXT, cx)
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))

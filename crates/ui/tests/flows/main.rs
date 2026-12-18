@@ -4,6 +4,7 @@
 mod branches;
 mod changes;
 mod committing;
+mod discarding;
 mod driver;
 mod focus;
 mod halves;

@@ -432,6 +432,15 @@ impl RenderOnce for TabBar {
                 }
             }
         };
+        let repeats: Vec<usize> = (0..self.tabs.len())
+            .map(|index| {
+                let label = &self.tabs[index].label;
+                self.tabs[..index]
+                    .iter()
+                    .filter(|it| it.label == *label)
+                    .count()
+            })
+            .collect();
         let shown =
             (self.tabs.into_iter().enumerate()).filter(|(index, _)| Some(*index) != self.held);
         for (place, (index, tab)) in shown.enumerate() {
@@ -448,7 +457,8 @@ impl RenderOnce for TabBar {
                 .map_or(Pixels::ZERO, |bounds| bounds.size.width);
             let dragged = DraggedTab { width };
             let lifted = tab.clone();
-            let element = render_tab(id, tab, index, selected, hovered, &handlers, cx)
+            let repeat = repeats[index];
+            let element = render_tab(id, tab, index, repeat, selected, hovered, &handlers, cx)
                 .on_hover({
                     let kept = kept.clone();
                     move |&entered, _, cx| {
@@ -611,6 +621,7 @@ impl RenderOnce for LiftedTab {
             "lifted".into(),
             self.0,
             0,
+            0,
             Selected::Lifted,
             false,
             &Handlers::default(),
@@ -648,10 +659,22 @@ fn shown_as(selected: Selected) -> Option<&'static str> {
     }
 }
 
+/// How tests find a tab: by its label, numbered from the second tab with that label on, as
+/// `zsh 2`.
+fn named(label: &str, repeat: usize) -> String {
+    match repeat {
+        0 => label.to_owned(),
+        repeat => format!("{label} {}", repeat + 1),
+    }
+}
+
+/// The tab at `index`, which `repeat` tabs before it share a label with.
+#[expect(clippy::too_many_arguments, reason = "each is one prop of the one tab")]
 fn render_tab(
     id: ElementId,
     tab: Tab,
     index: usize,
+    repeat: usize,
     selected: Selected,
     hovered: bool,
     handlers: &Handlers,
@@ -695,7 +718,7 @@ fn render_tab(
     let close = div()
         .id(child_id(&id, "close"))
         .when(!lifted, |close| {
-            close.debug_selector(|| format!("close-tab:{}", tab.label))
+            close.debug_selector(|| format!("close-tab:{}", named(&tab.label, repeat)))
         })
         .flex()
         .flex_none()
@@ -725,7 +748,7 @@ fn render_tab(
     div()
         .id(id)
         .when(!lifted, |root| {
-            root.debug_selector(|| format!("tab:{}", tab.label))
+            root.debug_selector(|| format!("tab:{}", named(&tab.label, repeat)))
         })
         .flex()
         .flex_none()
@@ -750,8 +773,7 @@ fn render_tab(
         .child(
             div()
                 .when_some(shown_as(shown), |label, state| {
-                    let named = tab.label.clone();
-                    label.debug_selector(|| format!("{state}:{named}"))
+                    label.debug_selector(|| format!("{state}:{}", named(&tab.label, repeat)))
                 })
                 .min_w_0()
                 .when(tab.preview, |label| label.italic())
