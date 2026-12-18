@@ -82,6 +82,7 @@ fn the_palettes_gear_opens_the_palettes_settings(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.press(Key::OpenPalette);
     window.click("palette-settings");
+    assert!(!window.shows("palette"));
     assert!(window.shows("rail-selected:Command palette"));
     assert!(window.shows("selected:Tabs"));
 }

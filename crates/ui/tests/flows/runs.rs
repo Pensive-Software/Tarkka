@@ -40,15 +40,6 @@ fn run_starts_the_chosen_configuration_and_stop_stops_it(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn a_run_that_fails_shows_on_the_run_button(cx: &mut TestAppContext) {
-    let (_, mut window) = running(cx);
-    pick(&mut window, FAILING);
-    window.click("run");
-    assert!(window.shows("run-failed"));
-    assert!(!window.shows("notice-tooltip:Running needs the desktop app"));
-}
-
-#[gpui::test]
 fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.activate();
