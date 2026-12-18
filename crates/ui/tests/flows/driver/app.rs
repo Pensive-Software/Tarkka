@@ -98,6 +98,7 @@ impl App {
         self.cx.update(|cx| {
             settings::Settings::load_project(project.0, source, cx);
             theme::apply(cx);
+            cx.refresh_windows();
         });
         self.cx.run_until_parked();
     }

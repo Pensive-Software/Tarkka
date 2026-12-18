@@ -7,6 +7,7 @@ mod driver;
 mod making;
 mod palette;
 mod pushes;
+mod runs;
 mod settings;
 mod trust;
 mod windows;

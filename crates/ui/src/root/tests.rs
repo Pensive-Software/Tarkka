@@ -1,19 +1,10 @@
-#![expect(
-    clippy::disallowed_methods,
-    reason = "tests click and scroll at window pixels"
-)]
-
 use std::sync::Arc;
 
-use components::RunAction;
-use gpui::{TestAppContext, VisualTestContext, px};
-use model::fixtures::{self, HARBOR, TARKKA};
+use gpui::{TestAppContext, VisualTestContext};
+use model::fixtures::{self, HARBOR};
 
 use super::*;
-use crate::{
-    popover::PopoverHost,
-    test_support::{click, run_frames, tarkka_window},
-};
+use crate::{popover::PopoverHost, test_support::tarkka_window};
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |tarkka, _| tarkka.palette_open())
@@ -111,6 +102,8 @@ fn the_mock_browser_closes_the_palette(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_demo_starts_on_the_mock_it_names(cx: &mut TestAppContext) {
     use gpui::size;
+
+    use crate::test_support::px;
 
     cx.update(|cx| {
         theme::init(cx);
@@ -232,21 +225,6 @@ fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
     assert!(!settings_open(cx));
 }
 
-#[gpui::test]
-fn escape_closes_the_run_picker_and_gives_the_focus_back(cx: &mut TestAppContext) {
-    let (view, cx) = active_window(cx);
-    let before = cx.update(|window, cx| window.focused(cx)).unwrap();
-    view.update_in(cx, |tarkka, window, cx| {
-        tarkka.open_popover(ButtonMenu::Run, window, cx)
-    });
-    cx.run_until_parked();
-    assert!(menu_open(&view, cx));
-
-    cx.simulate_keystrokes("escape");
-    assert!(!menu_open(&view, cx));
-    cx.update(|window, _| assert!(before.is_focused(window)));
-}
-
 /// An active window on the tarkka sample, with the sample shell shown and focused in a terminal.
 fn terminal_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
     cx.update(|cx| {
@@ -287,160 +265,4 @@ fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(palette_open(&view, cx), "Go to line didn't open");
     assert_eq!(echoed(cx), 1, "the shell got Ctrl G too");
-}
-
-/// A window on the tarkka sample whose runs go to the sample shell.
-fn running_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    cx.update(|cx| {
-        let runs = cx.new(|_| model::Runs::new(Some(Arc::new(fixtures::FakePty::default()))));
-        model::Runs::set_global(runs, cx);
-    });
-    active_window(cx)
-}
-
-fn run_status(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> Option<model::RunStatus> {
-    view.read_with(cx, |tarkka, cx| Some(tarkka.shown_run(cx)?.0))
-}
-
-fn press_run(view: &Entity<Tarkka>, action: RunAction, cx: &mut VisualTestContext) {
-    view.update_in(cx, |tarkka, window, cx| {
-        tarkka.run_action(action, window, cx)
-    });
-    cx.run_until_parked();
-}
-
-#[gpui::test]
-fn run_starts_the_chosen_configuration_and_stop_stops_it(cx: &mut TestAppContext) {
-    let (view, cx) = running_window(cx);
-    assert_eq!(run_status(&view, cx), None);
-    let run = cx.debug_bounds("run").unwrap();
-    click(cx, run.center());
-    cx.run_until_parked();
-    assert!(matches!(
-        run_status(&view, cx),
-        Some(model::RunStatus::Running { .. })
-    ));
-
-    let stop = cx.debug_bounds("run").unwrap();
-    click(cx, stop.center());
-    cx.run_until_parked();
-    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Ended));
-}
-
-#[gpui::test]
-fn a_run_that_fails_shows_on_the_run_button(cx: &mut TestAppContext) {
-    let (view, cx) = running_window(cx);
-    press_run(&view, RunAction::Choose(1), cx);
-    press_run(&view, RunAction::Run, cx);
-    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Failed));
-    view.read_with(cx, |tarkka, _| {
-        assert!(tarkka.run_notice.on(RunControl).is_none())
-    });
-}
-
-#[gpui::test]
-fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
-    let (view, cx) = active_window(cx);
-    press_run(&view, RunAction::Run, cx);
-    assert_eq!(run_status(&view, cx), None);
-    view.read_with(cx, |tarkka, _| {
-        assert!(tarkka.run_notice.on(RunControl).is_some())
-    });
-}
-
-#[gpui::test]
-fn edit_in_the_run_picker_opens_settings_on_run(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    press_run(&view, RunAction::EditConfigs, cx);
-    run_frames(cx, Duration::from_millis(480));
-    assert!(view.read_with(cx, |tarkka, _| tarkka.settings_view().is_some()));
-    assert!(cx.debug_bounds("local-runs").is_some());
-}
-
-#[gpui::test]
-fn a_picked_configuration_stays_picked_as_others_come_and_go(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let local = |names: &[&str], cx: &mut VisualTestContext| {
-        let text: String = names
-            .iter()
-            .map(|name| format!("[[run]]\nname = \"{name}\"\ncommand = \"echo {name}\"\n"))
-            .collect();
-        cx.update(|_, cx| settings::Settings::load_project(TARKKA.0, &text, cx));
-        cx.run_until_parked();
-    };
-    let shown = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |tarkka, cx| Some(tarkka.shown_config(cx)?.1.name))
-    };
-    local(&["trace", "docs", "bench"], cx);
-    let projects = view.read_with(cx, |tarkka, cx| {
-        tarkka.projects.read(cx).run_configs(TARKKA).len()
-    });
-    press_run(&view, RunAction::Choose(projects + 1), cx);
-    assert_eq!(shown(cx).as_deref(), Some("docs"));
-
-    local(&["docs", "bench"], cx);
-    assert_eq!(shown(cx).as_deref(), Some("docs"), "one above it removed");
-    local(&["first", "docs", "bench"], cx);
-    assert_eq!(shown(cx).as_deref(), Some("docs"), "one added above it");
-    local(&["bench"], cx);
-    assert_eq!(shown(cx).as_deref(), Some("tarkka"), "gone, so the first");
-}
-
-/// Draws a few frames, well within the second the Run button's clock waits.
-fn draw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    run_frames(cx, Duration::from_millis(50));
-}
-
-#[gpui::test]
-fn the_run_button_shows_a_failure_as_soon_as_the_run_ends(cx: &mut TestAppContext) {
-    let (view, cx) = running_window(cx);
-    press_run(&view, RunAction::Choose(1), cx);
-    let run = cx.debug_bounds("run").unwrap();
-    click(cx, run.center());
-    draw(cx);
-    assert!(cx.debug_bounds("run-failed").is_some(), "not drawn failed");
-    assert!(
-        cx.debug_bounds("run-restart").is_none(),
-        "still drawn running"
-    );
-}
-
-#[gpui::test]
-fn the_run_button_shows_a_stopped_run_as_soon_as_it_ends(cx: &mut TestAppContext) {
-    let (_, cx) = running_window(cx);
-    let run = cx.debug_bounds("run").unwrap();
-    click(cx, run.center());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("run-restart").is_some(),
-        "not drawn running"
-    );
-
-    let stop = cx.debug_bounds("run").unwrap();
-    click(cx, stop.center());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("run-restart").is_none(),
-        "still drawn running"
-    );
-    assert!(
-        cx.debug_bounds("run-failed").is_none(),
-        "a stop drawn as a failure"
-    );
-}
-
-#[gpui::test]
-fn the_log_segment_opens_the_runs_log(cx: &mut TestAppContext) {
-    let (view, cx) = running_window(cx);
-    press_run(&view, RunAction::Run, cx);
-    draw(cx);
-    assert!(cx.debug_bounds("log-tarkka").is_none());
-    let log = cx.debug_bounds("run-log").expect("no log segment");
-    click(cx, log.center());
-    draw(cx);
-    assert!(
-        cx.debug_bounds("log-tarkka").is_some(),
-        "the log isn't drawn"
-    );
 }

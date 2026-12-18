@@ -26,6 +26,7 @@ pub enum Area {
     Project,
     Editor,
     Terminal,
+    Menu,
 }
 
 impl Area {
@@ -37,6 +38,7 @@ impl Area {
             Area::Project => "ProjectView",
             Area::Editor => "Editor",
             Area::Terminal => "Terminal",
+            Area::Menu => "Menu",
         }
     }
 }
