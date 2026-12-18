@@ -39,6 +39,6 @@ pub fn follow_merge_commits(projects: Entity<Projects>, cx: &mut App) {
 impl ChangesPanel {
     /// Whether the timeline lists merge commits.
     pub(super) fn shows_merges(&self, cx: &App) -> bool {
-        SHOW_MERGE_COMMITS.get_in(self.scope(), cx)
+        SHOW_MERGE_COMMITS.get_in(self.worktree.scope(), cx)
     }
 }

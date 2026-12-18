@@ -57,13 +57,13 @@ impl DiscardVerb {
 impl ChangesPanel {
     /// Brings back the discard whose stash is at `sha`, and picks its first file again.
     fn undo_discard(&mut self, sha: SharedString, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let first = {
-            let mut discarded = self.worktree_state.read(cx).discarded();
+            let mut discarded = self.worktree.state.read(cx).discarded();
             let discarded = discarded.find(|discarded| discarded.sha == sha);
             discarded.and_then(|discarded| discarded.paths.first().cloned())
         };
-        let undo = self.projects.update(cx, |projects, cx| {
+        let undo = self.worktree.projects.update(cx, |projects, cx| {
             projects.undo_discard(&worktree, &sha, cx)
         });
         cx.spawn(async move |this, cx| {
@@ -75,7 +75,7 @@ impl ChangesPanel {
                     source: Source::Uncommitted,
                     path,
                 });
-                if let Some(key) = key.filter(|key| this.changes(cx).find(key).is_some()) {
+                if let Some(key) = key.filter(|key| this.worktree.changes(cx).find(key).is_some()) {
                     cx.emit(ChangesEvent::Picked { key, symbol: None });
                 }
             })
@@ -88,7 +88,7 @@ impl ChangesPanel {
     /// doesn't end while the pointer is on it.
     pub(super) fn discarded_line(&self, sha: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         let found = {
-            let mut discarded = self.worktree_state.read(cx).discarded();
+            let mut discarded = self.worktree.state.read(cx).discarded();
             let discarded = discarded.find(|discarded| discarded.sha == *sha);
             discarded.map(|it| (DiscardVerb::deleting(it.deleted), files_named(it)))
         };
@@ -103,8 +103,8 @@ impl ChangesPanel {
             done: verb.done(),
             what,
             hold: move |this: &mut Self, hovered, cx: &mut Context<Self>| {
-                let worktree = this.worktree.clone();
-                this.projects.update(cx, |projects, cx| {
+                let worktree = this.worktree.path.clone();
+                this.worktree.projects.update(cx, |projects, cx| {
                     projects.hold_discarded(&worktree, &held, hovered, cx)
                 });
             },

@@ -6,10 +6,10 @@ use gpui::{AppContext, Context, Entity, Subscription, Task, Window};
 use model::FileKey;
 use settings::Scope;
 
-use super::{ProjectView, tabs::Tabs};
+use super::{MainView, tabs::Tabs};
 use crate::editor::{ConflictStep, Editor};
 
-pub(super) struct Half {
+pub(in crate::project) struct Half {
     /// The files and other things open in the half, and which one shows.
     pub tabs: Tabs,
     pub editor: Entity<Editor>,
@@ -31,9 +31,9 @@ pub(super) struct Half {
 
 impl Half {
     /// A half with no tabs, and an editor that shows nothing yet.
-    pub fn new(scope: Scope, window: &mut Window, cx: &mut Context<ProjectView>) -> Self {
+    pub fn new(scope: Scope, window: &mut Window, cx: &mut Context<MainView>) -> Self {
         let editor = cx.new(|cx| Editor::new(scope, window, cx));
-        let editor_subscriptions = ProjectView::follow_editor(&editor, cx);
+        let editor_subscriptions = MainView::follow_editor(&editor, cx);
         Self {
             tabs: Tabs::default(),
             editor,

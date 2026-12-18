@@ -10,7 +10,7 @@ use model::{FileKey, Load, Opened};
 use crate::editor::Place;
 
 /// Something besides a file that a tab can hold, such as a terminal or the log viewer. Open one
-/// with `ProjectView::open_tab`.
+/// with `MainView::open_tab`.
 pub(crate) trait TabItem: Render {
     fn label(&self, cx: &App) -> SharedString;
 
@@ -71,13 +71,13 @@ impl<T: TabItem> ItemHandle for Entity<T> {
     }
 }
 
-pub(super) enum Tab {
+pub(in crate::project) enum Tab {
     File(FileTab),
     Item(ItemTab),
 }
 
 /// A file's tab. Holding what the file opened to keeps its document open until the tab closes.
-pub(super) struct FileTab {
+pub(in crate::project) struct FileTab {
     pub key: FileKey,
     pub opened: Load<Opened>,
     /// Waits for the file to open.
@@ -94,7 +94,7 @@ pub(super) struct FileTab {
     pub place: Option<Box<Place>>,
 }
 
-pub(super) struct ItemTab {
+pub(in crate::project) struct ItemTab {
     item: Box<dyn ItemHandle>,
     /// Redraws the view when the item changes, such as its label.
     _observed: Subscription,
@@ -102,7 +102,7 @@ pub(super) struct ItemTab {
 
 /// What a tab holds, to find its tab again.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum TabId {
+pub(in crate::project) enum TabId {
     File(FileKey),
     Item(EntityId),
 }
@@ -170,7 +170,7 @@ impl ItemTab {
 }
 
 #[derive(Default)]
-pub(super) struct Tabs {
+pub(in crate::project) struct Tabs {
     open: Vec<Tab>,
     selected: Option<usize>,
     /// Every open tab, the one selected longest ago first.

@@ -8,7 +8,7 @@ use std::{
 
 use model::WorktreeFiles;
 
-use super::{
+use crate::project::{
     files_options::{IgnoredFiles, Sort},
     tree::{Entry, Open, Row, Shape},
 };
@@ -73,7 +73,7 @@ pub(crate) fn rows<'a>(
         fold: options.fold,
         sort: Some(options.sort),
     };
-    super::tree::rows(entries, &shape)
+    crate::project::tree::rows(entries, &shape)
 }
 
 /// Every folder that holds one of `files`, so opening them all shows the whole tree.
@@ -96,7 +96,8 @@ pub(crate) fn ancestors(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{super::tree::RowKind, *};
+    use super::*;
+    use crate::project::tree::RowKind;
 
     fn files(paths: &[&str]) -> WorktreeFiles {
         WorktreeFiles {

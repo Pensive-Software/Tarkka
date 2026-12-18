@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, div, prelude::*};
 use model::ConflictSide;
 use theme::ActiveTheme;
 
-use super::ProjectView;
+use super::MainView;
 use crate::{editor::ConflictStep, view_callback};
 
 /// What a mock does with a file one side deleted, once it's open.
@@ -18,7 +18,7 @@ pub enum Settle {
     PressDelete,
 }
 
-impl ProjectView {
+impl MainView {
     /// Keeps the selected file, or presses Delete once, as soon as its sides are read.
     #[cfg(feature = "mocks")]
     pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {
@@ -36,7 +36,7 @@ impl ProjectView {
     }
 
     /// Where `side` deleted the selected file, with Keep and Delete.
-    pub(super) fn render_deleted_side(
+    pub(in crate::project) fn render_deleted_side(
         &self,
         side: ConflictSide,
         cx: &mut Context<Self>,
@@ -94,7 +94,7 @@ impl ProjectView {
     }
 
     /// Takes back the question Delete asks. Says whether it was asking.
-    pub(super) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::project) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
         if self.half.delete_file != ConfirmState::Armed {
             return false;
         }
@@ -109,7 +109,7 @@ impl ProjectView {
         let Some(key) = self.selected().cloned() else {
             return;
         };
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
         let next = self.conflicted_file(&key.path, ConflictStep::Next, cx);
@@ -119,8 +119,8 @@ impl ProjectView {
             document.update(cx, |document, _| document.cancel_pending_save());
         }
         self.half.delete_file = ConfirmState::Running("Deleting…".into());
-        let worktree = self.worktree.clone();
-        let delete = self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        let delete = self.worktree.projects.update(cx, |projects, cx| {
             projects.delete_file(&worktree, &key.path, cx)
         });
         cx.spawn(async move |this, cx| {

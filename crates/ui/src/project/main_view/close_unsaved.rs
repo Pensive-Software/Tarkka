@@ -6,7 +6,7 @@ use gpui::{AnyElement, App, Context, Entity, SharedString, Window};
 use model::Document;
 
 use super::{
-    ProjectView,
+    MainView,
     tabs::{Tab, TabId},
 };
 use crate::{
@@ -21,16 +21,16 @@ pub(crate) struct UnsavedClose {
     tabs: Vec<TabId>,
 }
 
-impl PopoverHost<UnsavedClose> for ProjectView {
+impl PopoverHost<UnsavedClose> for MainView {
     fn popover(&mut self) -> &mut Popover<UnsavedClose> {
         &mut self.unsaved_close
     }
 }
 
-impl ProjectView {
+impl MainView {
     /// Closes the tabs `close` picks, as the user asked, leaving the main view empty once none is
     /// left. Under Manual saving, asks first if any of their files has unsaved edits.
-    pub(super) fn close_tabs_by_hand(
+    pub(in crate::project) fn close_tabs_by_hand(
         &mut self,
         close: impl Fn(&Tab, &App) -> bool,
         window: &mut Window,
@@ -40,7 +40,7 @@ impl ProjectView {
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
-        let manual = SAVE.get_in(self.scope(), cx) == SaveMode::Manual;
+        let manual = SAVE.get_in(self.worktree.scope(), cx) == SaveMode::Manual;
         if manual && !self.unsaved_in(&tabs, cx).is_empty() {
             self.open_popover(UnsavedClose { tabs }, window, cx);
         } else {
@@ -159,7 +159,7 @@ impl ProjectView {
 
     /// The dialog over the window while it asks. Cancel, Escape or a click beside it keeps every
     /// tab open.
-    pub(super) fn unsaved_close_dialog(
+    pub(in crate::project) fn unsaved_close_dialog(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
@@ -214,7 +214,7 @@ impl ProjectView {
         Some(popover::modal::<UnsavedClose, _>(
             dialog,
             opened,
-            self.scope(),
+            self.worktree.scope(),
             window,
             cx,
         ))

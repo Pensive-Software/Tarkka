@@ -15,10 +15,9 @@ use theme::{DensityPreset, Theme};
 use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     changes_panel::ChangesPanel,
-    deleted_side::Settle,
     files_options::{FileIcons, ICONS},
-    side_panel::NARROWEST,
-    split::Side,
+    main_view::{MainView, deleted_side::Settle, split::Side, tabs::TabId},
+    rail::NARROWEST,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
@@ -54,7 +53,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "uncommitted_folded_narrowest", |window, cx| {
             framed(
                 |view, _, cx| {
-                    view.set_panel_width(NARROWEST);
+                    view.set_panel_width(NARROWEST, cx);
                     (view.changes_panel)
                         .update(cx, |panel, cx| panel.set_uncommitted_open(false, cx))
                 },
@@ -80,8 +79,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     settings::Settings::load("show_merge_commits = false\n", cx);
-                    let project = view.project;
-                    (view.projects).update(cx, |projects, cx| {
+                    let project = view.worktree.project;
+                    (view.worktree.projects).update(cx, |projects, cx| {
                         projects.set_merges_shown(project, false, cx)
                     });
                     (view.changes_panel)
@@ -317,8 +316,10 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     let panel = view.changes_panel.clone();
                     panel.update(cx, |panel, cx| panel.set_layout(FileLayout::Symbols, cx));
                     // Once the view hears of the layout, which takes back any symbol picked.
-                    let view = cx.entity();
-                    cx.defer(move |cx| view.update(cx, |view, cx| view.select_symbol(1, cx)));
+                    let main_view = view.main_view.clone();
+                    cx.defer(move |cx| {
+                        main_view.update(cx, |main_view, cx| main_view.select_symbol(1, cx))
+                    });
                 },
                 window,
                 cx,
@@ -345,12 +346,17 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("project", "changes_folded", |window, cx| {
-            framed(|view, _, cx| view.select_uncommitted(5, cx), window, cx)
+            framed_main(
+                |main_view, _, cx| main_view.select_uncommitted(5, cx),
+                window,
+                cx,
+            )
         }),
         mock_window::mock("project", "file_mode", |window, cx| {
             framed(
                 |view, _, cx| {
-                    view.select_uncommitted(5, cx);
+                    (view.main_view)
+                        .update(cx, |main_view, cx| main_view.select_uncommitted(5, cx));
                     view.set_editor_mode(Mode::File, cx);
                 },
                 window,
@@ -366,8 +372,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "unsaved", |window, cx| {
             SAVE.set(SaveMode::Manual, cx);
-            framed(
-                |view, window, cx| view.type_when_open("// TODO: ", window, cx),
+            framed_main(
+                |main_view, window, cx| main_view.type_when_open("// TODO: ", window, cx),
                 window,
                 cx,
             )
@@ -382,7 +388,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     open_tabs(view, 4, 1, cx);
-                    view.show_tab_menu(1, at(window, 440., 56.), Some(1), window, cx);
+                    show_tab_menu(view, 1, at(window, 440., 56.), Some(1), window, cx);
                 },
                 window,
                 cx,
@@ -393,7 +399,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     open_tabs(view, 4, 2, cx);
-                    view.ask_to_close(&[2], &[2], window, cx);
+                    (view.main_view).update(cx, |main_view, cx| {
+                        main_view.ask_to_close(&[2], &[2], window, cx)
+                    });
                 },
                 window,
                 cx,
@@ -404,7 +412,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     open_tabs(view, 4, 0, cx);
-                    view.ask_to_close(&[1, 2], &[1, 2, 3], window, cx);
+                    (view.main_view).update(cx, |main_view, cx| {
+                        main_view.ask_to_close(&[1, 2], &[1, 2, 3], window, cx)
+                    });
                 },
                 window,
                 cx,
@@ -412,14 +422,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "tabs_preview", |window, cx| {
             TABS.set(TabsMode::Preview, cx);
-            framed(
-                |view, _, cx| {
+            framed_main(
+                |main_view, _, cx| {
                     for index in 0..2 {
-                        view.select_uncommitted(index, cx);
-                        view.keep_tab(index, cx);
+                        main_view.select_uncommitted(index, cx);
+                        main_view.keep_tab(index, cx);
                     }
-                    view.select_uncommitted(2, cx);
-                    view.select_uncommitted(3, cx);
+                    main_view.select_uncommitted(2, cx);
+                    main_view.select_uncommitted(3, cx);
                 },
                 window,
                 cx,
@@ -465,11 +475,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     split_log(view, false, window, cx);
-                    view.use_half_with(&super::tabs::TabId::File(FileKey {
+                    let first = FileKey {
                         source: Source::Uncommitted,
-                        path: view.changes(cx).uncommitted[0].path.clone(),
-                    }));
-                    view.show_tab_menu(1, at(window, 520., 56.), Some(4), window, cx);
+                        path: view.worktree.changes(cx).uncommitted[0].path.clone(),
+                    };
+                    (view.main_view).update(cx, |main_view, _| {
+                        main_view.use_half_with(&TabId::File(first))
+                    });
+                    show_tab_menu(view, 1, at(window, 520., 56.), Some(4), window, cx);
                 },
                 window,
                 cx,
@@ -481,7 +494,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     split_log(view, false, window, cx);
-                    view.show_tab_menu(0, at(window, 1240., 56.), Some(4), window, cx);
+                    show_tab_menu(view, 0, at(window, 1240., 56.), Some(4), window, cx);
                 },
                 window,
                 cx,
@@ -492,7 +505,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     open_tabs(view, 3, 1, cx);
-                    view.show_split_zone(Side::Right);
+                    (view.main_view)
+                        .update(cx, |main_view, _| main_view.show_split_zone(Side::Right));
                 },
                 window,
                 cx,
@@ -501,9 +515,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // A lone tab has nothing to split from.
         mock_window::mock("project", "tab_menu_alone", |window, cx| {
             framed(
-                |view, window, cx| {
-                    view.show_tab_menu(0, at(window, 440., 56.), None, window, cx);
-                },
+                |view, window, cx| show_tab_menu(view, 0, at(window, 440., 56.), None, window, cx),
                 window,
                 cx,
             )
@@ -530,7 +542,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed_on(
                 fixtures::rebasing_projects(cx),
                 HARBOR,
-                |view, _, _| view.set_panel_width(NARROWEST),
+                |view, _, cx| view.set_panel_width(NARROWEST, cx),
                 window,
                 cx,
             )
@@ -565,10 +577,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
-            let setup = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
-                view.settle_when_open(false, cx)
+            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
+                main_view.settle_when_open(false, cx)
             };
-            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
+            framed_on(
+                fixtures::projects(cx),
+                HARBOR,
+                in_main_view(setup),
+                window,
+                cx,
+            )
         }),
         mock_window::mock("project", "merge_settled", |window, cx| {
             framed_on(
@@ -581,10 +599,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {
-            let setup = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
-                view.settle_when_open(true, cx)
+            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
+                main_view.settle_when_open(true, cx)
             };
-            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
+            framed_on(
+                fixtures::projects(cx),
+                HARBOR,
+                in_main_view(setup),
+                window,
+                cx,
+            )
         }),
         mock_window::mock("project", "deleted_on_theirs", |window, cx| {
             deleted_side(false, DELETED_ON_THEIRS, None, window, cx)
@@ -600,23 +624,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // Delete asks, since the file has edits that aren't saved.
         mock_window::mock("project", "deleted_on_theirs_asking", |window, cx| {
             SAVE.set(SaveMode::Manual, cx);
-            let ask = |view: &mut ProjectView, window: &mut Window, cx: &mut Context<_>| {
-                view.type_when_open("// Still needed by the zoom slider.\n", window, cx);
-                view.settle_deleted_when_open(Settle::PressDelete, cx);
+            let ask = |main_view: &mut MainView, window: &mut Window, cx: &mut Context<_>| {
+                main_view.type_when_open("// Still needed by the zoom slider.\n", window, cx);
+                main_view.settle_deleted_when_open(Settle::PressDelete, cx);
             };
             deleted_side(false, DELETED_ON_THEIRS, Some(ask), window, cx)
         }),
         // Kept, which leaves it the same as HEAD, so it leaves the list, on to the next conflict.
         mock_window::mock("project", "deleted_on_theirs_kept", |window, cx| {
-            let keep = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<_>| {
-                view.settle_deleted_when_open(Settle::Keep, cx)
+            let keep = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<_>| {
+                main_view.settle_deleted_when_open(Settle::Keep, cx)
             };
             deleted_side(false, DELETED_ON_THEIRS, Some(keep), window, cx)
         }),
         // Deleted at once, with nothing to lose, on to the next conflict.
         mock_window::mock("project", "deleted_on_theirs_deleted", |window, cx| {
-            let delete = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<_>| {
-                view.settle_deleted_when_open(Settle::PressDelete, cx)
+            let delete = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<_>| {
+                main_view.settle_deleted_when_open(Settle::PressDelete, cx)
             };
             deleted_side(false, DELETED_ON_THEIRS, Some(delete), window, cx)
         }),
@@ -638,7 +662,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     view.show_panel(Panel::Files, cx);
-                    view.set_file_filter("palette", cx);
+                    (view.files_panel).update(cx, |panel, cx| panel.set_file_filter("palette", cx));
                 },
                 window,
                 cx,
@@ -648,7 +672,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     view.show_panel(Panel::Files, cx);
-                    view.fold_all(cx);
+                    // Once the panel hears of the open file, which unfolds the folders to it.
+                    let panel = view.files_panel.clone();
+                    cx.defer(move |cx| panel.update(cx, |panel, cx| panel.fold_all(cx)));
                 },
                 window,
                 cx,
@@ -664,7 +690,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("files_panel", "new_file", |window, cx| {
             framed(
-                |view, window, cx| view.name_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", false, window, cx),
                 window,
                 cx,
             )
@@ -672,11 +698,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("files_panel", "new_file_taken", |window, cx| {
             framed(
                 |view, window, cx| {
-                    let open = view
+                    let open = (view.main_view.read(cx))
                         .selected_uncommitted()
                         .and_then(|path| path.file_name());
                     let name = open.map(|name| name.to_string_lossy().into_owned());
-                    view.create_new_file(&name.unwrap_or_default(), window, cx)
+                    new_file_named(view, &name.unwrap_or_default(), true, window, cx)
                 },
                 window,
                 cx,
@@ -684,14 +710,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("files_panel", "new_file_refused", |window, cx| {
             framed(
-                |view, window, cx| view.create_new_file("../outside.rs", window, cx),
+                |view, window, cx| new_file_named(view, "../outside.rs", true, window, cx),
                 window,
                 cx,
             )
         }),
         mock_window::mock("files_panel", "new_file_created", |window, cx| {
             framed(
-                |view, window, cx| view.create_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", true, window, cx),
                 window,
                 cx,
             )
@@ -701,7 +727,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 |view, window, cx| {
                     view.show_panel(Panel::Files, cx);
                     let at = at(window, 190., 182.);
-                    view.show_tree_menu("crates", true, at, Some(0), window, cx)
+                    (view.files_panel).update(cx, |panel, cx| {
+                        panel.show_tree_menu("crates", true, at, Some(0), window, cx)
+                    })
                 },
                 window,
                 cx,
@@ -713,7 +741,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     view.show_panel(Panel::Files, cx);
                     let at = at(window, 240., 362.);
                     let path = "crates/components/src/palette.rs";
-                    view.show_tree_menu(path, false, at, None, window, cx)
+                    (view.files_panel).update(cx, |panel, cx| {
+                        panel.show_tree_menu(path, false, at, None, window, cx)
+                    })
                 },
                 window,
                 cx,
@@ -729,7 +759,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::fixed("files_panel", "new_file_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             framed(
-                |view, window, cx| view.name_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", false, window, cx),
                 window,
                 cx,
             )
@@ -737,12 +767,28 @@ pub(crate) fn mocks() -> Vec<Mock> {
     ]
 }
 
+/// Starts naming a new file `name` in the open file's folder, as Ctrl N and typing do, and
+/// presses Enter once it's typed if `create`.
+fn new_file_named(
+    view: &mut ProjectView,
+    name: &str,
+    create: bool,
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    view.new_file(window, cx);
+    (view.files_panel).update(cx, |panel, cx| match create {
+        true => panel.create_new_file(name, window, cx),
+        false => panel.name_new_file(name, cx),
+    });
+}
+
 /// Harbor's window with the merge, or with `rebase` the rebase, stopped on files one side
 /// deleted, showing the one at `path`, with its view set up by `setup`.
 fn deleted_side(
     rebase: bool,
     path: &'static str,
-    setup: Option<fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>)>,
+    setup: Option<fn(&mut MainView, &mut Window, &mut Context<MainView>)>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -756,10 +802,11 @@ fn deleted_side(
         .read(cx)
         .project_view()
         .expect("the window opens on a project");
-    view.update(cx, |view, cx| {
-        view.select_uncommitted_path(std::path::Path::new(path), cx);
+    let main_view = view.read(cx).main_view.clone();
+    main_view.update(cx, |main_view, cx| {
+        main_view.select_uncommitted_path(std::path::Path::new(path), cx);
         if let Some(setup) = setup {
-            setup(view, window, cx);
+            setup(main_view, window, cx);
         }
     });
     tarkka.into()
@@ -783,20 +830,22 @@ fn untouched(_: &mut ProjectView, _: &mut Window, _: &mut Context<ProjectView>) 
 /// Opens up to `count` uncommitted files each in a tab, and with `usize::MAX` every commit's files
 /// too, then selects the `selected`th uncommitted one.
 fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Context<ProjectView>) {
-    let uncommitted = view.changes(cx).uncommitted.len();
-    for index in 0..uncommitted.min(count) {
-        view.select_uncommitted(index, cx);
-    }
-    if count == usize::MAX {
-        for commit in view.changes(cx).commits.iter() {
-            for file in commit.files.iter() {
-                let source = Source::Commit(commit.sha.clone());
-                let path = file.path.clone();
-                view.select(FileKey { source, path }, None, cx);
+    let changes = view.worktree.changes(cx);
+    (view.main_view).update(cx, |main_view, cx| {
+        for index in 0..changes.uncommitted.len().min(count) {
+            main_view.select_uncommitted(index, cx);
+        }
+        if count == usize::MAX {
+            for commit in changes.commits.iter() {
+                for file in commit.files.iter() {
+                    let source = Source::Commit(commit.sha.clone());
+                    let path = file.path.clone();
+                    main_view.select(FileKey { source, path }, None, cx);
+                }
             }
         }
-    }
-    view.select_uncommitted(selected, cx);
+        main_view.select_uncommitted(selected, cx);
+    });
 }
 
 /// Opens three uncommitted files and the log, then moves the log into a half of its own, right
@@ -810,13 +859,15 @@ fn split_log(
     open_tabs(view, 3, 1, cx);
     open_log(view, cx);
     let side = if down { Side::Bottom } else { Side::Right };
-    view.split_tab(3, side, window, cx);
+    (view.main_view).update(cx, |main_view, cx| main_view.split_tab(3, side, window, cx));
 }
 
 /// Runs `cargo run` as the sample's tarkka configuration and opens its log.
 fn open_log(view: &mut ProjectView, cx: &mut Context<ProjectView>) {
     crate::terminal::mocks::sample_run("cargo run", cx);
-    view.show_run_log(model::RunKind::Project, "tarkka", cx);
+    (view.main_view).update(cx, |main_view, cx| {
+        main_view.show_run_log(model::RunKind::Project, "tarkka", cx)
+    });
 }
 
 /// Opens three uncommitted files, then a terminal on the sample shell with a command typed, and
@@ -825,14 +876,30 @@ fn split_terminal(view: &mut ProjectView, window: &mut Window, cx: &mut Context<
     open_tabs(view, 3, 1, cx);
     let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
     Terminals::set_global(terminals, cx);
-    view.open_terminal(window, cx);
-    let terminal = view
-        .shown_terminal(cx)
-        .expect("the sample shell is available");
-    terminal.update(cx, |terminal, cx| {
-        terminal.write(b"cargo test palette\r", cx)
+    (view.main_view).update(cx, |main_view, cx| {
+        main_view.open_terminal(window, cx);
+        let terminal = main_view
+            .shown_terminal(cx)
+            .expect("the sample shell is available");
+        terminal.update(cx, |terminal, cx| {
+            terminal.write(b"cargo test palette\r", cx)
+        });
+        main_view.split_tab(3, Side::Right, window, cx);
     });
-    view.split_tab(3, Side::Right, window, cx);
+}
+
+/// [`MainView::show_tab_menu`], from the view the main view is in.
+fn show_tab_menu(
+    view: &mut ProjectView,
+    index: usize,
+    at: gpui::Point<gpui::Pixels>,
+    highlighted: Option<usize>,
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    (view.main_view).update(cx, |main_view, cx| {
+        main_view.show_tab_menu(index, at, highlighted, window, cx)
+    });
 }
 
 /// The tarkka project's window on the sample changes, with its view set up by `setup`.
@@ -872,6 +939,30 @@ fn framed_panel(
         (view.changes_panel).update(cx, |panel, cx| setup(panel, window, cx))
     };
     framed_on(fixtures::projects(cx), TARKKA, in_panel, window, cx)
+}
+
+/// [`framed`] with its main view set up by `setup`.
+fn framed_main(
+    setup: fn(&mut MainView, &mut Window, &mut Context<MainView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    framed_on(
+        fixtures::projects(cx),
+        TARKKA,
+        in_main_view(setup),
+        window,
+        cx,
+    )
+}
+
+/// `setup` for the main view, as a setup for the view it's in.
+fn in_main_view(
+    setup: fn(&mut MainView, &mut Window, &mut Context<MainView>),
+) -> impl FnOnce(&mut ProjectView, &mut Window, &mut Context<ProjectView>) {
+    move |view, window, cx| {
+        (view.main_view).update(cx, |main_view, cx| setup(main_view, window, cx))
+    }
 }
 
 /// [`framed`] on `projects`, a variation on the samples, showing `project`.

@@ -6,7 +6,7 @@ use model::{
     fixtures::{TARKKA, TARKKA_ROOT},
 };
 
-use crate::driver::{App, Key, Window};
+use crate::driver::{App, Area, Key, Window};
 
 /// The folder of palette.rs, the file the tarkka sample's Changes panel opens on.
 const FOLDER: &str = "crates/components/src";
@@ -36,6 +36,7 @@ fn ctrl_n_creates_a_file_beside_the_open_one_and_opens_it(cx: &mut TestAppContex
         "the row stayed open"
     );
     assert!(window.shows_file("new.rs"));
+    assert!(window.focus_is_in(Area::Editor));
 }
 
 #[gpui::test]

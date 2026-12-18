@@ -94,7 +94,7 @@ impl ChangesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         let Some(file) = changes.file(&path) else {
             return;
         };
@@ -112,7 +112,7 @@ impl ChangesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.changes(cx).offers_stash() {
+        if self.worktree.changes(cx).offers_stash() {
             let on = MenuOn::Uncommitted;
             self.open_popover(ChangesMenu { position, on }, window, cx);
         }
@@ -127,7 +127,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) {
         if self.rewritable(cx).is_some() {
-            let undo = self.changes(cx).can_undo_commit();
+            let undo = self.worktree.changes(cx).can_undo_commit();
             let on = MenuOn::NewestCommit { undo };
             self.open_popover(ChangesMenu { position, on }, window, cx);
         }
@@ -161,7 +161,7 @@ impl ChangesPanel {
             }
             (Item::Stash, _) => self.stash(cx),
             (Item::DiscardAll, _) => {
-                let changes = self.changes(cx);
+                let changes = self.worktree.changes(cx);
                 let paths = changes.uncommitted.iter().map(|file| file.path.clone());
                 let paths = paths.collect();
                 cx.emit(ChangesEvent::DiscardPicked(paths))

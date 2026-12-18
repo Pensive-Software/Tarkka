@@ -17,7 +17,6 @@ mod undo_line;
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
-    sync::Arc,
 };
 
 use components::PanelMessage;
@@ -25,15 +24,15 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{Changes, Claim, Commit, FileKey, Load, ProjectId, Projects, WorktreeState};
-use settings::Scope;
+use model::{Claim, Commit, FileKey, Load};
 use theme::ActiveTheme;
 
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
-use super::{Control, FileLayout, TrustWanted};
+use super::{Control, FileLayout, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
-    control_notice::ControlNotice, popover::Popover, text_input::TextInput, view_callback,
+    control_notice::ControlNotice, editor::Mode, popover::Popover, text_input::TextInput,
+    view_callback,
 };
 
 /// What happened in the panel that the view it's in follows.
@@ -56,17 +55,13 @@ pub(crate) enum ChangesEvent {
 
 /// The Changes panel of the worktree a project view shows.
 pub(crate) struct ChangesPanel {
-    projects: Entity<Projects>,
-    project: ProjectId,
-    worktree: PathBuf,
-    /// What's read in the worktree, which the view observes too.
-    worktree_state: Entity<WorktreeState>,
+    worktree: ShownWorktree,
     /// The notices on the view's controls and on these, one tooltip at a time between them.
     notice: Entity<ControlNotice<Control>>,
     /// The view's focus, which the menu and the warning hand back when what had it before is gone.
     focus_handle: FocusHandle,
 
-    /// The file the view shows, which the view tells it each frame.
+    /// The file the main view shows, which the view tells it whenever it changes.
     selected: Option<FileKey>,
     /// The symbol picked in the file the view shows.
     selected_symbol: Option<usize>,
@@ -79,6 +74,9 @@ pub(crate) struct ChangesPanel {
     hovered_commit: Option<SharedString>,
     /// Files whose symbols are hidden in the symbol layout.
     folded: Vec<FileKey>,
+    /// How the editor shows files while this panel shows: their changes, until another mode is
+    /// picked here.
+    editor_mode: Mode,
     timeline: Timeline,
     /// The menu on an uncommitted file's row, or the More button's.
     menu: Popover<ChangesMenu>,
@@ -122,12 +120,9 @@ impl Focusable for ChangesPanel {
 }
 
 impl ChangesPanel {
-    /// The panel on `worktree` of `project`, which wants the earlier commits it shows read from
-    /// now on.
+    /// The panel on `worktree`, which wants the earlier commits it shows read from now on.
     pub(super) fn new(
-        projects: Entity<Projects>,
-        project: ProjectId,
-        worktree: PathBuf,
+        worktree: ShownWorktree,
         notice: Entity<ControlNotice<Control>>,
         focus_handle: FocusHandle,
         cx: &mut Context<Self>,
@@ -138,21 +133,20 @@ impl ChangesPanel {
             input
         });
         let earlier = timeline::earlier_to_read(false);
+        let ShownWorktree {
+            projects, state, ..
+        } = &worktree;
         projects.update(cx, |projects, cx| {
-            projects.set_earlier(worktree.clone(), earlier, cx)
+            projects.set_earlier(worktree.path.clone(), earlier, cx)
         });
-        let worktree_state = projects.update(cx, |projects, cx| projects.worktree(&worktree, cx));
         let _subscriptions = [
-            cx.observe(&worktree_state, |_, _, cx| cx.notify()),
-            cx.observe(&projects, |_, _, cx| cx.notify()),
+            cx.observe(state, |_, _, cx| cx.notify()),
+            cx.observe(projects, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
-            cx.subscribe(&projects, Self::finished),
+            cx.subscribe(projects, Self::finished),
         ];
         Self {
-            projects,
-            project,
             worktree,
-            worktree_state,
             notice,
             focus_handle,
             selected: None,
@@ -163,6 +157,7 @@ impl ChangesPanel {
             open_commit: None,
             hovered_commit: None,
             folded: Vec::new(),
+            editor_mode: Mode::Changes,
             timeline: Timeline::new(),
             menu: Popover::default(),
             hovered: None,
@@ -183,42 +178,30 @@ impl ChangesPanel {
     }
 
     /// Shows the rows of the file the view shows, and of the symbol picked in it, as selected.
-    pub(super) fn set_selected(&mut self, selected: Option<FileKey>, symbol: Option<usize>) {
+    pub(super) fn set_selected(
+        &mut self,
+        selected: Option<FileKey>,
+        symbol: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.selected = selected;
         self.selected_symbol = symbol;
+        cx.notify();
     }
 
-    fn scope(&self) -> Scope {
-        Scope::Project(self.project.0)
+    pub(super) fn editor_mode(&self) -> Mode {
+        self.editor_mode
     }
 
-    /// The branch checked out in the worktree, or none when its head is detached.
-    fn branch(&self, cx: &App) -> Option<SharedString> {
-        let projects = self.projects.read(cx);
-        projects.branch(self.project, &self.worktree).cloned()
-    }
-
-    /// The worktree's changes as cached, or none until they've been read. Shared with the cache,
-    /// so this copies no files.
-    fn changes(&self, cx: &App) -> Arc<Changes> {
-        let state = self.worktree_state.read(cx);
-        state.changes().cloned().unwrap_or_default()
-    }
-
-    /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for
-    /// trust, even before the list of trusted repositories is read.
-    fn trusted_or_ask(&self, cx: &mut Context<Self>) -> bool {
-        let trusted = self.projects.read(cx).trusts(self.project) == Some(true);
-        if !trusted {
-            cx.emit(TrustWanted);
-        }
-        trusted
+    pub(super) fn set_editor_mode(&mut self, mode: Mode) {
+        self.editor_mode = mode;
     }
 
     /// Reads the worktree's changes again, as Try again does after a read failed.
     pub(super) fn read_changes(&mut self, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
-        self.projects
+        let worktree = self.worktree.path.clone();
+        self.worktree
+            .projects
             .update(cx, |projects, cx| projects.read_changes(worktree, cx))
             .detach();
     }
@@ -226,7 +209,7 @@ impl ChangesPanel {
     /// What shows in place of the timeline until the changes are read: a spinner, or why the
     /// read failed. The view starts a read when there's none, so no read yet is one to come.
     fn changes_message(&self, cx: &mut Context<Self>) -> Option<PanelMessage> {
-        match self.worktree_state.read(cx).changes_load() {
+        match self.worktree.state.read(cx).changes_load() {
             Some(Load::Ready(_)) => None,
             Some(Load::Failed(why)) => Some(
                 PanelMessage::failed("changes-message", "Couldn't read changes", why.clone())
@@ -246,7 +229,7 @@ impl Render for ChangesPanel {
         // The controls drawn claim again, as this frame draws them.
         self.claims.get_mut().clear();
         self.claiming.set(window.is_window_active());
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         self.update_timeline(&changes, window, cx);
         let colors = &cx.theme().colors;
         div()

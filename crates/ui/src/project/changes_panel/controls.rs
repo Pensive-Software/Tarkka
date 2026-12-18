@@ -7,7 +7,7 @@ use components::Button;
 use gpui::{Anchor, App, Context, Entity, SharedString, Task, anchored, deferred, div, prelude::*};
 use model::{Finished, GitWork, Notice, Operation, Projects, Severity};
 
-use super::ChangesPanel;
+use super::{ChangesPanel, StashVerb};
 use crate::project::{Control, show_notice};
 
 impl ChangesPanel {
@@ -26,8 +26,8 @@ impl ChangesPanel {
     pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
         let starts = |work: &GitWork| Control::starting(*work) == control;
         GitWork::ALL.into_iter().filter(starts).any(|work| {
-            let operation = Operation::git(&self.worktree, work);
-            self.projects.read(cx).running(&operation)
+            let operation = Operation::git(&self.worktree.path, work);
+            self.worktree.projects.read(cx).running(&operation)
         })
     }
 
@@ -41,12 +41,13 @@ impl ChangesPanel {
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.is_running(control, cx) || !self.trusted_or_ask(cx) {
+        if self.is_running(control, cx) || !self.worktree.trusted_or_ask(cx) {
             return;
         }
         self.notice.update(cx, |notice, _| notice.clear(control));
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let run = self
+            .worktree
             .projects
             .update(cx, |projects, cx| start(projects, &worktree, cx));
         cx.spawn(async move |this, cx| {
@@ -68,7 +69,7 @@ impl ChangesPanel {
         let Operation::Git { worktree, work } = &finished.operation else {
             return;
         };
-        if *worktree == self.worktree {
+        if *worktree == self.worktree.path {
             self.show_notice(Control::starting(*work), finished.notice.clone(), cx);
         }
     }
@@ -133,11 +134,11 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if self.claiming.get() {
-            let projects = self.projects.read(cx);
+            let projects = self.worktree.projects.read(cx);
             let claims = control
                 .shows()
                 .into_iter()
-                .map(|work| projects.claim(&self.worktree, work));
+                .map(|work| projects.claim(&self.worktree.path, work));
             self.claims.borrow_mut().extend(claims);
         }
         let notice = self
@@ -190,5 +191,51 @@ impl ChangesPanel {
                 .priority(1),
             ),
         )
+    }
+}
+
+/// Where the Changes panel's controls show and which Git work each one stands for.
+impl Control {
+    /// Whether it's in the Changes header, whose tooltip shows under the header's right edge.
+    pub(super) fn in_header(self) -> bool {
+        matches!(
+            self,
+            Control::Fetch | Control::Pull | Control::Push | Control::Abort
+        )
+    }
+
+    /// The Git work it's named for, for a control that runs Git: the first it starts.
+    pub(in crate::project) fn work(self) -> Option<GitWork> {
+        GitWork::ALL
+            .into_iter()
+            .find(|&work| Control::starting(work) == self)
+    }
+
+    /// The Git work whose results it shows. The Stashed row's button shows any stash's.
+    pub(super) fn shows(self) -> Vec<GitWork> {
+        let shows = |work| match (Control::starting(work), self) {
+            (Control::Stashed(_), Control::Stashed(_)) => true,
+            (starting, control) => starting == control,
+        };
+        GitWork::ALL
+            .into_iter()
+            .filter(|&work| shows(work))
+            .collect()
+    }
+
+    /// The control that starts `work`.
+    pub(super) fn starting(work: GitWork) -> Self {
+        match work {
+            GitWork::Fetch => Control::Fetch,
+            GitWork::Pull => Control::Pull,
+            GitWork::Push => Control::Push,
+            GitWork::Commit => Control::Commit,
+            GitWork::Stash => Control::Stash,
+            GitWork::PopStash => Control::Stashed(StashVerb::Pop),
+            GitWork::ApplyStash => Control::Stashed(StashVerb::Apply),
+            GitWork::DropStash => Control::Stashed(StashVerb::Drop),
+            GitWork::ContinueRebase => Control::Commit,
+            GitWork::AbortMerge | GitWork::AbortRebase => Control::Abort,
+        }
     }
 }

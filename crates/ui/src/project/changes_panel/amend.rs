@@ -61,7 +61,7 @@ impl PopoverHost<Rewrite> for ChangesPanel {
 impl ChangesPanel {
     /// The branch's newest commit, while Git can amend it or take it off.
     pub(super) fn rewritable(&self, cx: &App) -> Option<Commit> {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         let newest = changes.commits.first().filter(|_| changes.can_rewrite());
         newest.cloned()
     }
@@ -130,8 +130,9 @@ impl ChangesPanel {
 
     /// Puts back the commit the last amend replaced.
     fn undo_amend(&mut self, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
-        self.projects
+        let worktree = self.worktree.path.clone();
+        self.worktree
+            .projects
             .update(cx, |projects, cx| projects.undo_amend(&worktree, cx))
             .detach();
     }
@@ -140,7 +141,7 @@ impl ChangesPanel {
     /// whether it started without one. Its changes stay staged. A merge stays, since committing
     /// its changes again wouldn't make a merge.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let undoable = self.changes(cx).can_undo_commit();
+        let undoable = self.worktree.changes(cx).can_undo_commit();
         match self.rewritable(cx).filter(|_| undoable) {
             Some(commit) if commit.pushed => {
                 self.open_popover(Rewrite::Undo, window, cx);
@@ -155,11 +156,12 @@ impl ChangesPanel {
     /// so committing again makes it as it was. Its files show uncommitted. Says whether it
     /// started.
     fn undo_commit_now(&mut self, commit: Commit, cx: &mut Context<Self>) -> bool {
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return false;
         }
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let undo = self
+            .worktree
             .projects
             .update(cx, |projects, cx| projects.undo_commit(&worktree, cx));
         cx.spawn(async move |this, cx| {
@@ -220,7 +222,7 @@ impl ChangesPanel {
     ) -> Option<AnyElement> {
         let (rewrite, opened) = self.warning.shown()?;
         let commit = self.rewritable(cx)?;
-        let upstream = self.changes(cx).upstream.as_ref()?.remote.clone();
+        let upstream = self.worktree.changes(cx).upstream.as_ref()?.remote.clone();
         let subject = format!("{} is on {upstream}", short_sha(&commit.sha));
         let dialog = WarningDialog::new(
             "rewrite-warning",
@@ -235,7 +237,7 @@ impl ChangesPanel {
         Some(popover::modal::<Rewrite, _>(
             dialog,
             opened,
-            self.scope(),
+            self.worktree.scope(),
             window,
             cx,
         ))
@@ -286,8 +288,8 @@ impl ChangesPanel {
             done: "Amended",
             what: short_sha(replaced).to_owned().into(),
             hold: |this: &mut Self, hovered, cx: &mut Context<Self>| {
-                let worktree = this.worktree.clone();
-                this.projects.update(cx, |projects, cx| {
+                let worktree = this.worktree.path.clone();
+                this.worktree.projects.update(cx, |projects, cx| {
                     projects.hold_amended(&worktree, hovered, cx)
                 });
             },

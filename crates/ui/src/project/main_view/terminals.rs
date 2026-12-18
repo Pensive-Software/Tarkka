@@ -3,13 +3,13 @@
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
 use model::{GridSize, Terminal, Terminals};
 
-use super::{ProjectView, tabs::Tab};
+use super::{MainView, tabs::Tab};
 use crate::terminal::TerminalView;
 
 /// The size a shell starts at, until the main view lays it out.
 const STARTING_SIZE: GridSize = GridSize { rows: 24, cols: 80 };
 
-impl ProjectView {
+impl MainView {
     /// The terminal the main view shows, if it shows one.
     pub(crate) fn shown_terminal(&self, cx: &App) -> Option<Entity<Terminal>> {
         let view = terminal_view(self.half.tabs.selected()?)?;
@@ -21,7 +21,7 @@ impl ProjectView {
         let terminals = Terminals::global(cx);
         let last = terminals
             .read(cx)
-            .in_worktree(&self.worktree)
+            .in_worktree(&self.worktree.path)
             .first()
             .cloned();
         match last {
@@ -32,7 +32,7 @@ impl ProjectView {
 
     /// Starts a shell in the worktree and shows it.
     pub(crate) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let terminal = Terminals::global(cx).update(cx, |terminals, cx| {
             terminals.open(&worktree, STARTING_SIZE, cx)
         });
