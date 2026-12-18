@@ -1,0 +1,51 @@
+{
+ "model": "sonnet",
+ "variant": "trimmed",
+ "run": 2,
+ "agent_id": "a602b0527d3e960a3",
+ "usage": {
+  "total_tokens": 62233,
+  "tool_uses": 5,
+  "duration_ms": 41997,
+  "api_calls": 5,
+  "input_tokens": 249027,
+  "output_tokens": 4937,
+  "first_call_input": 34171,
+  "last_call_input": 58674
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "rename",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C04": "Tests the derived Ord on GitVersion."
+ }
+}

@@ -1,0 +1,52 @@
+{
+ "model": "opus",
+ "variant": "trimmed",
+ "run": 3,
+ "agent_id": "a543700da5c39fff5",
+ "usage": {
+  "total_tokens": 92812,
+  "tool_uses": 14,
+  "duration_ms": 148365,
+  "api_calls": 15,
+  "input_tokens": 1008106,
+  "output_tokens": 12739,
+  "first_call_input": 34159,
+  "last_call_input": 87694
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "keep",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "rename",
+  "C12": "drop",
+  "C13": "rename",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C11": "Remove the selected:Tabs step, a product choice.",
+  "C17": "Only checks the palette stays open, not the caret; weak, but kept."
+ }
+}

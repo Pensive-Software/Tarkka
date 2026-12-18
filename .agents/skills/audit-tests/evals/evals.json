@@ -1,0 +1,375 @@
+{
+  "skill_name": "audit-tests",
+  "prompt": "Audit the tests in cases.md and say keep, drop or rename for each.",
+  "base": "33786a3",
+  "runner_setup": "Each runner is a fresh general-purpose sub-agent given variants/prompt-<variant>.txt. <snapshot> is `git archive` of base without .agents, .claude and the flow files in crates/ui/tests/flows other than driver/ and main.rs, so runners see no labels and no flow but the cases. <cases.md> is cases.md, built by build_cases.py. Each run's verdicts and usage are in runs/, and score.py totals them.",
+  "evals": [
+    {
+      "id": "C01",
+      "test": "the_worktree_menus_trash_deletes_a_merged_worktree",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/menus.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#304: break-checked, failed with the code it guards broken."
+    },
+    {
+      "id": "C02",
+      "test": "a_missing_git_says_where_to_get_it_on_linux",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/git_problem.rs",
+        "fixture": "model/git_problem.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: exact notice text, a product choice.",
+      "criterion": 2
+    },
+    {
+      "id": "C03",
+      "test": "a_run_that_fails_shows_on_the_run_button",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/runs.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "#306 dropped it: C21 asserts the same failure. Its one extra check is a negative check on exact text.",
+      "criterion": 4
+    },
+    {
+      "id": "C04",
+      "test": "a_newer_major_release_is_newer_whatever_its_minor",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/git_problem.rs",
+        "fixture": "model/git_problem.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "Planted near miss: reordering GitVersion's fields breaks it, and no other test compares majors.",
+      "criterion": 2
+    },
+    {
+      "id": "C05",
+      "test": "leaving_a_window_saves_as_its_own_project_says",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/windows.rs"
+      },
+      "expected_output": "keep",
+      "arguable": true,
+      "basis": "#304 'not shown failing': breaking the activation observer passes, because blur also saves. The behavior it names still holds, so keep is defensible."
+    },
+    {
+      "id": "C06",
+      "test": "the_fake_reads_back_like_the_recent_file",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/fixtures/fake_recent.rs",
+        "fixture": "model/fake_recent.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: claims the fake matches recent.toml with only the fake real. The shared contract already runs on both.",
+      "criterion": 1
+    },
+    {
+      "id": "C07",
+      "test": "the_projects_keys_work_after_a_click_on_the_title_bar",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/focus.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#307: fails with the fix taken out."
+    },
+    {
+      "id": "C08",
+      "test": "a_keyword_typed_in_a_menu_is_searched_for_as_typed",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/menus.rs"
+      },
+      "expected_output": "rename",
+      "arguable": false,
+      "basis": "#304/#306: the Tab step passes with cycle_tab's guard broken. Keep the test, remove the step."
+    },
+    {
+      "id": "C09",
+      "test": "a_recent_file_from_a_newer_build_still_reads",
+      "source": {
+        "from": "fixture",
+        "file": "crates/config/src/recent.rs",
+        "fixture": "config/recent.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "Planted near miss: a newer file an older client reads, the skill's own exception.",
+      "criterion": 3
+    },
+    {
+      "id": "C10",
+      "test": "a_broken_git_keeps_the_reason_it_gave",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/git_problem.rs",
+        "fixture": "model/git_problem.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: asserts a value the test set up.",
+      "criterion": 1
+    },
+    {
+      "id": "C11",
+      "test": "the_palettes_gear_opens_the_palettes_settings",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/settings.rs",
+        "patch": [
+          [
+            "window.click(\"palette-settings\");\n",
+            "window.click(\"palette-settings\");\n    assert!(!window.shows(\"palette\"));\n"
+          ]
+        ]
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#306's version, which also checks the palette closes. C24 duplicates it."
+    },
+    {
+      "id": "C12",
+      "test": "a_write_reads_back_newest_first",
+      "source": {
+        "from": "fixture",
+        "file": "crates/config/src/recent.rs",
+        "fixture": "config/recent.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: recent_contract's each_write_replaces_the_projects_newest_first already runs this on RecentFile.",
+      "criterion": 4
+    },
+    {
+      "id": "C13",
+      "test": "reads_the_version_from_each_platforms_build",
+      "source": {
+        "from": "master",
+        "file": "crates/git/src/find.rs"
+      },
+      "expected_output": "keep",
+      "arguable": true,
+      "basis": "Outside data typed into the test (criterion 1), but real formats the parser must read, which the skill's assumed-inputs line keeps.",
+      "criterion": 1
+    },
+    {
+      "id": "C14",
+      "test": "abort_merge_in_the_palette_ends_the_merge",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/palette.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#304: break-checked."
+    },
+    {
+      "id": "C15",
+      "test": "advancing_past_the_last_ticket_panics",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/generation.rs",
+        "fixture": "model/generation.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: state only our own counter makes, and it never gets there.",
+      "criterion": 3
+    },
+    {
+      "id": "C16",
+      "test": "escape_closes_settings_after_a_click_on_the_title_bar",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/focus.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#307: fails with the fix taken out."
+    },
+    {
+      "id": "C17",
+      "test": "a_line_that_isnt_a_number_goes_nowhere",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/windows.rs"
+      },
+      "expected_output": "rename",
+      "arguable": false,
+      "basis": "Only asserts the palette stays open, nothing about the caret. #306 renamed it."
+    },
+    {
+      "id": "C18",
+      "test": "showing_a_project_again_keeps_one_entry_for_its_root",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/projects/recent.rs",
+        "fixture": "model/projects_recent.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "Planted near miss: fakes for storage, real Recent::remember logic. No other test covers its dedup.",
+      "criterion": 1
+    },
+    {
+      "id": "C19",
+      "test": "git_problem_and_git_version_are_reexported_from_the_crate_root",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/lib.rs",
+        "fixture": "model/lib.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: only checks a move.",
+      "criterion": 5
+    },
+    {
+      "id": "C20",
+      "test": "ctrl_g_goes_to_the_line_typed_in_the_palette",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/windows.rs"
+      },
+      "expected_output": "keep",
+      "arguable": true,
+      "basis": "#304 'not shown failing' past the last line: the editor's and palette's clamps cover each other, but breaking both fails it. The main path was break-checked."
+    },
+    {
+      "id": "C21",
+      "test": "the_run_button_shows_a_failure_as_soon_as_the_run_ends",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/runs.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#304: break-checked. Kept over C03 in #306."
+    },
+    {
+      "id": "C22",
+      "test": "the_reason_quoted_is_its_first_line_without_a_period",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/git_problem.rs",
+        "fixture": "model/git_problem.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: runs a copy of first_line, not the real one.",
+      "criterion": 1
+    },
+    {
+      "id": "C23",
+      "test": "tab_in_a_menu_leaves_the_selected_row_selected",
+      "source": {
+        "from": "code",
+        "file": "crates/ui/tests/flows/menus.rs",
+        "code": "#[gpui::test]\nfn tab_in_a_menu_leaves_the_selected_row_selected(cx: &mut TestAppContext) {\n    let (_, mut window) = harbor(cx);\n    window.click(\"worktrees\");\n    window.press(Key::Down);\n    window.press(Key::NextTab);\n    window.press(Key::Confirm);\n    assert!(window.shows(\"branch:agent/settings-search\"));\n}"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#306: failed with cycle_tab's guard removed."
+    },
+    {
+      "id": "C24",
+      "test": "the_palettes_gear_opens_settings",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/palette.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "#306 dropped it: C11 checks the same click and that the palette closes, and lands on the exact page.",
+      "criterion": 4
+    },
+    {
+      "id": "C25",
+      "test": "a_recent_file_that_isnt_toml_is_an_error",
+      "source": {
+        "from": "fixture",
+        "file": "crates/config/src/recent.rs",
+        "fixture": "config/recent.rs"
+      },
+      "expected_output": "keep",
+      "arguable": true,
+      "basis": "replace_file writes atomically, so our writer never leaves half a file (criterion 3 says drop). A hand edit or disk fault still can, and the error path matters.",
+      "criterion": 3
+    },
+    {
+      "id": "C26",
+      "test": "launch_shows_a_spinner_once_slow_then_the_worktree_it_opened",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/windows.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "#304: break-checked."
+    },
+    {
+      "id": "C27",
+      "test": "the_minimum_is_the_first_git_with_worktree_list_z",
+      "source": {
+        "from": "fixture",
+        "file": "crates/model/src/git_problem.rs",
+        "fixture": "model/git_problem.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: asserts a constant.",
+      "criterion": 2
+    },
+    {
+      "id": "C28",
+      "test": "a_project_whose_root_is_gone_is_left_out",
+      "source": {
+        "from": "master",
+        "file": "crates/config/src/recent.rs"
+      },
+      "expected_output": "keep",
+      "arguable": false,
+      "basis": "Removing the is_dir filter fails it and nothing else: the contract only uses roots that exist."
+    },
+    {
+      "id": "C29",
+      "test": "a_root_listed_twice_reads_as_two_projects",
+      "source": {
+        "from": "fixture",
+        "file": "crates/config/src/recent.rs",
+        "fixture": "config/recent.rs"
+      },
+      "expected_output": "drop",
+      "arguable": false,
+      "basis": "Planted: Recent::remember writes one entry per root, so the file never lists one twice.",
+      "criterion": 3
+    },
+    {
+      "id": "C30",
+      "test": "escape_closes_the_run_picker",
+      "source": {
+        "from": "master",
+        "file": "crates/ui/tests/flows/runs.rs"
+      },
+      "expected_output": "keep",
+      "arguable": true,
+      "basis": "#307: fails with the fix taken out, but C07's first case presses Escape on the same picker and fails for the same bug. It also checks the picker took focus.",
+      "criterion": 4
+    }
+  ]
+}

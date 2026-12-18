@@ -1,0 +1,53 @@
+{
+ "model": "opus",
+ "variant": "trimmed",
+ "run": 2,
+ "agent_id": "aa0eeca8c36959ee5",
+ "usage": {
+  "total_tokens": 96917,
+  "tool_uses": 17,
+  "duration_ms": 167112,
+  "api_calls": 18,
+  "input_tokens": 1211560,
+  "output_tokens": 14528,
+  "first_call_input": 34153,
+  "last_call_input": 91212
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "keep",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "rename",
+  "C12": "drop",
+  "C13": "rename",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "rename",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "drop",
+  "C26": "rename",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C17": "Only proves the palette stays open; narrow the name.",
+  "C25": "Our writer never produces broken TOML.",
+  "C26": "Wait past the threshold instead of a copied SLOW_LAUNCH."
+ }
+}
