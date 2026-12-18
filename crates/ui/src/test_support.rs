@@ -8,7 +8,10 @@ use model::{
     fixtures::{self, FakeGit},
 };
 
-use crate::{project::ProjectView, root::Tarkka};
+use crate::{
+    project::{Panel, ProjectView},
+    root::Tarkka,
+};
 
 /// The theme, keys and settings, set up as the app sets them up.
 pub(crate) fn init(cx: &mut TestAppContext) {
@@ -18,14 +21,23 @@ pub(crate) fn init(cx: &mut TestAppContext) {
     });
 }
 
-/// A window on the sample tarkka project, laid out and idle.
+/// A window on the sample tarkka project's Changes panel, laid out and idle.
 pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
+    show_changes(&view, cx);
     cx.run_until_parked();
     (view, cx)
+}
+
+/// Shows the Changes panel of the project `tarkka` shows, as most tests of a window start.
+pub(crate) fn show_changes(tarkka: &Entity<Tarkka>, cx: &mut VisualTestContext) {
+    tarkka.update(cx, |tarkka, cx| {
+        let project = tarkka.project_view().expect("the window shows a project");
+        project.update(cx, |project, cx| project.show_panel(Panel::Changes, cx));
+    });
 }
 
 /// Lets `duration` pass a frame at a time, as a 120 Hz display would draw it. Tests have no
@@ -72,8 +84,8 @@ pub(crate) fn word(key: &str) -> String {
     format!("{modifier}-{key}")
 }
 
-/// A window on the view of the sample worktree at `root`, in a repository that's trusted, so
-/// the view can change it.
+/// A window on the view of the sample worktree at `root`, showing the Changes panel, in a
+/// repository that's trusted, so the view can change it.
 pub(crate) async fn project_window(
     root: PathBuf,
     cx: &mut TestAppContext,
@@ -106,7 +118,9 @@ pub(crate) async fn project_window_on(
     let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
     let project = open.await.unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        ProjectView::new(projects.clone(), project, root, window, cx)
+        let mut view = ProjectView::new(projects.clone(), project, root, window, cx);
+        view.show_panel(Panel::Changes, cx);
+        view
     });
     cx.run_until_parked();
     (view, projects, git, cx)
