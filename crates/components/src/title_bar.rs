@@ -526,6 +526,7 @@ fn drag_area(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Di
     );
     div()
         .id(id)
+        .debug_selector(|| id.into())
         .h_full()
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, {
