@@ -388,7 +388,7 @@ impl PartialEq for TimelineInputs {
 impl ProjectView {
     pub fn set_layout(&mut self, layout: FileLayout, cx: &mut Context<Self>) {
         self.changes_panel.layout = layout;
-        self.selected_symbol = None;
+        self.half.selected_symbol = None;
         cx.notify();
     }
 

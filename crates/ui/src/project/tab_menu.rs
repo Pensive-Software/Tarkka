@@ -96,12 +96,12 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(tab) = self.tabs.get(index).map(Tab::id) {
+        if let Some(tab) = self.half.tabs.get(index).map(Tab::id) {
             let menu = TabMenu {
                 position,
                 tab,
                 split: self.is_split(),
-                alone: self.tabs.len() == 1,
+                alone: self.half.tabs.len() == 1,
             };
             self.open_popover(menu, window, cx);
         }
@@ -120,10 +120,10 @@ impl ProjectView {
             return;
         };
         PopoverHost::<TabMenu>::close_popover(self, window, cx);
-        let Some(at) = self.tabs.position(&on) else {
+        let Some(at) = self.half.tabs.position(&on) else {
             return;
         };
-        let right: Vec<TabId> = self.tabs.iter().skip(at + 1).map(Tab::id).collect();
+        let right: Vec<TabId> = self.half.tabs.iter().skip(at + 1).map(Tab::id).collect();
         match item {
             Item::Close => self.close_tab(at, window, cx),
             Item::CloseOthers => self.close_tabs_by_hand(|tab, _| tab.id() != on, window, cx),

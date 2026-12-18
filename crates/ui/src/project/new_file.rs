@@ -139,7 +139,7 @@ impl ProjectView {
         self.files_panel.new_file = None;
         self.open_file(path, cx);
         self.locate_open_file(cx);
-        window.focus(&self.editor.focus_handle(cx), cx);
+        window.focus(&self.half.editor.focus_handle(cx), cx);
     }
 
     /// Outlines the row and shows `notice` on it.

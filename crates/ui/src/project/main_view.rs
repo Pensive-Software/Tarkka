@@ -30,18 +30,18 @@ impl ProjectView {
         let scope = self.scope();
         let mode = TABS.get_in(scope, cx);
         let path_row = mode == TabsMode::Off || PATH_ROW.get_in(scope, cx);
-        let file = match self.tabs.selected() {
+        let file = match self.half.tabs.selected() {
             Some(Tab::File(tab)) => self.file(&tab.key, cx).map(|file| (tab.key.clone(), file)),
             _ => None,
         };
-        let content = match (self.tabs.selected(), &file) {
+        let content = match (self.half.tabs.selected(), &file) {
             (Some(Tab::Item(item)), _) => Some(item.view().into_any_element()),
             (Some(Tab::File(_)), Some((key, file))) => {
                 Some(self.render_file(key, file, path_row, cx).into_any_element())
             }
             _ => None,
         };
-        let row = (mode != TabsMode::Off && self.tabs.len() > 0).then(|| {
+        let row = (mode != TabsMode::Off && self.half.tabs.len() > 0).then(|| {
             let controls = file
                 .as_ref()
                 .filter(|_| !path_row)
@@ -79,12 +79,12 @@ impl ProjectView {
 
     fn render_tab_bar(&self, mode: TabsMode, path_row: bool, cx: &mut Context<Self>) -> TabBar {
         let mut names = HashMap::<_, usize>::new();
-        for tab in self.tabs.iter() {
+        for tab in self.half.tabs.iter() {
             if let Tab::File(tab) = tab {
                 *names.entry(tab.key.path.file_name()).or_default() += 1;
             }
         }
-        let tabs = self.tabs.iter().map(|tab| match tab {
+        let tabs = self.half.tabs.iter().map(|tab| match tab {
             Tab::File(tab) => {
                 let shared = names[&tab.key.path.file_name()] > 1;
                 self.file_tab(tab, shared, cx)
@@ -96,7 +96,7 @@ impl ProjectView {
                 .unsaved(item.unsaved(cx)),
         });
         TabBar::new("tabs", tabs.collect::<Vec<_>>())
-            .selected(self.tabs.selected_index())
+            .selected(self.half.tabs.selected_index())
             .shift_closes(SHIFT_CLOSES.get_in(self.scope(), cx))
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.select_tab(index, cx)
@@ -154,7 +154,7 @@ impl ProjectView {
         let symbol = (self.selected() == Some(&tab.key))
             .then(|| self.file(&tab.key, cx))
             .flatten()
-            .and_then(|file| Some(file.symbols.get(self.selected_symbol?)?.name.clone()));
+            .and_then(|file| Some(file.symbols.get(self.half.selected_symbol?)?.name.clone()));
         match symbol {
             Some(symbol) => format!("{path} › {symbol}"),
             None => path.to_string(),
@@ -172,8 +172,8 @@ impl ProjectView {
         let controls = path_row.then(|| self.file_controls(key, file, cx));
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let unsaved =
-            (self.editor.read(cx).document()).is_some_and(|document| document.read(cx).is_dirty());
+        let unsaved = (self.half.editor.read(cx).document())
+            .is_some_and(|document| document.read(cx).is_dirty());
         let body = match self.selected_opened() {
             Some(Load::Ready(Opened::Binary)) => div()
                 .p_3()
@@ -190,7 +190,7 @@ impl ProjectView {
                     }))
                     .into_any_element()
             }
-            _ => self.editor.clone().into_any_element(),
+            _ => self.half.editor.clone().into_any_element(),
         };
         let path_row = controls.map(|controls| {
             div()
@@ -229,7 +229,7 @@ impl ProjectView {
         file: &FileChange,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let editor = self.editor.read(cx);
+        let editor = self.half.editor.read(cx);
         let (mode, panes) = (editor.mode(), editor.shows_panes());
         let mut controls = Vec::new();
         controls.extend(self.render_conflict_controls(key, file, cx));
@@ -268,6 +268,7 @@ impl ProjectView {
         let theme = cx.theme();
         let colors = &theme.colors;
         let symbol = self
+            .half
             .selected_symbol
             .and_then(|index| file.symbols.get(index));
         let mut crumbs = Vec::new();

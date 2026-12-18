@@ -36,7 +36,7 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tabs: Vec<TabId> = (self.tabs.iter())
+        let tabs: Vec<TabId> = (self.half.tabs.iter())
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
@@ -50,7 +50,7 @@ impl ProjectView {
 
     /// The documents among `tabs` that have unsaved edits, by their tab.
     fn unsaved_in(&self, tabs: &[TabId], cx: &App) -> Vec<(TabId, Entity<Document>)> {
-        let files = self.tabs.iter().filter_map(|tab| match tab {
+        let files = self.half.tabs.iter().filter_map(|tab| match tab {
             Tab::File(file) if tabs.contains(&tab.id()) && file.unsaved(cx) => {
                 Some((tab.id(), file.opened.document()?.clone()))
             }
@@ -61,7 +61,7 @@ impl ProjectView {
 
     fn close_now(&mut self, tabs: &[TabId], cx: &mut Context<Self>) {
         self.close_tabs(|tab, _| tabs.contains(&tab.id()), cx);
-        self.emptied = self.tabs.selected().is_none();
+        self.emptied = self.half.tabs.selected().is_none();
     }
 
     /// Closes the dialog, and gives back the tabs it asked about.
@@ -139,7 +139,7 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) -> bool {
         let documents: Option<Vec<_>> = (typed.iter())
-            .map(|&index| match self.tabs.get(index)? {
+            .map(|&index| match self.half.tabs.get(index)? {
                 Tab::File(file) => file.opened.document().cloned(),
                 Tab::Item(_) => None,
             })
@@ -151,7 +151,7 @@ impl ProjectView {
             document.update(cx, |document, cx| document.edit(0..0, "// TODO: ", cx));
         }
         let tabs = (closing.iter())
-            .filter_map(|&index| self.tabs.get(index).map(Tab::id))
+            .filter_map(|&index| self.half.tabs.get(index).map(Tab::id))
             .collect();
         self.open_popover(UnsavedClose { tabs }, window, cx);
         true
@@ -266,7 +266,7 @@ mod tests {
     }
 
     fn tab_count(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> usize {
-        view.read_with(cx, |view, _| view.tabs.len())
+        view.read_with(cx, |view, _| view.half.tabs.len())
     }
 
     fn typed_on_disk(git: &model::fixtures::FakeGit, key: &FileKey) -> bool {
