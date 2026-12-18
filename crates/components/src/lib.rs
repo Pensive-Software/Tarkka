@@ -44,6 +44,8 @@ mod spinner;
 mod status_mark;
 mod status_ring;
 mod stepper;
+#[cfg(all(test, feature = "mocks"))]
+mod subpixel;
 mod tab_bar;
 mod tab_strip;
 mod tag;
