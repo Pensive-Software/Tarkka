@@ -138,6 +138,8 @@ mod tests {
             name,
             icon: IconName::Settings,
             description: "",
+            scope: settings::Scope::Everywhere,
+            fixed: false,
             pages: vec![Page {
                 name: "Page",
                 settings: vec![setting],

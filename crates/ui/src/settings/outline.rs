@@ -3,7 +3,7 @@
 
 use components::IconName;
 use gpui::App;
-use settings::{AnySetting, Scope, Settings};
+use settings::{AnySetting, Scope, Scopes, Settings};
 
 use crate::{editor, languages, notices, palette, project, terminal};
 
@@ -24,6 +24,10 @@ pub(crate) struct Category {
     pub name: &'static str,
     pub icon: IconName,
     pub description: &'static str,
+    /// Whose settings its rows show and change.
+    pub scope: Scope,
+    /// Whether it shows `scope` whichever way the settings view is switched.
+    pub fixed: bool,
     pub pages: Vec<Page>,
 }
 
@@ -36,6 +40,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Where the setting with `key` is on the page.
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.settings
+            .iter()
+            .position(|setting| setting.key() == key)
+    }
+
+    pub fn lists(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
     /// Each card's label, if it has one, and its range of `settings`. The first card has no
     /// label, and is left out when it has no settings.
     pub fn card_ranges(&self) -> Vec<(Option<&'static str>, std::ops::Range<usize>)> {
@@ -92,20 +107,22 @@ fn lay_out_cards(page: &mut Page, mut settings: Vec<Carded>) {
     }
 }
 
-/// Every declared setting that can be set and is shown in `scope`, by category and page.
-pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
+/// Every declared setting that can be set and is shown in the scope its category shows, by
+/// category and page, with the settings view switched to `chosen` in a window showing `project`.
+pub(crate) fn outline(chosen: Scope, project: Option<usize>, cx: &App) -> Vec<Category> {
     let mut categories: Vec<Category> = Vec::new();
     let mut listed: Vec<(Listing, Vec<Carded>)> = Vec::new();
     let declared = cx
         .try_global::<Settings>()
         .into_iter()
         .flat_map(|settings| {
-            let declared = settings.declared();
-            declared.filter(move |(_, setting)| {
-                settings.applies(*setting, scope) && setting.shown(scope, cx)
+            settings.declared().filter_map(move |(page, setting)| {
+                let scope = page.category.shown_in(chosen, project)?;
+                (settings.applies(setting, scope) && setting.shown(scope, cx))
+                    .then_some((page, setting, scope))
             })
         });
-    for (page, setting) in declared {
+    for (page, setting, scope) in declared {
         let declared = page.category;
         let category = match categories
             .iter()
@@ -121,6 +138,8 @@ pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
                     name: declared.name(),
                     icon,
                     description: declared.description(),
+                    scope,
+                    fixed: declared.scopes() != Scopes::Both,
                     pages: Vec::new(),
                 });
                 categories.last_mut().expect("just pushed")

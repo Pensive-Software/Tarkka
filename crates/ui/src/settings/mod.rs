@@ -125,7 +125,7 @@ impl Place {
                 }
                 Place::Setting { key, .. } => {
                     known.pages.iter().enumerate().find_map(|(page, listed)| {
-                        let setting = listed.settings.iter().position(|it| it.key() == key)?;
+                        let setting = listed.position(key)?;
                         Some((Spot { category, page }, Some(setting)))
                     })
                 }
@@ -274,20 +274,33 @@ impl SettingsView {
         }
     }
 
-    /// The project's name while its settings are shown.
-    fn project_name(&self) -> Option<SharedString> {
+    /// The project's name, when `scope` is its settings.
+    fn project_name(&self, scope: Scope) -> Option<SharedString> {
         let (id, name) = self.project.as_ref()?;
-        (self.scope == Scope::Project(*id)).then(|| name.clone())
+        (scope == Scope::Project(*id)).then(|| name.clone())
     }
 
-    /// Shows and changes the settings of `scope`, staying in the category being read, or going
-    /// to the top when `scope` has no settings there.
+    /// What the view lists, switched as it is.
+    fn outline(&self, cx: &App) -> Vec<Category> {
+        self.outline_in(self.scope, cx)
+    }
+
+    /// What the view lists, switched to `scope`.
+    fn outline_in(&self, scope: Scope, cx: &App) -> Vec<Category> {
+        outline(scope, self.project.as_ref().map(|(id, _)| *id), cx)
+    }
+
+    /// Switches the view to `scope`, staying in the category being read, or going to the top when
+    /// `scope` has no settings there. A category that shows one scope whichever way the view is
+    /// switched doesn't change.
     fn show_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
-        let reading = outline(self.scope, cx)
+        let reading = self
+            .outline(cx)
             .get(self.current.category)
             .map(|category| category.name);
         self.scope = scope;
-        let category = outline(scope, cx)
+        let category = self
+            .outline(cx)
             .iter()
             .position(|category| Some(category.name) == reading);
         match category {
@@ -495,12 +508,20 @@ impl SettingsView {
     }
 
     /// Shows `place` at once, as opening Settings from a control that names it does. A setting
-    /// shows in the scope it names, whose outline is where it's looked for.
+    /// shows in the scope it names, switching the view there unless its category shows one scope
+    /// either way.
     pub(crate) fn jump_to_place(&mut self, place: Place, cx: &mut Context<Self>) {
-        if let Place::Setting { scope, .. } = place {
-            self.show_scope(scope, cx);
+        if let Place::Setting { key, scope } = place {
+            let switched = self
+                .outline_in(scope, cx)
+                .iter()
+                .find(|category| category.pages.iter().any(|page| page.lists(key)))
+                .is_some_and(|category| !category.fixed);
+            if switched {
+                self.show_scope(scope, cx);
+            }
         }
-        let Some((spot, setting)) = place.find(&outline(self.scope, cx)) else {
+        let Some((spot, setting)) = place.find(&self.outline(cx)) else {
             return;
         };
         if self.search_from.is_some() {
@@ -867,7 +888,7 @@ fn column(
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let outline = outline(self.scope, cx);
+        let outline = self.outline(cx);
         self.track(window, cx);
         self.show_pending(window, cx);
         let query = self.query(cx);
@@ -890,7 +911,11 @@ impl Render for SettingsView {
         };
         let rail = self.rail(&outline, hits.as_ref(), cx);
         let search_field = self.search_field(window, cx);
-        let scope_switch = self.scope_switch(cx);
+        let project_only = browsing
+            && outline
+                .get(self.current.category)
+                .is_some_and(|category| category.fixed);
+        let scope_switch = self.scope_switch(project_only, cx);
         let page = self.page_column(blocks, &outline, browsing, cx);
         let colors = &cx.theme().colors;
         div()
@@ -1013,7 +1038,7 @@ mod tests {
         let project = Scope::Project(model::fixtures::TARKKA.0);
         let only = view.update(cx, |view, cx| {
             view.show_scope(project, cx);
-            let outline = outline(project, cx);
+            let outline = view.outline(cx);
             let only = outline
                 .iter()
                 .position(|it| it.name == PROJECT_ONLY.name())
@@ -1032,7 +1057,7 @@ mod tests {
         declare_project_only(cx);
         let project = Scope::Project(model::fixtures::TARKKA.0);
         let after = |scope, cx: &mut VisualTestContext| {
-            let outline = cx.update(|_, cx| outline(scope, cx));
+            let outline = cx.update(|_, cx| outline(scope, Some(TARKKA.0), cx));
             outline
                 .iter()
                 .position(|it| it.name == AFTER.name())
@@ -1044,6 +1069,72 @@ mod tests {
         view.update(cx, |view, cx| view.show_scope(project, cx));
         assert_eq!(current(&view, cx).category, after(project, cx));
         assert_ne!(after(project, cx), after(Scope::Everywhere, cx));
+    }
+
+    /// A category that shows a project's settings whichever way the view is switched, though its
+    /// setting can be set everywhere.
+    static FIXED: settings::Category =
+        settings::Category::new("Fixed", "A project's, either way").project_only();
+    static FIXED_SETTING: settings::Setting<bool> = settings::Setting {
+        key: "test.fixed",
+        name: "Fixed",
+        description: "",
+        default: false,
+        control: settings::Control::Toggle,
+    };
+
+    fn declare_fixed(cx: &mut VisualTestContext) {
+        cx.update(|_, cx| {
+            let page = settings::Page::new(&FIXED, "Page");
+            Settings::declare(page, [&FIXED_SETTING as &dyn settings::AnySetting], cx);
+        });
+    }
+
+    /// The fixed category's place in the view's outline, and the scope it shows.
+    fn fixed(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Option<(usize, Scope)> {
+        view.read_with(cx, |view, cx| {
+            view.outline(cx)
+                .iter()
+                .enumerate()
+                .find(|(_, category)| category.name == FIXED.name())
+                .map(|(index, category)| (index, category.scope))
+        })
+    }
+
+    #[gpui::test]
+    fn a_project_only_category_shows_the_project_and_leaves_the_switch_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = settings_window(cx);
+        declare_fixed(cx);
+        let (index, scope) = fixed(&view, cx).expect("listed while switched to Everywhere");
+        assert_eq!(scope, Scope::Project(TARKKA.0));
+
+        view.update_in(cx, |view, window, cx| view.show_category(index, window, cx));
+        view.update_in(cx, |view, window, cx| view.show_category(0, window, cx));
+        assert_eq!(view.read_with(cx, |view, _| view.scope), Scope::Everywhere);
+    }
+
+    #[gpui::test]
+    fn opening_a_project_only_setting_leaves_the_switch_alone(cx: &mut TestAppContext) {
+        let (view, cx) = settings_window(cx);
+        declare_fixed(cx);
+        let place = Place::Setting {
+            key: FIXED_SETTING.key,
+            scope: Scope::Project(TARKKA.0),
+        };
+        view.update(cx, |view, cx| view.jump_to_place(place, cx));
+        let (index, _) = fixed(&view, cx).unwrap();
+        assert_eq!(current(&view, cx).category, index);
+        assert_eq!(view.read_with(cx, |view, _| view.scope), Scope::Everywhere);
+    }
+
+    #[gpui::test]
+    fn a_project_only_category_isnt_listed_without_a_project(cx: &mut TestAppContext) {
+        let (view, cx) = settings_window(cx);
+        declare_fixed(cx);
+        view.update(cx, |view, _| view.project = None);
+        assert_eq!(fixed(&view, cx), None);
     }
 
     fn offset(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Pixels {
@@ -1082,8 +1173,8 @@ mod tests {
         cx.simulate_click(gear.center(), Modifiers::none());
         settle(cx);
         let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        let palette = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)
+        let palette = view.update(cx, |view, cx| {
+            view.outline(cx)
                 .iter()
                 .position(|category| category.name == crate::palette::CATEGORY.name())
                 .unwrap()
@@ -1111,8 +1202,8 @@ mod tests {
         let (spot, reading, scope) =
             view.read_with(cx, |view, _| (view.current, view.reading, view.scope));
         assert!(spot.page > 0 && reading > 0, "{spot:?} {reading}");
-        let shown = view.update(cx, |_, cx| {
-            outline(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
+        let shown = view.update(cx, |view, cx| {
+            view.outline_in(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
         });
         assert_eq!(shown, setting.key);
     }
@@ -1143,8 +1234,8 @@ mod tests {
         let (scope, spot, reading) =
             view.read_with(cx, |view, _| (view.scope, view.current, view.reading));
         assert_eq!(scope, Scope::Project(TARKKA.0));
-        let shown = view.update(cx, |_, cx| {
-            outline(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
+        let shown = view.update(cx, |view, cx| {
+            view.outline_in(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
         });
         assert_eq!(shown, "base_branch");
     }
@@ -1168,8 +1259,8 @@ mod tests {
     #[gpui::test]
     fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
         let (view, cx) = settings_window(cx);
-        let pages: Vec<usize> = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)
+        let pages: Vec<usize> = view.update(cx, |view, cx| {
+            view.outline(cx)
                 .iter()
                 .map(|category| category.pages.len())
                 .collect()
@@ -1200,9 +1291,7 @@ mod tests {
     #[gpui::test]
     fn the_wheel_stops_at_the_end_of_a_category(cx: &mut TestAppContext) {
         let (view, cx) = settings_window(cx);
-        let last = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)[0].pages.len() - 1
-        });
+        let last = view.update(cx, |view, cx| view.outline(cx)[0].pages.len() - 1);
         scroll(ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
         settle(cx);
         assert_eq!(
@@ -1224,7 +1313,7 @@ mod tests {
             let page = view.current.page;
             (
                 view.reading,
-                outline(Scope::Everywhere, cx)[0].pages[page].settings.len() - 1,
+                view.outline(cx)[0].pages[page].settings.len() - 1,
             )
         });
         assert_eq!(reading, last);
