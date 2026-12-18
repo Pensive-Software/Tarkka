@@ -64,7 +64,7 @@ pub(crate) struct FilesPanel {
     notice: Entity<ControlNotice<Control>>,
     /// The view's focus, which the menu hands back when what had it before is gone.
     focus_handle: FocusHandle,
-    /// The uncommitted file the view shows, which the view tells it each frame.
+    /// The uncommitted file the main view shows, which the view tells it whenever it changes.
     selected: Option<PathBuf>,
     /// The open folders, by their paths.
     open: HashSet<PathBuf>,
@@ -127,8 +127,9 @@ impl FilesPanel {
     }
 
     /// Shows the row of the uncommitted file the view shows as selected.
-    pub(super) fn set_selected(&mut self, selected: Option<PathBuf>) {
+    pub(super) fn set_selected(&mut self, selected: Option<PathBuf>, cx: &mut Context<Self>) {
         self.selected = selected;
+        cx.notify();
     }
 
     pub(super) fn editor_mode(&self) -> Mode {

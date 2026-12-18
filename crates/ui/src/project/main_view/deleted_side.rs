@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, div, prelude::*};
 use model::ConflictSide;
 use theme::ActiveTheme;
 
-use crate::project::ProjectView;
+use super::MainView;
 use crate::{editor::ConflictStep, view_callback};
 
 /// What a mock does with a file one side deleted, once it's open.
@@ -18,7 +18,7 @@ pub enum Settle {
     PressDelete,
 }
 
-impl ProjectView {
+impl MainView {
     /// Keeps the selected file, or presses Delete once, as soon as its sides are read.
     #[cfg(feature = "mocks")]
     pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {

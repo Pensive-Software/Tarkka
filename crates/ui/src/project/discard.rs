@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Context};
 use model::{FileChange, FileKey, Source};
 
-use super::{Panel, ProjectView, main_view::tabs::Tab};
+use super::{Panel, ProjectView};
 
 impl ProjectView {
     /// Discards the uncommitted changes to the files at `paths`, and shows the Changes panel
@@ -26,8 +26,11 @@ impl ProjectView {
             .update(cx, |projects, cx| projects.discard(&worktree, &paths, cx));
         cx.spawn(async move |this, cx| {
             if discard.await.is_ok() {
-                this.update(cx, |this, cx| this.show_after_discard(next, cx))
-                    .ok();
+                this.update(cx, |this, cx| {
+                    (this.main_view)
+                        .update(cx, |main_view, cx| main_view.show_after_discard(next, cx))
+                })
+                .ok();
             }
         })
         .detach();
@@ -44,7 +47,7 @@ impl ProjectView {
     /// them: the next one down the list that stays, or else the last one above. The outer none
     /// is for a selection the discard leaves alone.
     fn shown_after(&self, paths: &[PathBuf], cx: &App) -> Option<Option<FileKey>> {
-        let selected = self.selected_uncommitted()?;
+        let selected = self.main_view.read(cx).selected_uncommitted()?;
         let changes = self.worktree.changes(cx);
         let files = &changes.uncommitted;
         let at = files.iter().position(|file| file.path == selected)?;
@@ -55,20 +58,6 @@ impl ProjectView {
         let (above, below) = files.split_at(at);
         let next = below.iter().find(stays).or(above.iter().rfind(stays));
         Some(next.map(|file| uncommitted(&file.path)))
-    }
-
-    fn show_after_discard(&mut self, next: Option<Option<FileKey>>, cx: &mut Context<Self>) {
-        let Some(next) = next else {
-            return;
-        };
-        let discarded = self.selected().cloned();
-        // The next file shows first, so closing the discarded one doesn't go back to another.
-        if let Some(key) = next.filter(|key| self.worktree.changes(cx).find(key).is_some()) {
-            self.select(key, None, cx);
-        }
-        let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
-        self.close_tabs(shown, cx);
-        self.show_first_if_none(cx);
     }
 }
 

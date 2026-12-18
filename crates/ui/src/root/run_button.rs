@@ -114,9 +114,9 @@ impl Tarkka {
                     self.close_settings(window, cx);
                 }
                 if let Some(shown) = self.screen.project() {
-                    let view = shown.view.clone();
-                    view.update(cx, |view, cx| {
-                        view.show_run_log(config.kind, &config.name, cx)
+                    let main_view = shown.view.read(cx).main_view().clone();
+                    main_view.update(cx, |main_view, cx| {
+                        main_view.show_run_log(config.kind, &config.name, cx)
                     });
                 }
                 return;

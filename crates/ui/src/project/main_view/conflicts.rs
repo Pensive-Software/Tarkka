@@ -9,15 +9,14 @@ use gpui::{Action, AnyElement, App, Context, div, prelude::*};
 use model::{DocumentEvent, FileChange, FileKey, Source};
 use theme::{ActiveTheme, dp};
 
-use super::tabs::TabId;
-use crate::project::ProjectView;
+use super::{MainView, tabs::TabId};
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, ConflictStep, NextConflict, PreviousConflict},
     shortcut::shortcut,
     view_callback, view_callback_with,
 };
 
-impl ProjectView {
+impl MainView {
     /// What the header says about conflicts beside the selected file's path. A conflicted file
     /// counts the ones it has left, between arrows that step through them, and once it has none
     /// offers to mark it resolved. Any other uncommitted file leads to the next conflicted one.
@@ -320,22 +319,23 @@ mod tests {
         cx.update(|cx| CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx));
         let (view, _, _, cx) =
             crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await;
-        view.update(cx, |view, cx| {
-            view.half.editor.update(cx, |editor, cx| {
+        let main_view = view.read_with(cx, |view, _| view.main_view().clone());
+        main_view.update(cx, |main_view, cx| {
+            main_view.half.editor.update(cx, |editor, cx| {
                 editor.step_conflict(ConflictStep::Previous, cx);
             });
         });
-        view.update(cx, |view, cx| {
-            view.select_uncommitted_path(Path::new(OTHER), cx)
+        main_view.update(cx, |main_view, cx| {
+            main_view.select_uncommitted_path(Path::new(OTHER), cx)
         });
         cx.run_until_parked();
         // Coming back to the file by hand lands on its first change, not the step's last conflict.
-        view.update(cx, |view, cx| {
-            view.select_uncommitted_path(Path::new(CONFLICTED_SAMPLE), cx);
+        main_view.update(cx, |main_view, cx| {
+            main_view.select_uncommitted_path(Path::new(CONFLICTED_SAMPLE), cx);
         });
         cx.run_until_parked();
-        let (left, line) = view.read_with(cx, |view, cx| {
-            let editor = view.half.editor.read(cx);
+        let (left, line) = main_view.read_with(cx, |main_view, cx| {
+            let editor = main_view.half.editor.read(cx);
             let text = editor.document().unwrap().read(cx).text();
             (
                 editor.conflict_count(),
@@ -343,7 +343,11 @@ mod tests {
             )
         });
         assert_eq!(
-            view.read_with(cx, |view, _| view.selected().cloned().unwrap().path),
+            main_view.read_with(cx, |main_view, _| main_view
+                .selected()
+                .cloned()
+                .unwrap()
+                .path),
             Path::new(CONFLICTED_SAMPLE)
         );
         assert_eq!((left, line), (2, 2));

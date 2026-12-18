@@ -11,13 +11,11 @@ use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
 
 use super::{
+    MainView,
     half::Half,
     tabs::{Tab, TabId},
 };
-use crate::project::{
-    ProjectView,
-    tab_options::{TABS, TabsMode},
-};
+use crate::project::tab_options::{TABS, TabsMode};
 use crate::{editor::Editor, view_callback, view_callback_with};
 
 /// The narrowest a half drags to beside the other.
@@ -46,7 +44,7 @@ pub(in crate::project) struct Split {
     bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
-impl ProjectView {
+impl MainView {
     /// Moves the tab at `at` into a new half on `side` of this one, and uses that half. A half's
     /// only tab stays, since the half it left would be empty.
     pub(in crate::project) fn split_tab(
@@ -68,7 +66,7 @@ impl ProjectView {
             bounds: Rc::default(),
         });
         self.move_to_other_half(at, None, window, cx);
-        self.show_panel_editor_mode(cx);
+        self.show_mode(cx);
     }
 
     /// Moves the tab at `at` to the other half, at `to` in its row or else at the row's end, and

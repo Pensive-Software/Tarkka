@@ -10,9 +10,8 @@ use gpui::{
 };
 use theme::{ActiveTheme, dp};
 
-use super::{split::Side, tabs::TabId};
+use super::{MainView, split::Side, tabs::TabId};
 use crate::editor::Editor;
-use crate::project::ProjectView;
 
 /// How far in from each edge of the main view a dropped tab splits it, as a share of the main
 /// view's width or height.
@@ -28,7 +27,7 @@ pub(in crate::project) struct TabDrag {
     zone: Option<Side>,
 }
 
-impl ProjectView {
+impl MainView {
     /// The id of the tab row of the half `editor` shows, which tells the halves' rows apart.
     pub(in crate::project) fn tab_bar_id(editor: &Entity<Editor>) -> ElementId {
         ElementId::NamedInteger("tabs".into(), editor.entity_id().as_u64())

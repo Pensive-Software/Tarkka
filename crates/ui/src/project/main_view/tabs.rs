@@ -10,7 +10,7 @@ use model::{FileKey, Load, Opened};
 use crate::editor::Place;
 
 /// Something besides a file that a tab can hold, such as a terminal or the log viewer. Open one
-/// with `ProjectView::open_tab`.
+/// with `MainView::open_tab`.
 pub(crate) trait TabItem: Render {
     fn label(&self, cx: &App) -> SharedString;
 

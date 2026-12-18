@@ -5,10 +5,10 @@ use components::{ContextMenu, IconName, MenuAction};
 use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
 use super::{
+    MainView,
     split::Side,
     tabs::{Tab, TabId},
 };
-use crate::project::ProjectView;
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback_with,
@@ -80,13 +80,13 @@ impl TabMenu {
     }
 }
 
-impl PopoverHost<TabMenu> for ProjectView {
+impl PopoverHost<TabMenu> for MainView {
     fn popover(&mut self) -> &mut Popover<TabMenu> {
         &mut self.tab_menu
     }
 }
 
-impl ProjectView {
+impl MainView {
     /// Opens the menu at `position` on the tab at `index`.
     pub(in crate::project) fn open_tab_menu(
         &mut self,

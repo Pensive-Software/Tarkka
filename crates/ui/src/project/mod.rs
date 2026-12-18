@@ -19,41 +19,26 @@ pub(crate) mod worktree_folder;
 
 use std::path::{Path, PathBuf};
 
-use components::{ConfirmState, IconName};
+use components::IconName;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
     actions, div, prelude::*,
 };
-use model::{Checkout, Document, FileKey, Load, Notice, Opened, ProjectId, Projects, Source};
+use model::{Checkout, FileKey, Load, Notice, ProjectId, Projects, Source};
 #[cfg(feature = "mocks")]
 use model::{Operation, Origin};
-use settings::Scope;
 use strum::VariantArray;
 use theme::Dp;
 
-pub(crate) use self::main_view::tabs::TabItem;
+pub(crate) use self::main_view::{MainView, tabs::TabItem};
 use self::{
     changes_panel::{ChangesEvent, ChangesPanel},
     files_panel::{FilesEvent, FilesPanel, new_file::NewFile},
-    main_view::{
-        close_unsaved::UnsavedClose,
-        half::Half,
-        split::Split,
-        tab_drag::TabDrag,
-        tab_menu::TabMenu,
-        tabs::{FileTab, Tab, TabId},
-    },
+    main_view::MainViewEvent,
     rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
-    tab_options::{TABS, TabsMode},
 };
-use crate::{
-    control_notice::ControlNotice,
-    editor::{ConflictsPassed, Editor, Mode, OpenDefinition, Place},
-    key_binding,
-    popover::Popover,
-    rail_gear::GearClicked,
-};
+use crate::{control_notice::ControlNotice, editor::Mode, key_binding, rail_gear::GearClicked};
 
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -177,27 +162,14 @@ pub struct ProjectView {
     worktree: ShownWorktree,
     changes_panel: Entity<ChangesPanel>,
     files_panel: Entity<FilesPanel>,
-    /// The main view, or once it's split, the half used last, while `split` keeps the other.
-    half: Half,
-    split: Option<Split>,
-    /// Whether the halves joined since the focus was last lost, which takes it to what's left.
-    joined: bool,
-    tab_drag: TabDrag,
-    tab_menu: Popover<TabMenu>,
-    unsaved_close: Popover<UnsavedClose>,
-    /// Whether the user closed every tab, which leaves the main view empty until they select a
-    /// file, rather than showing the first change.
-    emptied: bool,
+    main_view: Entity<MainView>,
     /// The notices the rail and the panels share, one tooltip at a time between them, which mocks
     /// show as if a control had just been used.
     #[cfg(feature = "mocks")]
     notice: Entity<ControlNotice<Control>>,
     rail: Entity<PanelRail>,
-    /// How the editor shows files while the Changes panel is shown: their changes, until another
-    /// mode is picked there.
-    changes_editor_mode: Mode,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 8],
 }
 
 impl ProjectView {
@@ -219,6 +191,7 @@ impl ProjectView {
             cx.new(|cx| ChangesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
         let files_panel =
             cx.new(|cx| FilesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
+        let main_view = cx.new(|cx| MainView::new(shown.clone(), focus_handle.clone(), window, cx));
         let worktree_state = shown.state.clone();
         let read = worktree_state.read(cx).changes_load();
         if !matches!(read, Some(Load::Loading | Load::Ready(_))) {
@@ -229,13 +202,14 @@ impl ProjectView {
                 })
                 .detach();
         }
-        let followed = cx.observe(&worktree_state, |this, _, cx| this.follow_projects(cx));
-        let subscription = cx.observe(&projects, |this, _, cx| this.follow_projects(cx));
         let changes_happened = cx.subscribe(&changes_panel, Self::follow_changes_panel);
-        let trust_wanted = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
+        let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
+        let main_view_happened = cx.subscribe(&main_view, Self::follow_main_view);
+        let changes_trust = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
             cx.emit(TrustWanted)
         });
-        let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
+        let main_view_trust =
+            cx.subscribe(&main_view, |_, _, _: &TrustWanted, cx| cx.emit(TrustWanted));
         let rail = cx.new(|cx| {
             let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
             PanelRail::new(notice.clone(), changes, files, cx)
@@ -253,7 +227,6 @@ impl ProjectView {
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
                 .detach();
         }
-        let half = Half::new(Scope::Project(project.0), window, cx);
         background_fetch::fetch(&projects, &worktree, cx);
         // Git may have changed while another app had focus, and the remotes while Tarkka was
         // away.
@@ -270,87 +243,33 @@ impl ProjectView {
             worktree: shown,
             changes_panel,
             files_panel,
-            half,
-            split: None,
-            joined: false,
-            tab_drag: TabDrag::default(),
-            tab_menu: Popover::default(),
-            unsaved_close: Popover::default(),
-            emptied: false,
+            main_view,
             #[cfg(feature = "mocks")]
             notice,
             rail,
-            changes_editor_mode: Mode::Changes,
             focus_handle,
             _subscriptions: [
-                followed,
-                subscription,
                 refocused,
                 changes_happened,
-                trust_wanted,
                 files_happened,
+                main_view_happened,
+                changes_trust,
+                main_view_trust,
                 rail_picked,
                 gear_clicked,
-                Self::join_when_tabs_off(cx),
-                Self::refocus_after_join(window, cx),
             ],
         };
         view.show_panel(Panel::VARIANTS[0], cx);
         view
     }
 
-    /// Redraws the view as `editor` changes, for whether its file has unsaved edits, and answers
-    /// what it asks of the half it's in.
-    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
-        let editing = cx.observe(editor, |_, _, cx| cx.notify());
-        let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
-            this.use_half_of(&editor);
-            this.select(key.clone(), None, cx)
-        });
-        let conflicts = cx.subscribe(editor, |this, editor, ConflictsPassed(step), cx| {
-            this.use_half_of(&editor);
-            this.leave_conflicts(*step, cx)
-        });
-        [editing, definition, conflicts]
-    }
-
-    /// The editor of the half used last.
-    pub(crate) fn editor(&self) -> &Entity<Editor> {
-        &self.half.editor
-    }
-
     pub(crate) fn worktree(&self) -> &Path {
         &self.worktree.path
     }
 
-    /// Follows what's read of the worktree and its project. Changes read after the view opened
-    /// select their first file while the Changes panel shows, as if they'd been there from the
-    /// start.
-    fn follow_projects(&mut self, cx: &mut Context<Self>) {
-        let changes = self.worktree.changes(cx);
-        self.in_each_half(|this| {
-            for tab in this.half.tabs.files_mut() {
-                tab.changed |= changes.find(&tab.key).is_some();
-            }
-            this.show_selected(cx);
-        });
-        self.show_first_if_none(cx);
-        cx.notify()
-    }
-
-    fn select_first(&mut self, cx: &mut Context<Self>) {
-        let first = self
-            .worktree
-            .changes(cx)
-            .uncommitted
-            .first()
-            .map(|file| FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            });
-        if let Some(key) = first {
-            self.select(key, None, cx);
-        }
+    /// The tabs beside the panel and the editor that shows them.
+    pub(crate) fn main_view(&self) -> &Entity<MainView> {
+        &self.main_view
     }
 
     /// Shows that `control` isn't wired up yet, as if it had just been used.
@@ -395,330 +314,6 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Selects the `index`th uncommitted file, as clicking it does.
-    #[cfg(feature = "mocks")]
-    pub fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
-            let key = FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            };
-            self.select(key, None, cx);
-        }
-    }
-
-    /// Picks how the shown panel shows files, as the mode switcher does. The other panel keeps
-    /// its own mode.
-    fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        match self.panel(cx) {
-            Panel::Files => (self.files_panel).update(cx, |panel, _| panel.set_editor_mode(mode)),
-            // Pull requests is never the shown panel yet.
-            Panel::Changes | Panel::PullRequests => self.changes_editor_mode = mode,
-        }
-        self.show_panel_editor_mode(cx);
-    }
-
-    fn panel_editor_mode(&self, cx: &App) -> Mode {
-        match self.panel(cx) {
-            Panel::Files => self.files_panel.read(cx).editor_mode(),
-            Panel::Changes | Panel::PullRequests => self.changes_editor_mode,
-        }
-    }
-
-    /// Shows files in both halves the way the shown panel picked.
-    fn show_panel_editor_mode(&mut self, cx: &mut Context<Self>) {
-        let mode = self.panel_editor_mode(cx);
-        self.in_each_half(|this| {
-            this.half.editor.update(cx, |editor, cx| {
-                if editor.mode() != mode {
-                    editor.set_mode(mode, cx)
-                }
-            })
-        });
-    }
-
-    /// Focuses the editor and types `text` at the start of the selected file once it's open.
-    #[cfg(feature = "mocks")]
-    pub fn type_when_open(
-        &mut self,
-        text: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.half.editor.focus_handle(cx), cx);
-        let mut typed = false;
-        cx.observe(&self.half.editor, move |_, editor, cx| {
-            if !typed && editor.read(cx).document().is_some() {
-                typed = true;
-                editor.update(cx, |editor, cx| editor.type_at(0, text, cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Picks the `index`th symbol of the selected file, as clicking it in the symbol layout does.
-    #[cfg(feature = "mocks")]
-    pub fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(key) = self.selected().cloned() {
-            self.select(key, Some(index), cx);
-        }
-    }
-
-    /// The selected file, unless what's selected is a tab of another kind or nothing.
-    fn selected(&self) -> Option<&FileKey> {
-        self.half.tabs.selected_file().map(|tab| &tab.key)
-    }
-
-    /// The selected file's path, unless it's a commit's, which the Files panel doesn't list.
-    pub(crate) fn selected_uncommitted(&self) -> Option<&Path> {
-        self.selected()
-            .filter(|key| key.source == Source::Uncommitted)
-            .map(|key| key.path.as_path())
-    }
-
-    /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end of the
-    /// half used last.
-    fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
-        self.emptied = false;
-        self.use_half_with(&TabId::File(key.clone()));
-        match self.half.tabs.position(&TabId::File(key.clone())) {
-            Some(index) => {
-                self.half.tabs.select(index);
-                if matches!(self.selected_opened(), Some(Load::Failed(_))) {
-                    self.open(key.clone(), cx);
-                }
-            }
-            None => {
-                let mode = TABS.get_in(self.worktree.scope(), cx);
-                let changed = self.worktree.changes(cx).find(&key).is_some();
-                let preview = mode == TabsMode::Preview;
-                let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
-                match self.half.tabs.preview().filter(|_| preview) {
-                    Some(index) => self.half.tabs.replace(index, tab),
-                    None => {
-                        self.half.tabs.push(tab);
-                    }
-                }
-                self.open(key.clone(), cx);
-                if mode == TabsMode::Off {
-                    // One file at a time, so the one shown before lets go of its document.
-                    let other = |tab: &Tab, cx: &App| matches!(tab, Tab::File(file) if file.key != key && !file.unsaved(cx));
-                    self.close_tabs(other, cx);
-                }
-            }
-        }
-        if key.source == Source::Uncommitted {
-            (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
-        }
-        self.half
-            .entering_conflicts
-            .take_if(|(entering, _)| *entering != key);
-        self.half.selected_symbol = symbol;
-        self.half.resolving = None;
-        self.half.delete_file = ConfirmState::Idle;
-        self.show_selected(cx);
-        cx.notify();
-    }
-
-    /// Opens the file in `key`'s tab, or again after it failed to open. A failure shows in the
-    /// main view, and Projects reports it.
-    fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
-        // A file that's open already shows at once.
-        if let Some(document) = self.worktree.state.read(cx).document(&key) {
-            return self.opened(key, Load::Ready(Opened::Document(document)), cx);
-        }
-        let worktree = self.worktree.path.clone();
-        let opening = self.worktree.projects.update(cx, |projects, cx| {
-            projects.open_document(worktree, key.clone(), cx)
-        });
-        let of = key.clone();
-        let opening = cx.spawn(async move |this, cx| {
-            let opened = opening.await;
-            this.update(cx, |this, cx| this.opened(of, opened, cx)).ok();
-        });
-        if let Some(tab) = self.half.tabs.file_mut(&key) {
-            tab.opened = Load::Loading;
-            tab.opening = Some(opening);
-        }
-    }
-
-    /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
-    /// document go.
-    fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
-        let id = TabId::File(key.clone());
-        self.in_half_with(&id, |this| this.opened_in_half(key, opened, cx));
-    }
-
-    fn opened_in_half(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
-        let of = key.clone();
-        let observed = opened.document().map(|document| {
-            cx.observe(document, move |this, document, cx| {
-                // Typing in a preview keeps it.
-                if document.read(cx).is_dirty() {
-                    this.in_half_with(&TabId::File(of.clone()), |this| {
-                        if let Some(tab) = this.half.tabs.file_mut(&of) {
-                            tab.preview = false;
-                        }
-                    });
-                }
-                cx.notify()
-            })
-        });
-        let Some(tab) = self.half.tabs.file_mut(&key) else {
-            return;
-        };
-        tab.opened = opened;
-        tab.opening = None;
-        tab.observed = observed;
-        if self.selected() == Some(&key) {
-            self.show_selected(cx);
-        }
-        cx.notify();
-    }
-
-    /// How opening the selected file went.
-    fn selected_opened(&self) -> Option<&Load<Opened>> {
-        self.half.tabs.selected_file().map(|tab| &tab.opened)
-    }
-
-    /// Shows the tab at `index`, as clicking it does.
-    fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        match self.half.tabs.get(index) {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
-            Some(Tab::Item(_)) => {
-                self.half.tabs.select(index);
-                self.show_selected(cx);
-                cx.notify();
-            }
-            None => {}
-        }
-    }
-
-    /// Keeps the tab at `index` from being taken by the next file opened, as double-clicking a
-    /// preview's tab does.
-    fn keep_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(Tab::File(tab)) = self.half.tabs.get_mut(index) {
-            tab.preview = false;
-            cx.notify();
-        }
-    }
-
-    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
-    /// before it.
-    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.half.tabs.get(index).map(Tab::id) {
-            self.close_tabs_by_hand(|tab, _| tab.id() == id, window, cx);
-        }
-    }
-
-    /// Closes every tab that `close` picks in either half. A half with none left gives the other
-    /// the whole main view.
-    fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        self.in_each_half(|this| this.close_tabs_in_half(&close, cx));
-        self.join_emptied_half();
-    }
-
-    /// Closes every tab of this half that `close` picks, then shows the tab selected before the
-    /// one that showed if that one closed, or else nothing.
-    fn close_tabs_in_half(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        let shown = self.half.tabs.selected().map(Tab::id);
-        let closing: Vec<usize> = (self.half.tabs.iter().enumerate())
-            .filter(|(_, tab)| close(tab, cx))
-            .map(|(index, _)| index)
-            .collect();
-        for &index in closing.iter().rev() {
-            if let Tab::Item(item) = self.half.tabs.close(index) {
-                item.closed(cx);
-            }
-        }
-        if self.half.tabs.selected().map(Tab::id) == shown {
-            return cx.notify();
-        }
-        match self.half.tabs.selected() {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
-            Some(Tab::Item(_)) | None => self.show_selected(cx),
-        }
-        cx.notify();
-    }
-
-    /// Shows the first change once no tab is left, as after a commit took every open file,
-    /// unless the user closed them all or the panel isn't Changes.
-    fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
-        let changes_shown = self.panel(cx) == Panel::Changes;
-        if changes_shown && self.half.tabs.selected().is_none() && !self.emptied {
-            self.select_first(cx);
-        }
-    }
-
-    /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
-    /// it has one.
-    pub(crate) fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
-        self.emptied = false;
-        self.use_half_with(&TabId::Item(item.entity_id()));
-        match self.half.tabs.position(&TabId::Item(item.entity_id())) {
-            Some(index) => self.half.tabs.select(index),
-            None => {
-                let observed = cx.observe(&item, |_, _, cx| cx.notify());
-                self.half.tabs.push(Tab::item(item, observed));
-            }
-        }
-        self.show_selected(cx);
-        cx.notify();
-    }
-
-    /// Puts the selected file's document in the editor, once it's open, and says whether its
-    /// conflicts are there to settle.
-    fn show_selected(&mut self, cx: &mut Context<Self>) {
-        let document = self.selected_opened().and_then(Load::document).cloned();
-        let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
-        let conflicted = selected.is_some_and(|file| file.is_conflicted());
-        let arrived = document.is_some()
-            && self.half.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected();
-        let entering = arrived
-            .then(|| self.half.entering_conflicts.take())
-            .flatten();
-        let shown = document.is_some();
-        let branch = self.worktree.branch(cx);
-        let in_progress = self.worktree.changes(cx).in_progress.clone();
-        let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
-        let place = self.trade_places(document.as_ref(), cx);
-        self.half.editor.update(cx, |editor, cx| {
-            editor.set_side_places(places, cx);
-            editor.set_document_at(document, place, cx);
-            editor.set_conflicted(conflicted, cx);
-            if let Some((_, step)) = entering {
-                editor.enter_conflicts(step, cx);
-            }
-        });
-        self.read_conflict_sides(conflicted && shown, cx);
-    }
-
-    /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`
-    /// in its place, and takes where the editor was in `document` from its tab.
-    fn trade_places(&mut self, document: Option<&Entity<Document>>, cx: &App) -> Option<Place> {
-        if self.half.editor.read(cx).document() == document {
-            return None;
-        }
-        self.keep_place(cx);
-        let key = document?.read(cx).key();
-        self.half
-            .tabs
-            .file_mut(key)?
-            .place
-            .take()
-            .map(|place| *place)
-    }
-
-    /// Keeps where the editor is in the file it shows in that file's tab.
-    fn keep_place(&mut self, cx: &App) {
-        let editor = self.half.editor.read(cx);
-        if let Some(shown) = editor.document()
-            && let Some(tab) = self.half.tabs.file_mut(shown.read(cx).key())
-        {
-            tab.place = Some(Box::new(editor.place()));
-        }
-    }
-
     /// Copies the path of the file row the pointer rests on in the Changes panel.
     fn copy_path(&mut self, _: &CopyPath, _window: &mut Window, cx: &mut Context<Self>) {
         if !(self.changes_panel).update(cx, |panel, cx| panel.copy_path(cx)) {
@@ -729,86 +324,6 @@ impl ProjectView {
     /// Lets go of the claims the last frame made, for a window that no longer draws this view.
     pub(crate) fn release_claims(&mut self, cx: &mut Context<Self>) {
         (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-    }
-
-    /// Closes the tabs of uncommitted files whose changes are gone, such as by a commit, unless
-    /// they have unsaved edits. A file that never had changes, opened from the Files panel,
-    /// stays.
-    fn close_gone_files(&mut self, cx: &mut Context<Self>) {
-        let changes = self.worktree.changes(cx);
-        self.close_tabs(
-            |tab, cx| match tab {
-                Tab::File(tab) => {
-                    tab.key.source == Source::Uncommitted
-                        && tab.changed
-                        && changes.find(&tab.key).is_none()
-                        && !tab.unsaved(cx)
-                }
-                Tab::Item(_) => false,
-            },
-            cx,
-        );
-        self.show_first_if_none(cx);
-    }
-
-    /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
-    /// control here started it.
-    pub(crate) fn check_out(&mut self, checkout: Checkout, cx: &mut Context<Self>) {
-        if !self.worktree.trusted_or_ask(cx) {
-            return;
-        }
-        let (project, worktree) = (self.worktree.project, self.worktree.path.clone());
-        let change = self.worktree.projects.update(cx, |projects, cx| {
-            projects.check_out(project, &worktree, checkout, cx)
-        });
-        cx.spawn(async move |this, cx| {
-            if change.await.is_ok() {
-                this.update(cx, |this, cx| {
-                    (this.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
-                    this.close_gone_files(cx);
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
-    /// Follows what happened in the Changes panel in the tabs and the main view.
-    fn follow_changes_panel(
-        &mut self,
-        _: Entity<ChangesPanel>,
-        event: &ChangesEvent,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            ChangesEvent::Picked { key, symbol } => self.select(key.clone(), *symbol, cx),
-            ChangesEvent::LayoutChanged => {
-                self.half.selected_symbol = None;
-                cx.notify();
-            }
-            ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
-            ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
-            ChangesEvent::StashRestored => {
-                if self.selected().is_none() {
-                    self.select_first(cx);
-                    self.show_selected(cx);
-                }
-            }
-            ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
-        }
-    }
-
-    /// Closes the tabs of the files of the commit with `sha`, which came off the branch, and the
-    /// commit in the Changes panel if the file shown was one of them.
-    fn close_undone_commit(&mut self, sha: &SharedString, cx: &mut Context<Self>) {
-        let shown = Source::Commit(sha.clone());
-        if self.selected().is_some_and(|key| key.source == shown) {
-            (self.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
-        }
-        let undone = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if tab.key.source == shown);
-        self.close_tabs(undone, cx);
-        self.show_first_if_none(cx);
-        cx.notify();
     }
 
     /// Fetches, pulls or pushes, as the palette does.
@@ -864,44 +379,10 @@ impl ProjectView {
         (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx));
     }
 
-    /// Esc takes back the question Abort or Delete asks.
-    fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
-        if self.disarm_delete(cx) {
-            return;
-        }
-        if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {
-            cx.propagate();
-        }
-    }
-
-    /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
-    /// as the palette's `line:` does.
-    pub(crate) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.half
-            .editor
-            .update(cx, |editor, cx| editor.go_to_line(line, window, cx));
-        window.focus(&self.half.editor.focus_handle(cx), cx);
-    }
-
     /// Shows the Changes panel with the commit message focused, as the palette's Commit does.
     pub(crate) fn focus_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Changes, cx);
         (self.changes_panel).update(cx, |panel, cx| panel.focus_message(window, cx));
-    }
-
-    /// Shows `panel` beside the rail, or answers with a notice for one with nothing in it yet.
-    pub fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        match panel {
-            Panel::Changes | Panel::Files => {
-                self.rail.update(cx, |rail, cx| rail.show(panel, cx));
-                self.show_panel_editor_mode(cx);
-                self.show_first_if_none(cx);
-                cx.notify();
-            }
-            Panel::PullRequests => self
-                .rail
-                .update(cx, |rail, cx| rail.answer_unwired(panel, cx)),
-        }
     }
 
     /// The panel shown beside the rail.
@@ -918,15 +399,6 @@ impl ProjectView {
         self.rail.update(cx, |rail, _| rail.set_panel_width(width));
     }
 
-    /// Shows `panel`, as clicking it on the rail does. Changes also brings the main view back on
-    /// the first change after the user closed every tab.
-    fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        if panel == Panel::Changes {
-            self.emptied = false;
-        }
-        self.show_panel(panel, cx);
-    }
-
     fn filter_files(&mut self, _: &FilterFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Files, cx);
         (self.files_panel).update(cx, |panel, cx| panel.focus_filter(window, cx));
@@ -934,7 +406,7 @@ impl ProjectView {
 
     /// Starts naming a new file in the open file's folder, or at the root when no file is open.
     pub(crate) fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self
+        let folder = (self.main_view.read(cx))
             .selected_uncommitted()
             .and_then(Path::parent)
             .map(Path::to_path_buf)
@@ -952,6 +424,93 @@ impl ProjectView {
         self.new_file(window, cx);
     }
 
+    /// Shows `panel` beside the rail, or answers with a notice for one with nothing in it yet.
+    pub fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        match panel {
+            Panel::Changes | Panel::Files => {
+                self.rail.update(cx, |rail, cx| rail.show(panel, cx));
+                let mode = self.editor_mode(cx);
+                (self.main_view).update(cx, |main_view, cx| {
+                    main_view.follow_panel(panel == Panel::Changes, mode, cx)
+                });
+            }
+            Panel::PullRequests => self
+                .rail
+                .update(cx, |rail, cx| rail.answer_unwired(panel, cx)),
+        }
+    }
+
+    /// Shows `panel`, as clicking it on the rail does. Changes also brings the main view back on
+    /// the first change after the user closed every tab.
+    fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        if panel == Panel::Changes {
+            (self.main_view).update(cx, |main_view, _| main_view.stop_being_emptied());
+        }
+        self.show_panel(panel, cx);
+    }
+
+    /// How the shown panel shows files in the editor. Each panel keeps its own.
+    fn editor_mode(&self, cx: &App) -> Mode {
+        match self.panel(cx) {
+            Panel::Files => self.files_panel.read(cx).editor_mode(),
+            // Pull requests is never the shown panel yet.
+            Panel::Changes | Panel::PullRequests => self.changes_panel.read(cx).editor_mode(),
+        }
+    }
+
+    /// Keeps `mode`, picked in the main view, as the shown panel's.
+    fn keep_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        match self.panel(cx) {
+            Panel::Files => (self.files_panel).update(cx, |panel, _| panel.set_editor_mode(mode)),
+            Panel::Changes | Panel::PullRequests => {
+                (self.changes_panel).update(cx, |panel, _| panel.set_editor_mode(mode))
+            }
+        }
+    }
+
+    /// Picks how the shown panel shows files, as the mode switcher does.
+    #[cfg(feature = "mocks")]
+    pub(crate) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.keep_editor_mode(mode, cx);
+        let changes_shown = self.panel(cx) == Panel::Changes;
+        (self.main_view).update(cx, |main_view, cx| {
+            main_view.follow_panel(changes_shown, mode, cx)
+        });
+    }
+
+    /// Follows what happened in the Changes panel in the main view.
+    fn follow_changes_panel(
+        &mut self,
+        _: Entity<ChangesPanel>,
+        event: &ChangesEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
+                main_view.select(key.clone(), *symbol, cx)
+            }),
+            ChangesEvent::LayoutChanged => {
+                (self.main_view).update(cx, |main_view, cx| main_view.forget_symbol(cx))
+            }
+            ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
+            ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
+            ChangesEvent::StashRestored => (self.main_view).update(cx, |main_view, cx| {
+                main_view.select_first_unless_selected(cx)
+            }),
+            ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
+        }
+    }
+
+    /// Closes the tabs of the files of the commit with `sha`, which came off the branch, and the
+    /// commit in the Changes panel if the file shown was one of them.
+    fn close_undone_commit(&mut self, sha: &SharedString, cx: &mut Context<Self>) {
+        let shown = Source::Commit(sha.clone());
+        if (self.main_view.read(cx).selected()).is_some_and(|key| key.source == shown) {
+            (self.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
+        }
+        (self.main_view).update(cx, |main_view, cx| main_view.close_commit_files(&shown, cx));
+    }
+
     /// Shows the file picked or created in the Files panel. A created file takes the caret.
     fn follow_files_panel(
         &mut self,
@@ -960,13 +519,80 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            FilesEvent::Picked(path) => self.select_uncommitted_path(path, cx),
-            FilesEvent::Created(path) => {
-                self.select_uncommitted_path(path, cx);
-                window.focus(&self.half.editor.focus_handle(cx), cx);
-            }
+        let (FilesEvent::Picked(path) | FilesEvent::Created(path)) = event;
+        (self.main_view).update(cx, |main_view, cx| {
+            main_view.select_uncommitted_path(path, cx)
+        });
+        if let FilesEvent::Created(_) = event {
+            window.focus(&self.main_view.read(cx).editor().focus_handle(cx), cx);
         }
+    }
+
+    /// Follows what's picked and shown in the main view in the panels.
+    fn follow_main_view(
+        &mut self,
+        _: Entity<MainView>,
+        event: &MainViewEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            MainViewEvent::Picked(key) => {
+                if key.source == Source::Uncommitted {
+                    (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
+                }
+            }
+            MainViewEvent::SelectionChanged { file, symbol } => {
+                let (file, symbol) = (file.clone(), *symbol);
+                let uncommitted = (file.as_ref())
+                    .filter(|key| key.source == Source::Uncommitted)
+                    .map(|key| key.path.clone());
+                (self.changes_panel).update(cx, |panel, cx| panel.set_selected(file, symbol, cx));
+                (self.files_panel).update(cx, |panel, cx| panel.set_selected(uncommitted, cx));
+            }
+            MainViewEvent::ModePicked(mode) => self.keep_editor_mode(*mode, cx),
+        }
+    }
+
+    /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
+    /// control here started it.
+    pub(crate) fn check_out(&mut self, checkout: Checkout, cx: &mut Context<Self>) {
+        if !self.worktree.trusted_or_ask(cx) {
+            return;
+        }
+        let (project, worktree) = (self.worktree.project, self.worktree.path.clone());
+        let change = self.worktree.projects.update(cx, |projects, cx| {
+            projects.check_out(project, &worktree, checkout, cx)
+        });
+        cx.spawn(async move |this, cx| {
+            if change.await.is_ok() {
+                this.update(cx, |this, cx| {
+                    (this.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
+                    this.close_gone_files(cx);
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn close_gone_files(&mut self, cx: &mut Context<Self>) {
+        (self.main_view).update(cx, |main_view, cx| main_view.close_gone_files(cx));
+    }
+
+    /// Esc takes back the question Abort or Delete asks.
+    fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
+        if (self.main_view).update(cx, |main_view, cx| main_view.disarm_delete(cx)) {
+            return;
+        }
+        if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {
+            cx.propagate();
+        }
+    }
+
+    /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
+    /// as the palette's `line:` does.
+    pub(crate) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        (self.main_view).update(cx, |main_view, cx| main_view.go_to_line(line, window, cx));
     }
 }
 
@@ -1011,25 +637,14 @@ impl Render for ProjectView {
             .flex_1()
             .min_h_0()
             .child({
-                match self.panel(cx) {
-                    Panel::Files => {
-                        // None of the Changes panel's controls are drawn to claim.
-                        (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-                        let selected = self.selected_uncommitted().map(Path::to_path_buf);
-                        (self.files_panel).update(cx, |panel, _| panel.set_selected(selected));
-                    }
-                    Panel::Changes | Panel::PullRequests => {
-                        let selected = self.selected().cloned();
-                        let symbol = self.half.selected_symbol;
-                        (self.changes_panel)
-                            .update(cx, |panel, _| panel.set_selected(selected, symbol));
-                    }
+                if self.panel(cx) == Panel::Files {
+                    // None of the Changes panel's controls are drawn to claim.
+                    (self.changes_panel).update(cx, |panel, _| panel.release_claims());
                 }
                 self.rail.clone()
             })
-            .child(self.render_main_view(cx))
+            .child(self.main_view.clone())
             .children(self.closed_terminals(window, cx))
-            .children(self.unsaved_close_dialog(window, cx))
     }
 }
 
@@ -1062,7 +677,8 @@ mod tests {
             source: Source::Uncommitted,
             path: fixtures::LANGUAGE_SAMPLE.into(),
         };
-        let editor = view.read_with(cx, |view, _| view.half.editor.clone());
+        let main_view = view.read_with(cx, |view, _| view.main_view.clone());
+        let editor = main_view.read_with(cx, |main_view, _| main_view.editor().clone());
         let model::Version::Text(text) = git.read_file(Path::new(TARKKA_ROOT), &key.path).unwrap()
         else {
             panic!("the sample is text");
@@ -1077,7 +693,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            view.read_with(cx, |view, _| view.selected().cloned()),
+            main_view.read_with(cx, |main_view, _| main_view.selected().cloned()),
             Some(key.clone())
         );
         editor.read_with(cx, |editor, cx| {
@@ -1098,7 +714,8 @@ mod tests {
     }
 
     fn select(view: &Entity<ProjectView>, key: &FileKey, cx: &mut VisualTestContext) {
-        view.update(cx, |view, cx| view.select(key.clone(), None, cx));
+        let main_view = view.read_with(cx, |view, _| view.main_view.clone());
+        main_view.update(cx, |main_view, cx| main_view.select(key.clone(), None, cx));
         cx.run_until_parked();
     }
 
@@ -1109,7 +726,8 @@ mod tests {
         allow_whole_window();
         let (view, _, _, cx) = project_window(cx).await;
         let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
-        let editor = view.read_with(cx, |view, _| view.half.editor.clone());
+        let main_view = view.read_with(cx, |view, _| view.main_view.clone());
+        let editor = main_view.read_with(cx, |main_view, _| main_view.editor().clone());
         let place = |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.place());
         editor.update_in(cx, |editor, window, cx| {
             window.focus(&editor.focus_handle(cx), cx)
