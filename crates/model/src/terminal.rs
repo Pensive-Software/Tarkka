@@ -1,5 +1,5 @@
-//! A shell running in a worktree's folder, and the screen it has drawn, which a terminal emulator
-//! keeps from the bytes it prints.
+//! A shell running in a worktree's folder, or a command it runs, and the screen it has drawn,
+//! which a terminal emulator keeps from the bytes it prints.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,8 @@ pub enum TerminalStatus {
 pub struct Terminal {
     backend: Backend<dyn PtyBackend>,
     folder: PathBuf,
+    /// What the shell runs and exits with, for a run. None for a shell that waits for typing.
+    command: Option<String>,
     size: GridSize,
     emulator: Emulator,
     status: TerminalStatus,
@@ -39,9 +41,31 @@ impl Terminal {
         size: GridSize,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::starting(backend, folder, None, size, cx)
+    }
+
+    /// Has the shell run `command` in `folder`, with a screen of `size`.
+    pub(crate) fn run(
+        backend: Backend<dyn PtyBackend>,
+        folder: PathBuf,
+        command: String,
+        size: GridSize,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::starting(backend, folder, Some(command), size, cx)
+    }
+
+    fn starting(
+        backend: Backend<dyn PtyBackend>,
+        folder: PathBuf,
+        command: Option<String>,
+        size: GridSize,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut terminal = Self {
             backend,
             folder,
+            command,
             size,
             emulator: Emulator::new(size),
             status: TerminalStatus::Starting,
@@ -114,14 +138,10 @@ impl Terminal {
         cx.notify();
     }
 
-    /// Starts the shell again on an empty screen, once it has exited or failed.
+    /// Starts the shell again on an empty screen, stopping it first if it still runs.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        if matches!(
-            self.status,
-            TerminalStatus::Exited(_) | TerminalStatus::Failed
-        ) {
-            self.start(cx);
-        }
+        self.end(cx);
+        self.start(cx);
     }
 
     /// Stops the shell, if it still runs or is starting.
@@ -139,10 +159,17 @@ impl Terminal {
         self.emulator = Emulator::new(self.size);
         self.status = TerminalStatus::Starting;
         self.program = None;
-        let (folder, size) = (self.folder.clone(), self.size);
+        let (folder, command, size) = (self.folder.clone(), self.command.clone(), self.size);
+        let failure = match &command {
+            Some(command) => format!("Couldn't run {command}"),
+            None => "Couldn't start a terminal".into(),
+        };
         let starting = self.backend.call(
-            "Couldn't start a terminal",
-            move |backend| backend.shell(&folder, size),
+            failure,
+            move |backend| match command {
+                Some(command) => backend.run(&folder, &command, size),
+                None => backend.shell(&folder, size),
+            },
             cx,
         );
         self._running = cx.spawn(async move |this, cx| {

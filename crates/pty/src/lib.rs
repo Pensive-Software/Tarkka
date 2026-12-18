@@ -1,5 +1,5 @@
-//! The PTY backend: it runs the user's shell with a terminal of its own, through the operating
-//! system's pseudo-terminal, which is ConPTY on Windows.
+//! The PTY backend: it runs the user's shell, or a command through it, with a terminal of its
+//! own, through the operating system's pseudo-terminal, which is ConPTY on Windows.
 
 use std::{
     ffi::OsString,
@@ -34,31 +34,63 @@ impl Shells {
 
 impl PtyBackend for Shells {
     fn shell(&self, folder: &Path, size: GridSize) -> Result<Pty> {
-        // portable-pty would start it in the home folder instead.
-        if !folder.is_dir() {
-            bail!("{} isn't a folder", folder.display());
-        }
-        let pair = native_pty_system().openpty(pty_size(size))?;
-        let mut command = match &self.command {
+        let command = match &self.command {
             Some(command) => CommandBuilder::from_argv(command.clone()),
             None => CommandBuilder::new_default_prog(),
         };
-        let program = program_name(&command);
-        command.cwd(folder);
-        command.env("TERM", "xterm-256color");
-        command.env("COLORTERM", "truecolor");
-        let child = pair
-            .slave
-            .spawn_command(command)
-            .context("Couldn't start your shell")?;
-        // The shell has its own copy of this end. Holding ours would keep the output from ending
-        // when the shell exits.
-        drop(pair.slave);
-        let mut killer = child.clone_killer();
-        attach(program, pair.master, child).inspect_err(|_| {
-            killer.kill().ok();
-        })
+        start(command, folder, size)
     }
+
+    fn run(&self, folder: &Path, command: &str, size: GridSize) -> Result<Pty> {
+        let mut argv = match &self.command {
+            Some(shell) => shell.clone(),
+            // A login shell, as the terminal starts, so the command finds what the user's PATH
+            // has.
+            None if cfg!(windows) => vec![CommandBuilder::new_default_prog().get_shell().into()],
+            None => vec![
+                CommandBuilder::new_default_prog().get_shell().into(),
+                "-l".into(),
+            ],
+        };
+        if !cfg!(windows) {
+            argv.extend(["-c".into(), command.into()]);
+            return start(CommandBuilder::from_argv(argv), folder, size);
+        }
+        // portable-pty quotes each argument for a C program, with `\"` for a quote, but cmd reads
+        // its command line itself and would keep the backslashes. It expands a variable before it
+        // reads the line, so the command reaches it as written.
+        argv.extend(["/c".into(), format!("%{COMMAND_VARIABLE}%").into()]);
+        let mut builder = CommandBuilder::from_argv(argv);
+        builder.env(COMMAND_VARIABLE, command);
+        start(builder, folder, size)
+    }
+}
+
+/// Where cmd finds the command a run gives it.
+const COMMAND_VARIABLE: &str = "TARKKA_RUN";
+
+/// Starts `command` in `folder` with a terminal of `size`.
+fn start(mut command: CommandBuilder, folder: &Path, size: GridSize) -> Result<Pty> {
+    // portable-pty would start it in the home folder instead.
+    if !folder.is_dir() {
+        bail!("{} isn't a folder", folder.display());
+    }
+    let pair = native_pty_system().openpty(pty_size(size))?;
+    let program = program_name(&command);
+    command.cwd(folder);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    let child = pair
+        .slave
+        .spawn_command(command)
+        .context("Couldn't start your shell")?;
+    // The shell has its own copy of this end. Holding ours would keep the output from ending
+    // when the shell exits.
+    drop(pair.slave);
+    let mut killer = child.clone_killer();
+    attach(program, pair.master, child).inspect_err(|_| {
+        killer.kill().ok();
+    })
 }
 
 /// The file name of what `command` runs, without an extension, such as zsh or cmd.

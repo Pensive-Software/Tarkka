@@ -209,6 +209,7 @@ impl RenderOnce for RunButton {
         let segment = |id: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || format!("run-{id}"))
                 .flex()
                 .items_center()
                 .justify_center()
