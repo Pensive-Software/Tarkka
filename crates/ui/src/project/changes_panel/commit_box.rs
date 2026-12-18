@@ -33,8 +33,7 @@ impl ChangesPanel {
                 0 => "Stage a file to commit",
                 _ => "Resolve the conflicts first",
             };
-            self.show_notice(Control::Commit, Notice::hint(hint), cx);
-            return true;
+            return self.hint_on_commit(hint, cx);
         }
         let typed = self.message.read(cx).text().to_string();
         let message = match changes.merging() {
@@ -42,9 +41,7 @@ impl ChangesPanel {
             Some(merging) => merging.message.to_string(),
             None => {
                 window.focus(&self.message.focus_handle(cx), cx);
-                let notice = Notice::hint("Write a commit message first");
-                self.show_notice(Control::Commit, notice, cx);
-                return true;
+                return self.hint_on_commit("Write a commit message first", cx);
             }
         };
         self.run_git(
@@ -54,6 +51,13 @@ impl ChangesPanel {
             cx,
         );
         false
+    }
+
+    /// Says `hint` on Commit in place of committing, which answers here, so the view shows this
+    /// panel for it.
+    pub(super) fn hint_on_commit(&self, hint: &'static str, cx: &mut Context<Self>) -> bool {
+        self.show_notice(Control::Commit, Notice::hint(hint), cx);
+        true
     }
 
     /// Clears the message once a commit took what was staged.

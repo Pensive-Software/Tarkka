@@ -105,9 +105,7 @@ impl ChangesPanel {
     ) -> bool {
         if self.message.read(cx).text().trim().is_empty() {
             window.focus(&self.message.focus_handle(cx), cx);
-            let notice = model::Notice::hint("Write a commit message first");
-            self.show_notice(Control::Commit, notice, cx);
-            return true;
+            return self.hint_on_commit("Write a commit message first", cx);
         }
         if commit.pushed {
             self.open_popover(Rewrite::Amend, window, cx);
