@@ -3,6 +3,7 @@
 
 mod grid;
 mod keys;
+mod log;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 pub(crate) mod options;
@@ -15,7 +16,9 @@ use gpui::{
 use model::{Desktop, Exit, Terminal, TerminalStatus, Terminals};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
+use grid::CursorShape;
 pub(crate) use keys::bind_keys;
+pub(crate) use log::RunLogView;
 use options::{CTRL_KEYS, CtrlKeys};
 
 use crate::{project::TabItem, view_callback};
@@ -110,14 +113,7 @@ impl TerminalView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let line_height = window.line_height();
-        self.scrolled += event.delta.pixel_delta(line_height).y / line_height;
-        let lines = self.scrolled.trunc();
-        if lines != 0. {
-            self.scrolled -= lines;
-            self.terminal
-                .update(cx, |terminal, cx| terminal.scroll(lines as isize, cx));
-        }
+        scroll(&self.terminal, &mut self.scrolled, event, window, cx);
     }
 
     fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,30 +123,8 @@ impl TerminalView {
     }
 
     fn render_header(&self, ended: bool, cx: &mut Context<Self>) -> Div {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
-        let title = self.title(cx);
         let folder = Desktop::global(cx).shown(self.terminal.read(cx).folder());
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(density.row_height + dp(8.))
-            .pl_3()
-            .pr_2()
-            .border_b_1()
-            .border_color(colors.border_subtle)
-            .typeset(density.small)
-            .text_color(colors.text_faint)
-            .child(Icon::new(IconName::SquareTerminal).size(IconSize::Medium))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.text_strong)
-                    .child(title),
-            )
+        header(IconName::SquareTerminal, self.title(cx), cx)
             .child(div().flex_1().min_w_0().truncate().child(folder))
             .when(ended, |header| {
                 header.child(
@@ -161,6 +135,50 @@ impl TerminalView {
                         .on_click(view_callback(cx, Self::restart)),
                 )
             })
+    }
+}
+
+/// The row atop a terminal or a log: `icon`, then `title`, then whatever the view adds, faint.
+fn header(icon: IconName, title: SharedString, cx: &App) -> Div {
+    let colors = &cx.theme().colors;
+    let density = cx.density();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .h(density.row_height + dp(8.))
+        .pl_3()
+        .pr_2()
+        .border_b_1()
+        .border_color(colors.border_subtle)
+        .typeset(density.small)
+        .text_color(colors.text_faint)
+        .child(Icon::new(icon).size(IconSize::Medium))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(colors.text_strong)
+                .child(title),
+        )
+}
+
+/// Scrolls `terminal` by the whole lines `event` adds to `scrolled`, the part of a line a
+/// trackpad has scrolled that hasn't moved the screen yet.
+fn scroll(
+    terminal: &Entity<Terminal>,
+    scrolled: &mut f32,
+    event: &ScrollEvent,
+    window: &Window,
+    cx: &mut App,
+) {
+    let line_height = window.line_height();
+    *scrolled += event.delta.pixel_delta(line_height).y / line_height;
+    let lines = scrolled.trunc();
+    if lines != 0. {
+        *scrolled -= lines;
+        terminal.update(cx, |terminal, cx| terminal.scroll(lines as isize, cx));
     }
 }
 
@@ -204,10 +222,13 @@ impl Render for TerminalView {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let fonts = &cx.theme().fonts;
-        let screen = div().min_h_0().child(grid::grid(
-            self.terminal.clone(),
-            self.focus_handle.is_focused(window),
-        ));
+        let cursor = match self.focus_handle.is_focused(window) {
+            true => CursorShape::Block,
+            false => CursorShape::Outline,
+        };
+        let screen = div()
+            .min_h_0()
+            .child(grid::grid(self.terminal.clone(), cursor));
         let screen = match shown_rows {
             Some(rows) => screen
                 .flex_none()

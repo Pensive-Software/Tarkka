@@ -1,14 +1,15 @@
 //! The title bar's Run button for the worktree shown: picking a configuration, running and
 //! stopping it, and how long its run has gone.
 
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use components::{RunAction, RunButton, RunChoice, RunState};
-use gpui::{App, Context, IntoElement, SharedString, Window};
+use gpui::{App, Context, IntoElement, Window};
 use model::{Notice, RunConfig, RunStatus, Runs};
 
 use super::{ButtonMenu, RunControl, Tarkka, screen::ShownProject};
 use crate::{
+    age::elapsed,
     popover::{self, PopoverHost},
     view_callback, view_callback_with,
 };
@@ -30,10 +31,11 @@ impl Tarkka {
         let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
         let state = match self.shown_run(cx) {
             Some((RunStatus::Running { since }, now)) => RunState::Running {
-                elapsed: elapsed(now.duration_since(since).unwrap_or_default()),
+                elapsed: elapsed(now, since),
             },
             Some((RunStatus::Failed, _)) => RunState::Failed,
-            Some((RunStatus::Ended, _)) | None => RunState::Idle,
+            Some((RunStatus::Ended, _)) => RunState::Ended,
+            None => RunState::Idle,
         };
         RunButton::new(choices, selected)
             .state(state)
@@ -55,17 +57,7 @@ impl Tarkka {
     /// time moves.
     pub(super) fn keep_run_time(&mut self, cx: &mut Context<Self>) {
         let running = matches!(self.shown_run(cx), Some((RunStatus::Running { .. }, _)));
-        if !running || self.run_clock.is_some() {
-            return;
-        }
-        self.run_clock = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
-            this.update(cx, |this, cx| {
-                this.run_clock = None;
-                cx.notify();
-            })
-            .ok();
-        }));
+        self.run_clock.tick_while(running, cx);
     }
 
     /// How the last run of the configuration the Run button shows is going, in the worktree
@@ -107,7 +99,19 @@ impl Tarkka {
                 return;
             }
             RunAction::EditConfigs => Notice::not_wired("Editing run configurations"),
-            RunAction::OpenLog => Notice::not_wired("The run log"),
+            RunAction::OpenLog => {
+                let Some((_, config)) = self.shown_config(cx) else {
+                    return;
+                };
+                if self.settings.is_some() {
+                    self.close_settings(window, cx);
+                }
+                if let Some(shown) = self.screen.project() {
+                    let view = shown.view.clone();
+                    view.update(cx, |view, cx| view.show_run_log(&config.name, cx));
+                }
+                return;
+            }
             RunAction::Run | RunAction::Stop | RunAction::Restart => {
                 let Some((worktree, config)) = self.shown_config(cx) else {
                     return;
@@ -127,29 +131,5 @@ impl Tarkka {
         self.run_notice
             .show(RunControl, notice, |this| &mut this.run_notice, cx);
         cx.notify();
-    }
-}
-
-/// How long a run has gone, such as 0:42 or 1:02:03.
-fn elapsed(gone: Duration) -> SharedString {
-    let seconds = gone.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    match hours {
-        0 => format!("{minutes}:{seconds:02}"),
-        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
-    }
-    .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_runs_time_shows_hours_only_once_it_has_them() {
-        let time = |seconds| elapsed(Duration::from_secs(seconds));
-        assert_eq!(time(42), "0:42");
-        assert_eq!(time(725), "12:05");
-        assert_eq!(time(3723), "1:02:03");
     }
 }

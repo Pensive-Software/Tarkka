@@ -1,4 +1,5 @@
-//! How long ago something happened, in its largest whole unit.
+//! How long ago something happened, in its largest whole unit, and how long something has
+//! gone on.
 
 use std::time::SystemTime;
 
@@ -22,4 +23,32 @@ pub(crate) fn age(now: SystemTime, time: SystemTime) -> SharedString {
         s => format!("{}y", s / (52 * WEEK)),
     };
     text.into()
+}
+
+/// How long something has gone on since `since`, such as a run: `0:42`, or `1:02:03` once it has
+/// hours.
+pub(crate) fn elapsed(now: SystemTime, since: SystemTime) -> SharedString {
+    let seconds = now.duration_since(since).unwrap_or_default().as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    match hours {
+        0 => format!("{minutes}:{seconds:02}"),
+        _ => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_time_gone_shows_hours_only_once_it_has_them() {
+        let since = SystemTime::UNIX_EPOCH;
+        let time = |seconds| elapsed(since + Duration::from_secs(seconds), since);
+        assert_eq!(time(42), "0:42");
+        assert_eq!(time(725), "12:05");
+        assert_eq!(time(3723), "1:02:03");
+    }
 }

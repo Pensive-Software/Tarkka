@@ -28,6 +28,7 @@ mod terminal;
 mod test_support;
 mod text_editing;
 mod text_input;
+mod ticking;
 mod window_frame;
 
 use std::{rc::Rc, time::Duration};

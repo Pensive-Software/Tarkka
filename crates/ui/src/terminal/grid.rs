@@ -12,11 +12,21 @@ use theme::{ActiveTheme, HAIRLINE, ThemeColors, faded, program_color};
 /// How strongly dim text shows, against its color.
 const DIM: f32 = 0.6;
 
+/// How the grid draws the cursor while the program runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CursorShape {
+    /// While the terminal has focus.
+    Block,
+    Outline,
+    /// For a log, which takes no typing.
+    Hidden,
+}
+
 /// The screen of `terminal`, filling its parent. While its shell runs, the grid follows the space
-/// it gets. `focused` says whether the cursor is a block or an outline.
-pub(super) fn grid(terminal: Entity<Terminal>, focused: bool) -> impl IntoElement {
+/// it gets.
+pub(super) fn grid(terminal: Entity<Terminal>, cursor: CursorShape) -> impl IntoElement {
     canvas(
-        move |bounds, window, cx| layout(&terminal, bounds, focused, window, cx),
+        move |bounds, window, cx| layout(&terminal, bounds, cursor, window, cx),
         |_, painted, window, cx| paint(painted, window, cx),
     )
     .size_full()
@@ -45,7 +55,7 @@ struct Cursor {
 fn layout(
     terminal: &Entity<Terminal>,
     bounds: Bounds<Pixels>,
-    focused: bool,
+    cursor_shape: CursorShape,
     window: &mut Window,
     cx: &mut App,
 ) -> Painted {
@@ -125,7 +135,9 @@ fn layout(
         segments.extend(pending.take().map(finish));
     }
     let at_newest = screen.scrollback() == 0;
-    let shows_cursor = running && !screen.hide_cursor() && at_newest;
+    let shows_cursor =
+        running && cursor_shape != CursorShape::Hidden && !screen.hide_cursor() && at_newest;
+    let focused = cursor_shape == CursorShape::Block;
     let cursor = shows_cursor.then(|| {
         let (row, col) = screen.cursor_position();
         let wide = screen.cell(row, col).is_some_and(vt100::Cell::is_wide);
