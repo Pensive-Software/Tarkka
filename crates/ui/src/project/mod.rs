@@ -133,11 +133,11 @@ impl FileLayout {
     }
 }
 
-/// What the panel beside the rail shows.
+/// What the panel beside the rail shows, in the rail's order. A project opens on the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, VariantArray)]
 pub enum Panel {
-    Changes,
     Files,
+    Changes,
     PullRequests,
 }
 
@@ -362,7 +362,7 @@ impl ProjectView {
             claims: RefCell::default(),
             claiming: Cell::new(false),
             creating_file: None,
-            panel: Panel::Changes,
+            panel: Panel::VARIANTS[0],
             panel_width: PANEL,
             rail_hovered: None,
             gear_hovered: false,
@@ -380,7 +380,7 @@ impl ProjectView {
                 Self::refocus_after_join(window, cx),
             ],
         };
-        view.select_first(cx);
+        view.show_first_if_none(cx);
         view
     }
 
@@ -413,7 +413,8 @@ impl ProjectView {
     }
 
     /// Follows what's read of the worktree and its project. Changes read after the view opened
-    /// select their first file, as if they'd been there from the start.
+    /// select their first file while the Changes panel shows, as if they'd been there from the
+    /// start.
     fn follow_projects(&mut self, cx: &mut Context<Self>) {
         let changes = self.changes(cx);
         self.in_each_half(|this| {
@@ -768,9 +769,9 @@ impl ProjectView {
     }
 
     /// Shows the first change once no tab is left, as after a commit took every open file,
-    /// unless the user closed them all.
+    /// unless the user closed them all or the panel isn't Changes.
     fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
-        if self.half.tabs.selected().is_none() && !self.emptied {
+        if self.panel == Panel::Changes && self.half.tabs.selected().is_none() && !self.emptied {
             self.select_first(cx);
         }
     }
@@ -1294,20 +1295,20 @@ impl ProjectView {
             Panel::Changes | Panel::Files => {
                 self.panel = panel;
                 self.show_panel_editor_mode(cx);
+                self.show_first_if_none(cx);
                 cx.notify();
             }
             Panel::PullRequests => self.use_control(Control::Panel(panel), cx),
         }
     }
 
-    /// Shows `panel`, as clicking it on the rail does. A panel of files also brings the main view
-    /// back on the first change after the user closed every tab.
+    /// Shows `panel`, as clicking it on the rail does. Changes also brings the main view back on
+    /// the first change after the user closed every tab.
     fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
-        self.show_panel(panel, cx);
-        if panel != Panel::PullRequests {
+        if panel == Panel::Changes {
             self.emptied = false;
-            self.show_first_if_none(cx);
         }
+        self.show_panel(panel, cx);
     }
 
     fn filter_files(&mut self, _: &FilterFiles, window: &mut Window, cx: &mut Context<Self>) {
@@ -2185,16 +2186,34 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn the_rail_brings_back_the_first_change_once_every_tab_is_closed(
+    async fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
+        crate::test_support::init(cx);
+        let projects = cx.new(|cx| fixtures::projects(cx));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.panel, Panel::Files));
+        assert_eq!(shown(&view, cx), None);
+
+        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(&view, cx), Some(uncommitted(&view, 0, cx)));
+    }
+
+    #[gpui::test]
+    async fn only_changes_on_the_rail_brings_back_the_first_change_once_every_tab_is_closed(
         cx: &mut TestAppContext,
     ) {
         let (view, _, _, cx) = project_window(cx).await;
         let first = uncommitted(&view, 0, cx);
         middle_click_tab(0, cx);
-        view.update(cx, |view, cx| view.press_rail(Panel::PullRequests, cx));
-        cx.run_until_parked();
-        assert_eq!(shown(&view, cx), None);
-        view.update(cx, |view, cx| view.press_rail(Panel::Files, cx));
+        for panel in [Panel::PullRequests, Panel::Files] {
+            view.update(cx, |view, cx| view.press_rail(panel, cx));
+            cx.run_until_parked();
+            assert_eq!(shown(&view, cx), None, "{panel:?} brought it back");
+        }
+        view.update(cx, |view, cx| view.press_rail(Panel::Changes, cx));
         cx.run_until_parked();
         assert_eq!(shown(&view, cx), Some(first));
     }

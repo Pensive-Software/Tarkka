@@ -5,10 +5,11 @@ use gpui::{AnyView, App, AppContext, Entity, Window};
 use mock::Mock;
 use model::{LanguageServerBackend, ProjectId, Projects, fixtures};
 
-use crate::root::Tarkka;
+use crate::{project::Panel, root::Tarkka};
 
-/// Tarkka on the sample projects with `project` open, after declaring every view's settings as
-/// the app does, so the palette and Settings list the same settings in a mock as in the app.
+/// Tarkka on the sample projects with `project` open on its Changes panel, after declaring every
+/// view's settings as the app does, so the palette and Settings list the same settings in a mock
+/// as in the app.
 pub(crate) fn tarkka(
     project: Option<ProjectId>,
     window: &mut Window,
@@ -19,6 +20,20 @@ pub(crate) fn tarkka(
 
 /// [`tarkka`] on `projects`, a variation on the samples.
 pub(crate) fn tarkka_on(
+    projects: Projects,
+    project: Option<ProjectId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Tarkka> {
+    let tarkka = opened_on(projects, project, window, cx);
+    if let Some(view) = tarkka.read(cx).project_view() {
+        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
+    }
+    tarkka
+}
+
+/// [`tarkka_on`] with `project` on the panel the app opens it on.
+pub(crate) fn opened_on(
     projects: Projects,
     project: Option<ProjectId>,
     window: &mut Window,
