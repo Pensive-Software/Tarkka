@@ -1559,6 +1559,10 @@ mod tests {
         repo.commit_all("rename");
         repo.run(&["rm", "-q", "deleted_in_commit.rs"]);
         repo.commit_all("delete");
+        // The newest commit has a file changed again since, and one that isn't.
+        repo.write("modified.rs", "a\nb\nc\n");
+        repo.write("moved_in_commit.rs", "one\ntwo\nthree\nfour\n");
+        repo.commit_all("edit");
         repo.run(&["worktree", "add", "-q", "-b", "feat", "../linked"]);
         // Named to be listed after `linked`, which the contract takes as the second worktree.
         repo.run(&["worktree", "add", "-q", "--detach", "../probe"]);
@@ -1566,7 +1570,7 @@ mod tests {
         repo.run(&["init", "-q", "--bare", "../remote.git"]);
         repo.run(&["remote", "add", "origin", "../remote.git"]);
         repo.run(&["push", "-q", "origin", "feat"]);
-        repo.write("modified.rs", "a\nB\n");
+        repo.write("modified.rs", "a\nB\nc\n");
         fs::remove_file(repo.path().join("deleted.rs")).unwrap();
         repo.write("new.rs", "new\n");
         repo.run(&["mv", "renamed.rs", "moved.rs"]);
