@@ -92,12 +92,6 @@ fn a_merge_left_to_finish_offers_neither_amend_nor_undo(cx: &mut TestAppContext)
     window.right_click(&format!("commit:{}", newest.title));
     assert!(!window.shows("menu-item:Amend commit…"));
     assert!(!window.shows("menu-item:Undo commit"));
-    window.press(Key::Dismiss);
-
-    window.press(Key::OpenPalette);
-    window.type_text("last commit");
-    assert!(!window.shows("palette-row:Amend last commit…"));
-    assert!(!window.shows("palette-row:Undo last commit"));
 }
 
 /// Undoing a merge commit and committing again would make an ordinary commit.

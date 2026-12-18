@@ -57,7 +57,7 @@ fn splitting_moves_the_tab_into_a_new_half_that_s_used(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn a_lone_tab_doesn_t_split_its_half(cx: &mut TestAppContext) {
+fn a_lone_tab_s_menu_offers_no_split(cx: &mut TestAppContext) {
     let (_, mut window) = three_open(cx);
     close(&mut window, "palette.rs");
     close(&mut window, "row.rs");

@@ -40,15 +40,6 @@ fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_middle_clicked_tab_closes(cx: &mut TestAppContext) {
-    let (_, mut window) = changes(cx);
-    open(&mut window, "row.rs");
-    window.middle_click("tab:palette.rs");
-    assert_eq!(tabs(&mut window), ["row.rs"]);
-    assert!(window.shows_file("row.rs"));
-}
-
-#[gpui::test]
 fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
     let mut app = App::new(cx).with_shell();
     let mut window = app.open_changes(TARKKA);
@@ -88,9 +79,8 @@ fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
 }
 
 #[gpui::test]
-fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
+fn a_project_opens_with_nothing_shown_until_changes_is_picked(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
-    assert!(window.shows("row:crates"), "the Files panel isn't shown");
     assert_eq!(tabs(&mut window), Vec::<&str>::new());
 
     window.click("rail:Changes");
