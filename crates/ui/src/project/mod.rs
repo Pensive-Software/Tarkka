@@ -380,7 +380,7 @@ impl ProjectView {
                 Self::refocus_after_join(window, cx),
             ],
         };
-        view.show_first_if_none(cx);
+        view.show_panel(view.panel, cx);
         view
     }
 
@@ -562,12 +562,15 @@ impl ProjectView {
         }
     }
 
+    /// Shows files in both halves the way the shown panel picked.
     fn show_panel_editor_mode(&mut self, cx: &mut Context<Self>) {
         let mode = *self.panel_editor_mode();
-        self.half.editor.update(cx, |editor, cx| {
-            if editor.mode() != mode {
-                editor.set_mode(mode, cx)
-            }
+        self.in_each_half(|this| {
+            this.half.editor.update(cx, |editor, cx| {
+                if editor.mode() != mode {
+                    editor.set_mode(mode, cx)
+                }
+            })
         });
     }
 
@@ -1709,6 +1712,36 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn a_file_opened_from_the_files_panel_of_a_new_project_shows_plain(
+        cx: &mut TestAppContext,
+    ) {
+        let (view, cx) = new_project_window(cx);
+        view.update(cx, |view, cx| {
+            view.open_file(fixtures::LANGUAGE_SAMPLE.into(), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(editor_mode(&view, cx), Mode::Plain);
+    }
+
+    #[gpui::test]
+    async fn both_halves_show_the_mode_of_the_shown_panel(cx: &mut TestAppContext) {
+        let (view, _, _, cx) = project_window(cx).await;
+        for index in [1, 2] {
+            let key = uncommitted(&view, index, cx);
+            view.update(cx, |view, cx| view.select(key, None, cx));
+        }
+        cx.run_until_parked();
+        view.update_in(cx, |view, window, cx| view.split_tab(0, false, window, cx));
+        view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
+        let modes = view.update(cx, |view, cx| {
+            let mut modes = Vec::new();
+            view.in_each_half(|view| modes.push(view.half.editor.read(cx).mode()));
+            modes
+        });
+        assert_eq!(modes, [Mode::Plain; 2]);
+    }
+
+    #[gpui::test]
     async fn each_panel_keeps_the_mode_picked_in_it(cx: &mut TestAppContext) {
         let (view, _, _, cx) = project_window(cx).await;
         open_from_files(&view, cx);
@@ -2185,14 +2218,22 @@ mod tests {
         assert_eq!(shown(&view, cx), Some(second));
     }
 
-    #[gpui::test]
-    async fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
+    /// A view on a project as it opens, before any panel is picked.
+    fn new_project_window(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ProjectView>, &mut VisualTestContext) {
         crate::test_support::init(cx);
         let projects = cx.new(|cx| fixtures::projects(cx));
         let (view, cx) = cx.add_window_view(|window, cx| {
             ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
         });
         cx.run_until_parked();
+        (view, cx)
+    }
+
+    #[gpui::test]
+    async fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
+        let (view, cx) = new_project_window(cx);
         view.read_with(cx, |view, _| assert_eq!(view.panel, Panel::Files));
         assert_eq!(shown(&view, cx), None);
 
