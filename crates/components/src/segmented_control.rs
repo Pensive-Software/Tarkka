@@ -190,6 +190,7 @@ impl RenderOnce for SegmentedControl {
         let on_select = self.on_select;
         let mut tooltips = self.tooltips.into_iter();
         let segments = self.options.into_iter().enumerate().map(|(index, option)| {
+            let tooltip = tooltips.next();
             let selected = self.selected == Some(index);
             let hovered = !selected && self.hovered == Some(index);
             let segment = div()
@@ -235,19 +236,21 @@ impl RenderOnce for SegmentedControl {
                         colors.text_muted
                     })
                     .child(text),
-                Segment::Icon(icon) => {
-                    segment
-                        .w(dp(24.))
-                        .child(Icon::new(icon).size(IconSize::Medium).color(if selected {
-                            colors.text_strong
-                        } else if hovered {
-                            colors.text
-                        } else {
-                            colors.text_faint
-                        }))
-                }
+                Segment::Icon(icon) => segment
+                    .when_some(tooltip.as_ref(), |segment, tooltip| {
+                        let state = if selected { "selected" } else { "segment" };
+                        segment.debug_selector(|| format!("{state}:{tooltip}"))
+                    })
+                    .w(dp(24.))
+                    .child(Icon::new(icon).size(IconSize::Medium).color(if selected {
+                        colors.text_strong
+                    } else if hovered {
+                        colors.text
+                    } else {
+                        colors.text_faint
+                    })),
             }
-            .when_some(tooltips.next(), |option, tooltip| {
+            .when_some(tooltip, |option, tooltip| {
                 option.tooltip(text_tooltip(tooltip))
             })
             .when_some(on_select.clone(), |option, handler| {

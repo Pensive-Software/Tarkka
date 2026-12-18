@@ -37,6 +37,8 @@ pub enum Key {
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
     CopyPath,
+    /// In a project, a row in the Files panel to name a new file in.
+    NewFile,
     /// In the editor, the next conflict, in this file or the next conflicted one.
     NextConflict,
     /// In the editor, the conflict before, in this file or the conflicted one before.
@@ -73,6 +75,7 @@ impl Key {
             Key::SelectAll => "secondary-a",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
+            Key::NewFile => "secondary-n",
             Key::NextConflict => "f7",
             Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]

@@ -193,6 +193,27 @@ impl Window {
         self.shows(&format!("tab-shown:{name}")) && self.shows(&format!("editor:{name}"))
     }
 
+    /// Clicks `selector` twice, quickly enough to be a double-click.
+    pub fn double_click(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.move_to(at, None);
+        for click_count in [1, 2] {
+            self.send(PlatformInput::MouseDown(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            }));
+            self.send(PlatformInput::MouseUp(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+            }));
+        }
+    }
+
     /// Clicks `selector` with the middle button.
     pub fn middle_click(&mut self, selector: &str) {
         let at = self.bounds(selector).center();

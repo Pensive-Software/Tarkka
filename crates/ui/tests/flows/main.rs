@@ -8,6 +8,7 @@ mod conflicts;
 mod deleted_side;
 mod discarding;
 mod driver;
+mod files_panel;
 mod focus;
 mod halves;
 mod making;
@@ -15,6 +16,7 @@ mod menus;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod palette;
+mod panels;
 mod removal;
 mod runs;
 mod settings;

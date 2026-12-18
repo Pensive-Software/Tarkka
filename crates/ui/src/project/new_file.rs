@@ -189,6 +189,7 @@ impl ProjectView {
                 field.below(notices::tooltip(notice))
             });
         div()
+            .debug_selector(|| format!("new-file-in:{}", row.folder.display()))
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::create_file))
             .on_action(cx.listener(Self::on_cancel_new_file))
