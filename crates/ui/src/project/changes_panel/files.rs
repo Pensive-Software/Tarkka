@@ -109,15 +109,21 @@ impl ChangesPanel {
         });
     }
 
+    /// Forgets the row the pointer rests on, with its path, as when the pointer leaves it or the
+    /// panel is hidden, where no row hears the pointer leave.
+    pub(in crate::project) fn forget_hover(&mut self, cx: &mut Context<Self>) {
+        self.hovered = None;
+        self.tooltip = None;
+        self.tooltip_delay = None;
+        self.copied = None;
+        cx.notify();
+    }
+
     /// Starts the delay before the path shows, or hides it when the pointer leaves.
     fn hover(&mut self, key: FileKey, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
             if self.hovered.as_ref() == Some(&key) {
-                self.hovered = None;
-                self.tooltip = None;
-                self.tooltip_delay = None;
-                self.copied = None;
-                cx.notify();
+                self.forget_hover(cx);
             }
             return;
         }
