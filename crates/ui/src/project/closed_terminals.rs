@@ -57,12 +57,12 @@ impl ProjectView {
     ) -> Toast {
         let id = ("closed-terminal", terminal.entity_id().as_u64() as usize);
         let title = format!("Closed {}", terminal::title(terminal.read(cx)));
-        let detail = format!("Its shell stops in {} seconds", UNDO_FOR.as_secs());
+        let note = format!("Its shell stops in {} seconds", UNDO_FOR.as_secs());
         let undo = terminal.clone();
         let (end, hold) = (terminals.clone(), terminals.clone());
         let held = terminal.clone();
         Toast::new(id, Tone::Neutral, title)
-            .detail(detail)
+            .note(note)
             .timer(left)
             .action(
                 "Undo",

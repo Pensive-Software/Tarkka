@@ -15,7 +15,8 @@ pub struct Toast {
     tone: Tone,
     title: SharedString,
     tag: Option<Tag>,
-    detail: Option<SharedString>,
+    /// The second line, and whether it's in the code font.
+    detail: Option<(SharedString, bool)>,
     timer: Option<f32>,
     action: Option<(SharedString, Callback<()>)>,
     on_close: Option<Callback<()>>,
@@ -45,7 +46,13 @@ impl Toast {
 
     /// A second line in the code font, such as the error's message.
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.detail = Some(detail.into());
+        self.detail = Some((detail.into(), true));
+        self
+    }
+
+    /// A second line in the interface's font, such as what happens next.
+    pub fn note(mut self, note: impl Into<SharedString>) -> Self {
+        self.detail = Some((note.into(), false));
         self
     }
 
@@ -129,9 +136,9 @@ impl RenderOnce for Toast {
                             .child(self.title)
                             .children(self.tag),
                     )
-                    .children(self.detail.map(|detail| {
+                    .children(self.detail.map(|(detail, code)| {
                         div()
-                            .font_family(theme.fonts.code.clone())
+                            .when(code, |line| line.font_family(theme.fonts.code.clone()))
                             .typeset(density.small)
                             .text_color(colors.text_muted)
                             .child(detail)
@@ -191,7 +198,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         (
                             "Neutral, with an action",
                             Toast::new("action", Tone::Neutral, "Closed cargo test")
-                                .detail("Its shell stops in 8 seconds")
+                                .note("Its shell stops in 8 seconds")
                                 .action("Undo", |_, _| {})
                                 .timer(0.6)
                                 .into_any_element(),
