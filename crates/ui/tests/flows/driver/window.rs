@@ -109,6 +109,14 @@ impl Window {
         self.click_at(bounds.origin + point(height, height / 2.));
     }
 
+    /// Clicks `selector` `x`, `y` pixels in from its top left corner.
+    pub fn click_inside(&mut self, selector: &str, x: f32, y: f32) {
+        let bounds = self.bounds(selector);
+        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
+        let at = bounds.origin + point(gpui::px(x), gpui::px(y));
+        self.click_at(at);
+    }
+
     /// Clicks at `x`, `y` in window pixels, such as on an empty part of the window.
     pub fn click_at_pixels(&mut self, x: f32, y: f32) {
         #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]

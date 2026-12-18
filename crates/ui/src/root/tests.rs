@@ -6,13 +6,12 @@
 use std::sync::Arc;
 
 use components::RunAction;
-use gpui::{TestAppContext, VisualTestContext, point, px};
+use gpui::{TestAppContext, VisualTestContext, px};
 use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
 
 use super::*;
 use crate::{
     popover::PopoverHost,
-    project::Panel,
     test_support::{click, run_frames, secondary, show_changes, tarkka_window},
 };
 
@@ -213,17 +212,6 @@ fn the_palette_waits_while_the_trust_dialog_asks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn trust_repository_trusts_it_and_the_dialog_closes(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    let trust = cx.debug_bounds("trust-repository").unwrap();
-    click(cx, trust.center());
-    assert!(!asking_trust(&view, cx));
-    let trusted = view.read_with(cx, |tarkka, cx| tarkka.projects.read(cx).trusts(TARKKA));
-    assert_eq!(trusted, Some(true));
-    assert!(cx.debug_bounds("restricted").is_none());
-}
-
-#[gpui::test]
 fn trust_that_cant_be_kept_keeps_asking(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
     // Another repository where the sample was, on a mount Git can't write to.
@@ -313,30 +301,6 @@ fn not_now_lasts_across_worktrees_until_another_project_shows(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.dispatch_action(OpenPalette);
-    cx.simulate_input("harbor");
-    cx.simulate_keystrokes("enter");
-    assert!(!palette_open(&view, cx));
-    let project = view.read_with(cx, |tarkka, _| tarkka.project_id());
-    assert_eq!(project, Some(HARBOR));
-}
-
-#[gpui::test]
-fn the_palettes_gear_opens_settings(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.dispatch_action(OpenPalette);
-    cx.run_until_parked();
-    let gear = cx.debug_bounds("palette-settings").unwrap();
-    click(cx, gear.center());
-    view.read_with(cx, |tarkka, _| {
-        assert!(tarkka.settings.is_some());
-        assert!(!tarkka.palette_open());
-    });
-}
-
-#[gpui::test]
 fn open_folder_shows_the_repository_picked(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
     let harbor = view.read_with(cx, |tarkka, cx| {
@@ -366,25 +330,6 @@ fn open_folder_on_a_linked_worktree_shows_that_worktree(cx: &mut TestAppContext)
         (project, worktree.to_path_buf())
     });
     assert_eq!(shown, (HARBOR, linked));
-}
-
-#[gpui::test]
-fn the_palettes_open_folder_asks_for_a_folder(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.dispatch_action(OpenPalette);
-    cx.simulate_input("open folder");
-    cx.simulate_keystrokes("enter");
-    assert!(cx.did_prompt_for_paths());
-    assert!(!palette_open(&view, cx));
-}
-
-#[gpui::test]
-fn switch_branch_opens_the_palette_on_branches(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.simulate_keystrokes(&secondary("b"));
-    assert!(palette_open(&view, cx));
-    let keyword = view.read_with(cx, |tarkka, cx| tarkka.palette.read(cx).keyword().cloned());
-    assert_eq!(keyword, Some(Keyword::Branch));
 }
 
 /// The line the editor's cursor is on, counted from zero, and whether the editor has focus.
@@ -433,14 +378,6 @@ fn a_line_that_isnt_a_number_goes_nowhere(cx: &mut TestAppContext) {
     assert_eq!(cursor_line(&view, cx).0, before);
 }
 
-fn current_branch(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> Option<String> {
-    view.read_with(cx, |tarkka, cx| {
-        let projects = tarkka.projects.read(cx);
-        let branch = projects.current_branch(tarkka.project_id()?)?;
-        Some(branch.to_string())
-    })
-}
-
 /// The palette on the tarkka sample's branches and worktrees, with `query` typed.
 fn search_tarkka(view: &Entity<Tarkka>, query: &str, cx: &mut VisualTestContext) {
     let tarkka = Keyword::Project(Some(model::fixtures::TARKKA));
@@ -450,139 +387,12 @@ fn search_tarkka(view: &Entity<Tarkka>, query: &str, cx: &mut VisualTestContext)
     cx.simulate_input(query);
 }
 
-#[gpui::test]
-fn picking_a_branch_checks_it_out(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    assert_eq!(
-        current_branch(&view, cx).as_deref(),
-        Some("feat/command-palette")
-    );
-    search_tarkka(&view, "master", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert!(!palette_open(&view, cx));
-    assert_eq!(current_branch(&view, cx).as_deref(), Some("master"));
-}
-
-#[gpui::test]
-fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    search_tarkka(&view, "palette-scopes", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let worktree = view.read_with(cx, |tarkka, cx| {
-        let (_, worktree) = tarkka.shown_worktree(cx).unwrap();
-        worktree.to_path_buf()
-    });
-    assert_eq!(
-        worktree,
-        PathBuf::from("~/Projects/tarkka-wt/palette-scopes")
-    );
-    let branch = view.read_with(cx, |tarkka, cx| tarkka.shown_branch(cx));
-    assert_eq!(branch.as_deref(), Some("feat/palette-scopes"));
-}
-
-#[gpui::test]
-fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let panel = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |tarkka, cx| {
-            tarkka.project_view().unwrap().read(cx).panel()
-        })
-    };
-    search_tarkka(&view, "palette-scopes", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(panel(cx), Panel::Changes);
-
-    view.update_in(cx, |tarkka, window, cx| {
-        tarkka.show_project(HARBOR, window, cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(panel(cx), Panel::Files);
-}
-
-#[gpui::test]
-fn a_branch_is_created_in_the_linked_worktree_shown(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let main = current_branch(&view, cx);
-    search_tarkka(&view, "palette-scopes", cx);
-    cx.simulate_keystrokes("enter");
-    search_tarkka(&view, "feat/brand-new", cx);
-    cx.simulate_keystrokes(&secondary("n"));
-    cx.run_until_parked();
-    let branch = view.read_with(cx, |tarkka, cx| tarkka.shown_branch(cx));
-    assert_eq!(branch.as_deref(), Some("feat/brand-new"));
-    assert_eq!(
-        current_branch(&view, cx),
-        main,
-        "the main worktree changed branch"
-    );
-}
-
-#[gpui::test]
-fn ctrl_n_creates_a_branch_named_after_the_query(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    search_tarkka(&view, "feat/brand-new", cx);
-    cx.simulate_keystrokes(&secondary("n"));
-    cx.run_until_parked();
-    assert!(!palette_open(&view, cx));
-    assert_eq!(current_branch(&view, cx).as_deref(), Some("feat/brand-new"));
-}
-
 /// The palette on new worktrees of the project shown, with `query` typed.
 fn search_new_worktrees(view: &Entity<Tarkka>, query: &str, cx: &mut VisualTestContext) {
     view.update_in(cx, |view, window, cx| {
         view.open_palette_scoped(Keyword::Worktree, window, cx)
     });
     cx.simulate_input(query);
-}
-
-/// The worktree shown, and its branch.
-fn shown(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> (PathBuf, Option<String>) {
-    view.read_with(cx, |tarkka, cx| {
-        let (_, worktree) = tarkka.shown_worktree(cx).unwrap();
-        let branch = tarkka.shown_branch(cx).map(|branch| branch.to_string());
-        (worktree.to_path_buf(), branch)
-    })
-}
-
-#[gpui::test]
-fn ctrl_n_adds_a_worktree_for_a_new_branch_and_shows_it(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    search_new_worktrees(&view, "fix/new-thing", cx);
-    cx.simulate_keystrokes(&secondary("n"));
-    cx.run_until_parked();
-    assert!(!palette_open(&view, cx));
-    assert_eq!(
-        shown(&view, cx),
-        (
-            PathBuf::from("~/Projects/tarkka-worktrees/fix-new-thing"),
-            Some("fix/new-thing".into())
-        )
-    );
-    assert_eq!(
-        current_branch(&view, cx).as_deref(),
-        Some("feat/command-palette"),
-        "the main worktree changed branch"
-    );
-}
-
-#[gpui::test]
-fn picking_a_remote_branch_adds_a_worktree_with_a_local_branch_of_its_name(
-    cx: &mut TestAppContext,
-) {
-    let (view, cx) = tarkka_window(cx);
-    search_new_worktrees(&view, "devtools", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert_eq!(
-        shown(&view, cx),
-        (
-            PathBuf::from("~/Projects/tarkka-worktrees/morgan-devtools-panel"),
-            Some("morgan/devtools-panel".into())
-        )
-    );
 }
 
 #[gpui::test]
@@ -602,51 +412,6 @@ fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(asking_trust(&view, cx));
     assert_eq!(worktrees(cx), before);
-}
-
-#[gpui::test]
-fn abort_merge_in_the_palette_ends_the_merge(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    let projects = cx.new(|cx| model::fixtures::projects(cx));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
-    cx.run_until_parked();
-    let merging = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |tarkka, cx| {
-            let (_, worktree) = tarkka.shown_worktree(cx).unwrap();
-            let changes = tarkka
-                .projects
-                .read(cx)
-                .changes(worktree, cx)
-                .cloned()
-                .unwrap();
-            (changes.merging().is_some(), changes.conflicted_count())
-        })
-    };
-    assert_eq!(merging(cx), (true, 2));
-    view.update_in(cx, |view, window, cx| {
-        view.open_palette(Some(Tab::Commands), window, cx)
-    });
-    cx.simulate_input("abort merge");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert!(!palette_open(&view, cx));
-    assert_eq!(merging(cx), (false, 0));
-}
-
-#[gpui::test]
-fn a_click_outside_the_palette_closes_it(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.dispatch_action(OpenPalette);
-    cx.run_until_parked();
-    let palette = cx.debug_bounds("palette").unwrap();
-
-    click(cx, palette.origin + point(palette.size.width / 2., px(24.)));
-    assert!(palette_open(&view, cx));
-    assert!(input_focused(&view, cx));
-
-    click(cx, point(px(20.), px(300.)));
-    assert!(!palette_open(&view, cx));
 }
 
 #[gpui::test]
