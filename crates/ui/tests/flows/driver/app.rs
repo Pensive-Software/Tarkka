@@ -210,6 +210,15 @@ impl App {
             .expect("a sample repository")
     }
 
+    /// `project`'s repository as the app last read it, for projects whose Git a fixture keeps.
+    pub fn project_repository(&self, project: ProjectId) -> Repository {
+        self.cx.read(|cx| {
+            let projects = self.projects.read(cx);
+            let project = projects.project(project).expect("a sample project");
+            project.repository.clone()
+        })
+    }
+
     /// The changes in the worktree at `worktree` as Git has them now.
     pub fn changes(&self, worktree: &str) -> Changes {
         self.git()

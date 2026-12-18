@@ -399,20 +399,6 @@ impl PaletteView {
         self.tab
     }
 
-    /// Each section's label, and what each of its rows does.
-    #[cfg(test)]
-    pub(crate) fn listed(&self, cx: &App) -> Vec<(String, Vec<Action>)> {
-        let sections = self.results(cx).sections.into_iter();
-        let listed = sections.map(|section| {
-            let label = section.label.unwrap_or_default().to_string();
-            (
-                label,
-                section.items.into_iter().map(|it| it.action).collect(),
-            )
-        });
-        listed.collect()
-    }
-
     pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_text(text.to_string(), cx));

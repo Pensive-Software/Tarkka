@@ -9,6 +9,7 @@ mod making;
 mod mocks;
 mod palette;
 mod pushes;
+mod removal;
 mod runs;
 mod settings;
 mod terminals;

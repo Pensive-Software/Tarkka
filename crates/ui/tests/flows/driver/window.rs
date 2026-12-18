@@ -182,6 +182,14 @@ impl Window {
         self.cx.debug_bounds(intern(selector)).is_some()
     }
 
+    /// How many things are drawn as `{prefix}0`, `{prefix}1` and on, such as the palette's
+    /// `palette-entry-` rows.
+    pub fn count(&mut self, prefix: &str) -> usize {
+        (0..)
+            .find(|index| !self.shows(&format!("{prefix}{index}")))
+            .unwrap_or_default()
+    }
+
     fn bounds(&mut self, selector: &str) -> gpui::Bounds<Pixels> {
         self.settle();
         let bounds = self.cx.debug_bounds(intern(selector));
