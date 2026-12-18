@@ -1,0 +1,6 @@
+//! What a user does in a Tarkka window, driven by keys and clicks through `ui`'s public API alone,
+//! and checked against what the window draws and what Git holds after.
+
+mod driver;
+mod palette;
+mod trust;
