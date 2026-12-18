@@ -4,6 +4,8 @@
 mod branches;
 mod changes;
 mod committing;
+mod conflicts;
+mod deleted_side;
 mod discarding;
 mod driver;
 mod focus;

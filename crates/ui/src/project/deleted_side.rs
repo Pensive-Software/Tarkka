@@ -73,6 +73,7 @@ impl ProjectView {
             .gap_2()
             .child(
                 div()
+                    .debug_selector(|| format!("deleted-on:{deleted_on}"))
                     .text_color(cx.theme().colors.diff_modified)
                     .child(deleted_on),
             )

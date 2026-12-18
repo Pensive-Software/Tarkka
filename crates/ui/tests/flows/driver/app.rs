@@ -263,6 +263,12 @@ impl App {
         }
     }
 
+    /// Whether `file` is on disk in the worktree at `worktree`.
+    pub fn on_disk(&self, worktree: &str, file: &str) -> bool {
+        let read = self.git().read_file(Path::new(worktree), Path::new(file));
+        !matches!(read, Ok(Version::Missing))
+    }
+
     /// The text on the screen of the terminal opened last in the worktree at `worktree`.
     pub fn terminal_screen(&self, worktree: &str) -> String {
         self.cx.read(|cx| {

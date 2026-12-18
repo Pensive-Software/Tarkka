@@ -75,10 +75,15 @@ impl ProjectView {
                 };
                 let (previous, next) = (ConflictStep::Previous, ConflictStep::Next);
                 controls
-                    .child(div().text_color(colors.diff_modified).child(match left {
-                        1 => "1 conflict".to_owned(),
-                        left => format!("{left} conflicts"),
-                    }))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("conflicts-left:{left}"))
+                            .text_color(colors.diff_modified)
+                            .child(match left {
+                                1 => "1 conflict".to_owned(),
+                                left => format!("{left} conflicts"),
+                            }),
+                    )
                     .child(
                         div()
                             .flex()
