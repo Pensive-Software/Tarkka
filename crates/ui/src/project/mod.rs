@@ -367,7 +367,7 @@ impl ProjectView {
     }
 
     /// Takes the newest commit off the branch, as the palette does. The Changes panel shows its
-    /// files once it starts.
+    /// files once it starts, or the warning first for a pushed commit.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if (self.changes_panel).update(cx, |panel, cx| panel.undo_last_commit(window, cx)) {
             self.show_panel(Panel::Changes, cx);
