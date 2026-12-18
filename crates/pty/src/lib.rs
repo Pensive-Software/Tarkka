@@ -52,11 +52,22 @@ impl PtyBackend for Shells {
                 "-l".into(),
             ],
         };
-        argv.push(if cfg!(windows) { "/c" } else { "-c" }.into());
-        argv.push(command.into());
-        start(CommandBuilder::from_argv(argv), folder, size)
+        if !cfg!(windows) {
+            argv.extend(["-c".into(), command.into()]);
+            return start(CommandBuilder::from_argv(argv), folder, size);
+        }
+        // portable-pty quotes each argument for a C program, with `\"` for a quote, but cmd reads
+        // its command line itself and would keep the backslashes. It expands a variable before it
+        // reads the line, so the command reaches it as written.
+        argv.extend(["/c".into(), format!("%{COMMAND_VARIABLE}%").into()]);
+        let mut builder = CommandBuilder::from_argv(argv);
+        builder.env(COMMAND_VARIABLE, command);
+        start(builder, folder, size)
     }
 }
+
+/// Where cmd finds the command a run gives it.
+const COMMAND_VARIABLE: &str = "TARKKA_RUN";
 
 /// Starts `command` in `folder` with a terminal of `size`.
 fn start(mut command: CommandBuilder, folder: &Path, size: GridSize) -> Result<Pty> {
