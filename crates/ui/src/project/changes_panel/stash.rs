@@ -6,7 +6,7 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 use model::{Changes, Notice, Restore};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{Control, Panel, ProjectView};
+use crate::project::{Control, Panel, ProjectView};
 use crate::{root::ShowStashes, view_callback};
 
 /// What's done with a stash once it's made.
@@ -20,7 +20,7 @@ pub enum StashVerb {
 }
 
 impl StashVerb {
-    pub(super) fn name(self) -> &'static str {
+    pub(in crate::project) fn name(self) -> &'static str {
         match self {
             StashVerb::Pop => "Pop stash",
             StashVerb::Apply => "Apply stash",
@@ -77,7 +77,11 @@ impl ProjectView {
 
     /// The Stashed row, while this branch has stashes: how many, which opens them in the palette,
     /// and Pop for the newest. Any stash's notice shows on Pop.
-    pub(super) fn stashed(&self, changes: &Changes, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::project) fn stashed(
+        &self,
+        changes: &Changes,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let branch = self.branch(cx);

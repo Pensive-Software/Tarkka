@@ -7,7 +7,7 @@ use components::IconName;
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::{Discarded, FileChange, FileKey, Source};
 
-use super::{Panel, ProjectView, tabs::Tab, undo_line::UndoLine};
+use super::{Panel, ProjectView, changes_panel::undo_line::UndoLine, tabs::Tab};
 
 /// What discarding a file's changes does to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

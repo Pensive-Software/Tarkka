@@ -5,12 +5,12 @@ use components::{ActionMenu, ConfirmButton, ConfirmState, IconName, MenuAction, 
 use gpui::{AnyElement, App, Context, Window, actions, div, prelude::*};
 use model::{Changes, InProgress, Merged, Reconcile};
 
-use super::{CONTEXT, Control, ProjectView};
+use crate::project::{CONTEXT, Control, ProjectView};
 use crate::{key_binding, view_callback, view_callback_with};
 
 actions!(project, [Disarm]);
 
-pub(super) fn bind_keys(cx: &mut App) {
+pub(in crate::project) fn bind_keys(cx: &mut App) {
     cx.bind_keys([key_binding("escape", Disarm, Some(CONTEXT), cx)]);
 }
 
@@ -21,7 +21,7 @@ impl ProjectView {
     /// The header's Pull button, with how far behind the upstream the branch is. A click moves
     /// the branch up to it. When the branch has commits of its own too, a click opens a menu of
     /// the ways to bring the upstream in.
-    pub(super) fn render_pull(
+    pub(in crate::project) fn render_pull(
         &self,
         changes: &Changes,
         cx: &mut Context<Self>,
@@ -83,7 +83,7 @@ impl ProjectView {
     /// The header's Abort button, which stands where Pull does while a merge or a rebase is left
     /// to finish. The first click asks, by name. The second aborts, and a click anywhere else or
     /// Esc takes the question back.
-    pub(super) fn render_abort(
+    pub(in crate::project) fn render_abort(
         &self,
         changes: &Changes,
         cx: &mut Context<Self>,
@@ -125,7 +125,12 @@ impl ProjectView {
     }
 
     /// Esc takes back the question Abort or Delete asks.
-    pub(super) fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::project) fn disarm(
+        &mut self,
+        _: &Disarm,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.disarm_delete(cx) {
             return;
         }
@@ -169,7 +174,7 @@ impl ProjectView {
 
     /// Goes on with the rebase left to finish, as the commit box's button does once its
     /// conflicts are settled.
-    pub(super) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::project) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.continue_rebase(worktree, cx),
@@ -313,7 +318,7 @@ mod tests {
         assert!(stopped.rebasing().is_some() && !stopped.can_continue_rebase());
         let commit = |cx: &mut VisualTestContext| {
             view.update_in(cx, |view, window, cx| {
-                view.commit_staged(&super::super::CommitStaged, window, cx)
+                view.commit_staged(&crate::project::CommitStaged, window, cx)
             });
             cx.run_until_parked();
         };

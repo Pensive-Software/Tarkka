@@ -16,15 +16,15 @@ use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
-    Control, FileLayout, ProjectView, Source,
     amend::Rewrite,
-    changes_menu::ChangesMenu,
     files::{FileRow, file_rows},
+    menu::ChangesMenu,
 };
 use crate::{
     editor::Mode,
     list_splice::splice_keyed,
     popover::{self, Popover},
+    project::{Control, FileLayout, ProjectView, Source},
     shortcut::shortcut,
     smooth_scroll::SmoothScroll,
     view_callback, view_callback_with,
@@ -40,7 +40,7 @@ const OVERDRAW: Pixels = px(200.);
 const EARLIER_FOLDED: usize = 4;
 
 /// What the Changes panel shows, and the timeline's rows laid out from it.
-pub(super) struct ChangesPanel {
+pub(in crate::project) struct ChangesPanel {
     layout: FileLayout,
     uncommitted_open: bool,
     /// Whether every earlier commit read shows, rather than the first few.
@@ -53,13 +53,13 @@ pub(super) struct ChangesPanel {
     folded: Vec<FileKey>,
     timeline: Timeline,
     /// The menu on an uncommitted file's row, or the More button's.
-    pub(super) menu: Popover<ChangesMenu>,
+    pub(in crate::project) menu: Popover<ChangesMenu>,
     /// The commit the commit box is amending, which only counts while it's the newest.
-    pub(super) amending: Option<SharedString>,
+    pub(in crate::project) amending: Option<SharedString>,
     /// The warning about changing a pushed commit, while it waits for an answer.
-    pub(super) warning: Popover<Rewrite>,
+    pub(in crate::project) warning: Popover<Rewrite>,
     /// The commit last undone, whose description the next commit takes if it keeps the title.
-    pub(super) undone: Option<Commit>,
+    pub(in crate::project) undone: Option<Commit>,
     /// How the editor shows files while this panel is shown: their changes, until another mode
     /// is picked here.
     pub editor_mode: Mode,
@@ -68,12 +68,12 @@ pub(super) struct ChangesPanel {
 impl ChangesPanel {
     /// Scrolls the timeline to its last row, as the wheel would.
     #[cfg(test)]
-    pub(super) fn scroll_timeline_to_end(&self) {
+    pub(in crate::project) fn scroll_timeline_to_end(&self) {
         let list = &self.timeline.list;
         list.scroll_to_reveal_item(list.item_count().saturating_sub(1));
     }
 
-    pub(super) fn new() -> Self {
+    pub(in crate::project) fn new() -> Self {
         Self {
             layout: FileLayout::List,
             uncommitted_open: true,
@@ -93,7 +93,7 @@ impl ChangesPanel {
 
     /// How many of the base's commits Git lists: all of them when expanded, or else one more
     /// than shows, to tell whether there are more to expand.
-    pub(super) fn earlier_to_read(&self) -> usize {
+    pub(in crate::project) fn earlier_to_read(&self) -> usize {
         if self.earlier_expanded {
             usize::MAX
         } else {
@@ -101,15 +101,15 @@ impl ChangesPanel {
         }
     }
 
-    pub(super) fn layout(&self) -> FileLayout {
+    pub(in crate::project) fn layout(&self) -> FileLayout {
         self.layout
     }
 
-    pub(super) fn is_folded(&self, key: &FileKey) -> bool {
+    pub(in crate::project) fn is_folded(&self, key: &FileKey) -> bool {
         self.folded.contains(key)
     }
 
-    pub(super) fn toggle_folded(&mut self, key: FileKey) {
+    pub(in crate::project) fn toggle_folded(&mut self, key: FileKey) {
         match self.folded.iter().position(|folded| *folded == key) {
             Some(position) => {
                 self.folded.remove(position);
@@ -118,7 +118,7 @@ impl ChangesPanel {
         }
     }
 
-    pub(super) fn close_commit(&mut self) {
+    pub(in crate::project) fn close_commit(&mut self) {
         self.open_commit = None;
     }
 
@@ -434,7 +434,7 @@ impl ProjectView {
         cx.notify();
     }
 
-    pub(super) fn render_changes_panel(
+    pub(in crate::project) fn render_changes_panel(
         &mut self,
         changes: &Arc<Changes>,
         window: &Window,
@@ -970,11 +970,14 @@ impl ProjectView {
                         Control::Commit,
                         self.result_button("commit", Control::Commit, label)
                             .style(ButtonStyle::Outline)
-                            .when_some(shortcut(&super::CommitStaged, cx), Button::shortcut)
+                            .when_some(
+                                shortcut(&crate::project::CommitStaged, cx),
+                                Button::shortcut,
+                            )
                             .disabled(!ready && amending.is_none() && !committing && !shown)
                             .busy(committing)
                             .on_click(|window: &mut Window, cx| {
-                                window.dispatch_action(Box::new(super::CommitStaged), cx)
+                                window.dispatch_action(Box::new(crate::project::CommitStaged), cx)
                             }),
                         cx,
                     ),

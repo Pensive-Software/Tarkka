@@ -1,10 +1,8 @@
 //! The open project: the rail of panels, the branch timeline in the Changes panel, and the
 //! selected file's diff beside them.
 
-mod amend;
 pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
-mod changes_menu;
 mod changes_panel;
 mod close_unsaved;
 mod closed_terminals;
@@ -12,20 +10,16 @@ mod conflicts;
 mod deleted_side;
 mod discard;
 mod file_tree;
-mod files;
 pub(crate) mod files_options;
 mod files_panel;
 mod half;
 mod main_view;
-pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod new_file;
-mod reconcile;
 mod run_logs;
 mod side_panel;
 mod split;
-mod stash;
 mod tab_drag;
 mod tab_menu;
 pub(crate) mod tab_options;
@@ -33,7 +27,6 @@ mod tabs;
 mod terminals;
 mod tree;
 mod tree_menu;
-mod undo_line;
 pub(crate) mod worktree_folder;
 
 use std::{
@@ -86,9 +79,9 @@ pub(crate) use mocks::mocks;
 actions!(project, [CopyPath, CommitStaged, FilterFiles]);
 
 #[cfg(feature = "mocks")]
-pub(crate) use amend::Rewrite;
+pub(crate) use changes_panel::amend::Rewrite;
+pub(crate) use changes_panel::{merge_commits, stash::StashVerb};
 pub(crate) use discard::DiscardVerb;
-pub(crate) use stash::StashVerb;
 
 const CONTEXT: &str = "ProjectView";
 /// How long the pointer rests on a file before its path shows.
@@ -103,7 +96,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
     ]);
     new_file::bind_keys(cx);
-    reconcile::bind_keys(cx);
+    changes_panel::header::bind_keys(cx);
 }
 
 /// How the Changes panel lays out files, for the uncommitted work and any commit that's open.

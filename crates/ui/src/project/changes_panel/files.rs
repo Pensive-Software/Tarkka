@@ -5,16 +5,18 @@ use gpui::{AnyElement, App, Context, ElementId, Window, div, prelude::*};
 use model::{FileChange, FileStatus, Staging, SymbolKind};
 use theme::{ActiveTheme, ColorRole, IconSize};
 
-use crate::{shortcut::shortcut, view_callback, view_callback_with};
-
-use super::{
-    FileKey, FileLayout, ProjectView, Source,
-    tree::{Entry, Open, RowKind, Shape, rows},
+use crate::{
+    project::{
+        FileKey, FileLayout, ProjectView, Source,
+        tree::{Entry, Open, RowKind, Shape, rows},
+    },
+    shortcut::shortcut,
+    view_callback, view_callback_with,
 };
 
 /// One row of a list of changed files in the current layout.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum FileRow {
+pub(in crate::project) enum FileRow {
     /// The file at this index of the list, `depth` folders in.
     File { index: usize, depth: usize },
     /// A folder of the tree layout, at `position` among its rows.
@@ -29,7 +31,7 @@ pub(super) enum FileRow {
 
 /// The rows `files` from `source` lay out as in `layout`, with the symbols of files in `folded`
 /// hidden.
-pub(super) fn file_rows(
+pub(in crate::project) fn file_rows(
     layout: FileLayout,
     folded: &[FileKey],
     source: &Source,
@@ -79,7 +81,7 @@ pub(super) fn file_rows(
 
 impl ProjectView {
     /// Draws `row` of the list `files` from `source`.
-    pub(super) fn render_file_row(
+    pub(in crate::project) fn render_file_row(
         &self,
         source: &Source,
         files: &[FileChange],
@@ -183,7 +185,7 @@ impl ProjectView {
         } else if self.copied.is_some() {
             row.below(Tooltip::new("Copied path").tone(Tone::Success))
         } else {
-            let copy = shortcut(&super::CopyPath, cx);
+            let copy = shortcut(&crate::project::CopyPath, cx);
             row.below(
                 Tooltip::new(path_label(file, cx))
                     .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),

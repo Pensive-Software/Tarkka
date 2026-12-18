@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use components::{ContextMenu, IconButton, IconName};
 use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
-use super::{Control, DiscardVerb, ProjectView};
+use crate::project::{Control, DiscardVerb, ProjectView};
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback, view_callback_with,
@@ -86,7 +86,7 @@ impl PopoverHost<ChangesMenu> for ProjectView {
 impl ProjectView {
     /// Opens the menu at `position` on the row of the uncommitted file at `path`, in place of
     /// the path that shows while the pointer rests there.
-    pub(super) fn open_file_menu(
+    pub(in crate::project) fn open_file_menu(
         &mut self,
         path: PathBuf,
         position: Point<Pixels>,
@@ -119,7 +119,7 @@ impl ProjectView {
 
     /// Opens the menu at `position` on the row of the branch's newest commit, while Git can
     /// amend it or take it off.
-    pub(super) fn open_commit_menu(
+    pub(in crate::project) fn open_commit_menu(
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
@@ -133,13 +133,13 @@ impl ProjectView {
     }
 
     /// Whether the menu is open on the newest commit, whose row stays filled meanwhile.
-    pub(super) fn commit_menu_open(&self) -> bool {
+    pub(in crate::project) fn commit_menu_open(&self) -> bool {
         let menu = self.changes_panel.menu.key();
         menu.is_some_and(|menu| matches!(menu.on, MenuOn::NewestCommit { .. }))
     }
 
     /// Whether the menu is open on the file at `path`, whose row stays filled meanwhile.
-    pub(super) fn file_menu_on(&self, path: &Path) -> bool {
+    pub(in crate::project) fn file_menu_on(&self, path: &Path) -> bool {
         let menu = self.changes_panel.menu.key();
         menu.is_some_and(|menu| menu.file() == Some(path))
     }
@@ -167,7 +167,7 @@ impl ProjectView {
     }
 
     /// The menu at the place it was opened, drawn above every pane.
-    pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(in crate::project) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.changes_panel.menu.shown()?;
         let items = menu
             .items()
@@ -186,7 +186,7 @@ impl ProjectView {
 
     /// The More button on the Uncommitted row while there's something to stash or discard, which
     /// opens the menu with both. A stash's notices show on it, the palette's too.
-    pub(super) fn more_button(
+    pub(in crate::project) fn more_button(
         &self,
         offered: bool,
         cx: &mut Context<Self>,

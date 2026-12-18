@@ -6,7 +6,8 @@ use gpui::{AnyElement, App, Context, Focusable as _, SharedString, Window, div, 
 use model::{Commit, Source, short_sha};
 use theme::{ActiveTheme, Typeset};
 
-use super::{Control, Panel, ProjectView, tabs::Tab, undo_line::UndoLine};
+use super::undo_line::UndoLine;
+use crate::project::{Control, Panel, ProjectView, tabs::Tab};
 use crate::{
     popover::{self, ClosePopover, Popover, PopoverHost},
     shortcut::shortcut,
@@ -59,14 +60,14 @@ impl PopoverHost<Rewrite> for ProjectView {
 
 impl ProjectView {
     /// The branch's newest commit, while Git can amend it or take it off.
-    pub(super) fn rewritable(&self, cx: &App) -> Option<Commit> {
+    pub(in crate::project) fn rewritable(&self, cx: &App) -> Option<Commit> {
         let changes = self.changes(cx);
         let newest = changes.commits.first().filter(|_| changes.can_rewrite());
         newest.cloned()
     }
 
     /// The commit the commit box is amending, which is only ever the newest.
-    pub(super) fn amending(&self, cx: &App) -> Option<Commit> {
+    pub(in crate::project) fn amending(&self, cx: &App) -> Option<Commit> {
         let amending = self.changes_panel.amending.as_ref()?;
         self.rewritable(cx).filter(|commit| commit.sha == *amending)
     }
@@ -86,7 +87,7 @@ impl ProjectView {
     }
 
     /// Leaves the commit as it was, and the commit box empty.
-    pub(super) fn cancel_amend(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::project) fn cancel_amend(&mut self, cx: &mut Context<Self>) {
         self.changes_panel.amending = None;
         self.message.update(cx, |input, cx| input.set_text("", cx));
         cx.notify();
@@ -94,7 +95,7 @@ impl ProjectView {
 
     /// Amends `commit` with what's staged and the message typed, after a warning when it's
     /// pushed. Without a message, the button says so instead.
-    pub(super) fn amend_typed(
+    pub(in crate::project) fn amend_typed(
         &mut self,
         commit: &Commit,
         window: &mut Window,
@@ -187,7 +188,7 @@ impl ProjectView {
     /// The message to commit with when `typed` is in the commit box: with the description of the
     /// commit last undone, while the box still holds that commit's title, since it can't show a
     /// description to keep.
-    pub(super) fn message_typed(&mut self, typed: String) -> String {
+    pub(in crate::project) fn message_typed(&mut self, typed: String) -> String {
         match self.changes_panel.undone.take() {
             Some(undone) if typed.trim() == undone.title.as_ref() => {
                 described(typed.trim(), &undone)
@@ -211,7 +212,7 @@ impl ProjectView {
 
     /// The warning over the whole window while it waits for an answer. A click beside it, or
     /// Escape, cancels.
-    pub(super) fn rewrite_warning(
+    pub(in crate::project) fn rewrite_warning(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
@@ -241,7 +242,11 @@ impl ProjectView {
 
     /// The line over the commit box's message while it amends `commit`: which commit, and the
     /// button that stops.
-    pub(super) fn amending_line(&self, commit: &Commit, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::project) fn amending_line(
+        &self,
+        commit: &Commit,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -271,7 +276,7 @@ impl ProjectView {
     }
 
     /// The line an amend leaves under the commit it made: which commit it replaced, and Undo.
-    pub(super) fn amended_line(
+    pub(in crate::project) fn amended_line(
         &self,
         replaced: &SharedString,
         cx: &mut Context<Self>,
@@ -318,7 +323,8 @@ mod tests {
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use model::fixtures;
 
-    use super::{super::CommitStaged, *};
+    use super::*;
+    use crate::project::CommitStaged;
     use crate::test_support::{click, project_window};
 
     fn newest(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Commit {

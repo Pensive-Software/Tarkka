@@ -5,7 +5,7 @@ use gpui::{App, Context, Entity};
 use model::{ProjectId, Projects};
 use settings::{AnySetting, Control, Page, Scope, Setting, Settings};
 
-use super::ProjectView;
+use crate::project::ProjectView;
 
 static SHOW_MERGE_COMMITS: Setting<bool> = Setting {
     key: "show_merge_commits",
@@ -38,7 +38,7 @@ pub fn follow_merge_commits(projects: Entity<Projects>, cx: &mut App) {
 
 impl ProjectView {
     /// Whether the timeline lists merge commits.
-    pub(super) fn shows_merges(&self, cx: &Context<Self>) -> bool {
+    pub(in crate::project) fn shows_merges(&self, cx: &Context<Self>) -> bool {
         SHOW_MERGE_COMMITS.get_in(self.scope(), cx)
     }
 }
