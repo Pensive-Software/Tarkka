@@ -37,10 +37,8 @@ impl RecentBackend for FakeRecent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::contract;
 
-    #[test]
-    fn keeps_the_recent_contract() {
-        contract::recent(&FakeRecent::default(), ["/a".as_ref(), "/b".as_ref()]);
-    }
+    crate::recent_contract!(keeps_the_recent_contract, |check| {
+        check(&FakeRecent::default(), ["/a".as_ref(), "/b".as_ref()]);
+    });
 }

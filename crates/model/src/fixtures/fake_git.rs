@@ -1173,17 +1173,15 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn keeps_the_git_contract() {
-        contract::git(&FakeGit::default(), Path::new(TARKKA_ROOT));
-    }
+    crate::git_contract!(keeps_the_git_contract, |check| {
+        check(&FakeGit::default(), Path::new(TARKKA_ROOT));
+    });
 
-    /// The contract's reads on the sample the Merge mocks are drawn from: a conflicted file, a
-    /// staged rename and the rest, partway through a merge.
-    #[test]
-    fn keeps_the_git_contract_mid_merge() {
-        contract::git(&FakeGit::default(), Path::new(HARBOR_ROOT));
-    }
+    // The sample the Merge mocks are drawn from: a conflicted file, a staged rename and the rest,
+    // partway through a merge.
+    crate::git_contract!(keeps_the_git_contract_mid_merge, |check| {
+        check(&FakeGit::default(), Path::new(HARBOR_ROOT));
+    });
 
     /// Harbor's merge, committed once its conflicted file is staged.
     #[test]
@@ -1201,12 +1199,12 @@ mod tests {
             .unwrap();
         git.commit(harbor, Trust::Trusted, "Merge the other branch")
             .unwrap();
-        contract::merge_commit(&git, harbor);
+        contract::git::merge_commit(&git, harbor);
     }
 
     #[test]
     fn keeps_the_table_of_states() {
-        contract::states(&mut |state, check| {
+        contract::git::states(&mut |state, check| {
             let (git, worktree) = FakeGit::in_state(state);
             check(&git, &worktree);
         });

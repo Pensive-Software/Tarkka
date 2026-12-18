@@ -153,12 +153,11 @@ impl ConfigBackend for ConfigFolder {
 mod tests {
     use super::*;
 
-    #[test]
-    fn keeps_the_config_contract() {
+    model::config_contract!(keeps_the_config_contract, |check| {
         let dir = tempfile::tempdir().unwrap();
         let not_created_yet = dir.path().join("tarkka");
-        model::fixtures::contract::config(&ConfigFolder::new(not_created_yet));
-    }
+        check(&ConfigFolder::new(not_created_yet));
+    });
 
     #[test]
     fn opening_settings_creates_the_file_and_its_folder() {

@@ -15,7 +15,7 @@ Words that mean something specific in Tarkka. Where a term also exists in GPUI o
 | Notice | What Tarkka tells the user about how something went: a success, warning or error, tagged with where it came from (UI, Git, Config or Fixture). It shows on the control it's about, or as a toast and in the badge's list. |
 | Fixture | Fixed sample data for mocks, tests and `cargo demo`, in `model` behind a `fixtures` feature. |
 | Fake | A test double that stands in for backend logic, such as a `GitBackend` that answers from fixtures. Never called a mock. |
-| Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call them on a sample worktree or config folder. |
+| Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call the contract's macro, which writes a test for each check, run on a fresh sample worktree or config folder. |
 | Document | A changed file open in the main view, in `model`: its text and the committed text it's compared with. An uncommitted file's document edits and saves. A commit's is read-only. |
 | Tab | Something open in the main view: a file, or a view of another kind such as the terminal. A file's tab holds its document open until the tab closes. |
 | Half | One side of the main view once a tab's menu splits it, with its own tabs and editor. There are only ever two, and files selected in a panel open in the half used last. Not a pane, which is one of the conflict editor's three columns. |
