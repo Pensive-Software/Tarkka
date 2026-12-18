@@ -111,6 +111,43 @@ impl Projects {
         })
     }
 
+    /// Makes `configs` the run configurations `project`'s file shares, off the UI thread, then
+    /// reads them again. The rest of the file stays as it was. Fails, changing nothing, in a
+    /// repository that isn't trusted or while the file doesn't parse.
+    pub fn set_run_configs(
+        &mut self,
+        project: ProjectId,
+        configs: Vec<RunConfig>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let Some(root) = self.project(project).map(|it| it.repository.root.clone()) else {
+            return Task::ready(Err(anyhow!("the project isn't open")));
+        };
+        let written = self.call_git(
+            &root,
+            format!("Couldn't save {PROJECT_FILE}"),
+            move |git, root, trust| {
+                trust.allow_write()?;
+                let path = Path::new(PROJECT_FILE);
+                let text = match git.read_file(root, path)? {
+                    Version::Text(text) => text,
+                    Version::Missing => String::new(),
+                    Version::Binary => bail!("{PROJECT_FILE} isn't text"),
+                };
+                git.write_file(root, path, &ProjectFile::with_run(&text, &configs)?)
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            written.await?;
+            let read = this.update(cx, |this, cx| {
+                this.read_changes(root, cx).detach();
+                this.read_run_configs(project, cx)
+            })?;
+            read.await
+        })
+    }
+
     pub(crate) fn insert_run_configs(&mut self, project: ProjectId, configs: Vec<RunConfig>) {
         self.project_state_mut(project).run_configs = configs;
     }
@@ -120,7 +157,45 @@ impl Projects {
 mod tests {
     use gpui::{AppContext as _, TestAppContext};
 
-    use crate::fixtures;
+    use crate::{RunConfig, RunKind, fixtures};
+
+    #[gpui::test]
+    async fn run_configurations_are_saved_only_in_a_trusted_repository(cx: &mut TestAppContext) {
+        let projects = cx.new(|cx| fixtures::projects(cx));
+        let docs = RunConfig {
+            name: "docs".into(),
+            command: "mdbook serve".into(),
+            kind: RunKind::Project,
+        };
+        let save = |cx: &mut TestAppContext| {
+            projects.update(cx, |projects, cx| {
+                projects.set_run_configs(fixtures::TARKKA, vec![docs.clone()], cx)
+            })
+        };
+        let saved = |cx: &mut TestAppContext| {
+            projects.read_with(cx, |projects, _| {
+                projects.run_configs(fixtures::TARKKA).to_vec()
+            })
+        };
+        let before = saved(cx);
+        projects
+            .update(cx, |projects, cx| {
+                projects.set_trust(fixtures::TARKKA, false, cx)
+            })
+            .await
+            .unwrap();
+        assert!(save(cx).await.is_err());
+        assert_eq!(saved(cx), before);
+
+        projects
+            .update(cx, |projects, cx| {
+                projects.set_trust(fixtures::TARKKA, true, cx)
+            })
+            .await
+            .unwrap();
+        save(cx).await.unwrap();
+        assert_eq!(saved(cx), std::slice::from_ref(&docs));
+    }
 
     #[gpui::test]
     async fn adding_a_theme_never_replaces_one(cx: &mut TestAppContext) {

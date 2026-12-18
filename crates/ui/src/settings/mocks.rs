@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui::{AnyView, App, Context, Window};
+use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
     RunKind,
@@ -12,7 +12,7 @@ use settings::{Scope, Settings};
 use theme::DensityPreset;
 
 use super::{Place, SettingsView, Spot};
-use crate::{mock_window, run_configs};
+use crate::{mock_window, root::Tarkka, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
@@ -62,18 +62,26 @@ const LOCAL_RUNS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug 
 /// A window on tarkka with Settings open on Run, with the local row at `open` opened and
 /// `typed` into, when given.
 fn run(open: Option<(usize, (&str, &str))>, window: &mut Window, cx: &mut App) -> AnyView {
-    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    run_in(
+        mock_window::tarkka(Some(TARKKA), window, cx),
+        open,
+        window,
+        cx,
+    )
+}
+
+fn run_in(
+    view: Entity<Tarkka>,
+    open: Option<(usize, (&str, &str))>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     Settings::load_project(TARKKA.0, LOCAL_RUNS, cx);
     view.update(cx, |tarkka, cx| {
         tarkka.open_settings_at(Place::Category(&run_configs::CATEGORY), window, cx);
-        let local = tarkka.settings_view().and_then(|settings| {
-            let settings = settings.read(cx);
-            let (_, local) = settings
-                .run_configs
-                .iter()
-                .find(|(kind, _)| *kind == RunKind::Local)?;
-            Some(local.clone())
-        });
+        let local = tarkka
+            .settings_view()
+            .and_then(|settings| settings.read(cx).run_configs_view(RunKind::Local));
         if let (Some(local), Some((row, typed))) = (local, open) {
             local.update(cx, |local, cx| local.typed(row, typed, window, cx));
         }
@@ -120,6 +128,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("settings", "run_adding", |w, cx| {
             run(Some((2, ("book", "mdbook serve"))), w, cx)
+        }),
+        mock_window::mock("settings", "run_untrusted", |w, cx| {
+            run_in(mock_window::untrusted(Some(TARKKA), w, cx), None, w, cx)
         }),
         mock_window::mock("settings", "names_hidden", |w, cx| {
             window(

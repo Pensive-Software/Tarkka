@@ -5,6 +5,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::{GitBackend, Version};
 
@@ -31,6 +32,19 @@ pub enum RunKind {
     Local,
 }
 
+impl RunKind {
+    /// Both kinds, the project's first, as the picker and Settings list them.
+    pub const ALL: [RunKind; 2] = [RunKind::Project, RunKind::Local];
+
+    /// The kind this one isn't.
+    pub fn other(self) -> RunKind {
+        match self {
+            RunKind::Project => RunKind::Local,
+            RunKind::Local => RunKind::Project,
+        }
+    }
+}
+
 /// The parts of a project file this crate reads. Other tables are left for their readers.
 #[derive(Debug, Default, Deserialize)]
 pub struct ProjectFile {
@@ -45,6 +59,31 @@ pub struct ProjectFile {
 impl ProjectFile {
     pub fn parse(text: &str) -> Result<Self> {
         Ok(toml::from_str(text)?)
+    }
+
+    /// `text`, a project file, with `run` as its run configurations and the rest as it was. A
+    /// configuration whose table was already there keeps it, with its comments and any keys this
+    /// version doesn't read.
+    pub fn with_run(text: &str, run: &[RunConfig]) -> Result<String> {
+        let mut document = text.parse::<DocumentMut>()?;
+        let mut before = match document.remove("run") {
+            Some(Item::ArrayOfTables(tables)) => tables.into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if !run.is_empty() {
+            let mut tables = ArrayOfTables::new();
+            for config in run {
+                let kept = before.iter().position(|table: &Table| {
+                    table.get("name").and_then(Item::as_str) == Some(&config.name)
+                });
+                let mut table = kept.map_or_else(Table::new, |index| before.remove(index));
+                table["name"] = value(&config.name);
+                table["command"] = value(&config.command);
+                tables.push(table);
+            }
+            document.insert("run", Item::ArrayOfTables(tables));
+        }
+        Ok(document.to_string())
     }
 
     /// The base branch the project file in the worktree at `worktree` names, if it has one.
@@ -88,6 +127,31 @@ mod tests {
     fn a_file_without_run_tables_has_none() {
         let file = ProjectFile::parse("icon = \"logo.svg\"\n").unwrap();
         assert!(file.run.is_empty());
+    }
+
+    #[test]
+    fn writing_run_configurations_keeps_the_rest_of_the_file() {
+        let text = "# Shared with the team\nbase_branch = \"dev\"\n\n[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n\n[[run]]\nname = \"mocks\"\ncommand = \"cargo mocks\"\n";
+        let config = |name: &str, command: &str| RunConfig {
+            name: name.into(),
+            command: command.into(),
+            kind: RunKind::Project,
+        };
+        let run = [
+            config("tarkka", "cargo run --release"),
+            config("docs", "mdbook serve"),
+        ];
+        let written = ProjectFile::with_run(text, &run).unwrap();
+        let file = ProjectFile::parse(&written).unwrap();
+        assert_eq!(file.run, run);
+        assert_eq!(file.base_branch.as_deref(), Some("dev"));
+        for kept in ["# Shared with the team", "# The app", "folder = \"app\""] {
+            assert!(written.contains(kept), "{kept} is gone from:\n{written}");
+        }
+
+        let none = ProjectFile::with_run(&written, &[]).unwrap();
+        assert!(!none.contains("[[run]]"), "{none}");
+        assert!(none.contains("base_branch"));
     }
 
     #[test]
