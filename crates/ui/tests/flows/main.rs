@@ -5,6 +5,7 @@ mod branches;
 mod changes;
 mod driver;
 mod making;
+mod menus;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod palette;

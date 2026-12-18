@@ -390,11 +390,6 @@ impl PaletteView {
     }
 
     #[cfg(test)]
-    pub(crate) fn keyword(&self) -> Option<&Keyword> {
-        self.keyword.as_ref()
-    }
-
-    #[cfg(test)]
     pub(crate) fn tab(&self) -> Tab {
         self.tab
     }
