@@ -21,7 +21,7 @@ impl ProjectView {
         let terminals = Terminals::global(cx);
         let last = terminals
             .read(cx)
-            .in_worktree(&self.worktree)
+            .in_worktree(&self.worktree.path)
             .first()
             .cloned();
         match last {
@@ -32,7 +32,7 @@ impl ProjectView {
 
     /// Starts a shell in the worktree and shows it.
     pub(crate) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let terminal = Terminals::global(cx).update(cx, |terminals, cx| {
             terminals.open(&worktree, STARTING_SIZE, cx)
         });

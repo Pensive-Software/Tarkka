@@ -265,9 +265,9 @@ impl ProjectView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let files = self.files(cx);
-        let changes = self.changes(cx);
-        let scope = self.scope();
+        let files = self.worktree.files(cx);
+        let changes = self.worktree.changes(cx);
+        let scope = self.worktree.scope();
         self.files_panel.update_tree(files, changes, scope, cx);
         let colors = &cx.theme().colors;
         div()
@@ -324,6 +324,7 @@ impl ProjectView {
         let density = cx.density();
         let name = self
             .worktree
+            .path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -413,7 +414,7 @@ impl ProjectView {
     fn tree_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let tree = &self.files_panel.tree;
         let (statuses, folder_statuses) = (&tree.statuses, &tree.folder_statuses);
-        let scope = self.scope();
+        let scope = self.worktree.scope();
         let style = GIT_STATUS.get_in(scope, cx);
         let icons = ICONS.get_in(scope, cx);
         let guides = match GUIDES.get_in(scope, cx) {
@@ -485,7 +486,7 @@ impl ProjectView {
                         .on_click(view_callback_with(
                             cx,
                             move |this: &mut Self, clicks: usize, _, cx| {
-                                let needed = match OPEN_WITH.get_in(this.scope(), cx) {
+                                let needed = match OPEN_WITH.get_in(this.worktree.scope(), cx) {
                                     OpenWith::OneClick => 1,
                                     OpenWith::DoubleClick => 2,
                                 };
@@ -510,7 +511,7 @@ impl ProjectView {
 
     /// Closes every folder, or opens them all when none is open.
     pub(in crate::project) fn fold_all(&mut self, cx: &mut Context<Self>) {
-        let files = self.files(cx);
+        let files = self.worktree.files(cx);
         self.files_panel.fold_all(files.as_deref());
         cx.notify();
     }
@@ -536,10 +537,10 @@ impl ProjectView {
             return;
         };
         self.files_panel.open_to(&path);
-        let Some(files) = self.files(cx) else {
+        let Some(files) = self.worktree.files(cx) else {
             return;
         };
-        let scope = self.scope();
+        let scope = self.worktree.scope();
         self.files_panel.scroll_to(&path, &files, scope, cx);
         cx.notify();
     }

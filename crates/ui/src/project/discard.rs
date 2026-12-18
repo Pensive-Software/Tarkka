@@ -13,14 +13,15 @@ impl ProjectView {
     /// with its files unfolded, where the line that offers Undo takes their place. The file
     /// after them is shown when one of them was.
     pub(crate) fn discard(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if paths.is_empty() || !self.trusted_or_ask(cx) {
+        if paths.is_empty() || !self.worktree.trusted_or_ask(cx) {
             return;
         }
         self.show_panel(Panel::Changes, cx);
         (self.changes_panel).update(cx, |panel, cx| panel.set_uncommitted_open(true, cx));
         let next = self.shown_after(&paths, cx);
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let discard = self
+            .worktree
             .projects
             .update(cx, |projects, cx| projects.discard(&worktree, &paths, cx));
         cx.spawn(async move |this, cx| {
@@ -34,7 +35,7 @@ impl ProjectView {
 
     /// [`Self::discard`] for every uncommitted file.
     pub(crate) fn discard_all(&mut self, cx: &mut Context<Self>) {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         let paths = changes.uncommitted.iter().map(|file| file.path.clone());
         self.discard(paths.collect(), cx);
     }
@@ -44,7 +45,7 @@ impl ProjectView {
     /// is for a selection the discard leaves alone.
     fn shown_after(&self, paths: &[PathBuf], cx: &App) -> Option<Option<FileKey>> {
         let selected = self.selected_uncommitted()?;
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         let files = &changes.uncommitted;
         let at = files.iter().position(|file| file.path == selected)?;
         if !paths.contains(&files[at].path) {
@@ -62,7 +63,7 @@ impl ProjectView {
         };
         let discarded = self.selected().cloned();
         // The next file shows first, so closing the discarded one doesn't go back to another.
-        if let Some(key) = next.filter(|key| self.changes(cx).find(key).is_some()) {
+        if let Some(key) = next.filter(|key| self.worktree.changes(cx).find(key).is_some()) {
             self.select(key, None, cx);
         }
         let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());

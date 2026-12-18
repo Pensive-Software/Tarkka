@@ -64,8 +64,8 @@ impl ProjectView {
         // A row already open would otherwise cancel the new one as its field loses focus.
         self.files_panel.new_file = None;
         self.show_panel(Panel::Files, cx);
-        let files = self.files(cx);
-        let scope = self.scope();
+        let files = self.worktree.files(cx);
+        let scope = self.worktree.scope();
         let folder = self
             .files_panel
             .reveal_folder(folder, files.as_deref(), scope, cx);
@@ -111,15 +111,19 @@ impl ProjectView {
             Ok(path) => path,
             Err(hint) => return self.refuse_new_file(Notice::hint(hint), cx),
         };
-        if self.files(cx).is_some_and(|files| taken(&files, &path)) {
+        if self
+            .worktree
+            .files(cx)
+            .is_some_and(|files| taken(&files, &path))
+        {
             let error = anyhow::anyhow!("{} already exists", path.display());
             return self.refuse_new_file(Notice::failed(FAILED, Origin::Ui, &error), cx);
         }
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         // The row says why it failed while this view is here to show it.
         let claims = Claims::default();
         let claim = claims.claim(());
-        let create = self.projects.update(cx, |projects, cx| {
+        let create = self.worktree.projects.update(cx, |projects, cx| {
             projects.create_file(worktree, path.clone(), &claims, cx)
         });
         let task = cx.spawn_in(window, async move |this, cx| {
@@ -177,7 +181,7 @@ impl ProjectView {
         let Some(row) = &self.files_panel.new_file else {
             return div().into_any_element();
         };
-        let icons = ICONS.get_in(self.scope(), cx);
+        let icons = ICONS.get_in(self.worktree.scope(), cx);
         let name = row.input.read(cx).text().to_string();
         let field = ListRow::new(index, "")
             .depth(depth)

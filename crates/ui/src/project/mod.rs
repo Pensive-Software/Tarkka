@@ -16,6 +16,7 @@ mod main_view;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod run_logs;
+mod shown_worktree;
 mod side_panel;
 mod split;
 mod tab_drag;
@@ -26,10 +27,7 @@ mod terminals;
 mod tree;
 pub(crate) mod worktree_folder;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
 use components::{ConfirmState, IconName, Rail, RailItem};
 use gpui::{
@@ -37,8 +35,7 @@ use gpui::{
     Window, actions, div, prelude::*,
 };
 use model::{
-    Changes, Checkout, Document, FileChange, FileKey, GitWork, Load, Notice, Opened, ProjectId,
-    Projects, Source, WorktreeFiles, WorktreeState,
+    Checkout, Document, FileKey, GitWork, Load, Notice, Opened, ProjectId, Projects, Source,
 };
 #[cfg(feature = "mocks")]
 use model::{Operation, Origin};
@@ -52,6 +49,7 @@ use self::{
     close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
     half::Half,
+    shown_worktree::ShownWorktree,
     split::Split,
     tab_drag::TabDrag,
     tab_menu::TabMenu,
@@ -229,12 +227,8 @@ impl Control {
 }
 
 pub struct ProjectView {
-    projects: Entity<Projects>,
-    project: ProjectId,
-    /// The worktree shown, the project's main one or a linked one.
-    worktree: PathBuf,
-    /// What's read and opened in the worktree, which redraws the view when it changes.
-    worktree_state: Entity<WorktreeState>,
+    /// What's read of it redraws the view when it changes.
+    worktree: ShownWorktree,
     changes_panel: Entity<ChangesPanel>,
     files_panel: FilesPanel,
     /// The main view, or once it's split, the half used last, while `split` keeps the other.
@@ -279,19 +273,10 @@ impl ProjectView {
         crate::test_support::check_whole_window();
         let focus_handle = cx.focus_handle();
         let notice = cx.new(|_| ControlNotice::default());
-        let changes_panel = cx.new(|cx| {
-            let notice = notice.clone();
-            let (projects, worktree) = (projects.clone(), worktree.clone());
-            ChangesPanel::new(
-                projects,
-                project,
-                worktree,
-                notice,
-                focus_handle.clone(),
-                cx,
-            )
-        });
-        let worktree_state = projects.update(cx, |projects, cx| projects.worktree(&worktree, cx));
+        let shown = ShownWorktree::new(projects.clone(), project, worktree.clone(), cx);
+        let changes_panel =
+            cx.new(|cx| ChangesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
+        let worktree_state = shown.state.clone();
         let read = worktree_state.read(cx).changes_load();
         if !matches!(read, Some(Load::Loading | Load::Ready(_))) {
             // A failure shows in place of the timeline, and Projects reports it.
@@ -319,18 +304,15 @@ impl ProjectView {
         // away.
         let refocused = cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if window.is_window_active() {
-                let worktree = this.worktree.clone();
-                this.projects.update(cx, |projects, cx| {
-                    projects.refresh(this.project, worktree.clone(), cx)
+                let worktree = this.worktree.path.clone();
+                this.worktree.projects.update(cx, |projects, cx| {
+                    projects.refresh(this.worktree.project, worktree.clone(), cx)
                 });
-                background_fetch::fetch(&this.projects, &worktree, cx);
+                background_fetch::fetch(&this.worktree.projects, &worktree, cx);
             }
         });
         let mut view = Self {
-            projects,
-            project,
-            worktree,
-            worktree_state,
+            worktree: shown,
             changes_panel,
             files_panel: FilesPanel::new(cx),
             half,
@@ -383,19 +365,15 @@ impl ProjectView {
         &self.half.editor
     }
 
-    fn scope(&self) -> Scope {
-        Scope::Project(self.project.0)
-    }
-
     pub(crate) fn worktree(&self) -> &Path {
-        &self.worktree
+        &self.worktree.path
     }
 
     /// Follows what's read of the worktree and its project. Changes read after the view opened
     /// select their first file while the Changes panel shows, as if they'd been there from the
     /// start.
     fn follow_projects(&mut self, cx: &mut Context<Self>) {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         self.in_each_half(|this| {
             for tab in this.half.tabs.files_mut() {
                 tab.changed |= changes.find(&tab.key).is_some();
@@ -407,31 +385,18 @@ impl ProjectView {
     }
 
     fn select_first(&mut self, cx: &mut Context<Self>) {
-        let first = self.changes(cx).uncommitted.first().map(|file| FileKey {
-            source: Source::Uncommitted,
-            path: file.path.clone(),
-        });
+        let first = self
+            .worktree
+            .changes(cx)
+            .uncommitted
+            .first()
+            .map(|file| FileKey {
+                source: Source::Uncommitted,
+                path: file.path.clone(),
+            });
         if let Some(key) = first {
             self.select(key, None, cx);
         }
-    }
-
-    /// The branch checked out in the worktree, or none when its head is detached.
-    fn branch(&self, cx: &App) -> Option<SharedString> {
-        let projects = self.projects.read(cx);
-        projects.branch(self.project, &self.worktree).cloned()
-    }
-
-    /// The worktree's changes as cached, or none until they've been read. Shared with the cache,
-    /// so this copies no files.
-    fn changes(&self, cx: &App) -> Arc<Changes> {
-        let state = self.worktree_state.read(cx);
-        state.changes().cloned().unwrap_or_default()
-    }
-
-    /// The worktree's files as cached, or none until they've been read.
-    fn files(&self, cx: &App) -> Option<Arc<WorktreeFiles>> {
-        self.worktree_state.read(cx).files().cloned()
     }
 
     /// Shows that `control` isn't wired up yet, as if it had just been used.
@@ -469,8 +434,9 @@ impl ProjectView {
     #[cfg(feature = "mocks")]
     pub fn show_running(&mut self, control: Control, cx: &mut Context<Self>) {
         let work = control.work().expect("the control runs Git");
-        let operation = Operation::git(&self.worktree, work);
-        self.projects
+        let operation = Operation::git(&self.worktree.path, work);
+        self.worktree
+            .projects
             .update(cx, |projects, _| projects.show_running(operation));
         cx.notify();
     }
@@ -478,7 +444,7 @@ impl ProjectView {
     /// Selects the `index`th uncommitted file, as clicking it does.
     #[cfg(feature = "mocks")]
     pub fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(file) = self.changes(cx).uncommitted.get(index) {
+        if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
             let key = FileKey {
                 source: Source::Uncommitted,
                 path: file.path.clone(),
@@ -559,8 +525,8 @@ impl ProjectView {
                 }
             }
             None => {
-                let mode = TABS.get_in(self.scope(), cx);
-                let changed = self.changes(cx).find(&key).is_some();
+                let mode = TABS.get_in(self.worktree.scope(), cx);
+                let changed = self.worktree.changes(cx).find(&key).is_some();
                 let preview = mode == TabsMode::Preview;
                 let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
                 match self.half.tabs.preview().filter(|_| preview) {
@@ -578,7 +544,8 @@ impl ProjectView {
             }
         }
         if key.source == Source::Uncommitted {
-            self.files_panel.follow(&key.path, self.scope(), cx);
+            self.files_panel
+                .follow(&key.path, self.worktree.scope(), cx);
         }
         self.half
             .entering_conflicts
@@ -594,11 +561,11 @@ impl ProjectView {
     /// main view, and Projects reports it.
     fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
         // A file that's open already shows at once.
-        if let Some(document) = self.worktree_state.read(cx).document(&key) {
+        if let Some(document) = self.worktree.state.read(cx).document(&key) {
             return self.opened(key, Load::Ready(Opened::Document(document)), cx);
         }
-        let worktree = self.worktree.clone();
-        let opening = self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        let opening = self.worktree.projects.update(cx, |projects, cx| {
             projects.open_document(worktree, key.clone(), cx)
         });
         let of = key.clone();
@@ -739,7 +706,7 @@ impl ProjectView {
     /// conflicts are there to settle.
     fn show_selected(&mut self, cx: &mut Context<Self>) {
         let document = self.selected_opened().and_then(Load::document).cloned();
-        let selected = self.selected().and_then(|key| self.file(key, cx));
+        let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
         let arrived = document.is_some()
             && self.half.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected();
@@ -747,8 +714,8 @@ impl ProjectView {
             .then(|| self.half.entering_conflicts.take())
             .flatten();
         let shown = document.is_some();
-        let branch = self.branch(cx);
-        let in_progress = self.changes(cx).in_progress.clone();
+        let branch = self.worktree.branch(cx);
+        let in_progress = self.worktree.changes(cx).in_progress.clone();
         let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
         let place = self.trade_places(document.as_ref(), cx);
         self.half.editor.update(cx, |editor, cx| {
@@ -788,21 +755,6 @@ impl ProjectView {
         }
     }
 
-    /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for
-    /// trust, even before the list of trusted repositories is read.
-    fn trusted_or_ask(&self, cx: &mut Context<Self>) -> bool {
-        let trusted = self.projects.read(cx).trusts(self.project) == Some(true);
-        if !trusted {
-            cx.emit(TrustWanted);
-        }
-        trusted
-    }
-
-    /// The change to the file `key` names.
-    fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
-        file_change(self.worktree_state.read(cx), key)
-    }
-
     /// Copies the path of the file row the pointer rests on in the Changes panel.
     fn copy_path(&mut self, _: &CopyPath, _window: &mut Window, cx: &mut Context<Self>) {
         if !(self.changes_panel).update(cx, |panel, cx| panel.copy_path(cx)) {
@@ -837,7 +789,7 @@ impl ProjectView {
     /// they have unsaved edits. A file that never had changes, opened from the Files panel,
     /// stays.
     fn close_gone_files(&mut self, cx: &mut Context<Self>) {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         self.close_tabs(
             |tab, cx| match tab {
                 Tab::File(tab) => {
@@ -856,11 +808,11 @@ impl ProjectView {
     /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
     /// control here started it.
     pub(crate) fn check_out(&mut self, checkout: Checkout, cx: &mut Context<Self>) {
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
-        let (project, worktree) = (self.project, self.worktree.clone());
-        let change = self.projects.update(cx, |projects, cx| {
+        let (project, worktree) = (self.worktree.project, self.worktree.path.clone());
+        let change = self.worktree.projects.update(cx, |projects, cx| {
             projects.check_out(project, &worktree, checkout, cx)
         });
         cx.spawn(async move |this, cx| {
@@ -1079,24 +1031,6 @@ fn show_notice(
     });
 }
 
-/// The change to the file `key` names in `state`. An uncommitted file with no changes, opened from
-/// the Files panel, has an empty one.
-fn file_change(state: &WorktreeState, key: &FileKey) -> Option<FileChange> {
-    if let Some(change) = state.changes().and_then(|changes| changes.find(key)) {
-        return Some(change.clone());
-    }
-    let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
-    (key.source == Source::Uncommitted && listed).then(|| FileChange {
-        path: key.path.clone(),
-        renamed_from: None,
-        index: None,
-        worktree: None,
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
-    })
-}
-
 impl Focusable for ProjectView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -1201,7 +1135,7 @@ mod tests {
     ) -> FileKey {
         view.read_with(cx, |view, cx| FileKey {
             source: Source::Uncommitted,
-            path: view.changes(cx).uncommitted[index].path.clone(),
+            path: view.worktree.changes(cx).uncommitted[index].path.clone(),
         })
     }
 

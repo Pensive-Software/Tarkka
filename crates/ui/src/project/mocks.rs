@@ -80,8 +80,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     settings::Settings::load("show_merge_commits = false\n", cx);
-                    let project = view.project;
-                    (view.projects).update(cx, |projects, cx| {
+                    let project = view.worktree.project;
+                    (view.worktree.projects).update(cx, |projects, cx| {
                         projects.set_merges_shown(project, false, cx)
                     });
                     (view.changes_panel)
@@ -467,7 +467,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     split_log(view, false, window, cx);
                     view.use_half_with(&super::tabs::TabId::File(FileKey {
                         source: Source::Uncommitted,
-                        path: view.changes(cx).uncommitted[0].path.clone(),
+                        path: view.worktree.changes(cx).uncommitted[0].path.clone(),
                     }));
                     view.show_tab_menu(1, at(window, 520., 56.), Some(4), window, cx);
                 },
@@ -783,12 +783,12 @@ fn untouched(_: &mut ProjectView, _: &mut Window, _: &mut Context<ProjectView>) 
 /// Opens up to `count` uncommitted files each in a tab, and with `usize::MAX` every commit's files
 /// too, then selects the `selected`th uncommitted one.
 fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Context<ProjectView>) {
-    let uncommitted = view.changes(cx).uncommitted.len();
+    let uncommitted = view.worktree.changes(cx).uncommitted.len();
     for index in 0..uncommitted.min(count) {
         view.select_uncommitted(index, cx);
     }
     if count == usize::MAX {
-        for commit in view.changes(cx).commits.iter() {
+        for commit in view.worktree.changes(cx).commits.iter() {
             for file in commit.files.iter() {
                 let source = Source::Commit(commit.sha.clone());
                 let path = file.path.clone();

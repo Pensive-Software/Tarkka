@@ -256,7 +256,7 @@ impl ChangesPanel {
     /// Aborts the merge or the rebase left to finish.
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = false;
-        match self.changes(cx).in_progress {
+        match self.worktree.changes(cx).in_progress {
             Some(InProgress::Merge(_)) => self.abort_merge(cx),
             Some(InProgress::Rebase(_)) => self.run_git(
                 Control::Abort,
@@ -270,7 +270,11 @@ impl ChangesPanel {
 
     /// Puts the worktree back as it was before the merge left to finish.
     fn abort_merge(&mut self, cx: &mut Context<Self>) {
-        let merge_message = self.changes(cx).merging().map(|it| it.message.clone());
+        let merge_message = self
+            .worktree
+            .changes(cx)
+            .merging()
+            .map(|it| it.message.clone());
         self.run_git(
             Control::Abort,
             |projects, worktree, cx| projects.abort_merge(worktree, cx),

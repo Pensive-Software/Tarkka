@@ -15,11 +15,11 @@ impl ProjectView {
             Some(view) => view,
             None => {
                 let runs = Runs::global(cx);
-                let Some(run) = runs.read(cx).get(&self.worktree, kind, name) else {
+                let Some(run) = runs.read(cx).get(&self.worktree.path, kind, name) else {
                     return;
                 };
                 let (name, terminal) = (run.config().name.clone(), run.terminal().clone());
-                let folder = self.worktree.clone();
+                let folder = self.worktree.path.clone();
                 cx.new(|cx| RunLogView::new(folder, kind, name.into(), terminal, cx))
             }
         };
@@ -31,7 +31,7 @@ impl ProjectView {
     fn run_log_tab(&self, kind: RunKind, name: &str, cx: &App) -> Option<Entity<RunLogView>> {
         (self.tabs_of_both_halves())
             .filter_map(run_log_view)
-            .find(|view| view.read(cx).shows(&self.worktree, kind, name))
+            .find(|view| view.read(cx).shows(&self.worktree.path, kind, name))
     }
 }
 

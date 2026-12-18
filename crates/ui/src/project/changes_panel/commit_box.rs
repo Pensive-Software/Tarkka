@@ -22,7 +22,7 @@ impl ChangesPanel {
         if let Some(commit) = self.amending(cx) {
             return self.amend_typed(&commit, window, cx);
         }
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         if changes.can_continue_rebase() {
             return self.continue_rebase(cx);
         }
@@ -66,11 +66,12 @@ impl ChangesPanel {
     /// Merges `branch` into the worktree's. Stopping on conflicts leaves them to resolve, with
     /// Git's message for the merge in place of an empty commit message.
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let merge = self
+            .worktree
             .projects
             .update(cx, |projects, cx| projects.merge(&worktree, branch, cx));
         cx.spawn(async move |this, cx| {
@@ -85,7 +86,7 @@ impl ChangesPanel {
     /// Says how many conflicted files the merge stopped on, and offers Git's message to commit it
     /// with.
     pub(crate) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         if changes.merging().is_none() {
             return;
         }
@@ -107,7 +108,7 @@ impl ChangesPanel {
 
     /// Puts Git's message for the merge left to finish in the commit box, unless one is typed.
     pub(super) fn offer_merge_message(&mut self, cx: &mut Context<Self>) {
-        let Some(merging) = self.changes(cx).merging().cloned() else {
+        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
             return;
         };
         self.message.update(cx, |message, cx| {

@@ -1,0 +1,90 @@
+//! The worktree a project view shows, which the view and its panels share: where it is, whose it
+//! is, and what's read of it.
+
+use std::{path::PathBuf, sync::Arc};
+
+use gpui::{App, Context, Entity, EventEmitter, SharedString};
+use model::{
+    Changes, FileChange, FileKey, ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
+};
+use settings::Scope;
+
+use super::TrustWanted;
+
+#[derive(Clone)]
+pub(super) struct ShownWorktree {
+    pub projects: Entity<Projects>,
+    pub project: ProjectId,
+    /// The project's main worktree or a linked one.
+    pub path: PathBuf,
+    /// What's read and opened in the worktree.
+    pub state: Entity<WorktreeState>,
+}
+
+impl ShownWorktree {
+    pub fn new(
+        projects: Entity<Projects>,
+        project: ProjectId,
+        path: PathBuf,
+        cx: &mut App,
+    ) -> Self {
+        let state = projects.update(cx, |projects, cx| projects.worktree(&path, cx));
+        Self {
+            projects,
+            project,
+            path,
+            state,
+        }
+    }
+
+    pub fn scope(&self) -> Scope {
+        Scope::Project(self.project.0)
+    }
+
+    /// The branch checked out in the worktree, or none when its head is detached.
+    pub fn branch(&self, cx: &App) -> Option<SharedString> {
+        let projects = self.projects.read(cx);
+        projects.branch(self.project, &self.path).cloned()
+    }
+
+    /// The worktree's changes as cached, or none until they've been read. Shared with the cache,
+    /// so this copies no files.
+    pub fn changes(&self, cx: &App) -> Arc<Changes> {
+        let state = self.state.read(cx);
+        state.changes().cloned().unwrap_or_default()
+    }
+
+    /// The worktree's files as cached, or none until they've been read.
+    pub fn files(&self, cx: &App) -> Option<Arc<WorktreeFiles>> {
+        self.state.read(cx).files().cloned()
+    }
+
+    /// The change to the file `key` names. An uncommitted file with no changes, opened from the
+    /// Files panel, has an empty one.
+    pub fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
+        let state = self.state.read(cx);
+        if let Some(change) = state.changes().and_then(|changes| changes.find(key)) {
+            return Some(change.clone());
+        }
+        let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
+        (key.source == Source::Uncommitted && listed).then(|| FileChange {
+            path: key.path.clone(),
+            renamed_from: None,
+            index: None,
+            worktree: None,
+            added: 0,
+            removed: 0,
+            symbols: Vec::new(),
+        })
+    }
+
+    /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for
+    /// trust, even before the list of trusted repositories is read.
+    pub fn trusted_or_ask<T: EventEmitter<TrustWanted>>(&self, cx: &mut Context<T>) -> bool {
+        let trusted = self.projects.read(cx).trusts(self.project) == Some(true);
+        if !trusted {
+            cx.emit(TrustWanted);
+        }
+        trusted
+    }
+}
