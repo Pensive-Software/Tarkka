@@ -267,15 +267,14 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::contract;
+    use crate::fixtures::contract::pty::Sample;
 
-    #[test]
-    fn keeps_the_contract() {
-        contract::pty(
-            &FakePty::default(),
-            Path::new(TARKKA_ROOT),
-            "pwd",
-            Some("stty size"),
-        );
-    }
+    crate::pty_contract!(keeps_the_contract, |check| {
+        let sample = Sample {
+            folder: Path::new(TARKKA_ROOT),
+            pwd: "pwd",
+            size: Some("stty size"),
+        };
+        check(&FakePty::default(), &sample);
+    });
 }

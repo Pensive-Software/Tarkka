@@ -1525,7 +1525,7 @@ mod tests {
     #[test]
     fn keeps_the_table_of_states() {
         use model::fixtures::states::Step;
-        model::fixtures::contract::states(&mut |state, check| {
+        model::fixtures::contract::git::states(&mut |state, check| {
             let repo = Repo::new();
             for step in state.recipe() {
                 match step {
@@ -1541,8 +1541,13 @@ mod tests {
         });
     }
 
-    #[test]
-    fn keeps_the_git_contract() {
+    model::git_contract!(keeps_the_git_contract, |check| {
+        let repo = contract_sample();
+        check(&GitCli::from_env(), &repo.path());
+    });
+
+    /// The repository the Git contract asks for.
+    fn contract_sample() -> Repo {
         let repo = Repo::new();
         repo.write("modified.rs", "a\nb\n");
         repo.write("deleted.rs", "gone\n");
@@ -1557,14 +1562,16 @@ mod tests {
         repo.run(&["worktree", "add", "-q", "-b", "feat", "../linked"]);
         // Named to be listed after `linked`, which the contract takes as the second worktree.
         repo.run(&["worktree", "add", "-q", "--detach", "../probe"]);
+        repo.run(&["branch", "spare"]);
         repo.run(&["init", "-q", "--bare", "../remote.git"]);
         repo.run(&["remote", "add", "origin", "../remote.git"]);
+        repo.run(&["push", "-q", "origin", "feat"]);
         repo.write("modified.rs", "a\nB\n");
         fs::remove_file(repo.path().join("deleted.rs")).unwrap();
         repo.write("new.rs", "new\n");
         repo.run(&["mv", "renamed.rs", "moved.rs"]);
         repo.write("moved.rs", "four\nfive\nsix\nseven\n");
-        model::fixtures::contract::git(&GitCli::from_env(), &repo.path());
+        repo
     }
 
     /// A merge that Git committed itself, as a merge made in Tarkka is, on a branch with a commit
@@ -1597,7 +1604,7 @@ mod tests {
         );
         assert!(base.unwrap().commits[0].merge);
 
-        model::fixtures::contract::merge_commit(&git, &repo.path());
+        model::fixtures::contract::git::merge_commit(&git, &repo.path());
         assert_eq!(parents(&repo), 2, "amending dropped a parent");
         assert!(
             repo.merged("other"),

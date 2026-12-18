@@ -1,0 +1,82 @@
+//! Checks every cell of the table in [`crate::fixtures::states`] on a worktree made in that state.
+
+use std::path::Path;
+
+use crate::fixtures::states::{self, Outcome, State, Unfinished};
+use crate::{Earlier, GitBackend, InProgress, Trust::Trusted, Version};
+
+use super::support::Snapshot;
+
+/// Checks every cell of the table in [`states`]. `set_up` makes a backend with a worktree in the
+/// state given, then calls back with them, once for each action, so each starts afresh. A write
+/// must go ahead exactly when the table says Git allows it, and a refused one must leave the
+/// worktree as it was. Where `Changes` has a rule for the action, it must agree with the table.
+pub fn states(set_up: &mut dyn FnMut(State, &mut Check)) {
+    for (state, outcomes) in states::TABLE {
+        for (action, outcome) in states::ACTIONS.into_iter().zip(outcomes) {
+            set_up(state, &mut |backend, worktree| {
+                a_write_goes_ahead_as_the_table_says(backend, worktree, state, action, outcome);
+            });
+        }
+    }
+}
+
+/// Checks a backend with a worktree in it.
+type Check<'a> = dyn FnMut(&dyn GitBackend, &Path) + 'a;
+
+fn a_write_goes_ahead_as_the_table_says(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    state: State,
+    action: states::Action,
+    outcome: Outcome,
+) {
+    let at = format!("{action:?} in {state:?}");
+    let changes = backend
+        .changes(worktree, Trusted, Earlier::up_to(0), None)
+        .unwrap();
+    let repository = backend.repository(worktree, Trusted).unwrap();
+    let (files, unfinished) = state.reads_as();
+    let read: Vec<_> = (changes.uncommitted.iter())
+        .map(|file| (file.path.to_str().unwrap(), file.status(), file.staging()))
+        .collect();
+    assert_eq!(read, files, "{state:?} reads as another state");
+    let read_unfinished = match &changes.in_progress {
+        None => Unfinished::Nothing,
+        Some(InProgress::Merge(_)) => Unfinished::Merge,
+        Some(InProgress::Rebase(_)) => Unfinished::Rebase,
+    };
+    assert_eq!(
+        read_unfinished, unfinished,
+        "what {state:?} has left to finish"
+    );
+    let sides = backend.conflict_sides(worktree, Trusted, Path::new("f.txt"));
+    let read = sides.ok().map(|sides| (sides.ours, sides.theirs));
+    let text = |text: &str| Version::Text(text.into());
+    let sides = state
+        .sides()
+        .map(|(ours, theirs)| (text(ours), text(theirs)));
+    assert_eq!(read, sides, "{state:?}'s conflict");
+    let detached = repository.worktrees[0].branch.is_none();
+    // Git detaches HEAD for as long as a rebase runs.
+    let on_no_branch = state == State::Detached || unfinished == Unfinished::Rebase;
+    assert_eq!(detached, on_no_branch, "{state:?}'s branch");
+
+    let allowed = outcome != Outcome::Refused;
+    if let Some(rule) = action.rule() {
+        assert_eq!(rule(&changes), allowed, "{at}: the rule disagrees with Git");
+    }
+    if let Some(offered) = action.offered() {
+        let expected = outcome == Outcome::Allowed;
+        assert_eq!(offered(&changes), expected, "{at}: Tarkka's offer");
+    }
+    let before = Snapshot::of(backend, worktree, Trusted);
+    match action.run(backend, worktree, &changes, &repository) {
+        Ok(()) => assert!(allowed, "{at} went ahead, though Git refuses it"),
+        Err(error) => {
+            assert!(!allowed, "{at} was refused, though Git allows it: {error}");
+            let after = Snapshot::of(backend, worktree, Trusted);
+            assert_eq!(after, before, "{at} was refused, but changed the worktree");
+        }
+    }
+}
