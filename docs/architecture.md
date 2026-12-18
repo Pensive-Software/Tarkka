@@ -6,12 +6,13 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 
 | Crate | Job | Depends on |
 |---|---|---|
-| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
+| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
 | `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
 | `components` | Stateless building blocks that render from props and the theme. | `theme` |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
 | `text` | Immutable Rope snapshots, source stamps, validated byte coordinates and ordered edit records. No I/O or mutable document owner. | |
-| `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and desktop builds also include Tree-sitter grammars. | `text` |
+| `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and the Tree-sitter engine runs grammars supplied by `grammars` on desktop builds. | `text` |
+| `grammars` | Bundled Tree-sitter grammars and upstream highlight queries for desktop builds. Kept separate from `language` so test binaries outside `tarkka` and `grammars` don't link every grammar table. | `language` |
 | `git` | The Git backend, which runs the `git` command line. | `model`, `disk` |
 | `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
@@ -22,7 +23,9 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text` and `language` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text`, `language` and `grammars` also depends on `gpui`.
+
+`language` offers Tree-sitter syntax for its languages, but the grammars come from whoever calls `language::install_grammars`. `tarkka` installs every bundled grammar with `grammars::install()` at startup, and so does `render_mocks`. Other test binaries install only the few they use, with `language::grammar_lookup!`. Where none is installed, those languages show as plain text.
 
 `model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
 It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source
@@ -133,6 +136,6 @@ crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `g
 
 ## The browser build
 
-`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
+`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies. So is `grammars`: the browser build has never had Tree-sitter grammars, and highlights only Java. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
 
 The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there, and each card in the mock browser says "Rendering" where the desktop shows a thumbnail.
