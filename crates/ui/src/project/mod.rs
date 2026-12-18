@@ -15,9 +15,9 @@ mod half;
 mod main_view;
 #[cfg(feature = "mocks")]
 mod mocks;
+mod rail;
 mod run_logs;
 mod shown_worktree;
-mod side_panel;
 mod split;
 mod tab_drag;
 mod tab_menu;
@@ -29,14 +29,12 @@ pub(crate) mod worktree_folder;
 
 use std::path::{Path, PathBuf};
 
-use components::{ConfirmState, IconName, Rail, RailItem};
+use components::{ConfirmState, IconName};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
     actions, div, prelude::*,
 };
-use model::{
-    Checkout, Document, FileKey, GitWork, Load, Notice, Opened, ProjectId, Projects, Source,
-};
+use model::{Checkout, Document, FileKey, Load, Notice, Opened, ProjectId, Projects, Source};
 #[cfg(feature = "mocks")]
 use model::{Operation, Origin};
 use settings::Scope;
@@ -49,6 +47,7 @@ use self::{
     close_unsaved::UnsavedClose,
     files_panel::{FilesEvent, FilesPanel, new_file::NewFile},
     half::Half,
+    rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
     split::Split,
     tab_drag::TabDrag,
@@ -57,13 +56,11 @@ use self::{
     tabs::{FileTab, Tab, TabId},
 };
 use crate::{
-    PANEL,
     control_notice::ControlNotice,
     editor::{ConflictsPassed, Editor, Mode, OpenDefinition, Place},
     key_binding,
     popover::Popover,
-    rail_gear::{GearClicked, rail_gear},
-    view_callback_with,
+    rail_gear::GearClicked,
 };
 
 #[cfg(feature = "mocks")]
@@ -181,49 +178,6 @@ impl Control {
             Control::Panel(_) => "This panel",
         }
     }
-
-    /// Whether it's in the Changes header, whose tooltip shows under the header's right edge.
-    fn in_header(self) -> bool {
-        matches!(
-            self,
-            Control::Fetch | Control::Pull | Control::Push | Control::Abort
-        )
-    }
-
-    /// The Git work it's named for, for a control that runs Git: the first it starts.
-    fn work(self) -> Option<GitWork> {
-        GitWork::ALL
-            .into_iter()
-            .find(|&work| Control::starting(work) == self)
-    }
-
-    /// The Git work whose results it shows. The Stashed row's button shows any stash's.
-    fn shows(self) -> Vec<GitWork> {
-        let shows = |work| match (Control::starting(work), self) {
-            (Control::Stashed(_), Control::Stashed(_)) => true,
-            (starting, control) => starting == control,
-        };
-        GitWork::ALL
-            .into_iter()
-            .filter(|&work| shows(work))
-            .collect()
-    }
-
-    /// The control that starts `work`.
-    fn starting(work: GitWork) -> Self {
-        match work {
-            GitWork::Fetch => Control::Fetch,
-            GitWork::Pull => Control::Pull,
-            GitWork::Push => Control::Push,
-            GitWork::Commit => Control::Commit,
-            GitWork::Stash => Control::Stash,
-            GitWork::PopStash => Control::Stashed(StashVerb::Pop),
-            GitWork::ApplyStash => Control::Stashed(StashVerb::Apply),
-            GitWork::DropStash => Control::Stashed(StashVerb::Drop),
-            GitWork::ContinueRebase => Control::Commit,
-            GitWork::AbortMerge | GitWork::AbortRebase => Control::Abort,
-        }
-    }
 }
 
 pub struct ProjectView {
@@ -242,19 +196,16 @@ pub struct ProjectView {
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the first change.
     emptied: bool,
-    /// The notices on the view's controls and the Changes panel's, one tooltip at a time between
-    /// them.
+    /// The notices the rail and the panels share, one tooltip at a time between them, which mocks
+    /// show as if a control had just been used.
+    #[cfg(feature = "mocks")]
     notice: Entity<ControlNotice<Control>>,
-    panel: Panel,
-    /// How wide its edge was dragged, before it's kept within the window.
-    panel_width: Dp,
-    rail_hovered: Option<usize>,
-    gear_hovered: bool,
+    rail: Entity<PanelRail>,
     /// How the editor shows files while the Changes panel is shown: their changes, until another
     /// mode is picked there.
     changes_editor_mode: Mode,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl ProjectView {
@@ -288,12 +239,23 @@ impl ProjectView {
         }
         let followed = cx.observe(&worktree_state, |this, _, cx| this.follow_projects(cx));
         let subscription = cx.observe(&projects, |this, _, cx| this.follow_projects(cx));
-        let noticed = cx.observe(&notice, |_, _, cx| cx.notify());
         let changes_happened = cx.subscribe(&changes_panel, Self::follow_changes_panel);
         let trust_wanted = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
             cx.emit(TrustWanted)
         });
         let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
+        let rail = cx.new(|cx| {
+            let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
+            PanelRail::new(notice.clone(), changes, files, cx)
+        });
+        let rail_picked = cx.subscribe(&rail, |this, _, RailEvent::PanelPicked(panel), cx| {
+            this.press_rail(*panel, cx)
+        });
+        let gear_clicked = cx.subscribe(&rail, |_, _, gear: &GearClicked, cx| {
+            cx.emit(GearClicked {
+                new_window: gear.new_window,
+            })
+        });
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -323,26 +285,25 @@ impl ProjectView {
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
+            #[cfg(feature = "mocks")]
             notice,
-            panel: Panel::VARIANTS[0],
-            panel_width: PANEL,
-            rail_hovered: None,
-            gear_hovered: false,
+            rail,
             changes_editor_mode: Mode::Changes,
             focus_handle,
             _subscriptions: [
                 followed,
                 subscription,
                 refocused,
-                noticed,
                 changes_happened,
                 trust_wanted,
                 files_happened,
+                rail_picked,
+                gear_clicked,
                 Self::join_when_tabs_off(cx),
                 Self::refocus_after_join(window, cx),
             ],
         };
-        view.show_panel(view.panel, cx);
+        view.show_panel(Panel::VARIANTS[0], cx);
         view
     }
 
@@ -457,7 +418,7 @@ impl ProjectView {
     /// Picks how the shown panel shows files, as the mode switcher does. The other panel keeps
     /// its own mode.
     fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        match self.panel {
+        match self.panel(cx) {
             Panel::Files => (self.files_panel).update(cx, |panel, _| panel.set_editor_mode(mode)),
             // Pull requests is never the shown panel yet.
             Panel::Changes | Panel::PullRequests => self.changes_editor_mode = mode,
@@ -466,7 +427,7 @@ impl ProjectView {
     }
 
     fn panel_editor_mode(&self, cx: &App) -> Mode {
-        match self.panel {
+        match self.panel(cx) {
             Panel::Files => self.files_panel.read(cx).editor_mode(),
             Panel::Changes | Panel::PullRequests => self.changes_editor_mode,
         }
@@ -691,7 +652,8 @@ impl ProjectView {
     /// Shows the first change once no tab is left, as after a commit took every open file,
     /// unless the user closed them all or the panel isn't Changes.
     fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
-        if self.panel == Panel::Changes && self.half.tabs.selected().is_none() && !self.emptied {
+        let changes_shown = self.panel(cx) == Panel::Changes;
+        if changes_shown && self.half.tabs.selected().is_none() && !self.emptied {
             self.select_first(cx);
         }
     }
@@ -772,19 +734,9 @@ impl ProjectView {
         }
     }
 
-    /// Shows `notice` beside `control` for a while.
-    fn show_notice(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
-        show_notice(&self.notice, control, notice, cx);
-    }
-
     /// Lets go of the claims the last frame made, for a window that no longer draws this view.
     pub(crate) fn release_claims(&mut self, cx: &mut Context<Self>) {
         (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-    }
-
-    /// Answers a control with nothing behind it yet.
-    fn use_control(&mut self, control: Control, cx: &mut Context<Self>) {
-        self.show_notice(control, Notice::not_wired(control.name()), cx);
     }
 
     /// Closes the tabs of uncommitted files whose changes are gone, such as by a commit, unless
@@ -949,13 +901,29 @@ impl ProjectView {
     pub fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         match panel {
             Panel::Changes | Panel::Files => {
-                self.panel = panel;
+                self.rail.update(cx, |rail, cx| rail.show(panel, cx));
                 self.show_panel_editor_mode(cx);
                 self.show_first_if_none(cx);
                 cx.notify();
             }
-            Panel::PullRequests => self.use_control(Control::Panel(panel), cx),
+            Panel::PullRequests => self
+                .rail
+                .update(cx, |rail, cx| rail.answer_unwired(panel, cx)),
         }
+    }
+
+    /// The panel shown beside the rail.
+    pub(crate) fn panel(&self, cx: &App) -> Panel {
+        self.rail.read(cx).panel()
+    }
+
+    /// The width the panel's edge was dragged to, so a worktree opened in its place opens at it.
+    pub(crate) fn panel_width(&self, cx: &App) -> Dp {
+        self.rail.read(cx).panel_width()
+    }
+
+    pub(crate) fn set_panel_width(&mut self, width: Dp, cx: &mut Context<Self>) {
+        self.rail.update(cx, |rail, _| rail.set_panel_width(width));
     }
 
     /// Shows `panel`, as clicking it on the rail does. Changes also brings the main view back on
@@ -1008,46 +976,6 @@ impl ProjectView {
             }
         }
     }
-
-    /// The panels on the rail, those with nothing in them yet answering with a notice, and the
-    /// gear at the foot.
-    fn rail(&self, cx: &mut Context<Self>) -> Rail {
-        let items = Panel::VARIANTS
-            .iter()
-            .map(|panel| RailItem {
-                icon: panel.icon(),
-                name: panel.name().into(),
-                dimmed: false,
-            })
-            .collect();
-        let notices = self.notice.read(cx);
-        let notice = Panel::VARIANTS.iter().find_map(|&panel| {
-            let control = Control::Panel(panel);
-            let tooltip = notices.tooltip(control)?;
-            Some((
-                panel.index(),
-                notices.tone(control),
-                tooltip.into_any_element(),
-            ))
-        });
-        Rail::new(items, self.panel.index())
-            .hovered(self.rail_hovered)
-            .notice(notice)
-            .tools([rail_gear(
-                false,
-                false,
-                self.gear_hovered,
-                |view: &mut Self, hovered| view.gear_hovered = hovered,
-                cx,
-            )])
-            .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.press_rail(Panel::VARIANTS[index], cx)
-            }))
-            .on_hover(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.rail_hovered = index;
-                cx.notify();
-            }))
-    }
 }
 
 impl EventEmitter<GearClicked> for ProjectView {}
@@ -1090,25 +1018,22 @@ impl Render for ProjectView {
             .flex()
             .flex_1()
             .min_h_0()
-            .child(self.rail(cx))
             .child({
-                let panel = match self.panel {
+                match self.panel(cx) {
                     Panel::Files => {
                         // None of the Changes panel's controls are drawn to claim.
                         (self.changes_panel).update(cx, |panel, _| panel.release_claims());
                         let selected = self.selected_uncommitted().map(Path::to_path_buf);
                         (self.files_panel).update(cx, |panel, _| panel.set_selected(selected));
-                        self.files_panel.clone().into_any_element()
                     }
-                    _ => {
+                    Panel::Changes | Panel::PullRequests => {
                         let selected = self.selected().cloned();
                         let symbol = self.half.selected_symbol;
                         (self.changes_panel)
                             .update(cx, |panel, _| panel.set_selected(selected, symbol));
-                        self.changes_panel.clone().into_any_element()
                     }
-                };
-                self.side_panel(panel, window, cx)
+                }
+                self.rail.clone()
             })
             .child(self.render_main_view(cx))
             .children(self.closed_terminals(window, cx))

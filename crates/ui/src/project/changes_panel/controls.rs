@@ -7,7 +7,7 @@ use components::Button;
 use gpui::{Anchor, App, Context, Entity, SharedString, Task, anchored, deferred, div, prelude::*};
 use model::{Finished, GitWork, Notice, Operation, Projects, Severity};
 
-use super::ChangesPanel;
+use super::{ChangesPanel, StashVerb};
 use crate::project::{Control, show_notice};
 
 impl ChangesPanel {
@@ -191,5 +191,51 @@ impl ChangesPanel {
                 .priority(1),
             ),
         )
+    }
+}
+
+/// Where the Changes panel's controls show and which Git work each one stands for.
+impl Control {
+    /// Whether it's in the Changes header, whose tooltip shows under the header's right edge.
+    pub(super) fn in_header(self) -> bool {
+        matches!(
+            self,
+            Control::Fetch | Control::Pull | Control::Push | Control::Abort
+        )
+    }
+
+    /// The Git work it's named for, for a control that runs Git: the first it starts.
+    pub(in crate::project) fn work(self) -> Option<GitWork> {
+        GitWork::ALL
+            .into_iter()
+            .find(|&work| Control::starting(work) == self)
+    }
+
+    /// The Git work whose results it shows. The Stashed row's button shows any stash's.
+    pub(super) fn shows(self) -> Vec<GitWork> {
+        let shows = |work| match (Control::starting(work), self) {
+            (Control::Stashed(_), Control::Stashed(_)) => true,
+            (starting, control) => starting == control,
+        };
+        GitWork::ALL
+            .into_iter()
+            .filter(|&work| shows(work))
+            .collect()
+    }
+
+    /// The control that starts `work`.
+    pub(super) fn starting(work: GitWork) -> Self {
+        match work {
+            GitWork::Fetch => Control::Fetch,
+            GitWork::Pull => Control::Pull,
+            GitWork::Push => Control::Push,
+            GitWork::Commit => Control::Commit,
+            GitWork::Stash => Control::Stash,
+            GitWork::PopStash => Control::Stashed(StashVerb::Pop),
+            GitWork::ApplyStash => Control::Stashed(StashVerb::Apply),
+            GitWork::DropStash => Control::Stashed(StashVerb::Drop),
+            GitWork::ContinueRebase => Control::Commit,
+            GitWork::AbortMerge | GitWork::AbortRebase => Control::Abort,
+        }
     }
 }
