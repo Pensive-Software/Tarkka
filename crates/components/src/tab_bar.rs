@@ -639,6 +639,15 @@ enum Selected {
     Lifted,
 }
 
+/// What a test calls a selected tab: shown in the half used last, or in the other half.
+fn shown_as(selected: Selected) -> Option<&'static str> {
+    match selected {
+        Selected::Filled => Some("tab-shown"),
+        Selected::Outlined => Some("tab-quiet"),
+        Selected::No | Selected::Lifted => None,
+    }
+}
+
 fn render_tab(
     id: ElementId,
     tab: Tab,
@@ -680,12 +689,13 @@ fn render_tab(
             colors.text_faint,
         )
     };
+    let shown = selected;
     let selected = selected != Selected::No;
     let shows_close = hovered || (selected && !tab.unsaved);
     let close = div()
         .id(child_id(&id, "close"))
         .when(!lifted, |close| {
-            close.debug_selector(|| format!("close-tab-{index}"))
+            close.debug_selector(|| format!("close-tab:{}", tab.label))
         })
         .flex()
         .flex_none()
@@ -714,7 +724,9 @@ fn render_tab(
 
     div()
         .id(id)
-        .when(!lifted, |tab| tab.debug_selector(|| format!("tab-{index}")))
+        .when(!lifted, |root| {
+            root.debug_selector(|| format!("tab:{}", tab.label))
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -737,6 +749,10 @@ fn render_tab(
         .children(tab.leading.map(|leading| leading()))
         .child(
             div()
+                .when_some(shown_as(shown), |label, state| {
+                    let named = tab.label.clone();
+                    label.debug_selector(|| format!("{state}:{named}"))
+                })
                 .min_w_0()
                 .when(tab.preview, |label| label.italic())
                 .when_some(tab.label_color, |label, color| {
@@ -1077,7 +1093,6 @@ mod tests {
                     .ok();
                 }
             };
-            // The other bar comes first, so the debug names of the tabs find this bar's.
             div()
                 .w(px(800.))
                 .child(TabBar::new("other", [Tab::new("three")]).on_drop(dropped("other")))
@@ -1114,7 +1129,10 @@ mod tests {
             shift_closes,
             held: None,
         });
-        let second = cx.debug_bounds("tab-1").expect("the tab is drawn").center();
+        let second = cx
+            .debug_bounds("tab:two")
+            .expect("the tab is drawn")
+            .center();
         (events, cx, second)
     }
 
@@ -1141,7 +1159,7 @@ mod tests {
     #[gpui::test]
     fn the_x_closes_without_selecting(cx: &mut TestAppContext) {
         let (events, cx, _) = bar(cx, true);
-        let close = cx.debug_bounds("close-tab-0").expect("the x is drawn");
+        let close = cx.debug_bounds("close-tab:one").expect("the x is drawn");
         cx.simulate_click(close.center(), Modifiers::none());
         assert_eq!(*events.borrow(), [Event::Close(0)]);
     }
@@ -1178,8 +1196,14 @@ mod tests {
     #[gpui::test]
     fn a_tab_drags_past_the_middle_of_the_next(cx: &mut TestAppContext) {
         let (events, cx, second) = bar(cx, true);
-        let first = cx.debug_bounds("tab-0").expect("the tab is drawn").center();
-        let past = cx.debug_bounds("tab-1").expect("the tab is drawn").right();
+        let first = cx
+            .debug_bounds("tab:one")
+            .expect("the tab is drawn")
+            .center();
+        let past = cx
+            .debug_bounds("tab:two")
+            .expect("the tab is drawn")
+            .right();
         drag(cx, first, point(past - px(4.), second.y));
         assert_eq!(
             *events.borrow(),
@@ -1190,7 +1214,10 @@ mod tests {
     #[gpui::test]
     fn a_tab_dropped_where_it_was_lands_there(cx: &mut TestAppContext) {
         let (events, cx, _) = bar(cx, true);
-        let first = cx.debug_bounds("tab-0").expect("the tab is drawn").center();
+        let first = cx
+            .debug_bounds("tab:one")
+            .expect("the tab is drawn")
+            .center();
         drag(cx, first, first + point(px(4.), px(0.)));
         assert_eq!(
             *events.borrow(),

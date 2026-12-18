@@ -1,0 +1,253 @@
+use std::path::Path;
+
+use gpui::TestAppContext;
+use model::{
+    GitBackend as _,
+    fixtures::{TARKKA, TARKKA_ROOT},
+};
+
+use crate::driver::{App, Key, Window};
+
+/// The tarkka sample's uncommitted files, as their tabs name them, and a file no commit changed.
+const FILES: [&str; 5] = ["palette.rs", "row.rs", "scope.rs", "colors.rs", "README.md"];
+const PALETTE: &str = "crates/components/src/palette.rs";
+
+/// The tabs open, left to right.
+fn tabs(window: &mut Window) -> Vec<&'static str> {
+    let [tabs, _] = window.tab_rows(&FILES);
+    tabs
+}
+
+fn open(window: &mut Window, file: &str) {
+    window.click(&format!("row:{file}"));
+}
+
+/// The tarkka sample's Changes panel, with its first file, palette.rs, open in the one tab.
+fn changes(cx: &mut TestAppContext) -> (App, Window) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    assert_eq!(tabs(&mut window), ["palette.rs"]);
+    (app, window)
+}
+
+#[gpui::test]
+fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
+    let (_, mut window) = changes(cx);
+    open(&mut window, "row.rs");
+    open(&mut window, "palette.rs");
+    assert_eq!(tabs(&mut window), ["palette.rs", "row.rs"]);
+    assert!(window.shows_file("palette.rs"));
+}
+
+#[gpui::test]
+fn a_middle_clicked_tab_closes(cx: &mut TestAppContext) {
+    let (_, mut window) = changes(cx);
+    open(&mut window, "row.rs");
+    window.middle_click("tab:palette.rs");
+    assert_eq!(tabs(&mut window), ["row.rs"]);
+    assert!(window.shows_file("row.rs"));
+}
+
+#[gpui::test]
+fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
+    let mut app = App::new(cx).with_shell();
+    let mut window = app.open_changes(TARKKA);
+    window.click("terminal");
+    assert!(window.shows("tab-shown:zsh"));
+    assert!(!window.shows_file("palette.rs"));
+
+    open(&mut window, "palette.rs");
+    assert!(window.shows_file("palette.rs"));
+    assert_eq!(window.tab_rows(&["palette.rs", "zsh"])[0].len(), 2);
+}
+
+#[gpui::test]
+fn closing_the_shown_tab_shows_the_one_shown_before(cx: &mut TestAppContext) {
+    let (_, mut window) = changes(cx);
+    open(&mut window, "scope.rs");
+    open(&mut window, "row.rs");
+    window.middle_click("tab:row.rs");
+    assert!(window.shows_file("scope.rs"));
+}
+
+#[gpui::test]
+fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut window) = changes(cx);
+    window.middle_click("tab:palette.rs");
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+    // Changes read again, as coming back to the window reads them, don't open it in its place.
+    window.deactivate();
+    window.activate();
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+
+    open(&mut window, "row.rs");
+    assert_eq!(tabs(&mut window), ["row.rs"]);
+    assert!(window.shows_file("row.rs"));
+}
+
+#[gpui::test]
+fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    assert!(window.shows("row:crates"), "the Files panel isn't shown");
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+
+    window.click("rail:Changes");
+    assert!(window.shows_file("palette.rs"));
+}
+
+#[gpui::test]
+fn only_changes_on_the_rail_brings_back_the_first_change_once_every_tab_is_closed(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut window) = changes(cx);
+    window.middle_click("tab:palette.rs");
+    for panel in ["Pull requests", "Files"] {
+        window.click(&format!("rail:{panel}"));
+        assert_eq!(
+            tabs(&mut window),
+            Vec::<&str>::new(),
+            "{panel} brought it back"
+        );
+    }
+    window.click("rail:Changes");
+    assert!(window.shows_file("palette.rs"));
+}
+
+/// The commit takes the staged row.rs and scope.rs. palette.rs keeps unstaged changes, and no
+/// change of the sample's touches README.md.
+#[gpui::test]
+fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
+    let (_, mut window) = changes(cx);
+    for file in ["row.rs", "scope.rs", "colors.rs"] {
+        open(&mut window, file);
+    }
+    window.click("rail:Files");
+    open(&mut window, "README.md");
+    window.click("rail:Changes");
+    window.click("input:Commit message");
+    window.type_text("Commit from the view");
+    window.press(Key::Commit);
+    assert_eq!(tabs(&mut window), ["palette.rs", "colors.rs", "README.md"]);
+}
+
+#[gpui::test]
+fn in_preview_the_next_file_takes_the_preview_tab_until_its_typed_in(cx: &mut TestAppContext) {
+    let (mut app, mut window) = changes(cx);
+    app.user_settings("editor.tabs = \"preview\"\n");
+    open(&mut window, "row.rs");
+    open(&mut window, "scope.rs");
+    assert_eq!(tabs(&mut window), ["palette.rs", "scope.rs"]);
+
+    window.click("content");
+    window.type_text("// ");
+    open(&mut window, "colors.rs");
+    assert_eq!(tabs(&mut window), ["palette.rs", "scope.rs", "colors.rs"]);
+}
+
+#[gpui::test]
+fn with_tabs_off_a_file_takes_the_place_of_the_one_shown(cx: &mut TestAppContext) {
+    let (mut app, mut window) = changes(cx);
+    app.user_settings("editor.tabs = \"off\"\n");
+    open(&mut window, "row.rs");
+    app.user_settings("editor.tabs = \"per_file\"\n");
+    assert_eq!(tabs(&mut window), ["row.rs"]);
+}
+
+#[gpui::test]
+fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(cx: &mut TestAppContext) {
+    let (_, mut window) = typed_in("manual", cx);
+    for file in ["row.rs", "scope.rs", "colors.rs"] {
+        open(&mut window, file);
+    }
+
+    window.pick_in_menu("tab:scope.rs", "Close tabs to the right");
+    assert_eq!(tabs(&mut window), ["palette.rs", "row.rs", "scope.rs"]);
+    window.pick_in_menu("tab:row.rs", "Close saved tabs");
+    assert_eq!(tabs(&mut window), ["palette.rs"]);
+    open(&mut window, "colors.rs");
+    window.pick_in_menu("tab:colors.rs", "Close others");
+    window.click("discard-warning");
+    assert_eq!(tabs(&mut window), ["colors.rs"]);
+}
+
+/// palette.rs typed in under `save`, the user's setting for saving.
+fn typed_in(save: &str, cx: &mut TestAppContext) -> (App, Window) {
+    let mut app = App::new(cx);
+    app.user_settings(&format!("editor.save = \"{save}\"\n"));
+    let mut window = app.open_changes(TARKKA);
+    window.click("content");
+    window.type_text("TYPED");
+    (app, window)
+}
+
+fn typed_on_disk(app: &App) -> bool {
+    app.file(TARKKA_ROOT, PALETTE).contains("TYPED")
+}
+
+/// Closing palette.rs asks only while its edits aren't saved.
+fn close_asks(window: &mut Window) -> bool {
+    window.middle_click("tab:palette.rs");
+    let asks = window.shows("confirm-warning");
+    window.press(Key::Dismiss);
+    asks
+}
+
+#[gpui::test]
+fn under_manual_saving_save_saves_the_file_then_closes_its_tab(cx: &mut TestAppContext) {
+    let (app, mut window) = typed_in("manual", cx);
+    window.middle_click("tab:palette.rs");
+    assert!(window.shows("tab:palette.rs"), "it closed before asking");
+    window.click("confirm-warning");
+    assert!(typed_on_disk(&app));
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+}
+
+#[gpui::test]
+fn a_tab_whose_save_stops_stays_open_with_its_edits(cx: &mut TestAppContext) {
+    let (mut app, mut window) = typed_in("manual", cx);
+    // Someone else changed the file, so saving would overwrite them.
+    app.outside_tarkka(|git| {
+        let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PALETTE));
+        git.write_file(root, file, "elsewhere").unwrap();
+    });
+    window.middle_click("tab:palette.rs");
+    window.click("confirm-warning");
+    assert_eq!(app.file(TARKKA_ROOT, PALETTE), "elsewhere");
+    assert_eq!(tabs(&mut window), ["palette.rs"]);
+    assert!(close_asks(&mut window), "the edits went");
+}
+
+#[gpui::test]
+fn dont_save_throws_the_edits_away_and_closes_the_tab(cx: &mut TestAppContext) {
+    let (app, mut window) = typed_in("manual", cx);
+    window.middle_click("tab:palette.rs");
+    window.click("discard-warning");
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+    assert!(!typed_on_disk(&app));
+    open(&mut window, "palette.rs");
+    assert!(!close_asks(&mut window), "the edits stayed");
+}
+
+#[gpui::test]
+fn cancel_or_escape_keeps_the_tab_and_its_edits(cx: &mut TestAppContext) {
+    let (_, mut window) = typed_in("manual", cx);
+    window.middle_click("tab:palette.rs");
+    window.click("button:Cancel");
+    assert!(!window.shows("confirm-warning"));
+    window.middle_click("tab:palette.rs");
+    window.press(Key::Dismiss);
+    assert!(!window.shows("confirm-warning"));
+    assert_eq!(tabs(&mut window), ["palette.rs"]);
+    assert!(close_asks(&mut window), "the edits went");
+}
+
+#[gpui::test]
+fn under_auto_saving_closing_saves_without_asking(cx: &mut TestAppContext) {
+    let (app, mut window) = typed_in("auto", cx);
+    window.middle_click("tab:palette.rs");
+    assert!(!window.shows("confirm-warning"));
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
+    assert!(typed_on_disk(&app));
+}
