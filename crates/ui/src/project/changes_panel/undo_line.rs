@@ -4,7 +4,7 @@ use components::{Button, ButtonStyle, FadeText, Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, ElementId, SharedString, div, prelude::*};
 use theme::{ActiveTheme, IconSize, Typeset};
 
-use super::ProjectView;
+use super::ChangesPanel;
 use crate::view_callback;
 
 /// What a line says, and what its Undo does.
@@ -23,7 +23,7 @@ pub(super) struct UndoLine<Hold, Undo> {
     pub undo: Undo,
 }
 
-impl ProjectView {
+impl ChangesPanel {
     pub(super) fn undo_line<Hold, Undo>(
         &self,
         line: UndoLine<Hold, Undo>,

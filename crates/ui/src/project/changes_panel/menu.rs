@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use components::{ContextMenu, IconButton, IconName};
 use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
-use super::{Control, DiscardVerb, ProjectView};
+use super::{ChangesEvent, ChangesPanel, DiscardVerb};
+use crate::project::Control;
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback, view_callback_with,
@@ -77,13 +78,13 @@ impl ChangesMenu {
     }
 }
 
-impl PopoverHost<ChangesMenu> for ProjectView {
+impl PopoverHost<ChangesMenu> for ChangesPanel {
     fn popover(&mut self) -> &mut Popover<ChangesMenu> {
-        &mut self.changes_panel.menu
+        &mut self.menu
     }
 }
 
-impl ProjectView {
+impl ChangesPanel {
     /// Opens the menu at `position` on the row of the uncommitted file at `path`, in place of
     /// the path that shows while the pointer rests there.
     pub(super) fn open_file_menu(
@@ -134,18 +135,18 @@ impl ProjectView {
 
     /// Whether the menu is open on the newest commit, whose row stays filled meanwhile.
     pub(super) fn commit_menu_open(&self) -> bool {
-        let menu = self.changes_panel.menu.key();
+        let menu = self.menu.key();
         menu.is_some_and(|menu| matches!(menu.on, MenuOn::NewestCommit { .. }))
     }
 
     /// Whether the menu is open on the file at `path`, whose row stays filled meanwhile.
     pub(super) fn file_menu_on(&self, path: &Path) -> bool {
-        let menu = self.changes_panel.menu.key();
+        let menu = self.menu.key();
         menu.is_some_and(|menu| menu.file() == Some(path))
     }
 
     fn pick_changes_menu(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((item, path)) = self.changes_panel.menu.key().and_then(|menu| {
+        let Some((item, path)) = self.menu.key().and_then(|menu| {
             let item = menu.items().get(index).map(|(_, _, item)| *item)?;
             Some((item, menu.file().map(Path::to_path_buf)))
         }) else {
@@ -153,22 +154,31 @@ impl ProjectView {
         };
         PopoverHost::<ChangesMenu>::close_popover(self, window, cx);
         match (item, path) {
-            (Item::Discard, Some(path)) => self.discard(vec![path], cx),
+            (Item::Discard, Some(path)) => cx.emit(ChangesEvent::DiscardPicked(vec![path])),
             (Item::CopyPath, Some(path)) => {
                 let path = path.display().to_string();
                 cx.write_to_clipboard(ClipboardItem::new_string(path));
             }
             (Item::Stash, _) => self.stash(cx),
-            (Item::DiscardAll, _) => self.discard_all(cx),
-            (Item::Amend, _) => self.start_amend(window, cx),
-            (Item::UndoCommit, _) => self.undo_last_commit(window, cx),
+            (Item::DiscardAll, _) => {
+                let changes = self.changes(cx);
+                let paths = changes.uncommitted.iter().map(|file| file.path.clone());
+                let paths = paths.collect();
+                cx.emit(ChangesEvent::DiscardPicked(paths))
+            }
+            (Item::Amend, _) => {
+                self.start_amend(window, cx);
+            }
+            (Item::UndoCommit, _) => {
+                self.undo_last_commit(window, cx);
+            }
             (Item::Discard | Item::CopyPath, None) => {}
         }
     }
 
     /// The menu at the place it was opened, drawn above every pane.
     pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (menu, opened) = self.changes_panel.menu.shown()?;
+        let (menu, opened) = self.menu.shown()?;
         let items = menu
             .items()
             .into_iter()
@@ -192,12 +202,12 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         // It stays while a stash's outcome shows, though the files are gone by then.
-        let shown = offered || self.notice.on(Control::Stash).is_some();
+        let shown = offered || self.notice_on(Control::Stash, cx).is_some();
         shown.then(|| {
             let button = IconButton::new("more", IconName::Ellipsis)
                 .tooltip("More")
                 .busy(self.is_running(Control::Stash, cx))
-                .outcome(self.notice.tone(Control::Stash))
+                .outcome(self.notice.read(cx).tone(Control::Stash))
                 .on_click(view_callback(cx, |this: &mut Self, window, cx| {
                     this.open_more_menu(window.mouse_position(), window, cx)
                 }));
@@ -216,7 +226,7 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         self.open_commit_menu(position, window, cx);
-        self.changes_panel.menu.highlight(highlighted);
+        self.menu.highlight(highlighted);
     }
 
     /// Opens the menu on the row of the uncommitted file at `path`, or the More button's with
@@ -234,7 +244,7 @@ impl ProjectView {
             Some(path) => self.open_file_menu(path.into(), position, window, cx),
             None => self.open_more_menu(position, window, cx),
         }
-        self.changes_panel.menu.highlight(highlighted);
+        self.menu.highlight(highlighted);
     }
 }
 
@@ -243,14 +253,14 @@ mod tests {
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
     use model::fixtures;
 
-    use super::*;
+    use super::{super::in_view, *};
     use crate::test_support::{click, project_window};
 
     const PALETTE: &str = "crates/components/src/palette.rs";
 
     /// Right-clicks down the Changes panel until a row opens the menu, and returns the path of
     /// the file it's on.
-    fn right_click_a_file(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> PathBuf {
+    fn right_click_a_file(panel: &Entity<ChangesPanel>, cx: &mut VisualTestContext) -> PathBuf {
         let rem = cx.update(|window, _| window.rem_size());
         let at = |y: f32| point(theme::dp(150.).to_pixels(rem), theme::dp(y).to_pixels(rem));
         (0..100)
@@ -259,25 +269,25 @@ mod tests {
                 cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
                 cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
                 cx.run_until_parked();
-                view.read_with(cx, |view, _| {
-                    let menu = view.changes_panel.menu.key()?;
+                panel.read_with(cx, |panel, _| {
+                    let menu = panel.menu.key()?;
                     menu.file().map(Path::to_path_buf)
                 })
             })
             .expect("no row opened the menu")
     }
 
-    fn labels(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Vec<&'static str> {
-        view.read_with(cx, |view, _| {
-            let menu = view.changes_panel.menu.key().expect("the menu is open");
+    fn labels(panel: &Entity<ChangesPanel>, cx: &mut VisualTestContext) -> Vec<&'static str> {
+        panel.read_with(cx, |panel, _| {
+            let menu = panel.menu.key().expect("the menu is open");
             let items = menu.items().into_iter();
             items.map(|(_, label, _)| label).collect()
         })
     }
 
-    fn uncommitted(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
-        view.read_with(cx, |view, cx| {
-            let files = view.changes(cx).uncommitted.clone();
+    fn uncommitted(panel: &Entity<ChangesPanel>, cx: &mut VisualTestContext) -> Vec<PathBuf> {
+        panel.read_with(cx, |panel, cx| {
+            let files = panel.changes(cx).uncommitted.clone();
             files.into_iter().map(|file| file.path).collect()
         })
     }
@@ -285,39 +295,43 @@ mod tests {
     #[gpui::test]
     async fn a_right_clicked_file_offers_discard_which_discards_it(cx: &mut TestAppContext) {
         let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
-        assert_eq!(right_click_a_file(&view, cx), Path::new(PALETTE));
-        assert_eq!(labels(&view, cx), ["Discard changes", "Copy path"]);
+        let panel = in_view(&view, cx);
+        assert_eq!(right_click_a_file(&panel, cx), Path::new(PALETTE));
+        assert_eq!(labels(&panel, cx), ["Discard changes", "Copy path"]);
 
-        view.update_in(cx, |view, window, cx| view.pick_changes_menu(0, window, cx));
-        cx.run_until_parked();
-        assert!(!uncommitted(&view, cx).contains(&PathBuf::from(PALETTE)));
-        view.read_with(cx, |view, _| {
-            assert!(view.changes_panel.menu.key().is_none())
+        panel.update_in(cx, |panel, window, cx| {
+            panel.pick_changes_menu(0, window, cx)
         });
+        cx.run_until_parked();
+        assert!(!uncommitted(&panel, cx).contains(&PathBuf::from(PALETTE)));
+        panel.read_with(cx, |panel, _| assert!(panel.menu.key().is_none()));
     }
 
     #[gpui::test]
     async fn a_file_no_commit_has_is_offered_for_deletion(cx: &mut TestAppContext) {
         let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
+        let panel = in_view(&view, cx);
         let new = "crates/components/src/palette/row.rs";
-        view.update_in(cx, |view, window, cx| {
-            view.open_file_menu(new.into(), Point::default(), window, cx)
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_file_menu(new.into(), Point::default(), window, cx)
         });
-        assert_eq!(labels(&view, cx), ["Delete file", "Copy path"]);
+        assert_eq!(labels(&panel, cx), ["Delete file", "Copy path"]);
     }
 
     /// Harbor's sample is partway through a merge, where Git's stash would end the merge.
     #[gpui::test]
     async fn a_merge_left_to_finish_offers_no_discard(cx: &mut TestAppContext) {
         let (view, _, cx) = project_window("~/code/harbor".into(), cx).await;
-        right_click_a_file(&view, cx);
-        assert_eq!(labels(&view, cx), ["Copy path"]);
+        let panel = in_view(&view, cx);
+        right_click_a_file(&panel, cx);
+        assert_eq!(labels(&panel, cx), ["Copy path"]);
         assert!(cx.debug_bounds("Stash").is_none(), "More is offered");
     }
 
     #[gpui::test]
     async fn the_newest_commit_alone_offers_amend_and_undo(cx: &mut TestAppContext) {
         let (view, _, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
+        let panel = in_view(&view, cx);
         let rem = cx.update(|window, _| window.rem_size());
         let at = |y: f32| point(theme::dp(150.).to_pixels(rem), theme::dp(y).to_pixels(rem));
         // Down the panel: the files' rows open their own menu, then the newest commit's opens,
@@ -328,11 +342,11 @@ mod tests {
             cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
             cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
             cx.run_until_parked();
-            if view.read_with(cx, |view, _| view.commit_menu_open()) {
+            if panel.read_with(cx, |panel, _| panel.commit_menu_open()) {
                 opened_on_commit.push(step);
-                assert_eq!(labels(&view, cx), ["Amend commit…", "Undo commit"]);
-                view.update_in(cx, |view, window, cx| {
-                    PopoverHost::<ChangesMenu>::close_popover(view, window, cx)
+                assert_eq!(labels(&panel, cx), ["Amend commit…", "Undo commit"]);
+                panel.update_in(cx, |panel, window, cx| {
+                    PopoverHost::<ChangesMenu>::close_popover(panel, window, cx)
                 });
             }
         }
@@ -343,11 +357,11 @@ mod tests {
         assert_eq!(rows.count(), 0, "more than one commit's row opened it");
         assert!(opened_on_commit.len() <= 5, "a row is 30 dp tall");
 
-        view.update_in(cx, |view, window, cx| {
-            view.open_commit_menu(Point::default(), window, cx);
-            view.pick_changes_menu(0, window, cx)
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_commit_menu(Point::default(), window, cx);
+            panel.pick_changes_menu(0, window, cx)
         });
-        assert!(view.read_with(cx, |view, cx| view.amending(cx).is_some()));
+        assert!(panel.read_with(cx, |panel, cx| panel.amending(cx).is_some()));
     }
 
     /// Harbor's merge, committed once its conflicted files are staged, is a merge commit.
@@ -355,12 +369,13 @@ mod tests {
     #[gpui::test]
     async fn a_merge_commit_offers_amend_but_not_undo(cx: &mut TestAppContext) {
         let (view, projects, cx) = project_window("~/code/harbor".into(), cx).await;
+        let panel = in_view(&view, cx);
         let harbor = Path::new("~/code/harbor");
-        let conflicted: Vec<_> = uncommitted(&view, cx)
+        let conflicted: Vec<_> = uncommitted(&panel, cx)
             .into_iter()
             .filter(|path| {
-                view.read_with(cx, |view, cx| {
-                    let changes = view.changes(cx);
+                panel.read_with(cx, |panel, cx| {
+                    let changes = panel.changes(cx);
                     changes.file(path).is_some_and(|file| file.is_conflicted())
                 })
             })
@@ -376,33 +391,36 @@ mod tests {
         });
         commit.await.unwrap();
         cx.run_until_parked();
-        let merge = view.read_with(cx, |view, cx| view.changes(cx).commits[0].clone());
+        let merge = panel.read_with(cx, |panel, cx| panel.changes(cx).commits[0].clone());
         assert!(merge.merge);
 
-        view.update_in(cx, |view, window, cx| {
-            view.open_commit_menu(Point::default(), window, cx)
+        panel.update_in(cx, |panel, window, cx| {
+            panel.open_commit_menu(Point::default(), window, cx)
         });
-        assert_eq!(labels(&view, cx), ["Amend commit…"]);
-        view.update_in(cx, |view, window, cx| {
-            PopoverHost::<ChangesMenu>::close_popover(view, window, cx);
-            view.undo_last_commit(window, cx)
+        assert_eq!(labels(&panel, cx), ["Amend commit…"]);
+        panel.update_in(cx, |panel, window, cx| {
+            PopoverHost::<ChangesMenu>::close_popover(panel, window, cx);
+            panel.undo_last_commit(window, cx)
         });
         cx.run_until_parked();
-        let newest = view.read_with(cx, |view, cx| view.changes(cx).commits[0].sha.clone());
+        let newest = panel.read_with(cx, |panel, cx| panel.changes(cx).commits[0].sha.clone());
         assert_eq!(newest, merge.sha, "it undid the merge");
     }
 
     #[gpui::test]
     async fn the_more_button_offers_to_stash_or_discard_everything(cx: &mut TestAppContext) {
         let (view, projects, cx) = project_window(fixtures::TARKKA_ROOT.into(), cx).await;
+        let panel = in_view(&view, cx);
         let more = cx.debug_bounds("Stash").expect("More isn't drawn");
         click(cx, more.center());
         cx.run_until_parked();
-        assert_eq!(labels(&view, cx), ["Stash changes", "Discard all changes"]);
+        assert_eq!(labels(&panel, cx), ["Stash changes", "Discard all changes"]);
 
-        view.update_in(cx, |view, window, cx| view.pick_changes_menu(1, window, cx));
+        panel.update_in(cx, |panel, window, cx| {
+            panel.pick_changes_menu(1, window, cx)
+        });
         cx.run_until_parked();
-        assert_eq!(uncommitted(&view, cx), Vec::<PathBuf>::new());
+        assert_eq!(uncommitted(&panel, cx), Vec::<PathBuf>::new());
         let discards = projects.read_with(cx, |projects, cx| {
             let state = projects.read_worktree(Path::new(fixtures::TARKKA_ROOT), cx);
             state.unwrap().discarded().count()

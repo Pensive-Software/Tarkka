@@ -76,7 +76,7 @@ impl ProjectView {
             if let Some(row) = &mut this.files_panel.new_file {
                 row.refused = Tone::Neutral;
             }
-            this.clear_notice(Control::NewFile);
+            this.clear_notice(Control::NewFile, cx);
             cx.notify();
         });
         let left = cx.on_blur(&focus, window, |this, _, cx| this.cancel_new_file(cx));
@@ -152,7 +152,7 @@ impl ProjectView {
 
     fn cancel_new_file(&mut self, cx: &mut Context<Self>) {
         if self.files_panel.new_file.take().is_some() {
-            self.clear_notice(Control::NewFile);
+            self.clear_notice(Control::NewFile, cx);
             cx.notify();
         }
     }
@@ -185,7 +185,7 @@ impl ProjectView {
             })
             // Not the menu for the space under the rows, which a right click would otherwise reach.
             .on_secondary_click(|_, _, _| {})
-            .when_some(self.notice_on(Control::NewFile), |field, notice| {
+            .when_some(self.notice_on(Control::NewFile, cx), |field, notice| {
                 field.below(notices::tooltip(notice))
             });
         div()

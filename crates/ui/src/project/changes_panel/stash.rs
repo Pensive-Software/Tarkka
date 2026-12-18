@@ -6,8 +6,8 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 use model::{Changes, Notice, Restore};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{Control, Panel, ProjectView};
-use crate::{root::ShowStashes, view_callback};
+use super::{ChangesEvent, ChangesPanel};
+use crate::{project::Control, root::ShowStashes, view_callback};
 
 /// What's done with a stash once it's made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -20,7 +20,7 @@ pub enum StashVerb {
 }
 
 impl StashVerb {
-    pub(super) fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             StashVerb::Pop => "Pop stash",
             StashVerb::Apply => "Apply stash",
@@ -29,11 +29,9 @@ impl StashVerb {
     }
 }
 
-impl ProjectView {
-    /// Stashes every uncommitted change, or says there's nothing to stash. The Changes panel
-    /// shows, since its Stash button reports how it went.
+impl ChangesPanel {
+    /// Stashes every uncommitted change, or says there's nothing to stash.
     pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
-        self.show_panel(Panel::Changes, cx);
         let read = self.worktree_state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
@@ -41,7 +39,7 @@ impl ProjectView {
         self.run_git(
             Control::Stash,
             |projects, worktree, cx| projects.stash(worktree, cx),
-            |this, (), cx| this.close_gone_files(cx),
+            |_, (), cx| cx.emit(ChangesEvent::UncommittedTaken),
             cx,
         );
     }
@@ -65,12 +63,7 @@ impl ProjectView {
         self.run_git(
             control,
             move |projects, worktree, cx| projects.restore_stash(worktree, sha, restore, cx),
-            |this, _, cx| {
-                if this.selected().is_none() {
-                    this.select_first(cx);
-                    this.show_selected(cx);
-                }
-            },
+            |_, _, cx| cx.emit(ChangesEvent::StashRestored),
             cx,
         );
     }
@@ -87,7 +80,7 @@ impl ProjectView {
         };
         let count = 1 + on_branch.count();
         let sha = newest.sha.clone();
-        let control = match self.notice.shown().map(|(control, _)| control) {
+        let control = match self.notice.read(cx).shown().map(|(control, _)| control) {
             Some(control @ Control::Stashed(_)) => control,
             _ => Control::Stashed(StashVerb::Pop),
         };
@@ -131,12 +124,12 @@ impl ProjectView {
                     ),
             )
             .when(
-                changes.can_apply_stash() || self.notice.on(control).is_some(),
+                changes.can_apply_stash() || self.notice_on(control, cx).is_some(),
                 |row| {
                     row.child(
                         self.with_notice(
                             control,
-                            self.result_button("pop", control, "Pop")
+                            self.result_button("pop", control, "Pop", cx)
                                 .style(ButtonStyle::Outline)
                                 .small()
                                 .busy(busy)

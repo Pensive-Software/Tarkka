@@ -1,0 +1,194 @@
+//! The Git work behind the panel's controls: whether it's running, starting it, and the notice on
+//! the control that says how it went.
+
+use std::path::Path;
+
+use components::Button;
+use gpui::{Anchor, App, Context, Entity, SharedString, Task, anchored, deferred, div, prelude::*};
+use model::{Finished, GitWork, Notice, Operation, Projects, Severity};
+
+use super::ChangesPanel;
+use crate::project::{Control, show_notice};
+
+impl ChangesPanel {
+    /// Fetches, pulls or pushes, as the header's buttons and the palette do.
+    pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
+        let sync = match control {
+            Control::Fetch => Projects::fetch,
+            Control::Pull => Projects::pull,
+            Control::Push => Projects::push,
+            _ => return,
+        };
+        self.run_git(control, sync, |_, (), _| {}, cx);
+    }
+
+    /// Whether Git work `control` starts is running in this worktree, from any window.
+    pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
+        let starts = |work: &GitWork| Control::starting(*work) == control;
+        GitWork::ALL.into_iter().filter(starts).any(|work| {
+            let operation = Operation::git(&self.worktree, work);
+            self.projects.read(cx).running(&operation)
+        })
+    }
+
+    /// Starts the Git work `start` begins for `control`, unless it's already running. Projects
+    /// runs it to the end, and the control shows busy until then. If this panel is still here
+    /// once Git did it, `done` runs. How it went shows through [`Self::finished`].
+    pub(super) fn run_git<T: 'static>(
+        &mut self,
+        control: Control,
+        start: impl FnOnce(&mut Projects, &Path, &mut Context<Projects>) -> Task<anyhow::Result<T>>,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_running(control, cx) || !self.trusted_or_ask(cx) {
+            return;
+        }
+        self.notice.update(cx, |notice, _| notice.clear(control));
+        let worktree = self.worktree.clone();
+        let run = self
+            .projects
+            .update(cx, |projects, cx| start(projects, &worktree, cx));
+        cx.spawn(async move |this, cx| {
+            if let Ok(value) = run.await {
+                this.update(cx, |this, cx| done(this, value, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Shows how Git work in this worktree went on the control that starts it, whichever window
+    /// started it.
+    pub(super) fn finished(
+        &mut self,
+        _: Entity<Projects>,
+        finished: &Finished,
+        cx: &mut Context<Self>,
+    ) {
+        let Operation::Git { worktree, work } = &finished.operation else {
+            return;
+        };
+        if *worktree == self.worktree {
+            self.show_notice(Control::starting(*work), finished.notice.clone(), cx);
+        }
+    }
+
+    /// Shows `notice` beside `control` for a while.
+    pub(super) fn show_notice(&self, control: Control, notice: Notice, cx: &mut App) {
+        show_notice(&self.notice, control, notice, cx);
+    }
+
+    /// The notice on `control`, if it shows one.
+    pub(super) fn notice_on<'a>(&self, control: Control, cx: &'a App) -> Option<&'a Notice> {
+        self.notice.read(cx).on(control)
+    }
+
+    /// Lets go of the claims the last frame made, for a window that no longer draws this panel.
+    pub(crate) fn release_claims(&mut self) {
+        self.claims.get_mut().clear();
+    }
+
+    /// The button for `control`, saying `rest` unless how its last use went shows on it.
+    pub(super) fn result_button(
+        &self,
+        id: &'static str,
+        control: Control,
+        rest: impl Into<SharedString>,
+        cx: &App,
+    ) -> Button {
+        let tone = self.notice.read(cx).tone(control);
+        Button::new(id, self.result_label(control, rest, cx)).outcome(tone)
+    }
+
+    /// What `control` says: `rest`, unless how its last use went shows on it.
+    pub(super) fn result_label(
+        &self,
+        control: Control,
+        rest: impl Into<SharedString>,
+        cx: &App,
+    ) -> SharedString {
+        let notices = self.notice.read(cx);
+        let notice = notices.on(control);
+        let severity = notice.map(|notice| notice.severity);
+        // In the notice's own words, since a control can start more than one kind of work. Only
+        // the failure whose tooltip shows says so, so two fit side by side.
+        let says = match severity {
+            Some(Severity::Success) => true,
+            Some(Severity::Error) => control.work().is_some() && notices.says_why(control),
+            _ => false,
+        };
+        match notice.filter(|_| says) {
+            Some(notice) => notice.title.clone(),
+            None => rest.into(),
+        }
+    }
+
+    /// `control` with its notice in a tooltip, right-aligned above it at the foot of the panel or
+    /// beside it in a row. The header's controls share [`Self::header_tooltip`]. Drawing it
+    /// claims the results it shows.
+    pub(super) fn with_notice(
+        &self,
+        control: Control,
+        element: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        if self.claiming.get() {
+            let projects = self.projects.read(cx);
+            let claims = control
+                .shows()
+                .into_iter()
+                .map(|work| projects.claim(&self.worktree, work));
+            self.claims.borrow_mut().extend(claims);
+        }
+        let notice = self
+            .notice
+            .read(cx)
+            .tooltip(control)
+            .filter(|_| !control.in_header());
+        div()
+            .id(SharedString::from(format!("notice-{control:?}")))
+            .debug_selector(|| format!("{control:?}"))
+            .relative()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                this.notice.update(cx, |notice, cx| {
+                    notice.hover(control, *hovered);
+                    cx.notify();
+                });
+            }))
+            .child(element)
+            .children(notice.map(|tooltip| {
+                div()
+                    .absolute()
+                    .right_0()
+                    .map(|anchor| {
+                        if control == Control::Commit {
+                            anchor.bottom_full().mb_1()
+                        } else {
+                            anchor.top_full().mt_1()
+                        }
+                    })
+                    .child(deferred(tooltip).priority(1))
+            }))
+    }
+
+    /// The tooltip of the header control that says why, under the header's right edge, so it
+    /// stays in the panel however tight the header is.
+    pub(super) fn header_tooltip(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let notices = self.notice.read(cx);
+        let says_why = |control: Control| control.in_header() && notices.says_why(control);
+        let (control, _) = notices.newest(says_why)?;
+        let tooltip = notices.tooltip(control)?;
+        Some(
+            div().absolute().right_2().top_full().mt_1().child(
+                // A tooltip wider than the panel reaches over the rail, but never past the window.
+                deferred(
+                    anchored()
+                        .anchor(Anchor::TopRight)
+                        .snap_to_window()
+                        .child(tooltip),
+                )
+                .priority(1),
+            ),
+        )
+    }
+}

@@ -14,6 +14,7 @@ use theme::{DensityPreset, Theme};
 
 use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
+    changes_panel::ChangesPanel,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
     side_panel::NARROWEST,
@@ -38,14 +39,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(untouched, window, cx)
         }),
         mock_window::mock("project", "all_staged", |window, cx| {
-            framed(|view, _, cx| view.set_all_staged(true, cx), window, cx)
+            framed_panel(|panel, _, cx| panel.set_all_staged(true, cx), window, cx)
         }),
         mock_window::mock("project", "nothing_staged", |window, cx| {
-            framed(|view, _, cx| view.set_all_staged(false, cx), window, cx)
+            framed_panel(|panel, _, cx| panel.set_all_staged(false, cx), window, cx)
         }),
         mock_window::mock("project", "uncommitted_folded", |window, cx| {
-            framed(
-                |view, _, cx| view.set_uncommitted_open(false, cx),
+            framed_panel(
+                |panel, _, cx| panel.set_uncommitted_open(false, cx),
                 window,
                 cx,
             )
@@ -54,22 +55,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     view.set_panel_width(NARROWEST);
-                    view.set_uncommitted_open(false, cx)
+                    (view.changes_panel)
+                        .update(cx, |panel, cx| panel.set_uncommitted_open(false, cx))
                 },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "commit_open", |window, cx| {
-            framed(
-                |view, _, cx| view.toggle_commit("5e35ea9".into(), cx),
+            framed_panel(
+                |panel, _, cx| panel.toggle_commit("5e35ea9".into(), cx),
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "earlier_expanded", |window, cx| {
-            framed(
-                |view, _, cx| view.set_earlier_expanded(true, cx),
+            framed_panel(
+                |panel, _, cx| panel.set_earlier_expanded(true, cx),
                 window,
                 cx,
             )
@@ -82,17 +84,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     (view.projects).update(cx, |projects, cx| {
                         projects.set_merges_shown(project, false, cx)
                     });
-                    view.set_earlier_expanded(true, cx);
+                    (view.changes_panel)
+                        .update(cx, |panel, cx| panel.set_earlier_expanded(true, cx));
                 },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "hovering_a_file", |window, cx| {
-            framed(|view, _, cx| view.show_path(1, cx), window, cx)
+            framed_panel(|panel, _, cx| panel.show_path(1, cx), window, cx)
         }),
         mock_window::mock("project", "path_copied", |window, cx| {
-            framed(|view, _, cx| view.show_copied(1, cx), window, cx)
+            framed_panel(|panel, _, cx| panel.show_copied(1, cx), window, cx)
         }),
         mock_window::mock("project", "syncing", |window, cx| {
             framed(
@@ -212,32 +215,32 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("project", "file_menu", |window, cx| {
-            framed(
-                |view, window, cx| {
+            framed_panel(
+                |panel, window, cx| {
                     let at = at(window, 150., 142.);
                     let path = "crates/components/src/palette.rs";
-                    view.show_changes_menu(Some(path), at, Some(0), window, cx)
+                    panel.show_changes_menu(Some(path), at, Some(0), window, cx)
                 },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "file_menu_on_new_file", |window, cx| {
-            framed(
-                |view, window, cx| {
+            framed_panel(
+                |panel, window, cx| {
                     let at = at(window, 150., 172.);
                     let path = "crates/components/src/palette/row.rs";
-                    view.show_changes_menu(Some(path), at, None, window, cx)
+                    panel.show_changes_menu(Some(path), at, None, window, cx)
                 },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "more_menu", |window, cx| {
-            framed(
-                |view, window, cx| {
+            framed_panel(
+                |panel, window, cx| {
                     let at = at(window, 232., 110.);
-                    view.show_changes_menu(None, at, Some(1), window, cx)
+                    panel.show_changes_menu(None, at, Some(1), window, cx)
                 },
                 window,
                 cx,
@@ -257,10 +260,10 @@ pub(crate) fn mocks() -> Vec<Mock> {
             discarded(|file| file.name() == "palette.rs", window, cx)
         }),
         mock_window::mock("project", "commit_menu", |window, cx| {
-            framed(
-                |view, window, cx| {
+            framed_panel(
+                |panel, window, cx| {
                     let at = at(window, 190., 388.);
-                    view.show_commit_menu(at, Some(0), window, cx)
+                    panel.show_commit_menu(at, Some(0), window, cx)
                 },
                 window,
                 cx,
@@ -292,15 +295,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 TARKKA,
                 |view, window, cx| {
                     view.start_amend(window, cx);
-                    view.show_rewrite_warning(Rewrite::Amend, window, cx)
+                    let panel = view.changes_panel.clone();
+                    panel.update(cx, |panel, cx| {
+                        panel.show_rewrite_warning(Rewrite::Amend, window, cx)
+                    })
                 },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "tree_layout", |window, cx| {
-            framed(
-                |view, _, cx| view.set_layout(FileLayout::Tree, cx),
+            framed_panel(
+                |panel, _, cx| panel.set_layout(FileLayout::Tree, cx),
                 window,
                 cx,
             )
@@ -308,8 +314,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "symbol_layout", |window, cx| {
             framed(
                 |view, _, cx| {
-                    view.set_layout(FileLayout::Symbols, cx);
-                    view.select_symbol(1, cx);
+                    let panel = view.changes_panel.clone();
+                    panel.update(cx, |panel, cx| panel.set_layout(FileLayout::Symbols, cx));
+                    // Once the view hears of the layout, which takes back any symbol picked.
+                    let view = cx.entity();
+                    cx.defer(move |cx| view.update(cx, |view, cx| view.select_symbol(1, cx)));
                 },
                 window,
                 cx,
@@ -504,7 +513,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         // Pull pressed on a branch that has diverged. Rebase can't start over uncommitted files.
         mock_window::mock("project", "pull_menu", |window, cx| {
-            framed(|view, _, cx| view.show_pull_menu(Some(0), cx), window, cx)
+            framed_panel(|panel, _, cx| panel.show_pull_menu(Some(0), cx), window, cx)
         }),
         // A pull that rebases stopped on a conflict. Abort stands where Pull was, and the commit
         // box continues the rebase with the commit's own message.
@@ -539,7 +548,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // Abort pressed once, which asks before it aborts.
         mock_window::mock("project", "abort_armed", |window, cx| {
             let arm = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
-                view.arm_abort(cx)
+                (view.changes_panel).update(cx, |panel, cx| panel.arm_abort(cx))
             };
             framed_on(fixtures::rebasing_projects(cx), HARBOR, arm, window, cx)
         }),
@@ -853,11 +862,23 @@ fn discarded(files: fn(&FileChange) -> bool, window: &mut Window, cx: &mut App) 
     framed_on(projects, TARKKA, untouched, window, cx)
 }
 
+/// [`framed`] with its Changes panel set up by `setup`.
+fn framed_panel(
+    setup: fn(&mut ChangesPanel, &mut Window, &mut Context<ChangesPanel>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let in_panel = move |view: &mut ProjectView, window: &mut Window, cx: &mut Context<_>| {
+        (view.changes_panel).update(cx, |panel, cx| setup(panel, window, cx))
+    };
+    framed_on(fixtures::projects(cx), TARKKA, in_panel, window, cx)
+}
+
 /// [`framed`] on `projects`, a variation on the samples, showing `project`.
 fn framed_on(
     projects: Projects,
     project: ProjectId,
-    setup: fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
+    setup: impl FnOnce(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
