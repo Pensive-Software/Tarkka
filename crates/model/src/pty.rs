@@ -1,6 +1,6 @@
-//! The trait that PTY backends implement: a shell running with a terminal of its own, which
-//! Tarkka talks to in raw bytes. Turning those bytes into a grid of cells is the emulator's job,
-//! not the backend's.
+//! The trait that PTY backends implement: a shell, or a command it runs, with a terminal of its
+//! own, which Tarkka talks to in raw bytes. Turning those bytes into a grid of cells is the
+//! emulator's job, not the backend's.
 
 use std::{fmt::Debug, path::Path};
 
@@ -19,6 +19,10 @@ pub trait PtyBackend: Send + Sync + Debug {
     /// Starts the user's shell in `folder` with a terminal of `size`. Fails if `folder` isn't a
     /// folder, rather than starting somewhere else.
     fn shell(&self, folder: &Path, size: GridSize) -> Result<Pty>;
+
+    /// Has the user's shell run `command` in `folder`, as [`Self::shell`] starts it, and exit
+    /// with the command's exit code.
+    fn run(&self, folder: &Path, command: &str, size: GridSize) -> Result<Pty>;
 }
 
 /// A program running with a terminal of its own.

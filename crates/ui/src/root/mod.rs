@@ -8,6 +8,7 @@ mod mock_mode;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod removal;
+mod run_button;
 mod screen;
 mod terminal_button;
 #[cfg(test)]
@@ -19,9 +20,7 @@ use std::{
     time::Duration,
 };
 
-use components::{
-    RunAction, RunButton, RunChoice, Spinner, TitleBar, TitleBarProject, TrustDialog,
-};
+use components::{Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
     PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -29,7 +28,7 @@ use gpui::{
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
-use screen::{Launch, Screen, ShownProject, ShownSettings};
+use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
@@ -49,7 +48,7 @@ use crate::{
     rail_gear::GearClicked,
     settings::{SettingsEvent, SettingsView},
     shortcut::shortcut,
-    view_callback, view_callback_with,
+    view_callback,
     window_frame::{draws_window_controls, window_frame},
 };
 
@@ -114,6 +113,8 @@ pub struct Tarkka {
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
+    /// Redraws the window each second while the Run button shows a run going.
+    run_clock: Option<Task<()>>,
     /// The Terminal button's menu or the Run button's picker.
     button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
@@ -215,6 +216,7 @@ impl Tarkka {
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
+            run_clock: None,
             button_menu: Popover::default(),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
@@ -869,62 +871,6 @@ impl Tarkka {
             })
     }
 
-    /// The Run button for the `shown` project's saved configurations. In a repository that isn't trusted,
-    /// running asks for trust. Nothing runs them yet, so otherwise running answers with a
-    /// notice.
-    fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
-        let project = shown.id;
-        let choices: Vec<RunChoice> = self
-            .projects
-            .read(cx)
-            .run_configs(project)
-            .iter()
-            .map(|config| RunChoice {
-                name: config.name.clone().into(),
-                command: config.command.clone().into(),
-            })
-            .collect();
-        let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
-        RunButton::new(choices, selected)
-            .opened(self.button_menu.opened(&ButtonMenu::Run))
-            .on_open(view_callback(cx, |this: &mut Self, window, cx| {
-                this.open_popover(ButtonMenu::Run, window, cx)
-            }))
-            .on_close(popover::dismiss(cx))
-            .notice(
-                self.run_notice
-                    .tooltip(RunControl)
-                    .map(IntoElement::into_any_element),
-            )
-            .outcome(self.run_notice.tone(RunControl))
-            .on_action(view_callback_with(
-                cx,
-                move |this: &mut Self, action: RunAction, window, cx| {
-                    let runs = matches!(action, RunAction::Run | RunAction::Restart);
-                    if runs && this.projects.read(cx).untrusted(project) {
-                        return this.ask_trust(window, cx);
-                    }
-                    let notice = match action {
-                        RunAction::Choose(index) => {
-                            if let Some(shown) = this.screen.project_mut() {
-                                shown.run_choice = index;
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        RunAction::EditConfigs => Notice::not_wired("Editing run configurations"),
-                        RunAction::OpenLog => Notice::not_wired("The run log"),
-                        RunAction::Run | RunAction::Stop | RunAction::Restart => {
-                            Notice::not_wired("Run")
-                        }
-                    };
-                    this.run_notice
-                        .show(RunControl, notice, |this| &mut this.run_notice, cx);
-                    cx.notify();
-                },
-            ))
-    }
-
     /// The palette at a fixed height, so centering it keeps the search field still as results
     /// change.
     fn palette_slot(&self) -> impl IntoElement {
@@ -998,6 +944,7 @@ impl Render for Tarkka {
         scope.show_in(window, cx);
         theme::install(scope, cx);
         window.set_rem_size(theme::rem_size(window, cx));
+        self.keep_run_time(cx);
         let mut project_drawn = false;
         let screen = match self.mock_screen(window, cx) {
             Some(mocks) => {

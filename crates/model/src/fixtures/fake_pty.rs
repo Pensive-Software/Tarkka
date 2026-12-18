@@ -1,6 +1,7 @@
 //! A PTY backend whose shell is a script, so tests and mocks run one with no process. It echoes
-//! what's typed as a terminal does, other control keys as `^G` and the like, and knows `echo`, `pwd`, `stty size` and `exit`, and prints a
-//! sample run with a failing test for `cargo test`.
+//! what's typed as a terminal does, other control keys as `^G` and the like, and knows `echo`,
+//! `pwd`, `stty size` and `exit`. It prints a sample run with a failing test for `cargo test`, and
+//! for `cargo run` an app that keeps running, or panics with `--features demo`.
 
 use std::{
     path::{Path, PathBuf},
@@ -41,6 +42,24 @@ test result: \x1b[31mFAILED\x1b[0m. 3 passed; 1 failed; 0 ignored; 0 measured; 4
 \x1b[1;31merror\x1b[0m: test failed, to rerun pass `-p components --lib`\r
 ";
 
+/// What `cargo run` prints before the app is up.
+const CARGO_RUN: &str = "\
+\x1b[1;32m   Compiling\x1b[0m model v0.1.0 (~/Projects/tarkka/crates/model)\r
+\x1b[1;32m   Compiling\x1b[0m ui v0.1.0 (~/Projects/tarkka/crates/ui)\r
+\x1b[1;32m   Compiling\x1b[0m tarkka v0.1.0 (~/Projects/tarkka/crates/tarkka)\r
+\x1b[1;32m    Finished\x1b[0m `dev` profile [unoptimized + debuginfo] target(s) in 38.12s\r
+\x1b[1;32m     Running\x1b[0m `target/debug/tarkka`\r
+\x1b[90m[2026-12-16T18:02:11Z INFO  tarkka] opening 3 projects\x1b[0m\r
+";
+
+/// What the demo prints as it fails.
+const DEMO_PANIC: &str = "\
+\r
+thread 'main' panicked at crates/ui/src/root/mod.rs:412:18:\r
+called `Option::unwrap()` on a `None` value\r
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\r
+";
+
 /// Starts shells only in the folders it knows, the sample main worktrees unless it's made with
 /// others.
 #[derive(Debug)]
@@ -62,6 +81,28 @@ impl FakePty {
 
 impl PtyBackend for FakePty {
     fn shell(&self, folder: &Path, size: GridSize) -> Result<Pty> {
+        let (shell, events) = self.start(folder, size)?;
+        shell.print(PROMPT);
+        Ok(running(shell, events))
+    }
+
+    fn run(&self, folder: &Path, command: &str, size: GridSize) -> Result<Pty> {
+        let (mut shell, events) = self.start(folder, size)?;
+        let (output, outcome) = shell.answer(command.trim());
+        shell.print(&output);
+        if let Outcome::Exits(code) | Outcome::ExitsShell(code) = outcome {
+            shell.exit(Exit { code, signal: None });
+        }
+        Ok(running(shell, events))
+    }
+}
+
+impl FakePty {
+    fn start(
+        &self,
+        folder: &Path,
+        size: GridSize,
+    ) -> Result<(Shell, mpsc::UnboundedReceiver<PtyEvent>)> {
         if !self.folders.iter().any(|known| known == folder) {
             return Err(
                 FixtureGap(format!("The samples have no folder {}", folder.display())).into(),
@@ -74,12 +115,15 @@ impl PtyBackend for FakePty {
             line: String::new(),
             events: Some(events),
         };
-        shell.print(PROMPT);
-        Ok(Pty {
-            program: "zsh".into(),
-            process: Box::new(FakeProcess(Mutex::new(shell))),
-            events: received,
-        })
+        Ok((shell, received))
+    }
+}
+
+fn running(shell: Shell, events: mpsc::UnboundedReceiver<PtyEvent>) -> Pty {
+    Pty {
+        program: "zsh".into(),
+        process: Box::new(FakeProcess(Mutex::new(shell))),
+        events,
     }
 }
 
@@ -120,6 +164,15 @@ impl Drop for FakeProcess {
     }
 }
 
+/// How a command the sample shell runs ends.
+enum Outcome {
+    Exits(u32),
+    /// As `exit` does, which ends an interactive shell too.
+    ExitsShell(u32),
+    /// As a server or an app does, until it's stopped.
+    KeepsRunning,
+}
+
 struct Shell {
     folder: PathBuf,
     size: GridSize,
@@ -156,25 +209,42 @@ impl Shell {
     }
 
     fn run(&mut self, command: &str) {
+        let (output, outcome) = self.answer(command);
+        self.print(&output);
+        match outcome {
+            Outcome::ExitsShell(code) => self.exit(Exit { code, signal: None }),
+            _ => self.print(PROMPT),
+        }
+    }
+
+    /// What `command` prints, and how it ends.
+    fn answer(&self, command: &str) -> (String, Outcome) {
         let (name, rest) = command.split_once(' ').unwrap_or((command, ""));
-        let answer = match name {
-            "" => String::new(),
-            "exit" => {
-                return self.exit(Exit {
-                    code: 0,
-                    signal: None,
-                });
-            }
-            "echo" => format!("{rest}\r\n"),
-            "pwd" => format!("{}\r\n", self.folder.display()),
-            "stty" if rest == "size" => format!("{} {}\r\n", self.size.rows, self.size.cols),
-            "cargo" if rest.starts_with("test") => CARGO_TEST.into(),
-            _ => format!(
-                "{name}: the sample shell only knows echo, pwd, stty size, cargo test and exit\r\n"
+        match name {
+            "" => (String::new(), Outcome::Exits(0)),
+            "exit" => (
+                String::new(),
+                Outcome::ExitsShell(rest.parse().unwrap_or(0)),
             ),
-        };
-        self.print(&answer);
-        self.print(PROMPT);
+            "echo" => (format!("{rest}\r\n"), Outcome::Exits(0)),
+            "pwd" => (format!("{}\r\n", self.folder.display()), Outcome::Exits(0)),
+            "stty" if rest == "size" => {
+                let size = format!("{} {}\r\n", self.size.rows, self.size.cols);
+                (size, Outcome::Exits(0))
+            }
+            "cargo" if rest.starts_with("test") => (CARGO_TEST.into(), Outcome::Exits(101)),
+            "cargo" if rest.starts_with("run") && rest.contains("--features demo") => {
+                (format!("{CARGO_RUN}{DEMO_PANIC}"), Outcome::Exits(101))
+            }
+            "cargo" if rest.starts_with("run") => (CARGO_RUN.into(), Outcome::KeepsRunning),
+            _ => {
+                let unknown = format!(
+                    "{name}: the sample shell only knows echo, pwd, stty size, cargo test, cargo \
+                     run and exit\r\n"
+                );
+                (unknown, Outcome::Exits(127))
+            }
+        }
     }
 
     fn print(&self, text: &str) {

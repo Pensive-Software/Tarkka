@@ -11,7 +11,7 @@ mod project_files;
 mod trust_sync;
 
 use gpui::{App, AppContext};
-use model::{Notices, Terminals};
+use model::{Notices, Runs, Terminals};
 
 #[cfg(all(target_family = "wasm", not(feature = "demo")))]
 compile_error!("the browser build is a demo build: build it with `--features demo`");
@@ -49,6 +49,8 @@ fn main() {
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
             let projects = cx.new(|cx| projects(cx));
+            let runs = cx.new(|_| Runs::new(pty.clone()));
+            Runs::set_global(runs, cx);
             let terminals = cx.new(|_| Terminals::new(pty));
             Terminals::set_global(terminals, cx);
             match config {
