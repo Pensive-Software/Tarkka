@@ -278,6 +278,8 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(test)]
+        crate::test_support::check_whole_window();
         let focus_handle = cx.focus_handle();
         let notice = cx.new(|_| ControlNotice::default());
         let changes_panel = cx.new(|cx| {
@@ -1144,169 +1146,28 @@ impl Render for ProjectView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{
-        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
-        VisualTestContext, point,
-    };
-
+    use gpui::{TestAppContext, VisualTestContext};
     use model::{
-        GitBackend, Origin,
-        fixtures::{self, FakeGit, TARKKA, TARKKA_ROOT},
+        GitBackend as _,
+        fixtures::{self, FakeGit, TARKKA_ROOT},
     };
 
-    use super::{split::Side, tree_menu::TreeMenu, *};
+    use super::*;
     use crate::{
-        popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
+        test_support::{ProjectWindow, allow_whole_window},
+        text_editing::TextEditing as _,
     };
 
     /// A window on the tarkka sample's view, with the fake Git it reads.
     async fn project_window(cx: &mut TestAppContext) -> ProjectWindow<'_> {
-        project_window_on(FakeGit::default(), cx).await
+        crate::test_support::project_window_on(FakeGit::default(), TARKKA_ROOT, cx).await
     }
 
-    /// [`project_window`] reading `git`.
-    async fn project_window_on(git: FakeGit, cx: &mut TestAppContext) -> ProjectWindow<'_> {
-        crate::test_support::project_window_on(git, TARKKA_ROOT, cx).await
-    }
-
-    fn changes(projects: &Entity<Projects>, cx: &mut VisualTestContext) -> Arc<Changes> {
-        projects.read_with(cx, |projects, cx| {
-            projects
-                .changes(Path::new(TARKKA_ROOT), cx)
-                .unwrap()
-                .clone()
-        })
-    }
-
-    #[gpui::test]
-    async fn dragging_the_panel_edge_resizes_it_and_a_double_click_resets_it(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let width = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.panel_width());
-        let rem = cx.update(|window, _| window.rem_size());
-        let edge = cx.debug_bounds("panel-edge").unwrap();
-        let start = edge.center();
-        let farther = |by: f32| start + point(theme::dp(by).to_pixels(rem), Pixels::ZERO);
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-        // The first move past GPUI's threshold starts the drag, and the next moves the edge.
-        cx.simulate_mouse_move(farther(10.), MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_move(farther(40.), MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_up(farther(40.), MouseButton::Left, Modifiers::none());
-        let moved = farther(40.).x - edge.right();
-        assert_eq!(width(cx), PANEL + Dp::from_pixels(moved, rem));
-
-        let edge = cx.debug_bounds("panel-edge").unwrap().center();
-        for click_count in [1, 2] {
-            cx.simulate_event(MouseDownEvent {
-                position: edge,
-                button: MouseButton::Left,
-                modifiers: Modifiers::none(),
-                click_count,
-                first_mouse: false,
-            });
-            cx.simulate_event(MouseUpEvent {
-                position: edge,
-                button: MouseButton::Left,
-                modifiers: Modifiers::none(),
-                click_count,
-            });
-        }
-        assert_eq!(width(cx), PANEL);
-    }
-
-    fn editor_mode(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Mode {
-        view.read_with(cx, |view, cx| view.half.editor.read(cx).mode())
-    }
-
-    fn open_from_files(view: &Entity<ProjectView>, cx: &mut VisualTestContext) {
-        view.update(cx, |view, cx| {
-            view.show_panel(Panel::Files, cx);
-            view.open_file(fixtures::LANGUAGE_SAMPLE.into(), cx);
-        });
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    async fn a_file_opened_from_the_files_panel_shows_plain(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        open_from_files(&view, cx);
-        view.read_with(cx, |view, cx| {
-            let document = view
-                .half
-                .editor
-                .read(cx)
-                .document()
-                .expect("the file opened");
-            assert_eq!(
-                document.read(cx).key().path,
-                Path::new(fixtures::LANGUAGE_SAMPLE)
-            );
-        });
-        assert_eq!(editor_mode(&view, cx), Mode::Plain);
-    }
-
-    fn new_project_window(
-        cx: &mut TestAppContext,
-    ) -> (Entity<ProjectView>, &mut VisualTestContext) {
-        crate::test_support::init(cx);
-        let projects = cx.new(|cx| fixtures::projects(cx));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
-        });
-        cx.run_until_parked();
-        (view, cx)
-    }
-
-    #[gpui::test]
-    async fn a_file_opened_from_the_files_panel_of_a_new_project_shows_plain(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, cx) = new_project_window(cx);
-        view.update(cx, |view, cx| {
-            view.open_file(fixtures::LANGUAGE_SAMPLE.into(), cx)
-        });
-        cx.run_until_parked();
-        assert_eq!(editor_mode(&view, cx), Mode::Plain);
-    }
-
-    #[gpui::test]
-    async fn both_halves_show_the_mode_of_the_shown_panel(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        for index in [1, 2] {
-            let key = uncommitted(&view, index, cx);
-            view.update(cx, |view, cx| view.select(key, None, cx));
-        }
-        cx.run_until_parked();
-        view.update_in(cx, |view, window, cx| {
-            view.split_tab(0, Side::Right, window, cx)
-        });
-        view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
-        let modes = view.update(cx, |view, cx| {
-            let mut modes = Vec::new();
-            view.in_each_half(|view| modes.push(view.half.editor.read(cx).mode()));
-            modes
-        });
-        assert_eq!(modes, [Mode::Plain; 2]);
-    }
-
-    #[gpui::test]
-    async fn each_panel_keeps_the_mode_picked_in_it(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        open_from_files(&view, cx);
-        view.update(cx, |view, cx| view.set_editor_mode(Mode::File, cx));
-        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
-        assert_eq!(editor_mode(&view, cx), Mode::Changes);
-
-        view.update(cx, |view, cx| view.set_editor_mode(Mode::Plain, cx));
-        view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
-        assert_eq!(editor_mode(&view, cx), Mode::File);
-        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
-        assert_eq!(editor_mode(&view, cx), Mode::Plain);
-    }
-
+    /// Stays inline: the sample language server only answers with a definition in the file it's
+    /// asked about, so no click reaches one in another file.
     #[gpui::test]
     async fn a_definition_in_another_file_opens_it_with_the_cursor_there(cx: &mut TestAppContext) {
+        allow_whole_window();
         let (view, _, git, cx) = project_window(cx).await;
         let key = FileKey {
             source: Source::Uncommitted,
@@ -1336,154 +1197,6 @@ mod tests {
         });
     }
 
-    /// Presses Ctrl N in `view`, types `name` and presses Enter.
-    fn name_new_file(view: &Entity<ProjectView>, name: &str, cx: &mut VisualTestContext) {
-        view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
-        cx.simulate_keystrokes(&crate::test_support::secondary("n"));
-        cx.simulate_input(name);
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-    }
-
-    fn new_file_folder(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<PathBuf> {
-        view.read_with(cx, |view, _| {
-            let row = view.files_panel.new_file.as_ref();
-            row.map(|row| row.folder.clone())
-        })
-    }
-
-    #[gpui::test]
-    async fn ctrl_n_creates_a_file_beside_the_open_one_and_opens_it(cx: &mut TestAppContext) {
-        let (view, projects, _, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
-        let folder = open.parent().unwrap().to_path_buf();
-        view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
-        cx.simulate_keystrokes(&crate::test_support::secondary("n"));
-        assert_eq!(new_file_folder(&view, cx), Some(folder.clone()));
-
-        cx.simulate_input("rows/new.rs");
-        cx.simulate_keystrokes("enter");
-        cx.run_until_parked();
-        let path = folder.join("rows/new.rs");
-        let listed = projects.read_with(cx, |projects, cx| {
-            let state = projects.read_worktree(Path::new(TARKKA_ROOT), cx).unwrap();
-            let files = state.files().unwrap();
-            files.files.contains(&path)
-        });
-        assert!(listed, "the tree doesn't list {}", path.display());
-        let status = changes(&projects, cx).file(&path).map(FileChange::status);
-        assert_eq!(status, Some(model::FileStatus::Untracked));
-        assert_eq!(new_file_folder(&view, cx), None, "the row stayed open");
-        let editor = view.read_with(cx, |view, _| view.half.editor.clone());
-        editor.read_with(cx, |editor, cx| {
-            let document = editor.document().expect("the new file opened");
-            assert_eq!(document.read(cx).key().path, path);
-        });
-    }
-
-    #[gpui::test]
-    async fn a_name_thats_taken_keeps_the_row_open_and_escape_closes_it(cx: &mut TestAppContext) {
-        let (view, _, git, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
-        let text = git.read_file(Path::new(TARKKA_ROOT), &open).unwrap();
-
-        name_new_file(&view, &open.file_name().unwrap().to_string_lossy(), cx);
-        assert!(new_file_folder(&view, cx).is_some(), "the row closed");
-        view.read_with(cx, |view, cx| {
-            let notice = view
-                .notice_on(Control::NewFile, cx)
-                .expect("no notice says why");
-            assert_eq!(notice.title, "Couldn't create file");
-        });
-        assert_eq!(git.read_file(Path::new(TARKKA_ROOT), &open).unwrap(), text);
-
-        cx.simulate_keystrokes("escape");
-        assert_eq!(new_file_folder(&view, cx), None);
-        view.read_with(cx, |view, cx| {
-            assert!(view.notice.read(cx).shown().is_none())
-        });
-    }
-
-    #[gpui::test]
-    async fn a_file_the_tree_doesnt_list_yet_is_refused_by_the_backend(cx: &mut TestAppContext) {
-        let (view, _, git, cx) = project_window(cx).await;
-        let open = view.read_with(cx, |view, _| view.selected().cloned().unwrap().path);
-        let unlisted = open.parent().unwrap().join("unlisted.rs");
-        git.write_file(Path::new(TARKKA_ROOT), &unlisted, "kept\n")
-            .unwrap();
-
-        name_new_file(&view, "unlisted.rs", cx);
-        assert!(new_file_folder(&view, cx).is_some(), "the row closed");
-        view.read_with(cx, |view, cx| {
-            let notice = view
-                .notice_on(Control::NewFile, cx)
-                .expect("no notice says why");
-            assert_eq!(notice.title, "Couldn't create file");
-            assert_eq!(notice.origin, Origin::Git);
-        });
-        let kept = git.read_file(Path::new(TARKKA_ROOT), &unlisted).unwrap();
-        assert_eq!(kept, model::Version::Text("kept\n".into()));
-    }
-
-    #[gpui::test]
-    async fn the_tree_menu_names_a_new_file_in_the_folder_clicked_or_beside_the_file(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = project_window(cx).await;
-        for (path, folder, expected) in [
-            ("crates/theme/src", true, "crates/theme/src"),
-            ("crates/theme/src/colors.rs", false, "crates/theme/src"),
-        ] {
-            view.update_in(cx, |view, window, cx| {
-                view.open_tree_menu(path.into(), folder, Point::default(), window, cx);
-                view.pick(0, window, cx);
-            });
-            assert_eq!(
-                new_file_folder(&view, cx),
-                Some(expected.into()),
-                "from {path}"
-            );
-        }
-    }
-
-    /// Right-clicks down the Files panel until a row opens the menu on itself, and returns its
-    /// path. The space under the rows opens it on the root, which is closed and passed over.
-    fn right_click_a_row(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> PathBuf {
-        let rem = cx.update(|window, _| window.rem_size());
-        let at = |y: f32| point(theme::dp(120.).to_pixels(rem), theme::dp(y).to_pixels(rem));
-        (0..100)
-            .find_map(|step| {
-                let position = at(step as f32 * 8.);
-                cx.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());
-                cx.simulate_mouse_up(position, MouseButton::Right, Modifiers::none());
-                cx.run_until_parked();
-                let path = view.read_with(cx, |view, _| {
-                    view.files_panel.menu.key().map(|menu| menu.path.clone())
-                });
-                view.update_in(cx, |view, window, cx| {
-                    if path
-                        .as_ref()
-                        .is_some_and(|path| path.as_os_str().is_empty())
-                    {
-                        PopoverHost::<TreeMenu>::close_popover(view, window, cx)
-                    }
-                });
-                path.filter(|path| !path.as_os_str().is_empty())
-            })
-            .expect("no row opened the menu")
-    }
-
-    #[gpui::test]
-    async fn copy_path_copies_the_path_of_the_row_right_clicked(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
-        let path = right_click_a_row(&view, cx);
-        view.update_in(cx, |view, window, cx| view.pick(1, window, cx));
-        let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(copied, Some(path.display().to_string()));
-        view.read_with(cx, |view, _| assert!(view.files_panel.menu.key().is_none()));
-    }
-
     fn uncommitted(
         view: &Entity<ProjectView>,
         index: usize,
@@ -1504,6 +1217,7 @@ mod tests {
     /// into the file moves the cursor or leaves the focus outside the editor.
     #[gpui::test]
     async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) {
+        allow_whole_window();
         let (view, _, _, cx) = project_window(cx).await;
         let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
         let editor = view.read_with(cx, |view, _| view.half.editor.clone());

@@ -26,6 +26,8 @@ pub struct App {
     /// Whether the windows' input waits for what it starts, which [`Self::before_git_answers`]
     /// turns off.
     waits: Rc<Cell<bool>>,
+    /// What runs the terminals' shells, once [`Self::with_shell`] gives them one.
+    shells: Option<Arc<FakePty>>,
 }
 
 impl App {
@@ -71,6 +73,7 @@ impl App {
             git,
             projects,
             waits: Rc::new(Cell::new(true)),
+            shells: None,
         }
     }
 
@@ -84,10 +87,12 @@ impl App {
 
     /// Gives terminals and runs the sample shell, which the browser build doesn't have, and
     /// declares the terminal's settings, as the app does where a shell runs.
-    pub fn with_shell(self) -> Self {
+    pub fn with_shell(mut self) -> Self {
+        let shells = Arc::new(FakePty::default());
+        self.shells = Some(shells.clone());
         self.cx.update(|cx| {
             ui::declare_terminal_settings(cx);
-            let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+            let terminals = cx.new(|_| Terminals::new(Some(shells)));
             Terminals::set_global(terminals, cx);
             let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
             Runs::set_global(runs, cx);
@@ -258,14 +263,28 @@ impl App {
         }
     }
 
-    /// The text on the screen of the terminal opened last in the worktree at `worktree`.
-    pub fn terminal_screen(&self, worktree: &str) -> String {
+    /// Whether `file` is on disk in the worktree at `worktree`.
+    pub fn on_disk(&self, worktree: &str, file: &str) -> bool {
+        let read = self.git().read_file(Path::new(worktree), Path::new(file));
+        !matches!(read, Ok(Version::Missing))
+    }
+
+    /// The text on the screens of the terminals in the worktree at `worktree`, the one used last
+    /// first.
+    pub fn terminal_screens(&self, worktree: &str) -> Vec<String> {
         self.cx.read(|cx| {
             let terminals = Terminals::try_global(cx).expect("the app has a shell");
             let terminals = terminals.read(cx).in_worktree(Path::new(worktree));
-            let terminal = terminals.last().expect("a terminal in the worktree");
-            terminal.read(cx).screen().contents()
+            let screens = terminals.iter();
+            screens
+                .map(|terminal| terminal.read(cx).screen().contents())
+                .collect()
         })
+    }
+
+    /// How many terminals' shells are running, started and not yet ended.
+    pub fn shells_running(&self) -> usize {
+        self.shells.as_ref().expect("the app has a shell").running()
     }
 
     fn git(&self) -> &FakeGit {

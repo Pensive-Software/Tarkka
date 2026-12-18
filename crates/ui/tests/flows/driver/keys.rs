@@ -18,6 +18,10 @@ pub enum Key {
     Dismiss,
     Up,
     Down,
+    Left,
+    Right,
+    Backspace,
+    Delete,
     NextTab,
     /// In a project, the Files panel's filter.
     FilterFiles,
@@ -33,6 +37,12 @@ pub enum Key {
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
     CopyPath,
+    /// In a project, a row in the Files panel to name a new file in.
+    NewFile,
+    /// In the editor, the next conflict, in this file or the next conflicted one.
+    NextConflict,
+    /// In the editor, the conflict before, in this file or the conflicted one before.
+    PreviousConflict,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -53,6 +63,10 @@ impl Key {
             Key::Dismiss => "escape",
             Key::Up => "up",
             Key::Down => "down",
+            Key::Left => "left",
+            Key::Right => "right",
+            Key::Backspace => "backspace",
+            Key::Delete => "delete",
             Key::NextTab => "tab",
             Key::FilterFiles => "secondary-p",
             Key::CreateBranch => "secondary-n",
@@ -61,6 +75,9 @@ impl Key {
             Key::SelectAll => "secondary-a",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
+            Key::NewFile => "secondary-n",
+            Key::NextConflict => "f7",
+            Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",
         }

@@ -1,7 +1,8 @@
 //! A small uppercase label, such as the origin of a notice.
 
 use gpui::{
-    App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div,
+    App, FontWeight, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString,
+    Styled, Window, div,
 };
 use theme::{ActiveTheme, Typeset, dp};
 
@@ -35,7 +36,9 @@ impl RenderOnce for Tag {
         } else {
             (colors.text_muted, colors.surface_selected)
         };
+        let label = self.label.clone();
         div()
+            .debug_selector(move || format!("tag:{label}"))
             .flex_none()
             .px(dp(5.))
             .rounded(density.radius_sm)

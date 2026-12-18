@@ -19,19 +19,20 @@ thread_local! {
     static WHOLE_WINDOW: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Lets the test on this thread build the whole window, which only flows do otherwise. Clippy
-/// catches a test that calls `Tarkka::new`, and [`check_whole_window`] one that gets there
-/// through a mock or a function that opens a window.
+/// Lets the test on this thread build the whole window or a project's view, which only flows do
+/// otherwise. Clippy catches a test that calls `Tarkka::new` or `ProjectView::new`, and
+/// [`check_whole_window`] one that gets there through a mock or a function that opens a window.
 pub(crate) fn allow_whole_window() {
     WHOLE_WINDOW.set(true);
 }
 
-/// Fails a test that builds the whole window without [`allow_whole_window`].
+/// Fails a test that builds the whole window or a project's view without
+/// [`allow_whole_window`].
 pub(crate) fn check_whole_window() {
     assert!(
         WHOLE_WINDOW.get(),
-        "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests \
-         build the smaller view they test"
+        "a test that needs the whole window or a project's view is a flow, in \
+         crates/ui/tests/flows; other tests build the smaller view they test"
     );
 }
 
@@ -107,20 +108,6 @@ pub(crate) fn word(key: &str) -> String {
     format!("{modifier}-{key}")
 }
 
-/// A window on the view of the sample worktree at `root`, showing the Changes panel, in a
-/// repository that's trusted, so the view can change it.
-pub(crate) async fn project_window(
-    root: PathBuf,
-    cx: &mut TestAppContext,
-) -> (
-    Entity<ProjectView>,
-    Entity<Projects>,
-    &mut VisualTestContext,
-) {
-    let (view, projects, _, cx) = project_window_on(FakeGit::default(), root, cx).await;
-    (view, projects, cx)
-}
-
 /// A project's view in a window, with the projects and the fake Git behind it.
 pub(crate) type ProjectWindow<'a> = (
     Entity<ProjectView>,
@@ -129,7 +116,9 @@ pub(crate) type ProjectWindow<'a> = (
     &'a mut VisualTestContext,
 );
 
-/// [`project_window`] reading `git`.
+/// A window on the view of the sample worktree at `root` as `git` has it, showing the Changes
+/// panel, in a repository that's trusted, so the view can change it. Only the few tests no flow
+/// can drive build it, after [`allow_whole_window`].
 pub(crate) async fn project_window_on(
     git: FakeGit,
     root: impl Into<PathBuf>,
@@ -141,6 +130,10 @@ pub(crate) async fn project_window_on(
     let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
     let project = open.await.unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the tests no flow can drive build a project's view"
+        )]
         let mut view = ProjectView::new(projects.clone(), project, root, window, cx);
         view.show_panel(Panel::Changes, cx);
         view

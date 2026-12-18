@@ -124,3 +124,36 @@ fn escape_closes_the_run_picker(cx: &mut TestAppContext) {
     assert!(!window.shows("run-edit"));
     assert!(window.focus_is_in(Area::Project));
 }
+
+/// Opens the log of the configuration running twice, from the Run button, under `tabs`, the
+/// user's setting for tabs. Closing one tab then leaves none.
+fn a_log_shows_in_one_tab(tabs: &str, cx: &mut TestAppContext) {
+    let (mut app, mut window) = running(cx);
+    app.user_settings(&format!("editor.tabs = \"{tabs}\"\n"));
+    window.click("run");
+    window.click("run-log");
+    window.click("run-log");
+    app.user_settings("editor.tabs = \"per_file\"\n");
+    window.click("close-tab:tarkka");
+    assert!(!window.shows("tab:tarkka"), "it opened in a second tab");
+}
+
+#[gpui::test]
+fn with_tabs_a_log_shows_in_one_tab(cx: &mut TestAppContext) {
+    a_log_shows_in_one_tab("per_file", cx);
+}
+
+#[gpui::test]
+fn with_tabs_off_a_log_shows_in_one_tab(cx: &mut TestAppContext) {
+    a_log_shows_in_one_tab("off", cx);
+}
+
+#[gpui::test]
+fn closing_a_logs_tab_leaves_its_run_going(cx: &mut TestAppContext) {
+    let (_, mut window) = running(cx);
+    window.click("run");
+    window.click("run-log");
+    window.click("close-tab:tarkka");
+    assert!(!window.shows("log-tarkka"));
+    assert!(window.shows("run-restart"), "the run stopped");
+}

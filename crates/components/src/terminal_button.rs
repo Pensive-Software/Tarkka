@@ -98,6 +98,7 @@ impl TerminalButton {
             let hovered = opened.highlighted == Some(index);
             let trailing = if terminal.shown {
                 div()
+                    .debug_selector(move || format!("terminal-shown:{index}"))
                     .text_color(colors.text_faint)
                     .child("shown")
                     .into_any_element()
@@ -116,6 +117,7 @@ impl TerminalButton {
             };
             rows.push(
                 menu_row(index, Leading::Icon(IconName::SquareTerminal), hovered, cx)
+                    .debug_selector(move || format!("terminal-row:{index}"))
                     .pr_1()
                     .child(
                         div()
@@ -144,6 +146,7 @@ impl TerminalButton {
                 opened.highlighted == Some(new),
                 cx,
             )
+            .debug_selector(|| "menu-item:New terminal".into())
             .child("New terminal")
             .on_click(pick(TerminalAction::New, &self.on_action, &self.on_close))
             .into_any_element(),
@@ -192,6 +195,7 @@ impl RenderOnce for TerminalButton {
             });
         let chevron = div()
             .id("pick")
+            .debug_selector(|| "terminal-pick".into())
             .flex()
             .items_center()
             .justify_center()

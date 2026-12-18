@@ -45,6 +45,7 @@ disallowed-methods = [
     { path = "gpui::Rgba::blend", reason = "work out colors in a theme file, as a role; theme::faded is for a strength a setting decides or the clear end of a fade" },
     { path = "ui::root::Tarkka::new", reason = "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
     { path = "ui::root::Tarkka::launching", reason = "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
+    { path = "ui::project::ProjectView::new", reason = "a test that drives a project's view is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
 ]
 
 disallowed-types = [

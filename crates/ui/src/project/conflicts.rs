@@ -75,10 +75,15 @@ impl ProjectView {
                 };
                 let (previous, next) = (ConflictStep::Previous, ConflictStep::Next);
                 controls
-                    .child(div().text_color(colors.diff_modified).child(match left {
-                        1 => "1 conflict".to_owned(),
-                        left => format!("{left} conflicts"),
-                    }))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("conflicts-left:{left}"))
+                            .text_color(colors.diff_modified)
+                            .child(match left {
+                                1 => "1 conflict".to_owned(),
+                                left => format!("{left} conflicts"),
+                            }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -286,118 +291,23 @@ impl ProjectView {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
-    use model::{
-        GitBackend, Staging, Version,
-        fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT},
-    };
+    use gpui::TestAppContext;
+    use model::fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT};
 
     use super::*;
-    use crate::{test_support::ProjectWindow, text_editing::TextEditing as _};
+    use crate::{test_support::allow_whole_window, text_editing::TextEditing as _};
 
     /// The other file the sample merge left a conflict in, which sorts first.
     const OTHER: &str = "src/gui/layout.rs";
 
-    /// A window on harbor's view, partway through a merge with two conflicted files, which show
-    /// in `layout`.
-    async fn merging_window(layout: ConflictLayout, cx: &mut TestAppContext) -> ProjectWindow<'_> {
-        cx.update(|cx| CONFLICT_LAYOUT.set(layout, cx));
-        crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await
-    }
-
-    /// The selected file's path, how many conflicts it has left, and the line the cursor is on.
-    fn place(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> (String, usize, usize) {
-        view.read_with(cx, |view, cx| {
-            let editor = view.half.editor.read(cx);
-            let text = editor.document().unwrap().read(cx).text();
-            let path = view.selected().unwrap().path.display().to_string();
-            let line = text.byte_to_line(editor.selection().cursor());
-            (path, editor.conflict_count(), line)
-        })
-    }
-
-    fn step(view: &Entity<ProjectView>, step: ConflictStep, cx: &mut VisualTestContext) {
-        view.update(cx, |view, cx| {
-            view.half
-                .editor
-                .update(cx, |editor, cx| editor.step_conflict(step, cx))
-        });
-        cx.run_until_parked();
-    }
-
-    /// Steps forward through both conflicted files and round to the first, then back. `lines`
-    /// are where the cursor lands for the first file's conflict and the second file's two.
-    async fn steps_through_both_files(
-        layout: ConflictLayout,
-        [only, first, second]: [usize; 3],
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = merging_window(layout, cx).await;
-        let panes = view.read_with(cx, |view, cx| view.half.editor.read(cx).shows_panes());
-        assert_eq!(panes, layout == ConflictLayout::Panes);
-        let at = |path: &str, left, line| (path.to_owned(), left, line);
-        assert_eq!(place(&view, cx), at(OTHER, 1, only));
-        step(&view, ConflictStep::Next, cx);
-        assert_eq!(place(&view, cx), at(CONFLICTED_SAMPLE, 2, first));
-        step(&view, ConflictStep::Next, cx);
-        assert_eq!(place(&view, cx), at(CONFLICTED_SAMPLE, 2, second));
-        // Past the last conflicted file is the first again.
-        step(&view, ConflictStep::Next, cx);
-        assert_eq!(place(&view, cx), at(OTHER, 1, only));
-        // Stepping back lands on the last conflict of the file before.
-        step(&view, ConflictStep::Previous, cx);
-        assert_eq!(place(&view, cx), at(CONFLICTED_SAMPLE, 2, second));
-        step(&view, ConflictStep::Previous, cx);
-        assert_eq!(place(&view, cx), at(CONFLICTED_SAMPLE, 2, first));
-    }
-
-    #[gpui::test]
-    async fn steps_go_through_a_files_conflicts_and_on_to_the_next_conflicted_file(
-        cx: &mut TestAppContext,
-    ) {
-        // Inline, the cursor lands in the conflict, under its first marker line.
-        steps_through_both_files(ConflictLayout::Inline, [2, 2, 13], cx).await;
-    }
-
-    #[gpui::test]
-    async fn steps_in_the_three_panes_land_past_each_conflict(cx: &mut TestAppContext) {
-        // The result shows a band in place of a conflict's lines, so the cursor lands on the
-        // line after it.
-        steps_through_both_files(ConflictLayout::Panes, [6, 6, 18], cx).await;
-    }
-
-    #[gpui::test]
-    async fn the_cursor_and_edits_stay_out_of_a_conflict_in_the_three_panes(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = merging_window(ConflictLayout::Panes, cx).await;
-        let editor = view.read_with(cx, |view, _| view.half.editor.clone());
-        let text = |cx: &mut VisualTestContext| {
-            editor.read_with(cx, |editor, cx| {
-                editor.document().unwrap().read(cx).text().to_string()
-            })
-        };
-        let conflicted = text(cx);
-        editor.update_in(cx, |editor, window, cx| {
-            window.focus(&editor.focus_handle(cx), cx)
-        });
-        // The cursor starts past the band. Backspace there would join that line onto the
-        // conflict's last marker.
-        assert_eq!(place(&view, cx).2, 6);
-        cx.simulate_keystrokes("backspace");
-        assert_eq!(text(cx), conflicted);
-        // Left steps over every line of the conflict, to the end of the line before it.
-        cx.simulate_keystrokes("left");
-        assert_eq!(place(&view, cx).2, 0);
-        cx.simulate_keystrokes("delete");
-        assert_eq!(text(cx), conflicted);
-        cx.simulate_keystrokes("right");
-        assert_eq!(place(&view, cx).2, 6);
-    }
-
+    /// Stays inline: the cursor is drawn only in a focused editor, and picking a file by its row
+    /// leaves the focus outside the editor, so no flow sees where coming back landed.
     #[gpui::test]
     async fn picking_another_file_before_a_step_arrives_drops_the_step(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = merging_window(ConflictLayout::Inline, cx).await;
+        allow_whole_window();
+        cx.update(|cx| CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx));
+        let (view, _, _, cx) =
+            crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await;
         view.update(cx, |view, cx| {
             view.half.editor.update(cx, |editor, cx| {
                 editor.step_conflict(ConflictStep::Previous, cx);
@@ -412,34 +322,18 @@ mod tests {
             view.select_uncommitted_path(Path::new(CONFLICTED_SAMPLE), cx);
         });
         cx.run_until_parked();
-        assert_eq!(place(&view, cx), (CONFLICTED_SAMPLE.to_owned(), 2, 2));
-    }
-
-    #[gpui::test]
-    async fn marking_a_file_resolved_saves_its_edits_and_stages_it(cx: &mut TestAppContext) {
-        let (view, projects, git, cx) = merging_window(ConflictLayout::Panes, cx).await;
-        let root = Path::new(HARBOR_ROOT);
-        let document = view.read_with(cx, |view, cx| {
-            view.half.editor.read(cx).document().unwrap().clone()
+        let (left, line) = view.read_with(cx, |view, cx| {
+            let editor = view.half.editor.read(cx);
+            let text = editor.document().unwrap().read(cx).text();
+            (
+                editor.conflict_count(),
+                text.byte_to_line(editor.selection().cursor()),
+            )
         });
-        let settled = "pub fn row_height(metrics: &Metrics) -> f32 {\n    metrics.row_height\n}\n";
-        document.update(cx, |document, cx| {
-            let all = 0..document.text().len_bytes();
-            document.edit(all, settled, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(place(&view, cx).1, 0);
-
-        view.update(cx, |view, cx| view.resolve(false, cx));
-        cx.run_until_parked();
-        let on_disk = git.read_file(root, Path::new(OTHER)).unwrap();
-        assert_eq!(on_disk, Version::Text(settled.to_owned()));
-        let changes = projects.read_with(cx, |projects, cx| {
-            projects.changes(root, cx).unwrap().clone()
-        });
-        let file = changes.file(Path::new(OTHER)).unwrap();
-        assert!(!file.is_conflicted());
-        assert_eq!(file.staging(), Staging::Staged);
-        assert_eq!(changes.conflicted_count(), 1);
+        assert_eq!(
+            view.read_with(cx, |view, _| view.selected().cloned().unwrap().path),
+            Path::new(CONFLICTED_SAMPLE)
+        );
+        assert_eq!((left, line), (2, 2));
     }
 }
