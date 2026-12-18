@@ -24,6 +24,7 @@ mod projects;
 mod pty;
 mod queue;
 mod recent;
+mod runs;
 mod terminal;
 mod terminals;
 mod toml_file;
@@ -70,6 +71,7 @@ pub use projects::{
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
+pub use runs::{Run, RunStatus, Runs};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};
 pub use text::Rope;

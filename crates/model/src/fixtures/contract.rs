@@ -348,6 +348,11 @@ pub fn pty(backend: &dyn PtyBackend, folder: &Path, pwd: &str, size: Option<&str
     }
     a_killed_shell_exits_without_success(backend, folder);
     a_dropped_process_ends_the_events(backend, folder);
+    assert!(
+        (backend.run(&folder.join("no-such-folder"), "echo", SHELL_SIZE)).is_err(),
+        "a command runs in a folder that doesn't exist"
+    );
+    a_run_prints_and_exits_with_its_code(backend, folder);
 }
 
 const SHELL_SIZE: GridSize = GridSize {
@@ -402,6 +407,24 @@ fn a_killed_shell_exits_without_success(backend: &dyn PtyBackend, folder: &Path)
     process.kill().unwrap();
     let (_, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
     assert!(!exit.success(), "{exit:?}");
+}
+
+fn a_run_prints_and_exits_with_its_code(backend: &dyn PtyBackend, folder: &Path) {
+    let marker = "tarkka-contract";
+    let Pty {
+        process, events, ..
+    } = backend
+        .run(folder, &format!("echo {marker}"), SHELL_SIZE)
+        .unwrap();
+    let (lines, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
+    assert!(exit.success(), "{exit:?}\n{lines:#?}");
+    assert!(printed(&lines, marker), "{lines:#?}");
+
+    let Pty {
+        process, events, ..
+    } = backend.run(folder, "exit 3", SHELL_SIZE).unwrap();
+    let (lines, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
+    assert_eq!(exit.code, 3, "{lines:#?}");
 }
 
 /// Closing a terminal drops its process, and nothing else would end the shell.

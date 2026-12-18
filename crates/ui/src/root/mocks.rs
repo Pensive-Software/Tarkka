@@ -4,10 +4,11 @@
 
 use std::{sync::Arc, time::Duration};
 
+use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, Terminals, TrustedRepositories,
+    ProjectId, Projects, Runs, Terminals, TrustedRepositories,
     fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
@@ -123,6 +124,23 @@ fn terminal(
     view.into()
 }
 
+/// The tarkka project's window with the configuration at `choice` run in the sample shell, 42
+/// seconds ago.
+fn running(choice: usize, window: &mut Window, cx: &mut App) -> AnyView {
+    let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
+    runs.update(cx, |runs, _| runs.as_of = Some(fixtures::as_of()));
+    Runs::set_global(runs.clone(), cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.run_action(RunAction::Choose(choice), window, cx);
+        tarkka.run_action(RunAction::Run, window, cx);
+    });
+    runs.update(cx, |runs, _| {
+        runs.as_of = Some(fixtures::as_of() + Duration::from_secs(42))
+    });
+    view.into()
+}
+
 /// The first window waiting at `launch`, without the timer that moves it on.
 fn launching(launch: Launch, window: &mut Window, cx: &mut App) -> AnyView {
     crate::declare_settings(cx);
@@ -191,11 +209,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
             untrusted(false, w, cx)
         }),
         mock_window::mock("root", "trust_not_now", |w, cx| untrusted(true, w, cx)),
-        mock_window::mock("root", "run_not_wired", |w, cx| {
+        // The tarkka configuration running for 42 seconds.
+        mock_window::mock("root", "run_running", |w, cx| running(0, w, cx)),
+        // The demo configuration, which panics.
+        mock_window::mock("root", "run_failed", |w, cx| running(1, w, cx)),
+        mock_window::mock("root", "run_needs_desktop", |w, cx| {
+            let runs = cx.new(|_| Runs::new(None));
+            Runs::set_global(runs, cx);
             let view = mock_window::tarkka(Some(TARKKA), w, cx);
+            view.update(cx, |tarkka, cx| tarkka.run_action(RunAction::Run, w, cx));
             view.update(cx, |tarkka, _| {
-                let notice = model::Notice::not_wired("Run");
-                tarkka.run_notice.show_lasting(RunControl, notice);
+                let notice = tarkka.run_notice.on(RunControl).cloned();
+                tarkka.run_notice.show_lasting(RunControl, notice.unwrap());
             });
             view.into()
         }),

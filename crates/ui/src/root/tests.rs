@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use components::RunAction;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
 
@@ -1169,4 +1170,63 @@ fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppCont
     cx.run_until_parked();
     assert!(palette_open(&view, cx), "Go to line didn't open");
     assert_eq!(echoed(cx), 1, "the shell got Ctrl G too");
+}
+
+/// A window on the tarkka sample whose runs go to the sample shell.
+fn running_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        let runs = cx.new(|_| model::Runs::new(Some(Arc::new(fixtures::FakePty::default()))));
+        model::Runs::set_global(runs, cx);
+    });
+    active_window(cx)
+}
+
+fn run_status(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> Option<model::RunStatus> {
+    view.read_with(cx, |tarkka, cx| Some(tarkka.shown_run(cx)?.0))
+}
+
+fn press_run(view: &Entity<Tarkka>, action: RunAction, cx: &mut VisualTestContext) {
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.run_action(action, window, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn run_starts_the_chosen_configuration_and_stop_stops_it(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    assert_eq!(run_status(&view, cx), None);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    cx.run_until_parked();
+    assert!(matches!(
+        run_status(&view, cx),
+        Some(model::RunStatus::Running { .. })
+    ));
+
+    let stop = cx.debug_bounds("run").unwrap();
+    click(cx, stop.center());
+    cx.run_until_parked();
+    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Ended));
+}
+
+#[gpui::test]
+fn a_run_that_fails_shows_on_the_run_button(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Choose(1), cx);
+    press_run(&view, RunAction::Run, cx);
+    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Failed));
+    view.read_with(cx, |tarkka, _| {
+        assert!(tarkka.run_notice.on(RunControl).is_none())
+    });
+}
+
+#[gpui::test]
+fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
+    let (view, cx) = active_window(cx);
+    press_run(&view, RunAction::Run, cx);
+    assert_eq!(run_status(&view, cx), None);
+    view.read_with(cx, |tarkka, _| {
+        assert!(tarkka.run_notice.on(RunControl).is_some())
+    });
 }
