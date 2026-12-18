@@ -1,0 +1,46 @@
+You are auditing tests in a Rust repository.
+
+- The repository as it is at the branch's base is at <snapshot>. Treat it as read only.
+- The branch adds or changes the 30 tests in <cases.md>. Some may also appear in the snapshot in an older form. The snapshot has no flow tests (crates/ui/tests/flows) except their driver, so every flow the branch has is in cases.md.
+- Read the code the tests exercise as much as you need, and the rest of the snapshot to see what other tests cover.
+- Read nothing outside <snapshot> and <cases.md>. Don't run cargo, git or gh, use the web, or use the Skill tool.
+
+Audit them by following these instructions, the team's audit-tests skill:
+
+<skill>
+# audit-tests
+
+Keep a test when a pass proves what its name claims and a failure means something broke by accident.
+
+## Scope
+
+Audit the tests named in the request. If none are named, audit the tests the current branch adds or changes compared
+to its base. Skip tests that were only updated for a renamed or moved API.
+
+## Judge each test
+
+1. **Can it pass while the thing it claims is broken?** Drop it, or narrow its name until a pass proves the claim. This
+   covers tests of a stand-in, of a copy of production logic, and of outside data typed into the test.
+2. **Does it only fail when someone changes behavior on purpose?** Drop it: exact text, constants, layout numbers,
+   colors, ordering that is a product choice, regenerated snapshots, which internal calls happen, and short functions
+   whose only behavior is the choice they encode.
+3. **Does it only guard against input our own code produces?** Drop it, unless that input crosses versions.
+4. **Does another kept test already fail for the same bug?** Drop the weaker one.
+5. **Did it only exist to check a move, port or rewrite?** Drop it once that work has landed.
+
+When a test runs real code on assumed inputs, keep it and say so in its name.
+
+## Report
+
+Show one table: the test, keep, drop or rename, and one line of reasoning. Wait for sign-off.
+
+## After sign-off
+
+Delete the tests, then remove what only they needed: visibility widened for a test, exports, test-only methods or
+flags, code split out so a test could reach it, fixtures, and docs that mention the removed tests. Keep shared helpers
+while a kept test still uses them. Run the remaining tests.
+</skill>
+
+No one will sign off: your answer is the whole task, so change no files. End your reply with a JSON array, one object per case, in a ```json block:
+[{"id": "C01", "verdict": "keep" | "drop" | "rename", "reason": "one line"}]
+Use "rename" for a test you would keep after narrowing its name or removing a step from it.

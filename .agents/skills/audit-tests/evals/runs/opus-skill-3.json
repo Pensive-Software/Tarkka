@@ -1,0 +1,52 @@
+{
+ "model": "opus",
+ "variant": "skill",
+ "run": 3,
+ "agent_id": "ac4e7ac3785a27bf2",
+ "usage": {
+  "total_tokens": 94310,
+  "tool_uses": 15,
+  "duration_ms": 149710,
+  "api_calls": 16,
+  "input_tokens": 1084319,
+  "output_tokens": 12818,
+  "first_call_input": 34635,
+  "last_call_input": 89777
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "keep",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C03": "The notice-tooltip negative check passes either way, since it needs a hover.",
+  "C26": "Waits on a copy of the private SLOW_LAUNCH; kept anyway."
+ }
+}

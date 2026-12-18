@@ -1,0 +1,52 @@
+{
+ "model": "sonnet",
+ "variant": "none",
+ "run": 3,
+ "agent_id": "a578084af910059e6",
+ "usage": {
+  "total_tokens": 69419,
+  "tool_uses": 6,
+  "duration_ms": 51082,
+  "api_calls": 6,
+  "input_tokens": 311675,
+  "output_tokens": 5716,
+  "first_call_input": 33605,
+  "last_call_input": 65116
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "rename",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "rename",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C07": "Name too narrow: covers Run picker and Run clicks too.",
+  "C20": "Split the past-the-end clamp out."
+ }
+}
