@@ -154,6 +154,7 @@ impl ChangesPanel {
             .children(amending_line)
             .child(
                 div()
+                    .debug_selector(|| format!("commit-message:{}", self.message.read(cx).text()))
                     .h(density.row_height * 2. - dp(4.))
                     .px_2()
                     .py_1p5()

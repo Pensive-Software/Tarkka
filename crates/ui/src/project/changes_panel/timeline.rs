@@ -407,6 +407,7 @@ impl ChangesPanel {
         let sha = commit.sha.clone();
         let title = div()
             .id(sha.clone())
+            .debug_selector(|| format!("commit:{}", commit.title))
             .flex()
             .gap_1p5()
             .ml_1()

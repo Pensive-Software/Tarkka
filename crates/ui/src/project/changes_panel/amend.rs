@@ -248,6 +248,7 @@ impl ChangesPanel {
         let colors = &theme.colors;
         let density = cx.density();
         div()
+            .debug_selector(|| "amending".into())
             .flex()
             .items_center()
             .gap_1p5()

@@ -169,12 +169,14 @@ pub(crate) fn action_rows(
             rows.push(menu_divider(cx));
         }
         rows.push(if action.enabled {
+            let label = action.label.clone();
             menu_row(
                 id(index),
                 Leading::Icon(action.icon),
                 highlighted == Some(index),
                 cx,
             )
+            .debug_selector(|| format!("menu-item:{label}"))
             .child(action.label)
             .on_click(pick(index, on_pick, on_close))
             .into_any_element()

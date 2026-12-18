@@ -106,7 +106,9 @@ impl RenderOnce for IconButton {
                 }
             })
             .when_some(self.tooltip, |button, text| {
-                button.tooltip(text_tooltip(text))
+                button
+                    .debug_selector(|| format!("icon-button:{text}"))
+                    .tooltip(text_tooltip(text))
             })
             .child(ring)
             .when(!self.busy, |button| button.on_click_callback(self.on_click))

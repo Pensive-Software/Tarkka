@@ -128,9 +128,24 @@ impl Window {
         self.click_at(at);
     }
 
-    fn click_at(&mut self, at: Point<Pixels>) {
+    /// Clicks the middle of what's drawn as `selector` with the right button.
+    pub fn right_click(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.press_at(at, MouseButton::Right);
+    }
+
+    /// Rests the pointer on the middle of what's drawn as `selector`.
+    pub fn hover(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
         self.move_to(at, None);
-        let button = MouseButton::Left;
+    }
+
+    fn click_at(&mut self, at: Point<Pixels>) {
+        self.press_at(at, MouseButton::Left);
+    }
+
+    fn press_at(&mut self, at: Point<Pixels>, button: MouseButton) {
+        self.move_to(at, None);
         self.send(PlatformInput::MouseDown(MouseDownEvent {
             button,
             position: at,
@@ -152,6 +167,19 @@ impl Window {
             pressed_button: pressed,
             modifiers: Modifiers::none(),
         }));
+    }
+
+    /// The text on the clipboard.
+    pub fn clipboard(&mut self) -> Option<String> {
+        self.cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    /// Makes the window `width` by `height` window pixels.
+    pub fn resize(&mut self, width: f32, height: f32) {
+        #[expect(clippy::disallowed_methods, reason = "a window's size is in window pixels")]
+        let size = gpui::size(gpui::px(width), gpui::px(height));
+        self.cx.simulate_resize(size);
+        self.settle();
     }
 
     /// Whether the window draws something as `selector`. Selectors that name what's drawn in
