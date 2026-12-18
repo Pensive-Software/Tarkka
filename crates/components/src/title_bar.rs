@@ -438,6 +438,9 @@ impl RenderOnce for TitleBar {
         });
 
         div()
+            // A click on the bar leaves the keyboard focus where it was, as a toolbar does, so
+            // what was typed in keeps its keys.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .flex()
             .flex_none()
             .items_center()
@@ -527,6 +530,7 @@ fn drag_area(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Di
     );
     div()
         .id(id)
+        .debug_selector(|| id.into())
         .h_full()
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, {
