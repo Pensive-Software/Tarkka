@@ -1,6 +1,6 @@
 # Agent guide
 
-Tarkka is a review-first Git client written in Rust with GPUI.
+Tarkka is a Git client and code editor written in Rust with GPUI.
 
 ## Read first
 

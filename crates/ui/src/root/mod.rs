@@ -379,7 +379,8 @@ impl Tarkka {
     }
 
     /// Shows `project`'s worktree at `worktree`, with a fresh view unless it's the one already
-    /// shown.
+    /// shown. The fresh view keeps the shown view's panel width, and its panel too when it's
+    /// another worktree of the same project.
     fn show_worktree(
         &mut self,
         project: ProjectId,
@@ -392,14 +393,24 @@ impl Tarkka {
         self.settings = None;
         if self.shown_worktree(cx) != Some((project, &worktree)) {
             let projects = self.projects.clone();
-            let width = self
-                .screen
-                .project()
-                .map(|shown| shown.view.read(cx).panel_width());
+            let new_project = self.project_id() != Some(project);
+            let (width, panel) = match self.screen.project() {
+                Some(shown) => {
+                    let shown = shown.view.read(cx);
+                    (
+                        Some(shown.panel_width()),
+                        (!new_project).then(|| shown.panel()),
+                    )
+                }
+                None => (None, None),
+            };
             let view = cx.new(|cx| {
                 let mut view = ProjectView::new(projects, project, worktree.clone(), window, cx);
                 if let Some(width) = width {
                     view.set_panel_width(width);
+                }
+                if let Some(panel) = panel {
+                    view.show_panel(panel, cx);
                 }
                 view
             });
@@ -407,7 +418,6 @@ impl Tarkka {
             let trust = cx.subscribe_in(&view, window, |this, _, _: &TrustWanted, window, cx| {
                 this.ask_trust(window, cx)
             });
-            let new_project = self.project_id() != Some(project);
             self.projects.update(cx, |projects, cx| {
                 if new_project {
                     projects.read_run_configs(project, cx).detach();
