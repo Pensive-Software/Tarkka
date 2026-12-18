@@ -320,6 +320,10 @@ mod tests {
     use crate::subpixel;
 
     #[test]
+    #[cfg_attr(
+        any(target_os = "macos", target_os = "windows"),
+        ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
+    )]
     fn the_open_commits_dot_is_centered_in_its_ring() {
         subpixel::render_zooms(
             || {
