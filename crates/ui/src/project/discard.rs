@@ -287,7 +287,7 @@ mod tests {
         });
         cx.run_until_parked();
         let open = view.read_with(cx, |view, _| {
-            let files = view.tabs.iter().filter_map(|tab| match tab {
+            let files = view.half.tabs.iter().filter_map(|tab| match tab {
                 Tab::File(tab) => Some(tab.key.path.clone()),
                 Tab::Item(_) => None,
             });
