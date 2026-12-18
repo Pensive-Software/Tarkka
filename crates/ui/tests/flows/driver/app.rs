@@ -1,15 +1,17 @@
 //! The app a flow starts: the sample projects, the fake Git behind them, and the windows it opens.
 
 use std::{
+    cell::Cell,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
 
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Earlier, GitBackend as _, ProjectId, Projects, Repository, Runs, Terminals, Trust,
-    TrustedRepositories, Version,
+    Changes, Desktop, Earlier, GitBackend as _, ProjectId, Projects, Repository, Runs, Terminals,
+    Trust, TrustedRepositories, Version,
     fixtures::{self, FakeGit, FakePty},
 };
 use ui::Tarkka;
@@ -21,6 +23,9 @@ pub struct App {
     /// The Git the projects read, unless they came from a fixture that keeps its own.
     git: Option<Arc<FakeGit>>,
     projects: gpui::Entity<Projects>,
+    /// Whether the windows' input waits for what it starts, which [`Self::before_git_answers`]
+    /// turns off.
+    waits: Rc<Cell<bool>>,
 }
 
 impl App {
@@ -34,11 +39,7 @@ impl App {
         init(cx);
         let git = Arc::new(git);
         let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        Self {
-            cx: cx.clone(),
-            git: Some(git),
-            projects,
-        }
+        Self::of(projects, Some(git), cx)
     }
 
     /// The sample Git with no projects read yet, before Tarkka knows which repositories the user
@@ -47,11 +48,7 @@ impl App {
         init(cx);
         let git = Arc::new(FakeGit::default());
         let projects = cx.new(|_| Projects::new(git.clone()));
-        Self {
-            cx: cx.clone(),
-            git: Some(git),
-            projects,
-        }
+        Self::of(projects, Some(git), cx)
     }
 
     /// The projects `fixture` makes. Its Git is its own, so [`Self::repository`] can't read it.
@@ -61,10 +58,19 @@ impl App {
     ) -> Self {
         init(cx);
         let projects = cx.new(|cx| fixture(cx));
+        Self::of(projects, None, cx)
+    }
+
+    fn of(
+        projects: gpui::Entity<Projects>,
+        git: Option<Arc<FakeGit>>,
+        cx: &mut TestAppContext,
+    ) -> Self {
         Self {
             cx: cx.clone(),
-            git: None,
+            git,
             projects,
+            waits: Rc::new(Cell::new(true)),
         }
     }
 
@@ -149,7 +155,16 @@ impl App {
     fn window(&mut self, window: gpui::AnyWindowHandle) -> Window {
         let cx = VisualTestContext::from_window(window, &self.cx);
         cx.run_until_parked();
-        Window::new(cx)
+        Window::new(cx, self.waits.clone())
+    }
+
+    /// Does `act` faster than Git answers: input in any window doesn't wait for the Git calls or
+    /// timers it starts, which run once `act` is done.
+    pub fn before_git_answers(&mut self, act: impl FnOnce()) {
+        self.waits.set(false);
+        act();
+        self.waits.set(true);
+        self.cx.run_until_parked();
     }
 
     /// The repository at `root` as Git has it now.
@@ -191,10 +206,15 @@ impl App {
     }
 }
 
-/// The theme, keys and settings, set up as the app sets them up.
+/// The theme, keys and settings, set up as the app sets them up, on a computer whose home folder
+/// is `~`, as the samples' paths are written.
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         theme::init(cx);
         ui::init(cx);
+        cx.set_global(Desktop {
+            home: Some("~".into()),
+            ..Desktop::default()
+        });
     });
 }

@@ -2,8 +2,11 @@
 //! and checked against what the window draws and what Git holds after.
 
 mod branches;
+mod changes;
 mod driver;
+mod making;
 mod palette;
+mod pushes;
 mod settings;
 mod trust;
 mod windows;

@@ -88,6 +88,7 @@ impl Activity {
 
 impl RenderOnce for Activity {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let selector = self.label.as_ref().map(|label| format!("activity:{label}"));
         let label = self.label.map(|label| {
             let size = cx.density().small;
             outcome::label(
@@ -155,6 +156,9 @@ impl RenderOnce for Activity {
             .px_2()
             .rounded(radius)
             .text_color(text)
+            .when_some(selector, |activity, selector| {
+                activity.debug_selector(move || selector)
+            })
             .child(lead)
             .map(|activity| match label {
                 Some(label) => activity.child(label),

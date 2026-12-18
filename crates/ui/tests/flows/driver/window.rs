@@ -1,6 +1,6 @@
 //! One window, driven with keys, typing and clicks as a user drives it, and what it draws.
 
-use std::{collections::HashSet, path::PathBuf, sync::Mutex, time::Duration};
+use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, sync::Mutex, time::Duration};
 
 use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
@@ -12,8 +12,9 @@ use super::Key;
 
 pub struct Window {
     cx: VisualTestContext,
-    /// Whether input waits for what it starts, such as a Git call, before the next.
-    waits: bool,
+    /// Whether input waits for what it starts, such as a Git call, before the next. The app's
+    /// windows share it.
+    waits: Rc<Cell<bool>>,
 }
 
 /// A part of the window that can hold the keyboard focus, by the key context it binds keys in.
@@ -41,17 +42,8 @@ impl Area {
 }
 
 impl Window {
-    pub(super) fn new(cx: VisualTestContext) -> Self {
-        Self { cx, waits: true }
-    }
-
-    /// Does `act` faster than Git answers: its input doesn't wait for the Git calls or timers it
-    /// starts, which run once `act` is done.
-    pub fn before_git_answers(&mut self, act: impl FnOnce(&mut Self)) {
-        self.waits = false;
-        act(self);
-        self.waits = true;
-        self.cx.run_until_parked();
+    pub(super) fn new(cx: VisualTestContext, waits: Rc<Cell<bool>>) -> Self {
+        Self { cx, waits }
     }
 
     /// Presses `key` once.
@@ -65,6 +57,13 @@ impl Window {
         for keystroke in keystrokes.split(' ') {
             self.send_keystroke(keystroke);
         }
+    }
+
+    /// Opens the palette, types `text` and presses Enter on the row it picks.
+    pub fn pick_in_palette(&mut self, text: &str) {
+        self.press(Key::OpenPalette);
+        self.type_text(text);
+        self.press(Key::Confirm);
     }
 
     /// Types `text` into whatever has the keyboard focus.
@@ -90,8 +89,9 @@ impl Window {
         self.settle();
     }
 
+    /// Runs what the last input started, unless the app is acting before Git answers.
     fn settle(&mut self) {
-        if self.waits {
+        if self.waits.get() {
             self.cx.run_until_parked();
         }
     }
@@ -172,19 +172,19 @@ impl Window {
     /// Whether the window draws something as `selector`. Selectors that name what's drawn in
     /// it are written `role:text`, such as `toast:Cloned tarkka-copy`.
     pub fn shows(&mut self, selector: &str) -> bool {
-        self.cx.run_until_parked();
+        self.settle();
         self.cx.debug_bounds(intern(selector)).is_some()
     }
 
     fn bounds(&mut self, selector: &str) -> gpui::Bounds<Pixels> {
-        self.cx.run_until_parked();
+        self.settle();
         let bounds = self.cx.debug_bounds(intern(selector));
         bounds.unwrap_or_else(|| panic!("nothing is drawn as `{selector}`"))
     }
 
     /// Whether the keyboard focus is in `area`, so what's typed goes there.
     pub fn focus_is_in(&mut self, area: Area) -> bool {
-        self.cx.run_until_parked();
+        self.settle();
         let contexts = self.cx.update(|window, _| window.context_stack());
         contexts
             .iter()
@@ -229,7 +229,7 @@ impl Window {
         let folder = PathBuf::from(folder);
         self.cx
             .simulate_path_prompt_response(|_| Some(vec![folder]));
-        self.cx.run_until_parked();
+        self.settle();
     }
 
     /// The name of the theme the window draws with.

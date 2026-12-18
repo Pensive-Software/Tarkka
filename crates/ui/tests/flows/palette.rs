@@ -17,9 +17,7 @@ fn the_palettes_gear_opens_settings(cx: &mut TestAppContext) {
 #[gpui::test]
 fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenPalette);
-    window.type_text("harbor");
-    window.press(Key::Confirm);
+    window.pick_in_palette("harbor");
     assert!(!window.shows("palette"));
     assert!(window.shows("project:harbor"));
 }
@@ -27,9 +25,7 @@ fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_palettes_open_folder_asks_for_a_folder(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenPalette);
-    window.type_text("open folder");
-    window.press(Key::Confirm);
+    window.pick_in_palette("open folder");
     assert!(window.asked_for_a_folder());
     assert!(!window.shows("palette"));
 }
@@ -43,9 +39,7 @@ fn abort_merge_in_the_palette_ends_the_merge(cx: &mut TestAppContext) {
         (changes.merging().is_some(), changes.conflicted_count())
     };
     assert_eq!(merging(&app), (true, 2));
-    window.press(Key::OpenPalette);
-    window.type_text("abort merge");
-    window.press(Key::Confirm);
+    window.pick_in_palette("abort merge");
     assert!(!window.shows("palette"));
     assert_eq!(merging(&app), (false, 0));
 }

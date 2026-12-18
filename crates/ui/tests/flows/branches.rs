@@ -44,9 +44,7 @@ fn switch_branch_opens_the_palette_on_branches(cx: &mut TestAppContext) {
 #[gpui::test]
 fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenPalette);
-    window.type_text("palette-scopes");
-    window.press(Key::Confirm);
+    window.pick_in_palette("palette-scopes");
     assert!(window.shows("branch:feat/palette-scopes"));
 }
 
@@ -54,15 +52,11 @@ fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
 fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.click("rail:Changes");
-    window.press(Key::OpenPalette);
-    window.type_text("palette-scopes");
-    window.press(Key::Confirm);
+    window.pick_in_palette("palette-scopes");
     assert!(window.shows("branch:feat/palette-scopes"));
     assert!(window.shows("rail-selected:Changes"));
 
-    window.press(Key::OpenPalette);
-    window.type_text("harbor");
-    window.press(Key::Confirm);
+    window.pick_in_palette("harbor");
     assert!(window.shows("project:harbor"));
     assert!(window.shows("rail-selected:Files"));
 }
@@ -71,9 +65,7 @@ fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut 
 fn a_branch_is_created_in_the_linked_worktree_shown(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open(TARKKA);
-    window.press(Key::OpenPalette);
-    window.type_text("palette-scopes");
-    window.press(Key::Confirm);
+    window.pick_in_palette("palette-scopes");
     window.press(Key::SwitchBranch);
     window.type_text("feat/brand-new");
     window.press(Key::CreateBranch);
@@ -115,9 +107,7 @@ fn picking_a_remote_branch_adds_a_worktree_with_a_local_branch_of_its_name(
 ) {
     let mut app = App::new(cx);
     let mut window = app.open(TARKKA);
-    window.press(Key::OpenPalette);
-    window.type_text("worktree:devtools");
-    window.press(Key::Confirm);
+    window.pick_in_palette("worktree:devtools");
     assert_eq!(
         app.branch("~/Projects/tarkka-worktrees/morgan-devtools-panel")
             .as_deref(),
