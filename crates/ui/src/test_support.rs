@@ -25,6 +25,14 @@ pub(crate) fn init(cx: &mut TestAppContext) {
 pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
+    tarkka_window_on(projects, cx)
+}
+
+/// [`tarkka_window`] on `projects`, set up as the caller wants them.
+pub(crate) fn tarkka_window_on(
+    projects: Entity<Projects>,
+    cx: &mut TestAppContext,
+) -> (Entity<Tarkka>, &mut VisualTestContext) {
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
     show_changes(&view, cx);

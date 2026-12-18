@@ -9,7 +9,7 @@ use gpui::{
     App, Bounds, Context, Entity, EventEmitter, Focusable, Pixels, SharedString, Subscription,
     Task, Window, actions, div, prelude::*,
 };
-use model::{PROJECT_FILE, ProjectId, Projects, RunConfig, RunKind};
+use model::{PROJECT_FILE, ProjectId, Projects, Rename, RunConfig, RunKind};
 use settings::Settings;
 use theme::{ActiveTheme, Typeset};
 
@@ -234,7 +234,13 @@ impl RunConfigsView {
             }
         } else {
             match index {
-                Some(index) => here[index] = config,
+                Some(index) => {
+                    let was = std::mem::replace(&mut here[index], config);
+                    lists.renamed = (was.name != here[index].name).then(|| Rename {
+                        from: was.name,
+                        to: here[index].name.clone(),
+                    });
+                }
                 None => here.push(config),
             }
             lists.set_kind(self.kind, here);
@@ -302,7 +308,7 @@ impl RunConfigsView {
             return self.saved(cx);
         };
         let saving = self.projects.update(cx, |projects, cx| {
-            projects.set_run_configs(project, shared, cx)
+            projects.set_run_configs(project, shared, lists.renamed, cx)
         });
         let put_back = lists.local.is_some().then_some(local_before);
         cx.spawn(async move |view, cx| {
@@ -455,6 +461,7 @@ impl RunConfigsView {
 struct Lists {
     project: Option<Vec<RunConfig>>,
     local: Option<Vec<RunConfig>>,
+    renamed: Option<Rename>,
 }
 
 impl Lists {
@@ -608,8 +615,13 @@ impl RunConfigsView {
 
 #[cfg(test)]
 mod tests {
+    use std::{path::Path, sync::Arc};
+
     use gpui::{TestAppContext, VisualTestContext};
-    use model::fixtures::{self, TARKKA};
+    use model::{
+        GitBackend as _, Version,
+        fixtures::{self, FakeGit, TARKKA, TARKKA_ROOT},
+    };
 
     use super::*;
 
@@ -691,7 +703,24 @@ mod tests {
         local: &str,
         cx: &'a mut TestAppContext,
     ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
-        let (root, cx) = crate::test_support::tarkka_window(cx);
+        run_page_in(crate::test_support::tarkka_window(cx), local)
+    }
+
+    /// [`run_page`] on the sample projects as `git` reads them.
+    fn run_page_on<'a>(
+        git: Arc<FakeGit>,
+        local: &str,
+        cx: &'a mut TestAppContext,
+    ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+        crate::test_support::init(cx);
+        let projects = cx.new(|_| fixtures::trusting(git));
+        run_page_in(crate::test_support::tarkka_window_on(projects, cx), local)
+    }
+
+    fn run_page_in<'a>(
+        (root, cx): (Entity<crate::root::Tarkka>, &'a mut VisualTestContext),
+        local: &str,
+    ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
         cx.update(|_, cx| Settings::load_project(TARKKA.0, local, cx));
         root.update_in(cx, |tarkka, window, cx| {
             let place = crate::settings::Place::Category(&super::super::CATEGORY);
@@ -775,6 +804,28 @@ mod tests {
                 .map(|it| it.command.clone())
         });
         assert_eq!(written.as_deref(), Some("RUST_LOG=debug cargo run"));
+    }
+
+    #[gpui::test]
+    fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppContext) {
+        let git = Arc::new(FakeGit::default());
+        let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PROJECT_FILE));
+        let text =
+            "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
+        git.write_file(root, file, text).unwrap();
+        let ([project, _], cx) = run_page_on(git.clone(), "", cx);
+        assert_eq!(names(&project, cx), ["tarkka"]);
+
+        typed(&project, 0, ("app", "cargo run"), cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(names(&project, cx), ["app"]);
+        let Version::Text(written) = git.read_file(root, file).unwrap() else {
+            panic!("{PROJECT_FILE} isn't text");
+        };
+        for kept in ["# The app", "folder = \"app\""] {
+            assert!(written.contains(kept), "{kept} is gone from:\n{written}");
+        }
     }
 
     #[gpui::test]
