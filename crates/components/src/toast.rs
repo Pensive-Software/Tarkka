@@ -101,6 +101,7 @@ impl RenderOnce for Toast {
         });
         div()
             .id(self.id)
+            .debug_selector(|| "toast".into())
             .relative()
             .flex()
             .gap_2p5()

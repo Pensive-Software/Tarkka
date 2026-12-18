@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use components::RunAction;
 use gpui::{TestAppContext, VisualTestContext, px};
-use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
+use model::fixtures::{self, HARBOR, TARKKA};
 
 use super::*;
 use crate::{
@@ -153,153 +153,6 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
     assert_eq!(tab, Tab::Commands);
 }
 
-fn asking_trust(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |tarkka, cx| tarkka.asking_trust(cx).is_some())
-}
-
-/// The sample project shown, with the list of trusted repositories emptied after it opened,
-/// as when the list arrives late.
-fn untrusted_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    let (view, cx) = tarkka_window(cx);
-    assert!(!asking_trust(&view, cx), "the samples are trusted");
-    view.update(cx, |tarkka, cx| {
-        tarkka.projects.update(cx, |projects, cx| {
-            projects.set_trusted_repositories(model::TrustedRepositories::default(), cx)
-        })
-    });
-    cx.run_until_parked();
-    (view, cx)
-}
-
-#[gpui::test]
-fn an_untrusted_project_asks_with_the_keyboard_and_the_crumb_asks_again(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    assert!(asking_trust(&view, cx));
-    let focused = cx.update(|window, cx| view.read(cx).trust_focus.contains_focused(window, cx));
-    assert!(focused, "typing would reach the project behind the dialog");
-
-    cx.simulate_keystrokes("escape");
-    assert!(!asking_trust(&view, cx));
-    let restricted = cx.debug_bounds("restricted").unwrap();
-    click(cx, restricted.center());
-    assert!(asking_trust(&view, cx));
-}
-
-#[gpui::test]
-fn trust_on_the_run_page_asks_with_the_trust_dialog(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    cx.simulate_keystrokes("escape");
-    view.update_in(cx, |tarkka, window, cx| {
-        tarkka.open_settings_at(Place::Category(&crate::run_configs::CATEGORY), window, cx)
-    });
-    cx.run_until_parked();
-
-    let trust = cx.debug_bounds("trust-project").expect("Run offers trust");
-    click(cx, trust.center());
-    cx.run_until_parked();
-    assert!(asking_trust(&view, cx));
-    let trusted = view.read_with(cx, |tarkka, cx| tarkka.projects.read(cx).trusts(TARKKA));
-    assert_ne!(trusted, Some(true), "only the dialog trusts it");
-}
-
-#[gpui::test]
-fn the_palette_waits_while_the_trust_dialog_asks(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    cx.dispatch_action(OpenPalette);
-    assert!(!palette_open(&view, cx));
-    let focused = cx.update(|window, cx| view.read(cx).trust_focus.contains_focused(window, cx));
-    assert!(focused);
-}
-
-#[gpui::test]
-fn trust_that_cant_be_kept_keeps_asking(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    // Another repository where the sample was, on a mount Git can't write to.
-    let git = Arc::new(FakeGit::default());
-    git.replace(Path::new(TARKKA_ROOT));
-    git.refuse_writes(Some(RefusedWrite::TrustKey));
-    let projects = cx.new(|_| fixtures::trusting(git));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects.clone(), Some(TARKKA), window, cx));
-    // Reading it again finds no key.
-    projects
-        .update(cx, |projects, cx| projects.open(TARKKA_ROOT.into(), cx))
-        .detach();
-    cx.run_until_parked();
-    assert!(asking_trust(&view, cx));
-
-    let trust = cx.debug_bounds("trust-repository").unwrap();
-    click(cx, trust.center());
-    assert!(asking_trust(&view, cx));
-    let focused = cx.update(|window, cx| view.read(cx).trust_focus.contains_focused(window, cx));
-    assert!(focused, "typing would reach the project behind the dialog");
-}
-
-#[gpui::test]
-fn run_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    cx.simulate_keystrokes("escape");
-    let run = cx.debug_bounds("run").unwrap();
-    click(cx, run.center());
-    assert!(asking_trust(&view, cx));
-    view.read_with(cx, |tarkka, _| {
-        assert!(tarkka.run_notice.on(RunControl).is_none())
-    });
-}
-
-#[gpui::test]
-fn changing_the_repository_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    let changes: [fn(&mut ProjectView, &mut Context<ProjectView>); 3] = [
-        |project, cx| project.set_all_staged(true, cx),
-        |project, cx| project.sync(crate::project::Control::Push, cx),
-        |project, cx| project.check_out(Checkout::New("restricted".into()), cx),
-    ];
-    for change in changes {
-        cx.simulate_keystrokes("escape");
-        assert!(!asking_trust(&view, cx));
-        let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
-        project.update(cx, change);
-        assert!(asking_trust(&view, cx));
-    }
-}
-
-#[gpui::test]
-async fn changing_the_repository_before_its_trust_is_known_does_nothing(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    let git = Arc::new(model::fixtures::FakeGit::default());
-    let projects = cx.new(|_| Projects::new(git));
-    let root = PathBuf::from(model::fixtures::TARKKA_ROOT);
-    let open = projects.update(cx, |projects, cx| projects.open(root, cx));
-    let project = open.await.unwrap();
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(project), window, cx));
-    cx.run_until_parked();
-    let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
-    project.update(cx, |project, cx| project.set_all_staged(true, cx));
-    cx.run_until_parked();
-    let (errors, _, _) = view.read_with(cx, |tarkka, cx| tarkka.notices.read(cx).badge(cx));
-    assert_eq!(errors, 0);
-}
-
-#[gpui::test]
-fn not_now_lasts_across_worktrees_until_another_project_shows(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    cx.simulate_keystrokes("escape");
-    search_tarkka(&view, "palette-scopes", cx);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    assert!(!asking_trust(&view, cx));
-
-    cx.dispatch_action(OpenPalette);
-    cx.simulate_input("harbor");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    let project = view.read_with(cx, |tarkka, _| tarkka.project_id());
-    assert_eq!(project, Some(HARBOR));
-    assert!(asking_trust(&view, cx));
-}
-
 #[gpui::test]
 fn open_folder_shows_the_repository_picked(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
@@ -376,42 +229,6 @@ fn a_line_that_isnt_a_number_goes_nowhere(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert!(palette_open(&view, cx));
     assert_eq!(cursor_line(&view, cx).0, before);
-}
-
-/// The palette on the tarkka sample's branches and worktrees, with `query` typed.
-fn search_tarkka(view: &Entity<Tarkka>, query: &str, cx: &mut VisualTestContext) {
-    let tarkka = Keyword::Project(Some(model::fixtures::TARKKA));
-    view.update_in(cx, |view, window, cx| {
-        view.open_palette_scoped(tarkka, window, cx)
-    });
-    cx.simulate_input(query);
-}
-
-/// The palette on new worktrees of the project shown, with `query` typed.
-fn search_new_worktrees(view: &Entity<Tarkka>, query: &str, cx: &mut VisualTestContext) {
-    view.update_in(cx, |view, window, cx| {
-        view.open_palette_scoped(Keyword::Worktree, window, cx)
-    });
-    cx.simulate_input(query);
-}
-
-#[gpui::test]
-fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
-    let (view, cx) = untrusted_window(cx);
-    cx.simulate_keystrokes("escape");
-    let worktrees = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |tarkka, cx| {
-            let projects = tarkka.projects.read(cx);
-            let project = projects.project(model::fixtures::TARKKA).unwrap();
-            project.repository.worktrees.len()
-        })
-    };
-    let before = worktrees(cx);
-    search_new_worktrees(&view, "fix/new-thing", cx);
-    cx.simulate_keystrokes(&secondary("n"));
-    cx.run_until_parked();
-    assert!(asking_trust(&view, cx));
-    assert_eq!(worktrees(cx), before);
 }
 
 #[gpui::test]

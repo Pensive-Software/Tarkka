@@ -41,6 +41,19 @@ impl App {
         }
     }
 
+    /// The sample Git with no projects read yet, before Tarkka knows which repositories the user
+    /// trusts. [`Self::open_repository`] reads one.
+    pub fn before_trust_is_known(cx: &mut TestAppContext) -> Self {
+        init(cx);
+        let git = Arc::new(FakeGit::default());
+        let projects = cx.new(|_| Projects::new(git.clone()));
+        Self {
+            cx: cx.clone(),
+            git: Some(git),
+            projects,
+        }
+    }
+
     /// The projects `fixture` makes. Its Git is its own, so [`Self::repository`] can't read it.
     pub fn on_fixture(
         fixture: impl FnOnce(&mut gpui::App) -> Projects,

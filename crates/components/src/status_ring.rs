@@ -57,8 +57,10 @@ impl RenderOnce for StatusRing {
         let color = (self.color)(&cx.theme().colors);
         let stroke = dp(2.);
         let inner = self.size - stroke * 2.;
+        let selector = format!("ring:{}", self.id);
         div()
             .id(self.id)
+            .debug_selector(|| selector)
             .flex()
             .flex_none()
             .size(self.size)
