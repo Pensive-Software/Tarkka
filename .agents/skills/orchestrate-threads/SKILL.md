@@ -51,7 +51,9 @@ You approve a PR when you've read its current head, want no changes and its chec
 
 ## Reporting
 
-Three short lists: ready to merge, needs you, in progress. One line per item, and every item links its PR or thread. Don't retell what a thread said. When a thread asks the user something, link the thread and give your recommendation in one line: if you agree with all of its picks, say only that. Name a pick only when you disagree with it or want it looked at. Show mockups inline.
+Every report is the whole board, so the newest one is enough on its own. Start with one line on what changed since the last report. Then three short lists: ready to merge, needs you, in progress. List every open item each time, including the ones that haven't changed. One line per item, and every item links its PR or thread. Don't retell what a thread said. When a thread asks the user something, link the thread and give your recommendation in one line: if you agree with all of its picks, say only that. Name a pick only when you disagree with it or want it looked at. Show mockups inline.
+
+Report when something needs the user or a batch of work finishes. A wake that changes nothing the user must act on gets no report.
 
 ## Keeping state
 
