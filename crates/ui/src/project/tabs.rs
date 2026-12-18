@@ -2,7 +2,9 @@
 //! when it closes.
 
 use components::IconName;
-use gpui::{AnyView, App, Context, Entity, EntityId, Render, SharedString, Subscription, Task};
+use gpui::{
+    AnyView, App, Context, Entity, EntityId, FocusHandle, Render, SharedString, Subscription, Task,
+};
 use model::{FileKey, Load, Opened};
 
 use crate::editor::Place;
@@ -21,6 +23,11 @@ pub(crate) trait TabItem: Render {
 
     /// Called once the user closes its tab, such as to end a terminal's shell.
     fn closed(&mut self, _cx: &mut Context<Self>) {}
+
+    /// What takes the keyboard when its tab shows, if anything in it does.
+    fn focus(&self, _cx: &App) -> Option<FocusHandle> {
+        None
+    }
 }
 
 /// A [`TabItem`] whatever its type.
@@ -30,6 +37,7 @@ trait ItemHandle {
     fn icon(&self, cx: &App) -> IconName;
     fn unsaved(&self, cx: &App) -> bool;
     fn closed(&self, cx: &mut App);
+    fn focus(&self, cx: &App) -> Option<FocusHandle>;
     fn view(&self) -> AnyView;
 }
 
@@ -52,6 +60,10 @@ impl<T: TabItem> ItemHandle for Entity<T> {
 
     fn closed(&self, cx: &mut App) {
         self.update(cx, |item, cx| item.closed(cx));
+    }
+
+    fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.read(cx).focus(cx)
     }
 
     fn view(&self) -> AnyView {
@@ -148,6 +160,10 @@ impl ItemTab {
         self.item.closed(cx)
     }
 
+    pub fn focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.item.focus(cx)
+    }
+
     pub fn view(&self) -> AnyView {
         self.item.view()
     }
@@ -229,6 +245,13 @@ impl Tabs {
         index
     }
 
+    /// Adds `other`'s tabs at the end of the row, as selected before any of these, and keeps
+    /// the selection.
+    pub fn append(&mut self, other: Tabs) {
+        self.open.extend(other.open);
+        self.recent.splice(0..0, other.recent);
+    }
+
     /// Puts `tab` in place of the tab at `index`, and selects it.
     pub fn replace(&mut self, index: usize, tab: Tab) {
         let old = std::mem::replace(&mut self.open[index], tab).id();
@@ -307,5 +330,25 @@ mod tests {
         tabs.close(0);
         assert_eq!(names(&tabs), ["b", "c"]);
         assert_eq!(selected(&tabs).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn appended_tabs_go_at_the_end_as_selected_before_the_others() {
+        let mut tabs = Tabs::default();
+        let mut other = Tabs::default();
+        for name in ["a", "b"] {
+            tabs.push(file(name));
+        }
+        for name in ["c", "d"] {
+            other.push(file(name));
+        }
+        tabs.select(0);
+        tabs.append(other);
+        assert_eq!(names(&tabs), ["a", "b", "c", "d"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("a"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+        tabs.close(0);
+        assert_eq!(selected(&tabs).as_deref(), Some("d"));
     }
 }

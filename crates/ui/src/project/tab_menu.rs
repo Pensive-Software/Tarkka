@@ -1,7 +1,7 @@
-//! A tab's right-click menu: closing it, the others, those to its right or the saved ones, and
-//! copying its file's path.
+//! A tab's right-click menu: closing it, the others, those to its right or the saved ones,
+//! splitting the main view on it or moving it to the other half, and copying its file's path.
 
-use components::{ContextMenu, IconName};
+use components::{ContextMenu, IconName, MenuAction};
 use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
 use super::{
@@ -18,6 +18,10 @@ pub(crate) struct TabMenu {
     /// Where it was opened, in the window.
     position: Point<Pixels>,
     tab: TabId,
+    /// Whether the main view is split, so the tab can move to the other half rather than split it.
+    split: bool,
+    /// Whether it's the only tab in its half, which can't leave it.
+    alone: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -26,23 +30,52 @@ enum Item {
     CloseOthers,
     CloseToTheRight,
     CloseSaved,
+    SplitRight,
+    SplitDown,
+    MoveToTheOtherHalf,
     CopyPath,
 }
 
 impl TabMenu {
-    fn items(&self) -> Vec<(IconName, &'static str, Item)> {
+    fn items(&self) -> Vec<(MenuAction, Item)> {
+        let action = MenuAction::new;
         let mut items = vec![
-            (IconName::X, "Close", Item::Close),
-            (IconName::CircleX, "Close others", Item::CloseOthers),
+            (action(IconName::X, "Close"), Item::Close),
+            (action(IconName::CircleX, "Close others"), Item::CloseOthers),
             (
-                IconName::ChevronsRight,
-                "Close tabs to the right",
+                action(IconName::ChevronsRight, "Close tabs to the right"),
                 Item::CloseToTheRight,
             ),
-            (IconName::Check, "Close saved tabs", Item::CloseSaved),
+            (
+                action(IconName::Check, "Close saved tabs"),
+                Item::CloseSaved,
+            ),
         ];
+        let leaves = !self.alone;
+        if self.split {
+            items.push((
+                action(IconName::ArrowRightLeft, "Move to the other half")
+                    .enabled(leaves)
+                    .divided(),
+                Item::MoveToTheOtherHalf,
+            ));
+        } else {
+            items.push((
+                action(IconName::Columns2, "Split right")
+                    .enabled(leaves)
+                    .divided(),
+                Item::SplitRight,
+            ));
+            items.push((
+                action(IconName::Rows2, "Split down").enabled(leaves),
+                Item::SplitDown,
+            ));
+        }
         if let TabId::File(_) = self.tab {
-            items.push((IconName::Copy, "Copy path", Item::CopyPath));
+            items.push((
+                action(IconName::Copy, "Copy path").divided(),
+                Item::CopyPath,
+            ));
         }
         items
     }
@@ -64,7 +97,13 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         if let Some(tab) = self.tabs.get(index).map(Tab::id) {
-            self.open_popover(TabMenu { position, tab }, window, cx);
+            let menu = TabMenu {
+                position,
+                tab,
+                split: self.is_split(),
+                alone: self.tabs.len() == 1,
+            };
+            self.open_popover(menu, window, cx);
         }
     }
 
@@ -75,7 +114,7 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         let Some((item, on)) = self.tab_menu.key().and_then(|menu| {
-            let item = menu.items().get(index).map(|(_, _, item)| *item)?;
+            let item = menu.items().get(index).map(|(_, item)| *item)?;
             Some((item, menu.tab.clone()))
         }) else {
             return;
@@ -92,6 +131,9 @@ impl ProjectView {
                 self.close_tabs_by_hand(|tab, _| right.contains(&tab.id()), window, cx)
             }
             Item::CloseSaved => self.close_tabs_by_hand(|tab, cx| !unsaved(tab, cx), window, cx),
+            Item::SplitRight => self.split_tab(at, false, window, cx),
+            Item::SplitDown => self.split_tab(at, true, window, cx),
+            Item::MoveToTheOtherHalf => self.move_to_other_half(at, window, cx),
             Item::CopyPath => {
                 if let TabId::File(key) = on {
                     let path = key.path.display().to_string();
@@ -104,11 +146,8 @@ impl ProjectView {
     /// The menu at the place it was opened, drawn above every pane.
     pub(super) fn tab_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.tab_menu.shown()?;
-        let items = menu
-            .items()
-            .into_iter()
-            .map(|(icon, label, _)| (icon, label));
-        let menu = ContextMenu::new(items)
+        let actions = menu.items().into_iter().map(|(action, _)| action);
+        let menu = ContextMenu::new(actions)
             .position(menu.position)
             .opened(opened)
             .on_pick(view_callback_with(cx, Self::pick_tab_item))

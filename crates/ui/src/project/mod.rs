@@ -22,6 +22,7 @@ mod mocks;
 mod new_file;
 mod reconcile;
 mod side_panel;
+mod split;
 mod stash;
 mod tab_menu;
 pub(crate) mod tab_options;
@@ -58,6 +59,7 @@ use self::{
     changes_panel::ChangesPanel,
     close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
+    split::Split,
     tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId, Tabs},
@@ -247,8 +249,13 @@ pub struct ProjectView {
     worktree_state: Entity<WorktreeState>,
     changes_panel: ChangesPanel,
     files_panel: FilesPanel,
-    /// The files and other things open in the main view, and which one shows.
+    /// The files and other things open in the main view, and which one shows. Once the main view
+    /// is split, these are the half used last's, as are the editor and the state of the file it
+    /// shows, and `split` keeps the other half's.
     tabs: Tabs,
+    split: Option<Split>,
+    /// Whether the halves joined since the focus was last lost, which takes it to what's left.
+    joined: bool,
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
@@ -276,6 +283,7 @@ pub struct ProjectView {
     gear_hovered: bool,
     message: Entity<TextInput>,
     editor: Entity<Editor>,
+    editor_subscriptions: [Subscription; 3],
     focus_handle: FocusHandle,
     /// The conflicted file a step between conflicts is on its way into, and which end of it to
     /// land on once it's open.
@@ -293,7 +301,7 @@ pub struct ProjectView {
     conflict_sides: Option<(FileKey, Task<()>)>,
     /// The last file whose sides were read, whether or not the read succeeded.
     conflict_sides_read: Option<FileKey>,
-    _subscriptions: [Subscription; 7],
+    _subscriptions: [Subscription; 6],
 }
 
 impl ProjectView {
@@ -335,14 +343,7 @@ impl ProjectView {
                 .detach();
         }
         let editor = cx.new(|cx| Editor::new(Scope::Project(project.0), window, cx));
-        // The header shows whether the file has unsaved edits.
-        let editing = cx.observe(&editor, |_, _, cx| cx.notify());
-        let definition = cx.subscribe(&editor, |this, _, OpenDefinition(key), cx| {
-            this.select(key.clone(), None, cx)
-        });
-        let conflicts = cx.subscribe(&editor, |this, _, ConflictsPassed(step), cx| {
-            this.leave_conflicts(*step, cx)
-        });
+        let editor_subscriptions = Self::follow_editor(&editor, cx);
         background_fetch::fetch(&projects, &worktree, cx);
         // Git may have changed while another app had focus, and the remotes while Tarkka was
         // away.
@@ -363,6 +364,8 @@ impl ProjectView {
             changes_panel,
             files_panel: FilesPanel::new(cx),
             tabs: Tabs::default(),
+            split: None,
+            joined: false,
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
@@ -381,6 +384,7 @@ impl ProjectView {
             gear_hovered: false,
             message,
             editor,
+            editor_subscriptions,
             focus_handle: cx.focus_handle(),
             entering_conflicts: None,
             resolving: None,
@@ -393,17 +397,32 @@ impl ProjectView {
             _subscriptions: [
                 followed,
                 subscription,
-                editing,
-                definition,
-                conflicts,
                 refocused,
                 finished,
+                Self::join_when_tabs_off(cx),
+                Self::refocus_after_join(window, cx),
             ],
         };
         view.select_first(cx);
         view
     }
 
+    /// Redraws the view as `editor` changes, for whether its file has unsaved edits, and answers
+    /// what it asks of the half it's in.
+    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
+        let editing = cx.observe(editor, |_, _, cx| cx.notify());
+        let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
+            this.use_half_of(&editor);
+            this.select(key.clone(), None, cx)
+        });
+        let conflicts = cx.subscribe(editor, |this, editor, ConflictsPassed(step), cx| {
+            this.use_half_of(&editor);
+            this.leave_conflicts(*step, cx)
+        });
+        [editing, definition, conflicts]
+    }
+
+    /// The editor of the half used last.
     pub(crate) fn editor(&self) -> &Entity<Editor> {
         &self.editor
     }
@@ -420,11 +439,13 @@ impl ProjectView {
     /// select their first file, as if they'd been there from the start.
     fn follow_projects(&mut self, cx: &mut Context<Self>) {
         let changes = self.changes(cx);
-        for tab in self.tabs.files_mut() {
-            tab.changed |= changes.find(&tab.key).is_some();
-        }
+        self.in_each_half(|this| {
+            for tab in this.tabs.files_mut() {
+                tab.changed |= changes.find(&tab.key).is_some();
+            }
+            this.show_selected(cx);
+        });
         self.show_first_if_none(cx);
-        self.show_selected(cx);
         cx.notify()
     }
 
@@ -604,9 +625,11 @@ impl ProjectView {
         self.tabs.selected_file().map(|tab| &tab.key)
     }
 
-    /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end.
+    /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end of the
+    /// half used last.
     fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
         self.emptied = false;
+        self.use_half_with(&TabId::File(key.clone()));
         match self.tabs.position(&TabId::File(key.clone())) {
             Some(index) => {
                 self.tabs.select(index);
@@ -670,14 +693,21 @@ impl ProjectView {
     /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
     /// document go.
     fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
+        let id = TabId::File(key.clone());
+        self.in_half_with(&id, |this| this.opened_in_half(key, opened, cx));
+    }
+
+    fn opened_in_half(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
         let of = key.clone();
         let observed = opened.document().map(|document| {
             cx.observe(document, move |this, document, cx| {
                 // Typing in a preview keeps it.
-                if document.read(cx).is_dirty()
-                    && let Some(tab) = this.tabs.file_mut(&of)
-                {
-                    tab.preview = false;
+                if document.read(cx).is_dirty() {
+                    this.in_half_with(&TabId::File(of.clone()), |this| {
+                        if let Some(tab) = this.tabs.file_mut(&of) {
+                            tab.preview = false;
+                        }
+                    });
                 }
                 cx.notify()
             })
@@ -729,9 +759,16 @@ impl ProjectView {
         }
     }
 
-    /// Closes every tab that `close` picks, then shows the tab selected before the one that
-    /// showed if that one closed, or else nothing.
+    /// Closes every tab that `close` picks in either half. A half with none left gives the other
+    /// the whole main view.
     fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
+        self.in_each_half(|this| this.close_tabs_in_half(&close, cx));
+        self.join_emptied_half();
+    }
+
+    /// Closes every tab of this half that `close` picks, then shows the tab selected before the
+    /// one that showed if that one closed, or else nothing.
+    fn close_tabs_in_half(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
         let shown = self.tabs.selected().map(Tab::id);
         let closing: Vec<usize> = (self.tabs.iter().enumerate())
             .filter(|(_, tab)| close(tab, cx))
@@ -764,6 +801,7 @@ impl ProjectView {
     /// it has one.
     pub(crate) fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
         self.emptied = false;
+        self.use_half_with(&TabId::Item(item.entity_id()));
         match self.tabs.position(&TabId::Item(item.entity_id())) {
             Some(index) => self.tabs.select(index),
             None => {
@@ -803,18 +841,22 @@ impl ProjectView {
     /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`
     /// in its place, and takes where the editor was in `document` from its tab.
     fn trade_places(&mut self, document: Option<&Entity<Document>>, cx: &App) -> Option<Place> {
-        let editor = self.editor.read(cx);
-        let shown = editor.document();
-        if shown == document {
+        if self.editor.read(cx).document() == document {
             return None;
         }
-        if let Some(shown) = shown
+        self.keep_place(cx);
+        let key = document?.read(cx).key();
+        self.tabs.file_mut(key)?.place.take().map(|place| *place)
+    }
+
+    /// Keeps where the editor is in the file it shows in that file's tab.
+    fn keep_place(&mut self, cx: &App) {
+        let editor = self.editor.read(cx);
+        if let Some(shown) = editor.document()
             && let Some(tab) = self.tabs.file_mut(shown.read(cx).key())
         {
             tab.place = Some(Box::new(editor.place()));
         }
-        let key = document?.read(cx).key();
-        self.tabs.file_mut(key)?.place.take().map(|place| *place)
     }
 
     /// Stages all of the file at `path`, or unstages it once it's fully staged.

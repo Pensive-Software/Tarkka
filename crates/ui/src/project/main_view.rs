@@ -1,5 +1,5 @@
-//! The main view: the open tabs, then the selected tab's content. A file's is where it is, how
-//! it's shown, then the file in the editor.
+//! The main view, or each half of it once it's split: the open tabs, then the selected tab's
+//! content. A file's is where it is, how it's shown, then the file in the editor.
 
 use std::{collections::HashMap, path::Path};
 
@@ -19,7 +19,14 @@ use super::{
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
-    pub(super) fn render_main_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The halves, once the view is split, or else the one main view.
+    pub(super) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let halves = self.render_halves(Self::render_half, cx);
+        halves.unwrap_or_else(|| self.render_half(false, cx))
+    }
+
+    /// The tabs and the selected tab's content, of the half used last unless `quiet`.
+    fn render_half(&self, quiet: bool, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.scope();
         let mode = TABS.get_in(scope, cx);
         let path_row = mode == TabsMode::Off || PATH_ROW.get_in(scope, cx);
@@ -40,6 +47,7 @@ impl ProjectView {
                 .filter(|_| !path_row)
                 .map(|(key, file)| self.file_controls(key, file, cx));
             self.render_tab_bar(mode, path_row, cx)
+                .quiet(quiet)
                 .when_some(controls, |row, controls| {
                     row.trailing(div().flex().items_center().gap_2().children(controls))
                 })
@@ -51,7 +59,7 @@ impl ProjectView {
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
             .children(row)
-            .children(self.tab_menu(cx))
+            .children(self.tab_menu(cx).filter(|_| !quiet))
             .child(match content {
                 Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
                 None => {
@@ -66,6 +74,7 @@ impl ProjectView {
                         .child("Nothing selected")
                 }
             })
+            .into_any_element()
     }
 
     fn render_tab_bar(&self, mode: TabsMode, path_row: bool, cx: &mut Context<Self>) -> TabBar {
