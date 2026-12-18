@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{GitBackend, Version};
 
@@ -12,7 +12,7 @@ use crate::{GitBackend, Version};
 pub const PROJECT_FILE: &str = ".tarkka/project.toml";
 
 /// A command the Run button can start, under the name its picker shows.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RunConfig {
     pub name: String,
     pub command: String,

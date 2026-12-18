@@ -23,7 +23,7 @@ use gpui::{
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-use model::{Claim, Claims, ConfigFiles, Notice, Origin};
+use model::{Claim, Claims, ConfigFiles, Notice, Origin, ProjectId, Projects, RunKind};
 #[cfg(test)]
 pub(crate) use outline::outline as outline_for_tests;
 use outline::{Category, outline};
@@ -37,6 +37,7 @@ use crate::{
     key_binding,
     popover::{self, Popover, PopoverHost},
     rail_gear::GearClicked,
+    run_configs::RunConfigsView,
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
@@ -156,6 +157,8 @@ pub(crate) struct SettingsView {
     project: Option<(usize, SharedString)>,
     /// Whose settings the rows show and change.
     scope: Scope,
+    /// The project's run configurations of each kind, which the Run pages list.
+    run_configs: Vec<(RunKind, Entity<RunConfigsView>)>,
     search: Entity<TextInput>,
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
@@ -212,8 +215,22 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl EventEmitter<GearClicked> for SettingsView {}
 
 impl SettingsView {
-    /// Everyone's settings, which can switch to the window's `project`'s.
-    pub fn new(project: Option<(usize, SharedString)>, cx: &mut Context<Self>) -> Self {
+    /// Everyone's settings, which can switch to the window's `project`'s, one of `projects`.
+    pub fn new(
+        project: Option<(usize, SharedString)>,
+        projects: Entity<Projects>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let run_configs = project
+            .iter()
+            .flat_map(|(id, _)| {
+                [RunKind::Project, RunKind::Local].map(|kind| {
+                    let projects = projects.clone();
+                    let view = cx.new(|cx| RunConfigsView::new(projects, ProjectId(*id), kind, cx));
+                    (kind, view)
+                })
+            })
+            .collect();
         let search = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Search all settings", cx);
@@ -241,6 +258,7 @@ impl SettingsView {
         Self {
             focus_handle: cx.focus_handle(),
             scope: Scope::Everywhere,
+            run_configs,
             project,
             search,
             menus: Popover::default(),

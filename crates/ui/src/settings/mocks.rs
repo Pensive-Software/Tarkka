@@ -4,12 +4,15 @@ use std::path::Path;
 
 use gpui::{AnyView, App, Context, Window};
 use mock::Mock;
-use model::fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT};
+use model::{
+    RunKind,
+    fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
+};
 use settings::{Scope, Settings};
 use theme::DensityPreset;
 
-use super::{SettingsView, Spot};
-use crate::mock_window;
+use super::{Place, SettingsView, Spot};
+use crate::{mock_window, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
@@ -30,7 +33,7 @@ const GIT: Spot = Spot {
     page: 0,
 };
 /// The Terminal category, last on the rail, which only an app that can run a shell declares.
-const TERMINAL: usize = 7;
+const TERMINAL: usize = 8;
 /// Appearance's Size page.
 const SIZE: Spot = Spot {
     category: 0,
@@ -48,6 +51,31 @@ fn window(
         tarkka.open_settings(window, cx);
         if let Some(settings) = tarkka.settings_view() {
             settings.update(cx, setup);
+        }
+    });
+    view.into()
+}
+
+/// The user's own run configurations for tarkka, beside the project's three.
+const LOCAL_RUNS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo run\"\n\n[[run]]\nname = \"docs\"\ncommand = \"mdbook serve docs\"\n";
+
+/// A window on tarkka with Settings open on Run, with the local row at `open` opened and
+/// `typed` into, when given.
+fn run(open: Option<(usize, (&str, &str))>, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    Settings::load_project(TARKKA.0, LOCAL_RUNS, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_settings_at(Place::Category(&run_configs::CATEGORY), window, cx);
+        let local = tarkka.settings_view().and_then(|settings| {
+            let settings = settings.read(cx);
+            let (_, local) = settings
+                .run_configs
+                .iter()
+                .find(|(kind, _)| *kind == RunKind::Local)?;
+            Some(local.clone())
+        });
+        if let (Some(local), Some((row, typed))) = (local, open) {
+            local.update(cx, |local, cx| local.typed(row, typed, window, cx));
         }
     });
     view.into()
@@ -85,6 +113,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 w,
                 cx,
             )
+        }),
+        mock_window::mock("settings", "run", |w, cx| run(None, w, cx)),
+        mock_window::mock("settings", "run_editing", |w, cx| {
+            run(Some((0, ("trace", "RUST_LOG=trace cargo run"))), w, cx)
+        }),
+        mock_window::mock("settings", "run_adding", |w, cx| {
+            run(Some((2, ("book", "mdbook serve"))), w, cx)
         }),
         mock_window::mock("settings", "names_hidden", |w, cx| {
             window(

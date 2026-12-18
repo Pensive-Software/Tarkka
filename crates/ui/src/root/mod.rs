@@ -46,7 +46,7 @@ use crate::{
     popover::{self, Popover, PopoverHost},
     project::{ProjectView, TrustWanted},
     rail_gear::GearClicked,
-    settings::{SettingsEvent, SettingsView},
+    settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
     ticking::Ticking,
     view_callback,
@@ -250,7 +250,7 @@ impl Tarkka {
                     let project = self.projects.read(cx).project(id)?;
                     Some((id.0, project.name.clone()))
                 });
-                let view = cx.new(|cx| SettingsView::new(project, cx));
+                let view = cx.new(|cx| SettingsView::new(project, self.projects.clone(), cx));
                 let closed =
                     cx.subscribe_in(&view, window, |tarkka, _, event, window, cx| match event {
                         SettingsEvent::Close => tarkka.close_settings(window, cx),
@@ -266,6 +266,21 @@ impl Tarkka {
         self.screen.close_palette();
         window.focus(&view.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Shows Settings at `place`.
+    pub(crate) fn open_settings_at(
+        &mut self,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some(settings) = &self.settings {
+            settings
+                .view
+                .update(cx, |view, cx| view.jump_to_place(place, cx));
+        }
     }
 
     /// Opens Settings, or closes it when it's open. `new_window` opens it in a window of its own.
@@ -646,14 +661,10 @@ impl Tarkka {
                 }
                 self.close_palette(window, cx);
             }
-            PaletteEvent::OpenSettings { at } => {
-                self.open_settings(window, cx);
-                if let (Some(place), Some(settings)) = (at, &self.settings) {
-                    settings
-                        .view
-                        .update(cx, |view, cx| view.jump_to_place(place, cx));
-                }
-            }
+            PaletteEvent::OpenSettings { at } => match at {
+                Some(place) => self.open_settings_at(place, window, cx),
+                None => self.open_settings(window, cx),
+            },
             PaletteEvent::MakeRepository(ref request) => {
                 self.make_repository(request.clone(), window, cx)
             }

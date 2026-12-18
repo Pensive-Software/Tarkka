@@ -296,6 +296,7 @@ mod tests {
 
     fn category() -> Category {
         let page = |name, settings: Vec<&'static dyn AnySetting>| Page {
+            run_configs: None,
             name,
             settings,
             cards: Vec::new(),

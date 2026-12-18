@@ -73,6 +73,7 @@ fn bind_keys(cx: &mut App) {
     popover::bind_keys(cx);
     project::bind_keys(cx);
     root::bind_keys(cx);
+    run_configs::bind_keys(cx);
     settings::bind_keys(cx);
     terminal::bind_keys(cx);
     #[cfg(feature = "mocks")]

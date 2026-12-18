@@ -34,6 +34,7 @@ mod panel_message;
 mod rail;
 mod resize_handle;
 mod run_button;
+mod run_table;
 mod scroll_to_change;
 mod segmented_control;
 mod select;
@@ -97,6 +98,7 @@ pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use resize_handle::ResizeHandle;
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
+pub use run_table::{RunField, RunRow, RunTable};
 pub use scroll_to_change::ScrollToChange;
 pub use segmented_control::SegmentedControl;
 pub use select::Select;
@@ -171,6 +173,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         stepper::mocks(),
         activity::mocks(),
         run_button::mocks(),
+        run_table::mocks(),
         terminal_button::mocks(),
         scroll_to_change::mocks(),
         tab_strip::mocks(),

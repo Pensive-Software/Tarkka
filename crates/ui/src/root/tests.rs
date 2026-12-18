@@ -1255,6 +1255,15 @@ fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn edit_in_the_run_picker_opens_settings_on_run(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    press_run(&view, RunAction::EditConfigs, cx);
+    run_frames(cx, Duration::from_millis(480));
+    assert!(view.read_with(cx, |tarkka, _| tarkka.settings_view().is_some()));
+    assert!(cx.debug_bounds("local-runs").is_some());
+}
+
+#[gpui::test]
 fn a_picked_configuration_stays_picked_as_others_come_and_go(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
     let local = |names: &[&str], cx: &mut VisualTestContext| {
