@@ -554,20 +554,17 @@ impl PipedServers {
     }
 }
 
-#[test]
-fn a_session_keeps_the_contract() {
+model::language_server_contract!(a_session_keeps_the_contract, |check| {
     let worktree = tempfile::tempdir().unwrap();
-    contract::language_server(
-        &PipedServers,
-        worktree.path(),
-        "piped",
-        Path::new("src/naïve main.rs"),
-        (
-            "fn main() {\n    let a = 1;\n    todo!()\n}\n",
-            "// 🦀\nfn main() {\n    let a = 1;\n    let b = 2; todo!()\n}\n",
-        ),
-    );
-}
+    let sample = contract::language_server::Sample {
+        worktree: worktree.path(),
+        provider: "piped",
+        path: Path::new("src/naïve main.rs"),
+        text: "fn main() {\n    let a = 1;\n    todo!()\n}\n",
+        edited: "// 🦀\nfn main() {\n    let a = 1;\n    let b = 2; todo!()\n}\n",
+    };
+    check(&PipedServers, &sample);
+});
 
 #[test]
 fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {

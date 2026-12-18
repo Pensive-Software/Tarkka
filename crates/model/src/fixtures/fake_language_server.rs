@@ -434,18 +434,18 @@ fn hover(text: &str, offset: usize) -> Option<Hover> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{TARKKA_ROOT, contract};
+    use crate::fixtures::{TARKKA_ROOT, contract::language_server::Sample};
 
-    #[test]
-    fn keeps_the_contract() {
-        contract::language_server(
-            &FakeLanguageServers,
-            Path::new(TARKKA_ROOT),
-            FAKE_SERVER,
-            Path::new("src/main.rs"),
-            (SAMPLE, &SAMPLE.replace("Hi", "Hello")),
-        );
-    }
+    crate::language_server_contract!(keeps_the_contract, |check| {
+        let sample = Sample {
+            worktree: Path::new(TARKKA_ROOT),
+            provider: FAKE_SERVER,
+            path: Path::new("src/main.rs"),
+            text: SAMPLE,
+            edited: &SAMPLE.replace("Hi", "Hello"),
+        };
+        check(&FakeLanguageServers, &sample);
+    });
 
     const SAMPLE: &str = "/// Greets someone.\nfn greet(name: &str) -> String {\n    let line = format!(\"Hi {name}\");\n    todo!()\n}\n\nfn main() {\n    greet(nme);\n}\n";
 }
