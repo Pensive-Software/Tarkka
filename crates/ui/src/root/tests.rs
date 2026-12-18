@@ -1267,7 +1267,7 @@ fn the_run_button_shows_a_failure_as_soon_as_the_run_ends(cx: &mut TestAppContex
     let run = cx.debug_bounds("run").unwrap();
     click(cx, run.center());
     draw(cx);
-    assert!(cx.debug_bounds("run-log").is_some(), "no log segment");
+    assert!(cx.debug_bounds("run-failed").is_some(), "not drawn failed");
     assert!(
         cx.debug_bounds("run-restart").is_none(),
         "still drawn running"
@@ -1293,7 +1293,22 @@ fn the_run_button_shows_a_stopped_run_as_soon_as_it_ends(cx: &mut TestAppContext
         "still drawn running"
     );
     assert!(
-        cx.debug_bounds("run-log").is_none(),
+        cx.debug_bounds("run-failed").is_none(),
         "a stop drawn as a failure"
+    );
+}
+
+#[gpui::test]
+fn the_log_segment_opens_the_runs_log(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Run, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("log-tarkka").is_none());
+    let log = cx.debug_bounds("run-log").expect("no log segment");
+    click(cx, log.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("log-tarkka").is_some(),
+        "the log isn't drawn"
     );
 }

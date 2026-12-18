@@ -32,6 +32,8 @@ pub struct Run {
     config: RunConfig,
     terminal: Entity<Terminal>,
     started: SystemTime,
+    /// When it stopped running, once it has.
+    ended: Option<SystemTime>,
     /// Stopped from Tarkka, so its exit isn't a failure.
     stopped: bool,
     /// Kept from the terminal's, so a view that shows only this redraws when it changes rather
@@ -64,6 +66,11 @@ impl Run {
 
     pub fn status(&self) -> RunStatus {
         self.status
+    }
+
+    /// When it stopped running, once it has.
+    pub fn ended(&self) -> Option<SystemTime> {
+        self.ended
     }
 
     fn status_from(&self, terminal: &TerminalStatus) -> RunStatus {
@@ -138,6 +145,7 @@ impl Runs {
             && run.config.command == config.command
         {
             run.started = started;
+            run.ended = None;
             run.stopped = false;
             run.status = RunStatus::Running { since: started };
             run.terminal.update(cx, |terminal, cx| terminal.restart(cx));
@@ -154,6 +162,7 @@ impl Runs {
             _following: cx.observe(&terminal, Self::follow),
             terminal,
             started,
+            ended: None,
             stopped: false,
             status: RunStatus::Running { since: started },
         };
@@ -182,14 +191,19 @@ impl Runs {
 
     /// Notices that `terminal`'s run changed how it's going, such as on exiting.
     fn follow(&mut self, terminal: Entity<Terminal>, cx: &mut Context<Self>) {
+        let now = self.now();
         let Some(run) = self.runs.iter_mut().find(|run| run.terminal == terminal) else {
             return;
         };
         let status = run.status_from(terminal.read(cx).status());
-        if status != run.status {
-            run.status = status;
-            cx.notify();
+        if status == run.status {
+            return;
         }
+        run.status = status;
+        if !matches!(status, RunStatus::Running { .. }) {
+            run.ended.get_or_insert(now);
+        }
+        cx.notify();
     }
 }
 

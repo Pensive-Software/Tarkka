@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use components::RunAction;
-use gpui::{AnyView, App, AppContext as _, Context, Window};
+use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
     ProjectId, Projects, Runs, Terminals, TrustedRepositories,
@@ -19,6 +19,7 @@ use crate::{
     palette::{Keyword, PaletteView, Tab, TitleMenu},
     popover::PopoverHost,
     project::tab_options::{TABS, TabsMode},
+    terminal::mocks::{later, sample_runs},
 };
 
 /// Makes ~ the home folder, where the samples live, so the Projects folder is beside them.
@@ -124,21 +125,17 @@ fn terminal(
     view.into()
 }
 
-/// The tarkka project's window with the configuration at `choice` run in the sample shell, 42
-/// seconds ago.
-fn running(choice: usize, window: &mut Window, cx: &mut App) -> AnyView {
-    let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
-    runs.update(cx, |runs, _| runs.as_of = Some(fixtures::as_of()));
-    Runs::set_global(runs.clone(), cx);
+/// The tarkka project's window with the configuration at `choice` run in the sample shell, seen 42
+/// seconds into its run or two minutes after it ended.
+fn running(choice: usize, window: &mut Window, cx: &mut App) -> Entity<Tarkka> {
+    let runs = sample_runs(cx);
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     view.update(cx, |tarkka, cx| {
         tarkka.run_action(RunAction::Choose(choice), window, cx);
         tarkka.run_action(RunAction::Run, window, cx);
     });
-    runs.update(cx, |runs, _| {
-        runs.as_of = Some(fixtures::as_of() + Duration::from_secs(42))
-    });
-    view.into()
+    later(&runs, ["tarkka", "demo"][choice], cx);
+    view
 }
 
 /// The first window waiting at `launch`, without the timer that moves it on.
@@ -210,9 +207,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("root", "trust_not_now", |w, cx| untrusted(true, w, cx)),
         // The tarkka configuration running for 42 seconds.
-        mock_window::mock("root", "run_running", |w, cx| running(0, w, cx)),
+        mock_window::mock("root", "run_running", |w, cx| running(0, w, cx).into()),
         // The demo configuration, which panics.
-        mock_window::mock("root", "run_failed", |w, cx| running(1, w, cx)),
+        mock_window::mock("root", "run_failed", |w, cx| running(1, w, cx).into()),
+        mock_window::mock("root", "run_log", |window, cx| {
+            let view = running(1, window, cx);
+            view.update(cx, |tarkka, cx| {
+                tarkka.run_action(RunAction::OpenLog, window, cx)
+            });
+            view.into()
+        }),
         mock_window::mock("root", "run_needs_desktop", |w, cx| {
             let runs = cx.new(|_| Runs::new(None));
             Runs::set_global(runs, cx);

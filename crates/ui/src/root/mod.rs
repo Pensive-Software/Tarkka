@@ -48,6 +48,7 @@ use crate::{
     rail_gear::GearClicked,
     settings::{SettingsEvent, SettingsView},
     shortcut::shortcut,
+    ticking::Ticking,
     view_callback,
     window_frame::{draws_window_controls, window_frame},
 };
@@ -114,7 +115,7 @@ pub struct Tarkka {
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
     /// Redraws the window each second while the Run button shows a run going.
-    run_clock: Option<Task<()>>,
+    run_clock: Ticking,
     /// The Terminal button's menu or the Run button's picker.
     button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
@@ -216,7 +217,7 @@ impl Tarkka {
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
-            run_clock: None,
+            run_clock: Ticking::default(),
             button_menu: Popover::default(),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),

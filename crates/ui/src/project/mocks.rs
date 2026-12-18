@@ -3,17 +3,17 @@
 
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Context, IntoElement, Render, SharedString, Window, div, prelude::*};
+use gpui::{AnyView, App, Context, Window, prelude::*};
 use mock::Mock;
 use model::{
     FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source, Terminals,
     fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, FakePty, HARBOR, TARKKA},
     stash_conflicted,
 };
-use theme::{ActiveTheme, DensityPreset, Theme};
+use theme::{DensityPreset, Theme};
 
 use super::{
-    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb, TabItem,
+    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
     tab_options::{PATH_ROW, TABS, TabsMode},
@@ -416,8 +416,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     open_tabs(view, 2, 0, cx);
-                    let log = cx.new(|_| Log);
-                    view.open_tab(log, cx);
+                    open_log(view, cx);
                 },
                 window,
                 cx,
@@ -747,9 +746,14 @@ fn split_log(
     cx: &mut Context<ProjectView>,
 ) {
     open_tabs(view, 3, 1, cx);
-    let log = cx.new(|_| Log);
-    view.open_tab(log, cx);
+    open_log(view, cx);
     view.split_tab(3, down, window, cx);
+}
+
+/// Runs `cargo run` as the sample's tarkka configuration and opens its log.
+fn open_log(view: &mut ProjectView, cx: &mut Context<ProjectView>) {
+    crate::terminal::mocks::sample_run("cargo run", cx);
+    view.show_run_log("tarkka", cx);
 }
 
 /// Opens three uncommitted files, then a terminal on the sample shell with a command typed, and
@@ -766,31 +770,6 @@ fn split_terminal(view: &mut ProjectView, window: &mut Window, cx: &mut Context<
         terminal.write(b"cargo test palette\r", cx)
     });
     view.split_tab(3, false, window, cx);
-}
-
-/// A tab that holds something besides a file, as the log viewer will.
-struct Log;
-
-impl Render for Log {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .justify_center()
-            .text_color(cx.theme().colors.text_faint)
-            .child("The log viewer shows here")
-    }
-}
-
-impl TabItem for Log {
-    fn label(&self, _: &App) -> SharedString {
-        "Log".into()
-    }
-
-    fn icon(&self) -> components::IconName {
-        components::IconName::ScrollText
-    }
 }
 
 /// The tarkka project's window on the sample changes, with its view set up by `setup`.
