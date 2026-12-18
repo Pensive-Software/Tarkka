@@ -119,7 +119,7 @@ impl RenderOnce for Tooltip {
 }
 
 /// A tooltip of plain text for GPUI's own `tooltip`, which shows it after the pointer rests.
-pub(crate) fn text_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub fn text_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |_, cx| cx.new(|_| TextTooltip(text.clone())).into()
 }
 

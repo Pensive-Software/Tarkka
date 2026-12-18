@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconButton, IconName, PanelMessage, RingFill,
-    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow,
+    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -984,8 +984,9 @@ impl ProjectView {
 }
 
 /// What a merge or a rebase left to finish is bringing together, and how many conflicted files
-/// are left before it can go on. The name gets its own line, since a remote branch's is often
-/// long. A rebase also says which of the branch's commits it stopped on.
+/// are left before it can go on: a warning with the count, or a check once there are none. The
+/// name gets its own line, since a remote branch's is often long. A rebase also says which of the
+/// branch's commits it stopped on.
 fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
@@ -1009,10 +1010,13 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
             )
         }
     };
-    let left = match conflicts {
-        0 => ready.to_string(),
-        1 => "1 conflicted file".to_string(),
-        conflicts => format!("{conflicts} conflicted files"),
+    let (left_icon, left) = match conflicts {
+        0 => (IconName::Check, ready.to_string()),
+        1 => (IconName::TriangleAlert, "1 conflicted file".to_string()),
+        conflicts => (
+            IconName::TriangleAlert,
+            format!("{conflicts} conflicted files"),
+        ),
     };
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
     let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
@@ -1044,10 +1048,20 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
                 .child(doing)
                 .child(
                     div()
+                        .id("left-to-finish")
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .ml_auto()
                         .flex_none()
                         .text_color(colors.text_faint)
-                        .child(left),
+                        .tooltip(text_tooltip(left.into()))
+                        .child(
+                            Icon::new(left_icon)
+                                .size(IconSize::Small)
+                                .color(colors.text_faint),
+                        )
+                        .children((conflicts > 0).then(|| conflicts.to_string())),
                 ),
         )
         .child(
