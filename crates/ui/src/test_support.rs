@@ -3,8 +3,8 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
-    AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point,
+    AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, point,
 };
 use model::{
     Projects,
@@ -13,7 +13,6 @@ use model::{
 
 use crate::{
     project::{Panel, ProjectView},
-    root::Tarkka,
     settings::SettingsView,
 };
 
@@ -22,33 +21,6 @@ pub(crate) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         theme::init(cx);
         crate::init(cx);
-    });
-}
-
-/// A window on the sample tarkka project's Changes panel, laid out and idle.
-pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    init(cx);
-    let projects = cx.new(|cx| fixtures::projects(cx));
-    tarkka_window_on(projects, cx)
-}
-
-/// [`tarkka_window`] on `projects`, set up as the caller wants them.
-pub(crate) fn tarkka_window_on(
-    projects: Entity<Projects>,
-    cx: &mut TestAppContext,
-) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
-    show_changes(&view, cx);
-    cx.run_until_parked();
-    (view, cx)
-}
-
-/// Shows the Changes panel of the project `tarkka` shows, as most tests of a window start.
-pub(crate) fn show_changes(tarkka: &Entity<Tarkka>, cx: &mut VisualTestContext) {
-    tarkka.update(cx, |tarkka, cx| {
-        let project = tarkka.project_view().expect("the window shows a project");
-        project.update(cx, |project, cx| project.show_panel(Panel::Changes, cx));
     });
 }
 

@@ -1,8 +1,8 @@
 use gpui::{TestAppContext, VisualTestContext};
-use model::fixtures::HARBOR;
+use model::fixtures::{self, HARBOR, TARKKA};
 
 use super::*;
-use crate::test_support::tarkka_window;
+use crate::test_support::init;
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |tarkka, _| tarkka.palette_open())
@@ -13,8 +13,15 @@ fn input_focused(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a flow draws between switching project and opening the palette"
+)]
 fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
+    init(cx);
+    let projects = cx.new(|cx| fixtures::projects(cx));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.update(|_, cx| {
         settings::Settings::load_project(HARBOR.0, "palette.open_on = \"commands\"\n", cx);
     });
@@ -27,8 +34,15 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
 }
 
 #[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "no input moves focus out of an open palette and leaves it open"
+)]
 fn escape_closes_the_palette_wherever_focus_is(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
+    init(cx);
+    let projects = cx.new(|cx| fixtures::projects(cx));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.dispatch_action(OpenPalette);
     view.update_in(cx, |tarkka, window, cx| {
         window.focus(&tarkka.focus_handle, cx)

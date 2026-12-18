@@ -27,6 +27,10 @@ const FALLBACK_SIZE: Size<Pixels> = size(px(1280.), px(800.));
 const MIN_SIZE: Size<Pixels> = size(px(720.), px(480.));
 
 /// Opens the app's first window, on what `opening` resolves to, as [`Tarkka::launching`] does.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the app opens its first window here"
+)]
 pub fn open_window(
     projects: Entity<Projects>,
     opening: Task<Option<(ProjectId, PathBuf)>>,
@@ -95,6 +99,10 @@ pub(crate) fn window_options(bounds: WindowBounds) -> WindowOptions {
 
 /// Opens a window at `bounds` on `project` or the landing screen, with Settings open in it if
 /// `settings`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the app opens its other windows here"
+)]
 fn open_with(
     projects: Entity<Projects>,
     project: Option<ProjectId>,
