@@ -1,5 +1,5 @@
 //! A PTY backend whose shell is a script, so tests and mocks run one with no process. It echoes
-//! what's typed as a terminal does, and knows `echo`, `pwd`, `stty size` and `exit`, and prints a
+//! what's typed as a terminal does, other control keys as `^G` and the like, and knows `echo`, `pwd`, `stty size` and `exit`, and prints a
 //! sample run with a failing test for `cargo test`.
 
 use std::{
@@ -150,6 +150,7 @@ impl Shell {
                 self.line.push(char);
                 self.print(&char.to_string());
             }
+            char if char < ' ' => self.print(&format!("^{}", (char as u8 + b'@') as char)),
             _ => {}
         }
     }

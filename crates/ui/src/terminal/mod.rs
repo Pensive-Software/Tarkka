@@ -5,16 +5,18 @@ mod grid;
 mod keys;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
+pub(crate) mod options;
 
 use components::{Button, ButtonStyle, Icon, IconName};
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, MouseButton, ScrollEvent,
-    SharedString, Subscription, Window, div, prelude::*,
+    App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, KeystrokeEvent,
+    MouseButton, ScrollEvent, SharedString, Subscription, Window, div, prelude::*,
 };
 use model::{Desktop, Exit, Terminal, TerminalStatus, Terminals};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 pub(crate) use keys::bind_keys;
+use options::{CTRL_KEYS, CtrlKeys};
 
 use crate::{project::TabItem, view_callback};
 
@@ -23,8 +25,9 @@ pub(crate) struct TerminalView {
     focus_handle: FocusHandle,
     /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
     scrolled: f32,
-    /// Redraws it as the shell prints, and marks it used once it has the focus.
-    _subscriptions: [Subscription; 2],
+    /// Redraws it as the shell prints, marks it used once it has the focus, and takes Ctrl keys
+    /// before Tarkka's shortcuts under Shell first.
+    _subscriptions: [Subscription; 3],
 }
 
 impl TerminalView {
@@ -39,11 +42,16 @@ impl TerminalView {
             let terminal = this.terminal.clone();
             Terminals::global(cx).update(cx, |terminals, cx| terminals.used(&terminal, cx));
         });
+        let view = cx.entity().downgrade();
+        let intercepted = cx.intercept_keystrokes(move |event, window, cx| {
+            view.update(cx, |this, cx| this.intercept(event, window, cx))
+                .ok();
+        });
         Self {
             terminal,
             focus_handle,
             scrolled: 0.,
-            _subscriptions: [observed, focused],
+            _subscriptions: [observed, focused, intercepted],
         }
     }
 
@@ -56,13 +64,33 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.send(&event.keystroke, cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Takes a key Tarkka's shortcuts would otherwise get first, while it has the focus and the
+    /// shell comes first.
+    fn intercept(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let shell_first = CTRL_KEYS.get(window, cx) == CtrlKeys::Shell;
+        if shell_first
+            && self.focus_handle.is_focused(window)
+            && keys::shell_first(&event.keystroke)
+        {
+            self.send(&event.keystroke, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Sends the shell what `keystroke` types, returning whether it types anything.
+    fn send(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let application_cursor = self.terminal.read(cx).screen().application_cursor();
-        let Some(bytes) = keys::bytes(&event.keystroke, application_cursor) else {
-            return;
+        let Some(bytes) = keys::bytes(keystroke, application_cursor) else {
+            return false;
         };
         self.terminal
             .update(cx, |terminal, cx| terminal.write(&bytes, cx));
-        cx.stop_propagation();
+        true
     }
 
     /// Types the clipboard's text, marked as pasted for a program that asked to know, so a shell
