@@ -17,6 +17,8 @@ use model::{Notices, Runs, Terminals};
 compile_error!("the browser build is a demo build: build it with `--features demo`");
 
 fn main() {
+    #[cfg(not(target_family = "wasm"))]
+    grammars::install();
     #[cfg(target_family = "wasm")]
     {
         gpui_platform::web_init();

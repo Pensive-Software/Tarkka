@@ -9,6 +9,8 @@ mod tokens;
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use syntax::{CompiledGrammar, GrammarLookup, TREE_SITTER_LANGUAGES, install_grammars};
 pub use syntax::{SyntaxCancellation, SyntaxState, validate_syntax_ranges};
 pub use tokens::{TokenRole, TokenSpan, overlay};
 

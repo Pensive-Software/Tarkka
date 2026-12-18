@@ -154,6 +154,7 @@ enum Keep {
 const MAX_RENDER_THREADS: usize = 8;
 
 fn main() -> gpui::Result<ExitCode> {
+    grammars::install();
     let args = Args::parse(std::env::args().skip(1));
     let folders = Arc::new(Folders::new());
     if args.matrix {
