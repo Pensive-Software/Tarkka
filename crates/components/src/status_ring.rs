@@ -128,6 +128,10 @@ mod tests {
     use crate::subpixel;
 
     #[test]
+    #[cfg_attr(
+        any(target_os = "macos", target_os = "windows"),
+        ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
+    )]
     fn a_half_ring_fills_to_its_stroke() {
         subpixel::render_zooms(
             || {
