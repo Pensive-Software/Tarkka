@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use components::{ContextMenu, IconName};
 use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
-use super::ProjectView;
+use crate::project::ProjectView;
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback_with,
@@ -47,7 +47,7 @@ impl PopoverHost<TreeMenu> for ProjectView {
 impl ProjectView {
     /// Opens the menu at `position` on the row at `path`, a folder when `folder`, or on the space
     /// under the rows when `path` is empty.
-    pub(super) fn open_tree_menu(
+    pub(in crate::project) fn open_tree_menu(
         &mut self,
         path: PathBuf,
         folder: bool,
@@ -68,7 +68,12 @@ impl ProjectView {
         self.open_popover(menu, window, cx);
     }
 
-    pub(super) fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::project) fn pick(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(item) = self.files_panel.menu.key().and_then(|menu| {
             let item = menu.items().get(index).map(|(_, _, item)| *item)?;
             Some((item, menu.path.clone(), menu.folder.clone()))
@@ -86,7 +91,7 @@ impl ProjectView {
     }
 
     /// The menu at the place it was opened, drawn above every pane.
-    pub(super) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(in crate::project) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.files_panel.menu.shown()?;
         let items = menu
             .items()

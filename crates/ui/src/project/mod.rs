@@ -9,14 +9,12 @@ mod closed_terminals;
 mod conflicts;
 mod deleted_side;
 mod discard;
-mod file_tree;
 pub(crate) mod files_options;
 mod files_panel;
 mod half;
 mod main_view;
 #[cfg(feature = "mocks")]
 mod mocks;
-mod new_file;
 mod run_logs;
 mod side_panel;
 mod split;
@@ -26,7 +24,6 @@ pub(crate) mod tab_options;
 mod tabs;
 mod terminals;
 mod tree;
-mod tree_menu;
 pub(crate) mod worktree_folder;
 
 use std::{
@@ -89,7 +86,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
         key_binding("escape", Disarm, Some(CONTEXT), cx),
     ]);
-    new_file::bind_keys(cx);
+    files_panel::new_file::bind_keys(cx);
 }
 
 /// How the Changes panel lays out files, for the uncommitted work and any commit that's open.

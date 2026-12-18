@@ -10,7 +10,7 @@ use gpui::{
 };
 use model::{Claims, Notice, Origin, WorktreeFiles};
 
-use super::{
+use crate::project::{
     Control, Panel, ProjectView,
     files_options::{FileIcons, ICONS},
 };
@@ -24,16 +24,16 @@ actions!(project, [NewFile, CreateFile, CancelNewFile]);
 const CONTEXT: &str = "NewFileRow";
 const FAILED: &str = "Couldn't create file";
 
-pub(super) fn bind_keys(cx: &mut App) {
+pub(in crate::project) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        key_binding("secondary-n", NewFile, Some(super::CONTEXT), cx),
+        key_binding("secondary-n", NewFile, Some(crate::project::CONTEXT), cx),
         key_binding("enter", CreateFile, Some(CONTEXT), cx),
         key_binding("escape", CancelNewFile, Some(CONTEXT), cx),
     ]);
 }
 
 /// The row a new file is named in, at the top of the folder it goes in.
-pub(super) struct NewFileRow {
+pub(in crate::project) struct NewFileRow {
     /// Relative to the worktree's root, and empty for the root.
     pub folder: PathBuf,
     input: Entity<TextInput>,
@@ -55,7 +55,7 @@ impl ProjectView {
 
     /// Shows the Files panel with a row to name a new file in `folder`, relative to the root, or
     /// at the root when the tree doesn't show `folder` or the files aren't listed yet.
-    pub(super) fn new_file_in(
+    pub(in crate::project) fn new_file_in(
         &mut self,
         folder: PathBuf,
         window: &mut Window,
@@ -89,7 +89,12 @@ impl ProjectView {
         cx.notify();
     }
 
-    pub(super) fn on_new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::project) fn on_new_file(
+        &mut self,
+        _: &NewFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.new_file(window, cx);
     }
 
@@ -162,7 +167,7 @@ impl ProjectView {
     }
 
     /// The row's field, `depth` levels in, with the icon of the name typed so far.
-    pub(super) fn new_file_row(
+    pub(in crate::project) fn new_file_row(
         &self,
         index: usize,
         depth: usize,

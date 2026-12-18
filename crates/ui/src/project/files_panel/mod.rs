@@ -17,16 +17,22 @@ use model::{Changes, FileKey, FileStatus, Source, WorktreeFiles};
 use settings::Scope;
 use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
+mod file_tree;
+mod menu;
+pub(super) mod new_file;
+
+use self::{
+    file_tree::{TreeOptions, ancestors, folders, rows},
+    menu::TreeMenu,
+    new_file::NewFileRow,
+};
 use super::{
     ProjectView,
-    file_tree::{TreeOptions, ancestors, folders, rows},
     files_options::{
         DOTFILES, FOLD, FOLLOW, FileIcons, GIT_STATUS, GUIDES, GitStatus, Guides, ICONS, IGNORED,
         OPEN_WITH, OpenWith, SORT,
     },
-    new_file::NewFileRow,
     tree::{Row, RowKind},
-    tree_menu::TreeMenu,
 };
 use crate::{
     editor::Mode,
@@ -38,7 +44,7 @@ use crate::{
 };
 
 /// What the Files panel shows: its open folders, its filter and the rows laid out from them.
-pub(super) struct FilesPanel {
+pub(in crate::project) struct FilesPanel {
     /// The open folders, by their paths.
     open: HashSet<PathBuf>,
     hovered: bool,
@@ -56,7 +62,7 @@ pub(super) struct FilesPanel {
 }
 
 impl FilesPanel {
-    pub(super) fn new(cx: &mut Context<ProjectView>) -> Self {
+    pub(in crate::project) fn new(cx: &mut Context<ProjectView>) -> Self {
         let filter = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Filter files", cx);
@@ -74,7 +80,7 @@ impl FilesPanel {
         }
     }
 
-    pub(super) fn focus_filter(&self, window: &mut Window, cx: &mut App) {
+    pub(in crate::project) fn focus_filter(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.filter.focus_handle(cx), cx);
     }
 
@@ -162,7 +168,7 @@ impl FilesPanel {
     /// Clears the filter and opens `folder` and the folders above it, then scrolls to where a
     /// new file's row goes inside it. Returns `folder`, or the root when the tree doesn't show
     /// it, such as a dotfile's folder with dotfiles hidden, or before `files` are listed.
-    pub(super) fn reveal_folder(
+    pub(in crate::project) fn reveal_folder(
         &mut self,
         folder: PathBuf,
         files: Option<&WorktreeFiles>,
@@ -197,7 +203,7 @@ impl FilesPanel {
     }
 
     /// When following the open file, opens the folders down to the file just selected.
-    pub(super) fn follow(&mut self, path: &Path, scope: Scope, cx: &App) {
+    pub(in crate::project) fn follow(&mut self, path: &Path, scope: Scope, cx: &App) {
         if FOLLOW.get_in(scope, cx) {
             self.open_to(path);
         }
@@ -254,7 +260,7 @@ impl PartialEq for TreeInputs {
 }
 
 impl ProjectView {
-    pub(super) fn render_files_panel(
+    pub(in crate::project) fn render_files_panel(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
@@ -503,7 +509,7 @@ impl ProjectView {
     }
 
     /// Closes every folder, or opens them all when none is open.
-    pub(super) fn fold_all(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::project) fn fold_all(&mut self, cx: &mut Context<Self>) {
         let files = self.files(cx);
         self.files_panel.fold_all(files.as_deref());
         cx.notify();
@@ -516,7 +522,7 @@ impl ProjectView {
             .map(|key| key.path.as_path())
     }
 
-    pub(super) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::project) fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let key = FileKey {
             source: Source::Uncommitted,
             path,
@@ -525,7 +531,7 @@ impl ProjectView {
     }
 
     /// Opens the folders down to the file the editor shows, and scrolls the tree to it.
-    pub(super) fn locate_open_file(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::project) fn locate_open_file(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.selected_uncommitted().map(Path::to_path_buf) else {
             return;
         };
