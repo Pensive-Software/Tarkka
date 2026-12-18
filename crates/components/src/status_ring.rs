@@ -58,6 +58,7 @@ impl RenderOnce for StatusRing {
         let stroke = dp(2.);
         let inner = self.size - stroke * 2.;
         div()
+            .debug_selector(|| format!("ring:{}", self.id))
             .id(self.id)
             .flex()
             .flex_none()

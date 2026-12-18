@@ -167,6 +167,7 @@ impl RenderOnce for TerminalButton {
         let on_action = self.on_action.clone();
         let show = div()
             .id("show")
+            .debug_selector(|| "terminal".into())
             .flex()
             .items_center()
             .px_2()

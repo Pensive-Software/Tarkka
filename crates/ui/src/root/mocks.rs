@@ -166,7 +166,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("root", "empty", |window, cx| {
             crate::declare_settings(cx);
             let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
-            cx.new(|cx| Tarkka::new(projects, None, window, cx)).into()
+            #[expect(clippy::disallowed_methods, reason = "the mock draws the whole window")]
+            let root = cx.new(|cx| Tarkka::new(projects, None, window, cx));
+            root.into()
         }),
         mock_window::mock("root", "launching", |w, cx| {
             launching(Launch::Waiting, w, cx)

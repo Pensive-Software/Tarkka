@@ -1,10 +1,10 @@
 //! The set-up, windows and input that ui's tests share.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::Cell, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
-    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    point,
+    AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, point,
 };
 use model::{
     Projects,
@@ -13,8 +13,28 @@ use model::{
 
 use crate::{
     project::{Panel, ProjectView},
-    root::Tarkka,
+    settings::SettingsView,
 };
+
+thread_local! {
+    static WHOLE_WINDOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lets the test on this thread build the whole window, which only flows do otherwise. Clippy
+/// catches a test that calls `Tarkka::new`, and [`check_whole_window`] one that gets there
+/// through a mock or a function that opens a window.
+pub(crate) fn allow_whole_window() {
+    WHOLE_WINDOW.set(true);
+}
+
+/// Fails a test that builds the whole window without [`allow_whole_window`].
+pub(crate) fn check_whole_window() {
+    assert!(
+        WHOLE_WINDOW.get(),
+        "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests \
+         build the smaller view they test"
+    );
+}
 
 /// The theme, keys and settings, set up as the app sets them up.
 pub(crate) fn init(cx: &mut TestAppContext) {
@@ -24,31 +44,18 @@ pub(crate) fn init(cx: &mut TestAppContext) {
     });
 }
 
-/// A window on the sample tarkka project's Changes panel, laid out and idle.
-pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    init(cx);
-    let projects = cx.new(|cx| fixtures::projects(cx));
-    tarkka_window_on(projects, cx)
-}
-
-/// [`tarkka_window`] on `projects`, set up as the caller wants them.
-pub(crate) fn tarkka_window_on(
+/// Settings in a window of their own, opened from the sample tarkka project in `projects`.
+pub(crate) fn settings_window(
     projects: Entity<Projects>,
     cx: &mut TestAppContext,
-) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
-    show_changes(&view, cx);
+) -> (Entity<SettingsView>, &mut VisualTestContext) {
+    let project = Some((fixtures::TARKKA.0, "tarkka".into()));
+    let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(project, projects, cx));
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
     cx.run_until_parked();
     (view, cx)
-}
-
-/// Shows the Changes panel of the project `tarkka` shows, as most tests of a window start.
-pub(crate) fn show_changes(tarkka: &Entity<Tarkka>, cx: &mut VisualTestContext) {
-    tarkka.update(cx, |tarkka, cx| {
-        let project = tarkka.project_view().expect("the window shows a project");
-        project.update(cx, |project, cx| project.show_panel(Panel::Changes, cx));
-    });
 }
 
 /// Lets `duration` pass a frame at a time, as a 120 Hz display would draw it. Tests have no
@@ -67,6 +74,12 @@ pub(crate) fn run_frames(cx: &mut VisualTestContext, duration: Duration) {
     }
 }
 
+/// `gpui::px` for tests, which click, scroll and size windows in window pixels.
+#[expect(clippy::disallowed_methods, reason = "tests work in window pixels")]
+pub(crate) const fn px(pixels: f32) -> Pixels {
+    gpui::px(pixels)
+}
+
 /// Moves the pointer to `position` and clicks there.
 pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
@@ -80,10 +93,9 @@ pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pi
 }
 
 /// Presses at `at` and drags far enough to pick up what's there.
-#[expect(clippy::disallowed_methods, reason = "a drag starts past a few pixels")]
 pub(crate) fn pick_up(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    let past = at + point(gpui::px(5.), gpui::px(0.));
+    let past = at + point(px(5.), px(0.));
     cx.simulate_mouse_move(past, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }

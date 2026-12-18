@@ -163,19 +163,15 @@ fn side_at(bounds: Bounds<Pixels>, pointer: Point<Pixels>) -> Option<Side> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests place the pointer in pixels"
-)]
 mod tests {
-    use gpui::{TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{TestAppContext, VisualTestContext, point, size};
 
     use super::super::tabs::Tab;
     use super::{
         super::split::tests::{halves, three_open},
         *,
     };
-    use crate::test_support::{drag, drop_at, pick_up};
+    use crate::test_support::{drag, drop_at, pick_up, px};
 
     /// Where the row of the half `editor` shows is drawn.
     fn bar(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Bounds<Pixels> {

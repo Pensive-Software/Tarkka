@@ -296,11 +296,10 @@ fn moved(top: Pixels, at: Pixels) -> bool {
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "tests scroll by window pixels")]
 mod tests {
+    use crate::test_support::px;
     use gpui::{
-        Entity, ListAlignment, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, div,
-        list, px,
+        Entity, ListAlignment, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, div, list,
     };
 
     use super::*;

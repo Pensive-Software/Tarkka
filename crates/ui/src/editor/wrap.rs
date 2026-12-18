@@ -354,12 +354,8 @@ pub(super) fn row_count(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the tests measure text in a made-up font's pixels"
-)]
 mod tests {
-    use gpui::px;
+    use crate::test_support::px;
 
     use super::*;
 

@@ -1,0 +1,56 @@
+//! Every shortcut a flow presses, named once, so a key that moves changes here alone.
+
+/// A shortcut, by what it does. `secondary-` is Cmd on macOS and Ctrl elsewhere, as the app's
+/// bindings read it.
+#[derive(Clone, Copy, Debug)]
+pub enum Key {
+    OpenPalette,
+    OpenSettings,
+    OpenFolder,
+    SwitchBranch,
+    GoToLine,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    /// Enter: picks the selected row, or answers yes.
+    Confirm,
+    /// Escape: closes what's on top, or answers Not now.
+    Dismiss,
+    Up,
+    Down,
+    NextTab,
+    /// In the palette, a branch named after what's typed.
+    CreateBranch,
+    /// In the palette, the selected row's other action, such as showing a setting in Settings.
+    ConfirmSecondary,
+    /// In the palette, the selected row's trash.
+    DeleteRow,
+    /// The mock browser, from anywhere, and back to it from a mock.
+    #[cfg(feature = "mocks")]
+    ViewMocks,
+}
+
+impl Key {
+    pub(super) fn keystrokes(self) -> &'static str {
+        match self {
+            Key::OpenPalette => "secondary-k",
+            Key::OpenSettings => "secondary-,",
+            Key::OpenFolder => "secondary-o",
+            Key::SwitchBranch => "secondary-b",
+            Key::GoToLine => "ctrl-g",
+            Key::ZoomIn => "secondary-=",
+            Key::ZoomOut => "secondary--",
+            Key::ResetZoom => "secondary-0",
+            Key::Confirm => "enter",
+            Key::Dismiss => "escape",
+            Key::Up => "up",
+            Key::Down => "down",
+            Key::NextTab => "tab",
+            Key::CreateBranch => "secondary-n",
+            Key::ConfirmSecondary => "secondary-enter",
+            Key::DeleteRow => "shift-delete",
+            #[cfg(feature = "mocks")]
+            Key::ViewMocks => "secondary-shift-m",
+        }
+    }
+}

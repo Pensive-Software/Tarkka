@@ -168,8 +168,10 @@ impl RenderOnce for RunButton {
                 } else {
                     Leading::Blank
                 };
+                let name = choice.name.clone();
                 rows.push(
                     menu_row(index, leading, hovered, cx)
+                        .debug_selector(move || format!("run-config:{name}"))
                         .child(div().flex_none().child(choice.name))
                         .child(
                             div()
@@ -200,6 +202,7 @@ impl RenderOnce for RunButton {
                     opened.highlighted == Some(count),
                     cx,
                 )
+                .debug_selector(|| "run-edit".into())
                 .child("Edit run configurations")
                 .on_click(pick(
                     RunAction::EditConfigs,
@@ -250,7 +253,12 @@ impl RenderOnce for RunButton {
                     .size(IconSize::Medium)
                     .color(colors.diff_added),
             })
-            .child(name)
+            .child({
+                let shown = name.clone();
+                div()
+                    .debug_selector(move || format!("run-name:{shown}"))
+                    .child(name)
+            })
             .when_some(
                 match &self.state {
                     RunState::Running { elapsed } => Some(elapsed.clone()),

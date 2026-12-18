@@ -148,6 +148,10 @@ impl RenderOnce for NavList {
                 .pl(if item.nested { LABEL + NESTED } else { LABEL })
                 .pr_2p5()
                 .rounded(density.radius_md)
+                .when(selected, |row| {
+                    let label = item.label.clone();
+                    row.debug_selector(move || format!("selected:{label}"))
+                })
                 .when(!selected, |row| {
                     row.child(guide(colors.border_subtle))
                         .when(self.hovered == Some(index), |row| {

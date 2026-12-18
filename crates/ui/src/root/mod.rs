@@ -199,6 +199,8 @@ impl Tarkka {
 
     /// A window that shows nothing yet.
     fn blank(projects: Entity<Projects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(test)]
+        crate::test_support::check_whole_window();
         let palette = cx.new(|cx| PaletteView::new(projects.clone(), cx));
         let notices = cx.new(|cx| NoticeOverlay::new(window, cx));
         cx.observe(&notices, |_, _, cx| cx.notify()).detach();
@@ -312,7 +314,7 @@ impl Tarkka {
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "mocks"))]
+    #[cfg(feature = "mocks")]
     pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
         Some(self.settings.as_ref()?.view.clone())
     }
@@ -898,6 +900,7 @@ impl Tarkka {
 
     fn launch_spinner(&self) -> impl IntoElement {
         div()
+            .debug_selector(|| "launch-spinner".into())
             .size_full()
             .flex()
             .items_center()

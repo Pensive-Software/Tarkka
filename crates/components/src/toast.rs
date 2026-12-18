@@ -101,6 +101,7 @@ impl RenderOnce for Toast {
         });
         div()
             .id(self.id)
+            .debug_selector(|| "toast".into())
             .relative()
             .flex()
             .gap_2p5()
@@ -133,7 +134,12 @@ impl RenderOnce for Toast {
                             .gap_2()
                             .typeset(density.body)
                             .text_color(colors.text_strong)
-                            .child(self.title)
+                            .child({
+                                let title = self.title;
+                                div()
+                                    .debug_selector(|| format!("toast:{title}"))
+                                    .child(title)
+                            })
                             .children(self.tag),
                     )
                     .children(self.detail.map(|(detail, code)| {

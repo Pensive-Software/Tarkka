@@ -55,6 +55,10 @@ pub(crate) fn opened_on(
     opened_with(projects, project, window, cx)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "these mocks draw the whole window"
+)]
 fn opened_with(
     projects: Entity<Projects>,
     project: Option<ProjectId>,

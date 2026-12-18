@@ -390,27 +390,8 @@ impl PaletteView {
     }
 
     #[cfg(test)]
-    pub(crate) fn keyword(&self) -> Option<&Keyword> {
-        self.keyword.as_ref()
-    }
-
-    #[cfg(test)]
     pub(crate) fn tab(&self) -> Tab {
         self.tab
-    }
-
-    /// Each section's label, and what each of its rows does.
-    #[cfg(test)]
-    pub(crate) fn listed(&self, cx: &App) -> Vec<(String, Vec<Action>)> {
-        let sections = self.results(cx).sections.into_iter();
-        let listed = sections.map(|section| {
-            let label = section.label.unwrap_or_default().to_string();
-            (
-                label,
-                section.items.into_iter().map(|it| it.action).collect(),
-            )
-        });
-        listed.collect()
     }
 
     pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -1090,11 +1071,11 @@ impl Render for PaletteView {
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "tests size the window in pixels")]
 mod tests {
     use std::{collections::HashSet, mem};
 
-    use gpui::{TestAppContext, VisualTestContext, px, size};
+    use crate::test_support::px;
+    use gpui::{TestAppContext, VisualTestContext, size};
     use model::fixtures;
 
     use super::*;

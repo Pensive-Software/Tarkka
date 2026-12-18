@@ -138,8 +138,10 @@ impl RenderOnce for RailButton {
             colors.text_faint
         };
         let tooltip = (self.hovered && !self.named).then(|| Tooltip::new(self.name.clone()));
+        let name = self.name.clone();
         div()
             .id(self.id)
+            .debug_selector(|| format!("rail:{name}"))
             .relative()
             .flex()
             .flex_none()
@@ -156,6 +158,10 @@ impl RenderOnce for RailButton {
             })
             .child(
                 div()
+                    .when(self.selected, |icon| {
+                        let name = self.name.clone();
+                        icon.debug_selector(move || format!("rail-selected:{name}"))
+                    })
                     .flex()
                     .flex_none()
                     .items_center()
