@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconButton, IconName, PanelMessage, RingFill,
-    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow,
+    SegmentedControl, StatusRing, TimelineLine, TimelineNode, TimelineRow, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -45,6 +45,8 @@ pub(super) struct ChangesPanel {
     uncommitted_open: bool,
     /// Whether every earlier commit read shows, rather than the first few.
     earlier_expanded: bool,
+    /// Whether merge commits show, as the setting says for the project.
+    merges_shown: bool,
     open_commit: Option<SharedString>,
     hovered_commit: Option<SharedString>,
     /// Files whose symbols are hidden in the symbol layout.
@@ -76,6 +78,7 @@ impl ChangesPanel {
             layout: FileLayout::List,
             uncommitted_open: true,
             earlier_expanded: false,
+            merges_shown: true,
             open_commit: None,
             hovered_commit: None,
             folded: Vec::new(),
@@ -157,6 +160,7 @@ impl ChangesPanel {
             branch,
             discarded,
             amended,
+            merges: self.merges_shown,
             layout: self.layout,
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
@@ -175,7 +179,7 @@ impl ChangesPanel {
     /// The work stashed on `branch`, the uncommitted work and its files, with a line where each
     /// of `discarded` was, then HEAD, the branch's commits newest first with origin where pushed
     /// work starts and a line under one just amended, then the base's from before the branch, as
-    /// the line fades out.
+    /// the line fades out. Merge commits are left out unless `merges` says to list them.
     fn timeline_items(&self, changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
         let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
         let mut items = Vec::new();
@@ -203,8 +207,10 @@ impl ChangesPanel {
             items.extend(rows);
         }
         items.push(Item::Head);
+        // Git's next read leaves the base's merges out as well, so the folded list still fills.
+        let listed = |commit: &&Commit| inputs.merges || !commit.merge;
         let mut origin_shown = changes.upstream.is_none();
-        for commit in &changes.commits {
+        for commit in changes.commits.iter().filter(listed) {
             if commit.pushed && !origin_shown {
                 items.push(Item::Origin);
                 origin_shown = true;
@@ -215,14 +221,15 @@ impl ChangesPanel {
                 items.push(Item::Amended(amended.replaced.clone()));
             }
         }
+        let earlier: Vec<_> = changes.earlier.iter().filter(listed).collect();
         let folded = !self.earlier_expanded;
-        let more = changes.earlier.len() > EARLIER_FOLDED;
+        let more = earlier.len() > EARLIER_FOLDED;
         let shown = if folded {
             EARLIER_FOLDED
         } else {
-            changes.earlier.len()
+            earlier.len()
         };
-        for (index, commit) in changes.earlier.iter().take(shown).enumerate() {
+        for (index, commit) in earlier.into_iter().take(shown).enumerate() {
             let era = if folded && more && index + 1 == shown {
                 Era::Fading
             } else {
@@ -354,6 +361,7 @@ struct TimelineInputs {
     branch: Option<SharedString>,
     discarded: Vec<Discarded>,
     amended: Option<Amended>,
+    merges: bool,
     layout: FileLayout,
     uncommitted_open: bool,
     earlier_expanded: bool,
@@ -368,6 +376,7 @@ impl PartialEq for TimelineInputs {
             && self.branch == other.branch
             && self.discarded == other.discarded
             && self.amended == other.amended
+            && self.merges == other.merges
             && self.layout == other.layout
             && self.uncommitted_open == other.uncommitted_open
             && self.earlier_expanded == other.earlier_expanded
@@ -379,7 +388,7 @@ impl PartialEq for TimelineInputs {
 impl ProjectView {
     pub fn set_layout(&mut self, layout: FileLayout, cx: &mut Context<Self>) {
         self.changes_panel.layout = layout;
-        self.selected_symbol = None;
+        self.half.selected_symbol = None;
         cx.notify();
     }
 
@@ -432,9 +441,10 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let branch = self.branch(cx);
-        let projects = self.projects.read(cx);
-        let discarded = projects.discarded(&self.worktree).cloned().collect();
-        let amended = projects.amended(&self.worktree).cloned();
+        let state = self.worktree_state.read(cx);
+        let discarded = state.discarded().cloned().collect();
+        let amended = state.amended().cloned();
+        self.changes_panel.merges_shown = self.shows_merges(cx);
         self.changes_panel
             .update_timeline(changes, branch, discarded, amended, window, cx);
         let colors = &cx.theme().colors;
@@ -473,7 +483,7 @@ impl ProjectView {
     /// What shows in place of the timeline until the changes are read: a spinner, or why the
     /// read failed. The view starts a read when there's none, so no read yet is one to come.
     fn changes_message(&self, cx: &mut Context<Self>) -> Option<PanelMessage> {
-        match self.projects.read(cx).changes_load(&self.worktree) {
+        match self.worktree_state.read(cx).changes_load() {
             Some(Load::Ready(_)) => None,
             Some(Load::Failed(why)) => Some(
                 PanelMessage::failed("changes-message", "Couldn't read changes", why.clone())
@@ -487,7 +497,6 @@ impl ProjectView {
         }
     }
 
-    /// The rows of the timeline, of which the list draws only those on screen.
     fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
             .size_full()
@@ -652,7 +661,6 @@ impl ProjectView {
         view_callback(cx, move |this: &mut Self, _, cx| this.sync(control, cx))
     }
 
-    /// The node that stages everything, the label that folds the files, and the layout switcher.
     fn uncommitted(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -682,11 +690,15 @@ impl ProjectView {
             .below(TimelineLine::Dashed)
             .node(TimelineNode::Mark(ring.into_any_element()))
             .child(
+                // What doesn't fit wraps to a line the row clips, the word files first and then the
+                // count. Only then does the name shorten.
                 div()
                     .id("uncommitted")
                     .flex()
+                    .flex_wrap()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .items_center()
                     .gap_1()
                     .h(density.row_height)
@@ -699,33 +711,50 @@ impl ProjectView {
                     )
                     .child(
                         div()
-                            .typeset(density.body)
-                            .text_color(colors.text_strong)
-                            .child("Uncommitted"),
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1()
+                            .h(density.row_height)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .typeset(density.body)
+                                    .text_color(colors.text_strong)
+                                    .child("Uncommitted"),
+                            )
+                            .when(total > 0, |name| {
+                                name.child(
+                                    Icon::new(if open {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    })
+                                    .size(IconSize::Small)
+                                    .color(colors.text_faint),
+                                )
+                            }),
                     )
-                    .when(total > 0, |label| {
-                        label.child(
-                            Icon::new(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .size(IconSize::Small)
-                            .color(colors.text_faint),
-                        )
-                    })
                     .when(!open || total == 0, |label| {
-                        label.child(
+                        let count = |text: SharedString| {
                             div()
-                                .ml_0p5()
+                                .flex()
+                                .items_center()
+                                .h(density.row_height)
+                                .whitespace_nowrap()
                                 .typeset(density.small)
                                 .text_color(colors.text_faint)
-                                .child(match total {
-                                    0 => "none".to_string(),
-                                    1 => "1 file".to_string(),
-                                    total => format!("{total} files"),
-                                }),
-                        )
+                                .child(text)
+                        };
+                        let (number, unit) = match total {
+                            0 => ("none".into(), None),
+                            1 => ("1".into(), Some("file".into())),
+                            total => (total.to_string().into(), Some("files".into())),
+                        };
+                        label
+                            .child(count(number).ml_0p5())
+                            .children(unit.map(count))
                     }),
             )
             .children(self.more_button(changes.offers_stash(), cx))
@@ -955,8 +984,9 @@ impl ProjectView {
 }
 
 /// What a merge or a rebase left to finish is bringing together, and how many conflicted files
-/// are left before it can go on. The name gets its own line, since a remote branch's is often
-/// long. A rebase also says which of the branch's commits it stopped on.
+/// are left before it can go on: a warning with the count, or a check once there are none. The
+/// name gets its own line, since a remote branch's is often long. A rebase also says which of the
+/// branch's commits it stopped on.
 fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
@@ -980,10 +1010,13 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
             )
         }
     };
-    let left = match conflicts {
-        0 => ready.to_string(),
-        1 => "1 conflicted file".to_string(),
-        conflicts => format!("{conflicts} conflicted files"),
+    let (left_icon, left) = match conflicts {
+        0 => (IconName::Check, ready.to_string()),
+        1 => (IconName::TriangleAlert, "1 conflicted file".to_string()),
+        conflicts => (
+            IconName::TriangleAlert,
+            format!("{conflicts} conflicted files"),
+        ),
     };
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
     let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
@@ -1015,10 +1048,20 @@ fn unfinished_strip(unfinished: &InProgress, conflicts: usize, cx: &App) -> impl
                 .child(doing)
                 .child(
                     div()
+                        .id("left-to-finish")
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .ml_auto()
                         .flex_none()
                         .text_color(colors.text_faint)
-                        .child(left),
+                        .tooltip(text_tooltip(left.into()))
+                        .child(
+                            Icon::new(left_icon)
+                                .size(IconSize::Small)
+                                .color(colors.text_faint),
+                        )
+                        .children((conflicts > 0).then(|| conflicts.to_string())),
                 ),
         )
         .child(
@@ -1093,4 +1136,50 @@ fn description_chip(cx: &mut Context<ProjectView>) -> impl IntoElement {
                 .size(IconSize::Small)
                 .color(colors.text_muted),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use model::fixtures;
+
+    use super::*;
+
+    #[test]
+    fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() {
+        let mut changes = fixtures::changes();
+        // A pushed merge of the base, under the unpushed commits.
+        let mut merge = changes.commits[2].clone();
+        (merge.sha, merge.merge) = ("9c4e1a7".into(), true);
+        changes.commits.insert(2, merge);
+        let changes = Arc::new(changes);
+        let mut panel = ChangesPanel::new();
+        panel.earlier_expanded = true;
+        let rows = |merges| -> Vec<SharedString> {
+            let inputs = TimelineInputs {
+                changes: changes.clone(),
+                branch: None,
+                discarded: Vec::new(),
+                amended: None,
+                merges,
+                layout: FileLayout::List,
+                uncommitted_open: false,
+                earlier_expanded: true,
+                open_commit: None,
+                folded: Vec::new(),
+            };
+            let items = panel.timeline_items(&changes, &inputs);
+            let rows = items.into_iter().filter_map(|item| match item {
+                Item::Origin => Some("origin".into()),
+                Item::Commit { sha, .. } => Some(sha),
+                _ => None,
+            });
+            rows.collect()
+        };
+        let is_merge = |sha: &SharedString| changes.commit(sha).is_some_and(|it| it.merge);
+        let shown = rows(true);
+        assert_eq!(shown[2..4], ["origin", "9c4e1a7"]);
+        let mut without = shown;
+        without.retain(|sha| !is_merge(sha));
+        assert_eq!(rows(false), without);
+    }
 }

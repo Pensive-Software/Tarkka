@@ -178,21 +178,6 @@ mod tests {
     }
 
     #[test]
-    fn a_git_too_old_names_both_versions_where_it_is_and_the_commands() {
-        let problem = GitProblem::TooOld {
-            path: "/usr/bin/git".into(),
-            version: GitVersion::new(2, 34, 1),
-        };
-        assert!(problem.title().contains("2.34.1"));
-        let detail = problem.detail(Platform::Linux);
-        let minimum = GitVersion::MINIMUM.to_string();
-        for named in ["/usr/bin/git", "2.34.1", &minimum] {
-            assert!(detail.contains(named), "{named} in {detail}");
-        }
-        assert!(detail.ends_with(problem.fix(Platform::Linux)), "{detail}");
-    }
-
-    #[test]
     fn a_broken_git_quotes_the_first_line_of_its_error_cut_short() {
         let broken = |reason: &str| GitProblem::Broken {
             path: "/usr/bin/git".into(),

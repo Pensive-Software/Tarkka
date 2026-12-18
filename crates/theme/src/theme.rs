@@ -42,8 +42,8 @@ pub(crate) const BUILT_IN: [BuiltIn; 3] = [
     },
 ];
 
-/// The roles every theme shares, each naming a palette entry, with no colors of its own. Every
-/// `extends` chain ends here, and the Theme setting doesn't list it.
+/// The roles every theme shares. Every `extends` chain ends here, and the Theme setting doesn't
+/// list it.
 static BLANK: BuiltIn = BuiltIn {
     key: "blank",
     name: "Blank",

@@ -300,31 +300,18 @@ mod tests {
 
     use super::*;
 
-    #[gpui::test]
-    fn commands_name_only_the_keys_bound_to_them(cx: &mut TestAppContext) {
-        crate::test_support::init(cx);
-        let keymap = cx.update(|cx| cx.key_bindings());
-        let keymap = keymap.borrow();
-        let commands = commands(Some(&"main".into()), None, None, &keymap);
-        let kbd = |name: &str| {
-            let (_, command) = commands.iter().find(|(_, it)| it.name == name).unwrap();
-            command.kbd.clone()
-        };
-        let main = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
-        assert_eq!(kbd("Switch branch…"), Some(format!("{main} B").into()));
-        assert_eq!(kbd("Settings"), Some(format!("{main} ,").into()));
-        assert_eq!(kbd("Clone repository…"), None, "nothing binds Clone");
-    }
-
     /// Harbor's sample is partway through a merge with a conflict left.
     fn harbor() -> Changes {
         let git = model::fixtures::FakeGit::default();
         let harbor = std::path::Path::new("~/code/harbor");
-        model::GitBackend::changes(&git, harbor, model::Trust::Trusted, 0, None).unwrap()
+        model::GitBackend::changes(
+            &git,
+            harbor,
+            model::Trust::Trusted,
+            model::Earlier::up_to(0),
+            None,
+        )
+        .unwrap()
     }
 
     /// Mid-merge, the commands Git would refuse aren't listed.

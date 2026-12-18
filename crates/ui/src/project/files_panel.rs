@@ -120,7 +120,6 @@ impl FilesPanel {
         }
     }
 
-    /// Closes every folder, or opens all of `files`' when none is open.
     fn fold_all(&mut self, files: Option<&WorktreeFiles>) {
         if !self.open.is_empty() {
             self.open.clear();
@@ -346,6 +345,7 @@ impl ProjectView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .truncate()
                     .typeset(density.body)
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(colors.text_strong)
@@ -511,8 +511,7 @@ impl ProjectView {
 
     /// The selected file's path, unless it's a commit's, which the tree doesn't list.
     pub(crate) fn selected_uncommitted(&self) -> Option<&Path> {
-        self.selected
-            .as_ref()
+        self.selected()
             .filter(|key| key.source == Source::Uncommitted)
             .map(|key| key.path.as_path())
     }
@@ -597,9 +596,7 @@ fn folder_statuses(statuses: &HashMap<PathBuf, FileStatus>) -> HashMap<PathBuf, 
 
 /// How a status shows in the tree.
 enum TreeColor {
-    /// A file's name in the status color, or a dot after a folder's.
     Name(ColorRole),
-    /// A letter after the name, such as M.
     Letter(char, ColorRole),
 }
 

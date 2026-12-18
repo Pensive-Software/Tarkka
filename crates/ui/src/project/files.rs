@@ -12,8 +12,7 @@ use super::{
     tree::{Entry, Open, RowKind, Shape, rows},
 };
 
-/// One row of a list of changed files in the current layout. Rows are laid out once and drawn
-/// only while they're on screen, so a commit with thousands of files stays quick.
+/// One row of a list of changed files in the current layout.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FileRow {
     /// The file at this index of the list, `depth` folders in.
@@ -149,7 +148,7 @@ impl ProjectView {
         } else {
             ring
         };
-        let selected = self.selected.as_ref() == Some(&key) && self.selected_symbol.is_none();
+        let selected = self.selected() == Some(&key) && self.half.selected_symbol.is_none();
         let uncommitted = key.source == Source::Uncommitted;
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let row = ListRow::new(element_id("file", &key), file.name())
@@ -205,7 +204,7 @@ impl ProjectView {
             SymbolKind::Type => IconName::Box,
             SymbolKind::Heading => IconName::Hash,
         };
-        let selected = self.selected.as_ref() == Some(key) && self.selected_symbol == Some(index);
+        let selected = self.selected() == Some(key) && self.half.selected_symbol == Some(index);
         ListRow::new(
             ElementId::Name(format!("{}-symbol-{index}", element_name(key)).into()),
             symbol.name.clone(),

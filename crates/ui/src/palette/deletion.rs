@@ -139,9 +139,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_row_says_what_its_trash_would_discard() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn a_row_says_what_its_trash_would_discard(cx: &mut gpui::App) {
+        let projects = fixtures::leftover_projects(cx);
         let loses = |action| {
             let deletion = deletion(&projects, action).expect("a trash");
             deletion.loses.map(|lost| lost.to_string())
@@ -179,9 +179,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_worktree_shown_the_main_one_and_the_base_branch_have_no_trash() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn the_worktree_shown_the_main_one_and_the_base_branch_have_no_trash(cx: &mut gpui::App) {
+        let projects = fixtures::leftover_projects(cx);
         let linked = Path::new("~/code/harbor-wt/tooltip-clip");
         let shown_there = Deletion::of(
             &projects,
@@ -198,9 +198,9 @@ mod tests {
         assert_eq!(deletion(&projects, branch("master")), None);
     }
 
-    #[test]
-    fn a_branch_has_no_trash_until_what_its_base_lacks_is_counted() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_branch_has_no_trash_until_what_its_base_lacks_is_counted(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         assert_eq!(deletion(&projects, branch("hotfix/1.8.2")), None);
     }
 }

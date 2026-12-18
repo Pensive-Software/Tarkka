@@ -14,6 +14,7 @@ pub enum IconName {
     ArchiveRestore,
     ArrowDown,
     ArrowDownToLine,
+    ArrowRightLeft,
     ArrowUp,
     ArrowUpFromLine,
     Bell,
@@ -30,6 +31,8 @@ pub enum IconName {
     CircleHelpFilled,
     CircleX,
     Cloud,
+    #[strum(serialize = "columns-2")]
+    Columns2,
     #[strum(serialize = "columns-3")]
     Columns3,
     Command,
@@ -63,10 +66,13 @@ pub enum IconName {
     Minus,
     Palette,
     PanelLeft,
+    Pencil,
     Play,
     Plus,
     RefreshCw,
     RotateCcw,
+    #[strum(serialize = "rows-2")]
+    Rows2,
     #[strum(serialize = "rows-3")]
     Rows3,
     ScrollText,
@@ -75,6 +81,7 @@ pub enum IconName {
     Settings,
     ShieldOff,
     Square,
+    SquareTerminal,
     #[strum(serialize = "trash-2")]
     Trash2,
     TriangleAlert,
@@ -114,7 +121,7 @@ impl IconName {
     }
 }
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Icon {
     name: IconName,
     size: Size,

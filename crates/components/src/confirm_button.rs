@@ -130,7 +130,6 @@ impl RenderOnce for ConfirmButton {
             ConfirmState::Running(doing) => (Tone::Error, doing.clone()),
             ConfirmState::Done(tone, said) => (*tone, said.clone()),
         };
-        // Armed or running, it's in red.
         let red = matches!(self.state, ConfirmState::Armed | ConfirmState::Running(_));
         let density = cx.density();
         let (icon_size, radius) = match self.bordered {

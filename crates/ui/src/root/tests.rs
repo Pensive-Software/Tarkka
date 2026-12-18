@@ -5,13 +5,15 @@
 
 use std::sync::Arc;
 
+use components::RunAction;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
 
 use super::*;
 use crate::{
     popover::PopoverHost,
-    test_support::{click, secondary, tarkka_window},
+    project::Panel,
+    test_support::{click, run_frames, secondary, show_changes, tarkka_window},
 };
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
@@ -28,7 +30,7 @@ fn launching_window(
     cx: &mut TestAppContext,
 ) -> (Entity<Tarkka>, &mut VisualTestContext) {
     crate::test_support::init(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let executor = cx.executor();
     let opening = cx.executor().spawn(async move {
         executor.timer(takes).await;
@@ -80,7 +82,7 @@ fn each_window_draws_with_its_own_projects_theme(cx: &mut TestAppContext) {
         settings::Settings::load_project(HARBOR.0, "theme = \"tarkka-paper\"\n", cx);
         theme::apply(cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let mut window_on = |project| {
         let projects = projects.clone();
         let window =
@@ -105,7 +107,7 @@ fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
     cx.update(|cx| {
         settings::Settings::load_project(TARKKA.0, "editor.save = \"manual\"\n", cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let mut window_on = |project| {
         let projects = projects.clone();
         let window =
@@ -118,9 +120,10 @@ fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
     let unsaved_after_leaving = |window: &mut VisualTestContext, other: &mut VisualTestContext| {
         // A window has to be active to lose activation.
         window.update(|window, _| window.activate_window());
+        let root = window.update(|window, _| window.root::<Tarkka>().flatten().unwrap());
+        show_changes(&root, window);
         window.run_until_parked();
-        let document = window.update(|window, cx| {
-            let root = window.root::<Tarkka>().flatten().unwrap();
+        let document = window.update(|_, cx| {
             let project = root.read(cx).project_view().unwrap();
             let editor = project.read(cx).editor().clone();
             editor.read(cx).document().unwrap().clone()
@@ -181,6 +184,23 @@ fn an_untrusted_project_asks_with_the_keyboard_and_the_crumb_asks_again(cx: &mut
     let restricted = cx.debug_bounds("restricted").unwrap();
     click(cx, restricted.center());
     assert!(asking_trust(&view, cx));
+}
+
+#[gpui::test]
+fn trust_on_the_run_page_asks_with_the_trust_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = untrusted_window(cx);
+    cx.simulate_keystrokes("escape");
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.open_settings_at(Place::Category(&crate::run_configs::CATEGORY), window, cx)
+    });
+    cx.run_until_parked();
+
+    let trust = cx.debug_bounds("trust-project").expect("Run offers trust");
+    click(cx, trust.center());
+    cx.run_until_parked();
+    assert!(asking_trust(&view, cx));
+    let trusted = view.read_with(cx, |tarkka, cx| tarkka.projects.read(cx).trusts(TARKKA));
+    assert_ne!(trusted, Some(true), "only the dialog trusts it");
 }
 
 #[gpui::test]
@@ -463,6 +483,26 @@ fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    let panel = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |tarkka, cx| {
+            tarkka.project_view().unwrap().read(cx).panel()
+        })
+    };
+    search_tarkka(&view, "palette-scopes", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(panel(cx), Panel::Changes);
+
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.show_project(HARBOR, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(panel(cx), Panel::Files);
+}
+
+#[gpui::test]
 fn a_branch_is_created_in_the_linked_worktree_shown(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
     let main = current_branch(&view, cx);
@@ -567,14 +607,19 @@ fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
 #[gpui::test]
 fn abort_merge_in_the_palette_ends_the_merge(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(HARBOR), window, cx));
     cx.run_until_parked();
     let merging = |cx: &mut VisualTestContext| {
         view.read_with(cx, |tarkka, cx| {
             let (_, worktree) = tarkka.shown_worktree(cx).unwrap();
-            let changes = tarkka.projects.read(cx).changes(worktree).cloned().unwrap();
+            let changes = tarkka
+                .projects
+                .read(cx)
+                .changes(worktree, cx)
+                .cloned()
+                .unwrap();
             (changes.merging().is_some(), changes.conflicted_count())
         })
     };
@@ -740,7 +785,7 @@ fn a_demo_starts_on_the_mock_it_names(cx: &mut TestAppContext) {
         theme::init(cx);
         crate::init(cx);
     });
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     // GPUI's test windows can't maximize, so the demo opens windowed.
     let size = Some(size(px(960.), px(640.)));
     let opened = cx
@@ -952,12 +997,11 @@ async fn refusing_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut Visua
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(tarkka), window, cx));
     cx.update(|window, _| window.activate_window());
-    view.update(cx, |_, cx| cx.notify());
+    show_changes(&view, cx);
     cx.run_until_parked();
     (view, cx)
 }
 
-/// Starts a push Git refuses.
 fn start_refused_push(view: &Entity<Tarkka>, cx: &mut VisualTestContext) {
     let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
     project.update(cx, |project, cx| {
@@ -1041,14 +1085,15 @@ fn a_refused_create_toasts_while_another_window_is_the_active_one(cx: &mut TestA
 #[gpui::test]
 fn a_conflict_hides_what_git_would_refuse(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let shown = |projects: fn() -> Projects, cx: &mut TestAppContext| {
-        let projects = cx.new(|_| projects());
-        let (_, cx) =
+    let shown = |projects: fn(&mut App) -> Projects, cx: &mut TestAppContext| {
+        let projects = cx.new(|cx| projects(cx));
+        let (view, cx) =
             cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
+        show_changes(&view, cx);
         cx.run_until_parked();
         ["Stash", "Pull", "Stashed(Pop)"].map(|control| cx.debug_bounds(control).is_some())
     };
-    let stashed = || fixtures::stashed_projects(|_| {});
+    let stashed = |cx: &mut App| fixtures::stashed_projects(|_| {}, cx);
     assert_eq!(shown(stashed, cx), [true; 3]);
     assert_eq!(shown(fixtures::stash_popped_projects, cx), [false; 3]);
 }
@@ -1114,11 +1159,211 @@ fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
 fn escape_closes_the_run_picker_and_gives_the_focus_back(cx: &mut TestAppContext) {
     let (view, cx) = active_window(cx);
     let before = cx.update(|window, cx| window.focused(cx)).unwrap();
-    view.update_in(cx, |tarkka, window, cx| tarkka.open_popover((), window, cx));
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.open_popover(ButtonMenu::Run, window, cx)
+    });
     cx.run_until_parked();
     assert!(menu_open(&view, cx));
 
     cx.simulate_keystrokes("escape");
     assert!(!menu_open(&view, cx));
     cx.update(|window, _| assert!(before.is_focused(window)));
+}
+
+/// An active window on the tarkka sample, with the sample shell shown and focused in a terminal.
+fn terminal_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        let terminals =
+            cx.new(|_| model::Terminals::new(Some(Arc::new(fixtures::FakePty::default()))));
+        model::Terminals::set_global(terminals, cx);
+    });
+    let (view, cx) = active_window(cx);
+    let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
+    project.update_in(cx, |project, window, cx| {
+        project.show_last_terminal(window, cx)
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+#[gpui::test]
+fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppContext) {
+    use crate::terminal::options::{CTRL_KEYS, CtrlKeys};
+
+    let (view, cx) = terminal_window(cx);
+    let echoed = |cx: &mut VisualTestContext| {
+        let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
+        let terminal = project.read_with(cx, |project, cx| project.shown_terminal(cx).unwrap());
+        let screen = terminal.read_with(cx, |terminal, _| terminal.screen().contents());
+        screen.matches("^G").count()
+    };
+    cx.simulate_keystrokes("ctrl-g");
+    cx.run_until_parked();
+    assert!(
+        !palette_open(&view, cx),
+        "Go to line opened instead of the shell getting it"
+    );
+    assert_eq!(echoed(cx), 1, "the shell didn't get Ctrl G once");
+
+    cx.update(|_, cx| CTRL_KEYS.set(CtrlKeys::Tarkka, cx));
+    cx.simulate_keystrokes("ctrl-g");
+    cx.run_until_parked();
+    assert!(palette_open(&view, cx), "Go to line didn't open");
+    assert_eq!(echoed(cx), 1, "the shell got Ctrl G too");
+}
+
+/// A window on the tarkka sample whose runs go to the sample shell.
+fn running_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        let runs = cx.new(|_| model::Runs::new(Some(Arc::new(fixtures::FakePty::default()))));
+        model::Runs::set_global(runs, cx);
+    });
+    active_window(cx)
+}
+
+fn run_status(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> Option<model::RunStatus> {
+    view.read_with(cx, |tarkka, cx| Some(tarkka.shown_run(cx)?.0))
+}
+
+fn press_run(view: &Entity<Tarkka>, action: RunAction, cx: &mut VisualTestContext) {
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.run_action(action, window, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn run_starts_the_chosen_configuration_and_stop_stops_it(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    assert_eq!(run_status(&view, cx), None);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    cx.run_until_parked();
+    assert!(matches!(
+        run_status(&view, cx),
+        Some(model::RunStatus::Running { .. })
+    ));
+
+    let stop = cx.debug_bounds("run").unwrap();
+    click(cx, stop.center());
+    cx.run_until_parked();
+    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Ended));
+}
+
+#[gpui::test]
+fn a_run_that_fails_shows_on_the_run_button(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Choose(1), cx);
+    press_run(&view, RunAction::Run, cx);
+    assert_eq!(run_status(&view, cx), Some(model::RunStatus::Failed));
+    view.read_with(cx, |tarkka, _| {
+        assert!(tarkka.run_notice.on(RunControl).is_none())
+    });
+}
+
+#[gpui::test]
+fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
+    let (view, cx) = active_window(cx);
+    press_run(&view, RunAction::Run, cx);
+    assert_eq!(run_status(&view, cx), None);
+    view.read_with(cx, |tarkka, _| {
+        assert!(tarkka.run_notice.on(RunControl).is_some())
+    });
+}
+
+#[gpui::test]
+fn edit_in_the_run_picker_opens_settings_on_run(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    press_run(&view, RunAction::EditConfigs, cx);
+    run_frames(cx, Duration::from_millis(480));
+    assert!(view.read_with(cx, |tarkka, _| tarkka.settings_view().is_some()));
+    assert!(cx.debug_bounds("local-runs").is_some());
+}
+
+#[gpui::test]
+fn a_picked_configuration_stays_picked_as_others_come_and_go(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    let local = |names: &[&str], cx: &mut VisualTestContext| {
+        let text: String = names
+            .iter()
+            .map(|name| format!("[[run]]\nname = \"{name}\"\ncommand = \"echo {name}\"\n"))
+            .collect();
+        cx.update(|_, cx| settings::Settings::load_project(TARKKA.0, &text, cx));
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |tarkka, cx| Some(tarkka.shown_config(cx)?.1.name))
+    };
+    local(&["trace", "docs", "bench"], cx);
+    let projects = view.read_with(cx, |tarkka, cx| {
+        tarkka.projects.read(cx).run_configs(TARKKA).len()
+    });
+    press_run(&view, RunAction::Choose(projects + 1), cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"));
+
+    local(&["docs", "bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"), "one above it removed");
+    local(&["first", "docs", "bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"), "one added above it");
+    local(&["bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("tarkka"), "gone, so the first");
+}
+
+/// Draws a few frames, well within the second the Run button's clock waits.
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    run_frames(cx, Duration::from_millis(50));
+}
+
+#[gpui::test]
+fn the_run_button_shows_a_failure_as_soon_as_the_run_ends(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Choose(1), cx);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    draw(cx);
+    assert!(cx.debug_bounds("run-failed").is_some(), "not drawn failed");
+    assert!(
+        cx.debug_bounds("run-restart").is_none(),
+        "still drawn running"
+    );
+}
+
+#[gpui::test]
+fn the_run_button_shows_a_stopped_run_as_soon_as_it_ends(cx: &mut TestAppContext) {
+    let (_, cx) = running_window(cx);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("run-restart").is_some(),
+        "not drawn running"
+    );
+
+    let stop = cx.debug_bounds("run").unwrap();
+    click(cx, stop.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("run-restart").is_none(),
+        "still drawn running"
+    );
+    assert!(
+        cx.debug_bounds("run-failed").is_none(),
+        "a stop drawn as a failure"
+    );
+}
+
+#[gpui::test]
+fn the_log_segment_opens_the_runs_log(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Run, cx);
+    draw(cx);
+    assert!(cx.debug_bounds("log-tarkka").is_none());
+    let log = cx.debug_bounds("run-log").expect("no log segment");
+    click(cx, log.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("log-tarkka").is_some(),
+        "the log isn't drawn"
+    );
 }

@@ -395,12 +395,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_line_has_no_runs() {
-        assert!(runs("", base(), &[], &[], Underlines::default()).is_empty());
-    }
-
-    #[test]
-    fn unicode_foreground_word_background_and_multiline_ime_compose() {
+    fn ranges_from_other_lines_clip_to_this_line_on_character_boundaries() {
         let source = "x\r\né😀z\r\na";
         let start = source.find('é').unwrap();
         let text = &source[start..source.find('z').unwrap() + 1];

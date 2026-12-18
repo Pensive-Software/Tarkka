@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
 use futures::channel::oneshot;
-use gpui::{Context, SharedString, Task, WeakEntity};
+use gpui::{App, Context, SharedString, Task, WeakEntity};
 
-use super::{Projects, UNDO_FOR, writes::stash_message};
+use super::{Projects, UNDO_FOR, WorktreeState, writes::stash_message};
 use crate::{
     Changes, Failure, FileChange, FileKey, FileStatus, Notice, Notices, Origin, Restore, Restored,
     Source, stash_conflicted,
@@ -66,18 +66,23 @@ fn staged_deletions(files: &[&FileChange]) -> Vec<PathBuf> {
     files.iter().filter(staged).map(path).collect()
 }
 
-impl Projects {
-    /// What was discarded in `worktree` and can still be undone, oldest first.
-    pub fn discarded(&self, worktree: &Path) -> impl Iterator<Item = &Discarded> {
-        let state = self.worktree_state(worktree);
-        let pending = state.map_or(&[][..], |state| &state.discarded);
-        pending.iter().map(|pending| &pending.discarded)
+impl WorktreeState {
+    /// What was discarded and can still be undone, oldest first.
+    pub fn discarded(&self) -> impl Iterator<Item = &Discarded> {
+        self.discarded.iter().map(|pending| &pending.discarded)
     }
 
+    fn take_discarded(&mut self, sha: &str) -> Option<Discarded> {
+        let index = (self.discarded.iter()).position(|it| it.discarded.sha == sha)?;
+        Some(self.discarded.remove(index).discarded)
+    }
+}
+
+impl Projects {
     /// Takes the stashes that hold a discard out of `changes`, so a discard never shows as a
     /// stash while it can be undone. Stashes are the repository's, so every worktree's count.
-    pub(super) fn hide_discarded(&self, changes: &mut Changes) {
-        let pending = self.worktrees.values().flat_map(|state| &state.discarded);
+    pub(super) fn hide_discarded(&self, changes: &mut Changes, cx: &App) {
+        let pending = (self.worktrees.values()).flat_map(|state| &state.read(cx).discarded);
         let held: Vec<_> = pending.map(|pending| &pending.discarded.sha).collect();
         changes.stashes.retain(|stash| !held.contains(&&stash.sha));
     }
@@ -92,7 +97,7 @@ impl Projects {
         paths: &[PathBuf],
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        let Some(changes) = self.changes(worktree) else {
+        let Some(changes) = self.changes(worktree, cx).cloned() else {
             return Task::ready(Err(anyhow!("the changes aren't read yet")));
         };
         let files = (changes.uncommitted.iter()).filter(|file| paths.contains(&file.path));
@@ -101,7 +106,7 @@ impl Projects {
         let message = format!("Discarded {files}");
         let offered = changes.offers_stash();
         let pathspecs = changes.staging_pathspecs(paths, false);
-        let discarded = Discarded::of(changes, paths, "");
+        let discarded = Discarded::of(&changes, paths, "");
         let unstage = discarded.restage.clone();
         let saves: Vec<_> = (discarded.paths.iter())
             .filter_map(|path| {
@@ -109,7 +114,7 @@ impl Projects {
                     source: Source::Uncommitted,
                     path: path.clone(),
                 };
-                let document = self.document(worktree, &key)?.clone();
+                let document = self.read_worktree(worktree, cx)?.document(&key)?;
                 let dirty = document.read(cx).is_dirty();
                 dirty.then(|| (path.clone(), document.update(cx, |it, cx| it.saved(cx))))
             })
@@ -152,9 +157,12 @@ impl Projects {
                     this.update(cx, |this, cx| {
                         let expiry = this.expire_discarded(&worktree, sha.clone(), cx);
                         let discarded = Discarded { sha, ..discarded };
-                        this.worktree_state_mut(&worktree).discarded.push(Pending {
-                            discarded,
-                            _expiry: Some(expiry),
+                        this.update_worktree(&worktree, cx, |state, cx| {
+                            state.discarded.push(Pending {
+                                discarded,
+                                _expiry: Some(expiry),
+                            });
+                            cx.notify();
                         });
                     })?;
                     Ok(())
@@ -182,10 +190,9 @@ impl Projects {
         sha: &str,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        let Some(Discarded { sha, restage, .. }) = self.take_discarded(worktree, sha) else {
+        let Some(Discarded { sha, restage, .. }) = self.take_discarded(worktree, sha, cx) else {
             return Task::ready(Ok(()));
         };
-        cx.notify();
         let failure = Failure::from("Couldn't undo the discard");
         let restored = self.write(worktree, failure, cx, move |git, worktree, trust| {
             let restored = git.restore_stash(worktree, trust, &sha, Restore::Pop)?;
@@ -212,14 +219,12 @@ impl Projects {
         cx: &mut Context<Self>,
     ) {
         let expiry = (!held).then(|| self.expire_discarded(worktree, sha.to_owned().into(), cx));
-        let pending = self.worktrees.get_mut(worktree);
-        let pending = pending.and_then(|state| {
+        self.update_worktree(worktree, cx, |state, _| {
             let mut pending = state.discarded.iter_mut();
-            pending.find(|pending| pending.discarded.sha == sha)
+            if let Some(pending) = pending.find(|pending| pending.discarded.sha == sha) {
+                pending._expiry = expiry;
+            }
         });
-        if let Some(pending) = pending {
-            pending._expiry = expiry;
-        }
     }
 
     /// Ends the discard whose stash is at `sha` once [`UNDO_FOR`] passes, by dropping the
@@ -234,10 +239,9 @@ impl Projects {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_FOR).await;
             this.update(cx, |this, cx| {
-                if this.take_discarded(&worktree, &sha).is_none() {
+                if this.take_discarded(&worktree, &sha, cx).is_none() {
                     return;
                 }
-                cx.notify();
                 let failure = Failure::quiet("Couldn't drop a discarded file's stash");
                 this.write(&worktree, failure, cx, move |git, worktree, trust| {
                     git.drop_stash(worktree, trust, &sha)
@@ -251,23 +255,31 @@ impl Projects {
     /// Shows the uncommitted files at `paths` in `worktree` as discarded, with no end to it, for
     /// a mock.
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn show_discarded(&mut self, worktree: &Path, paths: &[PathBuf]) {
-        let mut changes = Changes::clone(self.changes(worktree).expect("the changes are read"));
+    pub fn show_discarded(&mut self, worktree: &Path, paths: &[PathBuf], cx: &mut App) {
+        let changes = self.changes(worktree, cx).expect("the changes are read");
+        let mut changes = Changes::clone(changes);
         let discarded = Discarded::of(&changes, paths, "d15ca4d");
         changes
             .uncommitted
             .retain(|file| !paths.contains(&file.path));
-        self.insert_changes(worktree.to_path_buf(), crate::Load::Ready(changes));
-        self.worktree_state_mut(worktree).discarded.push(Pending {
-            discarded,
-            _expiry: None,
+        self.insert_changes(worktree, crate::Load::Ready(changes), cx);
+        self.update_worktree(worktree, cx, |state, _| {
+            state.discarded.push(Pending {
+                discarded,
+                _expiry: None,
+            });
         });
     }
 
-    fn take_discarded(&mut self, worktree: &Path, sha: &str) -> Option<Discarded> {
-        let pending = &mut self.worktrees.get_mut(worktree)?.discarded;
-        let index = pending.iter().position(|it| it.discarded.sha == sha)?;
-        Some(pending.remove(index).discarded)
+    /// Takes the discard whose stash is at `sha` out of `worktree`'s, which its views show.
+    fn take_discarded(&mut self, worktree: &Path, sha: &str, cx: &mut App) -> Option<Discarded> {
+        self.update_worktree(worktree, cx, |state, cx| {
+            let taken = state.take_discarded(sha);
+            if taken.is_some() {
+                cx.notify();
+            }
+            taken
+        })
     }
 }
 
@@ -279,7 +291,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        GitBackend as _, Trust, Version,
+        Earlier, GitBackend as _, Trust, Version,
         fixtures::{self, FakeGit},
     };
 
@@ -312,8 +324,9 @@ mod tests {
                 projects.discard(&self.root, &[path.into()], cx)
             });
             discard.await.unwrap();
-            self.projects.read_with(cx, |projects, _| {
-                projects.discarded(&self.root).last().unwrap().sha.clone()
+            self.projects.read_with(cx, |projects, cx| {
+                let state = projects.read_worktree(&self.root, cx).unwrap();
+                state.discarded().last().unwrap().sha.clone()
             })
         }
 
@@ -323,8 +336,8 @@ mod tests {
             path: &str,
             cx: &mut TestAppContext,
         ) -> Option<(Option<FileStatus>, Option<FileStatus>, usize, usize)> {
-            self.projects.read_with(cx, |projects, _| {
-                let changes = projects.changes(&self.root).unwrap();
+            self.projects.read_with(cx, |projects, cx| {
+                let changes = projects.changes(&self.root, cx).unwrap();
                 let file = changes.file(Path::new(path))?;
                 Some((file.index, file.worktree, file.added, file.removed))
             })
@@ -336,16 +349,20 @@ mod tests {
 
         /// The stashes Git has, and those the changes list.
         fn stashes(&self, cx: &mut TestAppContext) -> (usize, usize) {
-            let git = self.git.changes(&self.root, Trust::Trusted, 0, None);
-            let listed = self.projects.read_with(cx, |projects, _| {
-                projects.changes(&self.root).unwrap().stashes.len()
+            let git = self
+                .git
+                .changes(&self.root, Trust::Trusted, Earlier::up_to(0), None);
+            let listed = self.projects.read_with(cx, |projects, cx| {
+                projects.changes(&self.root, cx).unwrap().stashes.len()
             });
             (git.unwrap().stashes.len(), listed)
         }
 
         fn pending(&self, cx: &mut TestAppContext) -> usize {
-            self.projects
-                .read_with(cx, |projects, _| projects.discarded(&self.root).count())
+            self.projects.read_with(cx, |projects, cx| {
+                let state = projects.read_worktree(&self.root, cx).unwrap();
+                state.discarded().count()
+            })
         }
     }
 
@@ -358,8 +375,9 @@ mod tests {
         let sha = sample.discard(COLORS, cx).await;
         assert_eq!(sample.file(COLORS, cx), None);
         assert_ne!(sample.on_disk(COLORS), changed);
-        let discarded = sample.projects.read_with(cx, |projects, _| {
-            projects.discarded(&sample.root).next().cloned().unwrap()
+        let discarded = sample.projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(&sample.root, cx).unwrap();
+            state.discarded().next().cloned().unwrap()
         });
         assert_eq!(discarded.paths, [PathBuf::from(COLORS)]);
         assert!(!discarded.deleted);
@@ -377,7 +395,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn a_discard_ends_after_eight_seconds_unless_its_held(cx: &mut TestAppContext) {
+    async fn a_discard_ends_once_undo_for_passes_unless_its_held(cx: &mut TestAppContext) {
         let sample = Sample::read(cx).await;
         let stashes = sample.stashes(cx);
         let sha = sample.discard(COLORS, cx).await;
@@ -386,24 +404,25 @@ mod tests {
                 projects.hold_discarded(&sample.root, &sha, held, cx)
             })
         };
-        let wait = |seconds: u64, cx: &mut TestAppContext| {
-            cx.executor().advance_clock(Duration::from_secs(seconds));
+        let wait = |time: Duration, cx: &mut TestAppContext| {
+            cx.executor().advance_clock(time);
             cx.run_until_parked();
         };
+        let second = Duration::from_secs(1);
 
-        wait(7, cx);
+        wait(UNDO_FOR - second, cx);
         assert_eq!(sample.pending(cx), 1);
         hold(true, cx);
-        wait(60, cx);
+        wait(UNDO_FOR * 8, cx);
         assert_eq!(sample.pending(cx), 1, "it ended while held");
         hold(false, cx);
-        wait(7, cx);
+        wait(UNDO_FOR - second, cx);
         assert_eq!(
             sample.pending(cx),
             1,
             "letting go didn't start its time over"
         );
-        wait(1, cx);
+        wait(second, cx);
         assert_eq!(sample.pending(cx), 0);
         assert_eq!(sample.stashes(cx), stashes, "its stash wasn't dropped");
         assert_eq!(sample.file(COLORS, cx), None);
@@ -418,8 +437,9 @@ mod tests {
 
         let sha = sample.discard(path, cx).await;
         assert_eq!(sample.on_disk(path), Version::Missing);
-        let deleted = sample.projects.read_with(cx, |projects, _| {
-            projects.discarded(&sample.root).next().unwrap().deleted
+        let deleted = sample.projects.read_with(cx, |projects, cx| {
+            let state = projects.read_worktree(&sample.root, cx).unwrap();
+            state.discarded().next().unwrap().deleted
         });
         assert!(deleted);
 
@@ -433,8 +453,8 @@ mod tests {
     #[gpui::test]
     async fn a_staged_deletion_is_discarded_and_comes_back_staged(cx: &mut TestAppContext) {
         let sample = Sample::read(cx).await;
-        let deleted = sample.projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&sample.root).unwrap();
+        let deleted = sample.projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(&sample.root, cx).unwrap();
             let mut files = changes.uncommitted.iter();
             let deleted = files.find(|file| file.status() == FileStatus::Deleted);
             deleted.unwrap().path.clone()
@@ -468,10 +488,7 @@ mod tests {
         let open = sample.projects.update(cx, |projects, cx| {
             projects.open_document(sample.root.clone(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = sample.projects.read_with(cx, |projects, _| {
-            projects.document(&sample.root, &key).unwrap().clone()
-        });
+        let document = open.await.document().unwrap().clone();
         document.update(cx, |document, cx| document.edit(0..0, "// typed\n", cx));
         let typed = document.read_with(cx, |document, _| document.text().to_string());
 
@@ -507,10 +524,7 @@ mod tests {
         let open = sample.projects.update(cx, |projects, cx| {
             projects.open_document(sample.root.clone(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = sample.projects.read_with(cx, |projects, _| {
-            projects.document(&sample.root, &key).unwrap().clone()
-        });
+        let document = open.await.document().unwrap().clone();
         document.update(cx, |document, cx| document.edit(0..0, "// typed\n", cx));
         let elsewhere = "changed by another program\n";
         (sample.git)

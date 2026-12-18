@@ -5,8 +5,8 @@ use std::{collections::HashSet, ffi::OsString, fs, io, path::Path};
 
 use anyhow::{Context as _, Result};
 use model::{
-    Base, Changes, Commit, FileChange, FileKey, FileOrigin, FileSource, FileStatus, FileVersions,
-    Source, Upstream, Version,
+    Base, Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileSource, FileStatus,
+    FileVersions, Source, Upstream, Version,
 };
 
 use crate::{command::Runner, merge, parse, stash};
@@ -19,7 +19,7 @@ const MAX_COUNTED_BYTES: u64 = 4 * 1024 * 1024;
 
 pub(crate) fn changes(
     cli: &Runner<'_>,
-    earlier: usize,
+    earlier: Earlier,
     named_base: Option<&str>,
 ) -> Result<Changes> {
     let head = text(cli.git(&["rev-parse", "-q", "--verify", "HEAD"]).ok());
@@ -65,12 +65,16 @@ pub(crate) fn changes(
         },
     )?;
     let earlier = match &base {
-        Some((_, references)) if earlier > 0 => {
+        Some((_, references)) if earlier.count > 0 => {
             let mut merge_base = vec!["merge-base", head.as_str()];
             merge_base.extend(references.iter().map(String::as_str));
             // Unrelated histories have no commit in common, and so nothing earlier.
             match text(cli.git(&merge_base).ok()) {
-                Some(start) => log(cli, earlier.min(MAX_COMMITS), [start], |_| true)?,
+                Some(start) => {
+                    let merges = (!earlier.merges).then(|| "--no-merges".to_owned());
+                    let picked = merges.into_iter().chain([start]);
+                    log(cli, earlier.count.min(MAX_COMMITS), picked, |_| true)?
+                }
                 None => Vec::new(),
             }
         }
@@ -94,16 +98,17 @@ pub(crate) fn changes(
     })
 }
 
-/// Up to `count` commits in `range`, newest first, with `pushed` telling which the upstream has.
+/// Up to `count` of the commits `picked` names, newest first, with `pushed` telling which the
+/// upstream has. `picked` is a range, with any options that narrow it.
 fn log(
     cli: &Runner<'_>,
     count: usize,
-    range: impl IntoIterator<Item = String>,
+    picked: impl IntoIterator<Item = String>,
     pushed: impl Fn(&str) -> bool,
 ) -> Result<Vec<Commit>> {
     let mut args: Vec<String> = parse::LOG.iter().map(|arg| arg.to_string()).collect();
     args.push(format!("--max-count={count}"));
-    args.extend(range);
+    args.extend(picked);
     args.push("--".to_owned());
     Ok(parse::log(&cli.git(&args)?)
         .into_iter()

@@ -18,7 +18,7 @@ toml.workspace = true
 toml_edit.workspace = true
 ui.workspace = true
 
-# The browser has no `git` command, config folder or language servers.
+# The browser has no `git` command, config folder, language servers or shell.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 config.workspace = true
 git.workspace = true
@@ -26,6 +26,7 @@ grammars.workspace = true
 image = { workspace = true, optional = true }
 lsp.workspace = true
 mock = { workspace = true, optional = true }
+pty.workspace = true
 serde.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]

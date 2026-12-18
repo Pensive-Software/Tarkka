@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::{App, Global, SharedString, UpdateGlobal};
+use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::{AnySetting, Page, Scope};
@@ -19,6 +20,8 @@ pub struct Settings {
     clashes: BTreeSet<&'static str>,
     /// Keys of settings that only a project's file can set.
     per_project: HashSet<&'static str>,
+    /// Tables a project's file keeps for their own readers, with what's wrong with a value.
+    project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
     user: File,
     /// Each project's settings file, over the user's, by the project's id.
@@ -42,6 +45,9 @@ pub struct SelectAction {
 
 type RunAction = dyn Fn(Scope, &mut App);
 
+/// What's wrong with a table's value, if anything.
+type CheckTable = fn(&toml::Value) -> Option<String>;
+
 impl Global for Settings {}
 
 /// The table a project's settings file names its repository in, which isn't a setting.
@@ -53,6 +59,8 @@ pub const PROJECT_TABLE: &str = "project";
 struct File {
     source: String,
     values: HashMap<&'static str, toml::Value>,
+    /// The tables declared with `declare_project_table` that the file has.
+    tables: HashMap<&'static str, toml::Value>,
 }
 
 /// How the settings and theme files report a value they can't use. `key` is its dotted path.
@@ -100,6 +108,47 @@ impl Settings {
                 store.per_project.insert(setting.key());
             }
         }
+    }
+
+    /// Declares `name` as a table a project's file keeps for its own reader, such as a list of
+    /// `[[name]]` tables, so it isn't read as settings. A value that isn't a `T` is reported.
+    pub fn declare_project_table<T: DeserializeOwned>(name: &'static str, cx: &mut App) {
+        let store = cx.default_global::<Settings>();
+        if store.project_tables.iter().all(|(known, _)| *known != name) {
+            let check: CheckTable =
+                |value| T::deserialize(value.clone()).err().map(|e| e.to_string());
+            store.project_tables.push((name, check));
+        }
+    }
+
+    /// Writes `value` as the table `name` in `project`'s file, starting the file when the project
+    /// has none, and leaving the rest of it as it is. Returns false, writing nothing, while the
+    /// file isn't valid TOML.
+    pub fn set_project_table<T: Serialize>(
+        project: usize,
+        name: &'static str,
+        value: &T,
+        cx: &mut App,
+    ) -> bool {
+        let Ok(value) = toml::Value::try_from(value) else {
+            return false;
+        };
+        let file = cx
+            .default_global::<Settings>()
+            .projects
+            .entry(project)
+            .or_default();
+        if file.set_table(name, value) {
+            Settings::update_global(cx, |_, _| {});
+            return true;
+        }
+        false
+    }
+
+    /// The table `name` in `project`'s file, when it has one that's a `T`.
+    pub fn project_table<T: DeserializeOwned>(&self, project: usize, name: &str) -> Option<T> {
+        let value = self.projects.get(&project)?.tables.get(name)?;
+        T::deserialize(value.clone()).ok()
     }
 
     /// Whether `setting` can be set in `scope`.
@@ -200,8 +249,20 @@ impl Settings {
         let mut problems = Vec::new();
         match source.parse::<toml::Table>() {
             Ok(mut table) => {
+                file.tables.clear();
                 if scope != Scope::Everywhere {
                     table.remove(PROJECT_TABLE);
+                    for (name, check) in &self.project_tables {
+                        let Some(value) = table.remove(*name) else {
+                            continue;
+                        };
+                        match check(&value) {
+                            Some(wrong) => problems.push(bad_value(name, wrong)),
+                            None => {
+                                file.tables.insert(name, value);
+                            }
+                        }
+                    }
                 }
                 let mut values = HashMap::new();
                 self.read_table(table, "", scope, &mut values, &mut problems, cx);
@@ -286,6 +347,31 @@ impl Settings {
 }
 
 impl File {
+    /// Sets the table `name` to `value` in the tables and in the text, removing it for an empty
+    /// list. Returns false, changing nothing, while the text isn't valid TOML.
+    fn set_table(&mut self, name: &'static str, value: toml::Value) -> bool {
+        let Ok(mut document) = self.source.parse::<DocumentMut>() else {
+            return false;
+        };
+        document.remove(name);
+        let empty = value.as_array().is_some_and(Vec::is_empty);
+        if empty {
+            self.tables.remove(name);
+        } else {
+            let alone = toml::Table::from_iter([(name.to_string(), value.clone())]);
+            let written = toml::to_string(&alone)
+                .ok()
+                .and_then(|text| text.parse::<DocumentMut>().ok());
+            let Some(item) = written.and_then(|mut written| written.remove(name)) else {
+                return false;
+            };
+            document.insert(name, item);
+            self.tables.insert(name, value);
+        }
+        self.source = document.to_string();
+        true
+    }
+
     /// Sets `key` to `value`, or removes it for `None`, in the values and in the text. While the
     /// text isn't valid TOML the change stays in memory, so the file is left for the user to fix.
     fn edit(&mut self, key: &'static str, value: Option<toml::Value>) {
@@ -471,6 +557,40 @@ mod tests {
             assert_eq!(problems.len(), 2);
             assert!(problems[0].starts_with("`palette.show_tab` isn't a setting"));
             assert!(problems[1].starts_with("`palette.active_days` is ignored because"));
+        });
+    }
+
+    #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
+    struct Entry {
+        name: String,
+    }
+
+    #[gpui::test]
+    fn a_project_keeps_a_declared_table_for_its_reader(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            Settings::declare_project_table::<Vec<Entry>>("entry", cx);
+            let text = "[[entry]]\nname = \"one\"\n";
+            assert!(Settings::load_project(1, text, cx).is_empty());
+            let entries = cx.global::<Settings>().project_table(1, "entry");
+            assert_eq!(entries, Some(vec![Entry { name: "one".into() }]));
+
+            let written = [Entry { name: "two".into() }];
+            assert!(Settings::set_project_table(1, "entry", &written, cx));
+            let source = cx
+                .global::<Settings>()
+                .project_source(1)
+                .unwrap()
+                .to_string();
+            assert_eq!(Settings::load_project(1, &source, cx), Vec::<String>::new());
+            let entries = cx.global::<Settings>().project_table(1, "entry");
+            assert_eq!(entries, Some(Vec::from(written)));
+
+            let problems = Settings::load_project(1, "[[entry]]\nnumber = 1\n", cx);
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            let entries = cx
+                .global::<Settings>()
+                .project_table::<Vec<Entry>>(1, "entry");
+            assert_eq!(entries, None);
         });
     }
 

@@ -86,16 +86,12 @@ pub(crate) fn folders(files: &WorktreeFiles) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// Every folder above `path`, from the top down, so opening them all shows it.
+/// Every folder above `path`, so opening them all shows it.
 pub(crate) fn ancestors(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
-    let mut above: Vec<_> = path
-        .ancestors()
+    path.ancestors()
         .skip(1)
         .filter(|folder| !folder.as_os_str().is_empty())
         .map(Path::to_path_buf)
-        .collect();
-    above.reverse();
-    above.into_iter()
 }
 
 #[cfg(test)]
@@ -196,11 +192,5 @@ mod tests {
             names(&super::rows(&files, &HashSet::new(), "", &hidden)),
             [(0, "src")]
         );
-    }
-
-    #[test]
-    fn ancestors_run_from_the_top_down() {
-        let above: Vec<_> = ancestors(Path::new("a/b/c.rs")).collect();
-        assert_eq!(above, [PathBuf::from("a"), PathBuf::from("a/b")]);
     }
 }

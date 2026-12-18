@@ -138,7 +138,10 @@ mod tests {
             name,
             icon: IconName::Settings,
             description: "",
+            scope: settings::Scope::Everywhere,
+            fixed: false,
             pages: vec![Page {
+                run_configs: None,
                 name: "Page",
                 settings: vec![setting],
                 cards: Vec::new(),
@@ -180,6 +183,7 @@ mod tests {
         let mut outline = outline();
         outline[2].pages = ["First", "Second"]
             .map(|name| Page {
+                run_configs: None,
                 name,
                 settings: vec![&TOASTS, &TABS, &THEME],
                 cards: Vec::new(),

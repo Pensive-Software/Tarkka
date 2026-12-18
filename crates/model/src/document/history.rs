@@ -78,7 +78,6 @@ impl History {
         self.grouping = false;
     }
 
-    /// Starts a new undo step with the next edit.
     pub(super) fn break_group(&mut self) {
         self.grouping = false;
     }

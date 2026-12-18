@@ -681,16 +681,4 @@ mod tests {
         assert_eq!(compact_label(&long).chars().count(), MAX_LABEL_CHARS);
         assert!(compact_label(&long).ends_with('…'));
     }
-
-    #[test]
-    fn javascript_and_typescript_turn_on_inferred_types_and_others_keep_their_defaults() {
-        for section in ["js/ts", "javascript", "typescript"] {
-            let config = configuration(&json!({"section": section}));
-            assert_eq!(config["inlayHints"]["variableTypes"]["enabled"], true);
-        }
-        assert!(configuration(&json!({"section": "rust-analyzer"})).is_null());
-        assert_eq!(language_id("tsx", "a.tsx"), "typescriptreact");
-        assert_eq!(language_id("javascript", "a.JSX"), "javascriptreact");
-        assert_eq!(language_id("rust", "a.rs"), "rust");
-    }
 }

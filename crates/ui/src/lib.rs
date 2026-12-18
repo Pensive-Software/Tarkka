@@ -19,14 +19,17 @@ mod project;
 mod projects_folder;
 mod rail_gear;
 mod root;
+mod run_configs;
 mod setting_control;
 mod settings;
 mod shortcut;
 mod smooth_scroll;
+mod terminal;
 #[cfg(test)]
 mod test_support;
 mod text_editing;
 mod text_input;
+mod ticking;
 mod window_frame;
 
 use std::{rc::Rc, time::Duration};
@@ -44,8 +47,9 @@ pub use languages::{
 #[cfg(feature = "mocks")]
 pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
-pub use project::base_branch::follow_base_branches;
+pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window};
+pub use terminal::options::declare_settings as declare_terminal_settings;
 
 /// A view's panel beside the rail, such as the project's changes or Settings' pages. Every view
 /// uses one width, so switching between them reads as a change of view rather than a new place.
@@ -69,7 +73,9 @@ fn bind_keys(cx: &mut App) {
     popover::bind_keys(cx);
     project::bind_keys(cx);
     root::bind_keys(cx);
+    run_configs::bind_keys(cx);
     settings::bind_keys(cx);
+    terminal::bind_keys(cx);
     #[cfg(feature = "mocks")]
     mock_browser::bind_keys(cx);
 }
@@ -83,10 +89,13 @@ fn declare_settings(cx: &mut App) {
     editor::declare_conflict_settings(cx);
     editor::declare_wrap_settings(cx);
     project::files_options::declare_settings(cx);
+    project::tab_options::declare_settings(cx);
     project::base_branch::declare_settings(cx);
+    project::merge_commits::declare_settings(cx);
     project::worktree_folder::declare_settings(cx);
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);
+    run_configs::declare_settings(cx);
     smooth_scroll::declare_settings(cx);
 }
 
@@ -144,6 +153,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         project::mocks(),
         editor::mocks::mocks(),
         settings::mocks(),
+        terminal::mocks::mocks(),
         notices::mocks(),
         mock_browser::mocks(),
     ]

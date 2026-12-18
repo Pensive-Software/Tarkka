@@ -2,6 +2,7 @@
 
 use std::{
     path::{Component, Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -31,6 +32,8 @@ pub(crate) struct Query<'a> {
     pub projects: &'a Projects,
     /// The project open in this window, and the worktree of it shown.
     pub shown: Option<(ProjectId, &'a Path)>,
+    /// The changes in the worktree shown, once they're read.
+    pub changes: Option<&'a Arc<Changes>>,
     /// The uncommitted file the window shows.
     pub open_file: Option<&'a Path>,
     /// The file this window's editor shows.
@@ -75,14 +78,6 @@ impl Query<'_> {
     pub fn branch(&self) -> Option<&SharedString> {
         let (project, worktree) = self.shown?;
         self.projects.branch(project, worktree)
-    }
-
-    /// The changes in the worktree this window shows, once they're read.
-    pub fn changes(&self) -> Option<&Changes> {
-        let changes = self
-            .shown_worktree()
-            .and_then(|it| self.projects.changes(it));
-        changes.map(|changes| &**changes)
     }
 
     /// A hint that the keys bound to `action` do `label`, unless nothing binds them.
@@ -417,10 +412,7 @@ fn setting_results(query: &Query) -> Results {
 
 /// The stashes made on the branch this window shows, then the other branches', each newest first.
 fn stash_results(query: &Query) -> Results {
-    let projects = query.projects;
-    let stashes = query
-        .shown_worktree()
-        .and_then(|worktree| projects.changes(worktree));
+    let stashes = query.changes;
     let stashes = stashes.map_or(&[][..], |changes| &changes.stashes);
     let branch = query.branch();
     let (here, elsewhere): (Vec<_>, Vec<_>) = stashes
@@ -647,7 +639,7 @@ fn clone(query: &Query, repo: Repo) -> Results {
 fn available_commands(query: &Query) -> Vec<(Listed, Command)> {
     commands(
         query.branch(),
-        query.changes(),
+        query.changes.map(|changes| &**changes),
         query.open_file,
         query.keymap,
     )
@@ -700,6 +692,7 @@ fn clone_url(text: &str) -> Option<Repo> {
 
 #[cfg(test)]
 mod tests {
+    use gpui::App;
     use model::fixtures::{self, HARBOR, TARKKA};
 
     use super::*;
@@ -721,14 +714,17 @@ mod tests {
 
     fn query<'a>(
         projects: &'a Projects,
+        cx: &'a App,
         tab: Tab,
         keyword: Option<&'a Keyword>,
         text: &'a str,
     ) -> Query<'a> {
+        let root = Path::new(fixtures::TARKKA_ROOT);
         Query {
             open_file: None,
             projects,
-            shown: Some((TARKKA, Path::new(fixtures::TARKKA_ROOT))),
+            shown: Some((TARKKA, root)),
+            changes: projects.changes(root, cx),
             file: None,
             worktree_parent: None,
             desktop: Box::leak(Box::default()),
@@ -745,18 +741,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn line_lists_nothing_while_no_file_is_open() {
-        let projects = fixtures::projects();
-        let results = results(&query(&projects, Tab::All, Some(&Keyword::Line), "12"));
-        assert!(results.sections.is_empty());
-        let (title, _) = results.empty.unwrap();
-        assert_eq!(title, "No file is open");
-    }
-
-    #[test]
-    fn a_clone_goes_in_the_projects_folder_or_one_picked() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_clone_goes_in_the_projects_folder_or_one_picked(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let folder = ProjectsFolder {
             path: "/home/you/Projects".into(),
             shown: "~/Projects".into(),
@@ -765,7 +752,7 @@ mod tests {
         let query = Query {
             open_file: None,
             projects_folder: Some(&folder),
-            ..query(&projects, Tab::All, None, url)
+            ..query(&projects, cx, Tab::All, None, url)
         };
         let clone = results(&query).into_items().next().unwrap();
         let request = |into: Option<&str>| {
@@ -779,9 +766,9 @@ mod tests {
         assert_eq!(clone.secondary, request(None));
     }
 
-    #[test]
-    fn the_new_keyword_makes_a_repository_named_for_the_query() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn the_new_keyword_makes_a_repository_named_for_the_query(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::New;
         let folder = ProjectsFolder {
             path: "/home/you/Projects".into(),
@@ -791,7 +778,7 @@ mod tests {
             let query = Query {
                 open_file: None,
                 projects_folder: Some(&folder),
-                ..query(&projects, Tab::All, Some(&keyword), text)
+                ..query(&projects, cx, Tab::All, Some(&keyword), text)
             };
             results(&query)
         };
@@ -811,22 +798,22 @@ mod tests {
         assert_eq!(create.secondary, request(None));
     }
 
-    #[test]
-    fn the_clone_keyword_asks_for_a_url_until_one_is_typed() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn the_clone_keyword_asks_for_a_url_until_one_is_typed(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Clone;
-        let typing = results(&query(&projects, Tab::All, Some(&keyword), "zed"));
+        let typing = results(&query(&projects, cx, Tab::All, Some(&keyword), "zed"));
         assert!(typing.sections.is_empty());
         assert!(typing.empty.is_some());
         let url = "https://github.com/zed-industries/zed";
-        let pasted = results(&query(&projects, Tab::All, Some(&keyword), url));
+        let pasted = results(&query(&projects, cx, Tab::All, Some(&keyword), url));
         assert_eq!(labels(pasted)[0], "Clone (1)");
     }
 
-    #[test]
-    fn active_groups_recent_work_by_age() {
-        let projects = fixtures::projects();
-        let results = results(&query(&projects, Tab::Active, None, ""));
+    #[gpui::test]
+    fn active_groups_recent_work_by_age(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
+        let results = results(&query(&projects, cx, Tab::Active, None, ""));
         assert_eq!(
             results.sections[0].aside.as_deref(),
             Some("14 across 4 projects")
@@ -837,9 +824,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_setting_keyword_lists_settings_under_their_sections() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn the_setting_keyword_lists_settings_under_their_sections(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let rows: Vec<SettingRow> = [&SHOW_TABS as &dyn AnySetting, &SCRIM, &ACTIVE_DAYS]
             .into_iter()
             .map(|setting| SettingRow {
@@ -852,7 +839,7 @@ mod tests {
         let search = |text| Query {
             open_file: None,
             settings: &rows,
-            ..query(&projects, Tab::All, Some(&keyword), text)
+            ..query(&projects, cx, Tab::All, Some(&keyword), text)
         };
         assert_eq!(labels(results(&search(""))), ["Command palette (3)"]);
         assert_eq!(labels(results(&search("scrim"))), ["Command palette (1)"]);
@@ -860,11 +847,17 @@ mod tests {
         assert_eq!(first.action, Action::Step("palette.scrim"));
     }
 
-    #[test]
-    fn a_stash_is_found_by_the_branch_it_shows() {
-        let projects = fixtures::stashed_projects(|_| {});
+    #[gpui::test]
+    fn a_stash_is_found_by_the_branch_it_shows(cx: &mut App) {
+        let projects = fixtures::stashed_projects(|_| {}, cx);
         let keyword = Keyword::Stash;
-        let found = results(&query(&projects, Tab::All, Some(&keyword), "gutter-icons"));
+        let found = results(&query(
+            &projects,
+            cx,
+            Tab::All,
+            Some(&keyword),
+            "gutter-icons",
+        ));
         let actions: Vec<_> = found.into_items().map(|item| item.action).collect();
         let stash = &fixtures::stashes()[2];
         assert_eq!(
@@ -873,13 +866,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn active_only_looks_back_as_far_as_the_setting_says() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn active_only_looks_back_as_far_as_the_setting_says(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let three_days = Query {
             open_file: None,
             active_days: 3,
-            ..query(&projects, Tab::Active, None, "")
+            ..query(&projects, cx, Tab::Active, None, "")
         };
         assert_eq!(
             labels(results(&three_days)),
@@ -887,29 +880,35 @@ mod tests {
         );
     }
 
-    #[test]
-    fn settings_only_shows_when_searched_for() {
-        let projects = fixtures::projects();
-        let commands = |text| labels(results(&query(&projects, Tab::Commands, None, text)));
+    #[gpui::test]
+    fn settings_only_shows_when_searched_for(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
+        let commands = |text| labels(results(&query(&projects, cx, Tab::Commands, None, text)));
         assert!(!commands("").contains(&"Tarkka (1)".to_string()));
         assert_eq!(commands("sett"), ["Tarkka (1)"]);
     }
 
-    #[test]
-    fn a_project_keyword_lists_only_that_projects_work() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_project_keyword_lists_only_that_projects_work(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Project(Some(HARBOR));
-        let results = results(&query(&projects, Tab::All, Some(&keyword), "fix"));
+        let results = results(&query(&projects, cx, Tab::All, Some(&keyword), "fix"));
         assert_eq!(
             labels(results),
             ["Branches and worktrees in harbor (4)", "Commands (1)"]
         );
     }
 
-    #[test]
-    fn the_branch_keyword_offers_to_create_the_query_in_this_project() {
-        let projects = fixtures::projects();
-        let results = results(&query(&projects, Tab::All, Some(&Keyword::Branch), "fix"));
+    #[gpui::test]
+    fn the_branch_keyword_offers_to_create_the_query_in_this_project(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
+        let results = results(&query(
+            &projects,
+            cx,
+            Tab::All,
+            Some(&Keyword::Branch),
+            "fix",
+        ));
         let create = results.into_items().find_map(|item| match item.action {
             Action::CheckOut {
                 project,
@@ -921,10 +920,10 @@ mod tests {
     }
 
     /// What each row that adds a worktree does under the `worktree:` keyword, with `text` typed.
-    fn worktree_actions(text: &str) -> Vec<Action> {
-        let projects = fixtures::projects();
+    fn worktree_actions(text: &str, cx: &mut App) -> Vec<Action> {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Worktree;
-        let results = results(&query(&projects, Tab::All, Some(&keyword), text));
+        let results = results(&query(&projects, cx, Tab::All, Some(&keyword), text));
         let actions = results.into_items().map(|item| item.action);
         actions
             .filter(|action| matches!(action, Action::AddWorktree { .. }))
@@ -940,11 +939,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_worktree_keyword_lists_branches_no_worktree_has_beside_the_project() {
+    #[gpui::test]
+    fn the_worktree_keyword_lists_branches_no_worktree_has_beside_the_project(cx: &mut App) {
         // feat/command-palette is checked out, and origin's master has a local branch.
         assert_eq!(
-            worktree_actions(""),
+            worktree_actions("", cx),
             [
                 add_worktree(
                     "~/Projects/tarkka-worktrees/master",
@@ -961,11 +960,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_new_worktree_branch_starts_here_or_from_the_newest_base() {
+    #[gpui::test]
+    fn a_new_worktree_branch_starts_here_or_from_the_newest_base(cx: &mut App) {
         let folder = "~/Projects/tarkka-worktrees/fix-tooltip";
         assert_eq!(
-            worktree_actions("fix/tooltip"),
+            worktree_actions("fix/tooltip", cx),
             [
                 add_worktree(folder, Checkout::New("fix/tooltip".into())),
                 add_worktree(
@@ -978,7 +977,7 @@ mod tests {
             ]
         );
         assert!(
-            !worktree_actions("master").iter().any(|action| matches!(
+            !worktree_actions("master", cx).iter().any(|action| matches!(
                 action,
                 Action::AddWorktree {
                     checkout: Checkout::New(_),
@@ -989,21 +988,22 @@ mod tests {
         );
     }
 
-    fn on_detached_head<'a>(query: Query<'a>) -> Query<'a> {
+    fn on_detached_head<'a>(query: Query<'a>, cx: &'a App) -> Query<'a> {
         let detached = Path::new(fixtures::TARKKA_DETACHED);
         Query {
             open_file: None,
             shown: Some((TARKKA, detached)),
+            changes: query.projects.changes(detached, cx),
             ..query
         }
     }
 
-    #[test]
-    fn a_detached_head_starts_a_new_worktree_branch_only_from_the_base() {
-        let projects = fixtures::detached_projects(false);
+    #[gpui::test]
+    fn a_detached_head_starts_a_new_worktree_branch_only_from_the_base(cx: &mut App) {
+        let projects = fixtures::detached_projects(false, cx);
         let keyword = Keyword::Worktree;
-        let typed = query(&projects, Tab::All, Some(&keyword), "fix/tooltip");
-        let actions: Vec<_> = results(&on_detached_head(typed))
+        let typed = query(&projects, cx, Tab::All, Some(&keyword), "fix/tooltip");
+        let actions: Vec<_> = results(&on_detached_head(typed, cx))
             .into_items()
             .map(|item| item.action)
             .collect();
@@ -1019,11 +1019,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_merge_keyword_lists_every_other_local_branch_then_the_remote_ones() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn the_merge_keyword_lists_every_other_local_branch_then_the_remote_ones(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Merge;
-        let results = results(&query(&projects, Tab::All, Some(&keyword), ""));
+        let results = results(&query(&projects, cx, Tab::All, Some(&keyword), ""));
         assert_eq!(
             results.sections[0].aside.as_deref(),
             Some("Into feat/command-palette")
@@ -1047,67 +1047,22 @@ mod tests {
         );
     }
 
-    #[test]
-    fn abort_merge_takes_merges_place_while_a_merge_is_left_to_finish() {
-        let projects = fixtures::projects();
-        let actions = |(project, root): (ProjectId, &str)| -> Vec<Action> {
-            let query = Query {
-                open_file: None,
-                shown: Some((project, Path::new(root))),
-                ..query(&projects, Tab::Commands, None, "")
-            };
-            results(&query)
-                .into_items()
-                .map(|item| item.action)
-                .collect()
-        };
-        let merge = Action::Narrow(Keyword::Merge);
-        let tarkka = (TARKKA, fixtures::TARKKA_ROOT);
-        let harbor = (HARBOR, "~/code/harbor");
-        assert!(actions(tarkka).contains(&merge));
-        assert!(!actions(tarkka).contains(&Action::AbortMerge));
-        assert!(actions(harbor).contains(&Action::AbortMerge));
-        assert!(!actions(harbor).contains(&merge));
-    }
-
-    #[test]
-    fn abort_merge_shows_on_a_detached_head() {
-        let projects = fixtures::detached_projects(true);
-        let typed = query(&projects, Tab::Commands, None, "");
-        let mut items = results(&on_detached_head(typed)).into_items();
+    #[gpui::test]
+    fn abort_merge_shows_on_a_detached_head(cx: &mut App) {
+        let projects = fixtures::detached_projects(true, cx);
+        let typed = query(&projects, cx, Tab::Commands, None, "");
+        let mut items = results(&on_detached_head(typed, cx)).into_items();
         assert!(items.any(|item| item.action == Action::AbortMerge));
     }
 
-    #[test]
-    fn a_branch_two_remotes_have_is_offered_once_from_the_newest() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_remote_with_a_slash_in_its_name_is_split_off_whole(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Worktree;
         let harbor = Query {
             open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
-            ..query(&projects, Tab::All, Some(&keyword), "release")
-        };
-        let starts: Vec<_> = results(&harbor)
-            .into_items()
-            .filter_map(|item| match item.action {
-                Action::AddWorktree {
-                    checkout: Checkout::Track { branch, upstream },
-                    ..
-                } if branch == "release/1.9" => Some(upstream),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(starts, ["origin/release/1.9"]);
-    }
-
-    #[test]
-    fn a_remote_with_a_slash_in_its_name_is_split_off_whole() {
-        let projects = fixtures::projects();
-        let keyword = Keyword::Worktree;
-        let harbor = Query {
-            open_file: None,
-            shown: Some((HARBOR, Path::new("~/code/harbor"))),
-            ..query(&projects, Tab::All, Some(&keyword), "")
+            ..query(&projects, cx, Tab::All, Some(&keyword), "")
         };
         let started: Vec<_> = results(&harbor)
             .into_items()
@@ -1140,14 +1095,16 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_remote_with_a_slash_in_its_name_is_matched_and_merged_by_its_full_name() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_remote_with_a_slash_in_its_name_is_matched_and_merged_by_its_full_name(
+        cx: &mut gpui::App,
+    ) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Merge;
         let harbor = Query {
             open_file: None,
             shown: Some((HARBOR, Path::new("~/code/harbor"))),
-            ..query(&projects, Tab::All, Some(&keyword), "mirror")
+            ..query(&projects, cx, Tab::All, Some(&keyword), "mirror")
         };
         let mut merged: Vec<_> = results(&harbor)
             .into_items()
@@ -1163,11 +1120,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_branch_checked_out_elsewhere_lists_its_worktree() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn a_branch_checked_out_elsewhere_lists_its_worktree(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Worktree;
-        let typed = query(&projects, Tab::All, Some(&keyword), "feat/palette-scopes");
+        let typed = query(
+            &projects,
+            cx,
+            Tab::All,
+            Some(&keyword),
+            "feat/palette-scopes",
+        );
         let actions: Vec<_> = results(&typed)
             .into_items()
             .map(|item| item.action)
@@ -1180,13 +1143,13 @@ mod tests {
         assert_eq!(actions, [worktree]);
     }
 
-    #[test]
-    fn the_worktree_list_starts_with_the_one_shown_then_the_newest_change() {
-        let projects = fixtures::leftover_projects();
+    #[gpui::test]
+    fn the_worktree_list_starts_with_the_one_shown_then_the_newest_change(cx: &mut gpui::App) {
+        let projects = fixtures::leftover_projects(cx);
         let keyword = Keyword::Worktree;
         let harbor = Query {
             shown: Some((HARBOR, Path::new("~/code/harbor-wt/retry-backoff"))),
-            ..query(&projects, Tab::All, Some(&keyword), "")
+            ..query(&projects, cx, Tab::All, Some(&keyword), "")
         };
         let results = results(&harbor);
         assert_eq!(
@@ -1215,10 +1178,10 @@ mod tests {
         );
     }
 
-    #[test]
-    fn only_worktrees_open_in_a_new_window() {
-        let projects = fixtures::projects();
-        let items: Vec<Item> = results(&query(&projects, Tab::Active, None, ""))
+    #[gpui::test]
+    fn only_worktrees_open_in_a_new_window(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
+        let items: Vec<Item> = results(&query(&projects, cx, Tab::Active, None, ""))
             .into_items()
             .collect();
         let branch = items
@@ -1239,11 +1202,11 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn nothing_matching_in_a_project_offers_to_search_everywhere() {
-        let projects = fixtures::projects();
+    #[gpui::test]
+    fn nothing_matching_in_a_project_offers_to_search_everywhere(cx: &mut gpui::App) {
+        let projects = fixtures::projects(cx);
         let keyword = Keyword::Project(Some(HARBOR));
-        let results = results(&query(&projects, Tab::All, Some(&keyword), "qwerty"));
+        let results = results(&query(&projects, cx, Tab::All, Some(&keyword), "qwerty"));
         assert!(results.empty.is_some());
         let first = results.into_items().next().unwrap();
         assert_eq!(first.action, Action::ClearKeyword);

@@ -324,7 +324,12 @@ mod tests {
 
         let broken = GitCli::looking_in(vec![broken_git(folder.path())]);
         let error = broken
-            .changes(folder.path(), Trust::Trusted, 0, None)
+            .changes(
+                folder.path(),
+                Trust::Trusted,
+                model::Earlier::up_to(0),
+                None,
+            )
             .unwrap_err();
         assert!(
             matches!(error.downcast_ref(), Some(GitProblem::Broken { .. })),

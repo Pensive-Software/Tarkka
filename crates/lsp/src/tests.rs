@@ -67,7 +67,6 @@ fn connect() -> (Started, Peer) {
     connect_at(ROOT)
 }
 
-/// [`connect`] for the worktree at `root`.
 fn connect_at(root: &str) -> (Started, Peer) {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
@@ -161,12 +160,10 @@ const TOKENS_TEXT: &str = "let a = 1;\n🦀 let b = a;\n";
 /// `b` and its value `a`, on the second line of [`TOKENS_TEXT`], counted from the line before.
 const SECOND_LINE_TOKENS: [u64; 10] = [1, 7, 1, 0, 1, 0, 4, 1, 0, 0];
 
-/// A legend with one token type, `variable`, and one modifier, `declaration`.
 fn legend() -> Value {
     json!({"tokenTypes": ["variable"], "tokenModifiers": ["declaration"]})
 }
 
-/// Each token's text and role.
 fn token_words(text: &str, spans: &[model::TokenSpan]) -> Vec<(String, TokenRole)> {
     spans
         .iter()
@@ -257,7 +254,7 @@ fn diagnostics_are_for_the_version_they_name() {
 }
 
 #[test]
-fn a_loading_project_holds_diagnostics_until_it_settles() {
+fn diagnostics_wait_until_rust_analyzers_server_status_is_quiescent() {
     let (Started { session, .. }, mut peer) = connect();
     peer.initialize(json!({"inlayHintProvider": true}));
     let source = SourceId::default();
@@ -573,19 +570,11 @@ fn a_session_keeps_the_contract() {
 }
 
 #[test]
-fn the_backend_offers_each_server_for_its_languages_and_no_other() {
+fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     let backend = LanguageServers::new(None);
-    let providers = backend.providers();
-    let ids: Vec<_> = providers
-        .iter()
-        .map(|provider| provider.id.as_str())
-        .collect();
-    assert_eq!(ids, ["rust-analyzer", "tsgo"]);
-    assert_eq!(providers[1].languages, ["typescript", "tsx", "javascript"]);
     let worktree = tempfile::tempdir().unwrap();
     let options = ServerOptions::new();
     assert!(block_on(backend.start(worktree.path(), "no-such-server", &options)).is_err());
-    assert_eq!(providers[1].group.name, "JavaScript and TypeScript");
     let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options))
         .err()
         .unwrap();

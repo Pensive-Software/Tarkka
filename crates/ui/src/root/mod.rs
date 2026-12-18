@@ -8,7 +8,9 @@ mod mock_mode;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod removal;
+mod run_button;
 mod screen;
+mod terminal_button;
 #[cfg(test)]
 mod tests;
 pub(crate) mod window;
@@ -18,9 +20,7 @@ use std::{
     time::Duration,
 };
 
-use components::{
-    RunAction, RunButton, RunChoice, Spinner, TitleBar, TitleBarProject, TrustDialog,
-};
+use components::{Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
     PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -28,7 +28,7 @@ use gpui::{
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
-use screen::{Launch, Screen, ShownProject, ShownSettings};
+use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
@@ -46,9 +46,10 @@ use crate::{
     popover::{self, Popover, PopoverHost},
     project::{ProjectView, TrustWanted},
     rail_gear::GearClicked,
-    settings::{SettingsEvent, SettingsView},
+    settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
-    view_callback, view_callback_with,
+    ticking::Ticking,
+    view_callback,
     window_frame::{draws_window_controls, window_frame},
 };
 
@@ -98,6 +99,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq)]
 struct RunControl;
 
+/// The title bar button whose menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonMenu {
+    Terminals,
+    Run,
+}
+
 pub struct Tarkka {
     projects: Entity<Projects>,
     screen: Screen,
@@ -106,8 +114,10 @@ pub struct Tarkka {
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
-    /// The Run button's picker.
-    run_menu: Popover<()>,
+    /// Redraws the window each second while the Run button shows a run going.
+    run_clock: Ticking,
+    /// The Terminal button's menu or the Run button's picker.
+    button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
     /// New repositories this window asked for, until Git has made them.
     creating: Vec<PathBuf>,
@@ -207,7 +217,8 @@ impl Tarkka {
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
-            run_menu: Popover::default(),
+            run_clock: Ticking::default(),
+            button_menu: Popover::default(),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
             made_claims: Vec::new(),
@@ -239,10 +250,11 @@ impl Tarkka {
                     let project = self.projects.read(cx).project(id)?;
                     Some((id.0, project.name.clone()))
                 });
-                let view = cx.new(|cx| SettingsView::new(project, cx));
+                let view = cx.new(|cx| SettingsView::new(project, self.projects.clone(), cx));
                 let closed =
                     cx.subscribe_in(&view, window, |tarkka, _, event, window, cx| match event {
                         SettingsEvent::Close => tarkka.close_settings(window, cx),
+                        SettingsEvent::AskTrust => tarkka.ask_trust(window, cx),
                     });
                 let gear = cx.subscribe_in(&view, window, Self::use_gear);
                 self.settings = Some(ShownSettings {
@@ -255,6 +267,21 @@ impl Tarkka {
         self.screen.close_palette();
         window.focus(&view.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Shows Settings at `place`.
+    pub(crate) fn open_settings_at(
+        &mut self,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some(settings) = &self.settings {
+            settings
+                .view
+                .update(cx, |view, cx| view.jump_to_place(place, cx));
+        }
     }
 
     /// Opens Settings, or closes it when it's open. `new_window` opens it in a window of its own.
@@ -371,7 +398,8 @@ impl Tarkka {
     }
 
     /// Shows `project`'s worktree at `worktree`, with a fresh view unless it's the one already
-    /// shown.
+    /// shown. The fresh view keeps the shown view's panel width, and its panel too when it's
+    /// another worktree of the same project.
     fn show_worktree(
         &mut self,
         project: ProjectId,
@@ -384,14 +412,24 @@ impl Tarkka {
         self.settings = None;
         if self.shown_worktree(cx) != Some((project, &worktree)) {
             let projects = self.projects.clone();
-            let width = self
-                .screen
-                .project()
-                .map(|shown| shown.view.read(cx).panel_width());
+            let new_project = self.project_id() != Some(project);
+            let (width, panel) = match self.screen.project() {
+                Some(shown) => {
+                    let shown = shown.view.read(cx);
+                    (
+                        Some(shown.panel_width()),
+                        (!new_project).then(|| shown.panel()),
+                    )
+                }
+                None => (None, None),
+            };
             let view = cx.new(|cx| {
                 let mut view = ProjectView::new(projects, project, worktree.clone(), window, cx);
                 if let Some(width) = width {
                     view.set_panel_width(width);
+                }
+                if let Some(panel) = panel {
+                    view.show_panel(panel, cx);
                 }
                 view
             });
@@ -399,7 +437,6 @@ impl Tarkka {
             let trust = cx.subscribe_in(&view, window, |this, _, _: &TrustWanted, window, cx| {
                 this.ask_trust(window, cx)
             });
-            let new_project = self.project_id() != Some(project);
             self.projects.update(cx, |projects, cx| {
                 if new_project {
                     projects.read_run_configs(project, cx).detach();
@@ -437,8 +474,8 @@ impl Tarkka {
         }
     }
 
-    /// Opens the trust dialog again after Not now, as the Restricted crumb and Run do, closing
-    /// Settings to show it.
+    /// Opens the trust dialog again after Not now, as the Restricted crumb, Run and Settings' Run
+    /// page do, closing Settings to show it.
     fn ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = None;
         if let Some(shown) = self.screen.project_mut() {
@@ -625,14 +662,10 @@ impl Tarkka {
                 }
                 self.close_palette(window, cx);
             }
-            PaletteEvent::OpenSettings { at } => {
-                self.open_settings(window, cx);
-                if let (Some(place), Some(settings)) = (at, &self.settings) {
-                    settings
-                        .view
-                        .update(cx, |view, cx| view.jump_to_place(place, cx));
-                }
-            }
+            PaletteEvent::OpenSettings { at } => match at {
+                Some(place) => self.open_settings_at(place, window, cx),
+                None => self.open_settings(window, cx),
+            },
             PaletteEvent::MakeRepository(ref request) => {
                 self.make_repository(request.clone(), window, cx)
             }
@@ -830,6 +863,7 @@ impl Tarkka {
         let restricted =
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();
         let title_bar = title_bar
+            .when_some(self.terminal_button(shown, cx), TitleBar::terminal)
             .run(self.run_button(shown, cx))
             .restricted(restricted)
             .on_restricted(view_callback(cx, |this: &mut Self, window, cx| {
@@ -848,62 +882,6 @@ impl Tarkka {
             .when_some(self.open_title_menu(cx), |title_bar, crumb| {
                 title_bar.menu(crumb, self.palette.clone())
             })
-    }
-
-    /// The Run button for the `shown` project's saved configurations. In a repository that isn't trusted,
-    /// running asks for trust. Nothing runs them yet, so otherwise running answers with a
-    /// notice.
-    fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
-        let project = shown.id;
-        let choices: Vec<RunChoice> = self
-            .projects
-            .read(cx)
-            .run_configs(project)
-            .iter()
-            .map(|config| RunChoice {
-                name: config.name.clone().into(),
-                command: config.command.clone().into(),
-            })
-            .collect();
-        let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
-        RunButton::new(choices, selected)
-            .opened(self.run_menu.opened(&()))
-            .on_open(view_callback(cx, |this: &mut Self, window, cx| {
-                this.open_popover((), window, cx)
-            }))
-            .on_close(popover::dismiss(cx))
-            .notice(
-                self.run_notice
-                    .tooltip(RunControl)
-                    .map(IntoElement::into_any_element),
-            )
-            .outcome(self.run_notice.tone(RunControl))
-            .on_action(view_callback_with(
-                cx,
-                move |this: &mut Self, action: RunAction, window, cx| {
-                    let runs = matches!(action, RunAction::Run | RunAction::Restart);
-                    if runs && this.projects.read(cx).untrusted(project) {
-                        return this.ask_trust(window, cx);
-                    }
-                    let notice = match action {
-                        RunAction::Choose(index) => {
-                            if let Some(shown) = this.screen.project_mut() {
-                                shown.run_choice = index;
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        RunAction::EditConfigs => Notice::not_wired("Editing run configurations"),
-                        RunAction::OpenLog => Notice::not_wired("The run log"),
-                        RunAction::Run | RunAction::Stop | RunAction::Restart => {
-                            Notice::not_wired("Run")
-                        }
-                    };
-                    this.run_notice
-                        .show(RunControl, notice, |this| &mut this.run_notice, cx);
-                    cx.notify();
-                },
-            ))
     }
 
     /// The palette at a fixed height, so centering it keeps the search field still as results
@@ -979,6 +957,7 @@ impl Render for Tarkka {
         scope.show_in(window, cx);
         theme::install(scope, cx);
         window.set_rem_size(theme::rem_size(window, cx));
+        self.keep_run_time(cx);
         let mut project_drawn = false;
         let screen = match self.mock_screen(window, cx) {
             Some(mocks) => {
@@ -1108,8 +1087,8 @@ impl Focusable for Tarkka {
     }
 }
 
-impl PopoverHost<()> for Tarkka {
-    fn popover(&mut self) -> &mut Popover<()> {
-        &mut self.run_menu
+impl PopoverHost<ButtonMenu> for Tarkka {
+    fn popover(&mut self) -> &mut Popover<ButtonMenu> {
+        &mut self.button_menu
     }
 }

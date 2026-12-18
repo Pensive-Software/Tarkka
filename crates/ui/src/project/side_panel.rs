@@ -4,11 +4,11 @@ use components::ResizeHandle;
 use gpui::{Context, Window, div, prelude::*};
 use theme::{Dp, dp};
 
-use super::ProjectView;
+use super::{Panel, ProjectView};
 use crate::{PANEL, view_callback, view_callback_with};
 
 /// The narrowest the panel drags to. It's never wider than half the window.
-const NARROWEST: Dp = dp(200.);
+pub(super) const NARROWEST: Dp = dp(200.);
 
 impl ProjectView {
     /// `panel` at the width the user dragged it to.
@@ -53,5 +53,9 @@ impl ProjectView {
 
     pub(crate) fn set_panel_width(&mut self, width: Dp) {
         self.panel_width = width;
+    }
+
+    pub(crate) fn panel(&self) -> Panel {
+        self.panel
     }
 }

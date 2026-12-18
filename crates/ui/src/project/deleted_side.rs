@@ -23,7 +23,7 @@ impl ProjectView {
     #[cfg(feature = "mocks")]
     pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {
         let mut settled = false;
-        cx.observe(&self.editor, move |this, editor, cx| {
+        cx.observe(&self.half.editor, move |this, editor, cx| {
             if !settled && editor.read(cx).deleted_side(cx).is_some() {
                 settled = true;
                 match settle {
@@ -41,7 +41,7 @@ impl ProjectView {
         side: ConflictSide,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let deleted_on = self.editor.read(cx).deleted_on(side);
+        let deleted_on = self.half.editor.read(cx).deleted_on(side);
         let keep = Button::new("keep-file", "Keep")
             .icon(IconName::Check)
             .style(ButtonStyle::Outline)
@@ -49,14 +49,14 @@ impl ProjectView {
             .on_click(view_callback(cx, |this: &mut Self, _, cx| {
                 this.resolve(true, cx)
             }));
-        let tooltip = match self.delete_file {
+        let tooltip = match self.half.delete_file {
             ConfirmState::Armed => "Discards your edits",
             _ => "Delete file",
         };
         let delete = ConfirmButton::new("delete-file", IconName::Trash2, "Delete?")
             .bordered()
             .tooltip(tooltip)
-            .state(self.delete_file.clone())
+            .state(self.half.delete_file.clone())
             .on_arm(view_callback(cx, |this: &mut Self, _, cx| {
                 this.press_delete(cx)
             }))
@@ -84,8 +84,8 @@ impl ProjectView {
     /// Delete's first press: it asks when deleting would lose work Git has no copy of, and
     /// otherwise deletes.
     pub fn press_delete(&mut self, cx: &mut Context<Self>) {
-        if self.editor.read(cx).deleting_loses_work(cx) {
-            self.delete_file = ConfirmState::Armed;
+        if self.half.editor.read(cx).deleting_loses_work(cx) {
+            self.half.delete_file = ConfirmState::Armed;
             cx.notify();
         } else {
             self.delete_selected(cx);
@@ -94,10 +94,10 @@ impl ProjectView {
 
     /// Takes back the question Delete asks. Says whether it was asking.
     pub(super) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.delete_file != ConfirmState::Armed {
+        if self.half.delete_file != ConfirmState::Armed {
             return false;
         }
-        self.delete_file = ConfirmState::Idle;
+        self.half.delete_file = ConfirmState::Idle;
         cx.notify();
         true
     }
@@ -105,7 +105,7 @@ impl ProjectView {
     /// Deletes the selected file, edits and all, which settles its conflict, then shows the next
     /// conflicted file.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.selected.clone() else {
+        let Some(key) = self.selected().cloned() else {
             return;
         };
         if !self.trusted_or_ask(cx) {
@@ -113,11 +113,11 @@ impl ProjectView {
         }
         let next = self.conflicted_file(&key.path, ConflictStep::Next, cx);
         // Auto-save mustn't write the file back while Git deletes it.
-        let document = self.editor.read(cx).document().cloned();
+        let document = self.half.editor.read(cx).document().cloned();
         if let Some(document) = &document {
             document.update(cx, |document, _| document.cancel_pending_save());
         }
-        self.delete_file = ConfirmState::Running("Deleting…".into());
+        self.half.delete_file = ConfirmState::Running("Deleting…".into());
         let worktree = self.worktree.clone();
         let delete = self.projects.update(cx, |projects, cx| {
             projects.delete_file(&worktree, &key.path, cx)
@@ -126,15 +126,15 @@ impl ProjectView {
             // A failure is reported, and the file stays to try again.
             let deleted = delete.await.is_ok();
             this.update(cx, |this, cx| {
-                this.delete_file = ConfirmState::Idle;
+                this.half.delete_file = ConfirmState::Idle;
                 if let Some(document) = document.filter(|_| deleted) {
-                    document.update(cx, |document, _| document.discard_edits());
+                    document.update(cx, |document, cx| document.discard_edits(cx));
                 }
-                if deleted && this.selected.as_ref() == Some(&key) {
-                    match &next {
-                        Some(next) => this.select_uncommitted_path(next, cx),
-                        None => this.reselect_if_gone(cx),
+                if deleted && this.selected() == Some(&key) {
+                    if let Some(next) = &next {
+                        this.select_uncommitted_path(next, cx);
                     }
+                    this.close_gone_files(cx);
                 }
                 cx.notify();
             })
@@ -150,12 +150,12 @@ mod tests {
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use model::{
-        FileStatus, GitBackend as _, Projects, Staging, Version,
+        FileKey, FileStatus, GitBackend as _, Projects, Source, Staging, Version,
         fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR_ROOT, RefusedWrite},
     };
 
     use super::*;
-    use crate::test_support::ProjectWindow;
+    use crate::{project::tabs::TabId, test_support::ProjectWindow};
 
     /// The file after both deleted ones, which a merge left a conflict in.
     const NEXT: &str = "src/gui/layout.rs";
@@ -184,12 +184,12 @@ mod tests {
     }
 
     fn selected(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> PathBuf {
-        view.read_with(cx, |view, _| view.selected.clone().unwrap().path)
+        view.read_with(cx, |view, _| view.selected().cloned().unwrap().path)
     }
 
     fn deleted_on(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<String> {
         view.read_with(cx, |view, cx| {
-            let editor = view.editor.read(cx);
+            let editor = view.half.editor.read(cx);
             Some(editor.deleted_on(editor.deleted_side(cx)?).to_string())
         })
     }
@@ -200,8 +200,8 @@ mod tests {
         path: &str,
         cx: &mut VisualTestContext,
     ) -> Option<(FileStatus, Staging)> {
-        projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(Path::new(HARBOR_ROOT)).unwrap();
+        projects.read_with(cx, |projects, cx| {
+            let changes = projects.changes(Path::new(HARBOR_ROOT), cx).unwrap();
             let file = changes.file(Path::new(path))?;
             Some((file.status(), file.staging()))
         })
@@ -213,7 +213,7 @@ mod tests {
     }
 
     fn delete_state(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> ConfirmState {
-        view.read_with(cx, |view, _| view.delete_file.clone())
+        view.read_with(cx, |view, _| view.half.delete_file.clone())
     }
 
     #[gpui::test]
@@ -244,6 +244,13 @@ mod tests {
         // HEAD never had it, so nothing is left to commit.
         assert_eq!(listed(&projects, DELETED_ON_OURS, cx), None);
         assert_eq!(selected(&view, cx), Path::new(DELETED_ON_THEIRS));
+        let deleted_tab = view.read_with(cx, |view, _| {
+            view.half.tabs.position(&TabId::File(FileKey {
+                source: Source::Uncommitted,
+                path: DELETED_ON_OURS.into(),
+            }))
+        });
+        assert_eq!(deleted_tab, None);
         assert_eq!(delete_state(&view, cx), ConfirmState::Idle);
     }
 
@@ -251,7 +258,7 @@ mod tests {
     async fn delete_asks_before_it_discards_unsaved_edits(cx: &mut TestAppContext) {
         let (view, projects, git, cx) = window_on(DELETED_ON_THEIRS, cx).await;
         let document = view.read_with(cx, |view, cx| {
-            view.editor.read(cx).document().unwrap().clone()
+            view.half.editor.read(cx).document().unwrap().clone()
         });
         document.update(cx, |document, cx| document.edit(0..0, "// edited\n", cx));
 
@@ -277,7 +284,7 @@ mod tests {
     async fn a_failed_delete_keeps_the_edits_unsaved(cx: &mut TestAppContext) {
         let (view, _, git, cx) = window_on(DELETED_ON_THEIRS, cx).await;
         let document = view.read_with(cx, |view, cx| {
-            view.editor.read(cx).document().unwrap().clone()
+            view.half.editor.read(cx).document().unwrap().clone()
         });
         document.update(cx, |document, cx| document.edit(0..0, "// edited\n", cx));
         git.refuse_writes(Some(RefusedWrite::Delete));

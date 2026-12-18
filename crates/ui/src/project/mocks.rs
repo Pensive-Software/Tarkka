@@ -1,11 +1,13 @@
 //! One mock per board on the app shell canvas: the tarkka project's window in each state,
 //! built from the sample changes, then harbor's window partway through a merge.
 
-use gpui::{AnyView, App, Context, Window};
+use std::sync::Arc;
+
+use gpui::{AnyView, App, Context, Window, prelude::*};
 use mock::Mock;
 use model::{
-    FileChange, Notice, Notices, Origin, ProjectId, Projects, Restore,
-    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
+    FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source, Terminals,
+    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, FakePty, HARBOR, TARKKA},
     stash_conflicted,
 };
 use theme::{DensityPreset, Theme};
@@ -14,6 +16,9 @@ use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
+    side_panel::NARROWEST,
+    split::Side,
+    tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, Mode, SAVE, SaveMode},
@@ -26,6 +31,9 @@ const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::mock("project", "opened", |window, cx| {
+            mock_window::opened_on(fixtures::projects(cx), Some(TARKKA), window, cx).into()
+        }),
         mock_window::mock("project", "some_staged", |window, cx| {
             framed(untouched, window, cx)
         }),
@@ -42,6 +50,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "uncommitted_folded_narrowest", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    view.set_panel_width(NARROWEST);
+                    view.set_uncommitted_open(false, cx)
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "commit_open", |window, cx| {
             framed(
                 |view, _, cx| view.toggle_commit("5e35ea9".into(), cx),
@@ -52,6 +70,20 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "earlier_expanded", |window, cx| {
             framed(
                 |view, _, cx| view.set_earlier_expanded(true, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "merges_hidden", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    settings::Settings::load("show_merge_commits = false\n", cx);
+                    let project = view.project;
+                    (view.projects).update(cx, |projects, cx| {
+                        projects.set_merges_shown(project, false, cx)
+                    });
+                    view.set_earlier_expanded(true, cx);
+                },
                 window,
                 cx,
             )
@@ -156,7 +188,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "stash_popped_with_conflicts", |window, cx| {
             framed_on(
-                fixtures::stash_popped_projects(),
+                fixtures::stash_popped_projects(cx),
                 TARKKA,
                 |view, _, cx| {
                     let control = Control::Stashed(StashVerb::Pop);
@@ -242,12 +274,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(ProjectView::start_amend, window, cx)
         }),
         mock_window::mock("project", "amended", |window, cx| {
-            framed_on(fixtures::amended_projects(), TARKKA, untouched, window, cx)
+            framed_on(
+                fixtures::amended_projects(cx),
+                TARKKA,
+                untouched,
+                window,
+                cx,
+            )
         }),
         mock_window::mock("project", "amending_a_pushed_commit", |window, cx| {
-            let pushed = fixtures::changed_projects(|changes| {
-                changes.commits.iter_mut().for_each(|it| it.pushed = true)
-            });
+            let pushed = fixtures::changed_projects(
+                |changes| changes.commits.iter_mut().for_each(|it| it.pushed = true),
+                cx,
+            );
             framed_on(
                 pushed,
                 TARKKA,
@@ -277,29 +316,21 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("project", "no_changes", |window, cx| {
-            reading(fixtures::clean_projects, window, cx)
+            reading(fixtures::clean_projects(), window, cx)
         }),
         mock_window::mock("project", "loading", |window, cx| {
-            reading(fixtures::loading_projects, window, cx)
+            reading(fixtures::loading_projects(cx), window, cx)
         }),
         mock_window::mock("project", "read_failed", |window, cx| {
-            reading(
-                || fixtures::failing_projects(FailingRead::Changes),
-                window,
-                cx,
-            )
+            reading(fixtures::failing_projects(FailingRead::Changes), window, cx)
         }),
         mock_window::fixed("project", "read_failed_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            reading(
-                || fixtures::failing_projects(FailingRead::Changes),
-                window,
-                cx,
-            )
+            reading(fixtures::failing_projects(FailingRead::Changes), window, cx)
         }),
         mock_window::mock("project", "file_failed", |window, cx| {
             reading(
-                || fixtures::failing_projects(FailingRead::Versions),
+                fixtures::failing_projects(FailingRead::Versions),
                 window,
                 cx,
             )
@@ -332,6 +363,142 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("project", "tabs", |window, cx| {
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
+        }),
+        mock_window::mock("project", "tabs_overflowing", |window, cx| {
+            framed(|view, _, cx| open_tabs(view, usize::MAX, 0, cx), window, cx)
+        }),
+        mock_window::mock("project", "tab_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 1, cx);
+                    view.show_tab_menu(1, at(window, 440., 56.), Some(1), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "close_unsaved", |window, cx| {
+            SAVE.set(SaveMode::Manual, cx);
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 2, cx);
+                    view.ask_to_close(&[2], &[2], window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "close_unsaved_several", |window, cx| {
+            SAVE.set(SaveMode::Manual, cx);
+            framed(
+                |view, window, cx| {
+                    open_tabs(view, 4, 0, cx);
+                    view.ask_to_close(&[1, 2], &[1, 2, 3], window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "tabs_preview", |window, cx| {
+            TABS.set(TabsMode::Preview, cx);
+            framed(
+                |view, _, cx| {
+                    for index in 0..2 {
+                        view.select_uncommitted(index, cx);
+                        view.keep_tab(index, cx);
+                    }
+                    view.select_uncommitted(2, cx);
+                    view.select_uncommitted(3, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "tabs_without_path_row", |window, cx| {
+            PATH_ROW.set(false, cx);
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
+        }),
+        mock_window::mock("project", "tabs_off", |window, cx| {
+            TABS.set(TabsMode::Off, cx);
+            framed(|view, _, cx| open_tabs(view, 4, 1, cx), window, cx)
+        }),
+        mock_window::mock("project", "tab_of_another_kind", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    open_tabs(view, 2, 0, cx);
+                    open_log(view, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "split_right", |window, cx| {
+            framed(
+                |view, window, cx| split_log(view, false, window, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "split_down", |window, cx| {
+            framed(
+                |view, window, cx| split_log(view, true, window, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "split_terminal", |window, cx| {
+            framed(split_terminal, window, cx)
+        }),
+        // The menu once split, on a tab of the half used last, which has two.
+        mock_window::mock("project", "split_tab_menu", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    split_log(view, false, window, cx);
+                    view.use_half_with(&super::tabs::TabId::File(FileKey {
+                        source: Source::Uncommitted,
+                        path: view.changes(cx).uncommitted[0].path.clone(),
+                    }));
+                    view.show_tab_menu(1, at(window, 520., 56.), Some(4), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        // The menu once split, on the log, which is alone in its half. Moving it joins the
+        // halves.
+        mock_window::mock("project", "split_tab_menu_alone", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    split_log(view, false, window, cx);
+                    view.show_tab_menu(0, at(window, 1240., 56.), Some(4), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        // A tab dragged to the right edge of the main view lights the half dropping it would make.
+        mock_window::mock("project", "split_zone", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    open_tabs(view, 3, 1, cx);
+                    view.show_split_zone(Side::Right);
+                },
+                window,
+                cx,
+            )
+        }),
+        // A lone tab has nothing to split from.
+        mock_window::mock("project", "tab_menu_alone", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    view.show_tab_menu(0, at(window, 440., 56.), None, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("project", "renamed_and_conflicted", |window, cx| {
             mock_window::tarkka(Some(HARBOR), window, cx).into()
         }),
@@ -342,18 +509,39 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // A pull that rebases stopped on a conflict. Abort stands where Pull was, and the commit
         // box continues the rebase with the commit's own message.
         mock_window::mock("project", "rebase_stopped", |window, cx| {
-            framed_on(fixtures::rebasing_projects(), HARBOR, untouched, window, cx)
+            framed_on(
+                fixtures::rebasing_projects(cx),
+                HARBOR,
+                untouched,
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "rebase_stopped_narrowest", |window, cx| {
+            framed_on(
+                fixtures::rebasing_projects(cx),
+                HARBOR,
+                |view, _, _| view.set_panel_width(NARROWEST),
+                window,
+                cx,
+            )
         }),
         mock_window::fixed("project", "rebase_stopped_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            framed_on(fixtures::rebasing_projects(), HARBOR, untouched, window, cx)
+            framed_on(
+                fixtures::rebasing_projects(cx),
+                HARBOR,
+                untouched,
+                window,
+                cx,
+            )
         }),
         // Abort pressed once, which asks before it aborts.
         mock_window::mock("project", "abort_armed", |window, cx| {
             let arm = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
                 view.arm_abort(cx)
             };
-            framed_on(fixtures::rebasing_projects(), HARBOR, arm, window, cx)
+            framed_on(fixtures::rebasing_projects(cx), HARBOR, arm, window, cx)
         }),
         // Aborted, which shows on the button for a moment before Pull is back.
         mock_window::mock("project", "aborted", |window, cx| {
@@ -371,14 +559,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let setup = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
                 view.settle_when_open(false, cx)
             };
-            framed_on(fixtures::projects(), HARBOR, setup, window, cx)
+            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
+        }),
+        mock_window::mock("project", "merge_settled", |window, cx| {
+            framed_on(
+                fixtures::merge_settled_projects(cx),
+                TARKKA,
+                untouched,
+                window,
+                cx,
+            )
         }),
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {
             let setup = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
                 view.settle_when_open(true, cx)
             };
-            framed_on(fixtures::projects(), HARBOR, setup, window, cx)
+            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
         }),
         mock_window::mock("project", "deleted_on_theirs", |window, cx| {
             deleted_side(false, DELETED_ON_THEIRS, None, window, cx)
@@ -541,7 +738,7 @@ fn deleted_side(
     cx: &mut App,
 ) -> AnyView {
     let tarkka = mock_window::tarkka_on(
-        fixtures::deleted_side_projects(rebase),
+        fixtures::deleted_side_projects(rebase, cx),
         Some(HARBOR),
         window,
         cx,
@@ -560,10 +757,10 @@ fn deleted_side(
 }
 
 /// The tarkka project's window on `projects`, which it reads its changes from as the app does.
-fn reading(projects: fn() -> Projects, window: &mut Window, cx: &mut App) -> AnyView {
+fn reading(projects: Projects, window: &mut Window, cx: &mut App) -> AnyView {
     // A failed read posts a toast, whose timer drains on the notices' clock.
     Notices::global(cx).update(cx, |notices, _| notices.as_of = Some(fixtures::as_of()));
-    mock_window::tarkka_on(projects(), Some(TARKKA), window, cx).into()
+    mock_window::tarkka_on(projects, Some(TARKKA), window, cx).into()
 }
 
 /// The point `x`, `y` in the window, in dp.
@@ -574,13 +771,68 @@ fn at(window: &Window, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
 
 fn untouched(_: &mut ProjectView, _: &mut Window, _: &mut Context<ProjectView>) {}
 
+/// Opens up to `count` uncommitted files each in a tab, and with `usize::MAX` every commit's files
+/// too, then selects the `selected`th uncommitted one.
+fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Context<ProjectView>) {
+    let uncommitted = view.changes(cx).uncommitted.len();
+    for index in 0..uncommitted.min(count) {
+        view.select_uncommitted(index, cx);
+    }
+    if count == usize::MAX {
+        for commit in view.changes(cx).commits.iter() {
+            for file in commit.files.iter() {
+                let source = Source::Commit(commit.sha.clone());
+                let path = file.path.clone();
+                view.select(FileKey { source, path }, None, cx);
+            }
+        }
+    }
+    view.select_uncommitted(selected, cx);
+}
+
+/// Opens three uncommitted files and the log, then moves the log into a half of its own, right
+/// of the files or below them.
+fn split_log(
+    view: &mut ProjectView,
+    down: bool,
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    open_tabs(view, 3, 1, cx);
+    open_log(view, cx);
+    let side = if down { Side::Bottom } else { Side::Right };
+    view.split_tab(3, side, window, cx);
+}
+
+/// Runs `cargo run` as the sample's tarkka configuration and opens its log.
+fn open_log(view: &mut ProjectView, cx: &mut Context<ProjectView>) {
+    crate::terminal::mocks::sample_run("cargo run", cx);
+    view.show_run_log(model::RunKind::Project, "tarkka", cx);
+}
+
+/// Opens three uncommitted files, then a terminal on the sample shell with a command typed, and
+/// moves the terminal into a half of its own right of the files.
+fn split_terminal(view: &mut ProjectView, window: &mut Window, cx: &mut Context<ProjectView>) {
+    open_tabs(view, 3, 1, cx);
+    let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+    Terminals::set_global(terminals, cx);
+    view.open_terminal(window, cx);
+    let terminal = view
+        .shown_terminal(cx)
+        .expect("the sample shell is available");
+    terminal.update(cx, |terminal, cx| {
+        terminal.write(b"cargo test palette\r", cx)
+    });
+    view.split_tab(3, Side::Right, window, cx);
+}
+
 /// The tarkka project's window on the sample changes, with its view set up by `setup`.
 fn framed(
     setup: fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    framed_on(fixtures::projects(), TARKKA, setup, window, cx)
+    framed_on(fixtures::projects(cx), TARKKA, setup, window, cx)
 }
 
 /// [`framed`] with tarkka's sample stashes, and its uncommitted files as `uncommitted` leaves
@@ -591,13 +843,13 @@ fn stashed(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let projects = fixtures::stashed_projects(uncommitted);
+    let projects = fixtures::stashed_projects(uncommitted, cx);
     framed_on(projects, TARKKA, setup, window, cx)
 }
 
 /// [`framed`] with what `files` picks of tarkka's uncommitted files just discarded.
 fn discarded(files: fn(&FileChange) -> bool, window: &mut Window, cx: &mut App) -> AnyView {
-    let projects = fixtures::discarded_projects(files);
+    let projects = fixtures::discarded_projects(files, cx);
     framed_on(projects, TARKKA, untouched, window, cx)
 }
 

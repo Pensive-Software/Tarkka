@@ -34,6 +34,7 @@ mod panel_message;
 mod rail;
 mod resize_handle;
 mod run_button;
+mod run_table;
 mod scroll_to_change;
 mod segmented_control;
 mod select;
@@ -43,8 +44,12 @@ mod spinner;
 mod status_mark;
 mod status_ring;
 mod stepper;
+#[cfg(all(test, feature = "mocks"))]
+mod subpixel;
+mod tab_bar;
 mod tab_strip;
 mod tag;
+mod terminal_button;
 #[cfg(feature = "mocks")]
 mod theme_gallery;
 mod timeline_row;
@@ -61,7 +66,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
-pub use action_menu::{ActionMenu, MenuAction};
+pub use action_menu::ActionMenu;
 pub use activity::Activity;
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
@@ -87,7 +92,7 @@ pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use kbd::Kbd;
 pub use list_row::ListRow;
-pub use menu::{MENU_CONTEXT, Opened};
+pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
@@ -95,6 +100,7 @@ pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use resize_handle::ResizeHandle;
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
+pub use run_table::{Arrival, RowBounds, RunField, RunRow, RunTable};
 pub use scroll_to_change::ScrollToChange;
 pub use segmented_control::SegmentedControl;
 pub use select::Select;
@@ -104,14 +110,16 @@ pub use spinner::Spinner;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
 pub use stepper::Stepper;
+pub use tab_bar::{DraggedTab, Tab, TabBar};
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
+pub use terminal_button::{TerminalAction, TerminalButton, TerminalChoice};
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
 pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;
-pub use tooltip::Tooltip;
+pub use tooltip::{Tooltip, text_tooltip};
 pub use trust_dialog::TrustDialog;
 pub use warning_dialog::WarningDialog;
 
@@ -167,8 +175,11 @@ pub fn mocks() -> Vec<mock::Mock> {
         stepper::mocks(),
         activity::mocks(),
         run_button::mocks(),
+        run_table::mocks(),
+        terminal_button::mocks(),
         scroll_to_change::mocks(),
         tab_strip::mocks(),
+        tab_bar::mocks(),
         button::mocks(),
         button_group::mocks(),
         icon_button::mocks(),

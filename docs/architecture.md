@@ -6,7 +6,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 
 | Crate | Job | Depends on |
 |---|---|---|
-| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config` and `lsp` on the desktop, `settings`, `theme`, `assets` |
+| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
 | `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
 | `components` | Stateless building blocks that render from props and the theme. | `theme` |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
@@ -17,12 +17,13 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
 | `lsp` | The language server backend, which starts rust-analyzer and tsgo over the Language Server Protocol, from pinned releases it installs in a cache folder of its own. | `model`, `text` |
+| `pty` | The PTY backend, which runs the user's shell with a terminal of its own, through ConPTY on Windows. | `model` |
 | `settings` | Declared settings, and the store that holds the settings file's text and the values in it. It does no I/O. | |
 | `theme` | Color, type and spacing roles, with user themes and the appearance settings. | `settings` |
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `text`, `language` and `grammars` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text`, `language` and `grammars` also depends on `gpui`.
 
 `language` offers Tree-sitter syntax for its languages, but the grammars come from whoever calls `language::install_grammars`. `tarkka` installs every bundled grammar with `grammars::install()` at startup, and so does `render_mocks`. Other test binaries install only the few they use, with `language::grammar_lookup!`. Where none is installed, those languages show as plain text.
 
@@ -33,6 +34,12 @@ flat string for borrowed removed-line display; its immutable Rope is built when 
 arrive, never on a snapshot request. Background diff publication checks both source stamps
 and its request generation. Edits, grouped undo and redo, and disk reloads each publish
 one revision with ordered changes in UTF-8 byte coordinates.
+
+`Projects` keeps what it reads and opens in each worktree in a `WorktreeState` entity, which
+`Projects::worktree` hands out. A view observes the entity for the worktree it shows, so a
+read, write or save in one worktree redraws only the views on it. Each open file is one
+`Document`. It stays open while a view holds it, or while it has unsaved edits or a save
+queued or running. Once none of those holds it, it closes.
 
 `GitBackend::versions` retains both original paths and resolved commit origins in
 `FileVersions`; its fake obeys the same contract. `Document::source_snapshot` pairs each
@@ -102,7 +109,7 @@ trusted.
 
 ## Rules
 
-- Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp` and `tarkka` each have their own `clippy.toml` that drops those rules.
+- Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp`, `pty` and `tarkka` each have their own `clippy.toml` that drops those rules.
 - Each crate declares the settings it reads, and code reads and changes a setting through its declaration.
 - Components never see models. They render from the props they're given.
 - Backends implement traits defined in `model`. `ui` never depends on a backend crate, so only `tarkka` sees both sides. Each backend's tests, the fakes' included, run the checks in `model::fixtures::contract`, so a fake keeps the promises its trait makes.
@@ -128,6 +135,6 @@ crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `g
 
 ## The browser build
 
-`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder or language servers, so `git`, `config` and `lsp` are desktop-only dependencies. In their place the app opens the sample projects, keeps settings in memory and analyzes files with `model::fixtures::FakeLanguageServers`. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
+`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies, as is `grammars`, whose C grammars don't build for wasm. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
 
 The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there, and each card in the mock browser says "Rendering" where the desktop shows a thumbnail.

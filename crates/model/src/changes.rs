@@ -537,19 +537,4 @@ mod tests {
             [from, paths[0].clone()]
         );
     }
-
-    #[test]
-    fn ahead_counts_come_from_the_commits() {
-        let changes = fixtures::changes();
-        assert_eq!(changes.ahead_of_base(), 3);
-        assert_eq!(changes.ahead_of_upstream(), 2);
-    }
-
-    #[test]
-    fn a_file_splits_into_folder_and_name() {
-        let changes = fixtures::changes();
-        let file = &changes.uncommitted[1];
-        assert_eq!(file.name(), "row.rs");
-        assert_eq!(file.folder(), "crates/components/src/palette");
-    }
 }

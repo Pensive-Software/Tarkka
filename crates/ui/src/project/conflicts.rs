@@ -9,7 +9,7 @@ use gpui::{Action, AnyElement, App, Context, div, prelude::*};
 use model::{DocumentEvent, FileChange, FileKey, Source};
 use theme::{ActiveTheme, dp};
 
-use super::ProjectView;
+use super::{ProjectView, tabs::TabId};
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, ConflictStep, NextConflict, PreviousConflict},
     shortcut::shortcut,
@@ -38,7 +38,7 @@ impl ProjectView {
                 }));
             return (key.source == Source::Uncommitted).then(|| button.into_any_element());
         }
-        let editor = self.editor.read(cx);
+        let editor = self.half.editor.read(cx);
         let document = editor.document()?.read(cx);
         if document.key() != key {
             return None;
@@ -68,7 +68,8 @@ impl ProjectView {
                     IconButton::new(id, icon)
                         .tooltip(tooltip)
                         .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                            this.editor
+                            this.half
+                                .editor
                                 .update(cx, |editor, cx| editor.step_conflict(step, cx))
                         }))
                 };
@@ -105,11 +106,11 @@ impl ProjectView {
     /// Reads the selected file's two sides for the editor's three panes, once for as long as
     /// it's the conflicted file that shows. Otherwise the editor has none.
     pub(super) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
-        let wanted = self.selected.clone().filter(|_| wanted);
-        if self.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
+        let wanted = self.selected().cloned().filter(|_| wanted);
+        if self.half.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
             return;
         }
-        self.conflict_sides = wanted.map(|key| {
+        self.half.conflict_sides = wanted.map(|key| {
             let read = self.projects.update(cx, |projects, cx| {
                 projects.open_conflict_sides(&self.worktree, &key.path, cx)
             });
@@ -118,27 +119,31 @@ impl ProjectView {
                 // A failure is reported, and the conflicts show inline without the sides.
                 let sides = read.await.ok().flatten();
                 this.update(cx, |this, cx| {
-                    if this.selected.as_ref() == Some(&of) {
-                        this.editor
-                            .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
-                    }
-                    this.conflict_sides_read = Some(of);
+                    this.in_half_with(&TabId::File(of.clone()), |this| {
+                        if this.selected() == Some(&of) {
+                            this.half
+                                .editor
+                                .update(cx, |editor, cx| editor.set_conflict_sides(sides, cx));
+                        }
+                        this.half.conflict_sides_read = Some(of);
+                    });
                     cx.notify();
                 })
                 .ok();
             });
             (key, read)
         });
-        if self.conflict_sides.is_none() {
-            self.editor
+        if self.half.conflict_sides.is_none() {
+            self.half
+                .editor
                 .update(cx, |editor, cx| editor.set_conflict_sides(None, cx));
         }
     }
 
     /// Whether the selected file's sides are being read.
     fn reading_conflict_sides(&self) -> bool {
-        let reading = self.conflict_sides.as_ref().map(|(key, _)| key);
-        reading.is_some() && reading != self.conflict_sides_read.as_ref()
+        let reading = self.half.conflict_sides.as_ref().map(|(key, _)| key);
+        reading.is_some() && reading != self.half.conflict_sides_read.as_ref()
     }
 
     /// The switch between the three panes and the inline layout, for a conflicted file whose
@@ -148,7 +153,7 @@ impl ProjectView {
             (ConflictLayout::Inline, IconName::Rows3, "Inline"),
             (ConflictLayout::Panes, IconName::Columns3, "Three panes"),
         ];
-        if !self.editor.read(cx).has_conflict_sides() {
+        if !self.half.editor.read(cx).has_conflict_sides() {
             return None;
         }
         let layout = CONFLICT_LAYOUT.get_in(self.scope(), cx);
@@ -160,7 +165,8 @@ impl ProjectView {
                 cx,
                 |this: &mut Self, index: usize, _, cx| {
                     CONFLICT_LAYOUT.set(LAYOUTS[index].0, cx);
-                    this.editor
+                    this.half
+                        .editor
                         .update(cx, |editor, cx| editor.conflict_layout_changed(cx));
                 },
             ));
@@ -192,7 +198,7 @@ impl ProjectView {
     /// Goes on from the selected file's last conflict in the way of `step`: into the next
     /// conflicted file, or round to this file's other end when it's the only one.
     pub(super) fn leave_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
-        let Some(selected) = self.selected.clone() else {
+        let Some(selected) = self.selected().cloned() else {
             return;
         };
         match self.conflicted_file(&selected.path, step, cx) {
@@ -201,10 +207,11 @@ impl ProjectView {
                     source: Source::Uncommitted,
                     path,
                 };
-                self.entering_conflicts = Some((key.clone(), step));
+                self.half.entering_conflicts = Some((key.clone(), step));
                 self.select(key, None, cx);
             }
             None => self
+                .half
                 .editor
                 .update(cx, |editor, cx| editor.enter_conflicts(step, cx)),
         }
@@ -223,7 +230,7 @@ impl ProjectView {
     #[cfg(feature = "mocks")]
     pub fn settle_when_open(&mut self, mark: bool, cx: &mut Context<Self>) {
         let mut settled = false;
-        cx.observe(&self.editor, move |this, editor, cx| {
+        cx.observe(&self.half.editor, move |this, editor, cx| {
             if !settled && editor.read(cx).conflict_count() > 0 {
                 settled = true;
                 editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
@@ -239,8 +246,8 @@ impl ProjectView {
     /// With `go_on`, then shows the next conflicted file.
     pub(super) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
-            self.selected.clone(),
-            self.editor.read(cx).document().cloned(),
+            self.selected().cloned(),
+            self.half.editor.read(cx).document().cloned(),
         ) else {
             return;
         };
@@ -260,9 +267,9 @@ impl ProjectView {
             return stage(self, cx);
         }
         // Git stages the file as it is on disk, so the edits go there first.
-        self.resolving = Some(cx.subscribe(&document, move |this, _, event, cx| {
+        self.half.resolving = Some(cx.subscribe(&document, move |this, _, event, cx| {
             if matches!(event, DocumentEvent::Saved) {
-                this.resolving = None;
+                this.half.resolving = None;
                 stage(this, cx);
             }
         }));
@@ -301,9 +308,9 @@ mod tests {
     /// The selected file's path, how many conflicts it has left, and the line the cursor is on.
     fn place(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> (String, usize, usize) {
         view.read_with(cx, |view, cx| {
-            let editor = view.editor.read(cx);
+            let editor = view.half.editor.read(cx);
             let text = editor.document().unwrap().read(cx).text();
-            let path = view.selected.as_ref().unwrap().path.display().to_string();
+            let path = view.selected().unwrap().path.display().to_string();
             let line = text.byte_to_line(editor.selection().cursor());
             (path, editor.conflict_count(), line)
         })
@@ -311,7 +318,8 @@ mod tests {
 
     fn step(view: &Entity<ProjectView>, step: ConflictStep, cx: &mut VisualTestContext) {
         view.update(cx, |view, cx| {
-            view.editor
+            view.half
+                .editor
                 .update(cx, |editor, cx| editor.step_conflict(step, cx))
         });
         cx.run_until_parked();
@@ -325,7 +333,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (view, _, _, cx) = merging_window(layout, cx).await;
-        let panes = view.read_with(cx, |view, cx| view.editor.read(cx).shows_panes());
+        let panes = view.read_with(cx, |view, cx| view.half.editor.read(cx).shows_panes());
         assert_eq!(panes, layout == ConflictLayout::Panes);
         let at = |path: &str, left, line| (path.to_owned(), left, line);
         assert_eq!(place(&view, cx), at(OTHER, 1, only));
@@ -363,7 +371,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (view, _, _, cx) = merging_window(ConflictLayout::Panes, cx).await;
-        let editor = view.read_with(cx, |view, _| view.editor.clone());
+        let editor = view.read_with(cx, |view, _| view.half.editor.clone());
         let text = |cx: &mut VisualTestContext| {
             editor.read_with(cx, |editor, cx| {
                 editor.document().unwrap().read(cx).text().to_string()
@@ -391,7 +399,7 @@ mod tests {
     async fn picking_another_file_before_a_step_arrives_drops_the_step(cx: &mut TestAppContext) {
         let (view, _, _, cx) = merging_window(ConflictLayout::Inline, cx).await;
         view.update(cx, |view, cx| {
-            view.editor.update(cx, |editor, cx| {
+            view.half.editor.update(cx, |editor, cx| {
                 editor.step_conflict(ConflictStep::Previous, cx);
             });
         });
@@ -412,7 +420,7 @@ mod tests {
         let (view, projects, git, cx) = merging_window(ConflictLayout::Panes, cx).await;
         let root = Path::new(HARBOR_ROOT);
         let document = view.read_with(cx, |view, cx| {
-            view.editor.read(cx).document().unwrap().clone()
+            view.half.editor.read(cx).document().unwrap().clone()
         });
         let settled = "pub fn row_height(metrics: &Metrics) -> f32 {\n    metrics.row_height\n}\n";
         document.update(cx, |document, cx| {
@@ -426,7 +434,9 @@ mod tests {
         cx.run_until_parked();
         let on_disk = git.read_file(root, Path::new(OTHER)).unwrap();
         assert_eq!(on_disk, Version::Text(settled.to_owned()));
-        let changes = projects.read_with(cx, |projects, _| projects.changes(root).unwrap().clone());
+        let changes = projects.read_with(cx, |projects, cx| {
+            projects.changes(root, cx).unwrap().clone()
+        });
         let file = changes.file(Path::new(OTHER)).unwrap();
         assert!(!file.is_conflicted());
         assert_eq!(file.staging(), Staging::Staged);

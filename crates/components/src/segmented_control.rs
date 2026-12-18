@@ -1,6 +1,7 @@
 //! A row of mutually exclusive options in a track, labeled with text or icons, with at most one
 //! selected. Every option is as wide as the widest, and the selection stretches toward a new
-//! option: its leading edge leaves first and the trailing edge follows.
+//! option: its leading edge leaves first and the trailing edge follows. As a notice, it's one
+//! selected option that stays still.
 
 use std::{rc::Rc, time::Duration};
 
@@ -20,6 +21,7 @@ const LAG: Duration = Duration::from_millis(60);
 enum Segment {
     Text(SharedString),
     Icon(IconName),
+    Labeled(IconName, SharedString),
 }
 
 #[derive(IntoElement)]
@@ -30,6 +32,8 @@ pub struct SegmentedControl {
     selected: Option<usize>,
     compact: bool,
     fill: bool,
+    /// Doesn't light up under the pointer, as a notice.
+    still: bool,
     hovered: Option<usize>,
     on_select: Option<Callback<usize>>,
 }
@@ -51,8 +55,21 @@ impl SegmentedControl {
             selected: selected.into(),
             compact: false,
             fill: false,
+            still: false,
             hovered: None,
             on_select: None,
+        }
+    }
+
+    /// In a switch's place where there's no choice to make, says which one applies: the track
+    /// filled by one selected option, with `icon` before `text`.
+    pub fn notice(id: impl Into<ElementId>, icon: IconName, text: impl Into<SharedString>) -> Self {
+        Self {
+            options: vec![Segment::Labeled(icon, text.into())],
+            selected: Some(0),
+            fill: true,
+            still: true,
+            ..Self::new(id, Vec::<SharedString>::new(), None)
         }
     }
 
@@ -69,6 +86,7 @@ impl SegmentedControl {
             selected: selected.into(),
             compact: true,
             fill: false,
+            still: false,
             hovered: None,
             on_select: None,
         }
@@ -132,8 +150,10 @@ impl RenderOnce for SegmentedControl {
                 } else {
                     colors.surface_selected
                 })
-                .group_hover(group.clone(), |pill| {
-                    pill.bg(lit_fill).border_color(lit_edge)
+                .when(!self.still, |pill| {
+                    pill.group_hover(group.clone(), |pill| {
+                        pill.bg(lit_fill).border_color(lit_edge)
+                    })
                 });
             match (change.from, change.to) {
                 (Some(from), Some(to)) if change.moved() => {
@@ -186,6 +206,17 @@ impl RenderOnce for SegmentedControl {
                         .hover(|segment| segment.bg(colors.surface_raised).text_color(colors.text))
                 });
             match option {
+                Segment::Labeled(icon, text) => segment
+                    .gap_2()
+                    .px_2p5()
+                    .whitespace_nowrap()
+                    .text_color(colors.text_strong)
+                    .child(
+                        Icon::new(icon)
+                            .size(IconSize::Small)
+                            .color(colors.text_muted),
+                    )
+                    .child(text),
                 Segment::Text(text) => segment
                     .when_else(
                         self.compact,
@@ -294,6 +325,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         let control =
                             SegmentedControl::new(label, ["Everywhere", "tarkka"], index).fill();
                         (label, div().w(dp(240.)).child(control).into_any_element())
+                    }),
+                )
+                .section(
+                    "A notice",
+                    [("No choice to make", "For tarkka only")].map(|(label, text)| {
+                        let notice = SegmentedControl::notice(label, IconName::FolderGit2, text);
+                        (label, div().w(dp(240.)).child(notice).into_any_element())
                     }),
                 )
                 .section(

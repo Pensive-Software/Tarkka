@@ -58,7 +58,6 @@ pub struct Document {
     syntax: syntax::DocumentSyntax,
     semantic: semantic::DocumentSemantic,
     history: History,
-    /// Writes of the text, one at a time.
     saves: Queue,
     save_timer: Option<Task<()>>,
     git: Backend<dyn GitBackend>,
@@ -220,7 +219,7 @@ impl Document {
             syntax: syntax::DocumentSyntax::default(),
             semantic: semantic::DocumentSemantic::default(),
             history: History::default(),
-            saves: Queue::default(),
+            saves: Queue::notifying_when_idle(),
             save_timer: None,
             git,
         }
@@ -271,7 +270,6 @@ impl Document {
     }
 
     /// Resolves each original path independently, including missing/empty sides.
-    /// No selection is reused solely because the text revision stayed unchanged.
     pub fn source_snapshot(&self, side: DocumentSide) -> DocumentSnapshot {
         let (text, file) = match side {
             DocumentSide::Base => (self.base_snapshot(), &self.base_file),
@@ -323,6 +321,11 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// Whether a save is queued or running. Dropping the document would cancel it.
+    pub fn is_saving(&self) -> bool {
+        self.saves.is_busy()
+    }
+
     /// Drops the save auto-save is waiting to make, for a file about to be deleted. The edits
     /// stay unsaved, and the next one waits again.
     pub fn cancel_pending_save(&mut self) {
@@ -331,9 +334,10 @@ impl Document {
 
     /// Lets go of the edits that aren't saved, writing nothing, for a file that was deleted.
     /// The text stays until the file is read again.
-    pub fn discard_edits(&mut self) {
+    pub fn discard_edits(&mut self, cx: &mut Context<Self>) {
         self.cancel_pending_save();
         self.saved_revision = self.revision;
+        cx.notify();
     }
 
     /// Whether the file changed on disk while it had edits, so saving would overwrite someone
@@ -436,7 +440,6 @@ impl Document {
         Some(cursor)
     }
 
-    /// Bumps the revision and diffs the new text.
     fn changed(&mut self, edits: Vec<TextEdit>, cx: &mut Context<Self>) {
         let before = self.text_stamp();
         let after = before.next();
@@ -600,8 +603,7 @@ impl Document {
         }
     }
 
-    /// Marks the newest requested versions read. An older read must not restore
-    /// its paths/commit origins even when all text revisions remain equal.
+    /// Marks the newest requested versions read.
     pub(crate) fn start_refresh(&mut self) -> RefreshStamp {
         self.refreshes.advance();
         self.refresh_stamp()
@@ -623,7 +625,6 @@ impl Document {
         versions: FileVersions,
         cx: &mut Context<Self>,
     ) {
-        // A superseded read cannot restore old source metadata or base contents.
         if stamp != self.refresh_stamp() || self.saves.is_busy() {
             return;
         }
@@ -739,13 +740,7 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
+        let document = open.await.document().unwrap().clone();
         (document, git)
     }
 
@@ -1221,7 +1216,7 @@ mod tests {
             document.edit(9..9, "😀", cx);
             assert_eq!(document.undo(cx), Some(7));
             assert_eq!(document.text.to_string(), "start\r\nend");
-            // Keep the existing revision-based dirty semantics even when undo restores bytes.
+            // Dirty follows the revision, so undoing back to the saved bytes still counts.
             assert!(document.is_dirty());
             assert_eq!(document.redo(cx), Some(13));
         });

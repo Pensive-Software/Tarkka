@@ -34,7 +34,6 @@ pub(super) struct DocumentSemantic {
     /// The server its project chose for each language a server analyzes, by canonical language
     /// ID, or `None` where it chose none. A language not listed uses the registry's.
     chosen: HashMap<String, Option<String>>,
-    /// In the current text, ordered by where they start.
     diagnostics: Vec<Diagnostic>,
     /// The latest edits, oldest first, so a result for an earlier revision can follow them.
     changes: VecDeque<TextChange>,
@@ -493,7 +492,6 @@ fn follow_diagnostics(diagnostics: &mut [Diagnostic], changes: &[TextChange]) {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
 
     use gpui::{AppContext as _, Entity, TestAppContext};
 
@@ -516,19 +514,16 @@ mod tests {
             source,
             path: path.into(),
         };
-        projects
+        let document = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
+            .document()
+            .unwrap()
+            .clone();
         cx.run_until_parked();
-        projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        })
+        document
     }
 
     fn text(document: &Document) -> String {

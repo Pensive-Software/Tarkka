@@ -14,7 +14,6 @@ use theme::{ActiveTheme, IconSize, Typeset};
 use super::{CATEGORY_IN, CATEGORY_OUT, SettingsView, Spot, Tool, outline::Category, search::Hits};
 use crate::{rail_gear::rail_gear, shortcut::shortcut, view_callback, view_callback_with};
 
-/// A row of a category's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ListRow {
     Page(usize),
@@ -132,8 +131,18 @@ impl SettingsView {
     }
 
     /// Switches between the user's settings and the window's project's, when it shows a project.
-    pub(super) fn scope_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// In a category that only shows the project's, it says so instead.
+    pub(super) fn scope_switch(
+        &self,
+        project_only: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (id, name) = self.project.clone()?;
+        if project_only {
+            let notice =
+                SegmentedControl::notice("scope", IconName::FolderGit2, format!("For {name} only"));
+            return Some(div().mx_2p5().mb_2p5().child(notice).into_any_element());
+        }
         let project = Scope::Project(id);
         let selected = usize::from(self.scope == project);
         let switch = SegmentedControl::new("scope", ["Everywhere".into(), name], selected)
@@ -287,6 +296,7 @@ mod tests {
 
     fn category() -> Category {
         let page = |name, settings: Vec<&'static dyn AnySetting>| Page {
+            run_configs: None,
             name,
             settings,
             cards: Vec::new(),
@@ -295,6 +305,8 @@ mod tests {
             name: "Category",
             icon: IconName::Settings,
             description: "",
+            scope: settings::Scope::Everywhere,
+            fixed: false,
             pages: vec![page("Single", vec![&ONE]), page("Double", vec![&ONE, &TWO])],
         }
     }

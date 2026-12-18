@@ -27,9 +27,9 @@ use std::ops::Range;
 
 use conflicts::Conflicts;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListState, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Refineable, ScrollEvent, Subscription, Task,
-    TextStyleRefinement, Window, px,
+    App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Refineable, ScrollEvent,
+    Subscription, Task, TextStyleRefinement, Window, px,
 };
 use hover::{HOVER_DELAY, HoverState};
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
@@ -48,7 +48,6 @@ pub use rows::Mode;
 use rows::{Row, rows};
 use saving::AUTO_SAVE_DELAY;
 pub(crate) use saving::{CATEGORY, declare_settings};
-#[cfg(any(test, feature = "mocks"))]
 pub(crate) use saving::{SAVE, SaveMode};
 pub(crate) use wrap::declare_settings as declare_wrap_settings;
 use wrap::{Wrap, WrapIndent, WrappedLine};
@@ -75,6 +74,18 @@ enum Goal {
 )]
 const OVERDRAW: Pixels = px(200.);
 
+/// Where the editor was in a document, to show it there again.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Place {
+    selection: Selection,
+    goal: Option<Goal>,
+    revealed: Vec<Range<usize>>,
+    /// The rows `scroll_top` counts, which another mode lays out differently.
+    mode: Mode,
+    scroll_top: ListOffset,
+    scroll_x: Pixels,
+}
+
 pub struct Editor {
     document: Option<Entity<Document>>,
     mode: Mode,
@@ -100,7 +111,6 @@ pub struct Editor {
     /// Whether the next frame scrolls to show the cursor.
     autoscroll: bool,
     layouts: Layouts,
-    /// The find field, while it's open.
     find: Option<find::Find>,
     /// What the pointer rests on, for the hover card.
     hover: Option<HoverState>,
@@ -166,6 +176,16 @@ impl Editor {
     /// until [`Self::set_conflicted`] says so. With auto-save, the document it replaces saves
     /// first.
     pub fn set_document(&mut self, document: Option<Entity<Document>>, cx: &mut Context<Self>) {
+        self.set_document_at(document, None, cx);
+    }
+
+    /// [`Self::set_document`], back at `place` unless it opened for a definition.
+    pub(crate) fn set_document_at(
+        &mut self,
+        document: Option<Entity<Document>>,
+        place: Option<Place>,
+        cx: &mut Context<Self>,
+    ) {
         if self.document == document {
             return;
         }
@@ -222,8 +242,42 @@ impl Editor {
         self.rows_from = None;
         self.scroll.stop();
         self.list.reset(0);
+        match place.filter(|_| start.is_none()) {
+            Some(place) => self.return_to(place, cx),
+            None => {
+                self.search(cx);
+                self.reveal_cursor(cx);
+            }
+        }
+    }
+
+    /// Where the editor is in its document, for [`Self::set_document_at`].
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            selection: self.selection.clone(),
+            goal: self.goal,
+            revealed: self.revealed.clone(),
+            mode: self.mode,
+            scroll_top: self.list.logical_scroll_top(),
+            scroll_x: self.scroll_x,
+        }
+    }
+
+    /// Puts the cursor, the lines opened from folds and the scroll back where `place` had them,
+    /// or scrolls to the cursor when the mode changed since.
+    fn return_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        self.selection = place.selection;
+        self.clamp_selection(cx);
+        self.goal = place.goal;
+        self.revealed = place.revealed;
+        self.scroll_x = place.scroll_x;
         self.search(cx);
-        self.reveal_cursor(cx);
+        if place.mode != self.mode {
+            return self.reveal_cursor(cx);
+        }
+        self.update_rows(cx);
+        self.list.scroll_to(place.scroll_top);
+        self.autoscroll = false;
     }
 
     fn release_syntax_viewport(&mut self, cx: &mut App) {
@@ -886,10 +940,7 @@ mod tests {
         let open = projects.update(cx, |projects, cx| {
             projects.open_document(root.into(), key.clone(), cx)
         });
-        open.await.unwrap();
-        let document = projects.read_with(cx, |projects: &Projects, _| {
-            projects.document(Path::new(root), &key).cloned()
-        });
+        let document = open.await.document().cloned();
         let (editor, cx) =
             cx.add_window_view(|window, cx| Editor::new(Scope::Everywhere, window, cx));
         editor.update_in(cx, |editor, window, cx| {
@@ -933,6 +984,31 @@ mod tests {
         cx.executor().advance_clock(AUTO_SAVE_DELAY);
         cx.run_until_parked();
         assert!(on_disk(&git).starts_with("abc"));
+    }
+
+    #[gpui::test]
+    async fn a_document_shown_again_at_its_place_has_its_cursor_and_scroll_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (editor, _, cx) = editor(cx).await;
+        editor.update_in(cx, |editor, _, cx| editor.set_mode(Mode::Plain, cx));
+        cx.simulate_keystrokes("down down end");
+        editor.update_in(cx, |editor, _, cx| {
+            editor.list.scroll_to(ListOffset {
+                item_ix: 20,
+                offset_in_item: Pixels::ZERO,
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let (document, place) =
+            editor.read_with(cx, |editor, _| (editor.document.clone(), editor.place()));
+        editor.update_in(cx, |editor, _, cx| {
+            editor.set_document(None, cx);
+            editor.set_document_at(document, Some(place.clone()), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(editor.read_with(cx, |editor, _| editor.place()), place);
     }
 
     #[gpui::test]
@@ -1007,7 +1083,7 @@ mod tests {
         cx.simulate_keystrokes("tab");
         assert_eq!(text(&editor, cx), "        one\n\n        two\nthree");
 
-        // A selection inside one line is typed over, as before.
+        // A selection inside one line is typed over.
         cx.simulate_keystrokes("down home shift-right tab");
         assert_eq!(text(&editor, cx), "        one\n\n        two\n    hree");
     }
@@ -1412,7 +1488,7 @@ mod tests {
             sliding(cx),
             Some((ConflictSide::Ours, Landing::Lines(2..3)))
         );
-        // An edit drops a slide under way, since its lines may have moved.
+        // An edit drops a slide under way.
         cx.simulate_input("x");
         assert_eq!(sliding(cx), None);
     }
@@ -1733,18 +1809,14 @@ mod tests {
             source: Source::Commit("5e35ea9".into()),
             path: SYNTAX_SAMPLE.into(),
         };
-        projects
+        let commit = projects
             .update(cx, |projects, cx| {
                 projects.open_document(TARKKA_ROOT.into(), key.clone(), cx)
             })
             .await
-            .unwrap();
-        let commit = projects.read_with(cx, |projects, _| {
-            projects
-                .document(Path::new(TARKKA_ROOT), &key)
-                .unwrap()
-                .clone()
-        });
+            .document()
+            .unwrap()
+            .clone();
         scroll_to(cx, 110);
         editor.update_in(cx, |editor, _, cx| {
             editor.set_mode(Mode::Changes, cx);

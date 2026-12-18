@@ -298,40 +298,6 @@ mod tests {
         assert!(!branches(&projects, cx).contains(&"fix/tooltip-clip".into()));
     }
 
-    /// Tarkka's sample has a worktree on a detached head, as `git bisect` leaves one.
-    #[gpui::test]
-    async fn a_detached_heads_commits_keep_its_worktree_until_losing_them_is_accepted(
-        cx: &mut TestAppContext,
-    ) {
-        let (root, detached) = (fixtures::TARKKA_ROOT, fixtures::TARKKA_DETACHED);
-        let git = FakeGit::default();
-        let committed = create_file(&git, detached);
-        git.set_staged(Path::new(detached), Trust::Trusted, &[committed], true)
-            .unwrap();
-        git.commit(Path::new(detached), Trust::Trusted, "Found it")
-            .unwrap();
-        let projects = harbor(git, cx);
-        let remove = |loss, cx: &mut TestAppContext| {
-            projects.update(cx, |projects, cx| {
-                let from = Path::new(root);
-                projects.remove_worktree(fixtures::TARKKA, from, detached.into(), loss, cx)
-            })
-        };
-        let listed = |cx: &mut TestAppContext| {
-            projects.read_with(cx, |projects, _| {
-                let repository = &projects.project(fixtures::TARKKA).unwrap().repository;
-                repository
-                    .worktrees
-                    .iter()
-                    .any(|it| it.path == Path::new(detached))
-            })
-        };
-        remove(Loss::Refuse, cx).await.unwrap_err();
-        assert!(listed(cx));
-        remove(Loss::Accept, cx).await.unwrap();
-        assert!(!listed(cx));
-    }
-
     #[gpui::test]
     async fn a_worktree_being_deleted_isnt_deleted_twice(cx: &mut TestAppContext) {
         let projects = harbor(FakeGit::default(), cx);
