@@ -122,5 +122,5 @@ fn escape_closes_the_run_picker(cx: &mut TestAppContext) {
     assert!(window.focus_is_in(Area::Menu));
     window.press(Key::Dismiss);
     assert!(!window.shows("run-edit"));
-    assert!(!window.focus_is_in(Area::Menu));
+    assert!(window.focus_is_in(Area::Project));
 }

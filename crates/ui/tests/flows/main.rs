@@ -5,6 +5,7 @@ mod branches;
 mod changes;
 mod committing;
 mod driver;
+mod focus;
 mod halves;
 mod making;
 mod menus;
