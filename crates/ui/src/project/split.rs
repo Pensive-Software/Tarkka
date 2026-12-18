@@ -1,27 +1,22 @@
-//! The main view split in two halves, each with its own tabs and editor. The view's own tabs,
-//! editor and what goes with them are the half used last, and the split keeps the other one, so
-//! using the other half trades the two.
+//! The main view split in two halves, each with its own tabs and editor. The view's own half is
+//! the one used last, and the split keeps the other one, so using the other half trades the two.
 
 use std::{cell::Cell, mem, rc::Rc};
 
-use components::ConfirmState;
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Task,
-    Window, canvas, div, prelude::*, relative,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window,
+    canvas, div, prelude::*, relative,
 };
-use model::FileKey;
 use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     ProjectView,
+    half::Half,
     tab_options::{TABS, TabsMode},
-    tabs::{Tab, TabId, Tabs},
+    tabs::{Tab, TabId},
 };
-use crate::{
-    editor::{ConflictStep, Editor},
-    view_callback, view_callback_with,
-};
+use crate::{editor::Editor, view_callback, view_callback_with};
 
 /// The narrowest a half drags to beside the other.
 const NARROWEST: Dp = dp(240.);
@@ -40,19 +35,6 @@ pub(super) struct Split {
     bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
-/// The half not used last, with the same names as the view's fields it trades with.
-struct Half {
-    tabs: Tabs,
-    editor: Entity<Editor>,
-    editor_subscriptions: [Subscription; 3],
-    selected_symbol: Option<usize>,
-    entering_conflicts: Option<(FileKey, ConflictStep)>,
-    resolving: Option<Subscription>,
-    delete_file: ConfirmState,
-    conflict_sides: Option<(FileKey, Task<()>)>,
-    conflict_sides_read: Option<FileKey>,
-}
-
 impl ProjectView {
     /// Moves the tab at `at` into a new half, right of this one or below it, and uses that half.
     /// A half's only tab stays, since the half it left would be empty.
@@ -63,24 +45,11 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split.is_some() || self.tabs.len() < 2 {
+        if self.split.is_some() || self.half.tabs.len() < 2 {
             return;
         }
-        let editor = cx.new(|cx| Editor::new(self.scope(), window, cx));
-        let editor_subscriptions = Self::follow_editor(&editor, cx);
-        let other = Half {
-            tabs: Tabs::default(),
-            editor,
-            editor_subscriptions,
-            selected_symbol: None,
-            entering_conflicts: None,
-            resolving: None,
-            delete_file: ConfirmState::Idle,
-            conflict_sides: None,
-            conflict_sides_read: None,
-        };
         self.split = Some(Split {
-            other,
+            other: Half::new(self.scope(), window, cx),
             down,
             other_first: false,
             share: 0.5,
@@ -98,17 +67,17 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split.is_none() || self.tabs.len() < 2 {
+        if self.split.is_none() || self.half.tabs.len() < 2 {
             return;
         }
         self.keep_place(cx);
-        let tab = self.tabs.close(at);
+        let tab = self.half.tabs.close(at);
         self.show_selected(cx);
         self.swap_halves();
         let id = tab.id();
-        let index = match self.tabs.position(&id) {
+        let index = match self.half.tabs.position(&id) {
             Some(index) => index,
-            None => self.tabs.push(tab),
+            None => self.half.tabs.push(tab),
         };
         self.select_tab(index, cx);
         window.focus(&self.shown_focus(cx), cx);
@@ -155,17 +124,17 @@ impl ProjectView {
 
     fn in_other_half_only(&self, id: &TabId) -> bool {
         let in_other = |split: &Split| split.other.tabs.position(id).is_some();
-        self.tabs.position(id).is_none() && self.split.as_ref().is_some_and(in_other)
+        self.half.tabs.position(id).is_none() && self.split.as_ref().is_some_and(in_other)
     }
 
     /// Runs `f` on the other half, then goes back to the half used last, unless the view isn't
     /// split.
     fn in_other_half<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         self.split.as_ref()?;
-        let used = self.editor.clone();
+        let used = self.half.editor.clone();
         self.swap_halves();
         let result = f(self);
-        if self.editor != used {
+        if self.half.editor != used {
             self.swap_halves();
         }
         Some(result)
@@ -177,7 +146,7 @@ impl ProjectView {
         let Some(split) = &self.split else {
             return;
         };
-        let (used_empty, other_empty) = (self.tabs.len() == 0, split.other.tabs.len() == 0);
+        let (used_empty, other_empty) = (self.half.tabs.len() == 0, split.other.tabs.len() == 0);
         if used_empty && !other_empty {
             self.swap_halves();
         }
@@ -192,7 +161,7 @@ impl ProjectView {
         let Some(split) = self.split.take() else {
             return;
         };
-        self.tabs.append(split.other.tabs);
+        self.half.tabs.append(split.other.tabs);
         self.joined = true;
     }
 
@@ -218,8 +187,8 @@ impl ProjectView {
     /// What takes the keyboard for the tab this half shows: the editor for a file, or else what
     /// the tab's item offers, or the view.
     fn shown_focus(&self, cx: &App) -> FocusHandle {
-        match self.tabs.selected() {
-            Some(Tab::File(_)) => self.editor.focus_handle(cx),
+        match self.half.tabs.selected() {
+            Some(Tab::File(_)) => self.half.editor.focus_handle(cx),
             Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
             None => self.focus_handle.clone(),
         }
@@ -229,29 +198,14 @@ impl ProjectView {
         let Some(split) = &mut self.split else {
             return;
         };
-        let other = &mut split.other;
-        mem::swap(&mut self.tabs, &mut other.tabs);
-        mem::swap(&mut self.editor, &mut other.editor);
-        mem::swap(
-            &mut self.editor_subscriptions,
-            &mut other.editor_subscriptions,
-        );
-        mem::swap(&mut self.selected_symbol, &mut other.selected_symbol);
-        mem::swap(&mut self.entering_conflicts, &mut other.entering_conflicts);
-        mem::swap(&mut self.resolving, &mut other.resolving);
-        mem::swap(&mut self.delete_file, &mut other.delete_file);
-        mem::swap(&mut self.conflict_sides, &mut other.conflict_sides);
-        mem::swap(
-            &mut self.conflict_sides_read,
-            &mut other.conflict_sides_read,
-        );
+        mem::swap(&mut self.half, &mut split.other);
         split.other_first = !split.other_first;
     }
 
     /// The tabs of the half used last, then those of the other half.
     pub(super) fn tabs_of_both_halves(&self) -> impl Iterator<Item = &Tab> {
         let other = self.split.iter().flat_map(|split| split.other.tabs.iter());
-        self.tabs.iter().chain(other)
+        self.half.tabs.iter().chain(other)
     }
 
     /// Whether the view is split, as a tab's menu asks.
@@ -351,11 +305,11 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
     use model::{
-        Source, Terminals,
+        FileKey, Source, Terminals,
         fixtures::{FakePty, TARKKA_ROOT},
     };
 
-    use super::*;
+    use super::{super::tabs::Tabs, *};
     use crate::test_support::{click, project_window_on};
 
     /// A project window with its first three uncommitted files open, the third selected, and
@@ -400,14 +354,14 @@ mod tests {
                 files.collect::<Vec<_>>()
             };
             let other = view.split.as_ref().map(|split| paths(&split.other.tabs));
-            [paths(&view.tabs), other.unwrap_or_default()]
+            [paths(&view.half.tabs), other.unwrap_or_default()]
         })
     }
 
     /// The file the editor of the half used last shows.
     fn shown(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<PathBuf> {
         view.read_with(cx, |view, cx| {
-            let document = view.editor.read(cx).document()?;
+            let document = view.half.editor.read(cx).document()?;
             Some(document.read(cx).key().path.clone())
         })
     }
@@ -476,7 +430,7 @@ mod tests {
         view.update_in(cx, |view, window, cx| view.close_tab(0, window, cx));
         cx.run_until_parked();
         let focused = view.update_in(cx, |view, window, cx| {
-            view.editor.focus_handle(cx).is_focused(window)
+            view.half.editor.focus_handle(cx).is_focused(window)
         });
         assert!(focused);
     }

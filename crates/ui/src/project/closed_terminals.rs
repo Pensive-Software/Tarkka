@@ -81,7 +81,7 @@ impl ProjectView {
     /// Closes the shown tab, as its x does.
     #[cfg(feature = "mocks")]
     pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.tabs.selected_index() {
+        if let Some(index) = self.half.tabs.selected_index() {
             self.close_tab(index, window, cx);
         }
     }
