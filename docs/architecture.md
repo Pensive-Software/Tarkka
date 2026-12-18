@@ -24,6 +24,8 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 
 Every crate except `git`, `config`, `disk`, `lsp`, `text`, `language` and `grammars` also depends on `gpui`.
 
+`language` offers Tree-sitter syntax for its languages, but the grammars come from whoever calls `language::install_grammars`. `tarkka` installs every bundled grammar with `grammars::install()` at startup, and so does `render_mocks`. Other test binaries install only the few they use, with `language::grammar_lookup!`. Where none is installed, those languages show as plain text.
+
 `model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
 It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source
 identities and revisions for the base and editable sides. The base also retains its existing

@@ -507,7 +507,6 @@ mod tests {
     };
 
     async fn open(source: Source, path: &str, cx: &mut TestAppContext) -> Entity<Document> {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::install_test_grammars();
         let projects = cx.new(|_| fixtures::trusting(Arc::default()));
         projects.update(cx, |projects, cx| {

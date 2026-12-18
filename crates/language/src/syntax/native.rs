@@ -33,9 +33,10 @@ impl CompiledGrammar {
         let language = language.into();
         let highlights = grammars::highlights(language_id, upstream_highlights);
         let query = Query::new(&language, &highlights);
-        #[cfg(test)]
+        // Bundled queries are checked by the `grammars` tests, which need to see why one fails.
+        #[cfg(debug_assertions)]
         if let Err(error) = &query {
-            eprintln!("{error:?}");
+            eprintln!("{language_id}: {error:?}");
         }
         let mut query = query.ok()?;
         let roles = query

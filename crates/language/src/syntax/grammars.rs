@@ -1,4 +1,7 @@
-//! Bundled Tree-sitter language catalog and grammar lookup hook.
+//! The Tree-sitter languages the catalog offers, and the hook that supplies their grammars.
+//!
+//! The grammars themselves live in the `grammars` crate, so only the binaries that install them
+//! link their tables. Without an installed lookup, Tree-sitter languages get no syntax tokens.
 use std::{borrow::Cow, sync::OnceLock};
 
 use super::native::CompiledGrammar;
@@ -7,10 +10,33 @@ pub type GrammarLookup = fn(&str) -> Option<&'static CompiledGrammar>;
 
 static LOOKUP: OnceLock<GrammarLookup> = OnceLock::new();
 
-/// Registers the lookup function that supplies compiled Tree-sitter grammars on desktop builds.
-/// Calling it more than once is a no-op.
+/// Sets the lookup that supplies compiled Tree-sitter grammars. Only the first call takes effect.
 pub fn install(lookup: GrammarLookup) {
     let _ = LOOKUP.set(lookup);
+}
+
+/// A [`GrammarLookup`] over `"language" => arborium_crate` pairs, each compiled the first time
+/// it's asked for.
+#[macro_export]
+macro_rules! grammar_lookup {
+    ($($name:literal => $module:ident),* $(,)?) => {
+        |language: &str| -> Option<&'static $crate::CompiledGrammar> {
+            match language {
+                $($name => {
+                    static GRAMMAR: ::std::sync::OnceLock<Option<$crate::CompiledGrammar>> =
+                        ::std::sync::OnceLock::new();
+                    GRAMMAR
+                        .get_or_init(|| $crate::CompiledGrammar::new(
+                            $name,
+                            $module::language(),
+                            &$module::HIGHLIGHTS_QUERY,
+                        ))
+                        .as_ref()
+                })*
+                _ => None,
+            }
+        }
+    };
 }
 
 pub(super) fn grammar(language: &str) -> Option<&'static CompiledGrammar> {
@@ -26,7 +52,8 @@ pub(super) fn highlights<'a>(language: &str, upstream: &'a str) -> Cow<'a, str> 
     }
 }
 
-/// Every language ID supported by the bundled desktop Tree-sitter grammars.
+/// The languages whose syntax comes from Tree-sitter. The `grammars` crate bundles a grammar for
+/// each, and its tests check the two lists match.
 pub const LANGUAGES: &[&str] = &[
     "ada",
     "agda",

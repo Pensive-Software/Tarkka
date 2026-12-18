@@ -10,7 +10,7 @@ mod tokens;
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use syntax::{CompiledGrammar, TREE_SITTER_LANGUAGES, install_grammars};
+pub use syntax::{CompiledGrammar, GrammarLookup, TREE_SITTER_LANGUAGES, install_grammars};
 pub use syntax::{SyntaxCancellation, SyntaxState, validate_syntax_ranges};
 pub use tokens::{TokenRole, TokenSpan, overlay};
 
@@ -185,16 +185,6 @@ impl Registry {
     /// How `language` writes a comment, if it's registered with a way.
     pub fn comment(&self, language: &LanguageId) -> Option<Comment> {
         self.languages.get(language)?.comment
-    }
-
-    /// The first registered file extension for `language`, if any.
-    pub fn primary_extension(&self, language: &str) -> Option<&str> {
-        let id = self.language(language)?;
-        self.languages
-            .get(&id)?
-            .extensions
-            .first()
-            .map(String::as_str)
     }
 
     pub fn register(

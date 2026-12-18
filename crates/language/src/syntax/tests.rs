@@ -36,53 +36,30 @@ fn has_role(source: &str, spans: &[TokenSpan], needle: &str, role: TokenRole) {
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Installs the few grammars these tests use, rather than linking every bundled one.
 fn install_test_grammars() {
-    use std::sync::OnceLock;
+    #[cfg(not(target_arch = "wasm32"))]
+    install_grammars(crate::grammar_lookup! {
+        "markdown" => arborium_markdown,
+        "rust" => arborium_rust,
+        "xml" => arborium_xml,
+    });
+}
 
-    fn lookup(language: &str) -> Option<&'static CompiledGrammar> {
-        match language {
-            "rust" => {
-                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
-                GRAMMAR
-                    .get_or_init(|| {
-                        CompiledGrammar::new(
-                            "rust",
-                            arborium_rust::language(),
-                            arborium_rust::HIGHLIGHTS_QUERY,
-                        )
-                    })
-                    .as_ref()
-            }
-            "xml" => {
-                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
-                GRAMMAR
-                    .get_or_init(|| {
-                        CompiledGrammar::new(
-                            "xml",
-                            arborium_xml::language(),
-                            arborium_xml::HIGHLIGHTS_QUERY,
-                        )
-                    })
-                    .as_ref()
-            }
-            "markdown" => {
-                static GRAMMAR: OnceLock<Option<CompiledGrammar>> = OnceLock::new();
-                GRAMMAR
-                    .get_or_init(|| {
-                        CompiledGrammar::new(
-                            "markdown",
-                            arborium_markdown::language(),
-                            arborium_markdown::HIGHLIGHTS_QUERY,
-                        )
-                    })
-                    .as_ref()
-            }
-            _ => None,
-        }
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn every_tree_sitter_language_is_reachable_through_the_registry() {
+    let registry = Registry::default();
+    for &id in grammars::LANGUAGES {
+        let registration = crate::catalog::registrations()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        let selection = registry.resolve(&format!("file.{}", registration.extensions[0]));
+        assert_eq!(selection.language.as_str(), id);
+        assert_eq!(selection.syntax.as_deref(), Some(TREE_SITTER));
+        assert_eq!(selection.semantic, None);
     }
-
-    install_grammars(lookup);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -372,7 +349,6 @@ fn java_block_comment_spans_reach_eof_until_the_comment_is_closed() {
 
 #[test]
 fn ordered_batches_and_missed_revisions_match_cold_tokens() {
-    #[cfg(not(target_arch = "wasm32"))]
     install_test_grammars();
     let registry = Registry::default();
     let examples = [

@@ -772,7 +772,6 @@ mod tests {
         source: Source,
         cx: &mut TestAppContext,
     ) -> (Entity<Document>, Arc<FakeGit>) {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::install_test_grammars();
         let git = Arc::new(FakeGit::default());
         git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), text)
@@ -857,7 +856,6 @@ mod tests {
 
     #[gpui::test]
     fn syntax_uses_both_languages_in_a_cross_extension_rename(cx: &mut TestAppContext) {
-        #[cfg(not(target_arch = "wasm32"))]
         crate::install_test_grammars();
         let text = "interface Box { value: string }";
         let range = 0.."interface".len();

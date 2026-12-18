@@ -7,7 +7,9 @@ mod native;
 mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use grammars::{LANGUAGES as TREE_SITTER_LANGUAGES, install as install_grammars};
+pub use grammars::{
+    GrammarLookup, LANGUAGES as TREE_SITTER_LANGUAGES, install as install_grammars,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::CompiledGrammar;
 
