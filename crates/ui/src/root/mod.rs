@@ -426,6 +426,10 @@ impl Tarkka {
                 None => (None, None),
             };
             let view = cx.new(|cx| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the window builds the view of each project it shows"
+                )]
                 let mut view = ProjectView::new(projects, project, worktree.clone(), window, cx);
                 if let Some(width) = width {
                     view.set_panel_width(width);

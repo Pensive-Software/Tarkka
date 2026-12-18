@@ -278,6 +278,8 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(test)]
+        crate::test_support::check_whole_window();
         let focus_handle = cx.focus_handle();
         let notice = cx.new(|_| ControlNotice::default());
         let changes_panel = cx.new(|cx| {
