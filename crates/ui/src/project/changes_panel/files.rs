@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// How long the pointer rests on a file before its path shows.
-pub(crate) const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 /// How long the tooltip says the path was copied before showing the path again.
 const COPIED_FOR: Duration = Duration::from_secs(1);
 
@@ -275,7 +275,10 @@ impl ChangesPanel {
         if self.tooltip.as_ref() != Some(&key) {
             row
         } else if self.copied.is_some() {
-            row.below(Tooltip::new("Copied path").tone(Tone::Success))
+            let says = div()
+                .debug_selector(|| "copied-path".into())
+                .child("Copied path");
+            row.below(Tooltip::new(says).tone(Tone::Success))
         } else {
             let copy = shortcut(&CopyPath, cx);
             row.below(

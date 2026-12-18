@@ -1,0 +1,157 @@
+use gpui::TestAppContext;
+use model::{
+    Commit,
+    fixtures::{TARKKA, TARKKA_ROOT},
+};
+
+use crate::driver::{App, Key, Window};
+
+fn changes_panel(project: model::ProjectId, cx: &mut TestAppContext) -> (App, Window) {
+    let mut app = App::new(cx);
+    let window = app.open_changes(project);
+    (app, window)
+}
+
+/// Types `message` in the empty commit box, in place of anything there.
+fn write_message(window: &mut Window, message: &str) {
+    window.click("input:Commit message");
+    window.press(Key::SelectAll);
+    window.type_text(message);
+}
+
+fn newest(app: &App, worktree: &str) -> Commit {
+    app.changes(worktree).commits[0].clone()
+}
+
+/// Picks `action` in the menu of the newest commit, `commit`.
+fn on_newest(window: &mut Window, commit: &Commit, action: &str) {
+    window.right_click(&format!("commit:{}", commit.title));
+    window.click(&format!("menu-item:{action}"));
+}
+
+fn push(window: &mut Window) {
+    window.click("Push");
+}
+
+#[gpui::test]
+fn ctrl_enter_commits_whats_staged_and_clears_the_message(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let staged = app.changes(TARKKA_ROOT).staged_count();
+    assert!(staged > 0, "the sample stages some files");
+    write_message(&mut window, "Commit from the view");
+    window.press(Key::Commit);
+
+    let commit = newest(&app, TARKKA_ROOT);
+    assert_eq!(commit.title, "Commit from the view");
+    assert_eq!(commit.files.len(), staged);
+    assert!(window.shows("commit-message:"));
+    assert!(window.shows("button:Committed"));
+}
+
+#[gpui::test]
+fn ctrl_enter_without_a_message_commits_nothing(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let before = app.changes(TARKKA_ROOT).commits.len();
+    write_message(&mut window, "  ");
+    window.press(Key::Commit);
+    assert_eq!(app.changes(TARKKA_ROOT).commits.len(), before);
+    assert!(window.shows("notice-tooltip:Write a commit message first"));
+}
+
+#[gpui::test]
+fn amending_retitles_the_newest_commit_and_undo_puts_it_back(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let old = newest(&app, TARKKA_ROOT);
+    assert!(old.description.is_some(), "the sample has no description");
+    on_newest(&mut window, &old, "Amend commit…");
+    assert!(window.shows(&format!("commit-message:{}", old.title)));
+    assert!(window.shows("amending"));
+
+    write_message(&mut window, "A better title");
+    window.press(Key::Commit);
+    let amended = newest(&app, TARKKA_ROOT);
+    assert_ne!(amended.sha, old.sha);
+    assert_eq!(amended.title, "A better title");
+    assert_eq!(amended.description, old.description);
+    assert!(window.shows("commit-message:"));
+    assert!(!window.shows("amending"));
+
+    window.click("undo-amend");
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, old.sha);
+    assert!(!window.shows("undo-amend"));
+}
+
+#[gpui::test]
+fn stopping_an_amend_leaves_the_commit_and_empties_the_box(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let old = newest(&app, TARKKA_ROOT);
+    on_newest(&mut window, &old, "Amend commit…");
+    window.click("icon-button:Stop amending");
+    assert!(!window.shows("amending"));
+    assert!(window.shows("commit-message:"));
+    window.press(Key::Commit);
+    assert_eq!(
+        newest(&app, TARKKA_ROOT).sha,
+        old.sha,
+        "it amended after all"
+    );
+}
+
+#[gpui::test]
+fn an_undone_commit_is_made_again_as_it_was_by_committing(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let old = newest(&app, TARKKA_ROOT);
+    on_newest(&mut window, &old, "Undo commit");
+    assert_ne!(newest(&app, TARKKA_ROOT).sha, old.sha);
+    assert!(window.shows(&format!("commit-message:{}", old.title)));
+
+    window.press(Key::Commit);
+    let again = newest(&app, TARKKA_ROOT);
+    assert_eq!(again.title, old.title);
+    assert_eq!(again.description, old.description);
+    for file in old.files.iter() {
+        let path = &file.path;
+        assert!(
+            again.files.iter().any(|it| &it.path == path),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[gpui::test]
+fn a_pushed_commit_is_only_changed_after_the_warning(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    push(&mut window);
+    let pushed = newest(&app, TARKKA_ROOT);
+    assert!(pushed.pushed);
+
+    on_newest(&mut window, &pushed, "Amend commit…");
+    write_message(&mut window, "Amended after the push");
+    window.press(Key::Commit);
+    assert!(window.shows("button:Amend anyway"));
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+
+    window.press(Key::Dismiss);
+    assert!(!window.shows("confirm-warning"));
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+    assert!(window.shows("amending"), "cancelling stopped the amend");
+
+    window.press(Key::Commit);
+    window.click("confirm-warning");
+    assert_eq!(newest(&app, TARKKA_ROOT).title, "Amended after the push");
+    assert!(!window.shows("confirm-warning"));
+}
+
+#[gpui::test]
+fn undoing_a_pushed_commit_warns_first(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    push(&mut window);
+    let pushed = newest(&app, TARKKA_ROOT);
+    on_newest(&mut window, &pushed, "Undo commit");
+    assert!(window.shows("button:Undo anyway"));
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+
+    window.click("confirm-warning");
+    assert_ne!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+}

@@ -1,8 +1,13 @@
 //! A bundled icon, tinted like text.
 
-use gpui::{App, Hsla, IntoElement, RenderOnce, SharedString, Styled, Window, svg};
+use gpui::{
+    App, Hsla, InteractiveElement as _, IntoElement, RenderOnce, SharedString, Styled, Window,
+    prelude::FluentBuilder as _, svg,
+};
 use strum::{IntoStaticStr, VariantArray};
 use theme::{ActiveTheme, Dp, IconSize};
+
+use crate::Tone;
 
 /// A Lucide icon, named as Lucide names it, a language's logo from Simple Icons, or a window
 /// control, which are drawn to match each other in size where Lucide's minus, square and x don't.
@@ -126,6 +131,7 @@ pub struct Icon {
     name: IconName,
     size: Size,
     color: Option<Hsla>,
+    marks: Option<(SharedString, Tone)>,
 }
 
 /// An icon's size: one that follows the density, or an exact one.
@@ -151,6 +157,7 @@ impl Icon {
             name,
             size: Size::Density(IconSize::Large),
             color: None,
+            marks: None,
         }
     }
 
@@ -170,6 +177,12 @@ impl Icon {
         self.color = Some(color);
         self
     }
+
+    /// Says, to a test, that it shows how `control`'s last use went.
+    pub(crate) fn marks(mut self, control: SharedString, tone: Tone) -> Self {
+        self.marks = Some((control, tone));
+        self
+    }
 }
 
 impl RenderOnce for Icon {
@@ -179,6 +192,9 @@ impl RenderOnce for Icon {
             .size(self.size.resolve(cx))
             .flex_none()
             .text_color(self.color.unwrap_or(cx.theme().colors.text_muted))
+            .when_some(self.marks, |svg, (control, tone)| {
+                svg.debug_selector(|| format!("outcome:{control}:{tone:?}"))
+            })
     }
 }
 

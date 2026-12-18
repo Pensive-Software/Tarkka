@@ -509,6 +509,7 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = div()
+            .debug_selector(|| format!("input:{}", self.placeholder))
             .flex()
             .w_full()
             .track_focus(&self.focus_handle(cx))

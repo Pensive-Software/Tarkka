@@ -27,6 +27,12 @@ pub enum Key {
     ConfirmSecondary,
     /// In the palette, the selected row's trash.
     DeleteRow,
+    /// In a text field, selects all of it.
+    SelectAll,
+    /// In a project, commits what's staged with the message typed.
+    Commit,
+    /// In a project, copies the path of the file the pointer rests on.
+    CopyPath,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -52,6 +58,9 @@ impl Key {
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",
+            Key::SelectAll => "secondary-a",
+            Key::Commit => "secondary-enter",
+            Key::CopyPath => "secondary-shift-c",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",
         }

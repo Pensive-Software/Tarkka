@@ -371,6 +371,7 @@ impl RenderOnce for TitleBar {
                 })
             };
             let badge = div()
+                .debug_selector(|| format!("badge:{errors}:{warnings}"))
                 .id(id.clone())
                 .occlude()
                 .flex()

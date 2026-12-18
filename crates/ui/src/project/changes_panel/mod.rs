@@ -29,8 +29,6 @@ use model::{Changes, Claim, Commit, FileKey, Load, ProjectId, Projects, Worktree
 use settings::Scope;
 use theme::ActiveTheme;
 
-#[cfg(test)]
-pub(super) use self::files::TOOLTIP_DELAY;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
 use super::{Control, FileLayout, TrustWanted};
@@ -257,18 +255,6 @@ pub(super) fn in_view(
 impl ChangesPanel {
     pub(super) fn message(&self) -> &Entity<TextInput> {
         &self.message
-    }
-
-    pub(super) fn hovered(&self) -> Option<&FileKey> {
-        self.hovered.as_ref()
-    }
-
-    pub(super) fn says_copied(&self) -> bool {
-        self.copied.is_some()
-    }
-
-    pub(super) fn claim_count(&self) -> usize {
-        self.claims.borrow().len()
     }
 }
 
