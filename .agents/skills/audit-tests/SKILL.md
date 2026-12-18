@@ -47,10 +47,13 @@ and say so in its name or description. Then the reader knows what a pass proves.
 
 ## Report
 
-Show one table: the test, keep, drop or rename, and one line of reasoning. Wait for sign-off.
+- **Tests your own branch adds or changes, before its PR:** apply the verdicts, then report one line on what kinds of
+  tests went or were renamed, and why.
+- **Tests that already exist, such as a directory's:** show one table: the test, keep, drop or rename, and one line of
+  reasoning. Wait for sign-off, then apply the verdicts.
 
-## After sign-off
+## Applying the verdicts
 
-Delete the tests, then remove what only they needed: visibility widened for a test, exports, test-only methods or
-flags, code split out so a test could reach it, fixtures, and docs that mention the removed tests. Keep shared helpers
-while a kept test still uses them. Run the remaining tests.
+Rename the tests marked rename. Delete the tests marked drop, then remove what only they needed: visibility widened for a
+test, exports, test-only methods or flags, code split out so a test could reach it, fixtures, and docs that mention the
+removed tests. Keep shared helpers while a kept test still uses them. Run the remaining tests.
