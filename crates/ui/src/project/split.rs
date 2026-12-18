@@ -4,8 +4,8 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window,
-    canvas, div, prelude::*, relative,
+    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Focusable, Pixels,
+    Subscription, Window, canvas, div, prelude::*, relative,
 };
 use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
@@ -23,6 +23,15 @@ const NARROWEST: Dp = dp(240.);
 /// The shortest a half drags to above or below the other.
 const SHORTEST: Dp = dp(160.);
 
+/// Where a new half goes beside the one it's split from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
 pub(super) struct Split {
     other: Half,
     /// Whether the halves are one above the other, rather than side by side.
@@ -36,34 +45,36 @@ pub(super) struct Split {
 }
 
 impl ProjectView {
-    /// Moves the tab at `at` into a new half, right of this one or below it, and uses that half.
-    /// A half's only tab stays, since the half it left would be empty.
+    /// Moves the tab at `at` into a new half on `side` of this one, and uses that half. A half's
+    /// only tab stays, since the half it left would be empty.
     pub(super) fn split_tab(
         &mut self,
         at: usize,
-        down: bool,
+        side: Side,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.split.is_some() || self.half.tabs.len() < 2 {
             return;
         }
+        // Moving the tab trades the halves, so the half this one becomes is the other way round.
         self.split = Some(Split {
             other: Half::new(self.scope(), window, cx),
-            down,
-            other_first: false,
+            down: matches!(side, Side::Top | Side::Bottom),
+            other_first: matches!(side, Side::Left | Side::Top),
             share: 0.5,
             bounds: Rc::default(),
         });
-        self.move_to_other_half(at, window, cx);
+        self.move_to_other_half(at, None, window, cx);
         self.show_panel_editor_mode(cx);
     }
 
-    /// Moves the tab at `at` to the other half, and uses that half. Moving a half's only tab
-    /// gives the other half the whole main view.
+    /// Moves the tab at `at` to the other half, at `to` in its row or else at the row's end, and
+    /// uses that half. Moving a half's only tab gives the other half the whole main view.
     pub(super) fn move_to_other_half(
         &mut self,
         at: usize,
+        to: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -75,9 +86,10 @@ impl ProjectView {
         self.show_selected(cx);
         self.swap_halves();
         let id = tab.id();
-        let index = match self.half.tabs.position(&id) {
-            Some(index) => index,
-            None => self.half.tabs.push(tab),
+        let index = match (self.half.tabs.position(&id), to) {
+            (Some(index), _) => index,
+            (None, Some(to)) => self.half.tabs.insert(to, tab),
+            (None, None) => self.half.tabs.push(tab),
         };
         self.select_tab(index, cx);
         self.join_emptied_half();
@@ -99,6 +111,19 @@ impl ProjectView {
         {
             self.swap_halves();
         }
+    }
+
+    /// Makes the half whose tab row is `bar` the one used last. False when neither half's is.
+    pub(super) fn use_half_of_bar(&mut self, bar: &ElementId) -> bool {
+        if Self::tab_bar_id(&self.half.editor) == *bar {
+            return true;
+        }
+        let other = (self.split.as_ref())
+            .is_some_and(|split| Self::tab_bar_id(&split.other.editor) == *bar);
+        if other {
+            self.swap_halves();
+        }
+        other
     }
 
     /// Makes the half with the tab `id` the one used last.
@@ -298,7 +323,7 @@ impl ProjectView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{
         path::{Path, PathBuf},
         sync::Arc,
@@ -315,7 +340,7 @@ mod tests {
 
     /// A project window with its first three uncommitted files open, the third selected, and
     /// their paths.
-    async fn three_open(
+    pub(in crate::project) async fn three_open(
         cx: &mut TestAppContext,
     ) -> (Entity<ProjectView>, Vec<PathBuf>, &mut VisualTestContext) {
         let (view, _, _, cx) = project_window_on(Default::default(), TARKKA_ROOT, cx).await;
@@ -340,12 +365,17 @@ mod tests {
     }
 
     fn split(view: &Entity<ProjectView>, at: usize, cx: &mut VisualTestContext) {
-        view.update_in(cx, |view, window, cx| view.split_tab(at, false, window, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.split_tab(at, Side::Right, window, cx)
+        });
         cx.run_until_parked();
     }
 
     /// The paths of the files open in the half used last, and in the other half.
-    fn halves(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> [Vec<PathBuf>; 2] {
+    pub(in crate::project) fn halves(
+        view: &Entity<ProjectView>,
+        cx: &mut VisualTestContext,
+    ) -> [Vec<PathBuf>; 2] {
         view.read_with(cx, |view, _| {
             let paths = |tabs: &Tabs| {
                 let files = tabs.iter().filter_map(|tab| match tab {
@@ -397,7 +427,7 @@ mod tests {
         let (view, paths, cx) = three_open(cx).await;
         split(&view, 2, cx);
         view.update_in(cx, |view, window, cx| {
-            view.move_to_other_half(0, window, cx)
+            view.move_to_other_half(0, None, window, cx)
         });
         cx.run_until_parked();
         assert!(view.read_with(cx, |view, _| view.split.is_none()));
@@ -416,7 +446,7 @@ mod tests {
         split(&view, 2, cx);
         view.update_in(cx, |view, window, cx| {
             view.use_other_half(cx);
-            view.move_to_other_half(0, window, cx)
+            view.move_to_other_half(0, None, window, cx)
         });
         cx.run_until_parked();
         let [used, other] = halves(&view, cx);

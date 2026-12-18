@@ -108,7 +108,7 @@ pub use spinner::Spinner;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
 pub use stepper::Stepper;
-pub use tab_bar::{Tab, TabBar};
+pub use tab_bar::{DraggedTab, Tab, TabBar};
 pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use terminal_button::{TerminalAction, TerminalButton, TerminalChoice};

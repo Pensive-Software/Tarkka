@@ -60,20 +60,31 @@ impl ProjectView {
             .bg(cx.theme().colors.surface_app)
             .children(row)
             .children(self.tab_menu(cx).filter(|_| !quiet))
-            .child(match content {
-                Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
-                None => {
-                    let density = cx.density();
-                    div()
-                        .flex()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .typeset(density.small)
-                        .text_color(cx.theme().colors.text_faint)
-                        .child("Nothing selected")
-                }
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .on_drag_move(cx.listener(Self::follow_drag_over_content))
+                    .on_drop(cx.listener(Self::drop_on_content))
+                    .child(match content {
+                        Some(content) => div().flex().flex_col().flex_1().min_h_0().child(content),
+                        None => {
+                            let density = cx.density();
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_center()
+                                .justify_center()
+                                .typeset(density.small)
+                                .text_color(cx.theme().colors.text_faint)
+                                .child("Nothing selected")
+                        }
+                    })
+                    .children(self.render_split_zone(cx)),
+            )
             .into_any_element()
     }
 
@@ -95,7 +106,8 @@ impl ProjectView {
                 .leading(Icon::new(item.icon(cx)).size(IconSize::Medium))
                 .unsaved(item.unsaved(cx)),
         });
-        TabBar::new("tabs", tabs.collect::<Vec<_>>())
+        let editor = self.half.editor.clone();
+        TabBar::new(Self::tab_bar_id(&editor), tabs.collect::<Vec<_>>())
             .selected(self.half.tabs.selected_index())
             .shift_closes(SHIFT_CLOSES.get_in(self.scope(), cx))
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
@@ -112,6 +124,12 @@ impl ProjectView {
                 cx,
                 |this: &mut Self, (index, position), window, cx| {
                     this.open_tab_menu(index, position, window, cx)
+                },
+            ))
+            .on_drop(view_callback_with(
+                cx,
+                move |this: &mut Self, (dragged, at), window, cx| {
+                    this.drop_tab(&dragged, &editor, at, window, cx)
                 },
             ))
     }

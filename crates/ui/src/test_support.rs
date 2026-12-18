@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use gpui::{AppContext, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    point,
+};
 use model::{
     Projects,
     fixtures::{self, FakeGit},
@@ -68,6 +71,18 @@ pub(crate) fn run_frames(cx: &mut VisualTestContext, duration: Duration) {
 pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
     cx.simulate_click(position, Modifiers::none());
+}
+
+/// Presses at `from`, drags to `to` and lets go there.
+#[expect(clippy::disallowed_methods, reason = "a drag starts past a few pixels")]
+pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    let (left, none) = (MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_down(from, left, none);
+    cx.simulate_mouse_move(from + point(gpui::px(5.), gpui::px(0.)), left, none);
+    cx.simulate_mouse_move(to, left, none);
+    cx.simulate_mouse_move(to, left, none);
+    cx.simulate_mouse_up(to, left, none);
+    cx.run_until_parked();
 }
 
 /// `key` with the platform's main modifier, Cmd on macOS and Ctrl elsewhere, as the app's

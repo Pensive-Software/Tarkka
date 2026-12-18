@@ -121,7 +121,7 @@ impl IconName {
     }
 }
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Icon {
     name: IconName,
     size: Size,

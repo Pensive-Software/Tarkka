@@ -8,7 +8,7 @@ use theme::{ActiveTheme, ColorRole, dp};
 
 use crate::{Icon, IconName, ListRow};
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct FileIcon {
     icon: IconName,
     color: ColorRole,
