@@ -1,6 +1,7 @@
 ---
 name: audit-tests
 description: Find tests that can't catch a real bug, either because they can pass while the code is broken or because they only fail when someone changes behavior on purpose. Use on the tests a change adds, or on any directory's tests when asked.
+disable-model-invocation: true
 ---
 
 # audit-tests
