@@ -11,16 +11,16 @@ use model::{FileChange, FileKey, Load, Opened, Source, short_sha};
 use strum::VariantArray;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{
+use super::tabs::{FileTab, Tab, TabId};
+use crate::project::{
     ProjectView,
     tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode},
-    tabs::{FileTab, Tab, TabId},
 };
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
     /// The halves, once the view is split, or else the one main view.
-    pub(super) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.forget_ended_tab_drag(cx);
         let halves = self.render_halves(Self::render_half, cx);
         halves.unwrap_or_else(|| self.render_half(false, cx))

@@ -15,10 +15,9 @@ use theme::{DensityPreset, Theme};
 use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     changes_panel::ChangesPanel,
-    deleted_side::Settle,
     files_options::{FileIcons, ICONS},
+    main_view::{deleted_side::Settle, split::Side},
     rail::NARROWEST,
-    split::Side,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
@@ -465,7 +464,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, window, cx| {
                     split_log(view, false, window, cx);
-                    view.use_half_with(&super::tabs::TabId::File(FileKey {
+                    view.use_half_with(&super::main_view::tabs::TabId::File(FileKey {
                         source: Source::Uncommitted,
                         path: view.worktree.changes(cx).uncommitted[0].path.clone(),
                     }));

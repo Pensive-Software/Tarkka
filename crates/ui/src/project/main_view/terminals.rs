@@ -3,7 +3,8 @@
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
 use model::{GridSize, Terminal, Terminals};
 
-use super::{ProjectView, tabs::Tab};
+use super::tabs::Tab;
+use crate::project::ProjectView;
 use crate::terminal::TerminalView;
 
 /// The size a shell starts at, until the main view lays it out.

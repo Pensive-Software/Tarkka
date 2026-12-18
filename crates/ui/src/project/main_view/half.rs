@@ -6,10 +6,11 @@ use gpui::{AppContext, Context, Entity, Subscription, Task, Window};
 use model::FileKey;
 use settings::Scope;
 
-use super::{ProjectView, tabs::Tabs};
+use super::tabs::Tabs;
 use crate::editor::{ConflictStep, Editor};
+use crate::project::ProjectView;
 
-pub(super) struct Half {
+pub(in crate::project) struct Half {
     /// The files and other things open in the half, and which one shows.
     pub tabs: Tabs,
     pub editor: Entity<Editor>,

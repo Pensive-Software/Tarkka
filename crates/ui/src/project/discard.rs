@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Context};
 use model::{FileChange, FileKey, Source};
 
-use super::{Panel, ProjectView, tabs::Tab};
+use super::{Panel, ProjectView, main_view::tabs::Tab};
 
 impl ProjectView {
     /// Discards the uncommitted changes to the files at `paths`, and shows the Changes panel

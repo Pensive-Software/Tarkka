@@ -7,7 +7,7 @@ use gpui::{AnyElement, Context, div, prelude::*};
 use model::ConflictSide;
 use theme::ActiveTheme;
 
-use super::ProjectView;
+use crate::project::ProjectView;
 use crate::{editor::ConflictStep, view_callback};
 
 /// What a mock does with a file one side deleted, once it's open.
@@ -36,7 +36,7 @@ impl ProjectView {
     }
 
     /// Where `side` deleted the selected file, with Keep and Delete.
-    pub(super) fn render_deleted_side(
+    pub(in crate::project) fn render_deleted_side(
         &self,
         side: ConflictSide,
         cx: &mut Context<Self>,
@@ -94,7 +94,7 @@ impl ProjectView {
     }
 
     /// Takes back the question Delete asks. Says whether it was asking.
-    pub(super) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::project) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
         if self.half.delete_file != ConfirmState::Armed {
             return false;
         }

@@ -5,10 +5,8 @@ use components::WarningDialog;
 use gpui::{AnyElement, App, Context, Entity, SharedString, Window};
 use model::Document;
 
-use super::{
-    ProjectView,
-    tabs::{Tab, TabId},
-};
+use super::tabs::{Tab, TabId};
+use crate::project::ProjectView;
 use crate::{
     editor::{SAVE, SaveMode},
     popover::{self, ClosePopover, Popover, PopoverHost},
@@ -30,7 +28,7 @@ impl PopoverHost<UnsavedClose> for ProjectView {
 impl ProjectView {
     /// Closes the tabs `close` picks, as the user asked, leaving the main view empty once none is
     /// left. Under Manual saving, asks first if any of their files has unsaved edits.
-    pub(super) fn close_tabs_by_hand(
+    pub(in crate::project) fn close_tabs_by_hand(
         &mut self,
         close: impl Fn(&Tab, &App) -> bool,
         window: &mut Window,
@@ -159,7 +157,7 @@ impl ProjectView {
 
     /// The dialog over the window while it asks. Cancel, Escape or a click beside it keeps every
     /// tab open.
-    pub(super) fn unsaved_close_dialog(
+    pub(in crate::project) fn unsaved_close_dialog(
         &self,
         window: &Window,
         cx: &mut Context<Self>,

@@ -4,26 +4,16 @@
 pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
 mod changes_panel;
-mod close_unsaved;
 mod closed_terminals;
-mod conflicts;
-mod deleted_side;
 mod discard;
 pub(crate) mod files_options;
 mod files_panel;
-mod half;
 mod main_view;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod rail;
-mod run_logs;
 mod shown_worktree;
-mod split;
-mod tab_drag;
-mod tab_menu;
 pub(crate) mod tab_options;
-mod tabs;
-mod terminals;
 mod tree;
 pub(crate) mod worktree_folder;
 
@@ -41,19 +31,21 @@ use settings::Scope;
 use strum::VariantArray;
 use theme::Dp;
 
-pub(crate) use self::tabs::TabItem;
+pub(crate) use self::main_view::tabs::TabItem;
 use self::{
     changes_panel::{ChangesEvent, ChangesPanel},
-    close_unsaved::UnsavedClose,
     files_panel::{FilesEvent, FilesPanel, new_file::NewFile},
-    half::Half,
+    main_view::{
+        close_unsaved::UnsavedClose,
+        half::Half,
+        split::Split,
+        tab_drag::TabDrag,
+        tab_menu::TabMenu,
+        tabs::{FileTab, Tab, TabId},
+    },
     rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
-    split::Split,
-    tab_drag::TabDrag,
-    tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
-    tabs::{FileTab, Tab, TabId},
 };
 use crate::{
     control_notice::ControlNotice,

@@ -10,8 +10,9 @@ use gpui::{
 };
 use theme::{ActiveTheme, dp};
 
-use super::{ProjectView, split::Side, tabs::TabId};
+use super::{split::Side, tabs::TabId};
 use crate::editor::Editor;
+use crate::project::ProjectView;
 
 /// How far in from each edge of the main view a dropped tab splits it, as a share of the main
 /// view's width or height.
@@ -21,7 +22,7 @@ const LIGHT: Duration = Duration::from_millis(120);
 
 /// The tab being dragged, kept by what it holds since its row can change under the drag.
 #[derive(Default)]
-pub(super) struct TabDrag {
+pub(in crate::project) struct TabDrag {
     lifted: Option<TabId>,
     /// The half dropping it would split off, while it's over an edge of the main view.
     zone: Option<Side>,
@@ -29,24 +30,24 @@ pub(super) struct TabDrag {
 
 impl ProjectView {
     /// The id of the tab row of the half `editor` shows, which tells the halves' rows apart.
-    pub(super) fn tab_bar_id(editor: &Entity<Editor>) -> ElementId {
+    pub(in crate::project) fn tab_bar_id(editor: &Entity<Editor>) -> ElementId {
         ElementId::NamedInteger("tabs".into(), editor.entity_id().as_u64())
     }
 
     /// Keeps the tab `id` as the one being dragged, which leaves its row while it's held.
-    pub(super) fn lift_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+    pub(in crate::project) fn lift_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
         self.tab_drag.lifted = Some(id);
         cx.notify();
     }
 
     /// Where the tab being dragged is in the half used last, while it's there.
-    pub(super) fn held_tab(&self) -> Option<usize> {
+    pub(in crate::project) fn held_tab(&self) -> Option<usize> {
         let lifted = self.tab_drag.lifted.as_ref()?;
         self.half.tabs.position(lifted)
     }
 
     /// Forgets the tab being dragged once the drag ended without a drop here.
-    pub(super) fn forget_ended_tab_drag(&mut self, cx: &App) {
+    pub(in crate::project) fn forget_ended_tab_drag(&mut self, cx: &App) {
         if !cx.has_active_drag() && self.tab_drag.lifted.is_some() {
             self.tab_drag = TabDrag::default();
         }
@@ -54,7 +55,7 @@ impl ProjectView {
 
     /// Moves the tab being dragged to `at` among the tabs the row of the half `onto` showed, from
     /// that row or the other half's, and uses that half. Nothing moves if it closed in the drag.
-    pub(super) fn drop_tab(
+    pub(in crate::project) fn drop_tab(
         &mut self,
         onto: &Entity<Editor>,
         at: usize,
@@ -77,7 +78,7 @@ impl ProjectView {
 
     /// Lights the half a tab dropped where it's dragged would split off, while the main view has
     /// one half with a tab to spare.
-    pub(super) fn follow_drag_over_content(
+    pub(in crate::project) fn follow_drag_over_content(
         &mut self,
         event: &DragMoveEvent<DraggedTab>,
         _: &mut Window,
@@ -94,7 +95,7 @@ impl ProjectView {
     }
 
     /// Splits the main view on a tab dropped on one of its edges.
-    pub(super) fn drop_on_content(
+    pub(in crate::project) fn drop_on_content(
         &mut self,
         _: &DraggedTab,
         window: &mut Window,
@@ -107,7 +108,7 @@ impl ProjectView {
     }
 
     /// The half a tab dropped in the band under the pointer would make, drawn over the main view.
-    pub(super) fn render_split_zone(&self, cx: &App) -> Option<AnyElement> {
+    pub(in crate::project) fn render_split_zone(&self, cx: &App) -> Option<AnyElement> {
         let side = self.tab_drag.zone?;
         let colors = &cx.theme().colors;
         let zone = div()
@@ -139,7 +140,7 @@ impl ProjectView {
     /// Shows the half a tab dropped on the main view's `side` would make, as if one were dragged
     /// there.
     #[cfg(feature = "mocks")]
-    pub(super) fn show_split_zone(&mut self, side: Side) {
+    pub(in crate::project) fn show_split_zone(&mut self, side: Side) {
         self.tab_drag.zone = Some(side);
     }
 }

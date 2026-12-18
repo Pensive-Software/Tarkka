@@ -4,7 +4,8 @@
 use gpui::{App, AppContext, Context, Entity};
 use model::{RunKind, Runs};
 
-use super::{ProjectView, tabs::Tab};
+use super::tabs::Tab;
+use crate::project::ProjectView;
 use crate::terminal::RunLogView;
 
 impl ProjectView {
