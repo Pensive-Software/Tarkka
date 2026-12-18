@@ -20,7 +20,9 @@ impl Tarkka {
     /// The Run button for the `shown` project's saved configurations. In a repository that isn't
     /// trusted, running asks for trust.
     pub(super) fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
-        let choices: Vec<RunChoice> = run_configs(self.projects.read(cx), shown.id, cx)
+        let configs = run_configs(self.projects.read(cx), shown.id, cx);
+        let selected = chosen(&configs, shown.run_choice.as_ref());
+        let choices: Vec<RunChoice> = configs
             .into_iter()
             .map(|config| RunChoice {
                 name: config.name.into(),
@@ -28,7 +30,6 @@ impl Tarkka {
                 local: config.kind == RunKind::Local,
             })
             .collect();
-        let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
         let state = match self.shown_run(cx) {
             Some((RunStatus::Running { since }, now)) => RunState::Running {
                 elapsed: elapsed(now, since),
@@ -70,10 +71,11 @@ impl Tarkka {
     }
 
     /// The worktree shown, and the configuration its Run button runs.
-    fn shown_config(&self, cx: &App) -> Option<(std::path::PathBuf, RunConfig)> {
+    pub(super) fn shown_config(&self, cx: &App) -> Option<(std::path::PathBuf, RunConfig)> {
         let shown = self.screen.project()?;
-        let configs = run_configs(self.projects.read(cx), shown.id, cx);
-        let config = configs.into_iter().nth(shown.run_choice)?;
+        let mut configs = run_configs(self.projects.read(cx), shown.id, cx);
+        let index = chosen(&configs, shown.run_choice.as_ref())?;
+        let config = configs.swap_remove(index);
         Some((shown.view.read(cx).worktree().to_path_buf(), config))
     }
 
@@ -92,8 +94,10 @@ impl Tarkka {
         }
         let notice = match action {
             RunAction::Choose(index) => {
-                if let Some(shown) = self.screen.project_mut() {
-                    shown.run_choice = index;
+                let configs = run_configs(self.projects.read(cx), project, cx);
+                let choice = configs.into_iter().nth(index).map(|it| (it.kind, it.name));
+                if let (Some(shown), Some(choice)) = (self.screen.project_mut(), choice) {
+                    shown.run_choice = Some(choice);
                 }
                 cx.notify();
                 return;
@@ -137,4 +141,15 @@ impl Tarkka {
             .show(RunControl, notice, |this| &mut this.run_notice, cx);
         cx.notify();
     }
+}
+
+/// Where the configuration picked as `choice` is among `configs`, or the first while none is
+/// picked or the one picked is gone.
+fn chosen(configs: &[RunConfig], choice: Option<&(RunKind, String)>) -> Option<usize> {
+    let picked = choice.and_then(|(kind, name)| {
+        configs
+            .iter()
+            .position(|config| config.kind == *kind && config.name == *name)
+    });
+    picked.or((!configs.is_empty()).then_some(0))
 }
