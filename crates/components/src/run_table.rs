@@ -428,7 +428,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 rows.push(RunRow::Note {
                     icon: IconName::ShieldOff,
                     text: "tarkka isn't trusted, so these can't be changed".into(),
-                    action: Button::new("trust", "Trust tarkka")
+                    action: Button::new("trust", "Trust tarkka…")
                         .style(ButtonStyle::Secondary)
                         .small()
                         .into_any_element(),

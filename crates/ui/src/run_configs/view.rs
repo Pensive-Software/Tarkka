@@ -16,6 +16,7 @@ use theme::{ActiveTheme, Typeset};
 use super::{run_configs, set_local};
 use crate::{
     key_binding,
+    project::TrustWanted,
     text_input::{Changed, TextInput},
     view_callback, view_callback_with,
 };
@@ -55,6 +56,7 @@ pub(crate) struct Moved {
 }
 
 impl EventEmitter<Moved> for RunConfigsView {}
+impl EventEmitter<TrustWanted> for RunConfigsView {}
 
 struct Arriving {
     name: String,
@@ -350,19 +352,14 @@ impl RunConfigsView {
             .project(self.project)
             .map(|project| project.name.clone())
             .unwrap_or_default();
-        let trust = view_callback(cx, |view: &mut Self, _, cx| {
-            let project = view.project;
-            view.projects
-                .update(cx, |projects, cx| projects.set_trust(project, true, cx))
-                .detach();
-        });
+        let trust = view_callback(cx, |_: &mut Self, _, cx| cx.emit(TrustWanted));
         RunRow::Note {
             icon: IconName::ShieldOff,
             text: format!("{name} isn't trusted, so these can't be changed").into(),
             action: div()
                 .debug_selector(|| "trust-project".into())
                 .child(
-                    Button::new("trust", format!("Trust {name}"))
+                    Button::new("trust", format!("Trust {name}…"))
                         .style(ButtonStyle::Secondary)
                         .small()
                         .on_click(trust),
@@ -866,11 +863,13 @@ mod tests {
         cx.run_until_parked();
         drop(untrust);
         assert!(!can_change(cx));
-        let trust = cx
-            .debug_bounds("trust-project")
-            .expect("the row offers trust");
-        crate::test_support::click(cx, trust.center());
+        assert!(
+            cx.debug_bounds("trust-project").is_some(),
+            "the row offers trust"
+        );
+        let trust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, true, cx));
         cx.run_until_parked();
+        drop(trust);
         assert!(can_change(cx));
     }
 

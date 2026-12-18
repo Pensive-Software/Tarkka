@@ -36,6 +36,7 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
+    project::TrustWanted,
     rail_gear::GearClicked,
     run_configs::{Moved, RunConfigsView},
     smooth_scroll::SmoothScroll,
@@ -72,6 +73,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) enum SettingsEvent {
     /// Esc with nothing typed: back to the project.
     Close,
+    /// Something on a page can't change until the project is trusted. The window asks.
+    AskTrust,
 }
 
 /// A page within a category, by their places in the outline.
@@ -159,8 +162,9 @@ pub(crate) struct SettingsView {
     scope: Scope,
     /// The project's run configurations of each kind, which the Run pages list.
     run_configs: Vec<(RunKind, Entity<RunConfigsView>)>,
-    /// Sliding a configuration moved from one kind's table into the other's.
-    _run_moves: Vec<Subscription>,
+    /// Sliding a configuration moved from one kind's table into the other's, and asking the
+    /// window for trust when a table wants it.
+    _run_tables: Vec<Subscription>,
     search: Entity<TextInput>,
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
@@ -233,10 +237,10 @@ impl SettingsView {
                 })
             })
             .collect();
-        let run_moves = run_configs
+        let run_tables = run_configs
             .iter()
-            .map(|(_, view)| {
-                cx.subscribe(view, |settings: &mut Self, _, moved: &Moved, cx| {
+            .flat_map(|(_, view)| {
+                let moves = cx.subscribe(view, |settings: &mut Self, _, moved: &Moved, cx| {
                     let to = settings
                         .run_configs
                         .iter()
@@ -244,7 +248,11 @@ impl SettingsView {
                     if let Some((_, to)) = to {
                         to.update(cx, |to, cx| to.arrive(moved, cx));
                     }
-                })
+                });
+                let trust = cx.subscribe(view, |_, _, _: &TrustWanted, cx| {
+                    cx.emit(SettingsEvent::AskTrust)
+                });
+                [moves, trust]
             })
             .collect();
         let search = cx.new(|cx| {
@@ -275,7 +283,7 @@ impl SettingsView {
             focus_handle: cx.focus_handle(),
             scope: Scope::Everywhere,
             run_configs,
-            _run_moves: run_moves,
+            _run_tables: run_tables,
             project,
             search,
             menus: Popover::default(),
