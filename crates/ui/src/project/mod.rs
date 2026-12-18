@@ -22,6 +22,7 @@ pub(crate) mod merge_commits;
 mod mocks;
 mod new_file;
 mod reconcile;
+mod run_logs;
 mod side_panel;
 mod split;
 mod stash;

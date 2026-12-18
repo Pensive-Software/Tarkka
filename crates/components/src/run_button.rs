@@ -1,6 +1,7 @@
 //! The title bar's Run button: a split button that runs the chosen configuration, with a chevron
 //! that asks to open a picker for another. While it runs, stop and restart take play's and the
-//! chevron's places. After a failed run, a log segment appears and the outline turns red.
+//! chevron's places. Once a configuration has run, a log segment opens its log, drawn red with
+//! the outline after a failed run.
 
 use std::rc::Rc;
 
@@ -15,11 +16,14 @@ use crate::{
 /// Where the last run got to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunState {
+    /// Not run yet, so there's no log.
     Idle,
     /// Running for `elapsed`, such as 0:42.
     Running {
         elapsed: SharedString,
     },
+    /// Finished or stopped.
+    Ended,
     Failed,
 }
 
@@ -260,12 +264,16 @@ impl RenderOnce for RunButton {
                 },
                 &self.on_action,
             ));
-        let log = failed.then(|| {
+        let log = (self.state != RunState::Idle).then(|| {
             segment("log")
                 .child(
                     Icon::new(IconName::ScrollText)
                         .exact_size(dp(13.))
-                        .color(colors.diff_removed),
+                        .color(if failed {
+                            colors.diff_removed
+                        } else {
+                            colors.text_muted
+                        }),
                 )
                 .on_click(act(RunAction::OpenLog, &self.on_action))
         });
@@ -291,6 +299,9 @@ impl RenderOnce for RunButton {
         };
         let button = div()
             .id("run")
+            .when(failed, |button| {
+                button.debug_selector(|| "run-failed".into())
+            })
             .relative()
             .flex()
             .flex_none()
@@ -359,6 +370,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 elapsed: "0:42".into(),
                             },
                         ),
+                        ("Ended", RunState::Ended),
                         ("Failed", RunState::Failed),
                     ]
                     .map(|(label, state)| {
@@ -384,7 +396,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 680.),
+        .size(800., 760.),
         mock::Mock::component("run_button", "picker", || {
             crate::Gallery::new("RunButton")
                 .section(
