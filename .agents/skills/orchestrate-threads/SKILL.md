@@ -33,7 +33,7 @@ Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on
 
 Read the diff and any changed mocks yourself. Check the thread's claims against CI, including which platforms the run built. Send feedback only when you want a change. Before you call something a bug, reproduce it.
 
-You approve a PR when you've read its current head, want no changes and its checks pass. Mark it ready for review then. Review a later push again, and put the PR back in draft if you want a change.
+You approve a PR when you've read its current head, want no changes and its checks pass. Mark it ready for review then. If checks are still running once you've read the head and want no changes, wait on them in the same turn and mark it ready when they pass. Don't leave that to the recurring check. Review a later push again, and put the PR back in draft if you want a change.
 
 ## After a merge
 
