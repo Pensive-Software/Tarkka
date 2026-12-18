@@ -66,6 +66,7 @@ pub enum IconName {
     Minus,
     Palette,
     PanelLeft,
+    Pencil,
     Play,
     Plus,
     RefreshCw,
