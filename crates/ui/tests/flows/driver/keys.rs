@@ -19,6 +19,8 @@ pub enum Key {
     Up,
     Down,
     NextTab,
+    /// In a project, the Files panel's filter.
+    FilterFiles,
     /// In the palette, a branch named after what's typed.
     CreateBranch,
     /// In the palette, the selected row's other action, such as showing a setting in Settings.
@@ -46,6 +48,7 @@ impl Key {
             Key::Up => "up",
             Key::Down => "down",
             Key::NextTab => "tab",
+            Key::FilterFiles => "secondary-p",
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",

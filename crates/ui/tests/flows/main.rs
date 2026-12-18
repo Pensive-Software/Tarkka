@@ -4,6 +4,7 @@
 mod branches;
 mod changes;
 mod driver;
+mod focus;
 mod making;
 mod menus;
 #[cfg(feature = "mocks")]

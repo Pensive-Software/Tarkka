@@ -212,6 +212,15 @@ impl Tarkka {
         })
         .detach();
         cx.subscribe(&projects, Self::made).detach();
+        let focus_handle = cx.focus_handle();
+        // A click on the root view itself, such as on the title bar, focuses it, and the keys
+        // bound in what it shows would go unheard.
+        cx.on_focus(&focus_handle, window, |tarkka, window, cx| {
+            if !tarkka.in_mocks() {
+                tarkka.focus_shown_view(window, cx);
+            }
+        })
+        .detach();
         Self {
             projects,
             screen: Screen::Landing,
@@ -228,7 +237,7 @@ impl Tarkka {
             #[cfg(feature = "mocks")]
             mocks: None,
             fades_in: false,
-            focus_handle: cx.focus_handle(),
+            focus_handle,
             _subscription: subscription,
         }
     }
@@ -619,14 +628,25 @@ impl Tarkka {
 
     /// Focuses what the window shows: Settings, the project, or the landing screen's palette.
     fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus_shown_view(window, cx) {
+            self.open_palette(None, window, cx);
+        }
+    }
+
+    /// Focuses the trust dialog, Settings or the project, whichever the window shows on top, or
+    /// returns false when it shows none of them.
+    fn focus_shown_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.asking_trust(cx).is_some() {
-            return self.focus_trust_dialog(window, cx);
+            self.focus_trust_dialog(window, cx);
+            return true;
         }
-        match (&self.settings, &self.screen) {
-            (Some(settings), _) => window.focus(&settings.view.focus_handle(cx), cx),
-            (None, Screen::Project(shown)) => window.focus(&shown.view.focus_handle(cx), cx),
-            (None, Screen::Launching(_) | Screen::Landing) => self.open_palette(None, window, cx),
-        }
+        let focus = match (&self.settings, &self.screen) {
+            (Some(settings), _) => settings.view.focus_handle(cx),
+            (None, Screen::Project(shown)) => shown.view.focus_handle(cx),
+            (None, Screen::Launching(_) | Screen::Landing) => return false,
+        };
+        window.focus(&focus, cx);
+        true
     }
 
     fn on_palette_event(
