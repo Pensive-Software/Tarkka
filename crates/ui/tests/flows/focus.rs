@@ -3,8 +3,8 @@ use model::fixtures::TARKKA;
 
 use crate::driver::{App, Area, Key, Window};
 
-/// A click on the title bar, with whatever closes what it opened.
-type Click = fn(&mut Window);
+/// A click or keys that open something, with whatever closes it again.
+type Visit = fn(&mut Window);
 
 /// Clicks the title bar's empty middle, which drags the window.
 fn click_empty_title_bar(window: &mut Window) {
@@ -12,7 +12,7 @@ fn click_empty_title_bar(window: &mut Window) {
 }
 
 /// The title bar's clicks that close what they open, then Run, which leaves a run going.
-fn title_bar_clicks() -> [(&'static str, Click); 4] {
+fn title_bar_clicks() -> [(&'static str, Visit); 4] {
     [
         ("the Run picker closed by Escape", |window| {
             window.click("run-pick");
@@ -63,11 +63,48 @@ fn a_click_on_the_title_bar_leaves_the_focus_in_the_terminal(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn a_click_on_the_title_bar_leaves_the_focus_in_the_landing_palette(cx: &mut TestAppContext) {
+fn a_click_on_empty_landing_space_leaves_the_focus_in_the_palette(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_landing();
     window.activate();
-    click_empty_title_bar(&mut window);
+    window.click_at_pixels(16., 400.);
     assert!(window.focus_is_in(Area::Palette));
+}
+
+/// The palette, and a title bar menu, each closed by the keyboard and by a click.
+fn palette_and_menus() -> [(&'static str, Visit); 4] {
+    [
+        ("the palette closed by Escape", |window| {
+            window.press(Key::OpenPalette);
+            window.press(Key::Dismiss);
+        }),
+        ("the palette closed by a click beside it", |window| {
+            window.press(Key::OpenPalette);
+            window.click_at_pixels(16., 400.);
+        }),
+        ("the Branch menu closed by Escape", |window| {
+            window.click("branch");
+            window.press(Key::Dismiss);
+        }),
+        ("the Branch menu closed by a click on its crumb", |window| {
+            window.click("branch");
+            window.click("branch");
+        }),
+    ]
+}
+
+#[gpui::test]
+fn the_palette_and_the_title_bar_menus_give_the_focus_back_when_they_close(
+    cx: &mut TestAppContext,
+) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.click("content");
+    for (closed, visit) in palette_and_menus() {
+        visit(&mut window);
+        assert!(
+            window.focus_is_in(Area::Editor),
+            "{closed} left the focus outside the editor"
+        );
+    }
 }
 
 #[gpui::test]

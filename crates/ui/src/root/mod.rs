@@ -28,7 +28,7 @@ use gpui::{
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
-use screen::{Launch, Screen, ShownSettings};
+use screen::{Launch, OpenedPalette, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
@@ -337,7 +337,7 @@ impl Tarkka {
     fn palette_open(&self) -> bool {
         self.screen
             .project()
-            .is_some_and(|shown| shown.palette_open)
+            .is_some_and(|shown| shown.palette.is_some())
     }
 
     /// Opens the palette on `tab`, or on the tab the `palette.open_on` setting names. On the
@@ -350,7 +350,10 @@ impl Tarkka {
         self.land();
         let overlay = match self.screen.project_mut() {
             Some(shown) => {
-                shown.palette_open = true;
+                if shown.palette.is_none() {
+                    let previous = window.focused(cx).map(|focus| focus.downgrade());
+                    shown.palette = Some(OpenedPalette { previous });
+                }
                 true
             }
             None => {
@@ -599,12 +602,23 @@ impl Tarkka {
         .detach();
     }
 
+    /// Closes the palette over the project. The focus goes back to what had it before it opened,
+    /// or to what the window shows when that's no longer drawn there.
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen.project().is_none() {
             return;
         }
-        self.screen.close_palette();
-        self.focus_content(window, cx);
+        let opened = self.screen.close_palette();
+        let previous = opened.and_then(|opened| opened.previous?.upgrade());
+        let content = self.content_focus(cx);
+        let back = previous.filter(|previous| {
+            self.asking_trust(cx).is_none()
+                && content.is_some_and(|content| content.contains(previous, window))
+        });
+        match back {
+            Some(back) => window.focus(&back, cx),
+            None => self.focus_content(window, cx),
+        }
         cx.notify();
     }
 
@@ -626,10 +640,18 @@ impl Tarkka {
         if self.asking_trust(cx).is_some() {
             return self.focus_trust_dialog(window, cx);
         }
+        match self.content_focus(cx) {
+            Some(content) => window.focus(&content, cx),
+            None => self.open_palette(None, window, cx),
+        }
+    }
+
+    /// The focus of Settings or the project, whichever the window shows.
+    fn content_focus(&self, cx: &App) -> Option<FocusHandle> {
         match (&self.settings, &self.screen) {
-            (Some(settings), _) => window.focus(&settings.view.focus_handle(cx), cx),
-            (None, Screen::Project(shown)) => window.focus(&shown.view.focus_handle(cx), cx),
-            (None, Screen::Launching(_) | Screen::Landing) => self.open_palette(None, window, cx),
+            (Some(settings), _) => Some(settings.view.focus_handle(cx)),
+            (None, Screen::Project(shown)) => Some(shown.view.focus_handle(cx)),
+            (None, Screen::Launching(_) | Screen::Landing) => None,
         }
     }
 
@@ -1017,6 +1039,10 @@ impl Render for Tarkka {
             .flex_col()
             .size_full()
             .track_focus(&self.focus_handle)
+            // A click on nothing that takes the focus, such as the title bar or the landing
+            // screen around the palette, leaves it where it was, so what was typed in keeps its
+            // keys.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(popover::close_on_escape(cx))
             .bg(theme.colors.surface_app)
             .text_color(theme.colors.text)
