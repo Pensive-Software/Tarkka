@@ -437,6 +437,9 @@ impl RenderOnce for TitleBar {
         });
 
         div()
+            // A click on the bar leaves the keyboard focus where it was, as a toolbar does, so
+            // what was typed in keeps its keys.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .flex()
             .flex_none()
             .items_center()
