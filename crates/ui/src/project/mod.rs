@@ -26,6 +26,7 @@ mod run_logs;
 mod side_panel;
 mod split;
 mod stash;
+mod tab_drag;
 mod tab_menu;
 pub(crate) mod tab_options;
 mod tabs;
@@ -63,6 +64,7 @@ use self::{
     files_panel::FilesPanel,
     half::Half,
     split::Split,
+    tab_drag::TabDrag,
     tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId},
@@ -257,6 +259,7 @@ pub struct ProjectView {
     split: Option<Split>,
     /// Whether the halves joined since the focus was last lost, which takes it to what's left.
     joined: bool,
+    tab_drag: TabDrag,
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
@@ -351,6 +354,7 @@ impl ProjectView {
             half,
             split: None,
             joined: false,
+            tab_drag: TabDrag::default(),
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
@@ -1417,7 +1421,7 @@ mod tests {
         fixtures::{self, FailingRead, FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT},
     };
 
-    use super::{tree_menu::TreeMenu, *};
+    use super::{split::Side, tree_menu::TreeMenu, *};
     use crate::{
         popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
     };
@@ -1731,7 +1735,9 @@ mod tests {
             view.update(cx, |view, cx| view.select(key, None, cx));
         }
         cx.run_until_parked();
-        view.update_in(cx, |view, window, cx| view.split_tab(0, false, window, cx));
+        view.update_in(cx, |view, window, cx| {
+            view.split_tab(0, Side::Right, window, cx)
+        });
         view.update(cx, |view, cx| view.show_panel(Panel::Files, cx));
         let modes = view.update(cx, |view, cx| {
             let mut modes = Vec::new();

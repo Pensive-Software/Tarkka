@@ -6,6 +6,7 @@ use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, Window, div, 
 
 use super::{
     ProjectView,
+    split::Side,
     tabs::{Tab, TabId},
 };
 use crate::{
@@ -129,9 +130,9 @@ impl ProjectView {
                 self.close_tabs_by_hand(|tab, _| right.contains(&tab.id()), window, cx)
             }
             Item::CloseSaved => self.close_tabs_by_hand(|tab, cx| !unsaved(tab, cx), window, cx),
-            Item::SplitRight => self.split_tab(at, false, window, cx),
-            Item::SplitDown => self.split_tab(at, true, window, cx),
-            Item::MoveToTheOtherHalf => self.move_to_other_half(at, window, cx),
+            Item::SplitRight => self.split_tab(at, Side::Right, window, cx),
+            Item::SplitDown => self.split_tab(at, Side::Bottom, window, cx),
+            Item::MoveToTheOtherHalf => self.move_to_other_half(at, None, window, cx),
             Item::CopyPath => {
                 if let TabId::File(key) = on {
                     let path = key.path.display().to_string();

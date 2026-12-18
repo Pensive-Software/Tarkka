@@ -239,10 +239,26 @@ impl Tabs {
 
     /// Adds `tab` at the end of the row and selects it.
     pub fn push(&mut self, tab: Tab) -> usize {
-        self.open.push(tab);
-        let index = self.open.len() - 1;
+        self.insert(self.open.len(), tab)
+    }
+
+    /// Adds `tab` at `index` in the row, or at its end if that's past it, and selects it.
+    pub fn insert(&mut self, index: usize, tab: Tab) -> usize {
+        let index = index.min(self.open.len());
+        self.open.insert(index, tab);
         self.select(index);
         index
+    }
+
+    /// Moves the tab at `from` to `to`, its place among the others, and keeps which tab is
+    /// selected. Returns where it went, which is the end of the row when `to` is past it.
+    pub fn move_to(&mut self, from: usize, to: usize) -> usize {
+        let selected = self.selected().map(Tab::id);
+        let tab = self.open.remove(from);
+        let to = to.min(self.open.len());
+        self.open.insert(to, tab);
+        self.selected = selected.and_then(|id| self.position(&id));
+        to
     }
 
     /// Adds `other`'s tabs at the end of the row, as selected before any of these, and keeps
@@ -330,6 +346,35 @@ mod tests {
         tabs.close(0);
         assert_eq!(names(&tabs), ["b", "c"]);
         assert_eq!(selected(&tabs).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_moved_tab_takes_its_place_among_the_others_and_the_selection_stays() {
+        let mut tabs = Tabs::default();
+        for name in ["a", "b", "c", "d"] {
+            tabs.push(file(name));
+        }
+        tabs.select(1);
+        tabs.move_to(0, 2);
+        assert_eq!(names(&tabs), ["b", "c", "a", "d"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+        tabs.move_to(3, 0);
+        assert_eq!(names(&tabs), ["d", "b", "c", "a"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn an_inserted_tab_goes_at_its_place_and_is_selected() {
+        let mut tabs = Tabs::default();
+        for name in ["a", "b"] {
+            tabs.push(file(name));
+        }
+        tabs.insert(1, file("c"));
+        tabs.insert(9, file("d"));
+        assert_eq!(names(&tabs), ["a", "c", "b", "d"]);
+        assert_eq!(selected(&tabs).as_deref(), Some("d"));
+        tabs.close(3);
+        assert_eq!(selected(&tabs).as_deref(), Some("c"));
     }
 
     #[test]

@@ -17,6 +17,7 @@ use super::{
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
     side_panel::NARROWEST,
+    split::Side,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
@@ -477,6 +478,17 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // A tab dragged to the right edge of the main view lights the half dropping it would make.
+        mock_window::mock("project", "split_zone", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    open_tabs(view, 3, 1, cx);
+                    view.show_split_zone(Side::Right);
+                },
+                window,
+                cx,
+            )
+        }),
         // A lone tab has nothing to split from.
         mock_window::mock("project", "tab_menu_alone", |window, cx| {
             framed(
@@ -788,7 +800,8 @@ fn split_log(
 ) {
     open_tabs(view, 3, 1, cx);
     open_log(view, cx);
-    view.split_tab(3, down, window, cx);
+    let side = if down { Side::Bottom } else { Side::Right };
+    view.split_tab(3, side, window, cx);
 }
 
 /// Runs `cargo run` as the sample's tarkka configuration and opens its log.
@@ -810,7 +823,7 @@ fn split_terminal(view: &mut ProjectView, window: &mut Window, cx: &mut Context<
     terminal.update(cx, |terminal, cx| {
         terminal.write(b"cargo test palette\r", cx)
     });
-    view.split_tab(3, false, window, cx);
+    view.split_tab(3, Side::Right, window, cx);
 }
 
 /// The tarkka project's window on the sample changes, with its view set up by `setup`.
