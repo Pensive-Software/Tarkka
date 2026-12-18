@@ -38,9 +38,10 @@ You approve a PR when you've read its current head, want no changes and its chec
 ## After a merge
 
 1. Mark the ticket done.
-2. Check every other open PR against the new default branch with `git merge-tree`. Tell each thread that conflicts to merge the default branch in with a merge commit.
-3. When a lane ends, have the thread release its worktree and delete its merged local branch, then settle the thread. Leave branches on the remote alone and never ask the user about them.
-4. Start the next queued ticket in the free slot.
+2. Compare the PR's merged head with the branch's head on the remote. If the branch has commits past it, they didn't land. Tell the thread to open a new PR for them.
+3. Check every other open PR against the new default branch with `git merge-tree`. Tell each thread that conflicts to merge the default branch in with a merge commit.
+4. When a lane ends, have the thread release its worktree and delete its merged local branch, then settle the thread. Leave branches on the remote alone and never ask the user about them.
+5. Start the next queued ticket in the free slot.
 
 ## Reporting
 
