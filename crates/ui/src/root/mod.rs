@@ -419,8 +419,8 @@ impl Tarkka {
                 Some(shown) => {
                     let shown = shown.view.read(cx);
                     (
-                        Some(shown.panel_width()),
-                        (!new_project).then(|| shown.panel()),
+                        Some(shown.panel_width(cx)),
+                        (!new_project).then(|| shown.panel(cx)),
                     )
                 }
                 None => (None, None),
@@ -432,7 +432,7 @@ impl Tarkka {
                 )]
                 let mut view = ProjectView::new(projects, project, worktree.clone(), window, cx);
                 if let Some(width) = width {
-                    view.set_panel_width(width);
+                    view.set_panel_width(width, cx);
                 }
                 if let Some(panel) = panel {
                     view.show_panel(panel, cx);
