@@ -690,6 +690,8 @@ mod tests {
 
     #[gpui::test]
     fn leaving_a_mock_puts_back_the_settings_it_changed(cx: &mut TestAppContext) {
+        // Every mock, the whole windows among them, since those change density and zoom.
+        crate::test_support::allow_whole_window();
         crate::test_support::init(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
             let browser = cx.new(MockBrowser::new);

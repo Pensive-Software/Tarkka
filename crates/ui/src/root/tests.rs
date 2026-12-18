@@ -2,7 +2,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use model::fixtures::{self, HARBOR, TARKKA};
 
 use super::*;
-use crate::test_support::init;
+use crate::test_support::{allow_whole_window, init};
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |tarkka, _| tarkka.palette_open())
@@ -18,6 +18,7 @@ fn input_focused(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     reason = "a flow draws between switching project and opening the palette"
 )]
 fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppContext) {
+    allow_whole_window();
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
     let (view, cx) =
@@ -39,6 +40,7 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
     reason = "no input moves focus out of an open palette and leaves it open"
 )]
 fn escape_closes_the_palette_wherever_focus_is(cx: &mut TestAppContext) {
+    allow_whole_window();
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
     let (view, cx) =

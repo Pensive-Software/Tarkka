@@ -199,6 +199,8 @@ impl Tarkka {
 
     /// A window that shows nothing yet.
     fn blank(projects: Entity<Projects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(test)]
+        crate::test_support::check_whole_window();
         let palette = cx.new(|cx| PaletteView::new(projects.clone(), cx));
         let notices = cx.new(|cx| NoticeOverlay::new(window, cx));
         cx.observe(&notices, |_, _, cx| cx.notify()).detach();

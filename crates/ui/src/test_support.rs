@@ -1,6 +1,6 @@
 //! The set-up, windows and input that ui's tests share.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::Cell, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
     AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
@@ -15,6 +15,26 @@ use crate::{
     project::{Panel, ProjectView},
     settings::SettingsView,
 };
+
+thread_local! {
+    static WHOLE_WINDOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lets the test on this thread build the whole window, which only flows do otherwise. Clippy
+/// catches a test that calls `Tarkka::new`, and [`check_whole_window`] one that gets there
+/// through a mock or a function that opens a window.
+pub(crate) fn allow_whole_window() {
+    WHOLE_WINDOW.set(true);
+}
+
+/// Fails a test that builds the whole window without [`allow_whole_window`].
+pub(crate) fn check_whole_window() {
+    assert!(
+        WHOLE_WINDOW.get(),
+        "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests \
+         build the smaller view they test"
+    );
+}
 
 /// The theme, keys and settings, set up as the app sets them up.
 pub(crate) fn init(cx: &mut TestAppContext) {
