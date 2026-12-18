@@ -62,7 +62,7 @@ pub use language_server::{
 pub use load::Load;
 pub use notice::{FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
-pub use project_file::{PROJECT_FILE, ProjectFile, RunConfig};
+pub use project_file::{PROJECT_FILE, ProjectFile, RunConfig, RunKind};
 pub use projects::{
     Amended, Branch, Discarded, Finished, GitWork, Opened, Opening, Operation, PROJECT_THEMES,
     Project, ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, Tracking, Trust,

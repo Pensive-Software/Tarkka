@@ -753,7 +753,7 @@ fn split_log(
 /// Runs `cargo run` as the sample's tarkka configuration and opens its log.
 fn open_log(view: &mut ProjectView, cx: &mut Context<ProjectView>) {
     crate::terminal::mocks::sample_run("cargo run", cx);
-    view.show_run_log("tarkka", cx);
+    view.show_run_log(model::RunKind::Project, "tarkka", cx);
 }
 
 /// Opens three uncommitted files, then a terminal on the sample shell with a command typed, and

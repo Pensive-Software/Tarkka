@@ -43,6 +43,8 @@ pub enum RunAction {
 pub struct RunChoice {
     pub name: SharedString,
     pub command: SharedString,
+    /// The user's own, which the picker lists under Local after the project's.
+    pub local: bool,
 }
 
 #[derive(IntoElement)]
@@ -138,8 +140,9 @@ impl RenderOnce for RunButton {
             }
         };
         let menu = opened.map(|opened| {
-            let mut rows: Vec<AnyElement> = vec![menu_section("Saved", cx)];
+            let mut rows: Vec<AnyElement> = Vec::new();
             if self.choices.is_empty() {
+                rows.push(menu_section("Saved", cx));
                 rows.push(
                     div()
                         .px_2()
@@ -152,7 +155,13 @@ impl RenderOnce for RunButton {
                 );
             }
             let count = self.choices.len();
+            let mut section = None;
             for (index, choice) in self.choices.into_iter().enumerate() {
+                if section != Some(choice.local) {
+                    section = Some(choice.local);
+                    let name = if choice.local { "Local" } else { "Project" };
+                    rows.push(menu_section(name, cx));
+                }
                 let hovered = opened.highlighted == Some(index);
                 let leading = if self.selected == Some(index) {
                     Leading::Check
@@ -344,16 +353,19 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
 
     fn choices() -> Vec<RunChoice> {
         [
-            ("tarkka", "cargo run"),
+            ("tarkka", "cargo run", false),
             (
                 "demo",
                 "cargo run -p tarkka --features demo -- --size 1280x800",
+                false,
             ),
-            ("mocks", "cargo mocks"),
+            ("mocks", "cargo mocks", false),
+            ("trace", "RUST_LOG=debug cargo run", true),
         ]
-        .map(|(name, command)| RunChoice {
+        .map(|(name, command, local)| RunChoice {
             name: name.into(),
             command: command.into(),
+            local,
         })
         .into()
     }
@@ -412,6 +424,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 400.),
+        .size(800., 480.),
     ]
 }
