@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
-    AppContext, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
     point,
 };
 use model::{
@@ -14,6 +14,7 @@ use model::{
 use crate::{
     project::{Panel, ProjectView},
     root::Tarkka,
+    settings::SettingsView,
 };
 
 /// The theme, keys and settings, set up as the app sets them up.
@@ -49,6 +50,20 @@ pub(crate) fn show_changes(tarkka: &Entity<Tarkka>, cx: &mut VisualTestContext) 
         let project = tarkka.project_view().expect("the window shows a project");
         project.update(cx, |project, cx| project.show_panel(Panel::Changes, cx));
     });
+}
+
+/// Settings in a window of their own, opened from the sample tarkka project in `projects`.
+pub(crate) fn settings_window(
+    projects: Entity<Projects>,
+    cx: &mut TestAppContext,
+) -> (Entity<SettingsView>, &mut VisualTestContext) {
+    let project = Some((fixtures::TARKKA.0, "tarkka".into()));
+    let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(project, projects, cx));
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
+    cx.run_until_parked();
+    (view, cx)
 }
 
 /// Lets `duration` pass a frame at a time, as a 120 Hz display would draw it. Tests have no

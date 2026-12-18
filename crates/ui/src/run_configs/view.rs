@@ -621,6 +621,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::settings::Place;
 
     fn config(name: &str, command: &str, kind: RunKind) -> RunConfig {
         RunConfig {
@@ -694,13 +695,15 @@ mod tests {
         cx.add_window_view(|_, cx| RunConfigsView::new(projects, TARKKA, RunKind::Local, cx))
     }
 
-    /// Settings open on Run in a window on tarkka, `local` being the user's settings for it, and
-    /// the tables of both kinds.
+    /// Settings open on Run, `local` being the user's settings for tarkka, and the tables of
+    /// both kinds.
     fn run_page<'a>(
         local: &str,
         cx: &'a mut TestAppContext,
     ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
-        run_page_in(crate::test_support::tarkka_window(cx), local)
+        crate::test_support::init(cx);
+        let projects = cx.new(|cx| fixtures::projects(cx));
+        run_page_of(projects, local, cx)
     }
 
     /// [`run_page`] on the sample projects as `git` reads them.
@@ -711,21 +714,24 @@ mod tests {
     ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
         crate::test_support::init(cx);
         let projects = cx.new(|_| fixtures::trusting(git));
-        run_page_in(crate::test_support::tarkka_window_on(projects, cx), local)
+        projects
+            .update(cx, |projects, cx| projects.read_run_configs(TARKKA, cx))
+            .detach();
+        run_page_of(projects, local, cx)
     }
 
-    fn run_page_in<'a>(
-        (root, cx): (Entity<crate::root::Tarkka>, &'a mut VisualTestContext),
+    fn run_page_of<'a>(
+        projects: Entity<Projects>,
         local: &str,
+        cx: &'a mut TestAppContext,
     ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
-        cx.update(|_, cx| Settings::load_project(TARKKA.0, local, cx));
-        root.update_in(cx, |tarkka, window, cx| {
-            let place = crate::settings::Place::Category(&super::super::CATEGORY);
-            tarkka.open_settings_at(place, window, cx);
+        cx.update(|cx| Settings::load_project(TARKKA.0, local, cx));
+        let (settings, cx) = crate::test_support::settings_window(projects, cx);
+        settings.update(cx, |view, cx| {
+            view.jump_to_place(Place::Category(&super::super::CATEGORY), cx)
         });
         cx.run_until_parked();
-        let tables = root.read_with(cx, |tarkka, cx| {
-            let settings = tarkka.settings_view().unwrap().read(cx);
+        let tables = settings.read_with(cx, |settings, _| {
             RunKind::ALL.map(|kind| settings.run_configs_view(kind).unwrap())
         });
         (tables, cx)

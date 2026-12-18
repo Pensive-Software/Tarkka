@@ -1019,20 +1019,13 @@ mod tests {
     use super::*;
     use crate::{
         smooth_scroll::WHEEL_GLIDE,
-        test_support::{init, run_frames},
+        test_support::{self, init, run_frames},
     };
 
-    /// Settings on their own in a window, opened from the sample tarkka project.
     fn settings_window(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualTestContext) {
         init(cx);
         let projects = cx.new(|cx| fixtures::projects(cx));
-        let project = Some((TARKKA.0, "tarkka".into()));
-        let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(project, projects, cx));
-        view.update_in(cx, |view, window, cx| {
-            window.focus(&view.focus_handle(cx), cx)
-        });
-        cx.run_until_parked();
-        (view, cx)
+        test_support::settings_window(projects, cx)
     }
 
     /// A category only a project lists, and one after it that every scope lists, so it sits at a
