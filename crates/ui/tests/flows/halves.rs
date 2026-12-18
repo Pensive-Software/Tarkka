@@ -1,7 +1,7 @@
-use gpui::{Pixels, Point, TestAppContext, point, px};
+use gpui::{Pixels, Point, TestAppContext, point};
 use model::fixtures::{TARKKA, TARKKA_ROOT};
 
-use crate::driver::{App, Area, Key, Window};
+use crate::driver::{App, Area, Key, Window, px};
 
 /// The first four uncommitted files of the tarkka sample, as their tabs name them. A terminal's
 /// tab is named for its shell, zsh in the sample.

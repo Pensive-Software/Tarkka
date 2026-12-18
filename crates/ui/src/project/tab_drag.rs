@@ -165,9 +165,10 @@ fn side_at(bounds: Bounds<Pixels>, pointer: Point<Pixels>) -> Option<Side> {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, px, size};
+    use gpui::{point, size};
 
     use super::*;
+    use crate::test_support::px;
 
     #[test]
     fn the_outer_fifth_of_each_edge_splits_toward_it() {

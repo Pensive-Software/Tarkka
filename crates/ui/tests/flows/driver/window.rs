@@ -8,7 +8,7 @@ use gpui::{
 };
 use theme::ActiveTheme as _;
 
-use super::Key;
+use super::{Key, px};
 
 pub struct Window {
     cx: VisualTestContext,
@@ -119,15 +119,13 @@ impl Window {
     /// Clicks `selector` `x`, `y` pixels in from its top left corner.
     pub fn click_inside(&mut self, selector: &str, x: f32, y: f32) {
         let bounds = self.bounds(selector);
-        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
-        let at = bounds.origin + point(gpui::px(x), gpui::px(y));
+        let at = bounds.origin + point(px(x), px(y));
         self.click_at(at);
     }
 
     /// Clicks at `x`, `y` in window pixels, such as on an empty part of the window.
     pub fn click_at_pixels(&mut self, x: f32, y: f32) {
-        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
-        let at = point(gpui::px(x), gpui::px(y));
+        let at = point(px(x), px(y));
         self.click_at(at);
     }
 
@@ -218,10 +216,7 @@ impl Window {
             click_count: 1,
             first_mouse: false,
         }));
-        self.move_to(
-            at + point(gpui::px(5.), gpui::px(0.)),
-            Some(MouseButton::Left),
-        );
+        self.move_to(at + point(px(5.), px(0.)), Some(MouseButton::Left));
     }
 
     /// Carries what's held to `at`, still holding it.
@@ -277,11 +272,7 @@ impl Window {
 
     /// Makes the window `width` by `height` window pixels.
     pub fn resize(&mut self, width: f32, height: f32) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a window's size is in window pixels"
-        )]
-        let size = gpui::size(gpui::px(width), gpui::px(height));
+        let size = gpui::size(px(width), px(height));
         self.cx.simulate_resize(size);
         self.settle();
     }
