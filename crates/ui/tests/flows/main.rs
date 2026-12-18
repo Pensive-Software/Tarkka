@@ -9,5 +9,6 @@ mod palette;
 mod pushes;
 mod runs;
 mod settings;
+mod terminals;
 mod trust;
 mod windows;

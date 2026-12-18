@@ -28,3 +28,41 @@ fn the_gear_in_settings_goes_back_to_the_project(cx: &mut TestAppContext) {
     assert!(!window.shows("settings-page"));
     assert!(window.shows("project:tarkka"));
 }
+
+#[gpui::test]
+fn escape_closes_a_settings_menu_in_the_palette_before_the_palette(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    window.activate();
+    window.press(Key::OpenPalette);
+    window.type_text("theme");
+    window.click("select:theme");
+    assert!(window.focus_is_in(Area::Menu));
+
+    window.press(Key::Dismiss);
+    assert!(!window.focus_is_in(Area::Menu));
+    assert!(
+        window.shows("palette"),
+        "Escape closed the palette with the menu"
+    );
+    assert!(window.focus_is_in(Area::Palette));
+    window.press(Key::Dismiss);
+    assert!(!window.shows("palette"));
+}
+
+#[gpui::test]
+fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    window.activate();
+    window.press(Key::OpenSettings);
+    window.click("select:theme");
+    assert!(window.focus_is_in(Area::Menu));
+
+    window.press(Key::Dismiss);
+    assert!(!window.focus_is_in(Area::Menu));
+    assert!(
+        window.shows("settings-page"),
+        "Escape closed Settings with the menu"
+    );
+    window.press(Key::Dismiss);
+    assert!(!window.shows("settings-page"));
+}

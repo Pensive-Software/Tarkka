@@ -1,10 +1,8 @@
-use std::sync::Arc;
-
 use gpui::{TestAppContext, VisualTestContext};
-use model::fixtures::{self, HARBOR};
+use model::fixtures::HARBOR;
 
 use super::*;
-use crate::{popover::PopoverHost, test_support::tarkka_window};
+use crate::test_support::tarkka_window;
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |tarkka, _| tarkka.palette_open())
@@ -166,103 +164,4 @@ fn the_mock_browser_opens_a_mock_and_puts_the_app_back(cx: &mut TestAppContext) 
         project.focus_handle(cx).is_focused(window)
     });
     assert!(project_focused);
-}
-
-fn menu_open<K: 'static, V: PopoverHost<K>>(view: &Entity<V>, cx: &mut VisualTestContext) -> bool {
-    view.update(cx, |view, _| view.popover().key().is_some())
-}
-
-/// A window on the tarkka sample that reports focus changes, as one the user is looking at.
-fn active_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
-    (view, cx)
-}
-
-#[gpui::test]
-fn escape_closes_a_settings_menu_in_the_palette_before_the_palette(cx: &mut TestAppContext) {
-    let (view, cx) = active_window(cx);
-    cx.dispatch_action(OpenPalette);
-    cx.simulate_input("theme");
-    let palette = view.read_with(cx, |tarkka, _| tarkka.palette.clone());
-    palette.update_in(cx, |palette, window, cx| {
-        palette.open_popover("theme", window, cx)
-    });
-    cx.run_until_parked();
-    assert!(menu_open(&palette, cx));
-
-    cx.simulate_keystrokes("escape");
-    assert!(!menu_open(&palette, cx));
-    assert!(
-        palette_open(&view, cx),
-        "Escape closed the palette with the menu"
-    );
-    assert!(input_focused(&view, cx));
-    cx.simulate_keystrokes("escape");
-    assert!(!palette_open(&view, cx));
-}
-
-#[gpui::test]
-fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
-    let (view, cx) = active_window(cx);
-    cx.dispatch_action(OpenSettings);
-    let settings = view.read_with(cx, |tarkka, _| {
-        tarkka.settings.as_ref().unwrap().view.clone()
-    });
-    settings.update_in(cx, |settings, window, cx| {
-        settings.open_popover("theme", window, cx)
-    });
-    cx.run_until_parked();
-    assert!(menu_open(&settings, cx));
-
-    cx.simulate_keystrokes("escape");
-    assert!(!menu_open(&settings, cx));
-    let settings_open =
-        |cx: &mut VisualTestContext| view.read_with(cx, |tarkka, _| tarkka.settings.is_some());
-    assert!(settings_open(cx), "Escape closed Settings with the menu");
-    cx.simulate_keystrokes("escape");
-    assert!(!settings_open(cx));
-}
-
-/// An active window on the tarkka sample, with the sample shell shown and focused in a terminal.
-fn terminal_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    cx.update(|cx| {
-        let terminals =
-            cx.new(|_| model::Terminals::new(Some(Arc::new(fixtures::FakePty::default()))));
-        model::Terminals::set_global(terminals, cx);
-    });
-    let (view, cx) = active_window(cx);
-    let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
-    project.update_in(cx, |project, window, cx| {
-        project.show_last_terminal(window, cx)
-    });
-    cx.run_until_parked();
-    (view, cx)
-}
-
-#[gpui::test]
-fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppContext) {
-    use crate::terminal::options::{CTRL_KEYS, CtrlKeys};
-
-    let (view, cx) = terminal_window(cx);
-    let echoed = |cx: &mut VisualTestContext| {
-        let project = view.read_with(cx, |tarkka, _| tarkka.project_view().unwrap());
-        let terminal = project.read_with(cx, |project, cx| project.shown_terminal(cx).unwrap());
-        let screen = terminal.read_with(cx, |terminal, _| terminal.screen().contents());
-        screen.matches("^G").count()
-    };
-    cx.simulate_keystrokes("ctrl-g");
-    cx.run_until_parked();
-    assert!(
-        !palette_open(&view, cx),
-        "Go to line opened instead of the shell getting it"
-    );
-    assert_eq!(echoed(cx), 1, "the shell didn't get Ctrl G once");
-
-    cx.update(|_, cx| CTRL_KEYS.set(CtrlKeys::Tarkka, cx));
-    cx.simulate_keystrokes("ctrl-g");
-    cx.run_until_parked();
-    assert!(palette_open(&view, cx), "Go to line didn't open");
-    assert_eq!(echoed(cx), 1, "the shell got Ctrl G too");
 }

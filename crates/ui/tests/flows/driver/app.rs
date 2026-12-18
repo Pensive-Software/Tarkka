@@ -82,9 +82,11 @@ impl App {
         self.cx.run_until_parked();
     }
 
-    /// Gives terminals and runs the sample shell, which the browser build doesn't have.
+    /// Gives terminals and runs the sample shell, which the browser build doesn't have, and
+    /// declares the terminal's settings, as the app does where a shell runs.
     pub fn with_shell(self) -> Self {
         self.cx.update(|cx| {
+            ui::declare_terminal_settings(cx);
             let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
             Terminals::set_global(terminals, cx);
             let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
@@ -93,10 +95,25 @@ impl App {
         self
     }
 
+    /// Reads `source` as the user's settings file.
+    pub fn user_settings(&mut self, source: &str) {
+        self.load_settings(|cx| settings::Settings::load(source, cx));
+    }
+
     /// Reads `source` as the settings file `project` keeps in its repository.
     pub fn project_settings(&mut self, project: ProjectId, source: &str) {
+        self.load_settings(|cx| settings::Settings::load_project(project.0, source, cx));
+    }
+
+    /// Loads a settings file with `load`, then applies it and draws every window again, as the
+    /// app does when one changes.
+    fn load_settings(&mut self, load: impl FnOnce(&mut gpui::App) -> Vec<String>) {
         self.cx.update(|cx| {
-            settings::Settings::load_project(project.0, source, cx);
+            let problems = load(cx);
+            assert!(
+                problems.is_empty(),
+                "the settings have problems: {problems:?}"
+            );
             theme::apply(cx);
             cx.refresh_windows();
         });
@@ -198,6 +215,16 @@ impl App {
             Ok(Version::Text(text)) => text,
             read => panic!("{file} isn't text on disk: {read:?}"),
         }
+    }
+
+    /// The text on the screen of the terminal opened last in the worktree at `worktree`.
+    pub fn terminal_screen(&self, worktree: &str) -> String {
+        self.cx.read(|cx| {
+            let terminals = Terminals::try_global(cx).expect("the app has a shell");
+            let terminals = terminals.read(cx).in_worktree(Path::new(worktree));
+            let terminal = terminals.last().expect("a terminal in the worktree");
+            terminal.read(cx).screen().contents()
+        })
     }
 
     fn git(&self) -> &FakeGit {
