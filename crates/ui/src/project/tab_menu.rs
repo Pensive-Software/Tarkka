@@ -20,7 +20,7 @@ pub(crate) struct TabMenu {
     tab: TabId,
     /// Whether the main view is split, so the tab can move to the other half rather than split it.
     split: bool,
-    /// Whether it's the only tab in its half, which can't leave it.
+    /// Whether it's the only tab in its half, which has nothing left to split from.
     alone: bool,
 }
 
@@ -51,23 +51,21 @@ impl TabMenu {
                 Item::CloseSaved,
             ),
         ];
-        let leaves = !self.alone;
+        let splits = !self.alone;
         if self.split {
             items.push((
-                action(IconName::ArrowRightLeft, "Move to the other half")
-                    .enabled(leaves)
-                    .divided(),
+                action(IconName::ArrowRightLeft, "Move to the other half").divided(),
                 Item::MoveToTheOtherHalf,
             ));
         } else {
             items.push((
                 action(IconName::Columns2, "Split right")
-                    .enabled(leaves)
+                    .enabled(splits)
                     .divided(),
                 Item::SplitRight,
             ));
             items.push((
-                action(IconName::Rows2, "Split down").enabled(leaves),
+                action(IconName::Rows2, "Split down").enabled(splits),
                 Item::SplitDown,
             ));
         }

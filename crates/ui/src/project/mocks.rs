@@ -454,7 +454,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        // A half's only tab can't leave it.
+        // The menu once split, on the log, which is alone in its half. Moving it joins the
+        // halves.
+        mock_window::mock("project", "split_tab_menu_alone", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    split_log(view, false, window, cx);
+                    view.show_tab_menu(0, at(window, 1240., 56.), Some(4), window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        // A lone tab has nothing to split from.
         mock_window::mock("project", "tab_menu_alone", |window, cx| {
             framed(
                 |view, window, cx| {

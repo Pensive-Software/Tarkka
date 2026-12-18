@@ -59,15 +59,15 @@ impl ProjectView {
         self.show_panel_editor_mode(cx);
     }
 
-    /// Moves the tab at `at` to the other half, and uses that half. A half's only tab stays,
-    /// since closing it is what joins the halves.
+    /// Moves the tab at `at` to the other half, and uses that half. Moving a half's only tab
+    /// gives the other half the whole main view.
     pub(super) fn move_to_other_half(
         &mut self,
         at: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split.is_none() || self.half.tabs.len() < 2 {
+        if self.split.is_none() {
             return;
         }
         self.keep_place(cx);
@@ -80,6 +80,7 @@ impl ProjectView {
             None => self.half.tabs.push(tab),
         };
         self.select_tab(index, cx);
+        self.join_emptied_half();
         window.focus(&self.shown_focus(cx), cx);
     }
 
@@ -380,17 +381,33 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn a_half_s_only_tab_stays_in_it(cx: &mut TestAppContext) {
+    async fn a_lone_tab_doesn_t_split_its_half(cx: &mut TestAppContext) {
+        let (view, paths, cx) = three_open(cx).await;
+        view.update_in(cx, |view, window, cx| {
+            view.close_tab(0, window, cx);
+            view.close_tab(0, window, cx);
+        });
+        split(&view, 0, cx);
+        assert!(view.read_with(cx, |view, _| view.split.is_none()));
+        assert_eq!(halves(&view, cx)[0], [paths[2].clone()]);
+    }
+
+    #[gpui::test]
+    async fn moving_a_half_s_only_tab_joins_the_halves(cx: &mut TestAppContext) {
         let (view, paths, cx) = three_open(cx).await;
         split(&view, 2, cx);
         view.update_in(cx, |view, window, cx| {
             view.move_to_other_half(0, window, cx)
         });
-        split(&view, 0, cx);
-        assert_eq!(
-            halves(&view, cx),
-            [vec![paths[2].clone()], paths[..2].to_vec()]
-        );
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.split.is_none()));
+        let [used, _] = halves(&view, cx);
+        assert_eq!(used, [&paths[0], &paths[1], &paths[2]].map(Clone::clone));
+        assert_eq!(shown(&view, cx), Some(paths[2].clone()));
+        let focused = view.update_in(cx, |view, window, cx| {
+            view.half.editor.focus_handle(cx).is_focused(window)
+        });
+        assert!(focused);
     }
 
     #[gpui::test]
