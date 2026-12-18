@@ -6,7 +6,7 @@ use components::{
 };
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::Desktop;
-use settings::{AnySetting, Note, Settings};
+use settings::{AnySetting, Note, Scope, Settings};
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{
@@ -112,16 +112,15 @@ impl SettingsView {
         )))
     }
 
-    /// `setting`'s row in the scope shown, tagged with the project's name when the project changes
-    /// it.
+    /// `setting`'s row in `scope`, tagged with the project's name when the project changes it.
     fn row(
         &self,
         setting: &'static dyn AnySetting,
+        scope: Scope,
         hit: Option<&Hit>,
         menus: &SettingMenus,
         cx: &App,
     ) -> SettingRow {
-        let scope = self.scope;
         let (note, file, warning) = match setting.note(scope, cx) {
             Some(Note::Info(note)) => (Some(note), None, None),
             Some(Note::File { label, path }) => (Some(label), Some(path), None),
@@ -139,7 +138,7 @@ impl SettingsView {
         .matches(hit.map(|hit| hit.matches.clone()).unwrap_or_default())
         .note(note)
         .warning(warning)
-        .tag(self.project_name().filter(|_| changed.is_some()))
+        .tag(self.project_name(scope).filter(|_| changed.is_some()))
         .changed_from(changed)
         .on_reset(move |_, cx| Settings::edit_in(scope, cx, |cx| setting.reset(cx)));
         match file {
@@ -182,7 +181,13 @@ impl SettingsView {
                             let rows = range.map(|place| {
                                 div()
                                     .relative()
-                                    .child(self.row(page.settings[place], None, &menus, cx))
+                                    .child(self.row(
+                                        page.settings[place],
+                                        entry.scope,
+                                        None,
+                                        &menus,
+                                        cx,
+                                    ))
                                     .when(tracked, |row| {
                                         row.child(self.setting_marker(spot, place))
                                     })
@@ -236,9 +241,10 @@ impl SettingsView {
         }
         let menus = SettingMenus::new(&self.menus, cx);
         let card = |id: &'static str, hits: &[&Hit], cx: &App| {
-            let rows = hits
-                .iter()
-                .map(|hit| self.row(hit.setting, Some(hit), &menus, cx));
+            let rows = hits.iter().map(|hit| {
+                let scope = outline[hit.category].scope;
+                self.row(hit.setting, scope, Some(hit), &menus, cx)
+            });
             Card::new(id).rows(rows)
         };
         let mut blocks = Vec::new();

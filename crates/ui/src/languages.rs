@@ -236,7 +236,7 @@ mod tests {
 
     /// The keys listed for `scope`, in order, on the page called `page`.
     fn listed(page: &str, scope: Scope, cx: &App) -> Vec<&'static str> {
-        let outline = crate::settings::outline_for_tests(scope, cx);
+        let outline = crate::settings::outline_for_tests(scope, None, cx);
         let languages = outline
             .iter()
             .find(|category| category.name == CATEGORY.name())

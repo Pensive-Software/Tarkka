@@ -13,6 +13,16 @@ use crate::{Scope, Settings};
 pub struct Category {
     name: &'static str,
     description: &'static str,
+    scopes: Scopes,
+}
+
+/// The scopes a category's settings are shown and changed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scopes {
+    /// Everyone's or a project's, whichever the settings view is switched to.
+    Both,
+    /// Only a project's, whichever way the view is switched.
+    ProjectOnly,
 }
 
 impl Category {
@@ -26,7 +36,18 @@ impl Category {
             !description.is_empty(),
             "a settings category needs a description"
         );
-        Self { name, description }
+        Self {
+            name,
+            description,
+            scopes: Scopes::Both,
+        }
+    }
+
+    /// Shows the project's settings whichever way the settings view is switched, and isn't
+    /// listed without a project.
+    pub const fn project_only(mut self) -> Self {
+        self.scopes = Scopes::ProjectOnly;
+        self
     }
 
     pub const fn name(&self) -> &'static str {
@@ -35,6 +56,19 @@ impl Category {
 
     pub const fn description(&self) -> &'static str {
         self.description
+    }
+
+    pub const fn scopes(&self) -> Scopes {
+        self.scopes
+    }
+
+    /// The scope the category shows while the settings view is switched to `chosen` in a window
+    /// showing `project`, or `None` when it has nothing to show there.
+    pub fn shown_in(&self, chosen: Scope, project: Option<usize>) -> Option<Scope> {
+        match self.scopes {
+            Scopes::Both => Some(chosen),
+            Scopes::ProjectOnly => project.map(Scope::Project),
+        }
     }
 }
 
@@ -626,6 +660,22 @@ mod tests {
         default: None,
         control: Control::Select(|_, _| vec![Choice::new(None, "From the theme")]),
     };
+
+    #[test]
+    fn a_project_only_category_shows_the_project_whichever_way_the_switch_is() {
+        let both = Category::new("Both", "Either scope");
+        let only = Category::new("Only", "A project's").project_only();
+        let project = Some(4);
+        assert_eq!(
+            both.shown_in(Scope::Everywhere, project),
+            Some(Scope::Everywhere)
+        );
+        assert_eq!(
+            only.shown_in(Scope::Everywhere, project),
+            Some(Scope::Project(4))
+        );
+        assert_eq!(only.shown_in(Scope::Everywhere, None), None);
+    }
 
     #[gpui::test]
     fn a_select_shows_a_value_outside_its_choices_as_written(cx: &mut TestAppContext) {
