@@ -1009,14 +1009,11 @@ impl Render for SettingsView {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests click and scroll at window pixels"
-)]
 mod tests {
     use std::sync::Arc;
 
-    use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, px};
+    use crate::test_support::px;
+    use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point};
     use model::fixtures::{FakeConfig, TARKKA};
 
     use super::*;

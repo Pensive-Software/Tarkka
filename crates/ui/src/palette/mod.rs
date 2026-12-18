@@ -1090,11 +1090,11 @@ impl Render for PaletteView {
 }
 
 #[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "tests size the window in pixels")]
 mod tests {
     use std::{collections::HashSet, mem};
 
-    use gpui::{TestAppContext, VisualTestContext, px, size};
+    use crate::test_support::px;
+    use gpui::{TestAppContext, VisualTestContext, size};
     use model::fixtures;
 
     use super::*;

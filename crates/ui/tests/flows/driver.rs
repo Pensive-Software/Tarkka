@@ -1,4 +1,4 @@
-//! A Tarkka window on the sample projects that a journey drives with keys and clicks, and the
+//! A Tarkka window on the sample projects that a flow drives with keys and clicks, and the
 //! fake Git behind it.
 
 use std::{path::Path, sync::Arc};

@@ -67,6 +67,12 @@ pub(crate) fn run_frames(cx: &mut VisualTestContext, duration: Duration) {
     }
 }
 
+/// `gpui::px` for tests, which click, scroll and size windows in window pixels.
+#[expect(clippy::disallowed_methods, reason = "tests work in window pixels")]
+pub(crate) const fn px(pixels: f32) -> Pixels {
+    gpui::px(pixels)
+}
+
 /// Moves the pointer to `position` and clicks there.
 pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
@@ -80,10 +86,9 @@ pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pi
 }
 
 /// Presses at `at` and drags far enough to pick up what's there.
-#[expect(clippy::disallowed_methods, reason = "a drag starts past a few pixels")]
 pub(crate) fn pick_up(cx: &mut VisualTestContext, at: Point<Pixels>) {
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    let past = at + point(gpui::px(5.), gpui::px(0.));
+    let past = at + point(px(5.), px(0.));
     cx.simulate_mouse_move(past, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }
