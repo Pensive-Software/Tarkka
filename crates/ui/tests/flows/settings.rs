@@ -1,7 +1,7 @@
 use gpui::TestAppContext;
 use model::fixtures::TARKKA;
 
-use crate::driver::{App, Area, Key};
+use crate::driver::{App, Area, Key, Window};
 
 #[gpui::test]
 fn the_gear_opens_settings_and_escape_goes_back(cx: &mut TestAppContext) {
@@ -65,4 +65,56 @@ fn escape_closes_a_settings_menu_before_settings(cx: &mut TestAppContext) {
     );
     window.press(Key::Dismiss);
     assert!(!window.shows("settings-page"));
+}
+
+#[gpui::test]
+fn settings_open_on_everywhere_and_the_window_keeps_its_projects_theme(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.project_settings(TARKKA, "theme = \"tarkka-paper\"\n");
+    let mut window = app.open(TARKKA);
+    window.press(Key::OpenSettings);
+    assert!(window.shows("selected:Everywhere"));
+    assert_eq!(window.theme(), "Tarkka Paper");
+}
+
+#[gpui::test]
+fn the_palettes_gear_opens_the_palettes_settings(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    window.press(Key::OpenPalette);
+    window.click("palette-settings");
+    assert!(window.shows("rail-selected:Command palette"));
+    assert!(window.shows("selected:Tabs"));
+}
+
+#[gpui::test]
+fn ctrl_enter_on_a_palette_setting_shows_it_in_settings(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    // Second on the second page of Files, so landing on the page alone won't pass.
+    show_setting(&mut window, "Open with");
+    assert!(window.shows("rail-selected:Files"));
+    assert!(window.shows("selected:Open with"));
+}
+
+#[gpui::test]
+fn ctrl_enter_shows_a_setting_where_the_project_sets_it(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.project_settings(TARKKA, "density = \"dense\"\n");
+    let mut window = app.open(TARKKA);
+    show_setting(&mut window, "Density");
+    assert!(window.shows("selected:tarkka"));
+    assert!(window.shows("selected:Density"));
+}
+
+#[gpui::test]
+fn ctrl_enter_shows_a_setting_only_a_project_has(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    show_setting(&mut window, "Base branch");
+    assert!(window.shows("selected:tarkka"));
+    assert!(window.shows("selected:Base branch"));
+}
+
+fn show_setting(window: &mut Window, name: &str) {
+    window.press(Key::OpenPalette);
+    window.type_text(&format!("setting:{name}"));
+    window.press(Key::ConfirmSecondary);
 }

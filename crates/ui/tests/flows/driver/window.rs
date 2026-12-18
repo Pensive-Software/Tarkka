@@ -24,7 +24,6 @@ pub enum Area {
     TrustDialog,
     Settings,
     Project,
-    Editor,
     Terminal,
     Menu,
     #[cfg(feature = "mocks")]
@@ -38,7 +37,6 @@ impl Area {
             Area::TrustDialog => "TrustPrompt",
             Area::Settings => "SettingsView",
             Area::Project => "ProjectView",
-            Area::Editor => "Editor",
             Area::Terminal => "Terminal",
             Area::Menu => "Menu",
             #[cfg(feature = "mocks")]
@@ -148,31 +146,12 @@ impl Window {
         }));
     }
 
-    /// Rests the pointer on the middle of `selector`.
-    pub fn hover(&mut self, selector: &str) {
-        let at = self.bounds(selector).center();
-        self.move_to(at, None);
-    }
-
     fn move_to(&mut self, at: Point<Pixels>, pressed: Option<MouseButton>) {
         self.send(PlatformInput::MouseMove(MouseMoveEvent {
             position: at,
             pressed_button: pressed,
             modifiers: Modifiers::none(),
         }));
-    }
-
-    /// Presses the middle of `selector` and drags `by` pixels down, then lets go.
-    pub fn drag(&mut self, selector: &str, by: f32) {
-        let from = self.bounds(selector).center();
-        #[expect(clippy::disallowed_methods, reason = "a drag is in window pixels")]
-        let to = from + point(gpui::px(0.), gpui::px(by));
-        self.cx
-            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-        self.move_to(to, Some(MouseButton::Left));
-        self.cx
-            .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-        self.cx.run_until_parked();
     }
 
     /// Whether the window draws something as `selector`. Selectors that name what's drawn in
