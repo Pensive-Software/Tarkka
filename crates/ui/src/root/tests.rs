@@ -12,7 +12,7 @@ use model::fixtures::{self, HARBOR, TARKKA};
 use super::*;
 use crate::{
     popover::PopoverHost,
-    test_support::{click, run_frames, secondary, show_changes, tarkka_window},
+    test_support::{click, run_frames, show_changes, tarkka_window},
 };
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
@@ -21,122 +21,6 @@ fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
 
 fn input_focused(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| view.read(cx).palette.focus_handle(cx).is_focused(window))
-}
-
-/// The first window, on a launch that opens harbor's root once `takes` has passed.
-fn launching_window(
-    takes: Duration,
-    cx: &mut TestAppContext,
-) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    crate::test_support::init(cx);
-    let projects = cx.new(|cx| model::fixtures::projects(cx));
-    let executor = cx.executor();
-    let opening = cx.executor().spawn(async move {
-        executor.timer(takes).await;
-        Some((HARBOR, PathBuf::from("~/code/harbor")))
-    });
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::launching(projects, opening, window, cx));
-    cx.run_until_parked();
-    (view, cx)
-}
-
-#[gpui::test]
-fn launch_shows_a_spinner_once_slow_then_the_worktree_it_opened(cx: &mut TestAppContext) {
-    let (view, cx) = launching_window(Duration::from_secs(1), cx);
-    let state = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |tarkka, _| {
-            let launch = match tarkka.screen {
-                Screen::Launching(launch) => Some(launch),
-                Screen::Landing | Screen::Project(_) => None,
-            };
-            (launch, tarkka.fades_in, tarkka.project_id())
-        })
-    };
-    assert_eq!(state(cx), (Some(Launch::Waiting), false, None));
-    cx.executor().advance_clock(SLOW_LAUNCH);
-    cx.run_until_parked();
-    assert_eq!(state(cx), (Some(Launch::Slow), false, None));
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-    assert_eq!(state(cx), (None, true, Some(HARBOR)));
-}
-
-#[gpui::test]
-fn what_is_picked_while_launching_stays_shown(cx: &mut TestAppContext) {
-    let (view, cx) = launching_window(Duration::from_secs(1), cx);
-    cx.dispatch_action(OpenSettings);
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
-    view.read_with(cx, |tarkka, _| {
-        assert!(tarkka.settings.is_some());
-        assert_eq!(tarkka.project_id(), None);
-    });
-}
-
-#[gpui::test]
-fn each_window_draws_with_its_own_projects_theme(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    cx.update(|cx| {
-        settings::Settings::load_project(HARBOR.0, "theme = \"tarkka-paper\"\n", cx);
-        theme::apply(cx);
-    });
-    let projects = cx.new(|cx| model::fixtures::projects(cx));
-    let mut window_on = |project| {
-        let projects = projects.clone();
-        let window =
-            cx.add_window(move |window, cx| Tarkka::new(projects, Some(project), window, cx));
-        VisualTestContext::from_window(window.into(), cx)
-    };
-    let (mut harbor, mut tarkka) = (window_on(HARBOR), window_on(TARKKA));
-    cx.run_until_parked();
-    let drawn_name = |window: &mut VisualTestContext| {
-        window.update(|window, _| window.refresh());
-        window.run_until_parked();
-        window.update(|_, cx| cx.theme().name.clone())
-    };
-    assert_eq!(drawn_name(&mut harbor), "Tarkka Paper");
-    assert_eq!(drawn_name(&mut tarkka), "Tarkka Dark");
-    assert_eq!(drawn_name(&mut harbor), "Tarkka Paper");
-}
-
-#[gpui::test]
-fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    cx.update(|cx| {
-        settings::Settings::load_project(TARKKA.0, "editor.save = \"manual\"\n", cx);
-    });
-    let projects = cx.new(|cx| model::fixtures::projects(cx));
-    let mut window_on = |project| {
-        let projects = projects.clone();
-        let window =
-            cx.add_window(move |window, cx| Tarkka::new(projects, Some(project), window, cx));
-        VisualTestContext::from_window(window.into(), cx)
-    };
-    let (mut tarkka, mut harbor) = (window_on(TARKKA), window_on(HARBOR));
-    // Edits `window`'s document, lets `other` draw after it, then leaves `window`. Whether the
-    // edit is still unsaved after.
-    let unsaved_after_leaving = |window: &mut VisualTestContext, other: &mut VisualTestContext| {
-        // A window has to be active to lose activation.
-        window.update(|window, _| window.activate_window());
-        let root = window.update(|window, _| window.root::<Tarkka>().flatten().unwrap());
-        show_changes(&root, window);
-        window.run_until_parked();
-        let document = window.update(|_, cx| {
-            let project = root.read(cx).project_view().unwrap();
-            let editor = project.read(cx).editor().clone();
-            editor.read(cx).document().unwrap().clone()
-        });
-        window.update(|_, cx| document.update(cx, |document, cx| document.edit(0..0, "x", cx)));
-        window.run_until_parked();
-        other.update(|window, _| window.refresh());
-        other.run_until_parked();
-        window.deactivate_window();
-        window.run_until_parked();
-        window.update(|_, cx| document.read(cx).is_dirty())
-    };
-    assert!(unsaved_after_leaving(&mut tarkka, &mut harbor));
-    assert!(!unsaved_after_leaving(&mut harbor, &mut tarkka));
 }
 
 #[gpui::test]
@@ -154,84 +38,6 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
 }
 
 #[gpui::test]
-fn open_folder_shows_the_repository_picked(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let harbor = view.read_with(cx, |tarkka, cx| {
-        let projects = tarkka.projects.read(cx);
-        projects.project(HARBOR).unwrap().repository.root.clone()
-    });
-    cx.simulate_keystrokes(&secondary("o"));
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response(|_| Some(vec![harbor]));
-    cx.run_until_parked();
-    let project = view.read_with(cx, |tarkka, _| tarkka.project_id());
-    assert_eq!(project, Some(HARBOR));
-}
-
-#[gpui::test]
-fn open_folder_on_a_linked_worktree_shows_that_worktree(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let linked = PathBuf::from("~/code/harbor-wt/tooltip-clip");
-    cx.simulate_keystrokes(&secondary("o"));
-    cx.simulate_path_prompt_response({
-        let linked = linked.clone();
-        |_| Some(vec![linked])
-    });
-    cx.run_until_parked();
-    let shown = view.read_with(cx, |tarkka, cx| {
-        let (project, worktree) = tarkka.shown_worktree(cx).unwrap();
-        (project, worktree.to_path_buf())
-    });
-    assert_eq!(shown, (HARBOR, linked));
-}
-
-/// The line the editor's cursor is on, counted from zero, and whether the editor has focus.
-fn cursor_line(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> (usize, bool) {
-    use crate::text_editing::TextEditing as _;
-    cx.update(|window, cx| {
-        let project = view.read(cx).project_view().unwrap();
-        let editor = project.read(cx).editor().read(cx);
-        let text = editor.document().unwrap().read(cx).text();
-        let line = text.byte_to_line(editor.selection().cursor());
-        (line, editor.focus_handle(cx).is_focused(window))
-    })
-}
-
-#[gpui::test]
-fn ctrl_g_goes_to_the_line_typed_in_the_palette(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.simulate_keystrokes("ctrl-g");
-    let keyword = view.read_with(cx, |tarkka, cx| tarkka.palette.read(cx).keyword().cloned());
-    assert_eq!(keyword, Some(Keyword::Line));
-    cx.simulate_input("12");
-    cx.simulate_keystrokes("enter");
-    assert!(!palette_open(&view, cx));
-    assert_eq!(cursor_line(&view, cx), (11, true));
-
-    // A number past the end goes to the last line, and `:` in the palette sets the keyword too.
-    let last = cx.update(|_, cx| {
-        let project = view.read(cx).project_view().unwrap();
-        let editor = project.read(cx).editor().read(cx);
-        editor.document().unwrap().read(cx).line_count() - 1
-    });
-    cx.simulate_keystrokes(&secondary("k"));
-    cx.simulate_input(":99999");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(cursor_line(&view, cx), (last, true));
-}
-
-#[gpui::test]
-fn a_line_that_isnt_a_number_goes_nowhere(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let (before, _) = cursor_line(&view, cx);
-    cx.simulate_keystrokes("ctrl-g");
-    cx.simulate_input("twelve");
-    cx.simulate_keystrokes("enter");
-    assert!(palette_open(&view, cx));
-    assert_eq!(cursor_line(&view, cx).0, before);
-}
-
-#[gpui::test]
 fn escape_closes_the_palette_wherever_focus_is(cx: &mut TestAppContext) {
     let (view, cx) = tarkka_window(cx);
     cx.dispatch_action(OpenPalette);
@@ -242,63 +48,6 @@ fn escape_closes_the_palette_wherever_focus_is(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("escape");
     assert!(!palette_open(&view, cx));
-}
-
-#[gpui::test]
-fn equals_zooms_in_and_zero_resets(cx: &mut TestAppContext) {
-    let (_, cx) = tarkka_window(cx);
-    let rem = |cx: &mut VisualTestContext| cx.update(|window, _| window.rem_size());
-    let at_100 = rem(cx);
-    cx.simulate_keystrokes(&format!("{} {}", secondary("="), secondary("=")));
-    cx.run_until_parked();
-    let zoomed_in = rem(cx);
-    assert!(zoomed_in > at_100);
-    cx.simulate_keystrokes(&secondary("-"));
-    cx.run_until_parked();
-    assert!(rem(cx) < zoomed_in);
-    cx.simulate_keystrokes(&secondary("0"));
-    cx.run_until_parked();
-    assert_eq!(rem(cx), at_100);
-}
-
-#[gpui::test]
-fn the_gear_opens_settings_and_escape_goes_back(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    let settings_open =
-        |cx: &mut VisualTestContext| view.read_with(cx, |tarkka, _| tarkka.settings.is_some());
-    let gear = cx.debug_bounds("settings").unwrap();
-    click(cx, gear.center());
-    assert!(settings_open(cx));
-
-    cx.simulate_keystrokes("escape");
-    assert!(!settings_open(cx));
-    let project_focused = cx.update(|window, cx| {
-        let project = view.read(cx).project_view().unwrap();
-        project.focus_handle(cx).is_focused(window)
-    });
-    assert!(project_focused);
-
-    cx.dispatch_action(OpenSettings);
-    assert!(settings_open(cx));
-
-    // The palette over Settings gives focus back to Settings, not the hidden project.
-    cx.dispatch_action(OpenPalette);
-    cx.simulate_keystrokes("escape");
-    assert!(settings_open(cx));
-    let settings_focused = cx.update(|window, cx| {
-        let settings = &view.read(cx).settings.as_ref().unwrap().view;
-        settings.focus_handle(cx).contains_focused(window, cx)
-    });
-    assert!(settings_focused);
-}
-
-#[gpui::test]
-fn the_gear_in_settings_goes_back_to_the_project(cx: &mut TestAppContext) {
-    let (view, cx) = tarkka_window(cx);
-    cx.dispatch_action(OpenSettings);
-    let gear = cx.debug_bounds("settings").unwrap();
-    click(cx, gear.center());
-    view.read_with(cx, |tarkka, _| assert!(tarkka.settings.is_none()));
 }
 
 #[cfg(feature = "mocks")]

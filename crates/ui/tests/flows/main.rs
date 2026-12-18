@@ -4,4 +4,6 @@
 mod branches;
 mod driver;
 mod palette;
+mod settings;
 mod trust;
+mod windows;
