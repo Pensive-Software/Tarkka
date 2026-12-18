@@ -73,7 +73,7 @@ impl Tarkka {
     pub(super) fn shown_run(&self, cx: &App) -> Option<(RunStatus, SystemTime)> {
         let (worktree, config) = self.shown_config(cx)?;
         let runs = Runs::try_global(cx)?.read(cx);
-        let status = runs.get(&worktree, &config.name)?.status(cx);
+        let status = runs.get(&worktree, &config.name)?.status();
         Some((status, runs.now()))
     }
 

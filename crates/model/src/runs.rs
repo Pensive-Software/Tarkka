@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use gpui::{App, AppContext, Context, Entity, Global};
+use gpui::{App, AppContext, Context, Entity, Global, Subscription};
 
 use crate::{Backend, GridSize, Origin, PtyBackend, RunConfig, Terminal, TerminalStatus, clock};
 
@@ -34,6 +34,10 @@ pub struct Run {
     started: SystemTime,
     /// Stopped from Tarkka, so its exit isn't a failure.
     stopped: bool,
+    /// Kept from the terminal's, so a view that shows only this redraws when it changes rather
+    /// than at each output.
+    status: RunStatus,
+    _following: Subscription,
 }
 
 /// How a run is going.
@@ -58,8 +62,12 @@ impl Run {
         &self.terminal
     }
 
-    pub fn status(&self, cx: &App) -> RunStatus {
-        match self.terminal.read(cx).status() {
+    pub fn status(&self) -> RunStatus {
+        self.status
+    }
+
+    fn status_from(&self, terminal: &TerminalStatus) -> RunStatus {
+        match terminal {
             TerminalStatus::Starting | TerminalStatus::Running => RunStatus::Running {
                 since: self.started,
             },
@@ -131,6 +139,7 @@ impl Runs {
         {
             run.started = started;
             run.stopped = false;
+            run.status = RunStatus::Running { since: started };
             run.terminal.update(cx, |terminal, cx| terminal.restart(cx));
             cx.notify();
             return;
@@ -142,9 +151,11 @@ impl Runs {
         let run = Run {
             folder: folder.to_path_buf(),
             config: config.clone(),
+            _following: cx.observe(&terminal, Self::follow),
             terminal,
             started,
             stopped: false,
+            status: RunStatus::Running { since: started },
         };
         // A configuration whose command changed starts over in a terminal of its own.
         match last {
@@ -159,10 +170,24 @@ impl Runs {
 
     /// Stops the run of the configuration named `name` in the worktree at `folder`, if it runs.
     pub fn stop(&mut self, folder: &Path, name: &str, cx: &mut Context<Self>) {
-        if let Some(at) = self.position(folder, name) {
-            let run = &mut self.runs[at];
+        let Some(at) = self.position(folder, name) else {
+            return;
+        };
+        let run = &mut self.runs[at];
+        if let RunStatus::Running { .. } = run.status {
             run.stopped = true;
             run.terminal.update(cx, |terminal, cx| terminal.end(cx));
+        }
+    }
+
+    /// Notices that `terminal`'s run changed how it's going, such as on exiting.
+    fn follow(&mut self, terminal: Entity<Terminal>, cx: &mut Context<Self>) {
+        let Some(run) = self.runs.iter_mut().find(|run| run.terminal == terminal) else {
+            return;
+        };
+        let status = run.status_from(terminal.read(cx).status());
+        if status != run.status {
+            run.status = status;
             cx.notify();
         }
     }
@@ -192,8 +217,8 @@ mod tests {
     }
 
     fn status(runs: &Entity<Runs>, name: &str, cx: &mut TestAppContext) -> Option<RunStatus> {
-        runs.read_with(cx, |runs, cx| {
-            Some(runs.get(Path::new(TARKKA_ROOT), name)?.status(cx))
+        runs.read_with(cx, |runs, _| {
+            Some(runs.get(Path::new(TARKKA_ROOT), name)?.status())
         })
     }
 
@@ -220,6 +245,35 @@ mod tests {
         runs.update(cx, |runs, cx| runs.stop(Path::new(TARKKA_ROOT), "app", cx));
         cx.run_until_parked();
         assert_eq!(status(&runs, "app", cx), Some(RunStatus::Ended));
+    }
+
+    #[gpui::test]
+    fn output_alone_changes_nothing_a_run_reports(cx: &mut TestAppContext) {
+        let runs = runs(cx);
+        run(&runs, &config("app", "cargo run"), cx);
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _observing = cx.update(|cx| {
+            let notified = notified.clone();
+            cx.observe(&runs, move |_, _| notified.set(notified.get() + 1))
+        });
+        let terminal = terminal(&runs, "app", cx);
+        terminal.update(cx, |terminal, cx| terminal.write(b"more output", cx));
+        cx.run_until_parked();
+        let screen = terminal.read_with(cx, |terminal, _| terminal.screen().contents());
+        assert!(screen.contains("more output"), "{screen}");
+        assert_eq!(notified.get(), 0);
+    }
+
+    #[gpui::test]
+    fn stopping_a_run_that_already_failed_keeps_its_failure(cx: &mut TestAppContext) {
+        let runs = runs(cx);
+        run(&runs, &config("demo", "cargo run --features demo"), cx);
+        runs.update(cx, |runs, cx| runs.stop(Path::new(TARKKA_ROOT), "demo", cx));
+        // Scrolling its log has its status read again.
+        let terminal = terminal(&runs, "demo", cx);
+        terminal.update(cx, |terminal, cx| terminal.scroll(1, cx));
+        cx.run_until_parked();
+        assert_eq!(status(&runs, "demo", cx), Some(RunStatus::Failed));
     }
 
     #[gpui::test]

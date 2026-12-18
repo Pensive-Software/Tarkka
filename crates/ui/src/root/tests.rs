@@ -12,7 +12,7 @@ use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
 use super::*;
 use crate::{
     popover::PopoverHost,
-    test_support::{click, secondary, tarkka_window},
+    test_support::{click, run_frames, secondary, tarkka_window},
 };
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
@@ -1229,4 +1229,48 @@ fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
     view.read_with(cx, |tarkka, _| {
         assert!(tarkka.run_notice.on(RunControl).is_some())
     });
+}
+
+/// Draws a few frames, well within the second the Run button's clock waits.
+fn draw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    run_frames(cx, Duration::from_millis(50));
+}
+
+#[gpui::test]
+fn the_run_button_shows_a_failure_as_soon_as_the_run_ends(cx: &mut TestAppContext) {
+    let (view, cx) = running_window(cx);
+    press_run(&view, RunAction::Choose(1), cx);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    draw(cx);
+    assert!(cx.debug_bounds("run-log").is_some(), "no log segment");
+    assert!(
+        cx.debug_bounds("run-restart").is_none(),
+        "still drawn running"
+    );
+}
+
+#[gpui::test]
+fn the_run_button_shows_a_stopped_run_as_soon_as_it_ends(cx: &mut TestAppContext) {
+    let (_, cx) = running_window(cx);
+    let run = cx.debug_bounds("run").unwrap();
+    click(cx, run.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("run-restart").is_some(),
+        "not drawn running"
+    );
+
+    let stop = cx.debug_bounds("run").unwrap();
+    click(cx, stop.center());
+    draw(cx);
+    assert!(
+        cx.debug_bounds("run-restart").is_none(),
+        "still drawn running"
+    );
+    assert!(
+        cx.debug_bounds("run-log").is_none(),
+        "a stop drawn as a failure"
+    );
 }

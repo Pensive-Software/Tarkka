@@ -420,6 +420,18 @@ fn a_run_prints_and_exits_with_its_code(backend: &dyn PtyBackend, folder: &Path)
     assert!(exit.success(), "{exit:?}\n{lines:#?}");
     assert!(printed(&lines, marker), "{lines:#?}");
 
+    // sh prints what's in the quotes, and cmd the quotes too. Either keeps both spaces, and
+    // neither adds the backslashes of a command line quoted for a C program rather than a shell.
+    let Pty {
+        process, events, ..
+    } = backend.run(folder, r#"echo "a  b""#, SHELL_SIZE).unwrap();
+    let (lines, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
+    assert!(exit.success(), "{exit:?}\n{lines:#?}");
+    let quoted = lines
+        .iter()
+        .any(|line| line.trim().trim_matches('"') == "a  b");
+    assert!(quoted, "{lines:#?}");
+
     let Pty {
         process, events, ..
     } = backend.run(folder, "exit 3", SHELL_SIZE).unwrap();
