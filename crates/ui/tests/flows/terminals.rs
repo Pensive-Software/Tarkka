@@ -14,7 +14,7 @@ fn with_terminals(cx: &mut TestAppContext) -> (App, Window) {
 }
 
 /// How many terminals the Terminal button's menu lists, and which it marks shown, counting from
-/// 0 in the order they started.
+/// 0 with the one used last first.
 fn terminals(window: &mut Window) -> (usize, Option<usize>) {
     window.click("terminal-pick");
     let listed = window.count("terminal-row:");
@@ -39,6 +39,18 @@ fn show_a_file(window: &mut Window) {
     window.click("row:row.rs");
 }
 
+/// Whether typing `later` lands in the terminal `earlier` was typed into.
+fn types_into_the_same_terminal(
+    app: &App,
+    window: &mut Window,
+    earlier: &str,
+    later: &str,
+) -> bool {
+    window.type_text(later);
+    (app.terminal_screens(TARKKA_ROOT).iter())
+        .any(|screen| screen.contains(earlier) && screen.contains(later))
+}
+
 /// One terminal tab is open, its label not repeated.
 fn one_terminal_tab(window: &mut Window) -> bool {
     window.shows("tab:zsh") && !window.shows("tab:zsh 2")
@@ -51,7 +63,12 @@ fn a_focused_terminal_gets_ctrl_g_unless_tarkka_comes_first(cx: &mut TestAppCont
     window.activate();
     window.click("terminal");
     assert!(window.focus_is_in(Area::Terminal));
-    let echoed = |app: &App| app.terminal_screen(TARKKA_ROOT).matches("^G").count();
+    let echoed = |app: &App| {
+        app.terminal_screens(TARKKA_ROOT)
+            .concat()
+            .matches("^G")
+            .count()
+    };
 
     window.press(Key::GoToLine);
     assert!(
@@ -94,27 +111,41 @@ fn with_tabs_off_the_button_shows_the_same_terminal_after_a_file(cx: &mut TestAp
 
 #[gpui::test]
 fn the_button_shows_the_terminal_used_last(cx: &mut TestAppContext) {
-    let (_, mut window) = with_terminals(cx);
+    let (app, mut window) = with_terminals(cx);
+    window.activate();
     window.click("terminal");
+    window.type_text("first");
     new_terminal(&mut window);
-    choose(&mut window, 0);
+    // The new terminal is listed first now.
+    choose(&mut window, 1);
     show_a_file(&mut window);
     window.click("terminal");
-    assert_eq!(terminals(&mut window), (2, Some(0)));
+    assert!(types_into_the_same_terminal(
+        &app,
+        &mut window,
+        "first",
+        "again"
+    ));
 }
 
 #[gpui::test]
 fn clicking_into_a_terminal_makes_it_the_one_used_last(cx: &mut TestAppContext) {
-    let (_, mut window) = with_terminals(cx);
+    let (app, mut window) = with_terminals(cx);
     window.activate();
     window.click("terminal");
+    window.type_text("first");
     new_terminal(&mut window);
     window.click("tab:zsh");
     window.click("content");
     assert!(window.focus_is_in(Area::Terminal));
     show_a_file(&mut window);
     window.click("terminal");
-    assert_eq!(terminals(&mut window), (2, Some(0)));
+    assert!(types_into_the_same_terminal(
+        &app,
+        &mut window,
+        "first",
+        "again"
+    ));
 }
 
 #[gpui::test]

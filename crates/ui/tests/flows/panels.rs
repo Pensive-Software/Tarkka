@@ -10,7 +10,10 @@ fn dragging_the_panel_edge_resizes_it_and_a_double_click_resets_it(cx: &mut Test
     let to = point(start.center().x + px(40.), start.center().y);
     window.drag("panel-edge", to);
     let edge = window.bounds("panel-edge").right();
-    assert!((edge - to.x).abs() <= px(1.), "the edge isn't where it was let go");
+    assert!(
+        (edge - to.x).abs() <= px(1.),
+        "the edge isn't where it was let go"
+    );
 
     window.double_click("panel-edge");
     assert_eq!(window.bounds("panel-edge"), start);

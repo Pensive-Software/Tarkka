@@ -156,8 +156,12 @@ fn the_newest_commit_alone_offers_amend_and_undo(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_more_button_offers_to_stash_or_discard_everything(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
     window.click("Stash");
     assert!(window.shows("menu-item:Stash changes"));
-    assert!(window.shows("menu-item:Discard all changes"));
+
+    window.click("menu-item:Discard all changes");
+    assert_eq!(uncommitted(&app), Vec::<PathBuf>::new());
+    assert!(window.shows("undo-discard"), "it stashed instead");
 }

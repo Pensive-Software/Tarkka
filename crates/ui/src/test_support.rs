@@ -107,20 +107,6 @@ pub(crate) fn word(key: &str) -> String {
     format!("{modifier}-{key}")
 }
 
-/// A window on the view of the sample worktree at `root`, showing the Changes panel, in a
-/// repository that's trusted, so the view can change it.
-pub(crate) async fn project_window(
-    root: PathBuf,
-    cx: &mut TestAppContext,
-) -> (
-    Entity<ProjectView>,
-    Entity<Projects>,
-    &mut VisualTestContext,
-) {
-    let (view, projects, _, cx) = project_window_on(FakeGit::default(), root, cx).await;
-    (view, projects, cx)
-}
-
 /// A project's view in a window, with the projects and the fake Git behind it.
 pub(crate) type ProjectWindow<'a> = (
     Entity<ProjectView>,
@@ -129,7 +115,9 @@ pub(crate) type ProjectWindow<'a> = (
     &'a mut VisualTestContext,
 );
 
-/// [`project_window`] reading `git`.
+/// A window on the view of the sample worktree at `root` as `git` has it, showing the Changes
+/// panel, in a repository that's trusted, so the view can change it. Only the few tests no flow
+/// can drive build it, after [`allow_whole_window`].
 pub(crate) async fn project_window_on(
     git: FakeGit,
     root: impl Into<PathBuf>,

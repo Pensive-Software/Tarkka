@@ -269,13 +269,16 @@ impl App {
         !matches!(read, Ok(Version::Missing))
     }
 
-    /// The text on the screen of the terminal opened last in the worktree at `worktree`.
-    pub fn terminal_screen(&self, worktree: &str) -> String {
+    /// The text on the screens of the terminals in the worktree at `worktree`, the one used last
+    /// first.
+    pub fn terminal_screens(&self, worktree: &str) -> Vec<String> {
         self.cx.read(|cx| {
             let terminals = Terminals::try_global(cx).expect("the app has a shell");
             let terminals = terminals.read(cx).in_worktree(Path::new(worktree));
-            let terminal = terminals.last().expect("a terminal in the worktree");
-            terminal.read(cx).screen().contents()
+            let screens = terminals.iter();
+            screens
+                .map(|terminal| terminal.read(cx).screen().contents())
+                .collect()
         })
     }
 

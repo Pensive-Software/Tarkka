@@ -96,7 +96,9 @@ fn the_cursor_and_edits_stay_out_of_a_conflict_in_the_three_panes(cx: &mut TestA
 
 #[gpui::test]
 fn marking_a_file_resolved_saves_its_edits_and_stages_it(cx: &mut TestAppContext) {
-    let (app, mut window) = merging("panes", cx);
+    let (mut app, mut window) = merging("panes", cx);
+    // Saving by hand, so it's Mark resolved that saves.
+    app.user_settings("editor.save = \"manual\"\n");
     let settled = "pub fn row_height(metrics: &Metrics) -> f32 {\n    metrics.row_height\n}\n";
     go_to_line(&mut window, 1);
     window.press(Key::SelectAll);

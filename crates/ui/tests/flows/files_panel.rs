@@ -51,6 +51,7 @@ fn a_name_thats_taken_keeps_the_row_open_and_escape_closes_it(cx: &mut TestAppCo
         "the row closed"
     );
     assert!(window.shows("notice-tooltip:Couldn't create file"));
+    assert!(window.shows("tag:UI"), "it was left to Git to refuse");
     assert_eq!(app.file(TARKKA_ROOT, &palette), text);
 
     window.press(Key::Dismiss);
@@ -75,6 +76,7 @@ fn a_file_the_tree_doesnt_list_yet_is_refused_by_the_backend(cx: &mut TestAppCon
         "the row closed"
     );
     assert!(window.shows("notice-tooltip:Couldn't create file"));
+    assert!(window.shows("tag:Git"));
     assert_eq!(app.file(TARKKA_ROOT, &unlisted), "kept\n");
 }
 

@@ -79,19 +79,20 @@ fn discarding_the_one_open_file_shows_the_next_in_its_tab(cx: &mut TestAppContex
 fn discarding_a_file_that_isnt_shown_leaves_the_selection(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);
+    show(&mut window, "colors.rs");
     discard(&mut window, "fuzzy.rs");
     assert!(!uncommitted(&app, "fuzzy.rs"));
-    assert!(window.shows_file("palette.rs"));
-    assert!(window.shows("row-selected:palette.rs"));
+    assert!(window.shows_file("colors.rs"));
+    assert!(window.shows("row-selected:colors.rs"));
 }
 
-/// Discarding everything sets every file aside in one discard, which one Undo brings back.
+/// Discarding everything from the palette sets every file aside in one discard, which one Undo
+/// brings back.
 #[gpui::test]
 fn discarding_everything_is_one_discard(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);
-    window.click("Stash");
-    window.click("menu-item:Discard all changes");
+    window.pick_in_palette("discard all changes");
     assert_eq!(app.changes(TARKKA_ROOT).uncommitted.len(), 0);
     assert_eq!(discards(&app).len(), 1);
 
