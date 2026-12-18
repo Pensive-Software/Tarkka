@@ -10,7 +10,7 @@ use components::{IconName, Spinner};
 use gpui::{
     App, Context, Entity, ScrollEvent, SharedString, Subscription, Window, div, prelude::*,
 };
-use model::{Exit, Run, RunStatus, Runs, Terminal, TerminalStatus};
+use model::{Exit, RunStatus, Runs, Terminal, TerminalStatus};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
@@ -82,23 +82,22 @@ impl RunLogView {
     }
 }
 
-/// How `run` is going, for the end of the header: whether it runs, whether it failed, and what to
-/// say, such as Running 0:42 or Exited with 101 · 2m ago.
-fn going(run: &Run, terminal: &Terminal, now: SystemTime) -> (RunStatus, SharedString) {
-    let ago = run
-        .ended()
+/// How a run with `status` whose terminal is `terminal` is going, for the end of the header, such
+/// as Running 0:42 or Exited with 101 · 2m ago.
+fn going(
+    status: RunStatus,
+    terminal: &TerminalStatus,
+    ended: Option<SystemTime>,
+    now: SystemTime,
+) -> SharedString {
+    let ago = ended
         .map(|ended| format!(" · {} ago", age(now, ended)))
         .unwrap_or_default();
-    let status = run.status();
-    let text = match (status, terminal.status()) {
+    match (status, terminal) {
         (RunStatus::Running { since }, _) => format!("Running {}", elapsed(now, since)),
         (_, TerminalStatus::Failed) => "Didn't start".into(),
-        (
-            RunStatus::Ended,
-            TerminalStatus::Exited(Exit {
-                signal: Some(_), ..
-            }),
-        ) => {
+        // Only a run Tarkka stopped ends without success. Windows gives its exit no signal.
+        (RunStatus::Ended, TerminalStatus::Exited(exit)) if !exit.success() => {
             format!("Stopped{ago}")
         }
         (
@@ -110,8 +109,8 @@ fn going(run: &Run, terminal: &Terminal, now: SystemTime) -> (RunStatus, SharedS
         ) => format!("{signal}{ago}"),
         (_, TerminalStatus::Exited(Exit { code, .. })) => format!("Exited with {code}{ago}"),
         (_, TerminalStatus::Starting | TerminalStatus::Running) => String::new(),
-    };
-    (status, text.into())
+    }
+    .into()
 }
 
 impl Render for RunLogView {
@@ -121,7 +120,13 @@ impl Render for RunLogView {
         let now = runs.now();
         let run = runs.get(&self.folder, &self.name);
         let command = run.map(|run| SharedString::from(run.config().command.clone()));
-        let going = run.map(|run| going(run, self.terminal.read(cx), now));
+        let going = run.map(|run| {
+            let terminal = self.terminal.read(cx).status();
+            (
+                run.status(),
+                going(run.status(), terminal, run.ended(), now),
+            )
+        });
         let running = matches!(going, Some((RunStatus::Running { .. }, _)));
         self.clock.tick_while(running, cx);
         let colors = &cx.theme().colors;
@@ -203,7 +208,7 @@ impl TabItem for RunLogView {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::{sync::Arc, time::Duration};
 
     use gpui::TestAppContext;
     use model::{
@@ -212,6 +217,28 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn a_stopped_run_says_so_with_or_without_a_signal() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let ended = Some(now - Duration::from_secs(120));
+        let exited = |code, signal: Option<&str>| {
+            TerminalStatus::Exited(Exit {
+                code,
+                signal: signal.map(Into::into),
+            })
+        };
+        let stopped = |exit| going(RunStatus::Ended, &exit, ended, now);
+        assert_eq!(stopped(exited(1, None)), "Stopped · 2m ago");
+        assert_eq!(stopped(exited(1, Some("Killed"))), "Stopped · 2m ago");
+        assert_eq!(stopped(exited(0, None)), "Exited with 0 · 2m ago");
+        let failed = |exit| going(RunStatus::Failed, &exit, ended, now);
+        assert_eq!(
+            failed(exited(1, Some("Segmentation fault"))),
+            "Segmentation fault · 2m ago"
+        );
+        assert_eq!(failed(exited(101, None)), "Exited with 101 · 2m ago");
+    }
 
     #[gpui::test]
     fn a_log_follows_its_configuration_into_the_terminal_a_new_command_prints_in(
