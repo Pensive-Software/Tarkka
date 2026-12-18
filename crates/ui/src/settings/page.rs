@@ -173,6 +173,10 @@ impl SettingsView {
                     page: index,
                 };
                 let tracked = category == self.current.category;
+                let run_configs = page.run_configs.and_then(|kind| {
+                    let (_, view) = self.run_configs.iter().find(|(known, _)| *known == kind)?;
+                    Some(div().mt_1p5().child(view.clone()))
+                });
                 let cards =
                     page.card_ranges()
                         .into_iter()
@@ -211,6 +215,7 @@ impl SettingsView {
                         _ => PageHeading::new(page.name),
                     })
                     .children(cards)
+                    .children(run_configs)
                     .into_any_element();
                 (Anchor::Page(spot), block)
             })

@@ -11,7 +11,8 @@ use super::{ButtonMenu, RunControl, Tarkka, screen::ShownProject};
 use crate::{
     age::elapsed,
     popover::{self, PopoverHost},
-    run_configs::run_configs,
+    run_configs::{self, run_configs},
+    settings::Place,
     view_callback, view_callback_with,
 };
 
@@ -97,7 +98,10 @@ impl Tarkka {
                 cx.notify();
                 return;
             }
-            RunAction::EditConfigs => Notice::not_wired("Editing run configurations"),
+            RunAction::EditConfigs => {
+                let place = Place::Category(&run_configs::CATEGORY);
+                return self.open_settings_at(place, window, cx);
+            }
             RunAction::OpenLog => {
                 let Some((_, config)) = self.shown_config(cx) else {
                     return;

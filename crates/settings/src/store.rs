@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{App, Global, SharedString, UpdateGlobal};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::{AnySetting, Page, Scope};
@@ -119,6 +119,30 @@ impl Settings {
                 |value| T::deserialize(value.clone()).err().map(|e| e.to_string());
             store.project_tables.push((name, check));
         }
+    }
+
+    /// Writes `value` as the table `name` in `project`'s file, starting the file when the project
+    /// has none, and leaving the rest of it as it is. Returns false, writing nothing, while the
+    /// file isn't valid TOML.
+    pub fn set_project_table<T: Serialize>(
+        project: usize,
+        name: &'static str,
+        value: &T,
+        cx: &mut App,
+    ) -> bool {
+        let Ok(value) = toml::Value::try_from(value) else {
+            return false;
+        };
+        let file = cx
+            .default_global::<Settings>()
+            .projects
+            .entry(project)
+            .or_default();
+        if file.set_table(name, value) {
+            Settings::update_global(cx, |_, _| {});
+            return true;
+        }
+        false
     }
 
     /// The table `name` in `project`'s file, when it has one that's a `T`.
@@ -323,6 +347,31 @@ impl Settings {
 }
 
 impl File {
+    /// Sets the table `name` to `value` in the tables and in the text, removing it for an empty
+    /// list. Returns false, changing nothing, while the text isn't valid TOML.
+    fn set_table(&mut self, name: &'static str, value: toml::Value) -> bool {
+        let Ok(mut document) = self.source.parse::<DocumentMut>() else {
+            return false;
+        };
+        document.remove(name);
+        let empty = value.as_array().is_some_and(Vec::is_empty);
+        if empty {
+            self.tables.remove(name);
+        } else {
+            let alone = toml::Table::from_iter([(name.to_string(), value.clone())]);
+            let written = toml::to_string(&alone)
+                .ok()
+                .and_then(|text| text.parse::<DocumentMut>().ok());
+            let Some(item) = written.and_then(|mut written| written.remove(name)) else {
+                return false;
+            };
+            document.insert(name, item);
+            self.tables.insert(name, value);
+        }
+        self.source = document.to_string();
+        true
+    }
+
     /// Sets `key` to `value`, or removes it for `None`, in the values and in the text. While the
     /// text isn't valid TOML the change stays in memory, so the file is left for the user to fix.
     fn edit(&mut self, key: &'static str, value: Option<toml::Value>) {
@@ -511,7 +560,7 @@ mod tests {
         });
     }
 
-    #[derive(Debug, PartialEq, serde::Deserialize)]
+    #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
     struct Entry {
         name: String,
     }
@@ -524,6 +573,17 @@ mod tests {
             assert!(Settings::load_project(1, text, cx).is_empty());
             let entries = cx.global::<Settings>().project_table(1, "entry");
             assert_eq!(entries, Some(vec![Entry { name: "one".into() }]));
+
+            let written = [Entry { name: "two".into() }];
+            assert!(Settings::set_project_table(1, "entry", &written, cx));
+            let source = cx
+                .global::<Settings>()
+                .project_source(1)
+                .unwrap()
+                .to_string();
+            assert_eq!(Settings::load_project(1, &source, cx), Vec::<String>::new());
+            let entries = cx.global::<Settings>().project_table(1, "entry");
+            assert_eq!(entries, Some(Vec::from(written)));
 
             let problems = Settings::load_project(1, "[[entry]]\nnumber = 1\n", cx);
             assert_eq!(problems.len(), 1, "{problems:?}");

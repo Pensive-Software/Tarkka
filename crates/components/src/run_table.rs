@@ -102,7 +102,9 @@ impl RenderOnce for RunTable {
                 })
                 .bg(colors.surface_app)
                 .text_color(colors.text_strong)
-                .when(code_font, |field| field.font_family(code.clone()))
+                .when(code_font, |field| {
+                    field.font_family(code.clone()).typeset(density.small)
+                })
                 .child(field.input)
         };
         let rows = self.rows.into_iter().enumerate().map(|(index, row)| {
@@ -161,7 +163,6 @@ impl RenderOnce for RunTable {
                     .pl_2()
                     .pr_2p5()
                     .bg(colors.surface_raised)
-                    .typeset(density.small)
                     .child(
                         div()
                             .flex()
@@ -175,7 +176,13 @@ impl RenderOnce for RunTable {
                             )
                             .child(div().flex_1().min_w_0().child(field(command, true))),
                     )
-                    .child(div().pl_1p5().text_color(colors.text_faint).child(below)),
+                    .child(
+                        div()
+                            .pl_1p5()
+                            .typeset(density.small)
+                            .text_color(colors.text_faint)
+                            .child(below),
+                    ),
             };
             let on_click = self.on_click.clone().filter(|_| clicks);
             div()
