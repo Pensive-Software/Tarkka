@@ -30,29 +30,28 @@ mod tree_menu;
 pub(crate) mod worktree_folder;
 
 use std::{
-    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
-use components::{Button, ConfirmState, IconName, Rail, RailItem};
+use components::{ConfirmState, IconName, Rail, RailItem};
 use gpui::{
-    Anchor, App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    SharedString, Subscription, Task, Window, actions, anchored, deferred, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
+    Window, actions, div, prelude::*,
 };
 use model::{
-    Changes, Checkout, Claim, Document, FileChange, FileKey, Finished, GitWork, Load, Merged,
-    Notice, Notices, Opened, Operation, Origin, ProjectId, Projects, Severity, Source, Staging,
-    WorktreeFiles, WorktreeState,
+    Changes, Checkout, Document, FileChange, FileKey, GitWork, Load, Notice, Opened, ProjectId,
+    Projects, Source, WorktreeFiles, WorktreeState,
 };
+#[cfg(feature = "mocks")]
+use model::{Operation, Origin};
 use settings::Scope;
 use strum::VariantArray;
 use theme::Dp;
 
 pub(crate) use self::tabs::TabItem;
 use self::{
-    changes_panel::ChangesPanel,
+    changes_panel::{ChangesEvent, ChangesPanel},
     close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
     half::Half,
@@ -63,40 +62,34 @@ use self::{
     tabs::{FileTab, Tab, TabId},
 };
 use crate::{
-    PANEL, clear_after,
+    PANEL,
     control_notice::ControlNotice,
     editor::{ConflictsPassed, Editor, Mode, OpenDefinition, Place},
     key_binding,
     popover::Popover,
     rail_gear::{GearClicked, rail_gear},
-    text_input::TextInput,
     view_callback_with,
 };
 
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 
-actions!(project, [CopyPath, CommitStaged, FilterFiles]);
+actions!(project, [CopyPath, CommitStaged, FilterFiles, Disarm]);
 
 #[cfg(feature = "mocks")]
-pub(crate) use changes_panel::amend::Rewrite;
-pub(crate) use changes_panel::{merge_commits, stash::StashVerb};
-pub(crate) use discard::DiscardVerb;
+pub(crate) use changes_panel::Rewrite;
+pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits};
 
 const CONTEXT: &str = "ProjectView";
-/// How long the pointer rests on a file before its path shows.
-const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-/// How long the tooltip says the path was copied before showing the path again.
-const COPIED_FOR: Duration = Duration::from_secs(1);
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         key_binding("secondary-shift-c", CopyPath, Some(CONTEXT), cx),
         key_binding("secondary-enter", CommitStaged, Some(CONTEXT), cx),
         key_binding("secondary-p", FilterFiles, Some(CONTEXT), cx),
+        key_binding("escape", Disarm, Some(CONTEXT), cx),
     ]);
     new_file::bind_keys(cx);
-    changes_panel::header::bind_keys(cx);
 }
 
 /// How the Changes panel lays out files, for the uncommitted work and any commit that's open.
@@ -245,7 +238,7 @@ pub struct ProjectView {
     worktree: PathBuf,
     /// What's read and opened in the worktree, which redraws the view when it changes.
     worktree_state: Entity<WorktreeState>,
-    changes_panel: ChangesPanel,
+    changes_panel: Entity<ChangesPanel>,
     files_panel: FilesPanel,
     /// The main view, or once it's split, the half used last, while `split` keeps the other.
     half: Half,
@@ -258,17 +251,9 @@ pub struct ProjectView {
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the first change.
     emptied: bool,
-    hovered: Option<FileKey>,
-    tooltip: Option<FileKey>,
-    tooltip_delay: Option<Task<()>>,
-    /// Set after Ctrl Shift C, until the tooltip goes back to the path.
-    copied: Option<Task<()>>,
-    notice: ControlNotice<Control>,
-    /// Claims on the results of the Git work behind each control the last frame drew, while the
-    /// window is active, so a failure one of them shows doesn't also toast.
-    claims: RefCell<Vec<Claim>>,
-    /// Whether the frame being drawn claims, as it does while the window is active.
-    claiming: Cell<bool>,
+    /// The notices on the view's controls and the Changes panel's, one tooltip at a time between
+    /// them.
+    notice: Entity<ControlNotice<Control>>,
     /// The file being created, while the backend makes it.
     creating_file: Option<Task<()>>,
     panel: Panel,
@@ -276,14 +261,11 @@ pub struct ProjectView {
     panel_width: Dp,
     rail_hovered: Option<usize>,
     gear_hovered: bool,
-    message: Entity<TextInput>,
+    /// How the editor shows files while the Changes panel is shown: their changes, until another
+    /// mode is picked there.
+    changes_editor_mode: Mode,
     focus_handle: FocusHandle,
-    /// Whether Abort was pressed once, so it asks before it aborts.
-    abort_armed: bool,
-    /// Whether the Pull button's menu is open, and the action filled in it for a mock.
-    pull_menu: bool,
-    pull_menu_highlighted: Option<usize>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 8],
 }
 
 impl ProjectView {
@@ -296,15 +278,19 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let message = cx.new(|cx| {
-            let mut input = TextInput::new(cx);
-            input.set_placeholder("Commit message", cx);
-            input
-        });
-        let changes_panel = ChangesPanel::new();
-        let earlier = changes_panel.earlier_to_read();
-        projects.update(cx, |projects, cx| {
-            projects.set_earlier(worktree.clone(), earlier, cx)
+        let focus_handle = cx.focus_handle();
+        let notice = cx.new(|_| ControlNotice::default());
+        let changes_panel = cx.new(|cx| {
+            let notice = notice.clone();
+            let (projects, worktree) = (projects.clone(), worktree.clone());
+            ChangesPanel::new(
+                projects,
+                project,
+                worktree,
+                notice,
+                focus_handle.clone(),
+                cx,
+            )
         });
         let worktree_state = projects.update(cx, |projects, cx| projects.worktree(&worktree, cx));
         let read = worktree_state.read(cx).changes_load();
@@ -318,7 +304,11 @@ impl ProjectView {
         }
         let followed = cx.observe(&worktree_state, |this, _, cx| this.follow_projects(cx));
         let subscription = cx.observe(&projects, |this, _, cx| this.follow_projects(cx));
-        let finished = cx.subscribe(&projects, Self::finished);
+        let noticed = cx.observe(&notice, |_, _, cx| cx.notify());
+        let changes_happened = cx.subscribe(&changes_panel, Self::follow_changes_panel);
+        let trust_wanted = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
+            cx.emit(TrustWanted)
+        });
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -351,28 +341,21 @@ impl ProjectView {
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
-            hovered: None,
-            tooltip: None,
-            tooltip_delay: None,
-            copied: None,
-            notice: ControlNotice::default(),
-            claims: RefCell::default(),
-            claiming: Cell::new(false),
+            notice,
             creating_file: None,
             panel: Panel::VARIANTS[0],
             panel_width: PANEL,
             rail_hovered: None,
             gear_hovered: false,
-            message,
-            focus_handle: cx.focus_handle(),
-            abort_armed: false,
-            pull_menu: false,
-            pull_menu_highlighted: None,
+            changes_editor_mode: Mode::Changes,
+            focus_handle,
             _subscriptions: [
                 followed,
                 subscription,
                 refocused,
-                finished,
+                noticed,
+                changes_happened,
+                trust_wanted,
                 Self::join_when_tabs_off(cx),
                 Self::refocus_after_join(window, cx),
             ],
@@ -434,14 +417,6 @@ impl ProjectView {
         }
     }
 
-    /// Reads the worktree's changes again, as Try again does after a read failed.
-    fn read_changes(&mut self, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
-        self.projects
-            .update(cx, |projects, cx| projects.read_changes(worktree, cx))
-            .detach();
-    }
-
     /// The branch checked out in the worktree, or none when its head is detached.
     fn branch(&self, cx: &App) -> Option<SharedString> {
         let projects = self.projects.read(cx);
@@ -458,39 +433,6 @@ impl ProjectView {
     /// The worktree's files as cached, or none until they've been read.
     fn files(&self, cx: &App) -> Option<Arc<WorktreeFiles>> {
         self.worktree_state.read(cx).files().cloned()
-    }
-
-    pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
-        if !self.trusted_or_ask(cx) {
-            return;
-        }
-        let worktree = self.worktree.clone();
-        self.projects.update(cx, |projects, cx| {
-            projects.set_all_staged(&worktree, staged, cx)
-        });
-    }
-
-    /// Shows the path of the `index`th uncommitted file at once, as if the pointer had rested
-    /// on it.
-    #[cfg(feature = "mocks")]
-    pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(file) = self.changes(cx).uncommitted.get(index).cloned() else {
-            return;
-        };
-        let key = FileKey {
-            source: Source::Uncommitted,
-            path: file.path,
-        };
-        self.hovered = Some(key.clone());
-        self.tooltip = Some(key);
-        cx.notify();
-    }
-
-    /// Shows the path of the `index`th uncommitted file as just copied.
-    #[cfg(feature = "mocks")]
-    pub fn show_copied(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.show_path(index, cx);
-        self.copied = Some(Task::ready(()));
     }
 
     /// Shows that `control` isn't wired up yet, as if it had just been used.
@@ -518,8 +460,10 @@ impl ProjectView {
     /// Shows `notice` on `control`, as if it had just been used.
     #[cfg(feature = "mocks")]
     pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
-        self.notice.show_lasting(control, notice);
-        cx.notify();
+        self.notice.update(cx, |notices, cx| {
+            notices.show_lasting(control, notice);
+            cx.notify();
+        });
     }
 
     /// Shows the Git command `control` starts running, as if it had just been used.
@@ -555,7 +499,7 @@ impl ProjectView {
         match self.panel {
             Panel::Files => &mut self.files_panel.editor_mode,
             // Pull requests is never the shown panel yet.
-            Panel::Changes | Panel::PullRequests => &mut self.changes_panel.editor_mode,
+            Panel::Changes | Panel::PullRequests => &mut self.changes_editor_mode,
         }
     }
 
@@ -845,20 +789,6 @@ impl ProjectView {
         }
     }
 
-    /// Stages all of the file at `path`, or unstages it once it's fully staged.
-    fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(staging) = self.changes(cx).file(path).map(FileChange::staging) else {
-            return;
-        };
-        if !self.trusted_or_ask(cx) {
-            return;
-        }
-        let worktree = self.worktree.clone();
-        self.projects.update(cx, |projects, cx| {
-            projects.set_staged(&worktree, path, staging != Staging::Staged, cx)
-        });
-    }
-
     /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for
     /// trust, even before the list of trusted repositories is read.
     fn trusted_or_ask(&self, cx: &mut Context<Self>) -> bool {
@@ -869,295 +799,39 @@ impl ProjectView {
         trusted
     }
 
-    /// Stages everything, or unstages everything once all of it is staged.
-    fn toggle_all_staged(&mut self, cx: &mut Context<Self>) {
-        let all = self.changes(cx).staging() == Staging::Staged;
-        self.set_all_staged(!all, cx);
-    }
-
-    /// Starts the delay before the path shows, or hides it when the pointer leaves.
-    fn hover(&mut self, key: FileKey, hovered: bool, cx: &mut Context<Self>) {
-        if !hovered {
-            if self.hovered.as_ref() == Some(&key) {
-                self.hovered = None;
-                self.tooltip = None;
-                self.tooltip_delay = None;
-                self.copied = None;
-                cx.notify();
-            }
-            return;
-        }
-        // The new row can report hover before the old one reports leaving, so the old row's
-        // path must go now, or Ctrl Shift C would copy it.
-        if self.tooltip.as_ref().is_some_and(|tooltip| *tooltip != key) {
-            self.tooltip = None;
-            self.copied = None;
-            cx.notify();
-        }
-        self.hovered = Some(key.clone());
-        self.tooltip_delay = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOOLTIP_DELAY).await;
-            this.update(cx, |this, cx| {
-                if this.hovered.as_ref() == Some(&key) {
-                    this.tooltip = Some(key);
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
-    }
-
-    /// The change to the file `key` names. An uncommitted file with no changes, opened from the
-    /// Files panel, has an empty one.
+    /// The change to the file `key` names.
     fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
-        if let Some(change) = self.changes(cx).find(key) {
-            return Some(change.clone());
-        }
-        let listed = self
-            .files(cx)
-            .is_some_and(|files| files.files.contains(&key.path));
-        (key.source == Source::Uncommitted && listed).then(|| FileChange {
-            path: key.path.clone(),
-            renamed_from: None,
-            index: None,
-            worktree: None,
-            added: 0,
-            removed: 0,
-            symbols: Vec::new(),
-        })
+        file_change(self.worktree_state.read(cx), key)
     }
 
+    /// Copies the path of the file row the pointer rests on in the Changes panel.
     fn copy_path(&mut self, _: &CopyPath, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(file) = self.tooltip.as_ref().and_then(|key| self.file(key, cx)) else {
+        if !(self.changes_panel).update(cx, |panel, cx| panel.copy_path(cx)) {
             cx.propagate();
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(file.path.display().to_string()));
-        self.copied = Some(clear_after(COPIED_FOR, |this| this.copied = None, cx));
-        cx.notify();
+        }
     }
 
     /// Shows `notice` beside `control` for a while.
     fn show_notice(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
-        self.notice
-            .show(control, notice, |this| &mut this.notice, cx);
-        cx.notify();
+        show_notice(&self.notice, control, notice, cx);
     }
 
     /// Lets go of the claims the last frame made, for a window that no longer draws this view.
-    pub(crate) fn release_claims(&mut self, _: &mut Context<Self>) {
-        self.claims.get_mut().clear();
+    pub(crate) fn release_claims(&mut self, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, _| panel.release_claims());
     }
 
-    fn clear_notice(&mut self, control: Control) {
-        self.notice.clear(control);
+    fn clear_notice(&mut self, control: Control, cx: &mut Context<Self>) {
+        self.notice.update(cx, |notices, _| notices.clear(control));
     }
 
-    fn notice_on(&self, control: Control) -> Option<&Notice> {
-        self.notice.on(control)
+    fn notice_on<'a>(&self, control: Control, cx: &'a App) -> Option<&'a Notice> {
+        self.notice.read(cx).on(control)
     }
 
     /// Answers a control with nothing behind it yet.
     fn use_control(&mut self, control: Control, cx: &mut Context<Self>) {
         self.show_notice(control, Notice::not_wired(control.name()), cx);
-    }
-
-    /// The button for `control`, saying `rest` unless how its last use went shows on it.
-    pub(super) fn result_button(
-        &self,
-        id: &'static str,
-        control: Control,
-        rest: impl Into<SharedString>,
-    ) -> Button {
-        Button::new(id, self.result_label(control, rest)).outcome(self.notice.tone(control))
-    }
-
-    /// What `control` says: `rest`, unless how its last use went shows on it.
-    pub(super) fn result_label(
-        &self,
-        control: Control,
-        rest: impl Into<SharedString>,
-    ) -> SharedString {
-        let notice = self.notice.on(control);
-        let severity = notice.map(|notice| notice.severity);
-        // In the notice's own words, since a control can start more than one kind of work. Only
-        // the failure whose tooltip shows says so, so two fit side by side.
-        let says = match severity {
-            Some(Severity::Success) => true,
-            Some(Severity::Error) => control.work().is_some() && self.notice.says_why(control),
-            _ => false,
-        };
-        match notice.filter(|_| says) {
-            Some(notice) => notice.title.clone(),
-            None => rest.into(),
-        }
-    }
-
-    /// `control` with its notice in a tooltip, right-aligned above it at the foot of the panel or
-    /// beside it in a row. The header's controls share [`Self::header_tooltip`]. Drawing it
-    /// claims the results it shows.
-    pub(super) fn with_notice(
-        &self,
-        control: Control,
-        element: impl IntoElement,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        if self.claiming.get() {
-            let projects = self.projects.read(cx);
-            let claims = control
-                .shows()
-                .into_iter()
-                .map(|work| projects.claim(&self.worktree, work));
-            self.claims.borrow_mut().extend(claims);
-        }
-        let notice = self
-            .notice
-            .tooltip(control)
-            .filter(|_| !control.in_header());
-        div()
-            .id(SharedString::from(format!("notice-{control:?}")))
-            .debug_selector(|| format!("{control:?}"))
-            .relative()
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                this.notice.hover(control, *hovered);
-                cx.notify();
-            }))
-            .child(element)
-            .children(notice.map(|tooltip| {
-                div()
-                    .absolute()
-                    .right_0()
-                    .map(|anchor| {
-                        if control == Control::Commit {
-                            anchor.bottom_full().mb_1()
-                        } else {
-                            anchor.top_full().mt_1()
-                        }
-                    })
-                    .child(deferred(tooltip).priority(1))
-            }))
-    }
-
-    /// The tooltip of the header control that says why, under the header's right edge, so it
-    /// stays in the panel however tight the header is.
-    pub(super) fn header_tooltip(&self) -> Option<impl IntoElement + use<>> {
-        let says_why = |control: Control| control.in_header() && self.notice.says_why(control);
-        let (control, _) = self.notice.newest(says_why)?;
-        let tooltip = self.notice.tooltip(control)?;
-        Some(
-            div().absolute().right_2().top_full().mt_1().child(
-                // A tooltip wider than the panel reaches over the rail, but never past the window.
-                deferred(
-                    anchored()
-                        .anchor(Anchor::TopRight)
-                        .snap_to_window()
-                        .child(tooltip),
-                )
-                .priority(1),
-            ),
-        )
-    }
-
-    /// Commits what's staged with the message typed, then clears the message. With nothing
-    /// staged or no message, the button says so instead.
-    fn commit_staged(&mut self, _: &CommitStaged, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running(Control::Commit, cx) {
-            return;
-        }
-        if let Some(commit) = self.amending(cx) {
-            return self.amend_typed(&commit, window, cx);
-        }
-        let changes = self.changes(cx);
-        if changes.can_continue_rebase() {
-            return self.continue_rebase(cx);
-        }
-        if !changes.offers_commit() {
-            let hint = match changes.conflicted_count() {
-                0 => "Stage a file to commit",
-                _ => "Resolve the conflicts first",
-            };
-            return self.show_notice(Control::Commit, Notice::hint(hint), cx);
-        }
-        let typed = self.message.read(cx).text().to_string();
-        let message = match changes.merging() {
-            _ if !typed.trim().is_empty() => self.message_typed(typed),
-            Some(merging) => merging.message.to_string(),
-            None => {
-                window.focus(&self.message.focus_handle(cx), cx);
-                let notice = Notice::hint("Write a commit message first");
-                return self.show_notice(Control::Commit, notice, cx);
-            }
-        };
-        self.run_git(
-            Control::Commit,
-            |projects, worktree, cx| projects.commit(worktree, message, cx),
-            |this, (), cx| this.committed(cx),
-            cx,
-        );
-    }
-
-    /// Fetches, pulls or pushes, as the Changes header's buttons and the palette do.
-    pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
-        let sync = match control {
-            Control::Fetch => Projects::fetch,
-            Control::Pull => Projects::pull,
-            Control::Push => Projects::push,
-            _ => return,
-        };
-        self.run_git(control, sync, |_, (), _| {}, cx);
-    }
-
-    /// Whether Git work `control` starts is running in this worktree, from any window.
-    fn is_running(&self, control: Control, cx: &App) -> bool {
-        let starts = |work: &GitWork| Control::starting(*work) == control;
-        GitWork::ALL.into_iter().filter(starts).any(|work| {
-            let operation = Operation::git(&self.worktree, work);
-            self.projects.read(cx).running(&operation)
-        })
-    }
-
-    /// Starts the Git work `start` begins for `control`, unless it's already running. Projects
-    /// runs it to the end, and the control shows busy until then. If this view is still here
-    /// once Git did it, `done` runs. How it went shows through [`Self::finished`].
-    fn run_git<T: 'static>(
-        &mut self,
-        control: Control,
-        start: impl FnOnce(&mut Projects, &Path, &mut Context<Projects>) -> Task<anyhow::Result<T>>,
-        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_running(control, cx) || !self.trusted_or_ask(cx) {
-            return;
-        }
-        self.clear_notice(control);
-        let worktree = self.worktree.clone();
-        let run = self
-            .projects
-            .update(cx, |projects, cx| start(projects, &worktree, cx));
-        cx.spawn(async move |this, cx| {
-            if let Ok(value) = run.await {
-                this.update(cx, |this, cx| done(this, value, cx)).ok();
-            }
-        })
-        .detach();
-    }
-
-    /// Shows how Git work in this worktree went on the control that starts it, whichever window
-    /// started it.
-    fn finished(&mut self, _: Entity<Projects>, finished: &Finished, cx: &mut Context<Self>) {
-        let Operation::Git { worktree, work } = &finished.operation else {
-            return;
-        };
-        if *worktree == self.worktree {
-            self.show_notice(Control::starting(*work), finished.notice.clone(), cx);
-        }
-    }
-
-    /// Clears the message, and moves off a selected file the commit took.
-    fn committed(&mut self, cx: &mut Context<Self>) {
-        self.message
-            .update(cx, |message, cx| message.set_text("", cx));
-        self.close_gone_files(cx);
     }
 
     /// Closes the tabs of uncommitted files whose changes are gone, such as by a commit, unless
@@ -1193,7 +867,7 @@ impl ProjectView {
         cx.spawn(async move |this, cx| {
             if change.await.is_ok() {
                 this.update(cx, |this, cx| {
-                    this.changes_panel.close_commit();
+                    (this.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
                     this.close_gone_files(cx);
                 })
                 .ok();
@@ -1202,76 +876,111 @@ impl ProjectView {
         .detach();
     }
 
-    /// Merges `branch` into the worktree's. Stopping on conflicts leaves them to resolve, with
-    /// Git's message for the merge in place of an empty commit message.
+    /// Follows what happened in the Changes panel in the tabs and the main view.
+    fn follow_changes_panel(
+        &mut self,
+        _: Entity<ChangesPanel>,
+        event: &ChangesEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ChangesEvent::Picked { key, symbol } => self.select(key.clone(), *symbol, cx),
+            ChangesEvent::LayoutChanged => {
+                self.half.selected_symbol = None;
+                cx.notify();
+            }
+            ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
+            ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
+            ChangesEvent::StashRestored => {
+                if self.selected().is_none() {
+                    self.select_first(cx);
+                    self.show_selected(cx);
+                }
+            }
+            ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
+        }
+    }
+
+    /// Closes the tabs of the files of the commit with `sha`, which came off the branch, and the
+    /// commit in the Changes panel if the file shown was one of them.
+    fn close_undone_commit(&mut self, sha: &SharedString, cx: &mut Context<Self>) {
+        let shown = Source::Commit(sha.clone());
+        if self.selected().is_some_and(|key| key.source == shown) {
+            (self.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
+        }
+        let undone = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if tab.key.source == shown);
+        self.close_tabs(undone, cx);
+        self.show_first_if_none(cx);
+        cx.notify();
+    }
+
+    /// Fetches, pulls or pushes, as the palette does.
+    pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.sync(control, cx));
+    }
+
+    /// Merges `branch` into the worktree's, as the palette does.
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
-        if !self.trusted_or_ask(cx) {
-            return;
-        }
-        let worktree = self.worktree.clone();
-        let merge = self
-            .projects
-            .update(cx, |projects, cx| projects.merge(&worktree, branch, cx));
-        cx.spawn(async move |this, cx| {
-            if merge.await.ok() != Some(Merged::Conflicted) {
-                return;
-            }
-            this.update(cx, |this, cx| this.merge_stopped(cx)).ok();
-        })
-        .detach();
+        (self.changes_panel).update(cx, |panel, cx| panel.merge(branch, cx));
     }
 
-    /// Says how many conflicted files the merge stopped on, and offers Git's message to commit it
-    /// with.
+    /// Says the merge stopped on conflicts, as if it just had.
+    #[cfg(feature = "mocks")]
     pub(crate) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
-        let changes = self.changes(cx);
-        if changes.merging().is_none() {
+        (self.changes_panel).update(cx, |panel, cx| panel.merge_stopped(cx));
+    }
+
+    /// Aborts the merge or the rebase left to finish, as the palette does.
+    pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.abort(cx));
+    }
+
+    /// Stages or unstages every uncommitted file, as the Changes panel's ring does.
+    #[cfg(test)]
+    pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.set_all_staged(staged, cx));
+    }
+
+    /// Stashes every uncommitted change, as the palette does. The Changes panel shows, since its
+    /// More button reports how it went.
+    pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
+        self.show_panel(Panel::Changes, cx);
+        (self.changes_panel).update(cx, |panel, cx| panel.stash(cx));
+    }
+
+    /// Pops, applies or drops the stash with `sha`, as the palette does.
+    pub(crate) fn use_stash(&mut self, verb: StashVerb, sha: SharedString, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.use_stash(verb, sha, cx));
+    }
+
+    /// Starts amending the newest commit in the Changes panel, as the palette does.
+    pub(crate) fn start_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.changes_panel).update(cx, |panel, cx| panel.start_amend(window, cx)) {
+            self.show_panel(Panel::Changes, cx);
+        }
+    }
+
+    /// Takes the newest commit off the branch, as the palette does. The Changes panel shows its
+    /// files once it starts.
+    pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.changes_panel).update(cx, |panel, cx| panel.undo_last_commit(window, cx)) {
+            self.show_panel(Panel::Changes, cx);
+        }
+    }
+
+    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view.
+    fn commit_staged(&mut self, _: &CommitStaged, window: &mut Window, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx));
+    }
+
+    /// Esc takes back the question Abort or Delete asks.
+    fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
+        if self.disarm_delete(cx) {
             return;
         }
-        let conflicts = changes.conflicted_count();
-        Notices::post(
-            Notice {
-                severity: Severity::Warning,
-                origin: Origin::Git,
-                title: match conflicts {
-                    1 => "Merge stopped on 1 conflicted file".into(),
-                    conflicts => format!("Merge stopped on {conflicts} conflicted files").into(),
-                },
-                detail: Some("Settle each file's conflicts, then commit".into()),
-            },
-            cx,
-        );
-        self.offer_merge_message(cx);
-    }
-
-    /// Puts Git's message for the merge left to finish in the commit box, unless one is typed.
-    pub(super) fn offer_merge_message(&mut self, cx: &mut Context<Self>) {
-        let Some(merging) = self.changes(cx).merging().cloned() else {
-            return;
-        };
-        self.message.update(cx, |message, cx| {
-            if message.text().is_empty() {
-                message.set_text(merging.message.to_string(), cx);
-            }
-        });
-    }
-
-    /// Puts the worktree back as it was before the merge left to finish.
-    pub(super) fn abort_merge(&mut self, cx: &mut Context<Self>) {
-        let merge_message = self.changes(cx).merging().map(|it| it.message.clone());
-        self.run_git(
-            Control::Abort,
-            |projects, worktree, cx| projects.abort_merge(worktree, cx),
-            move |this, (), cx| {
-                // The message it offered goes with the merge.
-                this.message.update(cx, |message, cx| {
-                    if Some(message.text()) == merge_message.as_ref() {
-                        message.set_text("", cx);
-                    }
-                })
-            },
-            cx,
-        );
+        if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {
+            cx.propagate();
+        }
     }
 
     /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
@@ -1286,7 +995,7 @@ impl ProjectView {
     /// Shows the Changes panel with the commit message focused, as the palette's Commit does.
     pub(crate) fn focus_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Changes, cx);
-        window.focus(&self.message.focus_handle(cx), cx);
+        (self.changes_panel).update(cx, |panel, cx| panel.focus_message(window, cx));
     }
 
     /// Shows `panel` beside the rail, or answers with a notice for one with nothing in it yet.
@@ -1327,12 +1036,13 @@ impl ProjectView {
                 dimmed: false,
             })
             .collect();
+        let notices = self.notice.read(cx);
         let notice = Panel::VARIANTS.iter().find_map(|&panel| {
             let control = Control::Panel(panel);
-            let tooltip = self.notice.tooltip(control)?;
+            let tooltip = notices.tooltip(control)?;
             Some((
                 panel.index(),
-                self.notice.tone(control),
+                notices.tone(control),
                 tooltip.into_any_element(),
             ))
         });
@@ -1363,6 +1073,37 @@ pub(crate) struct TrustWanted;
 
 impl EventEmitter<TrustWanted> for ProjectView {}
 
+/// Shows `notice` beside `control` for a while.
+fn show_notice(
+    notices: &Entity<ControlNotice<Control>>,
+    control: Control,
+    notice: Notice,
+    cx: &mut App,
+) {
+    notices.update(cx, |notices, cx| {
+        notices.show(control, notice, |notices| notices, cx);
+        cx.notify();
+    });
+}
+
+/// The change to the file `key` names in `state`. An uncommitted file with no changes, opened from
+/// the Files panel, has an empty one.
+fn file_change(state: &WorktreeState, key: &FileKey) -> Option<FileChange> {
+    if let Some(change) = state.changes().and_then(|changes| changes.find(key)) {
+        return Some(change.clone());
+    }
+    let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
+    (key.source == Source::Uncommitted && listed).then(|| FileChange {
+        path: key.path.clone(),
+        renamed_from: None,
+        index: None,
+        worktree: None,
+        added: 0,
+        removed: 0,
+        symbols: Vec::new(),
+    })
+}
+
 impl Focusable for ProjectView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -1371,10 +1112,6 @@ impl Focusable for ProjectView {
 
 impl Render for ProjectView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The controls drawn claim again, as this frame draws them.
-        self.claims.get_mut().clear();
-        self.claiming.set(window.is_window_active());
-        let changes = self.changes(cx);
         div()
             .id("project")
             .key_context(CONTEXT)
@@ -1390,10 +1127,18 @@ impl Render for ProjectView {
             .child(self.rail(cx))
             .child({
                 let panel = match self.panel {
-                    Panel::Files => self.render_files_panel(window, cx).into_any_element(),
-                    _ => self
-                        .render_changes_panel(&changes, window, cx)
-                        .into_any_element(),
+                    Panel::Files => {
+                        // None of the Changes panel's controls are drawn to claim.
+                        (self.changes_panel).update(cx, |panel, _| panel.release_claims());
+                        self.render_files_panel(window, cx).into_any_element()
+                    }
+                    _ => {
+                        let selected = self.selected().cloned();
+                        let symbol = self.half.selected_symbol;
+                        (self.changes_panel)
+                            .update(cx, |panel, _| panel.set_selected(selected, symbol));
+                        self.changes_panel.clone().into_any_element()
+                    }
                 };
                 self.side_panel(panel, window, cx)
             })
@@ -1409,12 +1154,19 @@ mod tests {
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
         VisualTestContext, point,
     };
+    use std::time::Duration;
+
     use model::{
-        GitBackend, Trust,
+        GitBackend, Origin, Staging, Trust,
         fixtures::{self, FailingRead, FakeGit, RefusedWrite, TARKKA, TARKKA_ROOT},
     };
 
-    use super::{split::Side, tree_menu::TreeMenu, *};
+    use super::{
+        changes_panel::{TOOLTIP_DELAY, in_view},
+        split::Side,
+        tree_menu::TreeMenu,
+        *,
+    };
     use crate::{
         popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
     };
@@ -1439,9 +1191,8 @@ mod tests {
     }
 
     fn type_message(view: &Entity<ProjectView>, text: &str, cx: &mut VisualTestContext) {
-        view.update(cx, |view, cx| {
-            view.message
-                .update(cx, |message, cx| message.set_text(text.to_owned(), cx))
+        in_view(view, cx).update(cx, |panel, cx| {
+            (panel.message()).update(cx, |message, cx| message.set_text(text.to_owned(), cx))
         });
     }
 
@@ -1486,9 +1237,10 @@ mod tests {
         let rem = cx.update(|window, _| window.rem_size());
         let at = |x: f32, y: f32| point(theme::dp(x).to_pixels(rem), theme::dp(y).to_pixels(rem));
         // Walks the pointer down the panel until it rests on a file.
+        let panel = in_view(&view, cx);
         let hovered = (0..100).find_map(|step| {
             cx.simulate_mouse_move(at(120., step as f32 * 8.), None, Modifiers::none());
-            view.read_with(cx, |view, _| view.hovered.clone())
+            panel.read_with(cx, |panel, _| panel.hovered().cloned())
         });
         let path = hovered.expect("the sample lists uncommitted files").path;
         cx.executor().advance_clock(TOOLTIP_DELAY);
@@ -1498,11 +1250,8 @@ mod tests {
         cx.run_until_parked();
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied, Some(path.display().to_string()));
-        view.read_with(cx, |view, _| {
-            assert!(
-                view.copied.is_some(),
-                "the tooltip says the path was copied"
-            );
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.says_copied(), "the tooltip says the path was copied");
         });
     }
 
@@ -1518,9 +1267,13 @@ mod tests {
         assert_eq!(after.commits[0].title, "Commit from the view");
         assert_eq!(after.commits[0].files.len(), staged);
         view.read_with(cx, |view, cx| {
-            assert!(view.message.read(cx).text().is_empty());
-            assert!(!view.is_running(Control::Commit, cx));
-            assert_eq!(view.notice.on(Control::Commit).unwrap().title, "Committed");
+            let panel = view.changes_panel.read(cx);
+            assert!(panel.message().read(cx).text().is_empty());
+            assert!(!panel.is_running(Control::Commit, cx));
+            assert_eq!(
+                view.notice_on(Control::Commit, cx).unwrap().title,
+                "Committed"
+            );
         });
     }
 
@@ -1543,7 +1296,7 @@ mod tests {
         let sha = sha.sha.clone();
         view.update(cx, |view, cx| {
             view.stash(cx);
-            let notice = view.notice.on(Control::Stash).unwrap();
+            let notice = view.notice_on(Control::Stash, cx).unwrap();
             assert_eq!(notice.title, "Nothing to stash");
             view.use_stash(StashVerb::Pop, sha, cx);
         });
@@ -1561,8 +1314,8 @@ mod tests {
 
         press_commit(&view, cx);
         assert_eq!(changes(&projects, cx).commits.len(), before);
-        view.read_with(cx, |view, _| {
-            let notice = view.notice.on(Control::Commit).unwrap();
+        view.read_with(cx, |view, cx| {
+            let notice = view.notice_on(Control::Commit, cx).unwrap();
             assert_eq!(notice.title, "Write a commit message first");
         });
     }
@@ -1574,13 +1327,13 @@ mod tests {
 
         view.update(cx, |view, cx| {
             view.sync(Control::Push, cx);
-            assert!(view.is_running(Control::Push, cx));
+            assert!(view.changes_panel.read(cx).is_running(Control::Push, cx));
         });
         cx.run_until_parked();
         assert_eq!(changes(&projects, cx).ahead_of_upstream(), 0);
         view.read_with(cx, |view, cx| {
-            assert!(!view.is_running(Control::Push, cx));
-            assert_eq!(view.notice.on(Control::Push).unwrap().title, "Pushed");
+            assert!(!view.changes_panel.read(cx).is_running(Control::Push, cx));
+            assert_eq!(view.notice_on(Control::Push, cx).unwrap().title, "Pushed");
         });
     }
 
@@ -1594,13 +1347,16 @@ mod tests {
         });
         starter.update(cx, |starter, cx| starter.sync(Control::Push, cx));
         drop(starter);
-        view.read_with(cx, |view, cx| assert!(view.is_running(Control::Push, cx)));
+        let running = |view: &ProjectView, cx: &App| {
+            view.changes_panel.read(cx).is_running(Control::Push, cx)
+        };
+        view.read_with(cx, |view, cx| assert!(running(view, cx)));
 
         cx.run_until_parked();
         assert_eq!(changes(&projects, cx).ahead_of_upstream(), 0);
         view.read_with(cx, |view, cx| {
-            assert!(!view.is_running(Control::Push, cx));
-            assert_eq!(view.notice.on(Control::Push).unwrap().title, "Pushed");
+            assert!(!running(view, cx));
+            assert_eq!(view.notice_on(Control::Push, cx).unwrap().title, "Pushed");
         });
     }
 
@@ -1618,7 +1374,7 @@ mod tests {
         assert!(matches!(load(cx), Some(Load::Failed(_))));
 
         git.fail(None);
-        view.update(cx, |view, cx| view.read_changes(cx));
+        in_view(&view, cx).update(cx, |panel, cx| panel.read_changes(cx));
         cx.run_until_parked();
         assert!(matches!(load(cx), Some(Load::Ready(_))));
         let selected = view.read_with(cx, |view, _| view.selected().cloned());
@@ -1839,9 +1595,9 @@ mod tests {
 
         name_new_file(&view, &open.file_name().unwrap().to_string_lossy(), cx);
         assert!(new_file_folder(&view, cx).is_some(), "the row closed");
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             let notice = view
-                .notice_on(Control::NewFile)
+                .notice_on(Control::NewFile, cx)
                 .expect("no notice says why");
             assert_eq!(notice.title, "Couldn't create file");
         });
@@ -1849,7 +1605,9 @@ mod tests {
 
         cx.simulate_keystrokes("escape");
         assert_eq!(new_file_folder(&view, cx), None);
-        view.read_with(cx, |view, _| assert!(view.notice.shown().is_none()));
+        view.read_with(cx, |view, cx| {
+            assert!(view.notice.read(cx).shown().is_none())
+        });
     }
 
     #[gpui::test]
@@ -1862,9 +1620,9 @@ mod tests {
 
         name_new_file(&view, "unlisted.rs", cx);
         assert!(new_file_folder(&view, cx).is_some(), "the row closed");
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             let notice = view
-                .notice_on(Control::NewFile)
+                .notice_on(Control::NewFile, cx)
                 .expect("no notice says why");
             assert_eq!(notice.title, "Couldn't create file");
             assert_eq!(notice.origin, Origin::Git);
@@ -1973,7 +1731,7 @@ mod tests {
     }
 
     fn claims(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> usize {
-        view.read_with(cx, |view, _| view.claims.borrow().len())
+        in_view(view, cx).read_with(cx, |panel, _| panel.claim_count())
     }
 
     #[gpui::test]
@@ -1983,9 +1741,9 @@ mod tests {
 
         answer(&view, cx, push);
         view.read_with(cx, |view, cx| {
-            let notice = view.notice.on(Control::Push).unwrap();
+            let notice = view.notice_on(Control::Push, cx).unwrap();
             assert_eq!(notice.title, "Couldn't push");
-            assert!(!view.is_running(Control::Push, cx));
+            assert!(!view.changes_panel.read(cx).is_running(Control::Push, cx));
         });
         // The button already says why, so the failure goes to the badge without a toast.
         assert_eq!(toasts_and_errors(cx), (0, 1));
@@ -1998,7 +1756,7 @@ mod tests {
         cx.run_until_parked();
 
         answer(&view, cx, push);
-        let shown = view.read_with(cx, |view, _| view.notice.on(Control::Push).cloned());
+        let shown = view.read_with(cx, |view, cx| view.notice_on(Control::Push, cx).cloned());
         assert_eq!(shown.unwrap().title, "Couldn't push");
         assert_eq!(toasts_and_errors(cx), (1, 1));
     }
@@ -2036,12 +1794,12 @@ mod tests {
         answer(&view, cx, push);
         cx.executor().advance_clock(Duration::from_millis(200));
         answer(&view, cx, |view, cx| view.sync(Control::Fetch, cx));
-        view.read_with(cx, |view, _| {
+        view.read_with(cx, |view, cx| {
             assert_eq!(
-                view.notice.on(Control::Push).unwrap().title,
+                view.notice_on(Control::Push, cx).unwrap().title,
                 "Couldn't push"
             );
-            assert_eq!(view.notice.on(Control::Fetch).unwrap().title, "Fetched");
+            assert_eq!(view.notice_on(Control::Fetch, cx).unwrap().title, "Fetched");
         });
         assert_eq!(toasts_and_errors(cx), (0, 1));
     }
@@ -2056,7 +1814,7 @@ mod tests {
         let before = claims(&view, cx);
 
         view.update(cx, |view, cx| {
-            view.changes_panel.scroll_timeline_to_end();
+            view.changes_panel.read(cx).scroll_timeline_to_end();
             cx.notify();
         });
         cx.run_until_parked();

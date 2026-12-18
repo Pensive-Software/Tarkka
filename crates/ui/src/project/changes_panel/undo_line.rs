@@ -4,11 +4,11 @@ use components::{Button, ButtonStyle, FadeText, Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, ElementId, SharedString, div, prelude::*};
 use theme::{ActiveTheme, IconSize, Typeset};
 
-use crate::project::ProjectView;
+use super::ChangesPanel;
 use crate::view_callback;
 
 /// What a line says, and what its Undo does.
-pub(in crate::project) struct UndoLine<Hold, Undo> {
+pub(super) struct UndoLine<Hold, Undo> {
     /// Tells its lines apart, and names its Undo for tests, as `undo-<kind>`.
     pub kind: &'static str,
     pub id: SharedString,
@@ -23,8 +23,8 @@ pub(in crate::project) struct UndoLine<Hold, Undo> {
     pub undo: Undo,
 }
 
-impl ProjectView {
-    pub(in crate::project) fn undo_line<Hold, Undo>(
+impl ChangesPanel {
+    pub(super) fn undo_line<Hold, Undo>(
         &self,
         line: UndoLine<Hold, Undo>,
         cx: &mut Context<Self>,

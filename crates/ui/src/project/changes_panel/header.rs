@@ -1,27 +1,104 @@
-//! The ways out of a branch that has diverged from its upstream, or that stopped partway through
-//! bringing it in: the Pull button's menu, Continue and Abort.
+//! The panel's header: how far the branch is from its base, then Fetch, Pull and Push, with the
+//! ways out of a branch that diverged from its upstream or stopped partway through bringing it in,
+//! and the strip under the header that says what's left to finish.
 
-use components::{ActionMenu, ConfirmButton, ConfirmState, IconName, MenuAction, Opened, Tone};
-use gpui::{AnyElement, App, Context, Window, actions, div, prelude::*};
+use components::{
+    ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
+    Opened, Tone, text_tooltip,
+};
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 use model::{Changes, InProgress, Merged, Reconcile};
+use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use crate::project::{CONTEXT, Control, ProjectView};
-use crate::{key_binding, view_callback, view_callback_with};
-
-actions!(project, [Disarm]);
-
-pub(in crate::project) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([key_binding("escape", Disarm, Some(CONTEXT), cx)]);
-}
+use super::{ChangesEvent, ChangesPanel};
+use crate::{project::Control, view_callback, view_callback_with};
 
 /// The ways the Pull menu offers, in the order it lists them.
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
 
-impl ProjectView {
+impl ChangesPanel {
+    /// How far the branch is from its base, then fetch, pull and push.
+    pub(super) fn header(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = &cx.theme().colors;
+        let density = cx.density();
+        // A branch with no upstream yet has every commit to push.
+        let ahead = changes.ahead_of_upstream();
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(density.row_height + dp(12.))
+            .pl_3()
+            .pr_2()
+            .border_b_1()
+            .border_color(colors.border_subtle)
+            .child(
+                Icon::new(IconName::Cloud)
+                    .size(IconSize::Medium)
+                    .color(colors.text_faint),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ml_1()
+                    .typeset(density.small)
+                    .text_color(colors.text_faint)
+                    .children(changes.base.as_ref().map(|base| {
+                        FadeText::new(format!(
+                            "{} ahead of {}",
+                            changes.ahead_of_base(),
+                            base.branch
+                        ))
+                    })),
+            )
+            .child(
+                self.with_notice(
+                    Control::Fetch,
+                    IconButton::new("fetch", IconName::RefreshCw)
+                        .tooltip("Fetch")
+                        .busy(self.is_running(Control::Fetch, cx))
+                        .outcome(self.notice.read(cx).tone(Control::Fetch))
+                        .on_click(self.on_sync(Control::Fetch, cx)),
+                    cx,
+                ),
+            )
+            .children(self.render_abort(changes, cx))
+            .children(self.render_pull(changes, cx))
+            // It stays while its outcome shows, though its count is gone by then.
+            .when(
+                ahead > 0 || self.notice_on(Control::Push, cx).is_some(),
+                |header| {
+                    header.child(
+                        self.with_notice(
+                            Control::Push,
+                            self.result_button("push", Control::Push, ahead.to_string(), cx)
+                                .icon(IconName::ArrowUpFromLine)
+                                .small()
+                                .busy(self.is_running(Control::Push, cx))
+                                .on_click(self.on_sync(Control::Push, cx)),
+                            cx,
+                        ),
+                    )
+                },
+            )
+            .children(self.header_tooltip(cx))
+    }
+
+    fn on_sync(
+        &self,
+        control: Control,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&mut Window, &mut App) + 'static {
+        view_callback(cx, move |this: &mut Self, _, cx| this.sync(control, cx))
+    }
+
     /// The header's Pull button, with how far behind the upstream the branch is. A click moves
     /// the branch up to it. When the branch has commits of its own too, a click opens a menu of
     /// the ways to bring the upstream in.
-    pub(in crate::project) fn render_pull(
+    pub(super) fn render_pull(
         &self,
         changes: &Changes,
         cx: &mut Context<Self>,
@@ -31,12 +108,12 @@ impl ProjectView {
         let ahead = changes.ahead_of_upstream();
         // It stays while its outcome shows, though its count is gone by then.
         let offered = behind > 0 && changes.can_merge();
-        if !offered && self.notice.on(Control::Pull).is_none() {
+        if !offered && self.notice_on(Control::Pull, cx).is_none() {
             return None;
         }
         let diverged = offered && ahead > 0;
         let button = self
-            .result_button("pull", Control::Pull, behind.to_string())
+            .result_button("pull", Control::Pull, behind.to_string(), cx)
             .icon(IconName::ArrowDownToLine)
             .small()
             .busy(self.is_running(Control::Pull, cx))
@@ -83,7 +160,7 @@ impl ProjectView {
     /// The header's Abort button, which stands where Pull does while a merge or a rebase is left
     /// to finish. The first click asks, by name. The second aborts, and a click anywhere else or
     /// Esc takes the question back.
-    pub(in crate::project) fn render_abort(
+    pub(super) fn render_abort(
         &self,
         changes: &Changes,
         cx: &mut Context<Self>,
@@ -95,14 +172,14 @@ impl ProjectView {
         };
         let aborting = self.is_running(Control::Abort, cx);
         // It stays while its outcome shows, though nothing is left to abort by then.
-        if what.is_none() && !aborting && self.notice.on(Control::Abort).is_none() {
+        if what.is_none() && !aborting && self.notice_on(Control::Abort, cx).is_none() {
             return None;
         }
-        let state = match self.notice.tone(Control::Abort) {
+        let state = match self.notice.read(cx).tone(Control::Abort) {
             _ if aborting => ConfirmState::Running("Aborting…".into()),
             _ if self.abort_armed && what.is_some() => ConfirmState::Armed,
             Tone::Neutral => ConfirmState::Idle,
-            tone => ConfirmState::Done(tone, self.result_label(Control::Abort, "")),
+            tone => ConfirmState::Done(tone, self.result_label(Control::Abort, "", cx)),
         };
         let question = format!("Abort {}?", what.unwrap_or("it"));
         let button = ConfirmButton::new("abort", IconName::X, question)
@@ -124,21 +201,14 @@ impl ProjectView {
         )
     }
 
-    /// Esc takes back the question Abort or Delete asks.
-    pub(in crate::project) fn disarm(
-        &mut self,
-        _: &Disarm,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.disarm_delete(cx) {
-            return;
-        }
+    /// Takes back the question Abort asks, as Esc does, and says whether it was asking.
+    pub(crate) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.abort_armed {
-            return cx.propagate();
+            return false;
         }
         self.abort_armed = false;
         cx.notify();
+        true
     }
 
     /// Opens the Pull menu with the action at `highlighted` filled, as the pointer on it does.
@@ -174,11 +244,11 @@ impl ProjectView {
 
     /// Goes on with the rebase left to finish, as the commit box's button does once its
     /// conflicts are settled.
-    pub(in crate::project) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.continue_rebase(worktree, cx),
-            |this, _, cx| this.close_gone_files(cx),
+            |_, _, cx| cx.emit(ChangesEvent::UncommittedTaken),
             cx,
         );
     }
@@ -191,12 +261,128 @@ impl ProjectView {
             Some(InProgress::Rebase(_)) => self.run_git(
                 Control::Abort,
                 |projects, worktree, cx| projects.abort_rebase(worktree, cx),
-                |this, (), cx| this.close_gone_files(cx),
+                |_, (), cx| cx.emit(ChangesEvent::UncommittedTaken),
                 cx,
             ),
             None => {}
         }
     }
+
+    /// Puts the worktree back as it was before the merge left to finish.
+    fn abort_merge(&mut self, cx: &mut Context<Self>) {
+        let merge_message = self.changes(cx).merging().map(|it| it.message.clone());
+        self.run_git(
+            Control::Abort,
+            |projects, worktree, cx| projects.abort_merge(worktree, cx),
+            move |this, (), cx| {
+                // The message it offered goes with the merge.
+                this.message.update(cx, |message, cx| {
+                    if Some(message.text()) == merge_message.as_ref() {
+                        message.set_text("", cx);
+                    }
+                })
+            },
+            cx,
+        );
+    }
+}
+
+/// What a merge or a rebase left to finish is bringing together, and how many conflicted files
+/// are left before it can go on: a warning with the count, or a check once there are none. The
+/// name gets its own line, since a remote branch's is often long. A rebase also says which of the
+/// branch's commits it stopped on.
+pub(super) fn unfinished_strip(
+    unfinished: &InProgress,
+    conflicts: usize,
+    cx: &App,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let (colors, density) = (&theme.colors, cx.density());
+    let (icon, doing, ready, name, stopped) = match unfinished {
+        InProgress::Merge(merging) => (
+            IconName::GitMerge,
+            "Merging",
+            "Ready to commit",
+            merging.from.clone(),
+            None,
+        ),
+        InProgress::Rebase(rebasing) => {
+            let title = rebasing.message.lines().next().unwrap_or_default();
+            let stopped = format!("Commit {} of {} · {title}", rebasing.step, rebasing.total);
+            (
+                IconName::GitCommitHorizontal,
+                "Rebasing onto",
+                "Ready to continue",
+                rebasing.onto.clone(),
+                Some(stopped),
+            )
+        }
+    };
+    let (left_icon, left) = match conflicts {
+        0 => (IconName::Check, ready.to_string()),
+        1 => (IconName::TriangleAlert, "1 conflicted file".to_string()),
+        conflicts => (
+            IconName::TriangleAlert,
+            format!("{conflicts} conflicted files"),
+        ),
+    };
+    let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
+    let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap_0p5()
+        .mx_2()
+        .mt_2()
+        .px_2()
+        .py_1p5()
+        .rounded(density.radius_md)
+        .border_1()
+        .border_color(colors.warning_outline)
+        .bg(colors.surface_raised)
+        .typeset(density.small)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_color(colors.diff_modified)
+                .child(
+                    Icon::new(icon)
+                        .size(IconSize::Small)
+                        .color(colors.diff_modified),
+                )
+                .child(doing)
+                .child(
+                    div()
+                        .id("left-to-finish")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .ml_auto()
+                        .flex_none()
+                        .text_color(colors.text_faint)
+                        .tooltip(text_tooltip(left.into()))
+                        .child(
+                            Icon::new(left_icon)
+                                .size(IconSize::Small)
+                                .color(colors.text_faint),
+                        )
+                        .children((conflicts > 0).then(|| conflicts.to_string())),
+                ),
+        )
+        .child(
+            under_the_name()
+                .font_family(theme.fonts.code.clone())
+                .text_color(colors.text_strong)
+                .child(faded(name)),
+        )
+        .children(stopped.map(|stopped| {
+            under_the_name()
+                .text_color(colors.text_faint)
+                .child(faded(stopped.into()))
+        }))
 }
 
 #[cfg(test)]
@@ -209,7 +395,8 @@ mod tests {
         fixtures::{self, FakeGit, HARBOR_ROOT, TARKKA_ROOT},
     };
 
-    use super::*;
+    use super::{super::in_view, *};
+    use crate::project::ProjectView;
 
     /// A window on the sample repository at `root`, reading `git`.
     async fn window_on<'a>(
@@ -241,8 +428,8 @@ mod tests {
         control: Control,
         cx: &mut VisualTestContext,
     ) -> Option<(Severity, String)> {
-        view.read_with(cx, |view, _| {
-            let notice = view.notice.on(control)?;
+        view.read_with(cx, |view, cx| {
+            let notice = view.notice.read(cx).on(control)?;
             Some((notice.severity, notice.title.to_string()))
         })
     }
@@ -255,7 +442,8 @@ mod tests {
         assert!(before.upstream.as_ref().unwrap().behind > 0 && before.ahead_of_upstream() > 0);
         assert!(before.can_merge() && !before.can_rebase());
 
-        view.update(cx, |view, cx| view.pull_with(Reconcile::Rebase, cx));
+        let panel = in_view(&view, cx);
+        panel.update(cx, |panel, cx| panel.pull_with(Reconcile::Rebase, cx));
         cx.run_until_parked();
         let refused = shown(&view, Control::Pull, cx).unwrap();
         assert_eq!(refused.0, Severity::Error);
@@ -268,7 +456,7 @@ mod tests {
                 > 0
         );
 
-        view.update(cx, |view, cx| view.pull_with(Reconcile::Merge, cx));
+        panel.update(cx, |panel, cx| panel.pull_with(Reconcile::Merge, cx));
         cx.run_until_parked();
         let pulled = shown(&view, Control::Pull, cx).unwrap();
         assert_eq!(pulled, (Severity::Success, "Pulled".to_owned()));
@@ -286,17 +474,18 @@ mod tests {
     async fn abort_asks_once_then_ends_the_merge_and_says_so(cx: &mut TestAppContext) {
         let (view, projects, cx) = window_on(FakeGit::default(), HARBOR_ROOT, cx).await;
         assert!(changes(&projects, HARBOR_ROOT, cx).merging().is_some());
-        let armed = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.abort_armed);
+        let panel = in_view(&view, cx);
+        let armed = |cx: &mut VisualTestContext| panel.read_with(cx, |panel, _| panel.abort_armed);
         assert!(!armed(cx));
 
-        view.update(cx, |view, cx| view.arm_abort(cx));
+        panel.update(cx, |panel, cx| panel.arm_abort(cx));
         assert!(armed(cx));
         // Esc takes the question back.
         view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
         cx.simulate_keystrokes("escape");
         assert!(!armed(cx));
 
-        view.update(cx, |view, cx| view.arm_abort(cx));
+        panel.update(cx, |panel, cx| panel.arm_abort(cx));
         view.update(cx, |view, cx| view.abort(cx));
         cx.run_until_parked();
         assert!(!armed(cx));

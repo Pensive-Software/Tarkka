@@ -1,11 +1,11 @@
 //! The setting that leaves merge commits out of the Changes panel, which each project's changes
 //! are read with.
 
-use gpui::{App, Context, Entity};
+use gpui::{App, Entity};
 use model::{ProjectId, Projects};
 use settings::{AnySetting, Control, Page, Scope, Setting, Settings};
 
-use crate::project::ProjectView;
+use super::ChangesPanel;
 
 static SHOW_MERGE_COMMITS: Setting<bool> = Setting {
     key: "show_merge_commits",
@@ -36,9 +36,9 @@ pub fn follow_merge_commits(projects: Entity<Projects>, cx: &mut App) {
     cx.observe_global::<Settings>(apply).detach();
 }
 
-impl ProjectView {
+impl ChangesPanel {
     /// Whether the timeline lists merge commits.
-    pub(in crate::project) fn shows_merges(&self, cx: &Context<Self>) -> bool {
+    pub(super) fn shows_merges(&self, cx: &App) -> bool {
         SHOW_MERGE_COMMITS.get_in(self.scope(), cx)
     }
 }
