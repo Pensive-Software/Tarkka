@@ -2,7 +2,7 @@
 //! the command palette, the title bar's menus and the trust dialog over them, and a terminal in
 //! the main view.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{AnyView, App, AppContext as _, Context, Window};
 use mock::Mock;
@@ -214,6 +214,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 project.update(cx, |project, cx| project.select_uncommitted(2, cx));
             };
             terminal(TabsMode::PerFile, open_file, w, cx)
+        }),
+        // The terminal's tab closed 3 seconds ago, and Undo offered until its shell ends.
+        mock_window::mock("root", "terminal_closed", |w, cx| {
+            fn close(tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>) {
+                let terminals = Terminals::global(cx);
+                let set_clock = |seconds, cx: &mut Context<Tarkka>| {
+                    let as_of = fixtures::as_of() + Duration::from_secs(seconds);
+                    terminals.update(cx, |terminals, _| terminals.as_of = Some(as_of));
+                };
+                set_clock(0, cx);
+                let project = tarkka
+                    .project_view()
+                    .expect("the window opens on a project");
+                project.update(cx, |project, cx| project.close_shown_tab(window, cx));
+                set_clock(3, cx);
+            }
+            terminal(TabsMode::PerFile, close, w, cx)
         }),
         // A second terminal started, and the menu open over it.
         mock_window::mock("root", "terminal_menu", |w, cx| {

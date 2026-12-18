@@ -97,7 +97,7 @@ mod tests {
             tab_options::{TABS, TabsMode},
             tabs::TabId,
         },
-        test_support::{project_window, run_frames},
+        test_support::{click, project_window, run_frames},
     };
 
     /// A window on the tarkka sample's view, where terminals run the sample shell.
@@ -244,6 +244,60 @@ mod tests {
         cx.executor().advance_clock(UNDO_FOR);
         cx.run_until_parked();
         assert!(ended(&terminal, cx));
+    }
+
+    /// Shows a terminal and closes its tab, returning the terminal.
+    fn close_a_terminal(
+        view: &Entity<ProjectView>,
+        cx: &mut VisualTestContext,
+    ) -> Entity<Terminal> {
+        press_button(view, cx);
+        let terminal = shown(view, cx).unwrap();
+        view.update_in(cx, |view, window, cx| {
+            let index = view.tabs.selected_index().unwrap();
+            view.close_tab(index, window, cx)
+        });
+        run_frames(cx, Duration::from_millis(20));
+        terminal
+    }
+
+    async fn undo_brings_back_a_closed_terminal(mode: TabsMode, cx: &mut TestAppContext) {
+        let (view, cx) = window_with_terminals(cx).await;
+        cx.update(|_, cx| TABS.set(mode, cx));
+        let terminal = close_a_terminal(&view, cx);
+        assert_eq!(shown(&view, cx), None);
+
+        let undo = cx.debug_bounds("toast-undo").expect("Undo isn't drawn");
+        click(cx, undo.center());
+        run_frames(cx, Duration::from_millis(20));
+        assert_eq!(shown(&view, cx).as_ref(), Some(&terminal));
+        assert_eq!(listed(&view, cx), std::slice::from_ref(&terminal));
+        assert!(cx.debug_bounds("toast-undo").is_none());
+        cx.executor().advance_clock(UNDO_FOR * 2);
+        cx.run_until_parked();
+        assert!(!ended(&terminal, cx));
+    }
+
+    #[gpui::test]
+    async fn with_tabs_undo_brings_back_a_closed_terminal(cx: &mut TestAppContext) {
+        undo_brings_back_a_closed_terminal(TabsMode::PerFile, cx).await;
+    }
+
+    #[gpui::test]
+    async fn with_tabs_off_undo_brings_back_a_closed_terminal(cx: &mut TestAppContext) {
+        undo_brings_back_a_closed_terminal(TabsMode::Off, cx).await;
+    }
+
+    #[gpui::test]
+    async fn the_x_on_a_closed_terminals_toast_ends_its_shell_now(cx: &mut TestAppContext) {
+        let (view, cx) = window_with_terminals(cx).await;
+        let terminal = close_a_terminal(&view, cx);
+
+        let close = cx.debug_bounds("toast-close").expect("the x isn't drawn");
+        click(cx, close.center());
+        run_frames(cx, Duration::from_millis(20));
+        assert!(ended(&terminal, cx));
+        assert!(cx.debug_bounds("toast-close").is_none());
     }
 
     #[gpui::test]

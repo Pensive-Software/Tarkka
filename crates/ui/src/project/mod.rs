@@ -7,6 +7,7 @@ pub(crate) mod base_branch;
 mod changes_menu;
 mod changes_panel;
 mod close_unsaved;
+mod closed_terminals;
 mod conflicts;
 mod deleted_side;
 mod discard;
@@ -1368,6 +1369,7 @@ impl Render for ProjectView {
                 self.side_panel(panel, window, cx)
             })
             .child(self.render_main_view(cx))
+            .children(self.closed_terminals(window, cx))
             .children(self.unsaved_close_dialog(window, cx))
     }
 }
