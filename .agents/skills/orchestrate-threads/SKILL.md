@@ -27,7 +27,7 @@ Start every thread on Opus 5.5 at high effort, whatever model you're running on.
 
 Each brief has the ticket text, what comes after it in the lane, which files other lanes own, when to stop and ask the user, and the last line to end on: PR link, head commit, check state.
 
-Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on the tests its branch adds or changes before it opens the PR, and to put the table in the PR.
+Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on the tests its branch adds or changes before it opens the PR, apply the verdicts itself, and put one line in the PR on what kinds of tests it dropped or renamed and why. No table.
 
 Each brief also gives your thread's id, and tells the thread to send you one line with its PR link when it opens a PR, when it stops with a question for the user, and when it finishes.
 
