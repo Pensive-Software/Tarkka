@@ -91,11 +91,20 @@ fn the_worktree_menus_trash_deletes_a_merged_worktree(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_in_a_menu_leaves_the_selected_row_selected(cx: &mut TestAppContext) {
+    let (_, mut window) = harbor(cx);
+    window.click("worktrees");
+    window.press(Key::Down);
+    window.press(Key::NextTab);
+    window.press(Key::Confirm);
+    assert!(window.shows("branch:agent/settings-search"));
+}
+
+#[gpui::test]
 fn a_keyword_typed_in_a_menu_is_searched_for_as_typed(cx: &mut TestAppContext) {
     let (_, mut window) = harbor(cx);
     window.click("project");
     window.type_text("branch:");
-    window.press(Key::NextTab);
     assert!(window.shows("menu:Project"));
     assert!(!window.shows("keyword:branch:"));
 }

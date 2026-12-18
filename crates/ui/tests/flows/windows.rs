@@ -109,7 +109,7 @@ fn ctrl_g_goes_to_the_line_typed_in_the_palette(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_line_that_isnt_a_number_goes_nowhere(cx: &mut TestAppContext) {
+fn a_line_that_isnt_a_number_keeps_the_palette_open(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.click("rail:Changes");
     go_to_line(&mut window, "twelve");

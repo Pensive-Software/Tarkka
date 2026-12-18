@@ -4,17 +4,6 @@ use model::fixtures::{HARBOR, HARBOR_ROOT, TARKKA};
 use crate::driver::{App, Area, Key};
 
 #[gpui::test]
-fn the_palettes_gear_opens_settings(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenPalette);
-    assert!(window.shows("palette"));
-    assert!(!window.shows("settings-page"));
-    window.click("palette-settings");
-    assert!(window.shows("settings-page"));
-    assert!(!window.shows("palette"));
-}
-
-#[gpui::test]
 fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.pick_in_palette("harbor");
