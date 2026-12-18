@@ -35,22 +35,6 @@ fn commits(count: usize) -> String {
     }
 }
 
-#[gpui::test]
-fn push_sends_every_commit_and_shows_busy_until_git_answers(cx: &mut TestAppContext) {
-    let mut app = App::new(cx);
-    let mut window = app.open_changes(TARKKA);
-    let ahead = app.changes(TARKKA_ROOT).ahead_of_upstream();
-    assert!(ahead > 0);
-
-    app.before_git_answers(|| {
-        window.click("Push");
-        assert!(window.shows(&format!("busy:{ahead}")));
-    });
-    assert_eq!(app.changes(TARKKA_ROOT).ahead_of_upstream(), 0);
-    assert!(!window.shows(&format!("busy:{ahead}")));
-    assert!(window.shows("button:Pushed"));
-}
-
 /// Switching worktree drops the view that started the push, and the one that comes back on
 /// the worktree shows it running, then done.
 #[gpui::test]
@@ -65,6 +49,7 @@ fn a_push_outlives_the_view_that_started_it(cx: &mut TestAppContext) {
         assert!(window.shows(&format!("busy:{ahead}")));
     });
     assert_eq!(app.changes(TARKKA_ROOT).ahead_of_upstream(), 0);
+    assert!(!window.shows(&format!("busy:{ahead}")));
     assert!(window.shows("button:Pushed"));
 }
 

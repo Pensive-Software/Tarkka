@@ -63,6 +63,10 @@ impl ProjectView {
             .children(self.tab_menu(cx).filter(|_| !quiet))
             .child(
                 div()
+                    .debug_selector(|| match quiet {
+                        false => "content".into(),
+                        true => "quiet-content".into(),
+                    })
                     .relative()
                     .flex()
                     .flex_col()

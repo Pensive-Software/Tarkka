@@ -8,7 +8,7 @@ use gpui::{
 };
 use theme::ActiveTheme as _;
 
-use super::Key;
+use super::{Key, px};
 
 pub struct Window {
     cx: VisualTestContext,
@@ -24,6 +24,8 @@ pub enum Area {
     TrustDialog,
     Settings,
     Project,
+    /// A file's text, in either half.
+    Editor,
     Terminal,
     Menu,
     #[cfg(feature = "mocks")]
@@ -37,6 +39,7 @@ impl Area {
             Area::TrustDialog => "TrustPrompt",
             Area::Settings => "SettingsView",
             Area::Project => "ProjectView",
+            Area::Editor => "Editor",
             Area::Terminal => "Terminal",
             Area::Menu => "Menu",
             #[cfg(feature = "mocks")]
@@ -116,15 +119,13 @@ impl Window {
     /// Clicks `selector` `x`, `y` pixels in from its top left corner.
     pub fn click_inside(&mut self, selector: &str, x: f32, y: f32) {
         let bounds = self.bounds(selector);
-        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
-        let at = bounds.origin + point(gpui::px(x), gpui::px(y));
+        let at = bounds.origin + point(px(x), px(y));
         self.click_at(at);
     }
 
     /// Clicks at `x`, `y` in window pixels, such as on an empty part of the window.
     pub fn click_at_pixels(&mut self, x: f32, y: f32) {
-        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
-        let at = point(gpui::px(x), gpui::px(y));
+        let at = point(px(x), px(y));
         self.click_at(at);
     }
 
@@ -132,6 +133,12 @@ impl Window {
     pub fn right_click(&mut self, selector: &str) {
         let at = self.bounds(selector).center();
         self.press_at(at, MouseButton::Right);
+    }
+
+    /// Right-clicks `selector` and picks `item` in the menu that opens.
+    pub fn pick_in_menu(&mut self, selector: &str, item: &str) {
+        self.right_click(selector);
+        self.click(&format!("menu-item:{item}"));
     }
 
     /// Rests the pointer on the middle of what's drawn as `selector`.
@@ -151,6 +158,82 @@ impl Window {
             ..ScrollEvent::default()
         }));
         self.wait(Duration::from_millis(300));
+    }
+
+    /// Which of the tabs named `names` are open in the half used last, then in the other half,
+    /// each left to right. Without a split, the other half has none.
+    pub fn tab_rows<'a>(&mut self, names: &[&'a str]) -> [Vec<&'a str>; 2] {
+        let mut drawn = Vec::new();
+        for name in names {
+            let tab = format!("tab:{name}");
+            if self.shows(&tab) {
+                drawn.push((*name, self.bounds(&tab)));
+            }
+        }
+        let in_order = |mut tabs: Vec<(&'a str, gpui::Bounds<Pixels>)>| {
+            tabs.sort_by(|a, b| a.1.left().partial_cmp(&b.1.left()).unwrap());
+            tabs.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        if !self.shows("first-half") {
+            return [in_order(drawn), vec![]];
+        }
+        let first = self.bounds("first-half");
+        let used_first = first.contains(&self.bounds("content").center());
+        let (in_first, in_second) = (drawn.into_iter())
+            .partition(|(_, tab): &(&str, gpui::Bounds<Pixels>)| first.contains(&tab.center()));
+        match used_first {
+            true => [in_order(in_first), in_order(in_second)],
+            false => [in_order(in_second), in_order(in_first)],
+        }
+    }
+
+    /// Whether the half used last shows the file `name`: its tab is the one shown, and the editor
+    /// has the file.
+    pub fn shows_file(&mut self, name: &str) -> bool {
+        self.shows(&format!("tab-shown:{name}")) && self.shows(&format!("editor:{name}"))
+    }
+
+    /// Clicks `selector` with the middle button.
+    pub fn middle_click(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.press_at(at, MouseButton::Middle);
+    }
+
+    /// Drags `selector` to `to` and lets go there.
+    pub fn drag(&mut self, selector: &str, to: Point<Pixels>) {
+        self.pick_up(selector);
+        self.drop_at(to);
+    }
+
+    /// Presses on `selector` and moves far enough to pick it up, holding it.
+    pub fn pick_up(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.move_to(at, None);
+        self.send(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }));
+        self.move_to(at + point(px(5.), px(0.)), Some(MouseButton::Left));
+    }
+
+    /// Carries what's held to `at`, still holding it.
+    pub fn carry_to(&mut self, at: Point<Pixels>) {
+        self.move_to(at, Some(MouseButton::Left));
+        self.move_to(at, Some(MouseButton::Left));
+    }
+
+    /// Carries what's held to `at` and lets go there.
+    pub fn drop_at(&mut self, at: Point<Pixels>) {
+        self.carry_to(at);
+        self.send(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }));
     }
 
     fn click_at(&mut self, at: Point<Pixels>) {
@@ -189,11 +272,7 @@ impl Window {
 
     /// Makes the window `width` by `height` window pixels.
     pub fn resize(&mut self, width: f32, height: f32) {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a window's size is in window pixels"
-        )]
-        let size = gpui::size(gpui::px(width), gpui::px(height));
+        let size = gpui::size(px(width), px(height));
         self.cx.simulate_resize(size);
         self.settle();
     }
@@ -213,7 +292,8 @@ impl Window {
             .unwrap_or_default()
     }
 
-    fn bounds(&mut self, selector: &str) -> gpui::Bounds<Pixels> {
+    /// Where `selector` is drawn, in window pixels.
+    pub fn bounds(&mut self, selector: &str) -> gpui::Bounds<Pixels> {
         self.settle();
         let bounds = self.cx.debug_bounds(intern(selector));
         bounds.unwrap_or_else(|| panic!("nothing is drawn as `{selector}`"))

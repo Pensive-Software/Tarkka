@@ -6,6 +6,7 @@ mod changes;
 mod committing;
 mod driver;
 mod focus;
+mod halves;
 mod making;
 mod menus;
 #[cfg(feature = "mocks")]
@@ -15,6 +16,7 @@ mod removal;
 mod runs;
 mod settings;
 mod syncing;
+mod tabs;
 mod terminals;
 mod trust;
 mod unfinished;

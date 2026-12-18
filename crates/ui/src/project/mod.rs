@@ -1154,7 +1154,7 @@ mod tests {
         fixtures::{self, FakeGit, TARKKA, TARKKA_ROOT},
     };
 
-    use super::{changes_panel::in_view, split::Side, tree_menu::TreeMenu, *};
+    use super::{split::Side, tree_menu::TreeMenu, *};
     use crate::{
         popover::PopoverHost, test_support::ProjectWindow, text_editing::TextEditing as _,
     };
@@ -1176,19 +1176,6 @@ mod tests {
                 .unwrap()
                 .clone()
         })
-    }
-
-    fn type_message(view: &Entity<ProjectView>, text: &str, cx: &mut VisualTestContext) {
-        in_view(view, cx).update(cx, |panel, cx| {
-            (panel.message()).update(cx, |message, cx| message.set_text(text.to_owned(), cx))
-        });
-    }
-
-    fn press_commit(view: &Entity<ProjectView>, cx: &mut VisualTestContext) {
-        view.update_in(cx, |view, window, cx| {
-            view.commit_staged(&CommitStaged, window, cx)
-        });
-        cx.run_until_parked();
     }
 
     #[gpui::test]
@@ -1257,6 +1244,18 @@ mod tests {
             );
         });
         assert_eq!(editor_mode(&view, cx), Mode::Plain);
+    }
+
+    fn new_project_window(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ProjectView>, &mut VisualTestContext) {
+        crate::test_support::init(cx);
+        let projects = cx.new(|cx| fixtures::projects(cx));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
+        });
+        cx.run_until_parked();
+        (view, cx)
     }
 
     #[gpui::test]
@@ -1501,42 +1500,8 @@ mod tests {
         cx.run_until_parked();
     }
 
-    fn open_tabs(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Vec<FileKey> {
-        view.read_with(cx, |view, _| {
-            let files = view.half.tabs.iter().filter_map(|tab| match tab {
-                Tab::File(tab) => Some(tab.key.clone()),
-                Tab::Item(_) => None,
-            });
-            files.collect()
-        })
-    }
-
-    /// The file the editor shows.
-    fn shown(view: &Entity<ProjectView>, cx: &mut VisualTestContext) -> Option<FileKey> {
-        view.read_with(cx, |view, cx| {
-            let document = view.half.editor.read(cx).document()?;
-            Some(document.read(cx).key().clone())
-        })
-    }
-
-    fn middle_click_tab(index: usize, cx: &mut VisualTestContext) {
-        let name = ["tab-0", "tab-1", "tab-2"][index];
-        let tab = cx.debug_bounds(name).expect("the tab is drawn");
-        cx.simulate_mouse_down(tab.center(), MouseButton::Middle, Modifiers::none());
-        cx.simulate_mouse_up(tab.center(), MouseButton::Middle, Modifiers::none());
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    async fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
-        select(&view, &second, cx);
-        select(&view, &first, cx);
-        assert_eq!(open_tabs(&view, cx), [first.clone(), second]);
-        assert_eq!(shown(&view, cx), Some(first));
-    }
-
+    /// Stays inline: the cursor is drawn only in a focused editor, and every way a flow has back
+    /// into the file moves the cursor or leaves the focus outside the editor.
     #[gpui::test]
     async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) {
         let (view, _, _, cx) = project_window(cx).await;
@@ -1552,230 +1517,5 @@ mod tests {
         assert_ne!(place(cx), left);
         select(&view, &first, cx);
         assert_eq!(place(cx), left);
-    }
-
-    #[gpui::test]
-    async fn a_middle_clicked_tab_lets_its_document_close(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
-        select(&view, &second, cx);
-        let open = |view: &Entity<ProjectView>, cx: &mut VisualTestContext| {
-            view.read_with(cx, |view, cx| {
-                view.worktree_state.read(cx).document(&first).is_some()
-            })
-        };
-        assert!(open(&view, cx), "its tab holds the first file");
-
-        middle_click_tab(0, cx);
-        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
-        assert!(!open(&view, cx), "nothing holds the first file");
-        assert_eq!(shown(&view, cx), Some(second));
-    }
-
-    struct Note;
-
-    impl Render for Note {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
-
-    impl TabItem for Note {
-        fn label(&self, _: &App) -> SharedString {
-            "Note".into()
-        }
-
-        fn icon(&self) -> IconName {
-            IconName::ScrollText
-        }
-    }
-
-    #[gpui::test]
-    async fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let first = uncommitted(&view, 0, cx);
-        view.update(cx, |view, cx| {
-            let note = cx.new(|_| Note);
-            view.open_tab(note, cx)
-        });
-        assert_eq!(view.read_with(cx, |view, _| view.selected().cloned()), None);
-        assert_eq!(shown(&view, cx), None);
-
-        select(&view, &first, cx);
-        assert_eq!(view.read_with(cx, |view, _| view.half.tabs.len()), 2);
-        assert_eq!(shown(&view, cx), Some(first));
-    }
-
-    #[gpui::test]
-    async fn closing_the_shown_tab_shows_the_one_shown_before(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let keys: Vec<_> = (0..3).map(|index| uncommitted(&view, index, cx)).collect();
-        // The first file opens with the view, so the tabs are the first, third and second.
-        select(&view, &keys[2], cx);
-        select(&view, &keys[1], cx);
-        middle_click_tab(2, cx);
-        assert_eq!(shown(&view, cx), Some(keys[2].clone()));
-    }
-
-    #[gpui::test]
-    async fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let second = uncommitted(&view, 1, cx);
-        middle_click_tab(0, cx);
-        assert_eq!(shown(&view, cx), None);
-        // Changes read again don't open the first one in its place.
-        view.update(cx, |view, cx| view.follow_projects(cx));
-        assert_eq!(shown(&view, cx), None);
-        select(&view, &second, cx);
-        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
-        assert_eq!(shown(&view, cx), Some(second));
-    }
-
-    /// A view on a project as it opens, before any panel is picked.
-    fn new_project_window(
-        cx: &mut TestAppContext,
-    ) -> (Entity<ProjectView>, &mut VisualTestContext) {
-        crate::test_support::init(cx);
-        let projects = cx.new(|cx| fixtures::projects(cx));
-        let (view, cx) = cx.add_window_view(|window, cx| {
-            ProjectView::new(projects.clone(), TARKKA, TARKKA_ROOT.into(), window, cx)
-        });
-        cx.run_until_parked();
-        (view, cx)
-    }
-
-    #[gpui::test]
-    async fn a_project_opens_on_the_files_panel_with_nothing_shown(cx: &mut TestAppContext) {
-        let (view, cx) = new_project_window(cx);
-        view.read_with(cx, |view, _| assert_eq!(view.panel, Panel::Files));
-        assert_eq!(shown(&view, cx), None);
-
-        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
-        cx.run_until_parked();
-        assert_eq!(shown(&view, cx), Some(uncommitted(&view, 0, cx)));
-    }
-
-    #[gpui::test]
-    async fn only_changes_on_the_rail_brings_back_the_first_change_once_every_tab_is_closed(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = project_window(cx).await;
-        let first = uncommitted(&view, 0, cx);
-        middle_click_tab(0, cx);
-        for panel in [Panel::PullRequests, Panel::Files] {
-            view.update(cx, |view, cx| view.press_rail(panel, cx));
-            cx.run_until_parked();
-            assert_eq!(shown(&view, cx), None, "{panel:?} brought it back");
-        }
-        view.update(cx, |view, cx| view.press_rail(Panel::Changes, cx));
-        cx.run_until_parked();
-        assert_eq!(shown(&view, cx), Some(first));
-    }
-
-    #[gpui::test]
-    async fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
-        let (view, projects, _, cx) = project_window(cx).await;
-        let count = changes(&projects, cx).uncommitted.len();
-        for index in 0..count {
-            let key = uncommitted(&view, index, cx);
-            select(&view, &key, cx);
-        }
-        open_from_files(&view, cx);
-        type_message(&view, "Commit from the view", cx);
-        press_commit(&view, cx);
-
-        let left = changes(&projects, cx);
-        let unchanged = PathBuf::from(fixtures::LANGUAGE_SAMPLE);
-        let open = open_tabs(&view, cx);
-        assert!(open.len() < count, "the commit took some files");
-        assert!(
-            open.iter().any(|key| key.path == unchanged),
-            "a file it never changed stays"
-        );
-        for key in open.iter().filter(|key| key.path != unchanged) {
-            assert!(
-                left.find(key).is_some(),
-                "{key:?} was committed but its tab stayed"
-            );
-        }
-    }
-
-    fn set_tabs(mode: TabsMode, cx: &mut VisualTestContext) {
-        cx.update(|_, cx| TABS.set(mode, cx));
-    }
-
-    #[gpui::test]
-    async fn in_preview_the_next_file_takes_the_preview_tab_until_its_typed_in(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, _, _, cx) = project_window(cx).await;
-        set_tabs(TabsMode::Preview, cx);
-        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
-        select(&view, &keys[1], cx);
-        select(&view, &keys[2], cx);
-        assert_eq!(open_tabs(&view, cx), vec![keys[0].clone(), keys[2].clone()]);
-
-        view.update(cx, |view, cx| {
-            let document = view.worktree_state.read(cx).document(&keys[2]).unwrap();
-            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
-        });
-        select(&view, &keys[3], cx);
-        let kept = vec![keys[0].clone(), keys[2].clone(), keys[3].clone()];
-        assert_eq!(open_tabs(&view, cx), kept);
-    }
-
-    #[gpui::test]
-    async fn with_tabs_off_a_file_takes_the_place_of_the_one_shown(cx: &mut TestAppContext) {
-        let (view, _, _, cx) = project_window(cx).await;
-        set_tabs(TabsMode::Off, cx);
-        let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
-        select(&view, &second, cx);
-        assert_eq!(open_tabs(&view, cx), vec![second.clone()]);
-        let open = view.read_with(cx, |view, cx| {
-            view.worktree_state.read(cx).document(&first).is_some()
-        });
-        assert!(!open, "nothing holds the file shown before");
-    }
-
-    /// Picks the `item`th entry of the menu on the tab at `tab`.
-    fn pick_from_tab_menu(
-        view: &Entity<ProjectView>,
-        tab: usize,
-        item: usize,
-        cx: &mut VisualTestContext,
-    ) {
-        view.update_in(cx, |view, window, cx| {
-            view.open_tab_menu(tab, Point::default(), window, cx);
-            view.pick_tab_item(item, window, cx);
-        });
-        cx.run_until_parked();
-    }
-
-    #[gpui::test]
-    async fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(
-        cx: &mut TestAppContext,
-    ) {
-        const OTHERS: usize = 1;
-        const TO_THE_RIGHT: usize = 2;
-        const SAVED: usize = 3;
-        let (view, _, _, cx) = project_window(cx).await;
-        let keys: Vec<_> = (0..4).map(|index| uncommitted(&view, index, cx)).collect();
-        for key in &keys[1..] {
-            select(&view, key, cx);
-        }
-        view.update(cx, |view, cx| {
-            let document = view.worktree_state.read(cx).document(&keys[1]).unwrap();
-            document.update(cx, |document, cx| document.edit(0..0, "// ", cx));
-        });
-
-        pick_from_tab_menu(&view, 2, TO_THE_RIGHT, cx);
-        assert_eq!(open_tabs(&view, cx), keys[..3].to_vec());
-        pick_from_tab_menu(&view, 0, SAVED, cx);
-        assert_eq!(open_tabs(&view, cx), vec![keys[1].clone()]);
-        select(&view, &keys[3], cx);
-        pick_from_tab_menu(&view, 1, OTHERS, cx);
-        assert_eq!(open_tabs(&view, cx), vec![keys[3].clone()]);
     }
 }

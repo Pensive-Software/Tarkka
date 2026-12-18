@@ -25,8 +25,7 @@ fn newest(app: &App, worktree: &str) -> Commit {
 
 /// Picks `action` in the menu of the newest commit, `commit`.
 fn on_newest(window: &mut Window, commit: &Commit, action: &str) {
-    window.right_click(&format!("commit:{}", commit.title));
-    window.click(&format!("menu-item:{action}"));
+    window.pick_in_menu(&format!("commit:{}", commit.title), action);
 }
 
 fn push(window: &mut Window) {

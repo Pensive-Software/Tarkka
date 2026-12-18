@@ -241,23 +241,6 @@ impl ChangesPanel {
     }
 }
 
-/// The Changes panel of `view`, for a test.
-#[cfg(test)]
-pub(super) fn in_view(
-    view: &Entity<super::ProjectView>,
-    cx: &mut gpui::VisualTestContext,
-) -> Entity<ChangesPanel> {
-    view.read_with(cx, |view, _| view.changes_panel.clone())
-}
-
-/// What the view's tests read of the panel.
-#[cfg(test)]
-impl ChangesPanel {
-    pub(super) fn message(&self) -> &Entity<TextInput> {
-        &self.message
-    }
-}
-
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The controls drawn claim again, as this frame draws them.

@@ -3,8 +3,7 @@
 use std::{cell::Cell, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{
-    AppContext, Entity, Focusable, Modifiers, MouseButton, Pixels, Point, TestAppContext,
-    VisualTestContext, point,
+    AppContext, Entity, Focusable, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
 };
 use model::{
     Projects,
@@ -84,28 +83,6 @@ pub(crate) const fn px(pixels: f32) -> Pixels {
 pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
     cx.simulate_click(position, Modifiers::none());
-}
-
-/// Presses at `from`, drags to `to` and lets go there.
-pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
-    pick_up(cx, from);
-    drop_at(cx, to);
-}
-
-/// Presses at `at` and drags far enough to pick up what's there.
-pub(crate) fn pick_up(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
-    let past = at + point(px(5.), px(0.));
-    cx.simulate_mouse_move(past, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
-}
-
-/// Drags what's picked up to `at` and lets go there.
-pub(crate) fn drop_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
-    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-    cx.run_until_parked();
 }
 
 /// `key` with the platform's main modifier, Cmd on macOS and Ctrl elsewhere, as the app's
