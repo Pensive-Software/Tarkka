@@ -27,6 +27,8 @@ Start every thread on Opus 5.5 at high effort, whatever model you're running on.
 
 Each brief has the ticket text, what comes after it in the lane, which files other lanes own, when to stop and ask the user, and the last line to end on: PR link, head commit, check state.
 
+Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on the tests its branch adds or changes before it opens the PR, and to put the table in the PR.
+
 ## Reviewing a PR
 
 Read the diff and any changed mocks yourself. Check the thread's claims against CI, including which platforms the run built. Send feedback only when you want a change. Before you call something a bug, reproduce it.
