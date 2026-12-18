@@ -3,16 +3,18 @@
 
 mod branches;
 mod changes;
+mod committing;
 mod driver;
 mod making;
 mod menus;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod palette;
-mod pushes;
 mod removal;
 mod runs;
 mod settings;
+mod syncing;
 mod terminals;
 mod trust;
+mod unfinished;
 mod windows;

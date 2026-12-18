@@ -25,6 +25,8 @@ pub enum Key {
     ConfirmSecondary,
     /// In the palette, the selected row's trash.
     DeleteRow,
+    /// In a text field, selects all of it.
+    SelectAll,
     /// In a project, commits what's staged with the message typed.
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
@@ -53,6 +55,7 @@ impl Key {
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",
+            Key::SelectAll => "secondary-a",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
             #[cfg(feature = "mocks")]

@@ -188,6 +188,7 @@ pub(crate) fn action_rows(
 }
 
 fn unavailable_row(id: ElementId, action: MenuAction, cx: &App) -> AnyElement {
+    let label = action.label.clone();
     let colors = &cx.theme().colors;
     let density = cx.density();
     let row = div()
@@ -215,7 +216,12 @@ fn unavailable_row(id: ElementId, action: MenuAction, cx: &App) -> AnyElement {
             .text_color(colors.text_faint)
             .child(why)
     });
-    div().id(id).child(row).children(why).into_any_element()
+    div()
+        .debug_selector(|| format!("menu-unavailable:{label}"))
+        .id(id)
+        .child(row)
+        .children(why)
+        .into_any_element()
 }
 
 /// What leads an option, in a column of its own so the labels line up.

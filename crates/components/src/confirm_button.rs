@@ -141,6 +141,7 @@ impl RenderOnce for ConfirmButton {
             true => (dp(8.), dp(8.)),
             false => ((HEIGHT - density.icon(icon_size)) / 2., dp(6.)),
         };
+        let said = text.clone();
         let label = label(&self.id, text, red, pad, gap, window, cx);
         // Without an edge of its own, the outline lies over it, so asking doesn't move its icon.
         let ring = (!self.bordered).then(|| outcome::ring(&self.id, radius, tone, window, cx));
@@ -196,6 +197,7 @@ impl RenderOnce for ConfirmButton {
         };
         let id = self.id.clone();
         let button = div()
+            .debug_selector(|| format!("confirm:{said}"))
             .id(self.id)
             .relative()
             .flex()

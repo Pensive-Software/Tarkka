@@ -137,13 +137,6 @@ impl ChangesPanel {
         });
     }
 
-    /// Scrolls the timeline to its last row, as the wheel would.
-    #[cfg(test)]
-    pub(crate) fn scroll_timeline_to_end(&self) {
-        let list = &self.timeline.list;
-        list.scroll_to_reveal_item(list.item_count().saturating_sub(1));
-    }
-
     /// Lays out the timeline's rows again when what they show changed, and tells the list which
     /// ones to measure again.
     pub(super) fn update_timeline(&mut self, changes: &Arc<Changes>, window: &Window, cx: &App) {

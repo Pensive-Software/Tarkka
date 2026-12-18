@@ -4,7 +4,7 @@ use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, sync::Mutex, 
 
 use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, VisualTestContext, point,
+    PlatformInput, Point, ScrollDelta, ScrollEvent, VisualTestContext, point,
 };
 use theme::ActiveTheme as _;
 
@@ -140,6 +140,19 @@ impl Window {
         self.move_to(at, None);
     }
 
+    /// Turns the wheel over `selector` by `lines`, down for a positive count, and waits out the
+    /// glide that eases the scroll.
+    pub fn scroll(&mut self, selector: &str, lines: f32) {
+        let at = self.bounds(selector).center();
+        self.move_to(at, None);
+        self.send(PlatformInput::Scroll(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(point(0., -lines)),
+            ..ScrollEvent::default()
+        }));
+        self.wait(Duration::from_millis(300));
+    }
+
     fn click_at(&mut self, at: Point<Pixels>) {
         self.press_at(at, MouseButton::Left);
     }
@@ -176,7 +189,10 @@ impl Window {
 
     /// Makes the window `width` by `height` window pixels.
     pub fn resize(&mut self, width: f32, height: f32) {
-        #[expect(clippy::disallowed_methods, reason = "a window's size is in window pixels")]
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a window's size is in window pixels"
+        )]
         let size = gpui::size(gpui::px(width), gpui::px(height));
         self.cx.simulate_resize(size);
         self.settle();

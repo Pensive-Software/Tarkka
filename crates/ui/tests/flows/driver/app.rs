@@ -133,6 +133,14 @@ impl App {
         self.open_window(Some(project))
     }
 
+    /// A window on `project` that the user is looking at, showing its Changes panel.
+    pub fn open_changes(&mut self, project: ProjectId) -> Window {
+        let mut window = self.open(project);
+        window.activate();
+        window.click("rail:Changes");
+        window
+    }
+
     /// A window with no project, on the landing screen.
     pub fn open_landing(&mut self) -> Window {
         self.open_window(None)
@@ -200,6 +208,13 @@ impl App {
         self.waits.set(false);
         act();
         self.waits.set(true);
+        self.cx.run_until_parked();
+    }
+
+    /// Changes the repositories with `act` as a command run outside Tarkka would, which a window
+    /// learns of when it's next looked at.
+    pub fn outside_tarkka(&mut self, act: impl FnOnce(&FakeGit)) {
+        act(self.git());
         self.cx.run_until_parked();
     }
 
