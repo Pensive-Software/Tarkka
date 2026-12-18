@@ -541,12 +541,6 @@ impl MockMode {
         });
     }
 
-    /// The id of the mock shown, if one is.
-    #[cfg(test)]
-    pub fn shown_id(&self) -> Option<String> {
-        Some(self.shown.as_ref()?.mock.id())
-    }
-
     /// Back to the browser, or out of the mocks when `self` is dropped next.
     pub fn restore(&mut self, cx: &mut App) {
         self.shown = None;
@@ -559,8 +553,13 @@ impl MockMode {
         let Some(shown) = &self.shown else {
             return self.browser.clone().into_any_element();
         };
+        let selector = format!("mock:{}", shown.mock.id());
         if !shown.component {
-            return shown.view.clone().into_any_element();
+            return div()
+                .size_full()
+                .debug_selector(move || selector)
+                .child(shown.view.clone())
+                .into_any_element();
         }
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -598,6 +597,7 @@ impl MockMode {
             .flex()
             .flex_col()
             .size_full()
+            .debug_selector(move || selector)
             .child(title_bar(
                 &[shown.mock.subject, shown.mock.name],
                 window,
@@ -671,4 +671,46 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    /// A window that shows what mock mode shows, as the root view does.
+    struct Host(MockMode);
+
+    impl Render for Host {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.render(window, cx)
+        }
+    }
+
+    #[gpui::test]
+    fn leaving_a_mock_puts_back_the_settings_it_changed(cx: &mut TestAppContext) {
+        crate::test_support::init(cx);
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let browser = cx.new(MockBrowser::new);
+            Host(MockMode::new(browser, Subscription::new(|| {}), window, cx))
+        });
+        let source =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().source().into());
+        let before: String = source(cx);
+        for mock in crate::mocks() {
+            let id = mock.id();
+            host.update_in(cx, |host, window, cx| {
+                host.0.show(mock, false, window, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            host.update(cx, |host, cx| {
+                host.0.restore(cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            assert_eq!(source(cx), before, "{id} left its settings behind");
+        }
+    }
 }

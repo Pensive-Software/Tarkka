@@ -158,6 +158,24 @@ impl App {
         self.window(window.into())
     }
 
+    /// The demo's window on the mock whose id is `mock`, or why it didn't open.
+    #[cfg(feature = "mocks")]
+    pub fn open_demo(&mut self, mock: &str) -> Result<Window, String> {
+        #[expect(clippy::disallowed_methods, reason = "a size in window pixels")]
+        // GPUI's test windows can't maximize, so the demo opens windowed.
+        let size = gpui::size(gpui::px(960.), gpui::px(640.));
+        let projects = self.projects.clone();
+        self.cx
+            .update(|cx| ui::open_demo_window(projects, Some(mock), Some(size), cx))?;
+        let window = self
+            .cx
+            .windows()
+            .last()
+            .copied()
+            .expect("the demo's window");
+        Ok(self.window(window))
+    }
+
     fn open_window(&mut self, project: Option<ProjectId>) -> Window {
         let projects = self.projects.clone();
         #[expect(

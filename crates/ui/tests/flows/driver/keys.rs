@@ -25,6 +25,9 @@ pub enum Key {
     ConfirmSecondary,
     /// In the palette, the selected row's trash.
     DeleteRow,
+    /// The mock browser, from anywhere, and back to it from a mock.
+    #[cfg(feature = "mocks")]
+    ViewMocks,
 }
 
 impl Key {
@@ -46,6 +49,8 @@ impl Key {
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",
+            #[cfg(feature = "mocks")]
+            Key::ViewMocks => "secondary-shift-m",
         }
     }
 }

@@ -27,6 +27,8 @@ pub enum Area {
     Editor,
     Terminal,
     Menu,
+    #[cfg(feature = "mocks")]
+    MockBrowser,
 }
 
 impl Area {
@@ -39,6 +41,8 @@ impl Area {
             Area::Editor => "Editor",
             Area::Terminal => "Terminal",
             Area::Menu => "Menu",
+            #[cfg(feature = "mocks")]
+            Area::MockBrowser => "MockBrowser",
         }
     }
 }
@@ -244,6 +248,12 @@ impl Window {
     /// How large the window draws text, which the zoom keys change.
     pub fn text_size(&mut self) -> Pixels {
         self.cx.update(|window, _| window.rem_size())
+    }
+
+    /// How tall the window draws a row of a list, which the density changes.
+    #[cfg(feature = "mocks")]
+    pub fn row_height(&mut self) -> theme::Dp {
+        self.cx.update(|_, cx| cx.density().row_height)
     }
 }
 
