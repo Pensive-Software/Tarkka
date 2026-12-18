@@ -254,6 +254,7 @@ impl Tarkka {
                 let closed =
                     cx.subscribe_in(&view, window, |tarkka, _, event, window, cx| match event {
                         SettingsEvent::Close => tarkka.close_settings(window, cx),
+                        SettingsEvent::AskTrust => tarkka.ask_trust(window, cx),
                     });
                 let gear = cx.subscribe_in(&view, window, Self::use_gear);
                 self.settings = Some(ShownSettings {
@@ -473,8 +474,8 @@ impl Tarkka {
         }
     }
 
-    /// Opens the trust dialog again after Not now, as the Restricted crumb and Run do, closing
-    /// Settings to show it.
+    /// Opens the trust dialog again after Not now, as the Restricted crumb, Run and Settings' Run
+    /// page do, closing Settings to show it.
     fn ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings = None;
         if let Some(shown) = self.screen.project_mut() {

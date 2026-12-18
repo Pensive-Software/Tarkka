@@ -3,7 +3,7 @@
 
 use gpui::{AnyView, App, AppContext, Entity, Window};
 use mock::Mock;
-use model::{LanguageServerBackend, ProjectId, Projects, fixtures};
+use model::{LanguageServerBackend, ProjectId, Projects, TrustedRepositories, fixtures};
 
 use crate::{project::Panel, root::Tarkka};
 
@@ -25,10 +25,22 @@ pub(crate) fn tarkka_on(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Tarkka> {
-    let tarkka = opened_on(projects, project, window, cx);
-    if let Some(view) = tarkka.read(cx).project_view() {
-        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
-    }
+    let projects = cx.new(|_| projects);
+    on_changes(opened_with(projects, project, window, cx), cx)
+}
+
+/// [`tarkka`] with no repository trusted yet.
+pub(crate) fn untrusted(
+    project: Option<ProjectId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Tarkka> {
+    let projects = fixtures::projects(cx);
+    let projects = cx.new(|_| projects);
+    let tarkka = on_changes(opened_with(projects.clone(), project, window, cx), cx);
+    projects.update(cx, |projects, cx| {
+        projects.set_trusted_repositories(TrustedRepositories::default(), cx)
+    });
     tarkka
 }
 
@@ -39,11 +51,27 @@ pub(crate) fn opened_on(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Tarkka> {
+    let projects = cx.new(|_| projects);
+    opened_with(projects, project, window, cx)
+}
+
+fn opened_with(
+    projects: Entity<Projects>,
+    project: Option<ProjectId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<Tarkka> {
     crate::declare_settings(cx);
     crate::languages::declare_settings(&fixtures::FakeLanguageServers.providers(), cx);
-    let projects = cx.new(|_| projects);
     crate::project::base_branch::list_branches_unless_listed(projects.clone(), cx);
     cx.new(|cx| Tarkka::new(projects, project, window, cx))
+}
+
+fn on_changes(tarkka: Entity<Tarkka>, cx: &mut App) -> Entity<Tarkka> {
+    if let Some(view) = tarkka.read(cx).project_view() {
+        view.update(cx, |view, cx| view.show_panel(Panel::Changes, cx));
+    }
+    tarkka
 }
 
 /// A mock of a whole window, at 1920 × 1080, that the matrix also renders at other sizes.

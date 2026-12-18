@@ -98,7 +98,7 @@ pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use resize_handle::ResizeHandle;
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
-pub use run_table::{RunField, RunRow, RunTable};
+pub use run_table::{Arrival, RowBounds, RunField, RunRow, RunTable};
 pub use scroll_to_change::ScrollToChange;
 pub use segmented_control::SegmentedControl;
 pub use select::Select;

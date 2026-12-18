@@ -187,6 +187,23 @@ fn an_untrusted_project_asks_with_the_keyboard_and_the_crumb_asks_again(cx: &mut
 }
 
 #[gpui::test]
+fn trust_on_the_run_page_asks_with_the_trust_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = untrusted_window(cx);
+    cx.simulate_keystrokes("escape");
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.open_settings_at(Place::Category(&crate::run_configs::CATEGORY), window, cx)
+    });
+    cx.run_until_parked();
+
+    let trust = cx.debug_bounds("trust-project").expect("Run offers trust");
+    click(cx, trust.center());
+    cx.run_until_parked();
+    assert!(asking_trust(&view, cx));
+    let trusted = view.read_with(cx, |tarkka, cx| tarkka.projects.read(cx).trusts(TARKKA));
+    assert_ne!(trusted, Some(true), "only the dialog trusts it");
+}
+
+#[gpui::test]
 fn the_palette_waits_while_the_trust_dialog_asks(cx: &mut TestAppContext) {
     let (view, cx) = untrusted_window(cx);
     cx.dispatch_action(OpenPalette);

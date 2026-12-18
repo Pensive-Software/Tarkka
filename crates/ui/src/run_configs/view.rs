@@ -1,17 +1,22 @@
 //! One kind of a project's run configurations as a table in Settings: a row opens in place to
-//! edit it, and a new one is typed into the last row.
+//! edit it or move it to the other kind, and a new one is typed into the last row.
 
-use components::{Button, ButtonStyle, Kbd, RunField, RunRow, RunTable};
-use gpui::{
-    App, Context, Entity, Focusable, SharedString, Subscription, Window, actions, div, prelude::*,
+use components::{
+    Arrival, Button, ButtonStyle, IconName, Kbd, RowBounds, RunField, RunRow, RunTable,
+    SegmentedControl,
 };
-use model::{ProjectId, Projects, RunConfig, RunKind};
+use gpui::{
+    App, Bounds, Context, Entity, EventEmitter, Focusable, Pixels, SharedString, Subscription,
+    Task, Window, actions, div, prelude::*,
+};
+use model::{PROJECT_FILE, ProjectId, Projects, Rename, RunConfig, RunKind};
 use settings::Settings;
 use theme::{ActiveTheme, Typeset};
 
 use super::{run_configs, set_local};
 use crate::{
     key_binding,
+    project::TrustWanted,
     text_input::{Changed, TextInput},
     view_callback, view_callback_with,
 };
@@ -33,7 +38,32 @@ pub(crate) struct RunConfigsView {
     kind: RunKind,
     /// The row open to edit a configuration or to add one.
     open: Option<OpenRow>,
+    /// Where the open row was last laid out, for a configuration moved from it to slide from.
+    open_bounds: RowBounds,
+    /// A configuration moved here from the other kind, sliding into its row.
+    arriving: Option<Arriving>,
+    /// Counts arrivals, so each one's slide starts over.
+    arrivals: usize,
     _subscriptions: [Subscription; 2],
+}
+
+/// A configuration was moved to the other kind from where its row was, for the other kind's
+/// table to slide it into place.
+pub(crate) struct Moved {
+    pub to: RunKind,
+    pub name: String,
+    pub from: Bounds<Pixels>,
+}
+
+impl EventEmitter<Moved> for RunConfigsView {}
+impl EventEmitter<TrustWanted> for RunConfigsView {}
+
+struct Arriving {
+    name: String,
+    from: Bounds<Pixels>,
+    /// Where its row lands, once laid out.
+    landing: RowBounds,
+    _done: Task<()>,
 }
 
 struct OpenRow {
@@ -41,8 +71,12 @@ struct OpenRow {
     editing: Option<String>,
     name: Entity<TextInput>,
     command: Entity<TextInput>,
+    /// Whose it's saved as, which the For switch changes.
+    kind: RunKind,
     /// Why what's typed can't be saved, until it's edited.
     refused: Option<Refusal>,
+    /// Being written, so it isn't saved twice or closed under the write.
+    saving: bool,
     _edited: [Subscription; 2],
 }
 
@@ -67,21 +101,29 @@ impl RunConfigsView {
             project,
             kind,
             open: None,
+            open_bounds: RowBounds::default(),
+            arriving: None,
+            arrivals: 0,
             _subscriptions: [read, saved],
         }
     }
 
     /// This kind's configurations, in order.
     fn configs(&self, cx: &App) -> Vec<RunConfig> {
+        self.configs_of(self.kind, cx)
+    }
+
+    fn configs_of(&self, kind: RunKind, cx: &App) -> Vec<RunConfig> {
         let all = run_configs(self.projects.read(cx), self.project, cx);
         all.into_iter()
-            .filter(|config| config.kind == self.kind)
+            .filter(|config| config.kind == kind)
             .collect()
     }
 
-    /// Whether its configurations can be changed here. The project's are only read for now.
-    fn editable(&self) -> bool {
-        self.kind == RunKind::Local
+    /// Whether `kind`'s configurations can be changed: the user's own always, and the project's
+    /// once its repository is trusted.
+    fn can_change(&self, kind: RunKind, cx: &App) -> bool {
+        kind == RunKind::Local || self.projects.read(cx).trusts(self.project) == Some(true)
     }
 
     /// Opens the configuration at `index` to edit it, or the draft past the last one to add one.
@@ -111,7 +153,46 @@ impl RunConfigsView {
             _edited: [cx.subscribe(&name, clear), cx.subscribe(&command, clear)],
             name,
             command,
+            kind: self.kind,
             refused: None,
+            saving: false,
+        });
+        cx.notify();
+    }
+
+    /// Has the open row saved as `kind`'s.
+    fn save_as(&mut self, kind: RunKind, cx: &mut Context<Self>) {
+        if let Some(open) = &mut self.open {
+            open.kind = kind;
+            open.refused = None;
+        }
+        cx.notify();
+    }
+
+    /// Slides `moved` into its row here, from the other kind's table. With motion reduced, it's
+    /// simply there.
+    pub(crate) fn arrive(&mut self, moved: &Moved, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            return;
+        }
+        self.arrivals += 1;
+        let done = cx.spawn(async move |view, cx| {
+            // Room for the write that brings its row, and the frame that measures where it lands.
+            let landing = std::time::Duration::from_millis(250);
+            cx.background_executor()
+                .timer(RunTable::SLIDE + landing)
+                .await;
+            view.update(cx, |view, cx| {
+                view.arriving = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.arriving = Some(Arriving {
+            name: moved.name.clone(),
+            from: moved.from,
+            landing: RowBounds::default(),
+            _done: done,
         });
         cx.notify();
     }
@@ -121,23 +202,52 @@ impl RunConfigsView {
         cx.notify();
     }
 
-    /// Saves what the open row holds, or says on it why it can't.
+    /// Saves what the open row holds, as the kind its For switch says, or says on it why it
+    /// can't.
     fn save(&mut self, _: &SaveRunConfig, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = &self.open else { return };
+        let Some(open) = self.open.as_ref().filter(|open| !open.saving) else {
+            return;
+        };
         let all = run_configs(self.projects.read(cx), self.project, cx);
+        let editing = open.editing.as_deref().map(|name| (self.kind, name));
         let typed = check(
             open.name.read(cx).text(),
             open.command.read(cx).text(),
-            (self.kind, open.editing.as_deref()),
+            open.kind,
+            editing,
             &all,
         );
-        let mut configs = self.configs(cx);
-        match (typed, self.editing(&configs)) {
-            (Err(refusal), _) => return self.refuse(refusal, cx),
-            (Ok(config), Some(index)) => configs[index] = config,
-            (Ok(config), None) => configs.push(config),
+        let config = match typed {
+            Ok(config) => config,
+            Err(refusal) => return self.refuse(refusal, cx),
+        };
+        let mut lists = Lists::default();
+        let mut here = self.configs(cx);
+        let index = self.editing(&here);
+        let moved = (config.kind != self.kind).then(|| config.name.clone());
+        if moved.is_some() {
+            let to = config.kind;
+            let mut there = self.configs_of(to, cx);
+            there.push(config);
+            lists.set_kind(to, there);
+            if let Some(index) = index {
+                here.remove(index);
+                lists.set_kind(self.kind, here);
+            }
+        } else {
+            match index {
+                Some(index) => {
+                    let was = std::mem::replace(&mut here[index], config);
+                    lists.renamed = (was.name != here[index].name).then(|| Rename {
+                        from: was.name,
+                        to: here[index].name.clone(),
+                    });
+                }
+                None => here.push(config),
+            }
+            lists.set_kind(self.kind, here);
         }
-        self.write(&configs, cx);
+        self.write(lists, moved, cx);
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
@@ -146,7 +256,9 @@ impl RunConfigsView {
             return;
         };
         configs.remove(index);
-        self.write(&configs, cx);
+        let mut lists = Lists::default();
+        lists.set_kind(self.kind, configs);
+        self.write(lists, None, cx);
     }
 
     /// Where the configuration the open row edits is among `configs`, if it edits one.
@@ -161,35 +273,99 @@ impl RunConfigsView {
         let edits = self
             .open
             .as_ref()
-            .is_some_and(|open| open.editing.is_some());
+            .is_some_and(|open| open.editing.is_some() && !open.saving);
         if edits && self.editing(&self.configs(cx)).is_none() {
             self.open = None;
         }
         cx.notify();
     }
 
-    /// Makes `configs` this kind's, closing the open row, or says on the row why it couldn't.
-    fn write(&mut self, configs: &[RunConfig], cx: &mut Context<Self>) {
-        if set_local(self.project, configs, cx) {
-            self.open = None;
-            cx.notify();
-        } else {
-            let why = "Your settings file for this project has a mistake, so it can't be saved";
-            self.refuse(
-                Refusal {
-                    command: false,
-                    why: why.into(),
-                },
-                cx,
-            );
+    /// Saves `lists`, closing the open row, or says on the row why they couldn't be. The user's
+    /// own go first, since they save at once and can be put back if the project's file fails.
+    /// A configuration `moved` to the other kind is said to have gone first, so the other table
+    /// hides it from its first frame there.
+    fn write(&mut self, lists: Lists, moved: Option<String>, cx: &mut Context<Self>) {
+        let refusal = |why: SharedString| Refusal {
+            command: false,
+            why,
+        };
+        let Some(open) = &mut self.open else { return };
+        open.saving = true;
+        if let (Some(name), Some(from)) = (moved, self.open_bounds.get()) {
+            cx.emit(Moved {
+                to: open.kind,
+                name,
+                from,
+            });
         }
+        let project = self.project;
+        let local_before = self.configs_of(RunKind::Local, cx);
+        if let Some(local) = &lists.local
+            && !set_local(project, local, cx)
+        {
+            let why = "Your settings file for this project has a mistake, so it can't be saved";
+            return self.refuse(refusal(why.into()), cx);
+        }
+        let Some(shared) = lists.project else {
+            return self.saved(cx);
+        };
+        let saving = self.projects.update(cx, |projects, cx| {
+            projects.set_run_configs(project, shared, lists.renamed, cx)
+        });
+        let put_back = lists.local.is_some().then_some(local_before);
+        cx.spawn(async move |view, cx| {
+            let saved = saving.await;
+            view.update(cx, |view, cx| match saved {
+                Ok(()) => view.saved(cx),
+                Err(_) => {
+                    if let Some(local) = put_back {
+                        set_local(project, &local, cx);
+                    }
+                    view.refuse(refusal(format!("Couldn't save {PROJECT_FILE}").into()), cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Closes the open row once what it held is saved.
+    fn saved(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
     }
 
     fn refuse(&mut self, refusal: Refusal, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.open {
             open.refused = Some(refusal);
+            open.saving = false;
         }
         cx.notify();
+    }
+
+    /// In the draft's place while the project's repository isn't trusted, which its file needs
+    /// before Tarkka changes it.
+    fn untrusted_row(&self, cx: &mut Context<Self>) -> RunRow {
+        let name = self
+            .projects
+            .read(cx)
+            .project(self.project)
+            .map(|project| project.name.clone())
+            .unwrap_or_default();
+        let trust = view_callback(cx, |_: &mut Self, _, cx| cx.emit(TrustWanted));
+        RunRow::Note {
+            icon: IconName::ShieldOff,
+            text: format!("{name} isn't trusted, so these can't be changed").into(),
+            action: div()
+                .debug_selector(|| "trust-project".into())
+                .child(
+                    Button::new("trust", format!("Trust {name}…"))
+                        .style(ButtonStyle::Secondary)
+                        .small()
+                        .on_click(trust),
+                )
+                .into_any_element(),
+        }
     }
 
     /// The open row: its fields, and under them its buttons, or how to add it.
@@ -206,11 +382,32 @@ impl RunConfigsView {
                 .text_color(colors.text_strong)
                 .child(refusal.why.clone())
         });
+        let switch = self.can_change(self.kind.other(), cx).then(|| {
+            let selected = RunKind::ALL.iter().position(|kind| *kind == open.kind);
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_1p5()
+                .text_color(colors.text_muted)
+                .child("For")
+                .child(
+                    SegmentedControl::new("for", ["Everyone", "Only you"], selected)
+                        .compact()
+                        .on_select(view_callback_with(
+                            cx,
+                            move |view: &mut Self, index, _, cx| {
+                                view.save_as(RunKind::ALL[index], cx)
+                            },
+                        )),
+                )
+        });
         let below = match open.editing {
             Some(_) => div()
                 .flex()
                 .items_center()
                 .gap_2()
+                .children(switch)
                 .children(note)
                 .child(div().flex_1())
                 .child(
@@ -256,12 +453,30 @@ impl RunConfigsView {
     }
 }
 
-/// The configuration typed into a row of `kind`'s, editing the one called `editing` among them or
-/// adding one, or why it can't be saved among `all` of the project's.
+/// New lists of configurations to save. A kind left `None` stays as it is.
+#[derive(Default)]
+struct Lists {
+    project: Option<Vec<RunConfig>>,
+    local: Option<Vec<RunConfig>>,
+    renamed: Option<Rename>,
+}
+
+impl Lists {
+    fn set_kind(&mut self, kind: RunKind, configs: Vec<RunConfig>) {
+        match kind {
+            RunKind::Project => self.project = Some(configs),
+            RunKind::Local => self.local = Some(configs),
+        }
+    }
+}
+
+/// The configuration typed into a row, saved as `kind`'s, or why it can't be among `all` of the
+/// project's. `editing` is the kind and name of the one it edits, if it isn't a new one.
 fn check(
     name: &str,
     command: &str,
-    (kind, editing): (RunKind, Option<&str>),
+    kind: RunKind,
+    editing: Option<(RunKind, &str)>,
     all: &[RunConfig],
 ) -> Result<RunConfig, Refusal> {
     let (name, command) = (name.trim(), command.trim());
@@ -277,14 +492,14 @@ fn check(
     if command.is_empty() {
         return refuse(true, "Give it a command to run".into());
     }
-    let taken = all.iter().find(|other| {
-        let editing_this = other.kind == kind && editing == Some(other.name.as_str());
-        other.name == name && !editing_this
-    });
+    let taken = all
+        .iter()
+        .find(|other| other.name == name && editing != Some((other.kind, other.name.as_str())));
+    let table = editing.map_or(kind, |(kind, _)| kind);
     if let Some(other) = taken {
         return refuse(
             false,
-            match (other.kind == kind, other.kind) {
+            match (other.kind == table, other.kind) {
                 (true, _) => format!("There's already one called {name}"),
                 (false, RunKind::Project) => format!("The project has one called {name}"),
                 (false, RunKind::Local) => format!("You have a local one called {name}"),
@@ -302,8 +517,23 @@ impl Render for RunConfigsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let configs = self.configs(cx);
         let open = self.open.as_ref();
+        let editable = self.can_change(self.kind, cx);
         let mut rows: Vec<RunRow> = Vec::new();
         let editing = self.editing(&configs);
+        let open_at = open.map(|_| editing.unwrap_or(configs.len()));
+        let arriving = self.arriving.as_ref().and_then(|arriving| {
+            let index = configs.iter().position(|it| it.name == arriving.name)?;
+            let arrival = arriving.landing.get().map(|landing| Arrival {
+                id: ("run-arrival", self.arrivals).into(),
+                from: arriving.from.origin,
+                to: landing.origin,
+                width: arriving.from.size.width,
+            });
+            if arrival.is_none() {
+                window.request_animation_frame();
+            }
+            Some((index, arriving.landing.clone(), arrival))
+        });
         for (index, config) in configs.into_iter().enumerate() {
             rows.push(match open.filter(|_| editing == Some(index)) {
                 Some(open) => self.open_row(open, window, cx),
@@ -313,11 +543,13 @@ impl Render for RunConfigsView {
                 },
             });
         }
-        if self.editable() {
+        if editable {
             rows.push(match open.filter(|open| open.editing.is_none()) {
                 Some(open) => self.open_row(open, window, cx),
                 None => RunRow::Draft,
             });
+        } else if self.projects.read(cx).untrusted(self.project) {
+            rows.push(self.untrusted_row(cx));
         }
         let density = cx.density();
         let (id, description) = match self.kind {
@@ -339,11 +571,21 @@ impl Render for RunConfigsView {
                     .text_color(cx.theme().colors.text_faint)
                     .child(description),
             )
-            .child(
-                RunTable::new(id, rows)
-                    .editable(self.editable())
-                    .on_click(view_callback_with(cx, Self::open)),
-            )
+            .child({
+                let table = RunTable::new(id, rows)
+                    .editable(editable)
+                    .on_click(view_callback_with(cx, Self::open));
+                let table = match open_at {
+                    Some(index) => table.track(index, self.open_bounds.clone()),
+                    None => table,
+                };
+                match arriving {
+                    Some((index, landing, arrival)) => {
+                        table.track(index, landing).arriving(index, arrival)
+                    }
+                    None => table,
+                }
+            })
     }
 }
 
@@ -370,8 +612,13 @@ impl RunConfigsView {
 
 #[cfg(test)]
 mod tests {
+    use std::{path::Path, sync::Arc};
+
     use gpui::{TestAppContext, VisualTestContext};
-    use model::fixtures::{self, TARKKA};
+    use model::{
+        GitBackend as _, Version,
+        fixtures::{self, FakeGit, TARKKA, TARKKA_ROOT},
+    };
 
     use super::*;
 
@@ -389,13 +636,10 @@ mod tests {
 
     #[test]
     fn a_configuration_needs_a_name_and_a_command() {
-        let local = (RunKind::Local, None);
-        assert_eq!(why(check(" ", "cargo run", local, &[])), "Give it a name");
-        assert_eq!(
-            why(check("trace", "", local, &[])),
-            "Give it a command to run"
-        );
-        let trimmed = check(" trace ", " cargo run ", local, &[]).unwrap();
+        let check = |name, command| check(name, command, RunKind::Local, None, &[]);
+        assert_eq!(why(check(" ", "cargo run")), "Give it a name");
+        assert_eq!(why(check("trace", "")), "Give it a command to run");
+        let trimmed = check(" trace ", " cargo run ").unwrap();
         assert_eq!(
             (trimmed.name.as_str(), trimmed.command.as_str()),
             ("trace", "cargo run")
@@ -409,30 +653,34 @@ mod tests {
             config("trace", "cargo run", RunKind::Local),
             config("docs", "mdbook serve", RunKind::Local),
         ];
-        let adding = (RunKind::Local, None);
+        let adding = |name, kind| why(check(name, "x", kind, None, &all));
         assert_eq!(
-            why(check("docs", "x", adding, &all)),
+            adding("docs", RunKind::Local),
             "There's already one called docs"
         );
         assert_eq!(
-            why(check("tarkka", "x", adding, &all)),
+            adding("tarkka", RunKind::Local),
             "The project has one called tarkka"
         );
-        let project = (RunKind::Project, None);
         assert_eq!(
-            why(check("trace", "x", project, &all)),
+            adding("trace", RunKind::Project),
             "You have a local one called trace"
         );
+
+        let editing = |name, kind, edits| check(name, "x", kind, Some(edits), &all);
+        let docs = (RunKind::Local, "docs");
+        assert!(editing("docs", RunKind::Local, docs).is_ok());
+        assert!(editing("trace", RunKind::Local, docs).is_err());
         assert!(
-            check(
-                "docs",
-                "mdbook serve docs",
-                (RunKind::Local, Some("docs")),
-                &all
-            )
-            .is_ok()
+            editing("docs", RunKind::Project, docs).is_ok(),
+            "moving it alone"
         );
-        assert!(check("docs", "x", (RunKind::Local, Some("trace")), &all).is_err());
+        let tarkka = (RunKind::Project, "tarkka");
+        assert!(editing("tarkka", RunKind::Local, tarkka).is_ok());
+        assert_eq!(
+            why(editing("trace", RunKind::Local, tarkka)),
+            "You have a local one called trace"
+        );
     }
 
     /// A window on tarkka's local configurations, `local` being the user's settings for it.
@@ -444,6 +692,185 @@ mod tests {
         cx.update(|cx| Settings::load_project(TARKKA.0, local, cx));
         let projects = cx.new(|cx| fixtures::projects(cx));
         cx.add_window_view(|_, cx| RunConfigsView::new(projects, TARKKA, RunKind::Local, cx))
+    }
+
+    /// Settings open on Run in a window on tarkka, `local` being the user's settings for it, and
+    /// the tables of both kinds.
+    fn run_page<'a>(
+        local: &str,
+        cx: &'a mut TestAppContext,
+    ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+        run_page_in(crate::test_support::tarkka_window(cx), local)
+    }
+
+    /// [`run_page`] on the sample projects as `git` reads them.
+    fn run_page_on<'a>(
+        git: Arc<FakeGit>,
+        local: &str,
+        cx: &'a mut TestAppContext,
+    ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+        crate::test_support::init(cx);
+        let projects = cx.new(|_| fixtures::trusting(git));
+        run_page_in(crate::test_support::tarkka_window_on(projects, cx), local)
+    }
+
+    fn run_page_in<'a>(
+        (root, cx): (Entity<crate::root::Tarkka>, &'a mut VisualTestContext),
+        local: &str,
+    ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+        cx.update(|_, cx| Settings::load_project(TARKKA.0, local, cx));
+        root.update_in(cx, |tarkka, window, cx| {
+            let place = crate::settings::Place::Category(&super::super::CATEGORY);
+            tarkka.open_settings_at(place, window, cx);
+        });
+        cx.run_until_parked();
+        let tables = root.read_with(cx, |tarkka, cx| {
+            let settings = tarkka.settings_view().unwrap().read(cx);
+            RunKind::ALL.map(|kind| settings.run_configs_view(kind).unwrap())
+        });
+        (tables, cx)
+    }
+
+    fn names(view: &Entity<RunConfigsView>, cx: &mut VisualTestContext) -> Vec<String> {
+        view.read_with(cx, |view, cx| {
+            view.configs(cx)
+                .into_iter()
+                .map(|config| config.name)
+                .collect()
+        })
+    }
+
+    fn move_to(
+        view: &Entity<RunConfigsView>,
+        row: usize,
+        kind: RunKind,
+        cx: &mut VisualTestContext,
+    ) {
+        view.update_in(cx, |view, window, cx| {
+            view.open(row, window, cx);
+            view.save_as(kind, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn for_only_you_moves_a_project_configuration_to_yours_and_slides_it_there(
+        cx: &mut TestAppContext,
+    ) {
+        let ([project, local], cx) = run_page(TRACE, cx);
+        move_to(&project, 1, RunKind::Local, cx);
+        assert_eq!(names(&project, cx), ["tarkka", "mocks"]);
+        assert_eq!(names(&local, cx), ["trace", "demo"]);
+
+        let arriving = |cx: &mut VisualTestContext| {
+            local.read_with(cx, |local, _| {
+                local.arriving.as_ref().map(|it| it.name.clone())
+            })
+        };
+        assert_eq!(arriving(cx).as_deref(), Some("demo"));
+        crate::test_support::run_frames(cx, RunTable::SLIDE / 2);
+        let (from, to) = local.read_with(cx, |local, _| {
+            let arriving = local.arriving.as_ref().unwrap();
+            (
+                arriving.from,
+                arriving.landing.get().expect("its row is laid out"),
+            )
+        });
+        assert!(
+            from.origin.y < to.origin.y,
+            "{from:?} slides down to {to:?}"
+        );
+        assert_eq!(from.size.width, to.size.width);
+        crate::test_support::run_frames(cx, RunTable::SLIDE * 2);
+        assert_eq!(arriving(cx), None, "it's landed");
+    }
+
+    #[gpui::test]
+    fn for_everyone_moves_your_configuration_into_the_project_file(cx: &mut TestAppContext) {
+        let ([project, local], cx) = run_page(TRACE, cx);
+        move_to(&local, 0, RunKind::Project, cx);
+        assert_eq!(names(&project, cx), ["tarkka", "demo", "mocks", "trace"]);
+        assert_eq!(names(&local, cx), Vec::<String>::new());
+        let written = project.read_with(cx, |view, cx| {
+            let projects = view.projects.read(cx);
+            projects
+                .run_configs(TARKKA)
+                .last()
+                .map(|it| it.command.clone())
+        });
+        assert_eq!(written.as_deref(), Some("RUST_LOG=debug cargo run"));
+    }
+
+    #[gpui::test]
+    fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppContext) {
+        let git = Arc::new(FakeGit::default());
+        let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PROJECT_FILE));
+        let text =
+            "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
+        git.write_file(root, file, text).unwrap();
+        let ([project, _], cx) = run_page_on(git.clone(), "", cx);
+        assert_eq!(names(&project, cx), ["tarkka"]);
+
+        typed(&project, 0, ("app", "cargo run"), cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(names(&project, cx), ["app"]);
+        let Version::Text(written) = git.read_file(root, file).unwrap() else {
+            panic!("{PROJECT_FILE} isn't text");
+        };
+        for kept in ["# The app", "folder = \"app\""] {
+            assert!(written.contains(kept), "{kept} is gone from:\n{written}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_move_the_project_file_refuses_leaves_yours_as_they_were(cx: &mut TestAppContext) {
+        let ([project, local], cx) = run_page(TRACE, cx);
+        let projects = project.read_with(cx, |view, _| view.projects.clone());
+        let untrust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, false, cx));
+        cx.run_until_parked();
+        drop(untrust);
+        move_to(&local, 0, RunKind::Project, cx);
+        assert_eq!(names(&local, cx), ["trace"]);
+        assert_eq!(names(&project, cx), ["tarkka", "demo", "mocks"]);
+        let refused = local.read_with(cx, |local, _| {
+            local
+                .open
+                .as_ref()?
+                .refused
+                .as_ref()
+                .map(|it| it.why.clone())
+        });
+        assert_eq!(
+            refused.as_deref(),
+            Some("Couldn't save .tarkka/project.toml")
+        );
+    }
+
+    #[gpui::test]
+    fn an_untrusted_projects_configurations_cant_be_changed_until_its_trusted(
+        cx: &mut TestAppContext,
+    ) {
+        let ([project, _], cx) = run_page("", cx);
+        let projects = project.read_with(cx, |view, _| view.projects.clone());
+        let can_change = |cx: &mut VisualTestContext| {
+            project.read_with(cx, |view, cx| view.can_change(RunKind::Project, cx))
+        };
+        assert!(can_change(cx));
+        let untrust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, false, cx));
+        cx.run_until_parked();
+        drop(untrust);
+        assert!(!can_change(cx));
+        assert!(
+            cx.debug_bounds("trust-project").is_some(),
+            "the row offers trust"
+        );
+        let trust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, true, cx));
+        cx.run_until_parked();
+        drop(trust);
+        assert!(can_change(cx));
     }
 
     fn local(view: &Entity<RunConfigsView>, cx: &mut VisualTestContext) -> Vec<(String, String)> {

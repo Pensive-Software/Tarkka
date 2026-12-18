@@ -8,7 +8,7 @@ use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, Runs, Terminals, TrustedRepositories,
+    ProjectId, Projects, Runs, Terminals,
     fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
@@ -152,11 +152,8 @@ fn launching(launch: Launch, window: &mut Window, cx: &mut App) -> AnyView {
 
 /// A window on the tarkka sample with no repository trusted, after Not now if `not_now`.
 fn untrusted(not_now: bool, window: &mut Window, cx: &mut App) -> AnyView {
-    let view = mock_window::tarkka(Some(TARKKA), window, cx);
-    view.update(cx, |tarkka, cx| {
-        tarkka.projects.update(cx, |projects, cx| {
-            projects.set_trusted_repositories(TrustedRepositories::default(), cx)
-        });
+    let view = mock_window::untrusted(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, _| {
         if let Some(shown) = tarkka.screen.project_mut() {
             shown.not_now = not_now;
         }

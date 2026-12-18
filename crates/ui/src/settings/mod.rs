@@ -36,8 +36,9 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
+    project::TrustWanted,
     rail_gear::GearClicked,
-    run_configs::RunConfigsView,
+    run_configs::{Moved, RunConfigsView},
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
@@ -72,6 +73,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) enum SettingsEvent {
     /// Esc with nothing typed: back to the project.
     Close,
+    /// Something on a page can't change until the project is trusted. The window asks.
+    AskTrust,
 }
 
 /// A page within a category, by their places in the outline.
@@ -159,6 +162,9 @@ pub(crate) struct SettingsView {
     scope: Scope,
     /// The project's run configurations of each kind, which the Run pages list.
     run_configs: Vec<(RunKind, Entity<RunConfigsView>)>,
+    /// Sliding a configuration moved from one kind's table into the other's, and asking the
+    /// window for trust when a table wants it.
+    _run_tables: Vec<Subscription>,
     search: Entity<TextInput>,
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
@@ -221,14 +227,32 @@ impl SettingsView {
         projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let run_configs = project
+        let run_configs: Vec<_> = project
             .iter()
             .flat_map(|(id, _)| {
-                [RunKind::Project, RunKind::Local].map(|kind| {
+                RunKind::ALL.map(|kind| {
                     let projects = projects.clone();
                     let view = cx.new(|cx| RunConfigsView::new(projects, ProjectId(*id), kind, cx));
                     (kind, view)
                 })
+            })
+            .collect();
+        let run_tables = run_configs
+            .iter()
+            .flat_map(|(_, view)| {
+                let moves = cx.subscribe(view, |settings: &mut Self, _, moved: &Moved, cx| {
+                    let to = settings
+                        .run_configs
+                        .iter()
+                        .find(|(kind, _)| *kind == moved.to);
+                    if let Some((_, to)) = to {
+                        to.update(cx, |to, cx| to.arrive(moved, cx));
+                    }
+                });
+                let trust = cx.subscribe(view, |_, _, _: &TrustWanted, cx| {
+                    cx.emit(SettingsEvent::AskTrust)
+                });
+                [moves, trust]
             })
             .collect();
         let search = cx.new(|cx| {
@@ -259,6 +283,7 @@ impl SettingsView {
             focus_handle: cx.focus_handle(),
             scope: Scope::Everywhere,
             run_configs,
+            _run_tables: run_tables,
             project,
             search,
             menus: Popover::default(),
@@ -290,6 +315,13 @@ impl SettingsView {
             names_sliding: None,
             _subscriptions: [typed, changed],
         }
+    }
+
+    /// The table of `kind`'s run configurations, when there's a project.
+    #[cfg(any(test, feature = "mocks"))]
+    pub(crate) fn run_configs_view(&self, kind: RunKind) -> Option<Entity<RunConfigsView>> {
+        let (_, view) = self.run_configs.iter().find(|(known, _)| *known == kind)?;
+        Some(view.clone())
     }
 
     /// The project's name, when `scope` is its settings.
