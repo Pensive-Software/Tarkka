@@ -48,6 +48,18 @@ fn ctrl_enter_commits_whats_staged_and_clears_the_message(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn ctrl_enter_with_another_panel_shown_says_what_it_needs_in_the_changes_panel(
+    cx: &mut TestAppContext,
+) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    let before = app.changes(TARKKA_ROOT).commits.len();
+    window.click("rail:Files");
+    window.press(Key::Commit);
+    assert_eq!(app.changes(TARKKA_ROOT).commits.len(), before);
+    assert!(window.shows("notice-tooltip:Write a commit message first"));
+}
+
+#[gpui::test]
 fn ctrl_enter_without_a_message_commits_nothing(cx: &mut TestAppContext) {
     let (app, mut window) = changes_panel(TARKKA, cx);
     let before = app.changes(TARKKA_ROOT).commits.len();
@@ -140,6 +152,24 @@ fn a_pushed_commit_is_only_changed_after_the_warning(cx: &mut TestAppContext) {
     window.click("confirm-warning");
     assert_eq!(newest(&app, TARKKA_ROOT).title, "Amended after the push");
     assert!(!window.shows("confirm-warning"));
+}
+
+#[gpui::test]
+fn amending_a_pushed_commit_with_another_panel_shown_warns_in_the_changes_panel(
+    cx: &mut TestAppContext,
+) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    push(&mut window);
+    let pushed = newest(&app, TARKKA_ROOT);
+    on_newest(&mut window, &pushed, "Amend commit…");
+    write_message(&mut window, "Amended after the push");
+    window.click("rail:Files");
+    window.press(Key::Commit);
+    assert!(window.shows("button:Amend anyway"));
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+
+    window.click("confirm-warning");
+    assert_eq!(newest(&app, TARKKA_ROOT).title, "Amended after the push");
 }
 
 #[gpui::test]

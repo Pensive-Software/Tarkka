@@ -374,9 +374,12 @@ impl ProjectView {
         }
     }
 
-    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view.
+    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view. The panel shows
+    /// when it answers with a hint or a warning.
     fn commit_staged(&mut self, _: &CommitStaged, window: &mut Window, cx: &mut Context<Self>) {
-        (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx));
+        if (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx)) {
+            self.show_panel(Panel::Changes, cx);
+        }
     }
 
     /// Shows the Changes panel with the commit message focused, as the palette's Commit does.

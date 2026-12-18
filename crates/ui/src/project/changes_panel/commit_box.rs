@@ -14,24 +14,27 @@ use crate::{
 
 impl ChangesPanel {
     /// Commits what's staged with the message typed, then clears the message. With nothing
-    /// staged or no message, the button says so instead.
-    pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// staged or no message, the button says so instead, and a pushed commit being amended
+    /// warns first. Says whether it answered here, with a hint or a warning.
+    pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.is_running(Control::Commit, cx) {
-            return;
+            return false;
         }
         if let Some(commit) = self.amending(cx) {
             return self.amend_typed(&commit, window, cx);
         }
         let changes = self.worktree.changes(cx);
         if changes.can_continue_rebase() {
-            return self.continue_rebase(cx);
+            self.continue_rebase(cx);
+            return false;
         }
         if !changes.offers_commit() {
             let hint = match changes.conflicted_count() {
                 0 => "Stage a file to commit",
                 _ => "Resolve the conflicts first",
             };
-            return self.show_notice(Control::Commit, Notice::hint(hint), cx);
+            self.show_notice(Control::Commit, Notice::hint(hint), cx);
+            return true;
         }
         let typed = self.message.read(cx).text().to_string();
         let message = match changes.merging() {
@@ -40,7 +43,8 @@ impl ChangesPanel {
             None => {
                 window.focus(&self.message.focus_handle(cx), cx);
                 let notice = Notice::hint("Write a commit message first");
-                return self.show_notice(Control::Commit, notice, cx);
+                self.show_notice(Control::Commit, notice, cx);
+                return true;
             }
         };
         self.run_git(
@@ -49,6 +53,7 @@ impl ChangesPanel {
             |this, (), cx| this.committed(cx),
             cx,
         );
+        false
     }
 
     /// Clears the message once a commit took what was staged.
