@@ -251,12 +251,14 @@ impl Tabs {
     }
 
     /// Moves the tab at `from` to `to`, its place among the others, and keeps which tab is
-    /// selected.
-    pub fn move_to(&mut self, from: usize, to: usize) {
+    /// selected. Returns where it went, which is the end of the row when `to` is past it.
+    pub fn move_to(&mut self, from: usize, to: usize) -> usize {
         let selected = self.selected().map(Tab::id);
         let tab = self.open.remove(from);
-        self.open.insert(to.min(self.open.len()), tab);
+        let to = to.min(self.open.len());
+        self.open.insert(to, tab);
         self.selected = selected.and_then(|id| self.position(&id));
+        to
     }
 
     /// Adds `other`'s tabs at the end of the row, as selected before any of these, and keeps

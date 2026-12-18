@@ -14,13 +14,14 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 use super::{
     ProjectView,
     tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode},
-    tabs::{FileTab, Tab},
+    tabs::{FileTab, Tab, TabId},
 };
 use crate::{editor::Mode, view_callback, view_callback_with};
 
 impl ProjectView {
     /// The halves, once the view is split, or else the one main view.
     pub(super) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        self.forget_ended_tab_drag(cx);
         let halves = self.render_halves(Self::render_half, cx);
         halves.unwrap_or_else(|| self.render_half(false, cx))
     }
@@ -107,8 +108,10 @@ impl ProjectView {
                 .unsaved(item.unsaved(cx)),
         });
         let editor = self.half.editor.clone();
+        let ids: Vec<TabId> = self.half.tabs.iter().map(Tab::id).collect();
         TabBar::new(Self::tab_bar_id(&editor), tabs.collect::<Vec<_>>())
             .selected(self.half.tabs.selected_index())
+            .held(self.held_tab())
             .shift_closes(SHIFT_CLOSES.get_in(self.scope(), cx))
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.select_tab(index, cx)
@@ -126,11 +129,13 @@ impl ProjectView {
                     this.open_tab_menu(index, position, window, cx)
                 },
             ))
+            .on_lift(view_callback_with(
+                cx,
+                move |this: &mut Self, index: usize, _, cx| this.lift_tab(ids[index].clone(), cx),
+            ))
             .on_drop(view_callback_with(
                 cx,
-                move |this: &mut Self, (dragged, at), window, cx| {
-                    this.drop_tab(&dragged, &editor, at, window, cx)
-                },
+                move |this: &mut Self, at, window, cx| this.drop_tab(&editor, at, window, cx),
             ))
     }
 

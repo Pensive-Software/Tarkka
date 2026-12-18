@@ -63,7 +63,8 @@ use self::{
     close_unsaved::UnsavedClose,
     files_panel::FilesPanel,
     half::Half,
-    split::{Side, Split},
+    split::Split,
+    tab_drag::TabDrag,
     tab_menu::TabMenu,
     tab_options::{TABS, TabsMode},
     tabs::{FileTab, Tab, TabId},
@@ -258,8 +259,7 @@ pub struct ProjectView {
     split: Option<Split>,
     /// Whether the halves joined since the focus was last lost, which takes it to what's left.
     joined: bool,
-    /// The half a dragged tab would split off, while it's over an edge of the main view.
-    split_zone: Option<Side>,
+    tab_drag: TabDrag,
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
@@ -354,7 +354,7 @@ impl ProjectView {
             half,
             split: None,
             joined: false,
-            split_zone: None,
+            tab_drag: TabDrag::default(),
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,

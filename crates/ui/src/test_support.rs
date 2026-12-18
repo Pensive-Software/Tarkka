@@ -74,14 +74,25 @@ pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
 }
 
 /// Presses at `from`, drags to `to` and lets go there.
-#[expect(clippy::disallowed_methods, reason = "a drag starts past a few pixels")]
 pub(crate) fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
-    let (left, none) = (MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_down(from, left, none);
-    cx.simulate_mouse_move(from + point(gpui::px(5.), gpui::px(0.)), left, none);
-    cx.simulate_mouse_move(to, left, none);
-    cx.simulate_mouse_move(to, left, none);
-    cx.simulate_mouse_up(to, left, none);
+    pick_up(cx, from);
+    drop_at(cx, to);
+}
+
+/// Presses at `at` and drags far enough to pick up what's there.
+#[expect(clippy::disallowed_methods, reason = "a drag starts past a few pixels")]
+pub(crate) fn pick_up(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    let past = at + point(gpui::px(5.), gpui::px(0.));
+    cx.simulate_mouse_move(past, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// Drags what's picked up to `at` and lets go there.
+pub(crate) fn drop_at(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
 }
 

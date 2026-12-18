@@ -37,7 +37,8 @@ pub struct TabBar {
     on_close: Option<Callback<usize>>,
     on_keep: Option<Callback<usize>>,
     on_menu: Option<Callback<(usize, Point<Pixels>)>>,
-    on_drop: Option<Callback<(DraggedTab, usize)>>,
+    on_lift: Option<Callback<usize>>,
+    on_drop: Option<Callback<usize>>,
 }
 
 /// One tab: a leading icon, a name, and what tells it apart from another tab of the same name.
@@ -60,14 +61,9 @@ struct Detail {
     code: bool,
 }
 
-/// A tab being dragged, as [`TabBar::on_drop`] receives it.
+/// A tab being dragged from a [`TabBar`], as wide as the room a row makes for it.
 #[derive(Clone)]
 pub struct DraggedTab {
-    /// The bar it was picked up from.
-    pub bar: ElementId,
-    /// Where it was in that bar.
-    pub index: usize,
-    /// How wide it is, for the room a row makes for it.
     width: Pixels,
 }
 
@@ -78,8 +74,6 @@ struct Kept {
     /// selected and the row stays where the wheel left it.
     shown: Option<usize>,
     hovered: Option<usize>,
-    /// The tab of this bar being dragged, which leaves the row while it's held.
-    held: Option<usize>,
     /// The room where a dragged tab would land.
     landing: Option<Room>,
     /// The room it would have landed in before, closing as the new one opens.
@@ -120,6 +114,7 @@ impl TabBar {
             on_close: None,
             on_keep: None,
             on_menu: None,
+            on_lift: None,
             on_drop: None,
         }
     }
@@ -148,7 +143,8 @@ impl TabBar {
         self
     }
 
-    /// Shows the tab at `index` picked up and out of the row, without a pointer, for mocks.
+    /// Takes the tab at `index` out of the row while it's dragged, as [`TabBar::on_lift`] reported
+    /// it.
     pub fn held(mut self, index: Option<usize>) -> Self {
         self.held = index;
         self
@@ -190,12 +186,16 @@ impl TabBar {
         self
     }
 
-    /// Lets the tabs drag, and calls `handler` with a tab dropped on the row and its place among
-    /// the tabs the row showed, which leaves out the tab itself when it's from this row.
-    pub fn on_drop(
-        mut self,
-        handler: impl Fn((DraggedTab, usize), &mut Window, &mut App) + 'static,
-    ) -> Self {
+    /// Called with a tab's index when it's picked up to drag. The bar doesn't know which tab it
+    /// is once the row changes, so the caller keeps it, and gives its index to [`TabBar::held`].
+    pub fn on_lift(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_lift = Some(Rc::new(handler));
+        self
+    }
+
+    /// Lets the tabs drag, and calls `handler` when a tab is dropped on the row with its place
+    /// among the tabs the row shows, which leave out the held one.
+    pub fn on_drop(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_drop = Some(Rc::new(handler));
         self
     }
@@ -344,7 +344,6 @@ impl Kept {
     }
 
     fn end_drag(&mut self) {
-        self.held = None;
         self.landing = None;
         self.closing = None;
         self.pointer = None;
@@ -357,7 +356,6 @@ impl RenderOnce for TabBar {
             scroll: ScrollHandle::new(),
             shown: None,
             hovered: None,
-            held: None,
             landing: None,
             closing: None,
             rooms: 0,
@@ -365,7 +363,7 @@ impl RenderOnce for TabBar {
             children: Vec::new(),
         });
         let dragging = cx.has_active_drag();
-        let (scroll, hovered, held, landing, closing) = kept.update(cx, |kept, _| {
+        let (scroll, hovered, landing, closing) = kept.update(cx, |kept, _| {
             if !dragging {
                 kept.end_drag();
             }
@@ -386,13 +384,11 @@ impl RenderOnce for TabBar {
             (
                 kept.scroll.clone(),
                 kept.hovered,
-                kept.held,
                 kept.landing,
                 kept.closing,
             )
         });
         let rem = window.rem_size();
-        let held = self.held.or(held);
         let landing = match self.landing {
             Some((at, width)) => Some(Room {
                 at,
@@ -436,7 +432,8 @@ impl RenderOnce for TabBar {
                 }
             }
         };
-        let shown = (self.tabs.into_iter().enumerate()).filter(|(index, _)| Some(*index) != held);
+        let shown =
+            (self.tabs.into_iter().enumerate()).filter(|(index, _)| Some(*index) != self.held);
         for (place, (index, tab)) in shown.enumerate() {
             rooms(place, &mut row, &mut children);
             let hovered = tab.hovered || hovered == Some(index);
@@ -449,11 +446,7 @@ impl RenderOnce for TabBar {
             let width = scroll
                 .bounds_for_item(row.len())
                 .map_or(Pixels::ZERO, |bounds| bounds.size.width);
-            let dragged = DraggedTab {
-                bar: self.id.clone(),
-                index,
-                width,
-            };
+            let dragged = DraggedTab { width };
             let lifted = tab.clone();
             let element = render_tab(id, tab, index, selected, hovered, &handlers, cx)
                 .on_hover({
@@ -470,10 +463,12 @@ impl RenderOnce for TabBar {
                     }
                 })
                 .when(draggable, |element| {
-                    let kept = kept.clone();
-                    element.on_drag(dragged, move |dragged, _, _, cx| {
+                    let (kept, on_lift) = (kept.clone(), self.on_lift.clone());
+                    element.on_drag(dragged, move |dragged, _, window, cx| {
+                        if let Some(on_lift) = &on_lift {
+                            on_lift(index, window, cx);
+                        }
                         kept.update(cx, |kept, _| {
-                            kept.held = Some(index);
                             kept.closing = None;
                             kept.rooms += 1;
                             kept.landing = Some(Room {
@@ -540,13 +535,11 @@ impl RenderOnce for TabBar {
                                 cx.notify();
                             });
                         })
-                        .on_drop::<DraggedTab>(
-                            move |dragged, window, cx| {
-                                if let Some(room) = dropped.read(cx).landing {
-                                    on_drop((dragged.clone(), room.at), window, cx);
-                                }
-                            },
-                        )
+                        .on_drop::<DraggedTab>(move |_, window, cx| {
+                            if let Some(room) = dropped.read(cx).landing {
+                                on_drop(room.at, window, cx);
+                            }
+                        })
                     }),
             )
             .children(self.trailing.map(|trailing| {
@@ -1048,17 +1041,20 @@ mod tests {
         Close(usize),
         Keep(usize),
         Menu(usize),
-        /// The bar a tab was dropped on, the tab's bar and index there, and where it landed.
-        Drop(&'static str, String, usize, usize),
+        /// The bar a tab was picked up from, and its index there.
+        Lift(&'static str, usize),
+        /// The bar a tab was dropped on, and where it landed.
+        Drop(&'static str, usize),
     }
 
     struct Bar {
         events: Rc<RefCell<Vec<Event>>>,
         shift_closes: bool,
+        held: Option<usize>,
     }
 
     impl Render for Bar {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let log = |event: fn(usize) -> Event| {
                 let events = self.events.clone();
                 move |index, _: &mut Window, _: &mut App| events.borrow_mut().push(event(index))
@@ -1066,11 +1062,19 @@ mod tests {
             let events = self.events.clone();
             let dropped = |bar: &'static str| {
                 let events = self.events.clone();
-                move |(dragged, at): (DraggedTab, usize), _: &mut Window, _: &mut App| {
-                    let from = dragged.bar.to_string();
-                    events
-                        .borrow_mut()
-                        .push(Event::Drop(bar, from, dragged.index, at))
+                move |at, _: &mut Window, _: &mut App| {
+                    events.borrow_mut().push(Event::Drop(bar, at))
+                }
+            };
+            let lifted = {
+                let (events, this) = (self.events.clone(), cx.entity().downgrade());
+                move |index, _: &mut Window, cx: &mut App| {
+                    events.borrow_mut().push(Event::Lift("bar", index));
+                    this.update(cx, |bar, cx| {
+                        bar.held = Some(index);
+                        cx.notify();
+                    })
+                    .ok();
                 }
             };
             // The other bar comes first, so the debug names of the tabs find this bar's.
@@ -1087,6 +1091,8 @@ mod tests {
                         .on_menu(move |(index, _), _, _| {
                             events.borrow_mut().push(Event::Menu(index))
                         })
+                        .held(self.held)
+                        .on_lift(lifted)
                         .on_drop(dropped("bar")),
                 )
         }
@@ -1106,6 +1112,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| Bar {
             events: events.clone(),
             shift_closes,
+            held: None,
         });
         let second = cx.debug_bounds("tab-1").expect("the tab is drawn").center();
         (events, cx, second)
@@ -1174,7 +1181,10 @@ mod tests {
         let first = cx.debug_bounds("tab-0").expect("the tab is drawn").center();
         let past = cx.debug_bounds("tab-1").expect("the tab is drawn").right();
         drag(cx, first, point(past - px(4.), second.y));
-        assert_eq!(*events.borrow(), [Event::Drop("bar", "bar".into(), 0, 1)]);
+        assert_eq!(
+            *events.borrow(),
+            [Event::Lift("bar", 0), Event::Drop("bar", 1)]
+        );
     }
 
     #[gpui::test]
@@ -1182,7 +1192,10 @@ mod tests {
         let (events, cx, _) = bar(cx, true);
         let first = cx.debug_bounds("tab-0").expect("the tab is drawn").center();
         drag(cx, first, first + point(px(4.), px(0.)));
-        assert_eq!(*events.borrow(), [Event::Drop("bar", "bar".into(), 0, 0)]);
+        assert_eq!(
+            *events.borrow(),
+            [Event::Lift("bar", 0), Event::Drop("bar", 0)]
+        );
     }
 
     #[gpui::test]
@@ -1190,7 +1203,10 @@ mod tests {
         let (events, cx, second) = bar(cx, true);
         let other = cx.debug_bounds("tab-bar-other").expect("the bar is drawn");
         drag(cx, second, point(other.right() - px(40.), other.center().y));
-        assert_eq!(*events.borrow(), [Event::Drop("other", "bar".into(), 1, 1)]);
+        assert_eq!(
+            *events.borrow(),
+            [Event::Lift("bar", 1), Event::Drop("other", 1)]
+        );
     }
 
     #[gpui::test]

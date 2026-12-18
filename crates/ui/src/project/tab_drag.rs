@@ -10,7 +10,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, dp};
 
-use super::{ProjectView, split::Side};
+use super::{ProjectView, split::Side, tabs::TabId};
 use crate::editor::Editor;
 
 /// How far in from each edge of the main view a dropped tab splits it, as a share of the main
@@ -19,30 +19,59 @@ const BAND: f32 = 0.2;
 /// How long the half a drop would make takes to light up.
 const LIGHT: Duration = Duration::from_millis(120);
 
+/// The tab being dragged, kept by what it holds since its row can change under the drag.
+#[derive(Default)]
+pub(super) struct TabDrag {
+    lifted: Option<TabId>,
+    /// The half dropping it would split off, while it's over an edge of the main view.
+    zone: Option<Side>,
+}
+
 impl ProjectView {
-    /// The id of the tab row of the half `editor` shows, which tells a dragged tab's half apart.
+    /// The id of the tab row of the half `editor` shows, which tells the halves' rows apart.
     pub(super) fn tab_bar_id(editor: &Entity<Editor>) -> ElementId {
         ElementId::NamedInteger("tabs".into(), editor.entity_id().as_u64())
     }
 
-    /// Moves `dragged` to `at` among the tabs the row of the half `onto` showed, from that row or
-    /// the other half's, and uses that half.
+    /// Keeps the tab `id` as the one being dragged, which leaves its row while it's held.
+    pub(super) fn lift_tab(&mut self, id: TabId, cx: &mut Context<Self>) {
+        self.tab_drag.lifted = Some(id);
+        cx.notify();
+    }
+
+    /// Where the tab being dragged is in the half used last, while it's there.
+    pub(super) fn held_tab(&self) -> Option<usize> {
+        let lifted = self.tab_drag.lifted.as_ref()?;
+        self.half.tabs.position(lifted)
+    }
+
+    /// Forgets the tab being dragged once the drag ended without a drop here.
+    pub(super) fn forget_ended_tab_drag(&mut self, cx: &App) {
+        if !cx.has_active_drag() && self.tab_drag.lifted.is_some() {
+            self.tab_drag = TabDrag::default();
+        }
+    }
+
+    /// Moves the tab being dragged to `at` among the tabs the row of the half `onto` showed, from
+    /// that row or the other half's, and uses that half. Nothing moves if it closed in the drag.
     pub(super) fn drop_tab(
         &mut self,
-        dragged: &DraggedTab,
         onto: &Entity<Editor>,
         at: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.split_zone = None;
-        if !self.use_half_of_bar(&dragged.bar) {
+        let Some(id) = std::mem::take(&mut self.tab_drag).lifted else {
             return;
-        }
+        };
+        self.use_half_with(&id);
+        let Some(from) = self.half.tabs.position(&id) else {
+            return;
+        };
         if self.half.editor != *onto {
-            return self.move_to_other_half(dragged.index, Some(at), window, cx);
+            return self.move_to_other_half(from, Some(at), window, cx);
         }
-        self.half.tabs.move_to(dragged.index, at);
+        let at = self.half.tabs.move_to(from, at);
         self.select_tab(at, cx);
     }
 
@@ -54,12 +83,12 @@ impl ProjectView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let splits = !self.is_split() && self.half.tabs.len() > 1;
+        let splits = !self.is_split() && self.half.tabs.len() > 1 && self.held_tab().is_some();
         let zone = splits
             .then(|| side_at(event.bounds, event.event.position))
             .flatten();
-        if zone != self.split_zone {
-            self.split_zone = zone;
+        if zone != self.tab_drag.zone {
+            self.tab_drag.zone = zone;
             cx.notify();
         }
     }
@@ -67,21 +96,19 @@ impl ProjectView {
     /// Splits the main view on a tab dropped on one of its edges.
     pub(super) fn drop_on_content(
         &mut self,
-        dragged: &DraggedTab,
+        _: &DraggedTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(side) = self.split_zone.take() else {
-            return;
-        };
-        if Self::tab_bar_id(&self.half.editor) == dragged.bar {
-            self.split_tab(dragged.index, side, window, cx);
+        let at = self.held_tab();
+        if let (Some(side), Some(at)) = (std::mem::take(&mut self.tab_drag).zone, at) {
+            self.split_tab(at, side, window, cx);
         }
     }
 
     /// The half a tab dropped in the band under the pointer would make, drawn over the main view.
     pub(super) fn render_split_zone(&self, cx: &App) -> Option<AnyElement> {
-        let side = self.split_zone?;
+        let side = self.tab_drag.zone?;
         let colors = &cx.theme().colors;
         let zone = div()
             .absolute()
@@ -112,7 +139,7 @@ impl ProjectView {
     /// there.
     #[cfg(feature = "mocks")]
     pub(super) fn show_split_zone(&mut self, side: Side) {
-        self.split_zone = Some(side);
+        self.tab_drag.zone = Some(side);
     }
 }
 
@@ -143,11 +170,12 @@ fn side_at(bounds: Bounds<Pixels>, pointer: Point<Pixels>) -> Option<Side> {
 mod tests {
     use gpui::{TestAppContext, VisualTestContext, point, px, size};
 
+    use super::super::tabs::Tab;
     use super::{
         super::split::tests::{halves, three_open},
         *,
     };
-    use crate::test_support::drag;
+    use crate::test_support::{drag, drop_at, pick_up};
 
     /// Where the row of the half `editor` shows is drawn.
     fn bar(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
@@ -208,7 +236,7 @@ mod tests {
             bar(&editor, cx).left() > edge.x / 2.,
             "the new half is on the right"
         );
-        assert_eq!(view.read_with(cx, |view, _| view.split_zone), None);
+        assert_eq!(view.read_with(cx, |view, _| view.tab_drag.zone), None);
     }
 
     #[gpui::test]
@@ -249,6 +277,62 @@ mod tests {
         let order = [paths[2].clone(), paths[0].clone(), paths[1].clone()];
         assert_eq!(halves(&view, cx), [order.to_vec(), vec![]]);
         assert!(view.read_with(cx, |view, _| view.split.is_none()));
+    }
+
+    /// Picks up the last of three tabs, then closes the tab at `closing` while it's held.
+    fn hold_the_last_tab_and_close(
+        view: &Entity<ProjectView>,
+        closing: usize,
+        cx: &mut VisualTestContext,
+    ) {
+        let last = cx.debug_bounds("tab-2").expect("the tab is drawn");
+        pick_up(cx, last.center());
+        view.update(cx, |view, cx| {
+            let id = view.half.tabs.get(closing).map(Tab::id);
+            view.close_tabs(|tab, _| Some(tab.id()) == id, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    /// A point just inside the left end of the only row drawn.
+    fn start_of_row(cx: &mut VisualTestContext) -> Point<Pixels> {
+        let first = cx.debug_bounds("tab-0").expect("the tab is drawn");
+        point(first.left() + px(4.), first.center().y)
+    }
+
+    #[gpui::test]
+    async fn the_held_tab_lands_after_another_closes_under_it(cx: &mut TestAppContext) {
+        let (view, paths, cx) = three_open(cx).await;
+        hold_the_last_tab_and_close(&view, 0, cx);
+        assert!(
+            cx.debug_bounds("tab-1").is_none(),
+            "the held tab stays out of its row"
+        );
+        let start = start_of_row(cx);
+        drop_at(cx, start);
+        let order = [paths[2].clone(), paths[1].clone()];
+        assert_eq!(halves(&view, cx), [order.to_vec(), vec![]]);
+    }
+
+    #[gpui::test]
+    async fn the_held_tab_splits_off_after_another_closes_under_it(cx: &mut TestAppContext) {
+        let (view, paths, cx) = three_open(cx).await;
+        hold_the_last_tab_and_close(&view, 0, cx);
+        let edge = right_edge(&view, 0.1, cx);
+        drop_at(cx, edge);
+        assert_eq!(
+            halves(&view, cx),
+            [vec![paths[2].clone()], vec![paths[1].clone()]]
+        );
+    }
+
+    #[gpui::test]
+    async fn a_held_tab_that_closes_lands_nowhere(cx: &mut TestAppContext) {
+        let (view, paths, cx) = three_open(cx).await;
+        hold_the_last_tab_and_close(&view, 2, cx);
+        let start = start_of_row(cx);
+        drop_at(cx, start);
+        assert_eq!(halves(&view, cx), [paths[..2].to_vec(), vec![]]);
     }
 
     #[test]

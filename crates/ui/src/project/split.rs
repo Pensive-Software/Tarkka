@@ -4,8 +4,8 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, ElementId, Entity, FocusHandle, Focusable, Pixels,
-    Subscription, Window, canvas, div, prelude::*, relative,
+    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window,
+    canvas, div, prelude::*, relative,
 };
 use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
@@ -111,19 +111,6 @@ impl ProjectView {
         {
             self.swap_halves();
         }
-    }
-
-    /// Makes the half whose tab row is `bar` the one used last. False when neither half's is.
-    pub(super) fn use_half_of_bar(&mut self, bar: &ElementId) -> bool {
-        if Self::tab_bar_id(&self.half.editor) == *bar {
-            return true;
-        }
-        let other = (self.split.as_ref())
-            .is_some_and(|split| Self::tab_bar_id(&split.other.editor) == *bar);
-        if other {
-            self.swap_halves();
-        }
-        other
     }
 
     /// Makes the half with the tab `id` the one used last.
