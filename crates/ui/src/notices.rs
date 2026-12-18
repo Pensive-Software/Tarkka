@@ -30,7 +30,11 @@ pub(crate) fn tag(origin: Origin) -> Tag {
 }
 
 pub(crate) fn tooltip(notice: &Notice) -> Tooltip {
-    let tooltip = Tooltip::new(notice.title.clone())
+    let title = notice.title.clone();
+    let says = div()
+        .debug_selector(|| format!("notice-tooltip:{title}"))
+        .child(title.clone());
+    let tooltip = Tooltip::new(says)
         .tone(tone(notice.severity))
         .tag(tag(notice.origin));
     match &notice.detail {

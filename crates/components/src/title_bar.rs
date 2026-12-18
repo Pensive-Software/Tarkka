@@ -223,7 +223,7 @@ impl RenderOnce for TitleBar {
             match menu {
                 Some((_, menu)) => crumb
                     .bg(colors.surface_selected)
-                    .child(menu_under(menu, bar_height, window)),
+                    .child(menu_under(menu, opens, bar_height, window)),
                 None => clicked(crumb, on_click, colors),
             }
         };
@@ -251,12 +251,14 @@ impl RenderOnce for TitleBar {
                         .typeset(density.label)
                         .child(project.initial),
                 )
-                .child(
+                .child({
+                    let name = project.name;
                     div()
+                        .debug_selector(|| format!("project:{name}"))
                         .typeset(density.body)
                         .text_color(colors.text_strong)
-                        .child(project.name),
-                );
+                        .child(name)
+                });
             let name = match self.settings_open {
                 // There the project's crumb goes back to the project.
                 true => clicked(name, self.on_project, colors),
@@ -275,6 +277,7 @@ impl RenderOnce for TitleBar {
                         )
                         .child(
                             div()
+                                .debug_selector(|| format!("branch:{branch}"))
                                 .font_family(theme.fonts.code.clone())
                                 .typeset(density.small)
                                 .text_color(colors.text)
@@ -487,11 +490,17 @@ fn clicked(
 }
 
 /// `menu` under the crumb it's a child of, no wider or taller than the window has room for.
-fn menu_under(menu: AnyElement, bar_height: Dp, window: &Window) -> impl IntoElement + use<> {
+fn menu_under(
+    menu: AnyElement,
+    crumb: TitleBarCrumb,
+    bar_height: Dp,
+    window: &Window,
+) -> impl IntoElement + use<> {
     let rem = window.rem_size();
     let margin = MENU_MARGIN.to_pixels(rem);
     let room = window.viewport_size();
     let fitted = div()
+        .debug_selector(move || format!("menu:{crumb:?}"))
         .flex()
         .flex_col()
         .max_w(room.width - margin * 2.)

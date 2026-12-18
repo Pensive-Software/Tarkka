@@ -898,6 +898,7 @@ impl Tarkka {
 
     fn launch_spinner(&self) -> impl IntoElement {
         div()
+            .debug_selector(|| "launch-spinner".into())
             .size_full()
             .flex()
             .items_center()

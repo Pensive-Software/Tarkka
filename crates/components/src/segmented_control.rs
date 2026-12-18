@@ -218,6 +218,9 @@ impl RenderOnce for SegmentedControl {
                     )
                     .child(text),
                 Segment::Text(text) => segment
+                    .when(selected, |segment| {
+                        segment.debug_selector(|| format!("selected:{text}"))
+                    })
                     .when_else(
                         self.compact,
                         |segment| segment.px_2(),

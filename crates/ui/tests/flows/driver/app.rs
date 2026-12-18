@@ -1,0 +1,187 @@
+//! The app a flow starts: the sample projects, the fake Git behind them, and the windows it opens.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use gpui::{AppContext as _, TestAppContext, VisualTestContext};
+use model::{
+    Changes, Earlier, GitBackend as _, ProjectId, Projects, Repository, Runs, Terminals, Trust,
+    TrustedRepositories, Version,
+    fixtures::{self, FakeGit, FakePty},
+};
+use ui::Tarkka;
+
+use super::Window;
+
+pub struct App {
+    cx: TestAppContext,
+    /// The Git the projects read, unless they came from a fixture that keeps its own.
+    git: Option<Arc<FakeGit>>,
+    projects: gpui::Entity<Projects>,
+}
+
+impl App {
+    /// The sample projects, every one trusted.
+    pub fn new(cx: &mut TestAppContext) -> Self {
+        Self::on_git(FakeGit::default(), cx)
+    }
+
+    /// The sample projects as `git` has them, every one trusted.
+    pub fn on_git(git: FakeGit, cx: &mut TestAppContext) -> Self {
+        init(cx);
+        let git = Arc::new(git);
+        let projects = cx.new(|_| fixtures::trusting(git.clone()));
+        Self {
+            cx: cx.clone(),
+            git: Some(git),
+            projects,
+        }
+    }
+
+    /// The projects `fixture` makes. Its Git is its own, so [`Self::repository`] can't read it.
+    pub fn on_fixture(
+        fixture: impl FnOnce(&mut gpui::App) -> Projects,
+        cx: &mut TestAppContext,
+    ) -> Self {
+        init(cx);
+        let projects = cx.new(|cx| fixture(cx));
+        Self {
+            cx: cx.clone(),
+            git: None,
+            projects,
+        }
+    }
+
+    /// Forgets which repositories the user trusts, as when the list arrives after the projects.
+    pub fn trust_none(&mut self) {
+        self.projects.update(&mut self.cx, |projects, cx| {
+            projects.set_trusted_repositories(TrustedRepositories::default(), cx)
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Gives terminals and runs the sample shell, which the browser build doesn't have.
+    pub fn with_shell(self) -> Self {
+        self.cx.update(|cx| {
+            let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+            Terminals::set_global(terminals, cx);
+            let runs = cx.new(|_| Runs::new(Some(Arc::new(FakePty::default()))));
+            Runs::set_global(runs, cx);
+        });
+        self
+    }
+
+    /// Reads `source` as the settings file `project` keeps in its repository.
+    pub fn project_settings(&mut self, project: ProjectId, source: &str) {
+        self.cx.update(|cx| {
+            settings::Settings::load_project(project.0, source, cx);
+            theme::apply(cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Opens Git's repository at `root` as a project, as Open Folder would.
+    pub async fn open_repository(&mut self, root: &str) -> ProjectId {
+        let opening = self.projects.update(&mut self.cx, |projects, cx| {
+            projects.open(PathBuf::from(root), cx)
+        });
+        opening.await.expect("the repository opens")
+    }
+
+    /// A window on `project`, laid out and idle.
+    pub fn open(&mut self, project: ProjectId) -> Window {
+        self.open_window(Some(project))
+    }
+
+    /// A window with no project, on the landing screen.
+    pub fn open_landing(&mut self) -> Window {
+        self.open_window(None)
+    }
+
+    /// The app's first window, which shows `worktree` of `project` once `takes` has passed, as
+    /// a launch that reopens what was open last.
+    pub fn launch(&mut self, project: ProjectId, worktree: &str, takes: Duration) -> Window {
+        let executor = self.cx.executor();
+        let worktree = PathBuf::from(worktree);
+        let opening = self.cx.executor().spawn(async move {
+            executor.timer(takes).await;
+            Some((project, worktree))
+        });
+        let projects = self.projects.clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "flows are where tests build the whole app"
+        )]
+        let window = self
+            .cx
+            .add_window(|window, cx| Tarkka::launching(projects, opening, window, cx));
+        self.window(window.into())
+    }
+
+    fn open_window(&mut self, project: Option<ProjectId>) -> Window {
+        let projects = self.projects.clone();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "flows are where tests build the whole app"
+        )]
+        let window = self
+            .cx
+            .add_window(|window, cx| Tarkka::new(projects, project, window, cx));
+        self.window(window.into())
+    }
+
+    fn window(&mut self, window: gpui::AnyWindowHandle) -> Window {
+        let cx = VisualTestContext::from_window(window, &self.cx);
+        cx.run_until_parked();
+        Window::new(cx)
+    }
+
+    /// The repository at `root` as Git has it now.
+    pub fn repository(&self, root: &str) -> Repository {
+        self.git()
+            .repository(Path::new(root), Trust::Trusted)
+            .expect("a sample repository")
+    }
+
+    /// The changes in the worktree at `worktree` as Git has them now.
+    pub fn changes(&self, worktree: &str) -> Changes {
+        self.git()
+            .changes(Path::new(worktree), Trust::Trusted, Earlier::up_to(0), None)
+            .expect("a sample worktree")
+    }
+
+    /// The branch checked out in the worktree at `worktree`, as Git has it now.
+    pub fn branch(&self, worktree: &str) -> Option<String> {
+        let repository = self.repository(worktree);
+        let checked_out = repository
+            .worktrees
+            .iter()
+            .find(|it| it.path == Path::new(worktree))?;
+        Some(checked_out.branch.as_ref()?.to_string())
+    }
+
+    /// The text of `file` in the worktree at `worktree`, as it is on disk.
+    pub fn file(&self, worktree: &str, file: &str) -> String {
+        match self.git().read_file(Path::new(worktree), Path::new(file)) {
+            Ok(Version::Text(text)) => text,
+            read => panic!("{file} isn't text on disk: {read:?}"),
+        }
+    }
+
+    fn git(&self) -> &FakeGit {
+        self.git
+            .as_deref()
+            .expect("a fixture's projects keep their Git to themselves")
+    }
+}
+
+/// The theme, keys and settings, set up as the app sets them up.
+fn init(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        theme::init(cx);
+        ui::init(cx);
+    });
+}

@@ -1,0 +1,252 @@
+//! One window, driven with keys, typing and clicks as a user drives it, and what it draws.
+
+use std::{collections::HashSet, path::PathBuf, sync::Mutex, time::Duration};
+
+use gpui::{
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, VisualTestContext, point,
+};
+use theme::ActiveTheme as _;
+
+use super::Key;
+
+pub struct Window {
+    cx: VisualTestContext,
+    /// Whether input waits for what it starts, such as a Git call, before the next.
+    waits: bool,
+}
+
+/// A part of the window that can hold the keyboard focus, by the key context it binds keys in.
+#[derive(Clone, Copy, Debug)]
+pub enum Area {
+    Palette,
+    TrustDialog,
+    Settings,
+    Project,
+    Editor,
+    Terminal,
+}
+
+impl Area {
+    fn key_context(self) -> &'static str {
+        match self {
+            Area::Palette => "CommandPalette",
+            Area::TrustDialog => "TrustPrompt",
+            Area::Settings => "SettingsView",
+            Area::Project => "ProjectView",
+            Area::Editor => "Editor",
+            Area::Terminal => "Terminal",
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn new(cx: VisualTestContext) -> Self {
+        Self { cx, waits: true }
+    }
+
+    /// Does `act` faster than Git answers: its input doesn't wait for the Git calls or timers it
+    /// starts, which run once `act` is done.
+    pub fn before_git_answers(&mut self, act: impl FnOnce(&mut Self)) {
+        self.waits = false;
+        act(self);
+        self.waits = true;
+        self.cx.run_until_parked();
+    }
+
+    /// Presses `key` once.
+    pub fn press(&mut self, key: Key) {
+        let main = if cfg!(target_os = "macos") {
+            "cmd-"
+        } else {
+            "ctrl-"
+        };
+        let keystrokes = key.keystrokes().replace("secondary-", main);
+        for keystroke in keystrokes.split(' ') {
+            self.send_keystroke(keystroke);
+        }
+    }
+
+    /// Types `text` into whatever has the keyboard focus.
+    pub fn type_text(&mut self, text: &str) {
+        for character in text.split("").filter(|it| !it.is_empty()) {
+            self.send_keystroke(character);
+        }
+    }
+
+    fn send_keystroke(&mut self, keystroke: &str) {
+        self.cx.update(|window, cx| {
+            let os = cx.platform_info().os;
+            let keystroke = Keystroke::parse_with_os(keystroke, os).expect("a keystroke");
+            window.dispatch_keystroke(keystroke, cx);
+        });
+        self.settle();
+    }
+
+    fn send(&mut self, input: PlatformInput) {
+        self.cx.update(|window, cx| {
+            window.dispatch_event(input, cx);
+        });
+        self.settle();
+    }
+
+    fn settle(&mut self) {
+        if self.waits {
+            self.cx.run_until_parked();
+        }
+    }
+
+    /// Clicks the middle of what's drawn as `selector`.
+    pub fn click(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.click_at(at);
+    }
+
+    /// Clicks `selector` near its start, clear of any button at its end.
+    pub fn click_start(&mut self, selector: &str) {
+        let bounds = self.bounds(selector);
+        let height = bounds.size.height;
+        self.click_at(bounds.origin + point(height, height / 2.));
+    }
+
+    /// Clicks at `x`, `y` in window pixels, such as on an empty part of the window.
+    pub fn click_at_pixels(&mut self, x: f32, y: f32) {
+        #[expect(clippy::disallowed_methods, reason = "a place in window pixels")]
+        let at = point(gpui::px(x), gpui::px(y));
+        self.click_at(at);
+    }
+
+    fn click_at(&mut self, at: Point<Pixels>) {
+        self.move_to(at, None);
+        let button = MouseButton::Left;
+        self.send(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        }));
+        self.send(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+        }));
+    }
+
+    /// Rests the pointer on the middle of `selector`.
+    pub fn hover(&mut self, selector: &str) {
+        let at = self.bounds(selector).center();
+        self.move_to(at, None);
+    }
+
+    fn move_to(&mut self, at: Point<Pixels>, pressed: Option<MouseButton>) {
+        self.send(PlatformInput::MouseMove(MouseMoveEvent {
+            position: at,
+            pressed_button: pressed,
+            modifiers: Modifiers::none(),
+        }));
+    }
+
+    /// Presses the middle of `selector` and drags `by` pixels down, then lets go.
+    pub fn drag(&mut self, selector: &str, by: f32) {
+        let from = self.bounds(selector).center();
+        #[expect(clippy::disallowed_methods, reason = "a drag is in window pixels")]
+        let to = from + point(gpui::px(0.), gpui::px(by));
+        self.cx
+            .simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        self.move_to(to, Some(MouseButton::Left));
+        self.cx
+            .simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// Whether the window draws something as `selector`. Selectors that name what's drawn in
+    /// it are written `role:text`, such as `toast:Cloned tarkka-copy`.
+    pub fn shows(&mut self, selector: &str) -> bool {
+        self.cx.run_until_parked();
+        self.cx.debug_bounds(intern(selector)).is_some()
+    }
+
+    fn bounds(&mut self, selector: &str) -> gpui::Bounds<Pixels> {
+        self.cx.run_until_parked();
+        let bounds = self.cx.debug_bounds(intern(selector));
+        bounds.unwrap_or_else(|| panic!("nothing is drawn as `{selector}`"))
+    }
+
+    /// Whether the keyboard focus is in `area`, so what's typed goes there.
+    pub fn focus_is_in(&mut self, area: Area) -> bool {
+        self.cx.run_until_parked();
+        let contexts = self.cx.update(|window, _| window.context_stack());
+        contexts
+            .iter()
+            .any(|context| context.contains(area.key_context()))
+    }
+
+    /// Lets `duration` pass a frame at a time, as a 120 Hz display would draw it, so what waits
+    /// for a timer or the next frame runs.
+    pub fn wait(&mut self, duration: Duration) {
+        const FRAME: Duration = Duration::from_micros(8_333);
+        let mut passed = Duration::ZERO;
+        while passed < duration {
+            let frame = FRAME.min(duration - passed);
+            self.cx.executor().advance_clock(frame);
+            self.cx.update(|window, cx| {
+                window.simulate_next_frame(cx);
+            });
+            self.cx.run_until_parked();
+            passed += frame;
+        }
+    }
+
+    /// Makes this the window the user is looking at.
+    pub fn activate(&mut self) {
+        self.cx.update(|window, _| window.activate_window());
+        self.cx.run_until_parked();
+    }
+
+    /// Moves the user's attention to another app.
+    pub fn deactivate(&mut self) {
+        self.cx.deactivate_window();
+        self.cx.run_until_parked();
+    }
+
+    /// Whether the window asked the system for a folder to open.
+    pub fn asked_for_a_folder(&mut self) -> bool {
+        self.cx.did_prompt_for_paths()
+    }
+
+    /// Answers the system's folder picker with `folder`.
+    pub fn pick_folder(&mut self, folder: &str) {
+        let folder = PathBuf::from(folder);
+        self.cx
+            .simulate_path_prompt_response(|_| Some(vec![folder]));
+        self.cx.run_until_parked();
+    }
+
+    /// The name of the theme the window draws with.
+    pub fn theme(&mut self) -> String {
+        self.cx.update(|window, _| window.refresh());
+        self.cx.run_until_parked();
+        self.cx.update(|_, cx| cx.theme().name.to_string())
+    }
+
+    /// How large the window draws text, which the zoom keys change.
+    pub fn text_size(&mut self) -> Pixels {
+        self.cx.update(|window, _| window.rem_size())
+    }
+}
+
+/// `selector` as GPUI's lookup wants it, kept for the rest of the test run. Selectors that name
+/// drawn text are built at run time, and each is kept once.
+fn intern(selector: &str) -> &'static str {
+    static KEPT: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let kept = kept.get_or_insert_with(HashSet::new);
+    if let Some(selector) = kept.get(selector) {
+        return selector;
+    }
+    let selector: &'static str = Box::leak(selector.into());
+    kept.insert(selector);
+    selector
+}
