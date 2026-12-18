@@ -37,8 +37,8 @@ pub(crate) struct RunConfigsView {
 }
 
 struct OpenRow {
-    /// Where the configuration being edited is among this kind's, or `None` for a new one.
-    editing: Option<usize>,
+    /// The name of the configuration being edited among this kind's, or `None` for a new one.
+    editing: Option<String>,
     name: Entity<TextInput>,
     command: Entity<TextInput>,
     /// Why what's typed can't be saved, until it's edited.
@@ -60,8 +60,8 @@ impl RunConfigsView {
         kind: RunKind,
         cx: &mut Context<Self>,
     ) -> Self {
-        let read = cx.observe(&projects, |_, _, cx| cx.notify());
-        let saved = cx.observe_global::<Settings>(|_, cx| cx.notify());
+        let read = cx.observe(&projects, |view, _, cx| view.close_if_gone(cx));
+        let saved = cx.observe_global::<Settings>(Self::close_if_gone);
         Self {
             projects,
             project,
@@ -107,7 +107,7 @@ impl RunConfigsView {
         };
         window.focus(&name.focus_handle(cx), cx);
         self.open = Some(OpenRow {
-            editing: editing.map(|_| index),
+            editing: editing.map(|it| it.name),
             _edited: [cx.subscribe(&name, clear), cx.subscribe(&command, clear)],
             name,
             command,
@@ -128,11 +128,11 @@ impl RunConfigsView {
         let typed = check(
             open.name.read(cx).text(),
             open.command.read(cx).text(),
-            (self.kind, open.editing),
+            (self.kind, open.editing.as_deref()),
             &all,
         );
         let mut configs = self.configs(cx);
-        match (typed, open.editing) {
+        match (typed, self.editing(&configs)) {
             (Err(refusal), _) => return self.refuse(refusal, cx),
             (Ok(config), Some(index)) => configs[index] = config,
             (Ok(config), None) => configs.push(config),
@@ -141,12 +141,31 @@ impl RunConfigsView {
     }
 
     fn delete(&mut self, cx: &mut Context<Self>) {
-        let Some(index) = self.open.as_ref().and_then(|open| open.editing) else {
+        let mut configs = self.configs(cx);
+        let Some(index) = self.editing(&configs) else {
             return;
         };
-        let mut configs = self.configs(cx);
         configs.remove(index);
         self.write(&configs, cx);
+    }
+
+    /// Where the configuration the open row edits is among `configs`, if it edits one.
+    fn editing(&self, configs: &[RunConfig]) -> Option<usize> {
+        let name = self.open.as_ref()?.editing.as_ref()?;
+        configs.iter().position(|config| config.name == *name)
+    }
+
+    /// Closes the open row once the configuration it edits is gone, such as deleted in another
+    /// window or by hand in the file.
+    fn close_if_gone(&mut self, cx: &mut Context<Self>) {
+        let edits = self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.editing.is_some());
+        if edits && self.editing(&self.configs(cx)).is_none() {
+            self.open = None;
+        }
+        cx.notify();
     }
 
     /// Makes `configs` this kind's, closing the open row, or says on the row why it couldn't.
@@ -237,12 +256,12 @@ impl RunConfigsView {
     }
 }
 
-/// The configuration typed into a row of `kind`'s, editing the one at `editing` among them or
+/// The configuration typed into a row of `kind`'s, editing the one called `editing` among them or
 /// adding one, or why it can't be saved among `all` of the project's.
 fn check(
     name: &str,
     command: &str,
-    (kind, editing): (RunKind, Option<usize>),
+    (kind, editing): (RunKind, Option<&str>),
     all: &[RunConfig],
 ) -> Result<RunConfig, Refusal> {
     let (name, command) = (name.trim(), command.trim());
@@ -258,15 +277,11 @@ fn check(
     if command.is_empty() {
         return refuse(true, "Give it a command to run".into());
     }
-    let mut own = 0;
-    for other in all {
-        let editing_this = other.kind == kind && editing == Some(own);
-        if other.kind == kind {
-            own += 1;
-        }
-        if other.name != name || editing_this {
-            continue;
-        }
+    let taken = all.iter().find(|other| {
+        let editing_this = other.kind == kind && editing == Some(other.name.as_str());
+        other.name == name && !editing_this
+    });
+    if let Some(other) = taken {
         return refuse(
             false,
             match (other.kind == kind, other.kind) {
@@ -288,8 +303,9 @@ impl Render for RunConfigsView {
         let configs = self.configs(cx);
         let open = self.open.as_ref();
         let mut rows: Vec<RunRow> = Vec::new();
+        let editing = self.editing(&configs);
         for (index, config) in configs.into_iter().enumerate() {
-            rows.push(match open.filter(|open| open.editing == Some(index)) {
+            rows.push(match open.filter(|_| editing == Some(index)) {
                 Some(open) => self.open_row(open, window, cx),
                 None => RunRow::Saved {
                     name: config.name.into(),
@@ -407,9 +423,16 @@ mod tests {
             why(check("trace", "x", project, &all)),
             "You have a local one called trace"
         );
-        // Counted among the local ones, so the project's before them don't shift it.
-        assert!(check("docs", "mdbook serve docs", (RunKind::Local, Some(1)), &all).is_ok());
-        assert!(check("docs", "x", (RunKind::Local, Some(0)), &all).is_err());
+        assert!(
+            check(
+                "docs",
+                "mdbook serve docs",
+                (RunKind::Local, Some("docs")),
+                &all
+            )
+            .is_ok()
+        );
+        assert!(check("docs", "x", (RunKind::Local, Some("trace")), &all).is_err());
     }
 
     /// A window on tarkka's local configurations, `local` being the user's settings for it.
@@ -489,6 +512,33 @@ mod tests {
             [pair("trace", "RUST_LOG=debug cargo run")]
         );
         assert!(view.read_with(cx, |view, _| view.open.is_none()));
+    }
+
+    const TRACE_AND_DOCS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo run\"\n\n[[run]]\nname = \"docs\"\ncommand = \"mdbook serve docs\"\n";
+
+    fn load(local: &str, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| Settings::load_project(TARKKA.0, local, cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn an_open_row_saves_its_configuration_after_one_above_it_goes(cx: &mut TestAppContext) {
+        let (view, cx) = local_window(TRACE_AND_DOCS, cx);
+        typed(&view, 1, ("docs", "mdbook serve"), cx);
+        load(&TRACE_AND_DOCS[TRACE.len() + 1..], cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(local(&view, cx), [pair("docs", "mdbook serve")]);
+    }
+
+    #[gpui::test]
+    fn an_open_row_closes_when_its_configuration_goes(cx: &mut TestAppContext) {
+        let (view, cx) = local_window(TRACE_AND_DOCS, cx);
+        typed(&view, 0, ("trace", "echo changed"), cx);
+        load(&TRACE_AND_DOCS[TRACE.len() + 1..], cx);
+        assert!(view.read_with(cx, |view, _| view.open.is_none()));
+        cx.simulate_keystrokes("enter");
+        view.update(cx, |view, cx| view.delete(cx));
+        assert_eq!(local(&view, cx), [pair("docs", "mdbook serve docs")]);
     }
 
     #[gpui::test]
