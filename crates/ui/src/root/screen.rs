@@ -2,7 +2,7 @@
 //! screen or a project, with what's kept for as long as that project is shown.
 
 use gpui::{Entity, Subscription};
-use model::ProjectId;
+use model::{ProjectId, RunKind};
 
 use crate::{project::ProjectView, settings::SettingsView};
 
@@ -28,8 +28,9 @@ pub(super) struct ShownProject {
     /// The trust dialog was answered Not now. It asks again when the window next opens the
     /// project.
     pub(super) not_now: bool,
-    /// The run configuration the Run button starts, by its place in the project's list.
-    pub(super) run_choice: usize,
+    /// The run configuration picked for the Run button, by kind and name, so it stays picked as
+    /// others come and go. None until one is picked.
+    pub(super) run_choice: Option<(RunKind, String)>,
     /// Hearing the view's gear and its wish for trust.
     _subscriptions: [Subscription; 2],
 }
@@ -79,7 +80,7 @@ impl Screen {
                     view,
                     palette_open: false,
                     not_now: false,
-                    run_choice: 0,
+                    run_choice: None,
                     _subscriptions: subscriptions,
                 })
             }

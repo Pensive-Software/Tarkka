@@ -1254,6 +1254,35 @@ fn without_a_shell_run_says_it_needs_the_desktop_app(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn a_picked_configuration_stays_picked_as_others_come_and_go(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    let local = |names: &[&str], cx: &mut VisualTestContext| {
+        let text: String = names
+            .iter()
+            .map(|name| format!("[[run]]\nname = \"{name}\"\ncommand = \"echo {name}\"\n"))
+            .collect();
+        cx.update(|_, cx| settings::Settings::load_project(TARKKA.0, &text, cx));
+        cx.run_until_parked();
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |tarkka, cx| Some(tarkka.shown_config(cx)?.1.name))
+    };
+    local(&["trace", "docs", "bench"], cx);
+    let projects = view.read_with(cx, |tarkka, cx| {
+        tarkka.projects.read(cx).run_configs(TARKKA).len()
+    });
+    press_run(&view, RunAction::Choose(projects + 1), cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"));
+
+    local(&["docs", "bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"), "one above it removed");
+    local(&["first", "docs", "bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("docs"), "one added above it");
+    local(&["bench"], cx);
+    assert_eq!(shown(cx).as_deref(), Some("tarkka"), "gone, so the first");
+}
+
 /// Draws a few frames, well within the second the Run button's clock waits.
 fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
