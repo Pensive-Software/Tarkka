@@ -638,7 +638,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     view.show_panel(Panel::Files, cx);
-                    view.set_file_filter("palette", cx);
+                    (view.files_panel).update(cx, |panel, cx| panel.set_file_filter("palette", cx));
                 },
                 window,
                 cx,
@@ -648,7 +648,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             framed(
                 |view, _, cx| {
                     view.show_panel(Panel::Files, cx);
-                    view.fold_all(cx);
+                    (view.files_panel).update(cx, |panel, cx| panel.fold_all(cx));
                 },
                 window,
                 cx,
@@ -664,7 +664,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("files_panel", "new_file", |window, cx| {
             framed(
-                |view, window, cx| view.name_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", false, window, cx),
                 window,
                 cx,
             )
@@ -676,7 +676,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                         .selected_uncommitted()
                         .and_then(|path| path.file_name());
                     let name = open.map(|name| name.to_string_lossy().into_owned());
-                    view.create_new_file(&name.unwrap_or_default(), window, cx)
+                    new_file_named(view, &name.unwrap_or_default(), true, window, cx)
                 },
                 window,
                 cx,
@@ -684,14 +684,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("files_panel", "new_file_refused", |window, cx| {
             framed(
-                |view, window, cx| view.create_new_file("../outside.rs", window, cx),
+                |view, window, cx| new_file_named(view, "../outside.rs", true, window, cx),
                 window,
                 cx,
             )
         }),
         mock_window::mock("files_panel", "new_file_created", |window, cx| {
             framed(
-                |view, window, cx| view.create_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", true, window, cx),
                 window,
                 cx,
             )
@@ -701,7 +701,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 |view, window, cx| {
                     view.show_panel(Panel::Files, cx);
                     let at = at(window, 190., 182.);
-                    view.show_tree_menu("crates", true, at, Some(0), window, cx)
+                    (view.files_panel).update(cx, |panel, cx| {
+                        panel.show_tree_menu("crates", true, at, Some(0), window, cx)
+                    })
                 },
                 window,
                 cx,
@@ -713,7 +715,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     view.show_panel(Panel::Files, cx);
                     let at = at(window, 240., 362.);
                     let path = "crates/components/src/palette.rs";
-                    view.show_tree_menu(path, false, at, None, window, cx)
+                    (view.files_panel).update(cx, |panel, cx| {
+                        panel.show_tree_menu(path, false, at, None, window, cx)
+                    })
                 },
                 window,
                 cx,
@@ -729,12 +733,28 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::fixed("files_panel", "new_file_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             framed(
-                |view, window, cx| view.name_new_file("palette_rows.rs", window, cx),
+                |view, window, cx| new_file_named(view, "palette_rows.rs", false, window, cx),
                 window,
                 cx,
             )
         }),
     ]
+}
+
+/// Starts naming a new file `name` in the open file's folder, as Ctrl N and typing do, and
+/// presses Enter once it's typed if `create`.
+fn new_file_named(
+    view: &mut ProjectView,
+    name: &str,
+    create: bool,
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    view.new_file(window, cx);
+    (view.files_panel).update(cx, |panel, cx| match create {
+        true => panel.create_new_file(name, window, cx),
+        false => panel.name_new_file(name, cx),
+    });
 }
 
 /// Harbor's window with the merge, or with `rebase` the rebase, stopped on files one side

@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 
 use components::{ConfirmState, IconName, Rail, RailItem};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
-    Window, actions, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
+    actions, div, prelude::*,
 };
 use model::{
     Checkout, Document, FileKey, GitWork, Load, Notice, Opened, ProjectId, Projects, Source,
@@ -47,7 +47,7 @@ pub(crate) use self::tabs::TabItem;
 use self::{
     changes_panel::{ChangesEvent, ChangesPanel},
     close_unsaved::UnsavedClose,
-    files_panel::FilesPanel,
+    files_panel::{FilesEvent, FilesPanel, new_file::NewFile},
     half::Half,
     shown_worktree::ShownWorktree,
     split::Split,
@@ -230,7 +230,7 @@ pub struct ProjectView {
     /// What's read of it redraws the view when it changes.
     worktree: ShownWorktree,
     changes_panel: Entity<ChangesPanel>,
-    files_panel: FilesPanel,
+    files_panel: Entity<FilesPanel>,
     /// The main view, or once it's split, the half used last, while `split` keeps the other.
     half: Half,
     split: Option<Split>,
@@ -245,8 +245,6 @@ pub struct ProjectView {
     /// The notices on the view's controls and the Changes panel's, one tooltip at a time between
     /// them.
     notice: Entity<ControlNotice<Control>>,
-    /// The file being created, while the backend makes it.
-    creating_file: Option<Task<()>>,
     panel: Panel,
     /// How wide its edge was dragged, before it's kept within the window.
     panel_width: Dp,
@@ -256,7 +254,7 @@ pub struct ProjectView {
     /// mode is picked there.
     changes_editor_mode: Mode,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl ProjectView {
@@ -276,6 +274,8 @@ impl ProjectView {
         let shown = ShownWorktree::new(projects.clone(), project, worktree.clone(), cx);
         let changes_panel =
             cx.new(|cx| ChangesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
+        let files_panel =
+            cx.new(|cx| FilesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
         let worktree_state = shown.state.clone();
         let read = worktree_state.read(cx).changes_load();
         if !matches!(read, Some(Load::Loading | Load::Ready(_))) {
@@ -293,6 +293,7 @@ impl ProjectView {
         let trust_wanted = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
             cx.emit(TrustWanted)
         });
+        let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -314,7 +315,7 @@ impl ProjectView {
         let mut view = Self {
             worktree: shown,
             changes_panel,
-            files_panel: FilesPanel::new(cx),
+            files_panel,
             half,
             split: None,
             joined: false,
@@ -323,7 +324,6 @@ impl ProjectView {
             unsaved_close: Popover::default(),
             emptied: false,
             notice,
-            creating_file: None,
             panel: Panel::VARIANTS[0],
             panel_width: PANEL,
             rail_hovered: None,
@@ -337,6 +337,7 @@ impl ProjectView {
                 noticed,
                 changes_happened,
                 trust_wanted,
+                files_happened,
                 Self::join_when_tabs_off(cx),
                 Self::refocus_after_join(window, cx),
             ],
@@ -456,21 +457,24 @@ impl ProjectView {
     /// Picks how the shown panel shows files, as the mode switcher does. The other panel keeps
     /// its own mode.
     fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        *self.panel_editor_mode() = mode;
+        match self.panel {
+            Panel::Files => (self.files_panel).update(cx, |panel, _| panel.set_editor_mode(mode)),
+            // Pull requests is never the shown panel yet.
+            Panel::Changes | Panel::PullRequests => self.changes_editor_mode = mode,
+        }
         self.show_panel_editor_mode(cx);
     }
 
-    fn panel_editor_mode(&mut self) -> &mut Mode {
+    fn panel_editor_mode(&self, cx: &App) -> Mode {
         match self.panel {
-            Panel::Files => &mut self.files_panel.editor_mode,
-            // Pull requests is never the shown panel yet.
-            Panel::Changes | Panel::PullRequests => &mut self.changes_editor_mode,
+            Panel::Files => self.files_panel.read(cx).editor_mode(),
+            Panel::Changes | Panel::PullRequests => self.changes_editor_mode,
         }
     }
 
     /// Shows files in both halves the way the shown panel picked.
     fn show_panel_editor_mode(&mut self, cx: &mut Context<Self>) {
-        let mode = *self.panel_editor_mode();
+        let mode = self.panel_editor_mode(cx);
         self.in_each_half(|this| {
             this.half.editor.update(cx, |editor, cx| {
                 if editor.mode() != mode {
@@ -512,6 +516,13 @@ impl ProjectView {
         self.half.tabs.selected_file().map(|tab| &tab.key)
     }
 
+    /// The selected file's path, unless it's a commit's, which the Files panel doesn't list.
+    pub(crate) fn selected_uncommitted(&self) -> Option<&Path> {
+        self.selected()
+            .filter(|key| key.source == Source::Uncommitted)
+            .map(|key| key.path.as_path())
+    }
+
     /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end of the
     /// half used last.
     fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
@@ -544,8 +555,7 @@ impl ProjectView {
             }
         }
         if key.source == Source::Uncommitted {
-            self.files_panel
-                .follow(&key.path, self.worktree.scope(), cx);
+            (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
         }
         self.half
             .entering_conflicts
@@ -772,14 +782,6 @@ impl ProjectView {
         (self.changes_panel).update(cx, |panel, _| panel.release_claims());
     }
 
-    fn clear_notice(&mut self, control: Control, cx: &mut Context<Self>) {
-        self.notice.update(cx, |notices, _| notices.clear(control));
-    }
-
-    fn notice_on<'a>(&self, control: Control, cx: &'a App) -> Option<&'a Notice> {
-        self.notice.read(cx).on(control)
-    }
-
     /// Answers a control with nothing behind it yet.
     fn use_control(&mut self, control: Control, cx: &mut Context<Self>) {
         self.show_notice(control, Notice::not_wired(control.name()), cx);
@@ -967,7 +969,44 @@ impl ProjectView {
 
     fn filter_files(&mut self, _: &FilterFiles, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Files, cx);
-        self.files_panel.focus_filter(window, cx);
+        (self.files_panel).update(cx, |panel, cx| panel.focus_filter(window, cx));
+    }
+
+    /// Starts naming a new file in the open file's folder, or at the root when no file is open.
+    pub(crate) fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self
+            .selected_uncommitted()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        self.new_file_in(folder, window, cx);
+    }
+
+    /// Shows the Files panel with a row to name a new file in `folder`, relative to the root.
+    fn new_file_in(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_panel(Panel::Files, cx);
+        (self.files_panel).update(cx, |panel, cx| panel.new_file_in(folder, window, cx));
+    }
+
+    fn on_new_file(&mut self, _: &NewFile, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_file(window, cx);
+    }
+
+    /// Shows the file picked or created in the Files panel. A created file takes the caret.
+    fn follow_files_panel(
+        &mut self,
+        _: &Entity<FilesPanel>,
+        event: &FilesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FilesEvent::Picked(path) => self.select_uncommitted_path(path, cx),
+            FilesEvent::Created(path) => {
+                self.select_uncommitted_path(path, cx);
+                window.focus(&self.half.editor.focus_handle(cx), cx);
+            }
+        }
     }
 
     /// The panels on the rail, those with nothing in them yet answering with a notice, and the
@@ -1057,7 +1096,9 @@ impl Render for ProjectView {
                     Panel::Files => {
                         // None of the Changes panel's controls are drawn to claim.
                         (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-                        self.render_files_panel(window, cx).into_any_element()
+                        let selected = self.selected_uncommitted().map(Path::to_path_buf);
+                        (self.files_panel).update(cx, |panel, _| panel.set_selected(selected));
+                        self.files_panel.clone().into_any_element()
                     }
                     _ => {
                         let selected = self.selected().cloned();

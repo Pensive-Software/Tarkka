@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use components::{ContextMenu, IconName};
 use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
-use crate::project::ProjectView;
+use super::FilesPanel;
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback_with,
@@ -38,16 +38,16 @@ impl TreeMenu {
     }
 }
 
-impl PopoverHost<TreeMenu> for ProjectView {
+impl PopoverHost<TreeMenu> for FilesPanel {
     fn popover(&mut self) -> &mut Popover<TreeMenu> {
-        &mut self.files_panel.menu
+        &mut self.menu
     }
 }
 
-impl ProjectView {
+impl FilesPanel {
     /// Opens the menu at `position` on the row at `path`, a folder when `folder`, or on the space
     /// under the rows when `path` is empty.
-    pub(in crate::project) fn open_tree_menu(
+    pub(super) fn open_tree_menu(
         &mut self,
         path: PathBuf,
         folder: bool,
@@ -68,13 +68,8 @@ impl ProjectView {
         self.open_popover(menu, window, cx);
     }
 
-    pub(in crate::project) fn pick(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(item) = self.files_panel.menu.key().and_then(|menu| {
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.menu.key().and_then(|menu| {
             let item = menu.items().get(index).map(|(_, _, item)| *item)?;
             Some((item, menu.path.clone(), menu.folder.clone()))
         }) else {
@@ -91,8 +86,8 @@ impl ProjectView {
     }
 
     /// The menu at the place it was opened, drawn above every pane.
-    pub(in crate::project) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (menu, opened) = self.files_panel.menu.shown()?;
+    pub(super) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let (menu, opened) = self.menu.shown()?;
         let items = menu
             .items()
             .into_iter()
@@ -111,7 +106,7 @@ impl ProjectView {
     /// Opens the menu on the row at `path` with `highlighted` filled, as if it had been
     /// right-clicked at `position` in the window.
     #[cfg(feature = "mocks")]
-    pub fn show_tree_menu(
+    pub(crate) fn show_tree_menu(
         &mut self,
         path: &str,
         folder: bool,
@@ -121,6 +116,6 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         self.open_tree_menu(path.into(), folder, position, window, cx);
-        self.files_panel.menu.highlight(highlighted);
+        self.menu.highlight(highlighted);
     }
 }
