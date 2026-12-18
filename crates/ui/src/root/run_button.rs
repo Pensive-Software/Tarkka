@@ -5,12 +5,13 @@ use std::time::SystemTime;
 
 use components::{RunAction, RunButton, RunChoice, RunState};
 use gpui::{App, Context, IntoElement, Window};
-use model::{Notice, RunConfig, RunStatus, Runs};
+use model::{Notice, RunConfig, RunKind, RunStatus, Runs};
 
 use super::{ButtonMenu, RunControl, Tarkka, screen::ShownProject};
 use crate::{
     age::elapsed,
     popover::{self, PopoverHost},
+    run_configs::run_configs,
     view_callback, view_callback_with,
 };
 
@@ -18,14 +19,12 @@ impl Tarkka {
     /// The Run button for the `shown` project's saved configurations. In a repository that isn't
     /// trusted, running asks for trust.
     pub(super) fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
-        let choices: Vec<RunChoice> = self
-            .projects
-            .read(cx)
-            .run_configs(shown.id)
-            .iter()
+        let choices: Vec<RunChoice> = run_configs(self.projects.read(cx), shown.id, cx)
+            .into_iter()
             .map(|config| RunChoice {
-                name: config.name.clone().into(),
-                command: config.command.clone().into(),
+                name: config.name.into(),
+                command: config.command.into(),
+                local: config.kind == RunKind::Local,
             })
             .collect();
         let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
@@ -65,15 +64,15 @@ impl Tarkka {
     pub(super) fn shown_run(&self, cx: &App) -> Option<(RunStatus, SystemTime)> {
         let (worktree, config) = self.shown_config(cx)?;
         let runs = Runs::try_global(cx)?.read(cx);
-        let status = runs.get(&worktree, &config.name)?.status();
+        let status = runs.get(&worktree, config.kind, &config.name)?.status();
         Some((status, runs.now()))
     }
 
     /// The worktree shown, and the configuration its Run button runs.
     fn shown_config(&self, cx: &App) -> Option<(std::path::PathBuf, RunConfig)> {
         let shown = self.screen.project()?;
-        let configs = self.projects.read(cx).run_configs(shown.id);
-        let config = configs.get(shown.run_choice)?.clone();
+        let configs = run_configs(self.projects.read(cx), shown.id, cx);
+        let config = configs.into_iter().nth(shown.run_choice)?;
         Some((shown.view.read(cx).worktree().to_path_buf(), config))
     }
 
@@ -108,7 +107,9 @@ impl Tarkka {
                 }
                 if let Some(shown) = self.screen.project() {
                     let view = shown.view.clone();
-                    view.update(cx, |view, cx| view.show_run_log(&config.name, cx));
+                    view.update(cx, |view, cx| {
+                        view.show_run_log(config.kind, &config.name, cx)
+                    });
                 }
                 return;
             }
@@ -119,7 +120,7 @@ impl Tarkka {
                 let runs = Runs::global(cx);
                 if runs.read(cx).available() {
                     runs.update(cx, |runs, cx| match action {
-                        RunAction::Stop => runs.stop(&worktree, &config.name, cx),
+                        RunAction::Stop => runs.stop(&worktree, config.kind, &config.name, cx),
                         _ => runs.run(&worktree, &config, cx),
                     });
                     cx.notify();

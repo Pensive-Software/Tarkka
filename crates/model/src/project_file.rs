@@ -16,6 +16,19 @@ pub const PROJECT_FILE: &str = ".tarkka/project.toml";
 pub struct RunConfig {
     pub name: String,
     pub command: String,
+    /// Not in the file, since which file it's in says.
+    #[serde(skip)]
+    pub kind: RunKind,
+}
+
+/// Whose a run configuration is. A project's and a local one can have the same name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RunKind {
+    /// Shared with everyone who opens the project, in its `PROJECT_FILE`.
+    #[default]
+    Project,
+    /// The user's own, kept with their settings for the project.
+    Local,
 }
 
 /// The parts of a project file this crate reads. Other tables are left for their readers.

@@ -9,7 +9,9 @@ use std::{
 
 use gpui::{App, AppContext, Context, Entity, Global, Subscription};
 
-use crate::{Backend, GridSize, Origin, PtyBackend, RunConfig, Terminal, TerminalStatus, clock};
+use crate::{
+    Backend, GridSize, Origin, PtyBackend, RunConfig, RunKind, Terminal, TerminalStatus, clock,
+};
 
 /// The size a run starts at, until a view lays it out.
 const STARTING_SIZE: GridSize = GridSize {
@@ -124,13 +126,15 @@ impl Runs {
         self.as_of.unwrap_or_else(clock::now)
     }
 
-    /// The last run of the configuration named `name` in the worktree at `folder`.
-    pub fn get(&self, folder: &Path, name: &str) -> Option<&Run> {
-        Some(&self.runs[self.position(folder, name)?])
+    /// The last run of the `kind` of configuration named `name` in the worktree at `folder`.
+    pub fn get(&self, folder: &Path, kind: RunKind, name: &str) -> Option<&Run> {
+        Some(&self.runs[self.position(folder, kind, name)?])
     }
 
-    fn position(&self, folder: &Path, name: &str) -> Option<usize> {
-        (self.runs.iter()).position(|run| run.folder == folder && run.config.name == name)
+    fn position(&self, folder: &Path, kind: RunKind, name: &str) -> Option<usize> {
+        (self.runs.iter()).position(|run| {
+            run.folder == folder && run.config.kind == kind && run.config.name == name
+        })
     }
 
     /// Runs `config` in the worktree at `folder` on an empty screen, stopping its last run first
@@ -140,7 +144,7 @@ impl Runs {
             return;
         };
         let started = self.now();
-        let last = self.position(folder, &config.name);
+        let last = self.position(folder, config.kind, &config.name);
         if let Some(run) = last.map(|at| &mut self.runs[at])
             && run.config.command == config.command
         {
@@ -177,9 +181,10 @@ impl Runs {
         cx.notify();
     }
 
-    /// Stops the run of the configuration named `name` in the worktree at `folder`, if it runs.
-    pub fn stop(&mut self, folder: &Path, name: &str, cx: &mut Context<Self>) {
-        let Some(at) = self.position(folder, name) else {
+    /// Stops the run of the `kind` of configuration named `name` in the worktree at `folder`, if
+    /// it runs.
+    pub fn stop(&mut self, folder: &Path, kind: RunKind, name: &str, cx: &mut Context<Self>) {
+        let Some(at) = self.position(folder, kind, name) else {
             return;
         };
         let run = &mut self.runs[at];
@@ -222,6 +227,7 @@ mod tests {
         RunConfig {
             name: name.into(),
             command: command.into(),
+            kind: RunKind::Project,
         }
     }
 
@@ -232,13 +238,18 @@ mod tests {
 
     fn status(runs: &Entity<Runs>, name: &str, cx: &mut TestAppContext) -> Option<RunStatus> {
         runs.read_with(cx, |runs, _| {
-            Some(runs.get(Path::new(TARKKA_ROOT), name)?.status())
+            Some(
+                runs.get(Path::new(TARKKA_ROOT), RunKind::Project, name)?
+                    .status(),
+            )
         })
     }
 
     fn terminal(runs: &Entity<Runs>, name: &str, cx: &mut TestAppContext) -> Entity<Terminal> {
         runs.read_with(cx, |runs, _| {
-            let run = runs.get(Path::new(TARKKA_ROOT), name).unwrap();
+            let run = runs
+                .get(Path::new(TARKKA_ROOT), RunKind::Project, name)
+                .unwrap();
             run.terminal().clone()
         })
     }
@@ -256,9 +267,31 @@ mod tests {
             status(&runs, "app", cx),
             Some(RunStatus::Running { .. })
         ));
-        runs.update(cx, |runs, cx| runs.stop(Path::new(TARKKA_ROOT), "app", cx));
+        runs.update(cx, |runs, cx| {
+            runs.stop(Path::new(TARKKA_ROOT), RunKind::Project, "app", cx)
+        });
         cx.run_until_parked();
         assert_eq!(status(&runs, "app", cx), Some(RunStatus::Ended));
+    }
+
+    #[gpui::test]
+    fn a_local_configuration_runs_apart_from_the_projects_one_of_its_name(cx: &mut TestAppContext) {
+        let runs = runs(cx);
+        run(&runs, &config("app", "cargo run"), cx);
+        let local = RunConfig {
+            kind: RunKind::Local,
+            ..config("app", "echo hi")
+        };
+        run(&runs, &local, cx);
+        assert!(matches!(
+            status(&runs, "app", cx),
+            Some(RunStatus::Running { .. })
+        ));
+        let local = runs.read_with(cx, |runs, _| {
+            runs.get(Path::new(TARKKA_ROOT), RunKind::Local, "app")
+                .map(Run::status)
+        });
+        assert_eq!(local, Some(RunStatus::Ended));
     }
 
     #[gpui::test]
@@ -282,7 +315,9 @@ mod tests {
     fn stopping_a_run_that_already_failed_keeps_its_failure(cx: &mut TestAppContext) {
         let runs = runs(cx);
         run(&runs, &config("demo", "cargo run --features demo"), cx);
-        runs.update(cx, |runs, cx| runs.stop(Path::new(TARKKA_ROOT), "demo", cx));
+        runs.update(cx, |runs, cx| {
+            runs.stop(Path::new(TARKKA_ROOT), RunKind::Project, "demo", cx)
+        });
         // Scrolling its log has its status read again.
         let terminal = terminal(&runs, "demo", cx);
         terminal.update(cx, |terminal, cx| terminal.scroll(1, cx));

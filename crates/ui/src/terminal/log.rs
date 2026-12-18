@@ -10,7 +10,7 @@ use components::{IconName, Spinner};
 use gpui::{
     App, Context, Entity, ScrollEvent, SharedString, Subscription, Window, div, prelude::*,
 };
-use model::{Exit, RunStatus, Runs, Terminal, TerminalStatus};
+use model::{Exit, RunKind, RunStatus, Runs, Terminal, TerminalStatus};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
@@ -26,7 +26,8 @@ use crate::{
 pub(crate) struct RunLogView {
     /// The worktree the configuration runs in.
     folder: PathBuf,
-    /// The configuration's name.
+    /// The configuration's kind and name.
+    kind: RunKind,
     name: SharedString,
     /// What its last run prints.
     terminal: Entity<Terminal>,
@@ -41,10 +42,11 @@ pub(crate) struct RunLogView {
 }
 
 impl RunLogView {
-    /// The log of the runs of the configuration named `name` in the worktree at `folder`, starting
-    /// with the one printing in `terminal`.
+    /// The log of the runs of the `kind` of configuration named `name` in the worktree at
+    /// `folder`, starting with the one printing in `terminal`.
     pub(crate) fn new(
         folder: PathBuf,
+        kind: RunKind,
         name: SharedString,
         terminal: Entity<Terminal>,
         cx: &mut Context<Self>,
@@ -52,6 +54,7 @@ impl RunLogView {
         let runs = Runs::global(cx);
         Self {
             folder,
+            kind,
             name,
             _runs: cx.observe(&runs, Self::follow),
             _printing: cx.observe(&terminal, |_, _, cx| cx.notify()),
@@ -61,15 +64,17 @@ impl RunLogView {
         }
     }
 
-    /// Whether it's the log of the configuration named `name` in the worktree at `folder`.
-    pub(crate) fn shows(&self, folder: &Path, name: &str) -> bool {
-        self.folder == folder && self.name == name
+    /// Whether it's the log of the `kind` of configuration named `name` in the worktree at
+    /// `folder`.
+    pub(crate) fn shows(&self, folder: &Path, kind: RunKind, name: &str) -> bool {
+        self.folder == folder && self.kind == kind && self.name == name
     }
 
     /// Follows a run whose command changed into the terminal it prints in now.
     fn follow(&mut self, runs: Entity<Runs>, cx: &mut Context<Self>) {
         let runs = runs.read(cx);
-        let terminal = (runs.get(&self.folder, &self.name)).map(|run| run.terminal().clone());
+        let terminal =
+            (runs.get(&self.folder, self.kind, &self.name)).map(|run| run.terminal().clone());
         if let Some(terminal) = terminal.filter(|terminal| *terminal != self.terminal) {
             self._printing = cx.observe(&terminal, |_, _, cx| cx.notify());
             self.terminal = terminal;
@@ -118,7 +123,7 @@ impl Render for RunLogView {
         let runs = Runs::global(cx);
         let runs = runs.read(cx);
         let now = runs.now();
-        let run = runs.get(&self.folder, &self.name);
+        let run = runs.get(&self.folder, self.kind, &self.name);
         let command = run.map(|run| SharedString::from(run.config().command.clone()));
         let going = run.map(|run| {
             let terminal = self.terminal.read(cx).status();
@@ -251,15 +256,27 @@ mod tests {
             let config = RunConfig {
                 name: "app".into(),
                 command: command.into(),
+                kind: RunKind::Project,
             };
             runs.update(cx, |runs, cx| runs.run(folder, &config, cx));
             cx.run_until_parked();
             runs.read_with(cx, |runs, _| {
-                runs.get(folder, "app").unwrap().terminal().clone()
+                runs.get(folder, RunKind::Project, "app")
+                    .unwrap()
+                    .terminal()
+                    .clone()
             })
         };
         let first = run("echo one", cx);
-        let log = cx.new(|cx| RunLogView::new(folder.into(), "app".into(), first.clone(), cx));
+        let log = cx.new(|cx| {
+            RunLogView::new(
+                folder.into(),
+                RunKind::Project,
+                "app".into(),
+                first.clone(),
+                cx,
+            )
+        });
 
         let second = run("echo two", cx);
         assert_ne!(second, first);

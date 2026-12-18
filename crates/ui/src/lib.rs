@@ -19,6 +19,7 @@ mod project;
 mod projects_folder;
 mod rail_gear;
 mod root;
+mod run_configs;
 mod setting_control;
 mod settings;
 mod shortcut;
@@ -93,6 +94,7 @@ fn declare_settings(cx: &mut App) {
     project::worktree_folder::declare_settings(cx);
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);
+    run_configs::declare_settings(cx);
     smooth_scroll::declare_settings(cx);
 }
 

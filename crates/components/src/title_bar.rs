@@ -676,6 +676,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             vec![crate::RunChoice {
                                 name: "tarkka".into(),
                                 command: "cargo run".into(),
+                                local: false,
                             }],
                             Some(0),
                         ))),

@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use gpui::{AnyView, App, AppContext, Entity, Focusable, Window};
 use mock::Mock;
 use model::{
-    GridSize, Run, RunConfig, Runs, Terminals,
+    GridSize, Run, RunConfig, RunKind, Runs, Terminals,
     fixtures::{self, FakePty, TARKKA_ROOT},
 };
 use theme::DensityPreset;
@@ -67,11 +67,19 @@ fn log(command: &str, cx: &mut App) -> AnyView {
     let runs = sample_run(command, cx);
     let terminal = runs
         .read(cx)
-        .get(Path::new(TARKKA_ROOT), "tarkka")
+        .get(Path::new(TARKKA_ROOT), RunKind::Project, "tarkka")
         .map(Run::terminal);
     let terminal = terminal.expect("the sample shell is available").clone();
-    cx.new(|cx| RunLogView::new(TARKKA_ROOT.into(), "tarkka".into(), terminal, cx))
-        .into()
+    cx.new(|cx| {
+        RunLogView::new(
+            TARKKA_ROOT.into(),
+            RunKind::Project,
+            "tarkka".into(),
+            terminal,
+            cx,
+        )
+    })
+    .into()
 }
 
 /// Runs `command` as the sample's tarkka configuration on the sample shell.
@@ -80,6 +88,7 @@ pub(crate) fn sample_run(command: &str, cx: &mut App) -> Entity<Runs> {
     let config = RunConfig {
         name: "tarkka".into(),
         command: command.into(),
+        kind: RunKind::Project,
     };
     runs.update(cx, |runs, cx| runs.run(Path::new(TARKKA_ROOT), &config, cx));
     later(&runs, "tarkka", cx);
@@ -101,7 +110,9 @@ pub(crate) fn later(runs: &Entity<Runs>, name: &'static str, cx: &mut App) {
         runs.as_of = Some(fixtures::as_of() + Duration::from_secs(42))
     });
     cx.observe(runs, move |runs, cx| {
-        let run = runs.read(cx).get(Path::new(TARKKA_ROOT), name);
+        let run = runs
+            .read(cx)
+            .get(Path::new(TARKKA_ROOT), RunKind::Project, name);
         if let Some(ended) = run.and_then(Run::ended) {
             runs.update(cx, |runs, _| {
                 runs.as_of = Some(ended + Duration::from_secs(120))
