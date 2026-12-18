@@ -29,11 +29,17 @@ Each brief has the ticket text, what comes after it in the lane, which files oth
 
 Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on the tests its branch adds or changes before it opens the PR, and to put the table in the PR.
 
+Each brief also gives your thread's id, and tells the thread to send you one line with its PR link when it opens a PR, when it stops with a question for the user, and when it finishes.
+
+## When you act
+
+You act when something changes, never on a timer. Watch each lane PR from the moment it exists (`watch_pull_request`, `until: checks`), and keep the watch after you mark it ready. It wakes you when checks finish, when a comment or conflict arrives, and when the user merges, which starts the steps in After a merge. A thread's message covers what a watch can't see: a new PR, a question for the user, and a finished lane.
+
 ## Reviewing a PR
 
 Read the diff and any changed mocks yourself. Check the thread's claims against CI, including which platforms the run built. Send feedback only when you want a change. Before you call something a bug, reproduce it.
 
-You approve a PR when you've read its current head, want no changes and its checks pass. Mark it ready for review then. If checks are still running once you've read the head and want no changes, wait on them in the same turn and mark it ready when they pass. Don't leave that to the recurring check. Review a later push again, and put the PR back in draft if you want a change.
+You approve a PR when you've read its current head, want no changes and its checks pass. Mark it ready for review then. If checks are still running once you've read the head and want no changes, wait on them in the same turn and mark it ready when they pass. Don't leave it for a later wake. Review a later push again, and put the PR back in draft if you want a change.
 
 ## After a merge
 
@@ -49,4 +55,4 @@ Three short lists: ready to merge, needs you, in progress. One line per item, an
 
 ## Keeping state
 
-Keep one line per lane in `.claude/notes/orchestration.md`: ticket, thread, PR, the commit you last reviewed, and what you're waiting on. Update it in place. A recurring check gets a one-line prompt that names this skill and that file. Turn the check off when every lane is waiting on the user.
+Keep one line per lane in `.claude/notes/orchestration.md`: ticket, thread, PR, the commit you last reviewed, and what you're waiting on. Update it in place, so any wake can pick up from it.
