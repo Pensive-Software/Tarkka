@@ -47,6 +47,7 @@ pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
 pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window};
+pub use terminal::options::declare_settings as declare_terminal_settings;
 
 /// A view's panel beside the rail, such as the project's changes or Settings' pages. Every view
 /// uses one width, so switching between them reads as a change of view rather than a new place.

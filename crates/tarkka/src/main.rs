@@ -43,6 +43,9 @@ fn main() {
             ui::init(cx);
             settings(cx);
             ui::declare_language_settings(&language_servers.providers(), cx);
+            if pty.is_some() {
+                ui::declare_terminal_settings(cx);
+            }
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
             let projects = cx.new(|cx| projects(cx));
