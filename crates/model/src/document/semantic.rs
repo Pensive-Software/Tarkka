@@ -505,6 +505,7 @@ mod tests {
     };
 
     async fn open(source: Source, path: &str, cx: &mut TestAppContext) -> Entity<Document> {
+        crate::install_test_grammars();
         let projects = cx.new(|_| fixtures::trusting(Arc::default()));
         projects.update(cx, |projects, cx| {
             projects.set_language_servers(Arc::new(FakeLanguageServers), cx)

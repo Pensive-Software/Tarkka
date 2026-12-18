@@ -13,6 +13,7 @@ components = { path = "crates/components" }
 config = { path = "crates/config" }
 disk = { path = "crates/disk" }
 git = { path = "crates/git" }
+grammars = { path = "crates/grammars" }
 language = { path = "crates/language" }
 lsp = { path = "crates/lsp" }
 mock = { path = "crates/mock" }
@@ -55,23 +56,36 @@ gpui_platform = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0"
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }
 refineable = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }
 
+# `limited` keeps functions and line numbers for Tarkka's own crates but leaves
+# out variables and types, which roughly halves how long `ui` and `model` take
+# to rebuild. To see variables in a debugger, use `debug-deps` below.
+[profile.dev]
+debug = "limited"
+
 # Line tables keep file and line numbers in backtraces through gpui, and
 # take far less disk than full debug info. Optimized dependencies make
-# `cargo mocks` about 8 times faster; Tarkka's own crates stay unoptimized,
-# so they still build fast.
+# `cargo mocks` several times faster, and opt-level 1 renders them as fast
+# as 2 while building in less time. Tarkka's own crates stay unoptimized, so
+# they still build fast.
 [profile.dev.package."*"]
 debug = "line-tables-only"
-opt-level = 2
+opt-level = 1
 
 # The mock crate is the exception: it loops over every pixel of each render,
 # which takes longer unoptimized than drawing the render did.
 [profile.dev.package.mock]
 opt-level = 2
 
-# Opt-in full debug info for dependencies, unoptimized so a debugger can step
-# through them. See CONTRIBUTING.md.
+# The Win32 bindings are the slowest dependency to optimize, and gpui waits on
+# them. Unoptimized, a cold build finishes about a minute sooner.
+[profile.dev.package.windows]
+opt-level = 0
+
+# Opt-in full debug info for Tarkka and its dependencies, unoptimized so a
+# debugger can step through them. See CONTRIBUTING.md.
 [profile.debug-deps]
 inherits = "dev"
+debug = "full"
 
 [profile.debug-deps.package."*"]
 debug = "full"

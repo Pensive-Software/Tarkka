@@ -80,3 +80,15 @@ pub use unmerged::{Loss, Unmerged};
 /// The terminal emulator a [`Terminal`]'s screen comes from.
 pub use vt100;
 pub use worktree_files::WorktreeFiles;
+
+/// Installs the few grammars this crate's tests use, rather than linking every bundled one.
+#[cfg(test)]
+pub(crate) fn install_test_grammars() {
+    #[cfg(not(target_arch = "wasm32"))]
+    language::install_grammars(language::grammar_lookup! {
+        "javascript" => arborium_javascript,
+        "json" => arborium_json,
+        "rust" => arborium_rust,
+        "typescript" => arborium_typescript,
+    });
+}
