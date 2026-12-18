@@ -8,7 +8,7 @@ use super::{Panel, ProjectView};
 use crate::{PANEL, view_callback, view_callback_with};
 
 /// The narrowest the panel drags to. It's never wider than half the window.
-const NARROWEST: Dp = dp(200.);
+pub(super) const NARROWEST: Dp = dp(200.);
 
 impl ProjectView {
     /// `panel` at the width the user dragged it to.

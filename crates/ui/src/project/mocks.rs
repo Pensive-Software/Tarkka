@@ -16,6 +16,7 @@ use super::{
     Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
     deleted_side::Settle,
     files_options::{FileIcons, ICONS},
+    side_panel::NARROWEST,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
@@ -44,6 +45,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("project", "uncommitted_folded", |window, cx| {
             framed(
                 |view, _, cx| view.set_uncommitted_open(false, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("project", "uncommitted_folded_narrowest", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    view.set_panel_width(NARROWEST);
+                    view.set_uncommitted_open(false, cx)
+                },
                 window,
                 cx,
             )
