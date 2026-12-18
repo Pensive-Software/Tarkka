@@ -1,6 +1,6 @@
 # Design
 
-Tarkka is where you write code and read the changes made to it, often changes an agent made. The app should feel calm while you do that: dark, still, and out of the way until you reach for it.
+Tarkka is where you read changes and decide whether they're right, often changes an agent made. The app should feel calm while you do that: dark, still, and out of the way until you reach for it.
 
 This page describes that feel, and every new design gets checked against it. What a screen does lives in its code and mocks. Exact colors, fonts and sizes live in the `theme` crate, and `cargo mocks theme` renders them. To draft a design, run the `design` skill.
 
