@@ -109,7 +109,7 @@ impl ProjectView {
         let Some(key) = self.selected().cloned() else {
             return;
         };
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
         let next = self.conflicted_file(&key.path, ConflictStep::Next, cx);
@@ -119,8 +119,8 @@ impl ProjectView {
             document.update(cx, |document, _| document.cancel_pending_save());
         }
         self.half.delete_file = ConfirmState::Running("Deleting…".into());
-        let worktree = self.worktree.clone();
-        let delete = self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        let delete = self.worktree.projects.update(cx, |projects, cx| {
             projects.delete_file(&worktree, &key.path, cx)
         });
         cx.spawn(async move |this, cx| {

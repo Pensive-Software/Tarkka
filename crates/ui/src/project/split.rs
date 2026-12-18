@@ -59,7 +59,7 @@ impl ProjectView {
         }
         // Moving the tab trades the halves, so the half this one becomes is the other way round.
         self.split = Some(Split {
-            other: Half::new(self.scope(), window, cx),
+            other: Half::new(self.worktree.scope(), window, cx),
             down: matches!(side, Side::Top | Side::Bottom),
             other_first: matches!(side, Side::Left | Side::Top),
             share: 0.5,
@@ -181,7 +181,7 @@ impl ProjectView {
     /// Joins the halves once tabs are turned off, since only one half shows without them.
     pub(super) fn join_when_tabs_off(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<Settings>(|this, cx| {
-            if this.split.is_some() && TABS.get_in(this.scope(), cx) == TabsMode::Off {
+            if this.split.is_some() && TABS.get_in(this.worktree.scope(), cx) == TabsMode::Off {
                 this.join_halves();
                 cx.notify();
             }

@@ -28,11 +28,14 @@ impl ProjectView {
 
     /// The tabs and the selected tab's content, of the half used last unless `quiet`.
     fn render_half(&self, quiet: bool, cx: &mut Context<Self>) -> AnyElement {
-        let scope = self.scope();
+        let scope = self.worktree.scope();
         let mode = TABS.get_in(scope, cx);
         let path_row = mode == TabsMode::Off || PATH_ROW.get_in(scope, cx);
         let file = match self.half.tabs.selected() {
-            Some(Tab::File(tab)) => self.file(&tab.key, cx).map(|file| (tab.key.clone(), file)),
+            Some(Tab::File(tab)) => self
+                .worktree
+                .file(&tab.key, cx)
+                .map(|file| (tab.key.clone(), file)),
             _ => None,
         };
         let content = match (self.half.tabs.selected(), &file) {
@@ -116,7 +119,7 @@ impl ProjectView {
         TabBar::new(Self::tab_bar_id(&editor), tabs.collect::<Vec<_>>())
             .selected(self.half.tabs.selected_index())
             .held(self.held_tab())
-            .shift_closes(SHIFT_CLOSES.get_in(self.scope(), cx))
+            .shift_closes(SHIFT_CLOSES.get_in(self.worktree.scope(), cx))
             .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
                 this.select_tab(index, cx)
             }))
@@ -156,6 +159,7 @@ impl ProjectView {
             .and_then(Path::file_name)
             .map(|folder| folder.to_string_lossy().into_owned());
         let conflicted = self
+            .worktree
             .file(&tab.key, cx)
             .is_some_and(|file| file.is_conflicted());
         components::Tab::new(name.clone())
@@ -179,7 +183,7 @@ impl ProjectView {
     fn tab_tooltip(&self, tab: &FileTab, cx: &App) -> String {
         let path = tab.key.path.display();
         let symbol = (self.selected() == Some(&tab.key))
-            .then(|| self.file(&tab.key, cx))
+            .then(|| self.worktree.file(&tab.key, cx))
             .flatten()
             .and_then(|file| Some(file.symbols.get(self.half.selected_symbol?)?.name.clone()));
         match symbol {

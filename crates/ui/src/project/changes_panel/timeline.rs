@@ -61,8 +61,9 @@ impl ChangesPanel {
     pub fn set_earlier_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         self.earlier_expanded = expanded;
         let count = earlier_to_read(expanded);
-        let worktree = self.worktree.clone();
-        self.projects
+        let worktree = self.worktree.path.clone();
+        self.worktree
+            .projects
             .update(cx, |projects, cx| projects.set_earlier(worktree, count, cx));
         cx.notify();
     }
@@ -74,6 +75,7 @@ impl ChangesPanel {
             self.close_commit(cx);
         } else {
             let first = self
+                .worktree
                 .changes(cx)
                 .commit(&sha)
                 .and_then(|commit| commit.files.first().map(|file| file.path.clone()));
@@ -123,16 +125,16 @@ impl ChangesPanel {
 
     /// Stages everything, or unstages everything once all of it is staged.
     fn toggle_all_staged(&mut self, cx: &mut Context<Self>) {
-        let all = self.changes(cx).staging() == Staging::Staged;
+        let all = self.worktree.changes(cx).staging() == Staging::Staged;
         self.set_all_staged(!all, cx);
     }
 
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
-        let worktree = self.worktree.clone();
-        self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        self.worktree.projects.update(cx, |projects, cx| {
             projects.set_all_staged(&worktree, staged, cx)
         });
     }
@@ -149,10 +151,10 @@ impl ChangesPanel {
         {
             self.timeline.list.remeasure();
         }
-        let state = self.worktree_state.read(cx);
+        let state = self.worktree.state.read(cx);
         let inputs = TimelineInputs {
             changes: changes.clone(),
-            branch: self.branch(cx),
+            branch: self.worktree.branch(cx),
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
             merges: self.shows_merges(cx),
@@ -201,7 +203,7 @@ impl ChangesPanel {
         let Some(item) = self.timeline.items.get(index).cloned() else {
             return div().into_any_element();
         };
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         match item {
             Item::Stashed => self.stashed(&changes, cx),
             Item::Uncommitted => self.uncommitted(&changes, cx).into_any_element(),

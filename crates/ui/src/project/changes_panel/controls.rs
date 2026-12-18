@@ -26,8 +26,8 @@ impl ChangesPanel {
     pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
         let starts = |work: &GitWork| Control::starting(*work) == control;
         GitWork::ALL.into_iter().filter(starts).any(|work| {
-            let operation = Operation::git(&self.worktree, work);
-            self.projects.read(cx).running(&operation)
+            let operation = Operation::git(&self.worktree.path, work);
+            self.worktree.projects.read(cx).running(&operation)
         })
     }
 
@@ -41,12 +41,13 @@ impl ChangesPanel {
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.is_running(control, cx) || !self.trusted_or_ask(cx) {
+        if self.is_running(control, cx) || !self.worktree.trusted_or_ask(cx) {
             return;
         }
         self.notice.update(cx, |notice, _| notice.clear(control));
-        let worktree = self.worktree.clone();
+        let worktree = self.worktree.path.clone();
         let run = self
+            .worktree
             .projects
             .update(cx, |projects, cx| start(projects, &worktree, cx));
         cx.spawn(async move |this, cx| {
@@ -68,7 +69,7 @@ impl ChangesPanel {
         let Operation::Git { worktree, work } = &finished.operation else {
             return;
         };
-        if *worktree == self.worktree {
+        if *worktree == self.worktree.path {
             self.show_notice(Control::starting(*work), finished.notice.clone(), cx);
         }
     }
@@ -133,11 +134,11 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         if self.claiming.get() {
-            let projects = self.projects.read(cx);
+            let projects = self.worktree.projects.read(cx);
             let claims = control
                 .shows()
                 .into_iter()
-                .map(|work| projects.claim(&self.worktree, work));
+                .map(|work| projects.claim(&self.worktree.path, work));
             self.claims.borrow_mut().extend(claims);
         }
         let notice = self

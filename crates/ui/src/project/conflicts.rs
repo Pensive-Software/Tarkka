@@ -116,8 +116,8 @@ impl ProjectView {
             return;
         }
         self.half.conflict_sides = wanted.map(|key| {
-            let read = self.projects.update(cx, |projects, cx| {
-                projects.open_conflict_sides(&self.worktree, &key.path, cx)
+            let read = self.worktree.projects.update(cx, |projects, cx| {
+                projects.open_conflict_sides(&self.worktree.path, &key.path, cx)
             });
             let of = key.clone();
             let read = cx.spawn(async move |this, cx| {
@@ -161,7 +161,7 @@ impl ProjectView {
         if !self.half.editor.read(cx).has_conflict_sides() {
             return None;
         }
-        let layout = CONFLICT_LAYOUT.get_in(self.scope(), cx);
+        let layout = CONFLICT_LAYOUT.get_in(self.worktree.scope(), cx);
         let selected = LAYOUTS.iter().position(|(each, ..)| *each == layout);
         let icons = LAYOUTS.iter().map(|(_, icon, _)| *icon);
         let switch = SegmentedControl::icons("conflict-layout", icons, selected)
@@ -186,7 +186,7 @@ impl ProjectView {
         step: ConflictStep,
         cx: &App,
     ) -> Option<PathBuf> {
-        let changes = self.changes(cx);
+        let changes = self.worktree.changes(cx);
         let files = &changes.uncommitted;
         let count = files.len();
         let from = files.iter().position(|file| file.path == path);
@@ -256,7 +256,7 @@ impl ProjectView {
         ) else {
             return;
         };
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
         let next = go_on
@@ -282,8 +282,8 @@ impl ProjectView {
     }
 
     fn stage(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let worktree = self.worktree.clone();
-        self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, path, true, cx)
         });
     }

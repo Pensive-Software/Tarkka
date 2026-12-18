@@ -40,7 +40,7 @@ impl ProjectView {
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
-        let manual = SAVE.get_in(self.scope(), cx) == SaveMode::Manual;
+        let manual = SAVE.get_in(self.worktree.scope(), cx) == SaveMode::Manual;
         if manual && !self.unsaved_in(&tabs, cx).is_empty() {
             self.open_popover(UnsavedClose { tabs }, window, cx);
         } else {
@@ -214,7 +214,7 @@ impl ProjectView {
         Some(popover::modal::<UnsavedClose, _>(
             dialog,
             opened,
-            self.scope(),
+            self.worktree.scope(),
             window,
             cx,
         ))

@@ -19,7 +19,7 @@ impl ProjectView {
         let list = terminals.read(cx);
         let now = list.now();
         let closing: Vec<(Entity<Terminal>, f32, bool)> = list
-            .closing_in(&self.worktree, cx)
+            .closing_in(&self.worktree.path, cx)
             .map(|closing| {
                 let left = closing.left_at(now).as_secs_f32() / UNDO_FOR.as_secs_f32();
                 (closing.terminal().clone(), left, closing.held())

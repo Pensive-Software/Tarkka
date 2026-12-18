@@ -12,7 +12,7 @@ use super::{ChangesEvent, ChangesPanel};
 use crate::{
     clear_after,
     project::{
-        CopyPath, FileKey, FileLayout, Source, file_change,
+        CopyPath, FileKey, FileLayout, Source,
         tree::{Entry, Open, RowKind, Shape, rows},
     },
     shortcut::shortcut,
@@ -92,14 +92,19 @@ pub(super) fn file_rows(
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged.
     fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(staging) = self.changes(cx).file(path).map(FileChange::staging) else {
+        let Some(staging) = self
+            .worktree
+            .changes(cx)
+            .file(path)
+            .map(FileChange::staging)
+        else {
             return;
         };
-        if !self.trusted_or_ask(cx) {
+        if !self.worktree.trusted_or_ask(cx) {
             return;
         }
-        let worktree = self.worktree.clone();
-        self.projects.update(cx, |projects, cx| {
+        let worktree = self.worktree.path.clone();
+        self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, path, staging != Staging::Staged, cx)
         });
     }
@@ -138,8 +143,7 @@ impl ChangesPanel {
 
     /// Copies the path that shows, as Ctrl Shift C does, and says whether one showed.
     pub(crate) fn copy_path(&mut self, cx: &mut Context<Self>) -> bool {
-        let state = self.worktree_state.read(cx);
-        let Some(file) = (self.tooltip.as_ref()).and_then(|key| file_change(state, key)) else {
+        let Some(file) = (self.tooltip.as_ref()).and_then(|key| self.worktree.file(key, cx)) else {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(file.path.display().to_string()));
@@ -152,7 +156,7 @@ impl ChangesPanel {
     /// on it.
     #[cfg(feature = "mocks")]
     pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(file) = self.changes(cx).uncommitted.get(index).cloned() else {
+        let Some(file) = self.worktree.changes(cx).uncommitted.get(index).cloned() else {
             return;
         };
         let key = FileKey {

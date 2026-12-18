@@ -32,7 +32,7 @@ impl StashVerb {
 impl ChangesPanel {
     /// Stashes every uncommitted change, or says there's nothing to stash.
     pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
-        let read = self.worktree_state.read(cx).changes();
+        let read = self.worktree.state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
         }
@@ -73,7 +73,7 @@ impl ChangesPanel {
     pub(super) fn stashed(&self, changes: &Changes, cx: &mut Context<Self>) -> AnyElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let branch = self.branch(cx);
+        let branch = self.worktree.branch(cx);
         let mut on_branch = changes.stashes_on(branch.as_deref().unwrap_or_default());
         let Some(newest) = on_branch.next() else {
             return div().into_any_element();
