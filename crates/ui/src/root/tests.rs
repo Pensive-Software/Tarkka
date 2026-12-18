@@ -12,7 +12,8 @@ use model::fixtures::{self, FakeGit, HARBOR, RefusedWrite, TARKKA, TARKKA_ROOT};
 use super::*;
 use crate::{
     popover::PopoverHost,
-    test_support::{click, run_frames, secondary, tarkka_window},
+    project::Panel,
+    test_support::{click, run_frames, secondary, show_changes, tarkka_window},
 };
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
@@ -119,9 +120,10 @@ fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
     let unsaved_after_leaving = |window: &mut VisualTestContext, other: &mut VisualTestContext| {
         // A window has to be active to lose activation.
         window.update(|window, _| window.activate_window());
+        let root = window.update(|window, _| window.root::<Tarkka>().flatten().unwrap());
+        show_changes(&root, window);
         window.run_until_parked();
-        let document = window.update(|window, cx| {
-            let root = window.root::<Tarkka>().flatten().unwrap();
+        let document = window.update(|_, cx| {
             let project = root.read(cx).project_view().unwrap();
             let editor = project.read(cx).editor().clone();
             editor.read(cx).document().unwrap().clone()
@@ -461,6 +463,26 @@ fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
     );
     let branch = view.read_with(cx, |tarkka, cx| tarkka.shown_branch(cx));
     assert_eq!(branch.as_deref(), Some("feat/palette-scopes"));
+}
+
+#[gpui::test]
+fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut TestAppContext) {
+    let (view, cx) = tarkka_window(cx);
+    let panel = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |tarkka, cx| {
+            tarkka.project_view().unwrap().read(cx).panel()
+        })
+    };
+    search_tarkka(&view, "palette-scopes", cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(panel(cx), Panel::Changes);
+
+    view.update_in(cx, |tarkka, window, cx| {
+        tarkka.show_project(HARBOR, window, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(panel(cx), Panel::Files);
 }
 
 #[gpui::test]
@@ -958,7 +980,7 @@ async fn refusing_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut Visua
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(tarkka), window, cx));
     cx.update(|window, _| window.activate_window());
-    view.update(cx, |_, cx| cx.notify());
+    show_changes(&view, cx);
     cx.run_until_parked();
     (view, cx)
 }
@@ -1048,8 +1070,9 @@ fn a_conflict_hides_what_git_would_refuse(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
     let shown = |projects: fn(&mut App) -> Projects, cx: &mut TestAppContext| {
         let projects = cx.new(|cx| projects(cx));
-        let (_, cx) =
+        let (view, cx) =
             cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
+        show_changes(&view, cx);
         cx.run_until_parked();
         ["Stash", "Pull", "Stashed(Pop)"].map(|control| cx.debug_bounds(control).is_some())
     };

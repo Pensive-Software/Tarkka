@@ -911,10 +911,11 @@ impl Render for SettingsView {
         };
         let rail = self.rail(&outline, hits.as_ref(), cx);
         let search_field = self.search_field(window, cx);
-        let fixed = outline
-            .get(self.current.category)
-            .filter(|category| browsing && category.fixed);
-        let scope_switch = self.scope_switch(fixed, cx);
+        let project_only = browsing
+            && outline
+                .get(self.current.category)
+                .is_some_and(|category| category.fixed);
+        let scope_switch = self.scope_switch(project_only, cx);
         let page = self.page_column(blocks, &outline, browsing, cx);
         let colors = &cx.theme().colors;
         div()

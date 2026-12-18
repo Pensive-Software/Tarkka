@@ -29,6 +29,9 @@ const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::mock("project", "opened", |window, cx| {
+            mock_window::opened_on(fixtures::projects(cx), Some(TARKKA), window, cx).into()
+        }),
         mock_window::mock("project", "some_staged", |window, cx| {
             framed(untouched, window, cx)
         }),
