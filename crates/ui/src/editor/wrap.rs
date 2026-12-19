@@ -1,13 +1,15 @@
-//! Soft wrap: its settings, where a line breaks into rows, and where each of its bytes lands on
-//! them.
+//! Soft wrap: its settings and the editor following them, where a line breaks into rows, and where
+//! each of its bytes lands on them.
 
 use std::{ops::Range, rc::Rc};
 
-use gpui::{App, LineLayout, Pixels, ShapedLine};
+use gpui::{App, LineLayout, Pixels, Refineable, ShapedLine, TextStyleRefinement, Window};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
+use theme::ActiveTheme;
 
-use super::{CATEGORY, display_line::DisplayLine};
+use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
+use crate::text_editing::movement;
 
 /// How many columns past its line's indentation a hanging continuation row starts.
 const HANG: f32 = 4.;
@@ -91,6 +93,64 @@ impl Wrap {
             indent: WRAP_INDENT.get_in(scope, cx),
             marks: WRAP_GUTTER.get_in(scope, cx) == WrapGutter::Mark,
         })
+    }
+}
+
+impl Editor {
+    /// Takes up a change to the wrap settings, which changes every line's height.
+    pub(super) fn follow_wrap(&mut self, cx: &App) {
+        let wrap = Wrap::of(self.scope, cx);
+        if wrap != self.wrap {
+            self.wrap = wrap;
+            self.scroll_x = Pixels::ZERO;
+            self.list.remeasure();
+        }
+    }
+
+    /// Where the rows after a wrapped line's first start, while lines wrap.
+    pub(super) fn wrap_indent(&self) -> Option<WrapIndent> {
+        self.wrap.map(|wrap| wrap.indent)
+    }
+
+    /// Whether the gutter marks the rows after a wrapped line's first.
+    pub(super) fn marks_rows(&self) -> bool {
+        self.wrap.is_some_and(|wrap| wrap.marks)
+    }
+
+    /// Line `line` of the text, laid out on rows as the editor draws it while lines wrap. `None`
+    /// while they don't, or before the editor has drawn a line to take the width from. Every run
+    /// of a drawn line has the same font, so one run of it shapes the line as it's drawn.
+    pub(super) fn wrapped(&self, line: usize, window: &Window, cx: &App) -> Option<WrappedLine> {
+        let wrap = self.wrap?;
+        let width = self.layouts.borrow().first()?.bounds.size.width;
+        let document = self.document.as_ref()?.read(cx);
+        let theme = cx.theme();
+        let code = cx.density().code;
+        let mut style = window.text_style();
+        style.refine(&TextStyleRefinement {
+            font_family: Some(theme.fonts.code.clone()),
+            font_size: Some(code.size.into()),
+            font_weight: Some(code.weight),
+            line_height: Some(code.line_height.into()),
+            ..TextStyleRefinement::default()
+        });
+        let (start, text) = movement::line(document.text(), line);
+        let base = style.to_run(text.len());
+        let hints = render::hints(
+            document,
+            &self.syntax_viewport,
+            start,
+            &text,
+            &base,
+            &theme.colors,
+        );
+        let display = DisplayLine::compose(start, text, vec![base], &hints);
+        Some(line::wrapped_line(
+            display.into(),
+            Some((wrap.indent, width)),
+            &style,
+            window,
+        ))
     }
 }
 
