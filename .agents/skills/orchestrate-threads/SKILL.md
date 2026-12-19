@@ -36,7 +36,7 @@ Each brief also tells the thread to run `.agents/skills/audit-tests/SKILL.md` on
 
 Each brief also tells the thread to fix the problems it finds of the same kind as its ticket, and to name in its message any that need a different kind of fix.
 
-When the user asked for the work, quote their words in the brief. The user's instructions allow a commit only when the user asked for it, so a request from you alone gets blocked. If the thread's commit is blocked anyway, it asks the user in its own thread and sends you one line, which goes under needs you in your report.
+When the user asked for the work, quote their words in the brief so the thread can see it. Its commit may still be blocked, because the request reached it from another thread. Then it asks the user in its own thread and sends you one line, which goes under needs you in your report.
 
 Each brief also gives your thread's id, and tells the thread to send you one line with its PR link when it opens a PR, when it stops with a question for the user, and when it finishes.
 
