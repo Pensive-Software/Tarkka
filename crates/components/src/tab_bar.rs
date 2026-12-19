@@ -743,6 +743,9 @@ fn render_tab(
         .when(!lifted, |root| {
             root.debug_selector(|| format!("tab:{}", named(tabs, index)))
         })
+        // A press on a tab leaves the keyboard focus where it was, so what the click does decides
+        // where it goes.
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
         .flex()
         .flex_none()
         .items_center()

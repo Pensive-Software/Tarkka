@@ -93,9 +93,7 @@ fn palette_and_menus() -> [(&'static str, Visit); 4] {
 }
 
 #[gpui::test]
-fn the_palette_and_the_title_bar_menus_give_the_focus_back_when_they_close(
-    cx: &mut TestAppContext,
-) {
+fn the_palette_and_a_title_bar_menu_give_the_focus_back_when_they_close(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_changes(TARKKA);
     window.click("content");
     for (closed, visit) in palette_and_menus() {
@@ -115,4 +113,42 @@ fn escape_closes_settings_after_a_click_on_the_title_bar(cx: &mut TestAppContext
     window.press(Key::Dismiss);
     assert!(!window.shows("settings-page"));
     assert!(window.focus_is_in(Area::Project));
+}
+
+#[gpui::test]
+fn a_click_on_a_tab_focuses_what_it_shows(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).with_shell().open_changes(TARKKA);
+    window.click("terminal");
+    window.click("tab:palette.rs");
+    assert!(window.focus_is_in(Area::Editor), "the file's tab");
+    window.click("tab:zsh");
+    assert!(window.focus_is_in(Area::Terminal), "the terminal's tab");
+}
+
+#[gpui::test]
+fn closing_a_focused_terminal_s_tab_focuses_what_shows_next(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).with_shell().open_changes(TARKKA);
+    let closes: [(&str, Visit); 2] = [
+        ("in its menu", |window| {
+            window.pick_in_menu("tab:zsh", "Close")
+        }),
+        ("by its x", |window| window.click("close-tab:zsh")),
+    ];
+    for (closed, close) in closes {
+        window.click("terminal");
+        close(&mut window);
+        assert!(
+            window.focus_is_in(Area::Editor),
+            "closing it {closed} left the focus outside the editor"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_click_on_go_to_line_in_the_palette_focuses_the_editor(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.press(Key::GoToLine);
+    window.type_text("3");
+    window.click("palette-row:Go to line 3");
+    assert!(window.focus_is_in(Area::Editor));
 }

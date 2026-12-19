@@ -25,6 +25,9 @@ fn halves(window: &mut Window) -> [Vec<&'static str>; 2] {
     window.tab_rows(&[FILES[0], FILES[1], FILES[2], FILES[3], "zsh"])
 }
 
+/// A way to close the tab it's given.
+type CloseTab = fn(&mut Window, &str);
+
 fn close(window: &mut Window, tab: &str) {
     window.click(&format!("close-tab:{tab}"));
 }
@@ -102,11 +105,22 @@ fn closing_the_last_tab_in_a_half_gives_the_other_the_whole_view(cx: &mut TestAp
 #[gpui::test]
 fn the_focus_goes_to_the_half_left_when_its_own_half_is_joined_away(cx: &mut TestAppContext) {
     let (_, mut window) = three_open(cx);
-    window.pick_in_menu("tab:scope.rs", "Split right");
-    assert!(window.focus_is_in(Area::Editor));
-    window.pick_in_menu("tab:scope.rs", "Close");
-    assert!(!window.shows("first-half"));
-    assert!(window.focus_is_in(Area::Editor));
+    let closes: [(&str, &str, CloseTab); 2] = [
+        ("scope.rs", "Close in its menu", |window, tab| {
+            window.pick_in_menu(&format!("tab:{tab}"), "Close")
+        }),
+        ("row.rs", "its x", close),
+    ];
+    for (tab, closed, close) in closes {
+        window.pick_in_menu(&format!("tab:{tab}"), "Split right");
+        assert!(window.focus_is_in(Area::Editor));
+        close(&mut window, tab);
+        assert!(!window.shows("first-half"));
+        assert!(
+            window.focus_is_in(Area::Editor),
+            "closing the half's last tab by {closed} left the focus outside the editor"
+        );
+    }
 }
 
 #[gpui::test]
