@@ -23,6 +23,8 @@ to its base. Skip tests that were only updated for a renamed or moved API.
    - It checks code against outside data typed into the test, such as an API response, a file format or another
      service's schema. When the real source changes, the test stays green.
    - It claims to check a contract between two components, but only one of them is real.
+   - A step it takes, or a result its name claims, has no assertion behind it. Remove the step, or rename the test to
+     what its assertions prove.
 2. **Does it only fail when someone changes behavior on purpose?** Drop it. Whoever makes the change updates the test
    in the same commit, so it catches nothing.
    - Exact output text, formats, constants, layout numbers, colors or ordering that is a product choice.
