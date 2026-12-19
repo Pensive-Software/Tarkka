@@ -4,8 +4,8 @@
 use std::{cell::Cell, mem, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, Subscription, Window,
-    canvas, div, prelude::*, relative,
+    AnyElement, Bounds, Context, Entity, Pixels, Subscription, Window, canvas, div, prelude::*,
+    relative,
 };
 use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
@@ -91,9 +91,8 @@ impl MainView {
             (None, Some(to)) => self.half.tabs.insert(to, tab),
             (None, None) => self.half.tabs.push(tab),
         };
-        self.select_tab(index, cx);
+        self.pick_tab(index, window, cx);
         self.join_emptied_half();
-        window.focus(&self.shown_focus(cx), cx);
     }
 
     /// Makes the other half the one used last.
@@ -202,16 +201,6 @@ impl MainView {
                 window.focus(&this.shown_focus(cx), cx);
             }
         })
-    }
-
-    /// What takes the keyboard for the tab this half shows: the editor for a file, or else what
-    /// the tab's item offers, or the view.
-    fn shown_focus(&self, cx: &App) -> FocusHandle {
-        match self.half.tabs.selected() {
-            Some(Tab::File(_)) => self.half.editor.focus_handle(cx),
-            Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
-            None => self.focus_handle.clone(),
-        }
     }
 
     fn swap_halves(&mut self) {

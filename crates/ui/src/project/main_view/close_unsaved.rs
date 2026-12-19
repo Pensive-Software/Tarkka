@@ -44,7 +44,7 @@ impl MainView {
         if manual && !self.unsaved_in(&tabs, cx).is_empty() {
             self.open_popover(UnsavedClose { tabs }, window, cx);
         } else {
-            self.close_now(&tabs, cx);
+            self.close_now(&tabs, window, cx);
         }
     }
 
@@ -59,9 +59,17 @@ impl MainView {
         files.collect()
     }
 
-    fn close_now(&mut self, tabs: &[TabId], cx: &mut Context<Self>) {
+    /// Closes `tabs`. When what the half showed had the focus, what it shows next takes it.
+    fn close_now(&mut self, tabs: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.shown_focus(cx);
+        let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
         self.close_tabs(|tab, _| tabs.contains(&tab.id()), cx);
         self.emptied = self.half.tabs.selected().is_none();
+        if focused {
+            // The focus is placed, so a join's wait for it to be lost is over.
+            self.joined = false;
+            window.focus(&self.shown_focus(cx), cx);
+        }
     }
 
     /// Closes the dialog, and gives back the tabs it asked about.
@@ -81,12 +89,13 @@ impl MainView {
         let saved: Vec<TabId> = (tabs.into_iter())
             .filter(|tab| unsaved.iter().all(|(unsaved, _)| unsaved != tab))
             .collect();
-        self.close_now(&saved, cx);
+        self.close_now(&saved, window, cx);
         for (tab, document) in unsaved {
             let saving = document.update(cx, |document, cx| document.saved(cx));
-            cx.spawn(async move |this, cx| {
+            cx.spawn_in(window, async move |this, cx| {
                 if saving.await {
-                    this.update(cx, |this, cx| this.close_now(&[tab], cx)).ok();
+                    this.update_in(cx, |this, window, cx| this.close_now(&[tab], window, cx))
+                        .ok();
                 }
             })
             .detach();
@@ -105,7 +114,7 @@ impl MainView {
                 document.reload(cx);
             });
         }
-        self.close_now(&tabs, cx);
+        self.close_now(&tabs, window, cx);
     }
 
     /// Types in the files of the tabs at `typed` once they're open, then asks about closing the

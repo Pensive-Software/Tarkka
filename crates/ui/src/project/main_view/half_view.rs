@@ -120,9 +120,10 @@ impl MainView {
             .selected(self.half.tabs.selected_index())
             .held(self.held_tab())
             .shift_closes(SHIFT_CLOSES.get_in(self.worktree.scope(), cx))
-            .on_select(view_callback_with(cx, |this: &mut Self, index, _, cx| {
-                this.select_tab(index, cx)
-            }))
+            .on_select(view_callback_with(
+                cx,
+                |this: &mut Self, index, window, cx| this.pick_tab(index, window, cx),
+            ))
             .on_close(view_callback_with(
                 cx,
                 |this: &mut Self, index, window, cx| this.close_tab(index, window, cx),

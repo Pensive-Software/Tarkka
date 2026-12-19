@@ -406,7 +406,23 @@ impl MainView {
         self.half.tabs.selected_file().map(|tab| &tab.opened)
     }
 
-    /// Shows the tab at `index`, as clicking it does.
+    /// Shows the tab at `index` and focuses what it shows, as clicking it does.
+    fn pick_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab(index, cx);
+        window.focus(&self.shown_focus(cx), cx);
+    }
+
+    /// What takes the keyboard for the tab this half shows: the editor for a file, or else what
+    /// the tab's item offers, or the view.
+    fn shown_focus(&self, cx: &App) -> FocusHandle {
+        match self.half.tabs.selected() {
+            Some(Tab::File(_)) => self.half.editor.focus_handle(cx),
+            Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
+            None => self.focus_handle.clone(),
+        }
+    }
+
+    /// Shows the tab at `index`.
     fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.half.tabs.get(index) {
             Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
