@@ -22,7 +22,7 @@ List the files each ticket will likely touch. Tickets that share files go in one
 
 Each branch in a stack is cut from the one branch below it and never merges in another unmerged branch. Two merge bases make GitHub refuse to merge the PR even when git merges it cleanly. Work that needs two unmerged branches waits until one of them merges.
 
-A thread builds its stack with `gh stack`, so each PR shows only its own diff. The `gh-stack` skill says how. If `gh stack submit` exits 9, Stacked PRs isn't turned on for the repository. Then every PR in the stack targets the default branch, and you say so in your report. Without `gh stack`, never target a PR at the branch below it: this repo keeps branches after a merge, so GitHub won't retarget the next PR, and merging it would land it in that old branch.
+Each PR in a stack targets the branch below it, so it shows only its own diff. A thread builds the stack with `gh stack`, and the `gh-stack` skill says how. If `gh stack` isn't installed, or `gh stack submit` exits 9 because Stacked PRs isn't turned on for the repository, the thread opens each PR with `gh pr create --base <branch below>`.
 
 ## Starting threads
 
@@ -50,15 +50,17 @@ Read the diff and any changed mocks yourself. Check the thread's claims against 
 
 You approve a PR when you've read its current head, want no changes and its checks pass. Mark it ready for review then. If checks are still running then, the PR's watch wakes you when they finish. Mark it ready then, before anything else. Review a later push again, and put the PR back in draft if you want a change.
 
+In a stack built without `gh stack`, mark only the bottom PR ready. This repo keeps branches after a merge, so GitHub won't retarget the next PR, and merging it before step 3 of After a merge would land it in the merged branch.
+
 ## After a merge
 
 1. Mark the ticket done.
 2. Compare the PR's merged head with the branch's head on the remote. If the branch has commits past it, they didn't land. Tell the thread to open a new PR for them.
 3. If the PR had another above it in a stack, check that one's new head.
-   - Under `gh stack`, GitHub rebases the PRs above. Run `git range-diff` from the reviewed range to the new one and check that the new head carries the commits you reviewed.
-   - Without it, catch the next PR up with `gh pr update-branch <number>`, a merge and never a rebase, so the PRs above it still sit on it. Until its head moves, GitHub keeps showing the merged commits in it. Check that `git diff <default> <new head>` matches the diff you reviewed.
+   - Under `gh stack`, GitHub retargets and rebases the PRs above. Run `git range-diff` from the reviewed range to the new one and check that the new head carries the commits you reviewed.
+   - Without it, retarget the next PR with `gh pr edit <number> --base <default>`, then catch it up with `gh pr update-branch <number>`, a merge and never a rebase, so the PRs above it still sit on it. Check that `git diff <default> <new head>` matches the diff you reviewed.
 
-   Then try its flows again on the new head and say so in your report. That head then counts as reviewed.
+   Then try its flows again on the new head and say so in your report. That head then counts as reviewed, so mark the PR ready if it was waiting on this.
 4. Check every other open PR against the new default branch with `git merge-tree`. Tell each thread that conflicts to merge the default branch in with a merge commit, or to run `gh stack sync` in a `gh stack` stack.
 5. When a lane ends, have the thread release its worktree and delete its merged local branch, then settle the thread. Leave branches on the remote alone and never ask the user about them.
 6. Start the next queued ticket in the free slot.
