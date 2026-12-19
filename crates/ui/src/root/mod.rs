@@ -361,12 +361,14 @@ impl Tarkka {
         let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
         let shown = self.shown_worktree(cx);
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
-        let open_file = self.project_view().and_then(|view| {
-            let open = view.read(cx).selected_uncommitted();
+        let main_view = self
+            .project_view()
+            .map(|view| view.read(cx).main_view().read(cx));
+        let open_file = main_view.and_then(|main_view| {
+            let open = main_view.selected_uncommitted();
             open.map(Path::to_path_buf)
         });
-        let editor = self.project_view();
-        let editor = editor.map(|view| view.read(cx).editor().downgrade());
+        let editor = main_view.map(|main_view| main_view.editor().downgrade());
         self.palette.update(cx, |palette, cx| {
             palette.reset(shown, editor, tab, overlay, cx);
             palette.set_open_file(open_file);

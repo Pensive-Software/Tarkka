@@ -4,10 +4,10 @@
 use gpui::{App, AppContext, Context, Entity};
 use model::{RunKind, Runs};
 
-use super::{ProjectView, tabs::Tab};
+use super::{MainView, tabs::Tab};
 use crate::terminal::RunLogView;
 
-impl ProjectView {
+impl MainView {
     /// Shows the log of the `kind` of configuration named `name` in this worktree, unless it
     /// hasn't run.
     pub(crate) fn show_run_log(&mut self, kind: RunKind, name: &str, cx: &mut Context<Self>) {

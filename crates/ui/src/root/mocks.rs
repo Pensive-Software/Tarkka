@@ -18,7 +18,10 @@ use crate::{
     mock_window,
     palette::{Keyword, PaletteView, Tab, TitleMenu},
     popover::PopoverHost,
-    project::tab_options::{TABS, TabsMode},
+    project::{
+        MainView,
+        tab_options::{TABS, TabsMode},
+    },
     terminal::mocks::{later, sample_runs},
 };
 
@@ -108,13 +111,10 @@ fn terminal(
     Terminals::set_global(terminals, cx);
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     view.update(cx, |tarkka, cx| {
-        let project = tarkka
-            .project_view()
-            .expect("the window opens on a project");
-        project.update(cx, |project, cx| {
-            project.select_uncommitted(1, cx);
-            project.show_last_terminal(window, cx);
-            if let Some(terminal) = project.shown_terminal(cx) {
+        main_view(tarkka, cx).update(cx, |main_view, cx| {
+            main_view.select_uncommitted(1, cx);
+            main_view.show_last_terminal(window, cx);
+            if let Some(terminal) = main_view.shown_terminal(cx) {
                 terminal.update(cx, |terminal, cx| {
                     terminal.write(b"cargo test palette\r", cx)
                 });
@@ -236,10 +236,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // A file opened after the terminal, which keeps running in its tab.
         mock_window::mock("root", "terminal_then_file", |w, cx| {
             let open_file = |tarkka: &mut Tarkka, _: &mut Window, cx: &mut Context<Tarkka>| {
-                let project = tarkka
-                    .project_view()
-                    .expect("the window opens on a project");
-                project.update(cx, |project, cx| project.select_uncommitted(2, cx));
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.select_uncommitted(2, cx));
             };
             terminal(TabsMode::PerFile, open_file, w, cx)
         }),
@@ -252,10 +250,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     terminals.update(cx, |terminals, _| terminals.as_of = Some(as_of));
                 };
                 set_clock(0, cx);
-                let project = tarkka
-                    .project_view()
-                    .expect("the window opens on a project");
-                project.update(cx, |project, cx| project.close_shown_tab(window, cx));
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.close_shown_tab(window, cx));
                 set_clock(3, cx);
             }
             terminal(TabsMode::PerFile, close, w, cx)
@@ -263,10 +259,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // A second terminal started, and the menu open over it.
         mock_window::mock("root", "terminal_menu", |w, cx| {
             let open_menu = |tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>| {
-                let project = tarkka
-                    .project_view()
-                    .expect("the window opens on a project");
-                project.update(cx, |project, cx| project.open_terminal(window, cx));
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.open_terminal(window, cx));
                 tarkka.open_popover(ButtonMenu::Terminals, window, cx);
             };
             terminal(TabsMode::PerFile, open_menu, w, cx)
@@ -542,4 +536,12 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
     ]
+}
+
+/// The main view of the project `tarkka` shows.
+fn main_view(tarkka: &Tarkka, cx: &App) -> Entity<MainView> {
+    let project = tarkka
+        .project_view()
+        .expect("the window opens on a project");
+    project.read(cx).main_view().clone()
 }

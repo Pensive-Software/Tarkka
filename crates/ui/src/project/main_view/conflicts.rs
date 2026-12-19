@@ -9,18 +9,18 @@ use gpui::{Action, AnyElement, App, Context, div, prelude::*};
 use model::{DocumentEvent, FileChange, FileKey, Source};
 use theme::{ActiveTheme, dp};
 
-use super::{ProjectView, tabs::TabId};
+use super::{MainView, tabs::TabId};
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, ConflictStep, NextConflict, PreviousConflict},
     shortcut::shortcut,
     view_callback, view_callback_with,
 };
 
-impl ProjectView {
+impl MainView {
     /// What the header says about conflicts beside the selected file's path. A conflicted file
     /// counts the ones it has left, between arrows that step through them, and once it has none
     /// offers to mark it resolved. Any other uncommitted file leads to the next conflicted one.
-    pub(super) fn render_conflict_controls(
+    pub(in crate::project) fn render_conflict_controls(
         &self,
         key: &FileKey,
         file: &FileChange,
@@ -110,7 +110,7 @@ impl ProjectView {
 
     /// Reads the selected file's two sides for the editor's three panes, once for as long as
     /// it's the conflicted file that shows. Otherwise the editor has none.
-    pub(super) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
+    pub(in crate::project) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
         let wanted = self.selected().cloned().filter(|_| wanted);
         if self.half.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
             return;
@@ -153,7 +153,10 @@ impl ProjectView {
 
     /// The switch between the three panes and the inline layout, for a conflicted file whose
     /// sides are read.
-    pub(super) fn render_conflict_layout(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::project) fn render_conflict_layout(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         const LAYOUTS: [(ConflictLayout, IconName, &str); 2] = [
             (ConflictLayout::Inline, IconName::Rows3, "Inline"),
             (ConflictLayout::Panes, IconName::Columns3, "Three panes"),
@@ -180,7 +183,7 @@ impl ProjectView {
 
     /// The conflicted file a step from the one at `path` gets to, going round the uncommitted
     /// files. None when no other file is conflicted.
-    pub(super) fn conflicted_file(
+    pub(in crate::project) fn conflicted_file(
         &self,
         path: &Path,
         step: ConflictStep,
@@ -202,7 +205,11 @@ impl ProjectView {
 
     /// Goes on from the selected file's last conflict in the way of `step`: into the next
     /// conflicted file, or round to this file's other end when it's the only one.
-    pub(super) fn leave_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
+    pub(in crate::project) fn leave_conflicts(
+        &mut self,
+        step: ConflictStep,
+        cx: &mut Context<Self>,
+    ) {
         let Some(selected) = self.selected().cloned() else {
             return;
         };
@@ -222,7 +229,11 @@ impl ProjectView {
         }
     }
 
-    pub(super) fn select_uncommitted_path(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(in crate::project) fn select_uncommitted_path(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
         let key = FileKey {
             source: Source::Uncommitted,
             path: path.to_path_buf(),
@@ -249,7 +260,7 @@ impl ProjectView {
 
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.
     /// With `go_on`, then shows the next conflicted file.
-    pub(super) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
+    pub(in crate::project) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
             self.selected().cloned(),
             self.half.editor.read(cx).document().cloned(),
@@ -308,22 +319,23 @@ mod tests {
         cx.update(|cx| CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx));
         let (view, _, _, cx) =
             crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await;
-        view.update(cx, |view, cx| {
-            view.half.editor.update(cx, |editor, cx| {
+        let main_view = view.read_with(cx, |view, _| view.main_view().clone());
+        main_view.update(cx, |main_view, cx| {
+            main_view.half.editor.update(cx, |editor, cx| {
                 editor.step_conflict(ConflictStep::Previous, cx);
             });
         });
-        view.update(cx, |view, cx| {
-            view.select_uncommitted_path(Path::new(OTHER), cx)
+        main_view.update(cx, |main_view, cx| {
+            main_view.select_uncommitted_path(Path::new(OTHER), cx)
         });
         cx.run_until_parked();
         // Coming back to the file by hand lands on its first change, not the step's last conflict.
-        view.update(cx, |view, cx| {
-            view.select_uncommitted_path(Path::new(CONFLICTED_SAMPLE), cx);
+        main_view.update(cx, |main_view, cx| {
+            main_view.select_uncommitted_path(Path::new(CONFLICTED_SAMPLE), cx);
         });
         cx.run_until_parked();
-        let (left, line) = view.read_with(cx, |view, cx| {
-            let editor = view.half.editor.read(cx);
+        let (left, line) = main_view.read_with(cx, |main_view, cx| {
+            let editor = main_view.half.editor.read(cx);
             let text = editor.document().unwrap().read(cx).text();
             (
                 editor.conflict_count(),
@@ -331,7 +343,11 @@ mod tests {
             )
         });
         assert_eq!(
-            view.read_with(cx, |view, _| view.selected().cloned().unwrap().path),
+            main_view.read_with(cx, |main_view, _| main_view
+                .selected()
+                .cloned()
+                .unwrap()
+                .path),
             Path::new(CONFLICTED_SAMPLE)
         );
         assert_eq!((left, line), (2, 2));

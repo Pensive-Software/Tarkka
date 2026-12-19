@@ -78,14 +78,6 @@ impl ProjectView {
             })
     }
 
-    /// Closes the shown tab, as its x does.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.half.tabs.selected_index() {
-            self.close_tab(index, window, cx);
-        }
-    }
-
     fn reopen_terminal(
         &mut self,
         terminal: Entity<Terminal>,
@@ -93,6 +85,8 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         Terminals::global(cx).update(cx, |terminals, cx| terminals.reopen(&terminal, cx));
-        self.show_terminal(terminal, window, cx);
+        (self.main_view).update(cx, |main_view, cx| {
+            main_view.show_terminal(terminal, window, cx)
+        });
     }
 }

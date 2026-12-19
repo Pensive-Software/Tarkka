@@ -31,7 +31,8 @@ pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
 use super::{Control, FileLayout, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
-    control_notice::ControlNotice, popover::Popover, text_input::TextInput, view_callback,
+    control_notice::ControlNotice, editor::Mode, popover::Popover, text_input::TextInput,
+    view_callback,
 };
 
 /// What happened in the panel that the view it's in follows.
@@ -60,7 +61,7 @@ pub(crate) struct ChangesPanel {
     /// The view's focus, which the menu and the warning hand back when what had it before is gone.
     focus_handle: FocusHandle,
 
-    /// The file the view shows, which the view tells it each frame.
+    /// The file the main view shows, which the view tells it whenever it changes.
     selected: Option<FileKey>,
     /// The symbol picked in the file the view shows.
     selected_symbol: Option<usize>,
@@ -73,6 +74,9 @@ pub(crate) struct ChangesPanel {
     hovered_commit: Option<SharedString>,
     /// Files whose symbols are hidden in the symbol layout.
     folded: Vec<FileKey>,
+    /// How the editor shows files while this panel shows: their changes, until another mode is
+    /// picked here.
+    editor_mode: Mode,
     timeline: Timeline,
     /// The menu on an uncommitted file's row, or the More button's.
     menu: Popover<ChangesMenu>,
@@ -153,6 +157,7 @@ impl ChangesPanel {
             open_commit: None,
             hovered_commit: None,
             folded: Vec::new(),
+            editor_mode: Mode::Changes,
             timeline: Timeline::new(),
             menu: Popover::default(),
             hovered: None,
@@ -173,9 +178,23 @@ impl ChangesPanel {
     }
 
     /// Shows the rows of the file the view shows, and of the symbol picked in it, as selected.
-    pub(super) fn set_selected(&mut self, selected: Option<FileKey>, symbol: Option<usize>) {
+    pub(super) fn set_selected(
+        &mut self,
+        selected: Option<FileKey>,
+        symbol: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
         self.selected = selected;
         self.selected_symbol = symbol;
+        cx.notify();
+    }
+
+    pub(super) fn editor_mode(&self) -> Mode {
+        self.editor_mode
+    }
+
+    pub(super) fn set_editor_mode(&mut self, mode: Mode) {
+        self.editor_mode = mode;
     }
 
     /// Reads the worktree's changes again, as Try again does after a read failed.

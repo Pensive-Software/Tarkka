@@ -12,15 +12,15 @@ use strum::VariantArray;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
-    ProjectView,
-    tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode},
+    MainView,
     tabs::{FileTab, Tab, TabId},
 };
+use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
 use crate::{editor::Mode, view_callback, view_callback_with};
 
-impl ProjectView {
+impl MainView {
     /// The halves, once the view is split, or else the one main view.
-    pub(super) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.forget_ended_tab_drag(cx);
         let halves = self.render_halves(Self::render_half, cx);
         halves.unwrap_or_else(|| self.render_half(false, cx))
@@ -277,7 +277,7 @@ impl ProjectView {
                 .on_select(view_callback_with(
                     cx,
                     move |this: &mut Self, index: usize, _, cx| {
-                        this.set_editor_mode(Mode::VARIANTS[index], cx)
+                        this.pick_mode(Mode::VARIANTS[index], cx)
                     },
                 ))
                 .into_any_element(),
