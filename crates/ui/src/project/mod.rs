@@ -367,16 +367,19 @@ impl ProjectView {
     }
 
     /// Takes the newest commit off the branch, as the palette does. The Changes panel shows its
-    /// files once it starts.
+    /// files once it starts, or the warning first for a pushed commit.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if (self.changes_panel).update(cx, |panel, cx| panel.undo_last_commit(window, cx)) {
             self.show_panel(Panel::Changes, cx);
         }
     }
 
-    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view.
+    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view. The panel shows
+    /// when it answers with a hint or a warning.
     fn commit_staged(&mut self, _: &CommitStaged, window: &mut Window, cx: &mut Context<Self>) {
-        (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx));
+        if (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx)) {
+            self.show_panel(Panel::Changes, cx);
+        }
     }
 
     /// Shows the Changes panel with the commit message focused, as the palette's Commit does.

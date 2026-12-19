@@ -220,6 +220,30 @@ fn dont_save_throws_the_edits_away_and_closes_the_tab(cx: &mut TestAppContext) {
     assert!(!close_asks(&mut window), "the edits stayed");
 }
 
+/// Two windows on one worktree share a file's edits.
+#[gpui::test]
+fn dont_save_throws_the_edits_away_in_a_second_window_too(cx: &mut TestAppContext) {
+    let (mut app, mut first) = typed_in("manual", cx);
+    let mut second = app.open_changes(TARKKA);
+    assert!(second.shows_file("palette.rs"));
+    first.activate();
+    first.middle_click("tab:palette.rs");
+    first.click("discard-warning");
+
+    // The second window's next save is what would write the thrown-away edits.
+    app.user_settings("editor.save = \"auto\"\n");
+    second.activate();
+    second.click("content");
+    second.type_text("MORE");
+    second.deactivate();
+    let file = app.file(TARKKA_ROOT, PALETTE);
+    assert!(file.contains("MORE"), "the second window didn't save");
+    assert!(
+        !file.contains("TYPED"),
+        "the second window kept the thrown-away edits"
+    );
+}
+
 #[gpui::test]
 fn cancel_or_escape_keeps_the_tab_and_its_edits(cx: &mut TestAppContext) {
     let (_, mut window) = typed_in("manual", cx);

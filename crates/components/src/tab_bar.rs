@@ -26,7 +26,7 @@ const GAP: Dp = dp(2.);
 #[derive(IntoElement)]
 pub struct TabBar {
     id: ElementId,
-    tabs: Vec<Tab>,
+    tabs: Rc<[Tab]>,
     selected: Option<usize>,
     quiet: bool,
     trailing: Option<AnyElement>,
@@ -432,20 +432,10 @@ impl RenderOnce for TabBar {
                 }
             }
         };
-        let repeats: Vec<usize> = (0..self.tabs.len())
-            .map(|index| {
-                let label = &self.tabs[index].label;
-                self.tabs[..index]
-                    .iter()
-                    .filter(|it| it.label == *label)
-                    .count()
-            })
-            .collect();
-        let shown =
-            (self.tabs.into_iter().enumerate()).filter(|(index, _)| Some(*index) != self.held);
-        for (place, (index, tab)) in shown.enumerate() {
+        let shown = (0..self.tabs.len()).filter(|&index| Some(index) != self.held);
+        for (place, index) in shown.enumerate() {
             rooms(place, &mut row, &mut children);
-            let hovered = tab.hovered || hovered == Some(index);
+            let hovered = self.tabs[index].hovered || hovered == Some(index);
             let id = child_id(&self.id, format!("tab-{index}"));
             let selected = match self.selected == Some(index) {
                 false => Selected::No,
@@ -456,9 +446,7 @@ impl RenderOnce for TabBar {
                 .bounds_for_item(row.len())
                 .map_or(Pixels::ZERO, |bounds| bounds.size.width);
             let dragged = DraggedTab { width };
-            let lifted = tab.clone();
-            let repeat = repeats[index];
-            let element = render_tab(id, tab, index, repeat, selected, hovered, &handlers, cx)
+            let element = render_tab(id, &self.tabs, index, selected, hovered, &handlers, cx)
                 .on_hover({
                     let kept = kept.clone();
                     move |&entered, _, cx| {
@@ -473,7 +461,8 @@ impl RenderOnce for TabBar {
                     }
                 })
                 .when(draggable, |element| {
-                    let (kept, on_lift) = (kept.clone(), self.on_lift.clone());
+                    let (kept, on_lift, tabs) =
+                        (kept.clone(), self.on_lift.clone(), self.tabs.clone());
                     element.on_drag(dragged, move |dragged, _, window, cx| {
                         if let Some(on_lift) = &on_lift {
                             on_lift(index, window, cx);
@@ -488,7 +477,7 @@ impl RenderOnce for TabBar {
                                 opens: false,
                             });
                         });
-                        let lifted = lifted.clone();
+                        let lifted = tabs[index].clone();
                         cx.new(|_| Lifted(lifted))
                     })
                 });
@@ -619,8 +608,7 @@ impl RenderOnce for LiftedTab {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let tab = render_tab(
             "lifted".into(),
-            self.0,
-            0,
+            std::slice::from_ref(&self.0),
             0,
             Selected::Lifted,
             false,
@@ -659,27 +647,32 @@ fn shown_as(selected: Selected) -> Option<&'static str> {
     }
 }
 
-/// How tests find a tab: by its label, numbered from the second tab with that label on, as
-/// `zsh 2`.
-fn named(label: &str, repeat: usize) -> String {
-    match repeat {
-        0 => label.to_owned(),
-        repeat => format!("{label} {}", repeat + 1),
+/// How tests find the tab at `index`: by its label, numbered from the second tab with that label
+/// on, as `zsh 2`.
+fn named(tabs: &[Tab], index: usize) -> String {
+    let label = &tabs[index].label;
+    match tabs[..index]
+        .iter()
+        .filter(|tab| tab.label == *label)
+        .count()
+    {
+        0 => label.to_string(),
+        repeats => format!("{label} {}", repeats + 1),
     }
 }
 
-/// The tab at `index`, which `repeat` tabs before it share a label with.
-#[expect(clippy::too_many_arguments, reason = "each is one prop of the one tab")]
+/// The tab at `index` among `tabs`. It takes them all because tests name a tab by how many
+/// before it share its label.
 fn render_tab(
     id: ElementId,
-    tab: Tab,
+    tabs: &[Tab],
     index: usize,
-    repeat: usize,
     selected: Selected,
     hovered: bool,
     handlers: &Handlers,
     cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
+    let tab = &tabs[index];
     let theme = cx.theme();
     let colors = &theme.colors;
     let density = cx.density();
@@ -718,7 +711,7 @@ fn render_tab(
     let close = div()
         .id(child_id(&id, "close"))
         .when(!lifted, |close| {
-            close.debug_selector(|| format!("close-tab:{}", named(&tab.label, repeat)))
+            close.debug_selector(|| format!("close-tab:{}", named(tabs, index)))
         })
         .flex()
         .flex_none()
@@ -748,7 +741,7 @@ fn render_tab(
     div()
         .id(id)
         .when(!lifted, |root| {
-            root.debug_selector(|| format!("tab:{}", named(&tab.label, repeat)))
+            root.debug_selector(|| format!("tab:{}", named(tabs, index)))
         })
         // A press on a tab leaves the keyboard focus where it was, so what the click does decides
         // where it goes.
@@ -772,20 +765,20 @@ fn render_tab(
         .rounded(density.radius_md)
         .bg(background(colors))
         .text_color(text)
-        .children(tab.leading.map(|leading| leading()))
+        .children(tab.leading.as_ref().map(|leading| leading()))
         .child(
             div()
                 .when_some(shown_as(shown), |label, state| {
-                    label.debug_selector(|| format!("{state}:{}", named(&tab.label, repeat)))
+                    label.debug_selector(|| format!("{state}:{}", named(tabs, index)))
                 })
                 .min_w_0()
                 .when(tab.preview, |label| label.italic())
                 .when_some(tab.label_color, |label, color| {
                     label.text_color(color(colors))
                 })
-                .child(FadeText::new(tab.label).background(background)),
+                .child(FadeText::new(tab.label.clone()).background(background)),
         )
-        .children(tab.detail.map(|detail| {
+        .children(tab.detail.as_ref().map(|detail| {
             div()
                 .flex_none()
                 .whitespace_nowrap()
@@ -795,11 +788,11 @@ fn render_tab(
                         .typeset(density.label)
                         .when(selected, |sha| sha.text_color(text))
                 })
-                .child(detail.text)
+                .child(detail.text.clone())
         }))
         .child(close)
-        .when_some(tab.tooltip.filter(|_| !lifted), |tab, tooltip| {
-            tab.tooltip(text_tooltip(tooltip))
+        .when_some(tab.tooltip.as_ref().filter(|_| !lifted), |tab, tooltip| {
+            tab.tooltip(text_tooltip(tooltip.clone()))
         })
         .on_click({
             let shift_closes = handlers.shift_closes;

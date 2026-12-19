@@ -12,10 +12,12 @@ runs = defaultdict(list)
 for path in sorted((HERE / "runs").glob("*.json")):
     run = json.loads(path.read_text())
     runs[(run["model"], run["variant"])].append(run)
+variants = ["skill", "unchecked", "trimmed", "none"]
+groups = sorted(runs.items(), key=lambda it: (it[0][0], variants.index(it[0][1])))
 
 print("| Model | Variant | Runs | Exact | Keep or drop | Keeps kept | Drops dropped | Renames | All runs agree | Tokens per run | Per test | Tool calls |")
 print("|---|---|---|---|---|---|---|---|---|---|---|---|")
-for (model, variant), group in sorted(runs.items(), key=lambda it: (it[0][0], ["skill", "trimmed", "none"].index(it[0][1]))):
+for (model, variant), group in groups:
     def mean(score):
         return sum(score(run) for run in group) / len(group)
     def share(ids, hit):
@@ -34,7 +36,7 @@ for (model, variant), group in sorted(runs.items(), key=lambda it: (it[0][0], ["
 
 print("\n| Model | Variant | Prompt before any reading | Context at the end | Input summed over calls | Output | API calls |")
 print("|---|---|---|---|---|---|---|")
-for (model, variant), group in sorted(runs.items(), key=lambda it: (it[0][0], ["skill", "trimmed", "none"].index(it[0][1]))):
+for (model, variant), group in groups:
     usage = [run["usage"] for run in group if "api_calls" in run["usage"]]
     if not usage:
         continue

@@ -1,0 +1,53 @@
+{
+ "model": "sonnet",
+ "variant": "unchecked",
+ "run": 1,
+ "agent_id": "a715ec04aa128445c",
+ "usage": {
+  "total_tokens": 51922,
+  "tool_uses": 1,
+  "duration_ms": 19928,
+  "api_calls": 2,
+  "input_tokens": 82971,
+  "output_tokens": 3221,
+  "first_call_input": 34147,
+  "last_call_input": 48824
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "rename",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "keep",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "rename",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "keep",
+  "C30": "keep"
+ },
+ "notes": {
+  "note": "Audited from cases.md alone and never opened the snapshot.",
+  "C12": "Round trip through the real file with ordering.",
+  "C29": "Duplicate roots in a hand-written file."
+ }
+}
