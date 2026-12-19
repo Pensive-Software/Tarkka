@@ -343,3 +343,17 @@ fn a_held_tab_that_closes_lands_nowhere(cx: &mut TestAppContext) {
     window.drop_at(start);
     assert_eq!(halves(&mut window), [&["palette.rs"][..], &[]]);
 }
+
+#[gpui::test]
+fn the_focus_goes_to_the_half_left_when_a_stash_empties_its_own_half(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    // README.md has no change, so the stash leaves its tab open.
+    window.click("rail:Files");
+    window.click("row:README.md");
+    window.click("rail:Changes");
+    window.pick_in_menu("tab:palette.rs", "Split right");
+    window.pick_in_palette("Stash changes");
+    assert!(!window.shows("first-half"));
+    assert!(window.shows_file("README.md"));
+    assert!(window.focus_is_in(Area::Editor));
+}

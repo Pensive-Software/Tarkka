@@ -152,3 +152,90 @@ fn a_click_on_go_to_line_in_the_palette_focuses_the_editor(cx: &mut TestAppConte
     window.click("palette-row:Go to line 3");
     assert!(window.focus_is_in(Area::Editor));
 }
+
+/// Opens Settings and closes it again.
+fn settings_visits() -> [(&'static str, Visit); 2] {
+    [
+        ("Ctrl comma then Escape", |window| {
+            window.press(Key::OpenSettings);
+            window.press(Key::Dismiss);
+        }),
+        ("the gear twice", |window| {
+            window.click("settings");
+            window.click("settings");
+        }),
+    ]
+}
+
+#[gpui::test]
+fn settings_gives_the_focus_back_when_it_closes(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    for (visit, settings) in settings_visits() {
+        window.click("content");
+        settings(&mut window);
+        assert!(
+            window.focus_is_in(Area::Editor),
+            "Settings by {visit} left the focus outside the editor"
+        );
+    }
+}
+
+#[gpui::test]
+fn settings_from_the_palette_gives_the_focus_back_to_what_had_it_before_the_palette(
+    cx: &mut TestAppContext,
+) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.click("content");
+    window.press(Key::OpenPalette);
+    window.type_text("settings");
+    window.click("palette-row:Settings");
+    window.press(Key::Dismiss);
+    assert!(window.focus_is_in(Area::Editor));
+}
+
+#[gpui::test]
+fn the_trust_dialog_gives_the_focus_back_when_it_s_answered(cx: &mut TestAppContext) {
+    let mut app = App::new(cx).with_shell();
+    let mut window = app.open_changes(TARKKA);
+    window.click("terminal");
+    app.trust_none();
+    assert!(window.focus_is_in(Area::TrustDialog));
+    window.press(Key::Dismiss);
+    assert!(
+        window.focus_is_in(Area::Terminal),
+        "the dialog that asked on its own"
+    );
+
+    window.click("tab:palette.rs");
+    window.press(Key::OpenSettings);
+    window.click("rail:Run");
+    window.click("trust-project");
+    window.press(Key::Dismiss);
+    assert!(
+        window.focus_is_in(Area::Editor),
+        "the dialog Settings' Run page opened"
+    );
+
+    // Trusting waits for Git to keep a trust key, so the dialog goes after the answer.
+    window.click("restricted");
+    window.click("trust-repository");
+    assert!(!window.shows("trust-repository"));
+    assert!(
+        window.focus_is_in(Area::Editor),
+        "the dialog answered Trust"
+    );
+}
+
+#[gpui::test]
+fn settings_closes_to_the_project_when_what_had_the_focus_is_no_longer_shown(
+    cx: &mut TestAppContext,
+) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.click("content");
+    window.press(Key::OpenSettings);
+    // Stashing every change closes every open file's tab, so the editor shows nothing.
+    window.pick_in_palette("Stash changes");
+    window.press(Key::Dismiss);
+    assert!(!window.shows("editor:palette.rs"), "the editor still shows");
+    assert!(window.focus_is_in(Area::Project));
+}

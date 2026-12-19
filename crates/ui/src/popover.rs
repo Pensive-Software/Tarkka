@@ -5,11 +5,11 @@
 use components::{MENU_CONTEXT, Opened};
 use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, MouseButton, Point, ScrollEvent,
-    Subscription, WeakFocusHandle, Window, actions, anchored, deferred, div, prelude::*,
+    Subscription, Window, actions, anchored, deferred, div, prelude::*,
 };
 use settings::Scope;
 
-use crate::{key_binding, palette::scrim, view_callback};
+use crate::{focus_back::FocusBack, key_binding, palette::scrim, view_callback};
 
 actions!(popover, [ClosePopover]);
 
@@ -25,8 +25,7 @@ pub(crate) struct Popover<K> {
 struct Open<K> {
     key: K,
     focus: FocusHandle,
-    /// What had the focus before it opened, which gets it back.
-    previous: Option<WeakFocusHandle>,
+    back: FocusBack,
     highlighted: Option<usize>,
     /// Closes it when something else takes the focus, or when it's no longer drawn.
     _blurred: Subscription,
@@ -80,9 +79,9 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
 
     /// Opens the popover on `key` and focuses it, in place of any already open.
     fn open_popover(&mut self, key: K, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = match self.popover().open.take() {
-            Some(open) => open.previous,
-            None => window.focused(cx).map(|focus| focus.downgrade()),
+        let back = match self.popover().open.take() {
+            Some(open) => open.back,
+            None => FocusBack::remember(window, cx),
         };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -90,7 +89,7 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         self.popover().open = Some(Open {
             key,
             focus,
-            previous,
+            back,
             highlighted: None,
             _blurred: blurred,
         });
@@ -103,9 +102,8 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         let Some(open) = self.popover().open.take() else {
             return;
         };
-        if open.focus.is_focused(window) {
-            let back = open.previous.and_then(|previous| previous.upgrade());
-            window.focus(&back.unwrap_or_else(|| self.focus_handle(cx)), cx);
+        if open.focus.is_focused(window) && !open.back.give_back(window, cx) {
+            window.focus(&self.focus_handle(cx), cx);
         }
         cx.notify();
     }

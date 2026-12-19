@@ -26,6 +26,9 @@ pub(crate) fn rail_gear<V: EventEmitter<GearClicked>>(
     div()
         .id("gear")
         .debug_selector(|| "settings".into())
+        // A press leaves the keyboard focus where it was, as Ctrl comma does, so Settings gives it
+        // back there when it closes.
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
         .child(
             RailButton::new("gear-button", IconName::Settings, "Settings")
                 .filled(open)
