@@ -1,0 +1,138 @@
+//! The pointer and the wheel over the text: what's under the pointer, clicks and drags that select,
+//! resting that starts the hover card, and scrolling sideways.
+
+use gpui::{
+    Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window,
+};
+use theme::WindowTheme;
+
+use super::{Editor, hover::HOVER_DELAY};
+use crate::text_editing::{TextEditing, movement};
+
+impl Editor {
+    /// The text offset under `position`, from where lines were painted last frame.
+    pub(super) fn offset_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let layouts = self.layouts.borrow();
+        let layout = layouts
+            .iter()
+            .find(|layout| position.y < layout.bounds.bottom())
+            .or(layouts.last())?;
+        Some(layout.offset_at(position, self.scroll_x))
+    }
+
+    pub(super) fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        self.clear_hover(cx);
+        if self.link.is_some()
+            && event.modifiers.secondary(cx)
+            && let Some(offset) = self.source_under(event.position)
+        {
+            self.go_to_definition(offset, window, cx);
+            return;
+        }
+        let Some(offset) = self.offset_at(event.position) else {
+            return;
+        };
+        self.selecting = true;
+        if event.click_count == 2
+            && !event.modifiers.shift
+            && let Some(text) = self.text(cx)
+        {
+            let start = movement::previous_word(text, movement::next(text, offset));
+            let end = movement::next_word(text, start);
+            self.selection.select(start..end);
+            self.goal = None;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+        } else {
+            self.move_cursor(offset, event.modifiers.shift, window, cx);
+        }
+    }
+
+    pub(super) fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selecting {
+            if let Some(offset) = self.offset_at(event.position) {
+                self.move_cursor(offset, true, window, cx);
+            }
+            return;
+        }
+        if event.pressed_button.is_some() {
+            return;
+        }
+        self.update_link(event.position, &event.modifiers, cx);
+        let Some(offset) = self.source_under(event.position) else {
+            self.leave_text(cx);
+            return;
+        };
+        if self.keep_hover(offset) {
+            return;
+        }
+        self.clear_hover(cx);
+        let x = event.position.x - self.list.viewport_bounds().left();
+        let row = self
+            .layouts
+            .borrow()
+            .iter()
+            .find(|layout| layout.bounds.contains(&event.position))
+            .map_or(0, |layout| layout.row_of(offset));
+        self.hover_offset(offset, x, row, HOVER_DELAY, cx);
+    }
+
+    /// The source character under `position`, from where lines were painted last frame.
+    pub(super) fn source_under(&self, position: Point<Pixels>) -> Option<usize> {
+        let layouts = self.layouts.borrow();
+        let layout = layouts
+            .iter()
+            .find(|layout| layout.bounds.contains(&position))?;
+        layout.source_under(position, self.scroll_x)
+    }
+
+    pub(super) fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.selecting = false;
+    }
+
+    /// Scrolls the text sideways, unless it wraps. The wheel layer glides it up and down.
+    pub(super) fn on_scroll(
+        &mut self,
+        event: &ScrollEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_hover(cx);
+        if self.wrap.is_some() {
+            return;
+        }
+        let line_height = window
+            .density(cx)
+            .code
+            .line_height
+            .to_pixels(window.rem_size());
+        let delta = event.delta.pixel_delta(line_height);
+        let sideways = if event.modifiers.shift && delta.x == Pixels::ZERO {
+            delta.y
+        } else {
+            delta.x
+        };
+        if sideways != Pixels::ZERO {
+            self.set_scroll_x((self.scroll_x - sideways).max(Pixels::ZERO), cx);
+        }
+    }
+
+    pub(super) fn set_scroll_x(&mut self, scroll_x: Pixels, cx: &mut Context<Self>) {
+        self.autoscroll = false;
+        if self.scroll_x != scroll_x {
+            self.scroll_x = scroll_x;
+            cx.notify();
+        }
+    }
+}

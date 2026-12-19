@@ -36,6 +36,13 @@ pub(super) struct HoverState {
 }
 
 impl Editor {
+    /// Shows the hover card for the text at `offset` at once, as resting the pointer there
+    /// would, with the card's left edge `x` from the editor's.
+    #[cfg(any(test, feature = "mocks"))]
+    pub fn hover(&mut self, offset: usize, x: Pixels, cx: &mut Context<Self>) {
+        self.hover_offset(offset, x, 0, Duration::ZERO, cx);
+    }
+
     /// Shows the card for the text at `offset` after `delay`, its left edge `x` from the editor's,
     /// under the `row` of its line that the text is on.
     pub(super) fn hover_offset(
