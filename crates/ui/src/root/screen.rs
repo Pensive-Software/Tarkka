@@ -1,7 +1,7 @@
 //! What a window shows under Settings, the mocks and its dialogs: the wait at launch, the landing
 //! screen or a project, with what's kept for as long as that project is shown.
 
-use gpui::{Entity, Subscription};
+use gpui::{Entity, Subscription, WeakFocusHandle};
 use model::{ProjectId, RunKind};
 
 use crate::{project::ProjectView, settings::SettingsView};
@@ -24,7 +24,8 @@ pub(super) enum Launch {
 pub(super) struct ShownProject {
     pub(super) id: ProjectId,
     pub(super) view: Entity<ProjectView>,
-    pub(super) palette_open: bool,
+    /// Set while the palette is open over the project.
+    pub(super) palette: Option<OpenedPalette>,
     /// The trust dialog was answered Not now. It asks again when the window next opens the
     /// project.
     pub(super) not_now: bool,
@@ -33,6 +34,11 @@ pub(super) struct ShownProject {
     pub(super) run_choice: Option<(RunKind, String)>,
     /// Hearing the view's gear and its wish for trust.
     _subscriptions: [Subscription; 2],
+}
+
+pub(super) struct OpenedPalette {
+    /// What had the focus before it opened, which gets it back when it closes.
+    pub(super) previous: Option<WeakFocusHandle>,
 }
 
 pub(super) struct ShownSettings {
@@ -55,10 +61,8 @@ impl Screen {
         }
     }
 
-    pub(super) fn close_palette(&mut self) {
-        if let Some(shown) = self.project_mut() {
-            shown.palette_open = false;
-        }
+    pub(super) fn close_palette(&mut self) -> Option<OpenedPalette> {
+        self.project_mut()?.palette.take()
     }
 
     /// Shows `view` of project `id`, with `subscriptions` hearing its events. Another worktree of
@@ -78,7 +82,7 @@ impl Screen {
                 *self = Self::Project(ShownProject {
                     id,
                     view,
-                    palette_open: false,
+                    palette: None,
                     not_now: false,
                     run_choice: None,
                     _subscriptions: subscriptions,
