@@ -154,3 +154,19 @@ fn undoing_a_pushed_commit_warns_first(cx: &mut TestAppContext) {
     window.click("confirm-warning");
     assert_ne!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
 }
+
+#[gpui::test]
+fn undoing_a_pushed_commit_from_the_palette_warns_with_another_panel_shown(
+    cx: &mut TestAppContext,
+) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    push(&mut window);
+    let pushed = newest(&app, TARKKA_ROOT);
+    window.click("rail:Files");
+    window.pick_in_palette("undo last commit");
+    assert!(window.shows("button:Undo anyway"));
+    assert_eq!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+
+    window.click("confirm-warning");
+    assert_ne!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
+}

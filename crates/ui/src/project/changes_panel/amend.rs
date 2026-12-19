@@ -138,14 +138,14 @@ impl ChangesPanel {
     }
 
     /// Takes the newest commit off the branch, after a warning when it's pushed, and says
-    /// whether it started without one. Its changes stay staged. A merge stays, since committing
+    /// whether it started or warned. Its changes stay staged. A merge stays, since committing
     /// its changes again wouldn't make a merge.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let undoable = self.worktree.changes(cx).can_undo_commit();
         match self.rewritable(cx).filter(|_| undoable) {
             Some(commit) if commit.pushed => {
                 self.open_popover(Rewrite::Undo, window, cx);
-                false
+                true
             }
             Some(commit) => self.undo_commit_now(commit, cx),
             None => false,
