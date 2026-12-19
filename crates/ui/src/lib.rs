@@ -5,6 +5,7 @@ mod control_notice;
 #[cfg(feature = "mocks")]
 mod demo_window;
 mod editor;
+mod focus_back;
 mod fuzzy;
 mod languages;
 mod list_splice;

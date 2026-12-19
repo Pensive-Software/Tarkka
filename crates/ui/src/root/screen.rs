@@ -1,10 +1,10 @@
 //! What a window shows under Settings, the mocks and its dialogs: the wait at launch, the landing
 //! screen or a project, with what's kept for as long as that project is shown.
 
-use gpui::{Entity, Subscription, WeakFocusHandle};
+use gpui::{Entity, Subscription};
 use model::{ProjectId, RunKind};
 
-use crate::{project::ProjectView, settings::SettingsView};
+use crate::{focus_back::FocusBack, project::ProjectView, settings::SettingsView};
 
 pub(super) enum Screen {
     /// The first window shows nothing until launch opens a project, so the landing screen doesn't
@@ -24,8 +24,8 @@ pub(super) enum Launch {
 pub(super) struct ShownProject {
     pub(super) id: ProjectId,
     pub(super) view: Entity<ProjectView>,
-    /// Set while the palette is open over the project.
-    pub(super) palette: Option<OpenedPalette>,
+    /// Set while the palette is open over the project, with what it gives the focus back to.
+    pub(super) palette: Option<FocusBack>,
     /// The trust dialog was answered Not now. It asks again when the window next opens the
     /// project.
     pub(super) not_now: bool,
@@ -36,13 +36,9 @@ pub(super) struct ShownProject {
     _subscriptions: [Subscription; 2],
 }
 
-pub(super) struct OpenedPalette {
-    /// What had the focus before it opened, which gets it back when it closes.
-    pub(super) previous: Option<WeakFocusHandle>,
-}
-
 pub(super) struct ShownSettings {
     pub(super) view: Entity<SettingsView>,
+    pub(super) back: FocusBack,
     pub(super) _subscriptions: [Subscription; 2],
 }
 
@@ -61,7 +57,7 @@ impl Screen {
         }
     }
 
-    pub(super) fn close_palette(&mut self) -> Option<OpenedPalette> {
+    pub(super) fn close_palette(&mut self) -> Option<FocusBack> {
         self.project_mut()?.palette.take()
     }
 

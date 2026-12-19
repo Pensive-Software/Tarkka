@@ -28,7 +28,7 @@ use gpui::{
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
-use screen::{Launch, OpenedPalette, Screen, ShownSettings};
+use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
@@ -40,6 +40,7 @@ pub use window::open_window;
 use crate::mock_browser::MockMode;
 use crate::{
     control_notice::ControlNotice,
+    focus_back::FocusBack,
     key_binding,
     notices::NoticeOverlay,
     palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, TitleMenu, scrim},
@@ -126,6 +127,8 @@ pub struct Tarkka {
     made_claims: Vec<Claim>,
     /// The trust dialog's, so Escape reaches it and typing doesn't reach the project behind.
     trust_focus: FocusHandle,
+    /// What the trust dialog gives the focus back to once it stops asking.
+    trust_back: Option<FocusBack>,
     /// Set while the window shows the mock browser, or a mock opened from it.
     #[cfg(feature = "mocks")]
     mocks: Option<MockMode>,
@@ -212,6 +215,7 @@ impl Tarkka {
         })
         .detach();
         cx.subscribe(&projects, Self::made).detach();
+        cx.on_focus_lost(window, Self::catch_lost_focus).detach();
         Self {
             projects,
             screen: Screen::Landing,
@@ -225,6 +229,7 @@ impl Tarkka {
             creating: Vec::new(),
             made_claims: Vec::new(),
             trust_focus: cx.focus_handle(),
+            trust_back: None,
             #[cfg(feature = "mocks")]
             mocks: None,
             fades_in: false,
@@ -245,6 +250,9 @@ impl Tarkka {
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_mocks(cx);
         self.land();
+        // Settings takes the place of a palette open over the project, and gives the focus back
+        // to what the palette would have.
+        let back = (self.screen.close_palette()).unwrap_or_else(|| FocusBack::remember(window, cx));
         let view = match &self.settings {
             Some(settings) => settings.view.clone(),
             None => {
@@ -261,12 +269,12 @@ impl Tarkka {
                 let gear = cx.subscribe_in(&view, window, Self::use_gear);
                 self.settings = Some(ShownSettings {
                     view: view.clone(),
+                    back,
                     _subscriptions: [closed, gear],
                 });
                 view
             }
         };
-        self.screen.close_palette();
         window.focus(&view.focus_handle(cx), cx);
         cx.notify();
     }
@@ -309,8 +317,13 @@ impl Tarkka {
 
     /// Back to the project, or to the landing screen and its palette.
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = None;
-        self.focus_content(window, cx);
+        let back = self.settings.take().map(|settings| settings.back);
+        let given = self.asking_trust(cx).is_none()
+            && self.screen.project().is_some()
+            && back.is_some_and(|back| back.give_back(window, cx));
+        if !given {
+            self.focus_content(window, cx);
+        }
         cx.notify();
     }
 
@@ -351,8 +364,7 @@ impl Tarkka {
         let overlay = match self.screen.project_mut() {
             Some(shown) => {
                 if shown.palette.is_none() {
-                    let previous = window.focused(cx).map(|focus| focus.downgrade());
-                    shown.palette = Some(OpenedPalette { previous });
+                    shown.palette = Some(FocusBack::remember(window, cx));
                 }
                 true
             }
@@ -477,10 +489,19 @@ impl Tarkka {
         (untrusted && !shown.not_now).then_some(shown.id)
     }
 
-    /// Moves focus to the trust dialog while it asks, so nothing typed reaches the project.
+    /// Moves focus to the trust dialog while it asks, so nothing typed reaches the project, and
+    /// gives it back once the dialog stops asking. Trusting takes a while, since Git keeps a trust
+    /// key first.
     fn focus_trust_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asking_trust(cx).is_some() && !self.trust_focus.contains_focused(window, cx) {
-            window.focus(&self.trust_focus, cx);
+        if self.asking_trust(cx).is_some() {
+            if !self.trust_focus.contains_focused(window, cx) {
+                (self.trust_back).get_or_insert_with(|| FocusBack::remember(window, cx));
+                window.focus(&self.trust_focus, cx);
+                cx.notify();
+            }
+        } else if self.trust_back.is_some() || self.trust_focus.is_focused(window) {
+            let back = self.trust_back.take();
+            self.give_focus_back(back, window, cx);
             cx.notify();
         }
     }
@@ -488,7 +509,11 @@ impl Tarkka {
     /// Opens the trust dialog again after Not now, as the Restricted crumb, Run and Settings' Run
     /// page do, closing Settings to show it.
     fn ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = None;
+        // The dialog takes the place of Settings, and gives the focus back to what Settings would
+        // have.
+        if let Some(settings) = self.settings.take() {
+            self.trust_back = Some(settings.back);
+        }
         if let Some(shown) = self.screen.project_mut() {
             shown.not_now = false;
         }
@@ -509,7 +534,7 @@ impl Tarkka {
         } else if let Some(shown) = self.screen.project_mut() {
             shown.not_now = true;
         }
-        self.focus_content(window, cx);
+        self.focus_trust_dialog(window, cx);
         cx.notify();
     }
 
@@ -610,17 +635,8 @@ impl Tarkka {
         if self.screen.project().is_none() {
             return;
         }
-        let opened = self.screen.close_palette();
-        let previous = opened.and_then(|opened| opened.previous?.upgrade());
-        let content = self.content_focus(cx);
-        let back = previous.filter(|previous| {
-            self.asking_trust(cx).is_none()
-                && content.is_some_and(|content| content.contains(previous, window))
-        });
-        match back {
-            Some(back) => window.focus(&back, cx),
-            None => self.focus_content(window, cx),
-        }
+        let back = self.screen.close_palette();
+        self.give_focus_back(back, window, cx);
         cx.notify();
     }
 
@@ -634,6 +650,38 @@ impl Tarkka {
         self.close_palette(window, cx);
         if let Some(view) = self.project_view() {
             view.update(cx, |view, cx| act(view, window, cx));
+        }
+    }
+
+    /// Gives the focus back to what `back` remembers, while the window draws it in what it shows,
+    /// or else focuses what it shows.
+    fn give_focus_back(
+        &mut self,
+        back: Option<FocusBack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.content_focus(cx);
+        let given = match (back, content) {
+            (Some(back), Some(content)) if self.asking_trust(cx).is_none() => {
+                back.give_back_within(&content, window, cx)
+            }
+            _ => false,
+        };
+        if !given {
+            self.focus_content(window, cx);
+        }
+    }
+
+    /// Focuses what the window shows when the focus is left on nothing drawn, as when what
+    /// Settings gave it back to went while Settings hid it. A listener that ran first may have
+    /// placed it already, such as the main view's after its halves joined.
+    fn catch_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placed = window
+            .focused(cx)
+            .is_some_and(|focus| self.focus_handle.contains(&focus, window));
+        if !placed && self.is_window_root(window, cx) {
+            self.focus_content(window, cx);
         }
     }
 
