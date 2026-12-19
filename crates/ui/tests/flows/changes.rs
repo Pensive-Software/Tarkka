@@ -74,6 +74,21 @@ fn ctrl_shift_c_copies_the_hovered_path_and_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ctrl_shift_c_copies_nothing_once_a_key_hides_the_changes_panel(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.hover("row:palette.rs");
+    window.wait(Duration::from_millis(500));
+    window.press(Key::FilterFiles);
+    window.press(Key::CopyPath);
+    assert_eq!(window.clipboard(), None);
+
+    // Back on the Changes panel, the pointer rests on the rail rather than the row.
+    window.click("rail:Changes");
+    window.press(Key::CopyPath);
+    assert_eq!(window.clipboard(), None);
+}
+
+#[gpui::test]
 fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);

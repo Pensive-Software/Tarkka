@@ -432,6 +432,9 @@ impl ProjectView {
         match panel {
             Panel::Changes | Panel::Files => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
+                if panel != Panel::Changes {
+                    (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
+                }
                 let mode = self.editor_mode(cx);
                 (self.main_view).update(cx, |main_view, cx| {
                     main_view.follow_panel(panel == Panel::Changes, mode, cx)
