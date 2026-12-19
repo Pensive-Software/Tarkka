@@ -32,6 +32,12 @@ jobs:
       - run: rustup toolchain install
       - run: cargo fmt --check
 
+  inline-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: script/inline-tests
+
   web:
     runs-on: ubuntu-24.04
     steps:
