@@ -1,0 +1,52 @@
+{
+ "model": "opus",
+ "variant": "unchecked",
+ "run": 1,
+ "agent_id": "afe357226b1568d86",
+ "usage": {
+  "total_tokens": 89044,
+  "tool_uses": 10,
+  "duration_ms": 118870,
+  "api_calls": 11,
+  "input_tokens": 653722,
+  "output_tokens": 11417,
+  "first_call_input": 34137,
+  "last_call_input": 81965
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "keep",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "rename",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "rename",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C08": "Nothing asserts a search; the asserts would likely pass without the Tab.",
+  "C17": "The caret line is never checked."
+ }
+}
