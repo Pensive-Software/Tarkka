@@ -95,23 +95,24 @@ impl ChangesPanel {
     }
 
     /// Amends `commit` with what's staged and the message typed, after a warning when it's
-    /// pushed. Without a message, the button says so instead.
+    /// pushed. Without a message, the button says so instead. Says whether it answered with a
+    /// hint or a warning.
     pub(super) fn amend_typed(
         &mut self,
         commit: &Commit,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.message.read(cx).text().trim().is_empty() {
             window.focus(&self.message.focus_handle(cx), cx);
-            let notice = model::Notice::hint("Write a commit message first");
-            return self.show_notice(Control::Commit, notice, cx);
+            return self.hint_on_commit("Write a commit message first", cx);
         }
         if commit.pushed {
             self.open_popover(Rewrite::Amend, window, cx);
-        } else {
-            self.amend_now(commit, cx);
+            return true;
         }
+        self.amend_now(commit, cx);
+        false
     }
 
     /// Amends `commit` under the title typed, with the description it has.
