@@ -295,7 +295,11 @@ impl App {
 }
 
 /// The theme, keys and settings, set up as the app sets them up, on a computer whose home folder
-/// is `~`, as the samples' paths are written.
+/// is `~`, as the samples' paths are written, with motion reduced.
+///
+/// GPUI animations follow the real clock, not the test's. A click measures where its target is
+/// on one frame and lands on a later one, so a slow test run would see a button that grows or
+/// slides move out from under it.
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         theme::init(cx);
@@ -304,5 +308,6 @@ fn init(cx: &mut TestAppContext) {
             home: Some("~".into()),
             ..Desktop::default()
         });
+        cx.set_reduce_motion(true);
     });
 }
