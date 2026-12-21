@@ -97,7 +97,13 @@ impl RenderOnce for Toast {
                 .left(density.radius_lg)
                 .right(density.radius_lg)
                 .h(HAIRLINE)
-                .child(div().h_full().bg(hue).w(relative(left)))
+                .child(
+                    div()
+                        .debug_selector(|| "toast-timer".into())
+                        .h_full()
+                        .bg(hue)
+                        .w(relative(left)),
+                )
         });
         div()
             .id(self.id)

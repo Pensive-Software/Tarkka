@@ -244,15 +244,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // The terminal's tab closed 3 seconds ago, and Undo offered until its shell ends.
         mock_window::mock("root", "terminal_closed", |w, cx| {
             fn close(tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>) {
-                let terminals = Terminals::global(cx);
-                let set_clock = |seconds, cx: &mut Context<Tarkka>| {
-                    let as_of = fixtures::as_of() + Duration::from_secs(seconds);
-                    terminals.update(cx, |terminals, _| terminals.as_of = Some(as_of));
-                };
-                set_clock(0, cx);
                 main_view(tarkka, cx)
                     .update(cx, |main_view, cx| main_view.close_shown_tab(window, cx));
-                set_clock(3, cx);
+                Terminals::global(cx).update(cx, |terminals, cx| {
+                    terminals.closed_ago(Duration::from_secs(3), cx)
+                });
             }
             terminal(TabsMode::PerFile, close, w, cx)
         }),

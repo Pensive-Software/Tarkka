@@ -1,5 +1,5 @@
-//! Animations timed by the executor's clock, which a test moves, rather than the real clock GPUI's
-//! `with_animation` reads.
+//! Things that move over time, timed by the executor's clock, which a test moves, rather than the
+//! real clock GPUI's `with_animation` reads.
 
 use std::{panic::Location, time::Duration};
 
@@ -85,7 +85,7 @@ impl<E: IntoElement + 'static> Element for Animated<E> {
             cx.reduce_motion(),
         );
         if !done {
-            window.request_animation_frame();
+            draw_next_frame(window);
         }
         let element = self.element.take().expect("an element draws once");
         let value = (self.animation.easing)(progress);
@@ -117,6 +117,40 @@ impl<E: IntoElement + 'static> Element for Animated<E> {
     ) {
         element.paint(window, cx);
     }
+}
+
+/// The executor's time, for a view that draws something moving with it, such as how much of a
+/// toast's time is left. While `moving`, the view draws again next frame, further along.
+pub fn frame_time(moving: bool, window: &Window, cx: &App) -> Instant {
+    if moving {
+        draw_next_frame(window);
+    }
+    cx.background_executor().now()
+}
+
+/// Calls `step` with the executor's time once each frame is drawn, until it returns false, for
+/// something that moves outside any element, such as a scroll.
+pub fn each_frame(
+    window: &Window,
+    mut step: impl FnMut(Instant, &mut Window, &mut App) -> bool + 'static,
+) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the frame loop each_frame callers go through"
+    )]
+    window.on_next_frame(move |window, cx| {
+        if step(cx.background_executor().now(), window, cx) {
+            each_frame(window, step);
+        }
+    });
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "this is the frame loop Animate and frame_time go through"
+)]
+fn draw_next_frame(window: &Window) {
+    window.request_animation_frame();
 }
 
 /// How far through `animation` it is once `elapsed` has passed, before easing, and whether it has

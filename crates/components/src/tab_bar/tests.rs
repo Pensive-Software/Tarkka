@@ -188,6 +188,53 @@ fn a_tab_drags_into_another_bar(cx: &mut TestAppContext) {
     );
 }
 
+/// A bar of many tabs in a row too narrow to show them all.
+struct Crowded;
+
+impl Render for Crowded {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let tabs: Vec<Tab> = (0..12).map(|index| Tab::new(format!("{index}"))).collect();
+        div()
+            .w(px(240.))
+            .child(TabBar::new("crowded", tabs).on_drop(|_, _, _| {}))
+    }
+}
+
+#[gpui::test]
+fn a_tab_held_in_the_rows_fade_scrolls_it_by_the_executors_clock(cx: &mut TestAppContext) {
+    // So the rooms a drag makes open at once, and only the scroll moves the tabs.
+    cx.update(|cx| {
+        theme::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let (_, cx) = cx.add_window_view(|_, _| Crowded);
+    let first = cx.debug_bounds("tab:0").expect("the tab is drawn");
+    let row = cx
+        .debug_bounds("tab-bar-crowded")
+        .expect("the bar is drawn");
+    let fade = point(row.right() - px(4.), first.center().y);
+    cx.simulate_mouse_down(first.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        first.center() + point(px(5.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(fade, MouseButton::Left, Modifiers::none());
+    let left = |cx: &mut VisualTestContext| cx.debug_bounds("tab:0").expect("drawn").left();
+    let before = left(cx);
+    // One frame a tenth of a second on, which a frame-counted scroll would take as one step.
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let rem = cx.update(|window, _| window.rem_size());
+    let expected = SCROLL_SPEED.to_pixels(rem) * 0.1;
+    let scrolled = before - left(cx);
+    assert!(
+        (scrolled - expected).abs() < px(1.),
+        "scrolled {scrolled:?}, expected {expected:?}"
+    );
+}
+
 #[gpui::test]
 fn a_right_click_opens_the_menu(cx: &mut TestAppContext) {
     let (events, cx, second) = bar(cx, true);

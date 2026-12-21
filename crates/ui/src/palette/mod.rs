@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use components::{
     CommandPalette, ConfirmButton, ConfirmState, IconButton, IconName, KeyHint, PaletteEntry,
-    PaletteSection,
+    PaletteSection, after_layout,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
@@ -957,7 +957,10 @@ impl Render for PaletteView {
         // A row that asks may be anywhere in the list when its trash is pressed, so it's brought
         // into view once it's drawn.
         if self.asking.is_some() {
-            cx.on_next_frame(window, |palette, _, cx| palette.reveal_selected(cx));
+            let palette = cx.entity();
+            after_layout(window, move |_, cx| {
+                palette.update(cx, Self::reveal_selected)
+            });
         }
         let results = self.results(cx);
         let count = results
