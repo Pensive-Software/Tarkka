@@ -12,11 +12,12 @@ use web_time::Instant;
 /// Animates an element as GPUI's `with_animation` does, with the same durations and easing, but
 /// reads the time from `cx.background_executor().now()`. A test moves that clock itself, so it
 /// draws the same frames on every run. With motion reduced, a one-shot animation draws its
-/// end and a repeating one its start.
+/// end and a repeating one its start, unless it
+/// [ignores reduced motion](Animated::ignoring_reduced_motion).
 pub trait Animate: IntoElement + Sized + 'static {
     /// Draws the element through `animator` with the eased progress of `animation`, which starts
-    /// the first frame an element with `id` draws. Only the duration, easing and whether it
-    /// repeats are read.
+    /// the first frame an element with `id` draws, unless it [starts at](Animated::starting_at)
+    /// a time of its own. Only the duration, easing and whether it repeats are read.
     fn animate(
         self,
         id: impl Into<ElementId>,
@@ -32,6 +33,8 @@ pub trait Animate: IntoElement + Sized + 'static {
             element: Some(self),
             animation,
             animator: Box::new(animator),
+            start: None,
+            ignores_reduced_motion: false,
         }
     }
 }
@@ -44,6 +47,24 @@ pub struct Animated<E> {
     element: Option<E>,
     animation: Animation,
     animator: Box<dyn Fn(E, f32) -> E>,
+    start: Option<Instant>,
+    ignores_reduced_motion: bool,
+}
+
+impl<E> Animated<E> {
+    /// Starts the animation at `start`, a time from the executor's clock, rather than the first
+    /// frame it draws, for one that began before it was drawn, such as time running out.
+    pub fn starting_at(mut self, start: Instant) -> Self {
+        self.start = Some(start);
+        self
+    }
+
+    /// Keeps moving with motion reduced, for an animation that shows something, such as how much
+    /// time is left, rather than one that only eases a change.
+    pub fn ignoring_reduced_motion(mut self) -> Self {
+        self.ignores_reduced_motion = true;
+        self
+    }
 }
 
 impl<E: IntoElement + 'static> IntoElement for Animated<E> {
@@ -74,18 +95,24 @@ impl<E: IntoElement + 'static> Element for Animated<E> {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let now = cx.background_executor().now();
-        let global_id = global_id.expect("an animation has an id");
-        let start: Instant = window.with_element_state(global_id, |start, _| {
-            let start = start.unwrap_or(now);
-            (start, start)
+        let start = self.start.unwrap_or_else(|| {
+            let global_id = global_id.expect("an animation has an id");
+            window.with_element_state(global_id, |start, _| {
+                let start = start.unwrap_or(now);
+                (start, start)
+            })
         });
         let (progress, done) = progress(
             &self.animation,
             now.duration_since(start),
-            cx.reduce_motion(),
+            cx.reduce_motion() && !self.ignores_reduced_motion,
         );
         if !done {
-            draw_next_frame(window);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "this is the frame loop Animate's callers go through"
+            )]
+            window.request_animation_frame();
         }
         let element = self.element.take().expect("an element draws once");
         let value = (self.animation.easing)(progress);
@@ -119,15 +146,6 @@ impl<E: IntoElement + 'static> Element for Animated<E> {
     }
 }
 
-/// The executor's time, for a view that draws something moving with it, such as how much of a
-/// toast's time is left. While `moving`, the view draws again next frame, further along.
-pub fn frame_time(moving: bool, window: &Window, cx: &App) -> Instant {
-    if moving {
-        draw_next_frame(window);
-    }
-    cx.background_executor().now()
-}
-
 /// Calls `step` with the executor's time once each frame is drawn, until it returns false, for
 /// something that moves outside any element, such as a scroll.
 pub fn each_frame(
@@ -143,14 +161,6 @@ pub fn each_frame(
             each_frame(window, step);
         }
     });
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "this is the frame loop Animate and frame_time go through"
-)]
-fn draw_next_frame(window: &Window) {
-    window.request_animation_frame();
 }
 
 /// How far through `animation` it is once `elapsed` has passed, before easing, and whether it has

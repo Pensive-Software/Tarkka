@@ -3,12 +3,11 @@
 
 use std::time::Duration;
 
-use components::{NoticeList, NoticeRow, Tag, Toast, Tone, Tooltip, frame_time};
+use components::{NoticeList, NoticeRow, Tag, Toast, Tone, Tooltip};
 use gpui::{App, Context, Entity, Subscription, Window, div, prelude::*};
 use model::{Countdown, Notice, Notices, Origin, Severity};
 use settings::{AnySetting, Category, Choice, Control, Page, Setting, Settings};
 use theme::{ActiveTheme, dp};
-use web_time::Instant;
 
 use crate::{age::age, view_callback, view_callback_with};
 
@@ -75,10 +74,6 @@ impl Shown {
     /// Only an error folds into the badge, so only an error shows the time left until it does.
     fn shows_timer(&self) -> bool {
         self.notice.severity == Severity::Error
-    }
-
-    fn draining(&self) -> bool {
-        self.shows_timer() && !self.countdown.held()
     }
 }
 
@@ -186,7 +181,7 @@ impl NoticeOverlay {
         cx.notify();
     }
 
-    fn toast(&self, shown: &Shown, total: Duration, now: Instant, cx: &mut Context<Self>) -> Toast {
+    fn toast(&self, shown: &Shown, total: Duration, cx: &mut Context<Self>) -> Toast {
         let id = shown.id;
         let notice = &shown.notice;
         let toast = Toast::new(
@@ -209,9 +204,8 @@ impl NoticeOverlay {
         if !shown.shows_timer() {
             return toast;
         }
-        let left =
-            shown.countdown.left_at(now).as_secs_f32() / total.as_secs_f32().max(f32::EPSILON);
-        toast.timer(left.min(1.))
+        let countdown = &shown.countdown;
+        toast.timer(total, countdown.left(), countdown.running_since())
     }
 
     fn list(&self, cx: &mut Context<Self>) -> NoticeList {
@@ -248,8 +242,7 @@ impl NoticeOverlay {
 }
 
 /// Toasts drop in under the title bar at the top right. The list opens under the badge, and
-/// hides the toasts while it's open. A draining timer is drawn from the executor's clock each
-/// frame, which holds still in a mock and which a test moves.
+/// hides the toasts while it's open.
 impl Render for NoticeOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title_bar = cx.density().row_height + dp(12.);
@@ -264,11 +257,10 @@ impl Render for NoticeOverlay {
         if self.list_open {
             return corner.top(title_bar + dp(4.)).child(self.list(cx));
         }
-        let now = frame_time(self.toasts.iter().any(Shown::draining), window, cx);
         let toasts: Vec<Toast> = self
             .toasts
             .iter()
-            .map(|shown| self.toast(shown, total, now, cx))
+            .map(|shown| self.toast(shown, total, cx))
             .collect();
         corner.top(title_bar + dp(12.)).children(toasts)
     }
