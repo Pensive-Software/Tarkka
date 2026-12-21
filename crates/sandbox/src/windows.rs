@@ -207,12 +207,15 @@ fn derive_capability(name: &str) -> Result<Sid> {
         {
             return Err(io::Error::last_os_error().into());
         }
-        let copy = if count == 0 {
+        let copy = if count == 0 || sids.is_null() {
             Err(anyhow::anyhow!("Windows made no capability called {name}"))
         } else {
             Sid::copy(*sids)
         };
         for (array, len) in [(groups, group_count), (sids, count)] {
+            if array.is_null() {
+                continue;
+            }
             for index in 0..len as usize {
                 LocalFree(*array.add(index) as HLOCAL);
             }
@@ -446,7 +449,7 @@ fn allows(path: &Path, sid: &Sid, mask: u32, inherited: bool) -> Result<bool> {
         {
             for index in 0..info.AceCount {
                 let mut ace: *mut c_void = null_mut();
-                if GetAce(dacl, index, &mut ace) == 0 {
+                if GetAce(dacl, index, &mut ace) == 0 || ace.is_null() {
                     continue;
                 }
                 let header = &*(ace as *const ACE_HEADER);
