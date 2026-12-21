@@ -37,11 +37,16 @@ fn probe() {
 
 /// Runs [`probe`] in a sandbox with `policy`, and returns what it printed about each step.
 fn run_probe(policy: Policy, steps: &[String]) -> Vec<String> {
+    run_probe_reporting(policy, steps, &|_| {})
+}
+
+/// [`run_probe`], telling `report` how far setting up the sandbox has got.
+fn run_probe_reporting(policy: Policy, steps: &[String], report: Report<'_>) -> Vec<String> {
     let mut command = Command::new(std::env::current_exe().unwrap(), policy);
     command
         .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
         .env(PROBE, steps.join("|"));
-    let mut child = command.spawn().unwrap();
+    let mut child = command.spawn_reporting(report).unwrap();
     drop(child.stdin.take());
     let mut output = String::new();
     child
@@ -209,4 +214,31 @@ fn a_sandbox_with_network_reaches_it() {
     };
     let steps = [format!("connect {}", listener.local_addr().unwrap())];
     assert_eq!(run_probe(policy, &steps), ["connect worked"]);
+}
+
+/// Such as a JDK in Program Files, which only an administrator could write a grant into, so
+/// setting it up would otherwise be tried, and shown, each start.
+#[cfg(windows)]
+#[test]
+fn a_folder_every_app_container_may_read_is_lent_without_setting_it_up() {
+    let root = tempfile::tempdir().unwrap();
+    let windows = std::env::var_os("SystemRoot").unwrap();
+    let etc = Path::new(&windows).join(r"System32\drivers\etc");
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: vec![etc.clone()],
+        write: Vec::new(),
+        state: Some(root.path().join("state")),
+        network: false,
+    };
+    let steps = [step("read", &etc.join("hosts"))];
+    // The first start grants the probe's own executable, which every start is lent.
+    assert_eq!(run_probe(policy.clone(), &steps), ["read worked"]);
+    let reports = std::sync::Mutex::new(Vec::new());
+    let report = |fraction| reports.lock().unwrap().push(fraction);
+    assert_eq!(
+        run_probe_reporting(policy, &steps, &report),
+        ["read worked"]
+    );
+    assert_eq!(reports.into_inner().unwrap(), []);
 }

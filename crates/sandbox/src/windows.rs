@@ -129,6 +129,12 @@ impl Sid {
     }
 }
 
+/// ALL APPLICATION PACKAGES, S-1-15-2-1, which every AppContainer's process belongs to.
+fn all_packages() -> Sid {
+    // Revision 1, two sub-authorities, authority 15, then 2 and 1, little-endian.
+    Sid(vec![1, 2, 0, 0, 0, 0, 0, 15, 2, 0, 0, 0, 1, 0, 0, 0])
+}
+
 /// Held while a container is made, since a process started in one that another thread is still
 /// making fails as if its program weren't there.
 static MAKING: Mutex<()> = Mutex::new(());
@@ -251,7 +257,10 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<Vec<Sid>> {
         let (name, sid) = capability(path, access)?;
         let done = (policy.state.as_ref()).map(|state| state.join("grants").join(&name));
         let finished = done.as_ref().is_none_or(|done| done.exists());
-        if !finished || !allows(path, &sid, access.mask(), false)? {
+        // Such as a JDK in Program Files, which only an administrator could grant anything in.
+        let readable_already =
+            access == Access::Read && allows(path, &all_packages(), access.mask(), true)?;
+        if !readable_already && (!finished || !allows(path, &sid, access.mask(), false)?) {
             pending.push((path, access, sids.len(), done));
         }
         sids.push(sid);
