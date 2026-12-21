@@ -55,8 +55,11 @@ fn named(cli: &Runner<'_>, sha: &str) -> String {
     let at = |refs: &str| {
         // A remote's HEAD points at one of its branches, which is the name to show.
         let format = "--format=%(symref)\t%(refname:short)";
-        let listed = cli.git(&["for-each-ref", "--points-at", sha, format, refs]);
-        let listed = text(&listed.ok()?);
+        let listed = cli
+            .git(&["for-each-ref", "--points-at", sha, format, refs])
+            .ok()?;
+        // Not trimmed: a branch's line starts with the tab that tells it from a HEAD.
+        let listed = String::from_utf8_lossy(&listed);
         let mut branches = listed.lines().filter_map(|line| line.strip_prefix('\t'));
         branches.next().map(str::to_owned)
     };
