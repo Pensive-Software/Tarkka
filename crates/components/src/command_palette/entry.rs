@@ -4,13 +4,13 @@
 use std::{ops::Range, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Div, ElementId, FontWeight, HighlightStyle, SharedString,
-    Stateful, StyledText, div, ease_out_quint, prelude::*,
+    Animation, AnyElement, Div, ElementId, FontWeight, HighlightStyle, SharedString, Stateful,
+    StyledText, div, ease_out_quint, prelude::*,
 };
 use theme::{ColorRole, Density, Dp, IconSize, Theme, Typeset, dp, faded};
 
 use super::KeyHint;
-use crate::{Icon, IconName, Kbd};
+use crate::{Animate, Icon, IconName, Kbd};
 
 /// What sits at the start of a row.
 #[derive(Clone)]
@@ -413,7 +413,7 @@ pub(super) fn moving(row: Stateful<Div>, moving: Moving) -> AnyElement {
         None => row.into_any_element(),
         Some(Motion::Leaving(id)) => row
             .overflow_hidden()
-            .with_animation(id, Animation::new(FOLD), move |row, delta| {
+            .animate(id, Animation::new(FOLD), move |row, delta| {
                 let elapsed = FOLD.mul_f32(delta);
                 let folded = part(elapsed, Duration::ZERO, FOLD);
                 let faded = part(elapsed, Duration::ZERO, FADE);
@@ -423,7 +423,7 @@ pub(super) fn moving(row: Stateful<Div>, moving: Moving) -> AnyElement {
         Some(Motion::Arriving(id)) => {
             let total = PaletteEntry::ARRIVES_IN;
             row.overflow_hidden()
-                .with_animation(id, Animation::new(total), move |row, delta| {
+                .animate(id, Animation::new(total), move |row, delta| {
                     let elapsed = total.mul_f32(delta);
                     let opened = part(elapsed, ARRIVE_LAG, FOLD);
                     let shown = part(elapsed, ARRIVE_LAG, FADE);

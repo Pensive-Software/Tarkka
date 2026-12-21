@@ -5,13 +5,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, ElementId, FontWeight, Pixels, SharedString, Window, div,
-    ease_out_quint, prelude::*,
+    Animation, App, ElementId, FontWeight, Pixels, SharedString, Window, div, ease_out_quint,
+    prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, child_id, outcome,
+    Animate, Callback, Icon, IconName, OnClick as _, Spinner, Tone, callback, child_id, outcome,
     tooltip::text_tooltip,
     transition::{mix, transition},
 };
@@ -181,7 +181,7 @@ impl RenderOnce for ConfirmButton {
                 let icon = Icon::new(self.icon).size(icon_size);
                 match turning.clone() {
                     Some(id) => icon
-                        .with_animation(id, Animation::new(TURN), move |icon, delta| {
+                        .animate(id, Animation::new(TURN), move |icon, delta| {
                             icon.color(turned(delta).0)
                         })
                         .into_any_element(),
@@ -232,7 +232,7 @@ impl RenderOnce for ConfirmButton {
         }
         match turning {
             Some(id) => button
-                .with_animation(id, Animation::new(TURN), move |button, delta| {
+                .animate(id, Animation::new(TURN), move |button, delta| {
                     button.bg(turned(delta).1)
                 })
                 .into_any_element(),
@@ -338,7 +338,7 @@ fn label(
     }
     let total = LABEL_LAG + LABEL_SLIDE;
     let ease = ease_out_quint();
-    let label = label.with_animation(
+    let label = label.animate(
         child_id(id, format!("label-{generation}")),
         Animation::new(total),
         move |label, delta| {

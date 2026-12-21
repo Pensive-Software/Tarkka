@@ -5,12 +5,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, FontWeight, SharedString, Window,
-    deferred, div, ease_in_out, prelude::*, relative,
+    Animation, AnyElement, App, ElementId, FontWeight, SharedString, Window, deferred, div,
+    ease_in_out, prelude::*, relative,
 };
 use theme::{ActiveTheme, Dp, IconSize, dp};
 
-use crate::{Callback, Icon, IconName, OnClick as _, Tone, callback, child_id, outcome};
+use crate::{Animate, Callback, Icon, IconName, OnClick as _, Tone, callback, child_id, outcome};
 
 const TRACK: Dp = dp(56.);
 /// How long the sweep takes to cross the track.
@@ -112,7 +112,7 @@ impl RenderOnce for Activity {
                 .absolute()
                 .top_0()
                 .w(relative(SWEEP_LENGTH))
-                .with_animation(
+                .animate(
                     "sweep",
                     Animation::new(SWEEP).repeat().with_easing(ease_in_out),
                     |sweep, delta| {
@@ -179,7 +179,7 @@ impl RenderOnce for Activity {
                 // Holds still until the last of its time, then fades.
                 let still = 1. - FADE.as_secs_f32() / shown.as_secs_f32().max(FADE.as_secs_f32());
                 activity
-                    .with_animation(id, Animation::new(shown), move |activity, delta| {
+                    .animate(id, Animation::new(shown), move |activity, delta| {
                         activity.opacity(((1. - delta) / (1. - still)).min(1.))
                     })
                     .into_any_element()

@@ -3,13 +3,11 @@
 
 use std::{rc::Rc, time::Duration};
 
-use gpui::{
-    Animation, AnimationExt, App, ClickEvent, ElementId, Window, div, ease_out_quint, prelude::*,
-};
+use gpui::{Animation, App, ClickEvent, ElementId, Window, div, ease_out_quint, prelude::*};
 use theme::{ActiveTheme, Dp, dp};
 
 use crate::{
-    Callback,
+    Animate, Callback,
     transition::{mix, transition},
 };
 
@@ -78,13 +76,13 @@ impl RenderOnce for Toggle {
                 (off_knob, on_knob)
             };
             (
-                knob.with_animation(
+                knob.animate(
                     change.animation_id(&self.id, "knob"),
                     slide(),
                     move |knob, delta| knob.left(toward(delta)).bg(mix(start, end, delta)),
                 )
                 .into_any_element(),
-                fill.with_animation(
+                fill.animate(
                     change.animation_id(&self.id, "fill"),
                     slide(),
                     move |fill, delta| fill.w(fill_width(toward(delta))),

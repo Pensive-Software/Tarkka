@@ -6,12 +6,11 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, Div, ElementId, SharedString, Window, div, ease_out_quint,
-    prelude::*, relative,
+    Animation, App, Div, ElementId, SharedString, Window, div, ease_out_quint, prelude::*, relative,
 };
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, tooltip::text_tooltip, transition::transition};
+use crate::{Animate, Callback, Icon, IconName, tooltip::text_tooltip, transition::transition};
 
 /// How long each edge of the selection takes to reach a new option.
 const EDGE: Duration = Duration::from_millis(150);
@@ -159,7 +158,7 @@ impl RenderOnce for SegmentedControl {
                 (Some(from), Some(to)) if change.moved() => {
                     let total = EDGE + LAG;
                     let ease = ease_out_quint();
-                    pill.with_animation(
+                    pill.animate(
                         change.animation_id(&self.id, "selection"),
                         Animation::new(total),
                         move |pill, delta| {

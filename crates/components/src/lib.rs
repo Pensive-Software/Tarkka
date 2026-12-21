@@ -2,6 +2,7 @@
 
 mod action_menu;
 mod activity;
+mod animate;
 mod answer_buttons;
 mod breadcrumb;
 mod button;
@@ -68,6 +69,7 @@ use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 
 pub use action_menu::ActionMenu;
 pub use activity::Activity;
+pub use animate::{Animate, Animated};
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};

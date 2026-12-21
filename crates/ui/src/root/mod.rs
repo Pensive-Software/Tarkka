@@ -20,9 +20,9 @@ use std::{
     time::Duration,
 };
 
-use components::{Spinner, TitleBar, TitleBarProject, TrustDialog};
+use components::{Animate, Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
+    Animation, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
     PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
 };
 #[cfg(feature = "mocks")]
@@ -1021,7 +1021,7 @@ impl Tarkka {
 
 /// `element` fading in from clear the first time it draws.
 fn fade_in<E: Styled + IntoElement + 'static>(element: E, id: &'static str) -> impl IntoElement {
-    element.with_animation(id, Animation::new(FADE_IN), |element, delta| {
+    element.animate(id, Animation::new(FADE_IN), |element, delta| {
         element.opacity(delta)
     })
 }

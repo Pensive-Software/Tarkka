@@ -24,7 +24,8 @@ pub(crate) fn render_headless<V: Render>(
         HeadlessAppContext::with_platform(text_system(), Arc::new(assets::Assets), move || {
             Ok(renderer.take())
         });
-    // Animations follow the real clock, so a moving one would draw differently on every run.
+    // The executor's clock holds still here, so with motion on each animation would draw its
+    // first frame, such as a fade still clear. A mock shows where they settle.
     cx.update(|cx| {
         theme::init(cx);
         cx.set_reduce_motion(true);

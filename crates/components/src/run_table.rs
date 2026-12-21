@@ -5,12 +5,12 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, ElementId, Pixels, Point, SharedString,
-    Window, anchored, canvas, deferred, div, ease_in_out, point, prelude::*,
+    Animation, AnyElement, App, Bounds, ElementId, Pixels, Point, SharedString, Window, anchored,
+    canvas, deferred, div, ease_in_out, point, prelude::*,
 };
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use crate::{Callback, Card, Icon, IconName};
+use crate::{Animate, Callback, Card, Icon, IconName};
 
 /// How wide the Name column is. A field in it is as wide, less the row's inset.
 const NAME_WIDTH: f32 = 120.;
@@ -184,7 +184,7 @@ impl RenderOnce for RunTable {
             let Arrival { id, from, to, .. } = arrival;
             let slide = Animation::new(Self::SLIDE).with_easing(ease_in_out);
             let flying = anchored().position(from).child(copy);
-            let flying = flying.with_animation(id, slide, move |flying, delta| {
+            let flying = flying.animate(id, slide, move |flying, delta| {
                 flying.position(point(
                     from.x + (to.x - from.x) * delta,
                     from.y + (to.y - from.y) * delta,
