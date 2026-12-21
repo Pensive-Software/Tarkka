@@ -14,7 +14,11 @@
 //!   - `threads`: reads the file on disk from four threads at once, which each log.
 //!   - `thread-trap`: starts a thread that panics, and waits for it forever.
 //!   - `idle-thread`: starts a thread that waits forever, as an idle pool's do, and answers.
-//!   - `folders`: each folder it was lent beyond its own, with what's in it, one per line.
+//!   - `folders`: each folder it was lent beyond its own, with its kind and what's in it, one
+//!     per line, then the kinds turned off.
+//!   - `reopened`: the revision the file was opened at, and the one it's at.
+//! - Refuses a change that leaves the file starting with `diverge`, as a server whose copy went
+//!   wrong would.
 //! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`.
 //! - Gives a hint at the start of the span asked about, and one past the end of the file.
 //! - Colors bytes 0..2 as a keyword, plus a token overlapping it and one past the end.
@@ -22,8 +26,8 @@
 use std::{collections::HashMap, fs, thread};
 
 use plugin_protocol::{
-    CodeLens, Completion, Diagnostic, DocumentId, FileEdit, Hover, InlayHint, InlayHintKind,
-    Location, LogLevel, Reference, ServerId, Severity, Span, Token, TokenRole,
+    CodeLens, Completion, Diagnostic, DocumentId, Edit, FileEdit, Hover, InlayHint, InlayHintKind,
+    LentFolder, Location, LogLevel, Reference, ServerId, Severity, Span, Token, TokenRole,
     calls::{self, Handler},
     guest, host,
 };
@@ -42,7 +46,9 @@ struct Server {
     options: String,
     threads: u32,
     /// The folders `plugin.toml` asked for that it was lent.
-    folders: Vec<String>,
+    folders: Vec<LentFolder>,
+    /// The kinds turned off.
+    folders_off: Vec<String>,
     /// Each `files_changed` it heard.
     changes: Vec<String>,
 }
@@ -51,6 +57,8 @@ struct Document {
     path: String,
     text: String,
     revision: u64,
+    /// The revision it was opened at.
+    opened_at: u64,
     /// The revision its diagnostics were last published for.
     published: Option<u64>,
 }
@@ -83,6 +91,7 @@ impl Handler for Plugin {
             options,
             threads: call.threads,
             folders: call.folders,
+            folders_off: call.folders_off,
             changes: Vec::new(),
         });
         Ok(ServerId(0))
@@ -106,7 +115,8 @@ impl Handler for Plugin {
             Document {
                 path: call.path,
                 text: call.text,
-                revision: 0,
+                revision: call.revision,
+                opened_at: call.revision,
                 published: None,
             },
         );
@@ -146,13 +156,16 @@ impl Handler for Plugin {
         true
     }
 
-    fn change(&mut self, call: calls::Change) {
-        if let Some(document) = self.documents.get_mut(&call.document) {
-            for edit in &call.edits {
-                edit.apply(&mut document.text).unwrap();
-            }
-            document.revision = call.revision;
+    fn change(&mut self, call: calls::Change) -> Result<(), String> {
+        let document = self.documents.get_mut(&call.document).unwrap();
+        let mut text = document.text.clone();
+        Edit::apply_all(&call.edits, &mut text)?;
+        if text.starts_with("diverge") {
+            return Err("it went its own way".into());
         }
+        document.text = text;
+        document.revision = call.revision;
+        Ok(())
     }
 
     fn saved(&mut self, _: calls::Saved) {}
@@ -191,18 +204,23 @@ impl Handler for Plugin {
             work.report(Some("3 of 4".into()), Some(0.75));
             drop(work);
             "reported".into()
+        } else if text.starts_with("reopened") {
+            let document = &self.documents[&call.document];
+            format!("opened at {}, now {}", document.opened_at, document.revision)
         } else if text.starts_with("folders") {
-            (self.server().folders.iter())
+            let server = self.server();
+            (server.folders.iter())
                 .map(|folder| {
-                    let mut names: Vec<String> = match fs::read_dir(folder) {
+                    let mut names: Vec<String> = match fs::read_dir(&folder.guest) {
                         Ok(entries) => (entries.flatten())
                             .map(|entry| entry.file_name().to_string_lossy().into_owned())
                             .collect(),
                         Err(error) => vec![error.to_string()],
                     };
                     names.sort();
-                    format!("{folder}: {}", names.join(","))
+                    format!("{} {}: {}", folder.kind, folder.guest, names.join(","))
                 })
+                .chain([format!("off: {}", server.folders_off.join(","))])
                 .collect::<Vec<_>>()
                 .join("\n")
         } else if text.starts_with("changes") {

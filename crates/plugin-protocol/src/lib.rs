@@ -314,8 +314,11 @@ impl Hover {
     }
 }
 
-/// A change to a file: its bytes in `span` replaced with `text`. The span is in the text as the
-/// edits before it in the same change left it.
+/// A change to a file: its bytes in `span` replaced with `text`.
+///
+/// Edits come in lists, which every call reads the same way: each span is in the text as it was
+/// before any of them, and they're in order and don't overlap, so none moves another. Apply a
+/// list with [`Edit::apply_all`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Edit {
     pub span: Span,
@@ -323,8 +326,41 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// Applies it to `text`. A span that isn't in it, or doesn't fall between characters, means
-    /// the server's copy isn't the one Tarkka changed.
+    pub fn new(span: Span, text: impl Into<String>) -> Self {
+        Self {
+            span,
+            text: text.into(),
+        }
+    }
+
+    /// Applies `edits`, each of whose spans is in `text` as it was before any of them, to `text`.
+    /// Edits out of order, overlapping, or not between characters mean the copy isn't the one
+    /// they were made for, and `text` is left as it was.
+    pub fn apply_all(edits: &[Edit], text: &mut String) -> Result<(), String> {
+        let mut end = 0;
+        for edit in edits {
+            let range = edit.span.range();
+            if range.start < end
+                || range.start > range.end
+                || !text.is_char_boundary(range.start)
+                || !text.is_char_boundary(range.end)
+            {
+                return Err(format!(
+                    "an edit of {range:?} doesn't fit a text of {} bytes after the edits before it",
+                    text.len()
+                ));
+            }
+            end = range.end;
+        }
+        // From the last, so each span is still where it was.
+        for edit in edits.iter().rev() {
+            text.replace_range(edit.span.range(), &edit.text);
+        }
+        Ok(())
+    }
+
+    /// Applies it alone to `text`. A span that isn't in it, or doesn't fall between characters,
+    /// means the copy isn't the one it was made for.
     pub fn apply(&self, text: &mut String) -> Result<(), String> {
         let range = self.span.range();
         if range.start > range.end
@@ -378,14 +414,23 @@ impl Reference {
     }
 }
 
-/// Changes to one file. Unlike [`calls::Change`]'s, every span is in the text as it was before
-/// any of them, and they're in order and don't overlap.
+/// Changes to one file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileEdit {
     /// Relative to the worktree.
     pub path: String,
-    /// In Tarkka's copy of the file when it's open there, or else the file on disk.
+    /// In Tarkka's copy of the file when it's open there, or else the file on disk, as
+    /// [`Edit`] says lists are.
     pub edits: Vec<Edit>,
+}
+
+impl FileEdit {
+    pub fn new(path: impl Into<String>, edits: Vec<Edit>) -> Self {
+        Self {
+            path: path.into(),
+            edits,
+        }
+    }
 }
 
 /// What a completion is, which picks its icon.
@@ -421,8 +466,8 @@ pub struct Completion {
     pub documentation: Option<String>,
     /// What choosing it does: usually the word typed so far replaced with the name.
     pub edit: Edit,
-    /// Other changes to the same file, such as an import added. Like `edit`'s, their spans are
-    /// in the text as it was asked about, and none overlaps another or `edit`.
+    /// Other changes to the same file, such as an import added. With `edit`, they're a list as
+    /// [`Edit`] says, in the text as it was asked about, though `edit` can be anywhere in it.
     pub more_edits: Vec<Edit>,
     /// What the list sorts by, when not `label`.
     pub sort_text: Option<String>,
@@ -474,6 +519,15 @@ pub enum LensAction {
     References { offset: u32 },
     /// Goes to a place, such as the method a lens says this one overrides.
     GoTo(Location),
+}
+
+impl LensAction {
+    /// Lists the references to the symbol at `offset`.
+    pub fn references(offset: usize) -> Self {
+        Self::References {
+            offset: wire(offset),
+        }
+    }
 }
 
 /// A line of text the editor shows above a line of code, such as "3 usages".
@@ -543,6 +597,16 @@ impl Token {
     pub fn new(span: Span, role: TokenRole) -> Self {
         Self { span, role }
     }
+}
+
+/// A folder lent to a server for a `[[folder]]` in `plugin.toml`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LentFolder {
+    /// The kind the manifest asked for, such as `jdks`.
+    pub kind: String,
+    /// Where the server sees it: the manifest's `guest`, or, for a kind with many, such as
+    /// `jdks`, a folder in it named for each, such as `/jdks/jdk-21.0.2`.
+    pub guest: String,
 }
 
 /// One of a server's options, as `plugin.toml` declares them.
@@ -639,10 +703,12 @@ pub mod calls {
             options: Vec<OptionValue>,
             /// How many threads the server can keep busy: the machine's cores.
             threads: u32,
-            /// Where it sees each folder lent for the `[[folder]]`s `plugin.toml` asks for, such
-            /// as `/jdks/jdk-21.0.2`. A kind the user turned off, or with none on this machine,
-            /// lends nothing.
-            folders: Vec<String>,
+            /// Each folder lent for the `[[folder]]`s `plugin.toml` asks for. A kind with none on
+            /// this machine lends nothing.
+            folders: Vec<LentFolder>,
+            /// The kinds `plugin.toml` asks for that the user turned off in Settings, which lend
+            /// nothing either.
+            folders_off: Vec<String>,
         } -> Result<ServerId, String>;
 
         /// Files in the worktree may have changed on disk, as by a checkout or another editor:
@@ -662,24 +728,28 @@ pub mod calls {
         } -> ();
 
         /// Opens the file at `path` in `language`, a language registry ID such as `java`, with
-        /// `text` as the server's copy until it's closed. This is revision 0.
+        /// `text` as the server's copy until it's closed. `revision` is 0, unless Tarkka is
+        /// opening it again after a [`Change`] didn't fit.
         open => Open {
             server: ServerId,
             path: String,
             language: String,
             text: String,
+            revision: u64,
         } -> Result<DocumentId, String>;
 
         /// Does a step of background work, saying whether more is waiting. Tarkka stops calling
         /// it when it says no, until its next call.
         work => Work { server: ServerId } -> bool;
 
-        /// Changes the server's copy of a file to its `revision`, by applying `edits` in order.
+        /// Changes the server's copy of a file to its `revision`, by applying `edits`, a list as
+        /// [`Edit`] says. When they don't fit its copy, the server says why, and Tarkka closes
+        /// the file and opens it again with its whole text.
         change => Change {
             document: DocumentId,
             revision: u64,
             edits: Vec<Edit>,
-        } -> ();
+        } -> Result<(), String>;
 
         /// The file on disk now matches the server's copy.
         saved => Saved { document: DocumentId } -> ();

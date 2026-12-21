@@ -56,6 +56,8 @@ pub const DATA: &str = "plugin-data";
 pub(crate) const COMPILED: &str = "plugin-modules";
 /// Where, in the folder Tarkka installs servers in, it keeps what it set up for sandboxes.
 pub const SANDBOX: &str = "sandbox";
+/// What starts the IDs of the work a plugin reports.
+pub(crate) const PLUGIN_PROGRESS: &str = "plugin:";
 /// Versions of each file kept for diagnostics that arrive for one before the latest.
 const VERSIONS_KEPT: usize = 8;
 
@@ -217,10 +219,9 @@ impl PluginServers {
         };
         let worktree = worktree.to_path_buf();
         let id = &found.plugin.manifest.id;
-        let folders_on: Vec<_> = (found.plugin.manifest.folders.iter())
-            .filter(|folder| !self.folders_off.contains(&(id.clone(), folder.kind)))
+        let (folders_on, folders_off): (Vec<_>, Vec<_>) = (found.plugin.manifest.folders.iter())
             .cloned()
-            .collect();
+            .partition(|folder| !self.folders_off.contains(&(id.clone(), folder.kind)));
         let places = self.places();
         let options: Vec<_> = options
             .iter()
@@ -234,7 +235,7 @@ impl PluginServers {
         let spawned = thread::Builder::new()
             .name(format!("{name} plugin"))
             .spawn(move || {
-                let lent = lend(&places, &folders_on);
+                let lent = lend(&places, &folders_on, &folders_off);
                 match start(
                     &host,
                     &found,
@@ -277,7 +278,7 @@ fn start(
     found: &PluginServer,
     worktree: &Path,
     folder: Option<&Path>,
-    lent: Vec<Mount>,
+    lent: Lent,
     options: Vec<protocol::OptionValue>,
     progress: ProgressSender,
 ) -> Result<Ready> {
@@ -304,8 +305,7 @@ fn start(
             writable: true,
         });
     }
-    let folders = lent.iter().map(|mount| mount.guest.clone()).collect();
-    mounts.extend(lent);
+    mounts.extend(lent.mounts);
     let (stopped, stopped_receiver) = oneshot::channel();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
@@ -337,7 +337,8 @@ fn start(
         id: server.id.clone(),
         options,
         threads: u32::try_from(threads).unwrap_or(u32::MAX),
-        folders,
+        folders: lent.folders,
+        folders_off: lent.off,
     });
     let id = match started {
         Ok(Ok(id)) => id,
@@ -385,16 +386,37 @@ fn start(
     Ok((server, started, receiver, shared))
 }
 
-/// Each folder in `places` of a kind `requests` asks for, read-only, where the request says.
-fn lend(places: &Places, requests: &[FolderRequest]) -> Vec<Mount> {
-    let mut lent = Vec::new();
-    for request in requests {
+/// The folders lent to a server for its plugin's `[[folder]]`s, and how it's told of them.
+struct Lent {
+    mounts: Vec<Mount>,
+    folders: Vec<protocol::LentFolder>,
+    /// The kinds turned off.
+    off: Vec<String>,
+}
+
+/// Each folder in `places` of a kind `on` asks for, read-only, where the request says, and none
+/// of the kinds `off` asks for.
+fn lend(places: &Places, on: &[FolderRequest], off: &[FolderRequest]) -> Lent {
+    let mut lent = Lent {
+        mounts: Vec::new(),
+        folders: Vec::new(),
+        off: off
+            .iter()
+            .map(|folder| folder.kind.key().to_owned())
+            .collect(),
+    };
+    for request in on {
         for found in places.find(request.kind) {
-            lent.push(Mount {
-                guest: match found.name {
-                    Some(name) => format!("{}/{name}", request.guest),
-                    None => request.guest.clone(),
-                },
+            let guest = match found.name {
+                Some(name) => format!("{}/{name}", request.guest),
+                None => request.guest.clone(),
+            };
+            lent.folders.push(protocol::LentFolder {
+                kind: request.kind.key().to_owned(),
+                guest: guest.clone(),
+            });
+            lent.mounts.push(Mount {
+                guest,
                 host: found.path,
                 writable: false,
             });
@@ -554,10 +576,14 @@ impl Shared {
         SetupProgress::new(&self.progress)
     }
 
-    /// The work `id` names, as it is now, or `None` when it's done.
+    /// The work the plugin calls `id`, as it is now, or `None` when it's done. Its IDs are kept
+    /// apart from Tarkka's own, such as [`SetupProgress::ID`], so it can't end Tarkka's work.
     pub(crate) fn progress(&self, id: String, progress: Option<ServerProgress>) {
         self.progress
-            .unbounded_send(ProgressUpdate { id, progress })
+            .unbounded_send(ProgressUpdate {
+                id: format!("{PLUGIN_PROGRESS}{id}"),
+                progress,
+            })
             .ok();
     }
 
@@ -630,14 +656,16 @@ impl LanguageSession for PluginSession {
                 },
             );
         }
-        let (path, language, contents) =
-            (key.clone(), language.to_owned(), text.rope().to_string());
+        let (path, contents) = (key.clone(), text.rope().to_string());
+        let language = language.to_owned();
+        let file_language = language.clone();
         let call: Call = Box::new(move |server: &mut Server| {
             let opened = server.instance.call(calls::Open {
                 server: server.id,
                 path: path.clone(),
                 language,
                 text: contents,
+                revision: 0,
             })?;
             match opened {
                 Ok(document) => {
@@ -652,6 +680,7 @@ impl LanguageSession for PluginSession {
             .map_err(|_| anyhow!("the server stopped"))?;
         let file = PluginFile {
             path: key,
+            language: file_language,
             revision: 0,
             latest: text,
             sender: self.sender.clone(),
@@ -718,6 +747,7 @@ pub(crate) fn edit(old: &Rope, new: &Rope) -> protocol::Edit {
 /// A file open in a plugin's server.
 struct PluginFile {
     path: String,
+    language: String,
     revision: u64,
     latest: TextSnapshot,
     sender: std_mpsc::Sender<Message>,
@@ -808,14 +838,41 @@ impl SessionFile for PluginFile {
                 file.versions.pop_front();
             }
         }
-        self.call(move |instance, document| match document {
-            Some(document) => instance.call(calls::Change {
+        let (path, language) = (self.path.clone(), self.language.clone());
+        let change: Call = Box::new(move |server: &mut Server| {
+            let Some(&document) = server.documents.get(&path) else {
+                return Ok(());
+            };
+            let changed = server.instance.call(calls::Change {
                 document,
                 revision,
                 edits: vec![edit],
-            }),
-            None => Ok(()),
-        })
+            })?;
+            let Err(reason) = changed else {
+                return Ok(());
+            };
+            // Its copy isn't Tarkka's, so it gets Tarkka's whole.
+            eprintln!("A plugin's server lost track of {path}, so it's opened again: {reason}");
+            server.documents.remove(&path);
+            server.instance.call(calls::Close { document })?;
+            let opened = server.instance.call(calls::Open {
+                server: server.id,
+                path: path.clone(),
+                language,
+                text: text.rope().to_string(),
+                revision,
+            })?;
+            match opened {
+                Ok(document) => {
+                    server.documents.insert(path, document);
+                }
+                Err(error) => eprintln!("Couldn't open {path} in a plugin's server: {error}"),
+            }
+            Ok(())
+        });
+        self.sender
+            .send(Message::Call(change))
+            .map_err(|_| anyhow!("the server stopped"))
     }
 
     fn saved(&mut self) -> Result<()> {

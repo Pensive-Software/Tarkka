@@ -20,6 +20,7 @@ fn start_idle_thread(instance: &mut Instance) {
             options: Vec::new(),
             threads: 1,
             folders: Vec::new(),
+            folders_off: Vec::new(),
         })
         .unwrap()
         .unwrap();
@@ -30,6 +31,7 @@ fn start_idle_thread(instance: &mut Instance) {
             path: "a.rs".into(),
             language: "rust".into(),
             text: "idle-thread".into(),
+            revision: 0,
         })
         .unwrap()
         .unwrap();
@@ -111,6 +113,7 @@ fn a_host_ends_when_tarkka_goes_away() {
         options: Vec::new(),
         threads: 1,
         folders: Vec::new(),
+        folders_off: Vec::new(),
     }));
     write_frame(&mut input, &ToHost::Call, &start).unwrap();
     // It logs as it starts, which Tarkka answers.

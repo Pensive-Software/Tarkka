@@ -13,7 +13,9 @@ impl calls::Handler for Echo {
     fn work(&mut self, _: calls::Work) -> bool {
         true
     }
-    fn change(&mut self, _: calls::Change) {}
+    fn change(&mut self, _: calls::Change) -> Result<(), String> {
+        Ok(())
+    }
     fn saved(&mut self, _: calls::Saved) {}
     fn close(&mut self, _: calls::Close) {}
     fn hover(&mut self, call: calls::Hover) -> Result<Option<Hover>, String> {
@@ -54,20 +56,15 @@ impl calls::Handler for Echo {
         if call.name == "class" {
             return Err("class is a keyword".into());
         }
-        Ok(vec![FileEdit {
-            path: "A.java".into(),
-            edits: vec![Edit {
-                span: Span::new(0, 3),
-                text: call.name,
-            }],
-        }])
+        Ok(vec![FileEdit::new(
+            "A.java",
+            vec![Edit::new(Span::new(0, 3), call.name)],
+        )])
     }
     fn code_lenses(&mut self, call: calls::CodeLenses) -> Result<Vec<CodeLens>, String> {
         let offset = call.span.start as usize;
         Ok(vec![
-            CodeLens::new(offset, "2 usages").with_action(LensAction::References {
-                offset: call.span.start,
-            }),
+            CodeLens::new(offset, "2 usages").with_action(LensAction::references(offset)),
             CodeLens::new(offset, "Overrides")
                 .with_action(LensAction::GoTo(Location::new("Base.java", 9))),
         ])
@@ -89,7 +86,11 @@ fn a_call_is_answered_with_its_own_reply() {
             value: "21".into(),
         }],
         threads: 16,
-        folders: vec!["/jdks/jdk-21".into()],
+        folders: vec![LentFolder {
+            kind: "jdks".into(),
+            guest: "/jdks/jdk-21".into(),
+        }],
+        folders_off: vec!["maven-repository".into()],
     });
     assert_eq!(started, Err("java".into()));
     let hover = round_trip(calls::Hover {
@@ -198,4 +199,34 @@ fn the_editor_s_calls_cross_with_what_they_say() {
             &Some(LensAction::GoTo(Location::new("Base.java", 9))),
         ]
     );
+}
+
+#[test]
+fn a_list_of_edits_is_applied_as_each_was_made_on_the_text_before_them() {
+    let edits = [
+        Edit::new(Span::new(0, 1), "That"),
+        Edit::new(Span::new(5, 5), "really "),
+        Edit::new(Span::new(7, 10), "car"),
+    ];
+    let mut text = "A is a cat".to_owned();
+    Edit::apply_all(&edits, &mut text).unwrap();
+    assert_eq!(text, "That is really a car");
+    for wrong in [
+        // Out of order.
+        vec![
+            Edit::new(Span::new(5, 6), "x"),
+            Edit::new(Span::new(0, 1), "y"),
+        ],
+        // Overlapping.
+        vec![
+            Edit::new(Span::new(0, 3), "x"),
+            Edit::new(Span::new(2, 4), "y"),
+        ],
+        // Past the end.
+        vec![Edit::new(Span::new(9, 20), "x")],
+    ] {
+        let mut text = "A is a cat".to_owned();
+        assert!(Edit::apply_all(&wrong, &mut text).is_err(), "{wrong:?}");
+        assert_eq!(text, "A is a cat");
+    }
 }

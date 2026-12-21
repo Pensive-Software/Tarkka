@@ -202,13 +202,14 @@ fn a_server_reads_the_folders_its_plugin_asks_for_unless_they_are_turned_off() {
     };
     assert_eq!(
         folders(&fixture),
-        "/jdks/jdk-21: bin,release\n/jdks/jdk-25: bin,release\n/m2: org"
+        "jdks /jdks/jdk-21: bin,release\njdks /jdks/jdk-25: bin,release\n\
+         maven-repository /m2: org\noff: "
     );
     let off = FoldersOff::from([("test-plugin".to_owned(), "maven-repository".to_owned())]);
     fixture.servers.set_folders_off(&off);
     assert_eq!(
         folders(&fixture),
-        "/jdks/jdk-21: bin,release\n/jdks/jdk-25: bin,release"
+        "jdks /jdks/jdk-21: bin,release\njdks /jdks/jdk-25: bin,release\noff: maven-repository"
     );
 }
 
@@ -262,6 +263,8 @@ fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
         })
     };
     assert_eq!(begun.progress, indexing(None, None));
+    // Kept apart from Tarkka's own, such as setting up the sandbox.
+    assert!(begun.id.starts_with(PLUGIN_PROGRESS), "{}", begun.id);
     let reported = next();
     assert_eq!(reported.id, begun.id);
     assert_eq!(reported.progress, indexing(Some("3 of 4"), Some(0.75)));
@@ -492,4 +495,17 @@ fn a_change_sends_only_what_differs_between_whole_characters() {
         edit.apply(&mut applied).unwrap();
         assert_eq!(applied, new);
     }
+}
+
+#[test]
+fn a_file_whose_change_did_not_fit_is_opened_again_whole() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let (mut file, _events) = open(session.as_ref(), "src/main.rs", &snapshot(&source, 0, "a"));
+    let hover = |file: &dyn SessionFile| block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+    file.change(snapshot(&source, 1, "diverged")).unwrap();
+    file.change(snapshot(&source, 2, "reopened")).unwrap();
+    assert_eq!(hover(file.as_ref()), "opened at 1, now 2");
+    assert!(session.is_running());
 }
