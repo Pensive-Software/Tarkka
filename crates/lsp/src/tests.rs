@@ -205,6 +205,11 @@ fn a_folder_is_removed_once_what_it_is_for_is_gone() {
         }
     }
     std::fs::write(targets.join("of-gone.lock"), "staged").unwrap();
+    // As earlier versions recorded it, in the folder.
+    let old = targets.join("old-gone");
+    std::fs::create_dir_all(&old).unwrap();
+    let gone = folder.path().join("gone too");
+    std::fs::write(old.join("worktree"), gone.to_str().unwrap()).unwrap();
     policy::prune(&targets);
     let mut left: Vec<_> = std::fs::read_dir(&targets)
         .unwrap()
@@ -266,14 +271,24 @@ fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
     session.files_changed(None);
     std::fs::write(worktree.join("Cargo.lock"), "second").unwrap();
     session.files_changed(Some(&[PathBuf::from("Cargo.lock")]));
-
-    assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
-    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "second");
+    reloaded_with(&mut peer, &copy, "second");
 
     // As a pull does, without the window coming back to the front.
     std::fs::write(worktree.join("Cargo.lock"), "third").unwrap();
-    assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
-    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "third");
+    reloaded_with(&mut peer, &copy, "third");
+}
+
+/// Waits for the server to be asked to load its workspace again with `copy` holding `locked`.
+fn reloaded_with(peer: &mut Peer, copy: &Path, locked: &str) {
+    for _ in 0..10 {
+        assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
+        // The copy is written before the server's asked, though an ask from before may come
+        // first.
+        if std::fs::read_to_string(copy).unwrap() == locked {
+            return;
+        }
+    }
+    panic!("the copy never held {locked}");
 }
 
 #[cfg(unix)]

@@ -68,8 +68,9 @@ pub struct PluginServers {
     servers: Vec<PluginServer>,
     /// How to start the process each server runs in.
     host: Option<HostCommand>,
-    /// The kinds of folder the user turned off, by plugin ID.
-    folders_off: BTreeSet<(String, FolderKind)>,
+    /// The kinds of folder the user turned off, by plugin ID, once Settings has said. Until
+    /// then no folder is lent, as one the user turned off might be.
+    folders_off: Option<BTreeSet<(String, FolderKind)>>,
     /// Where folders are looked for, when not this machine's own places.
     places: Option<Places>,
 }
@@ -172,14 +173,16 @@ impl PluginServers {
     }
 
     /// Lends no folder of the kinds `off` names to servers that start from now on. A kind it
-    /// doesn't know is left out.
+    /// doesn't know is left out. Until it's first called, no folder is lent at all.
     pub fn set_folders_off(&mut self, off: &FoldersOff) {
-        self.folders_off = (off.iter())
-            .filter_map(|(plugin, key)| {
-                let kind = FolderKind::ALL.into_iter().find(|kind| kind.key() == key)?;
-                Some((plugin.clone(), kind))
-            })
-            .collect();
+        self.folders_off = Some(
+            (off.iter())
+                .filter_map(|(plugin, key)| {
+                    let kind = FolderKind::ALL.into_iter().find(|kind| kind.key() == key)?;
+                    Some((plugin.clone(), kind))
+                })
+                .collect(),
+        );
     }
 
     fn places(&self) -> Places {
@@ -219,9 +222,14 @@ impl PluginServers {
         };
         let worktree = worktree.to_path_buf();
         let id = &found.plugin.manifest.id;
-        let (folders_on, folders_off): (Vec<_>, Vec<_>) = (found.plugin.manifest.folders.iter())
-            .cloned()
-            .partition(|folder| !self.folders_off.contains(&(id.clone(), folder.kind)));
+        let (folders_on, folders_off): (Vec<_>, Vec<_>) = match &self.folders_off {
+            Some(off) => (found.plugin.manifest.folders.iter())
+                .cloned()
+                .partition(|folder| !off.contains(&(id.clone(), folder.kind))),
+            // Settings says which are off once it has found them all, which can take a moment
+            // as Tarkka starts.
+            None => (Vec::new(), Vec::new()),
+        };
         let places = self.places();
         let options: Vec<_> = options
             .iter()
@@ -658,6 +666,9 @@ impl LanguageSession for PluginSession {
         let Some(key) = path.to_str().map(|path| path.replace('\\', "/")) else {
             bail!("{} isn't valid UTF-8", path.display());
         };
+        if text.rope().len_bytes() > process::MAX_TEXT {
+            bail!("{key} is too large for a plugin's server");
+        }
         let (events, receiver) = mpsc::unbounded();
         let revision = {
             let mut state = self.shared.state();

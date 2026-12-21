@@ -203,6 +203,9 @@ fn a_server_reads_the_folders_its_plugin_asks_for_unless_they_are_turned_off() {
         let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
         block_on(file.hover(0)).unwrap().value.unwrap().markdown
     };
+    // Until Settings says which kinds are off, none is lent, as it might be.
+    assert_eq!(folders(&fixture), "off: ");
+    fixture.servers.set_folders_off(&FoldersOff::new());
     assert_eq!(
         folders(&fixture),
         "jdks /jdks/jdk-21: bin,release\njdks /jdks/jdk-25: bin,release\n\

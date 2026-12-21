@@ -40,6 +40,9 @@ const TOKENS_IN_FILE: &str = "textDocument/semanticTokens/full";
 /// How long a server's output has to end after its process does, before the session stops
 /// waiting for it.
 const OUTPUT_ENDS: Duration = Duration::from_secs(1);
+/// How long the worktree's lockfile must be left alone before it's copied, so a checkout that
+/// writes it in parts isn't copied half written.
+const LOCKFILE_STILL: Duration = Duration::from_millis(200);
 
 pub(crate) struct Session {
     inner: Arc<Inner>,
@@ -197,13 +200,21 @@ impl Session {
                         ask.send(()).ok();
                     }
                 });
+                // It may have changed while the server's sandbox was set up, before the watch.
+                ask.send(()).ok();
                 let copying = inner.clone();
                 thread::Builder::new()
                     .name(format!("{label} lockfile"))
                     .spawn(move || {
                         // Ends once the session's dropped, with the watch.
                         while asked.recv().is_ok() {
-                            while asked.try_recv().is_ok() {}
+                            loop {
+                                match asked.recv_timeout(LOCKFILE_STILL) {
+                                    Ok(()) => {}
+                                    Err(std_mpsc::RecvTimeoutError::Timeout) => break,
+                                    Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
+                                }
+                            }
                             if matches!(lockfile.refresh(), Ok(true)) {
                                 copying.reload_workspace();
                             }

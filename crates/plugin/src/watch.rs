@@ -20,6 +20,10 @@ const QUIET: Duration = Duration::from_millis(200);
 /// writes its log in it all the time.
 const LONGEST: Duration = Duration::from_secs(2);
 
+/// The longest when it can't tell what changed, as during a large build, where sending sooner
+/// would only have the server check everything again and again.
+const LONGEST_UNKNOWN: Duration = Duration::from_secs(30);
+
 /// More changes than this at once are sent as "anything may have changed", which a server checks
 /// as cheaply as it can, rather than as a list too long to be worth sending.
 const MOST: usize = 10_000;
@@ -58,7 +62,12 @@ pub(crate) fn watch(
                     if add(&roots, event, &mut paths) {
                         still_from = Instant::now();
                     }
-                    let until = (still_from + QUIET).min(started + LONGEST);
+                    let longest = if paths.is_some() {
+                        LONGEST
+                    } else {
+                        LONGEST_UNKNOWN
+                    };
+                    let until = (still_from + QUIET).min(started + longest);
                     match received.recv_timeout(until.saturating_duration_since(Instant::now())) {
                         Ok(next) => event = next,
                         Err(RecvTimeoutError::Timeout) => break,

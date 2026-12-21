@@ -23,6 +23,7 @@ use std::{
     env,
     ffi::OsString,
     fs,
+    io::Read as _,
     path::{Path, PathBuf},
     sync::Mutex,
     thread,
@@ -31,7 +32,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use plugin::SANDBOX;
-use sandbox::{Command, Policy, link_folder, path_key};
+use sandbox::{Command, Policy, link_folder, own_folder, path_key};
 
 use crate::servers::{ServerCommand, ServerKind};
 
@@ -114,6 +115,7 @@ fn rust(
     // Not every repository's, so what one pull request's build script plants there, such as a
     // `rustc-wrapper` in its `config.toml`, can't reach another repository.
     let home = shared.join("cargo-home");
+    own_folder(&home)?;
     // rustup's proxies, so `cargo` and `rustc` follow the worktree's `rust-toolchain.toml`.
     if let Some(bin) = from_env("CARGO_HOME", ".cargo")
         .map(|cargo| cargo.join("bin"))
@@ -162,7 +164,7 @@ pub(crate) const RECORD: &str = "of";
 fn record(folders: &Path, of: &Path) -> Result<PathBuf> {
     let key = path_key(of);
     let folder = folders.join(&key);
-    fs::create_dir_all(&folder).with_context(|| format!("Couldn't make {}", folder.display()))?;
+    own_folder(&folder)?;
     if let Some(path) = of.to_str() {
         let record = folders.join(format!("{key}.{RECORD}"));
         fs::write(&record, path).with_context(|| format!("Couldn't write {}", record.display()))?;
@@ -216,7 +218,13 @@ pub(crate) fn prune(folders: &Path) {
             continue;
         };
         let record = folders.join(format!("{name}.{RECORD}"));
-        let Ok(of) = fs::read_to_string(&record) else {
+        // Earlier versions kept it in the folder, where the worst a sandbox can do with it is
+        // have its own folder removed.
+        let of = fs::read_to_string(&record).ok().or_else(|| {
+            let old = read_file_itself(&entry.path().join("worktree"))?;
+            String::from_utf8(old).ok()
+        });
+        let Some(of) = of else {
             continue;
         };
         if gone(Path::new(&of)) {
@@ -279,8 +287,7 @@ impl Lockfile {
             .copied
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let is_file = fs::symlink_metadata(&self.source).is_ok_and(|found| found.is_file());
-        let Some(locked) = is_file.then(|| fs::read(&self.source).ok()).flatten() else {
+        let Some(locked) = read_file_itself(&self.source) else {
             return Ok(false);
         };
         if copied.as_ref() == Some(&locked) {
@@ -288,6 +295,13 @@ impl Lockfile {
         }
         fs::write(&self.staging, &locked)
             .with_context(|| format!("Couldn't write {}", self.staging.display()))?;
+        if let Some(folder) = self.copy.parent() {
+            own_folder(folder)?;
+        }
+        // A folder a sandbox put in its place would keep it from being replaced.
+        if fs::symlink_metadata(&self.copy).is_ok_and(|found| found.is_dir()) {
+            fs::remove_dir_all(&self.copy).ok();
+        }
         // Replaces whatever is at the copy, a link included, rather than following it.
         fs::rename(&self.staging, &self.copy)
             .with_context(|| format!("Couldn't write {}", self.copy.display()))?;
@@ -316,6 +330,24 @@ impl Lockfile {
         watcher.watch(folder, RecursiveMode::NonRecursive).ok()?;
         Some(watcher)
     }
+}
+
+/// The bytes of the file at `path`, unless it's a link, which isn't followed, or not a file.
+fn read_file_itself(path: &Path) -> Option<Vec<u8>> {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    // FILE_FLAG_OPEN_REPARSE_POINT, which opens a link rather than what it leads to.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+    let mut file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// Tells Cargo and rustc where Visual Studio's linker and libraries are, which they can't find

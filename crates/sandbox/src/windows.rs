@@ -48,7 +48,7 @@ use windows_sys::Win32::{
     Storage::FileSystem::{
         CreateFileW, DELETE, FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, WRITE_DAC,
     },
     System::{
         Console::{GetStdHandle, STD_ERROR_HANDLE},
@@ -253,7 +253,7 @@ const SAMPLED_EVERY: Duration = Duration::from_millis(250);
 /// Tarkka was closed while it ran, is done again.
 ///
 /// Also returns what it couldn't let the sandbox read, as only an administrator may change who
-/// reads it, which the state records too, so it isn't tried again at each start.
+/// reads it. That's checked again at each start, cheaply, before anything is counted.
 fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathBuf>)> {
     let _granting = GRANTING.lock().unwrap_or_else(|error| error.into_inner());
     let wanted = (policy.read.iter().map(|path| (path, Access::Read)))
@@ -261,17 +261,19 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathB
     let (mut sids, mut pending, mut unreadable) = (Vec::new(), Vec::new(), Vec::new());
     for (path, access) in wanted {
         let (name, sid) = capability(path, access)?;
-        let grants = (policy.state.as_ref()).map(|state| state.join("grants"));
-        let done = grants.as_ref().map(|grants| grants.join(&name));
-        let refused = grants.map(|grants| grants.join("refused").join(&name));
+        let done = (policy.state.as_ref()).map(|state| state.join("grants").join(&name));
         let finished = done.as_ref().is_none_or(|done| done.exists());
         // Such as a JDK in Program Files, which only an administrator could grant anything in.
         let readable_already =
             access == Access::Read && allows(path, &all_packages(), access.mask(), true)?;
-        if refused.as_ref().is_some_and(|refused| refused.exists()) && !readable_already {
-            unreadable.push(path.clone());
-        } else if !readable_already && (!finished || !allows(path, &sid, access.mask(), false)?) {
-            pending.push((path, access, sids.len(), Records { done, refused }));
+        let granted = readable_already || (finished && allows(path, &sid, access.mask(), false)?);
+        if !granted {
+            // Such as a JDK an installer unpacked elsewhere, which app packages can't read.
+            if access == Access::Read && !may_grant(path) {
+                unreadable.push(path.clone());
+            } else {
+                pending.push((path, access, sids.len(), done));
+            }
         }
         sids.push(sid);
     }
@@ -285,7 +287,7 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathB
         .collect();
     let total = counted.iter().map(|files| files.count).sum::<u64>() as f32;
     let mut before = 0;
-    for ((path, access, sid, records), files) in pending.into_iter().zip(&counted) {
+    for ((path, access, sid, done), files) in pending.into_iter().zip(&counted) {
         let sid = &sids[sid];
         let (stop, stopped) = mpsc::channel::<()>();
         let granted = thread::scope(|scope| {
@@ -296,7 +298,7 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathB
                     report(Some((before as f32 + granted * files.count as f32) / total));
                 }
             });
-            let written = grant(path, access, sid, &records);
+            let written = grant(path, access, sid, done.as_deref());
             drop(stop);
             written
         })?;
@@ -308,18 +310,33 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathB
     Ok((sids, unreadable))
 }
 
-/// Where Tarkka records how a grant went, if anywhere.
-struct Records {
-    /// That it finished.
-    done: Option<PathBuf>,
-    /// That only an administrator could make it.
-    refused: Option<PathBuf>,
+/// Whether Tarkka may change who may open `path`, which only its owner or an administrator may.
+fn may_grant(path: &Path) -> bool {
+    let path_wide = wide(path);
+    // SAFETY: the path ends in nul, and the handle is closed as it's dropped.
+    unsafe {
+        let handle = CreateFileW(
+            path_wide.as_ptr(),
+            WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null::<SECURITY_ATTRIBUTES>(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            // Anything else, such as its being gone, is for the grant to say.
+            return io::Error::last_os_error().raw_os_error() != Some(ERROR_ACCESS_DENIED as i32);
+        }
+        drop(OwnedHandle::from_raw_handle(handle as RawHandle));
+    }
+    true
 }
 
-/// Lets the holder of `sid` use `path` as `access` says, and records in `records` that it did.
-/// Says whether it could, which it can't for a file or folder that only an administrator may
-/// let others read.
-fn grant(path: &Path, access: Access, sid: &Sid, records: &Records) -> Result<bool> {
+/// Lets the holder of `sid` use `path` as `access` says, and records in `done` that it did. Says
+/// whether it could, which it can't for a file or folder only an administrator may let others
+/// read.
+fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<bool> {
     let folder = path.is_dir();
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access.mask(),
@@ -378,17 +395,12 @@ fn grant(path: &Path, access: Access, sid: &Sid, records: &Records) -> Result<bo
         return Err(io::Error::from_raw_os_error(error as i32))
             .with_context(|| format!("Couldn't let the sandbox use {}", path.display()));
     }
-    let record = if granted {
-        &records.done
-    } else {
-        &records.refused
-    };
-    if let Some(record) = record {
-        let recorded = record
+    if let Some(done) = done.filter(|_| granted) {
+        let recorded = done
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(record, path.as_os_str().as_encoded_bytes()));
-        recorded.with_context(|| format!("Couldn't record how {} was granted", path.display()))?;
+            .and_then(|()| fs::write(done, path.as_os_str().as_encoded_bytes()));
+        recorded.with_context(|| format!("Couldn't record that {} is granted", path.display()))?;
     }
     Ok(granted)
 }

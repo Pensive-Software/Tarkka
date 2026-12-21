@@ -49,6 +49,9 @@ const MAX_PREAMBLE: usize = 64 << 10;
 /// The most a frame's header or bytes can be. A plugin reads files a few hundred at a time, so
 /// this is far more than a reply needs, and a host can't make Tarkka set aside 4 GiB at once.
 const MAX_PART: usize = 256 << 20;
+/// The largest file a plugin's server is given, well within [`MAX_PART`] with the rest of its
+/// call.
+pub(crate) const MAX_TEXT: usize = MAX_PART / 2;
 /// How long a host's output has to end after its process does, before Tarkka stops waiting for
 /// it, as another program may hold its pipe open.
 const OUTPUT_ENDS: Duration = Duration::from_secs(1);
@@ -114,6 +117,25 @@ fn write_frame(writer: &mut impl Write, header: &impl Serialize, bytes: &[u8]) -
     writer.flush()
 }
 
+/// Frames for a host's input, which a thread of its own writes, so a call never waits on a host
+/// that ended while another program holds its input open, which on Windows one may.
+type Frames = mpsc::Sender<(ToHost, Vec<u8>)>;
+
+/// Writes the frames sent to it to `input`, until every sender is dropped or a write fails.
+fn write_frames(name: &str, mut input: PipeWriter) -> io::Result<Frames> {
+    let (frames, received) = mpsc::channel::<(ToHost, Vec<u8>)>();
+    thread::Builder::new()
+        .name(format!("{name} plugin input"))
+        .spawn(move || {
+            for (header, bytes) in received {
+                if write_frame(&mut input, &header, &bytes).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(frames)
+}
+
 fn read_part(reader: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut len = [0; 4];
     reader.read_exact(&mut len)?;
@@ -172,7 +194,7 @@ pub fn run_host() -> i32 {
     let waiting: Arc<Mutex<HashMap<u64, mpsc::Sender<Vec<u8>>>>> = Arc::default();
     let (calls, received) = mpsc::channel();
     {
-        let waiting = waiting.clone();
+        let (waiting, fail) = (waiting.clone(), fail.clone());
         thread::Builder::new()
             .name("plugin host input".into())
             .spawn(move || {
@@ -190,7 +212,10 @@ pub fn run_host() -> i32 {
                             }
                         }
                         // Tarkka closed it, or stopped.
-                        Err(_) => std::process::exit(0),
+                        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                            std::process::exit(0)
+                        }
+                        Err(error) => fail(format!("Tarkka sent what it couldn't read: {error}")),
                     }
                 }
             })
@@ -275,7 +300,7 @@ pub(crate) struct Start<'a> {
 
 /// A plugin running in a host, called from one thread.
 pub(crate) struct Instance {
-    input: Arc<Mutex<PipeWriter>>,
+    input: Frames,
     /// Each reply, or `None` once the host has ended.
     replies: mpsc::Receiver<Option<Vec<u8>>>,
     process: Arc<Process>,
@@ -378,22 +403,27 @@ pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
     let stop = Stop {
         process: process.clone(),
     };
-    let input = Arc::new(Mutex::new(input));
     let mut output = BufReader::new(output);
-    let launched = (|| -> Result<()> {
+    let launched = (|| -> Result<Frames> {
         skip_preamble(&mut output)?;
         let launch = ToHost::Launch(Launch {
             module: start.module.to_path_buf(),
             compiled: start.compiled,
             sandbox: start.sandbox,
         });
-        write_frame(&mut *lock(&input), &launch, &[])?;
-        Ok(())
+        let input = write_frames(start.name, input)?;
+        input
+            .send((launch, Vec::new()))
+            .map_err(|_| anyhow!("its input closed"))?;
+        Ok(input)
     })();
-    if let Err(error) = launched.and(watched.map_err(anyhow::Error::from)) {
-        stop.stop();
-        return Err(error.context(format!("{}'s process didn't start", start.name)));
-    }
+    let input = match watched.map_err(anyhow::Error::from).and(launched) {
+        Ok(input) => input,
+        Err(error) => {
+            stop.stop();
+            return Err(error.context(format!("{}'s process didn't start", start.name)));
+        }
+    };
     let reader = Reader {
         name: start.name.to_owned(),
         language: start.language,
@@ -467,7 +497,7 @@ fn skip_preamble(output: &mut impl Read) -> Result<()> {
 struct Reader {
     name: String,
     language: Option<Arc<Shared>>,
-    input: Arc<Mutex<PipeWriter>>,
+    input: Frames,
     process: Arc<Process>,
     replies: mpsc::Sender<Option<Vec<u8>>>,
     /// Dropped as it ends, which tells the thread waiting for the process to end.
@@ -489,7 +519,7 @@ impl Reader {
                         }
                     };
                     let header = ToHost::HostReply { id };
-                    if write_frame(&mut *lock(&self.input), &header, &answer).is_err() {
+                    if self.input.send((header, answer)).is_err() {
                         break "its process ended".to_owned();
                     }
                 }
@@ -568,7 +598,7 @@ impl Instance {
     /// read, after which it can't be used.
     pub fn call<C: Call + Into<calls::Request>>(&mut self, call: C) -> Result<C::Reply> {
         let request = encode(&call.into());
-        if write_frame(&mut *lock(&self.input), &ToHost::Call, &request).is_err() {
+        if self.input.send((ToHost::Call, request)).is_err() {
             return Err(self.ended());
         }
         let Ok(Some(reply)) = self.replies.recv() else {

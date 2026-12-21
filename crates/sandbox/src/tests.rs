@@ -125,6 +125,9 @@ fn a_sandboxed_program_keeps_only_the_variables_it_needs_and_those_it_is_given()
         ("GITHUB_TOKEN", "secret"),
         ("LC_ALL", "C"),
         ("https_proxy", "http://proxy"),
+        ("CARGO_REGISTRIES_MIRROR_INDEX", "sparse+https://mirror"),
+        ("CARGO_REGISTRIES_MIRROR_TOKEN", "secret"),
+        ("CARGO_REGISTRY_TOKEN", "secret"),
         ("REMOVED", "gone"),
     ]
     .map(|(key, value)| (OsString::from(key), OsString::from(value)));
@@ -140,7 +143,15 @@ fn a_sandboxed_program_keeps_only_the_variables_it_needs_and_those_it_is_given()
             .collect::<Vec<_>>()
     };
     assert_eq!(keys(false), ["GIVEN", "LC_ALL"]);
-    assert_eq!(keys(true), ["GIVEN", "https_proxy", "LC_ALL"]);
+    assert_eq!(
+        keys(true),
+        [
+            "CARGO_REGISTRIES_MIRROR_INDEX",
+            "GIVEN",
+            "https_proxy",
+            "LC_ALL"
+        ]
+    );
 }
 
 #[cfg(unix)]
@@ -167,6 +178,36 @@ fn what_a_sandboxed_program_started_ends_with_it_after_it_ends_itself() {
         unsafe { libc::kill(sleeping, 0) != 0 }
     });
     assert!(ended, "what it started outlived it");
+}
+
+#[cfg(windows)]
+#[test]
+fn a_sandboxed_program_is_seen_to_end_while_what_it_started_holds_its_output() {
+    let probe = std::env::current_exe().unwrap();
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: vec![probe.clone()],
+        ..Policy::default()
+    };
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let mut command = Command::new(system.join("cmd.exe"), policy);
+    // `start /b` leaves the probe running with cmd's input and output after cmd ends, waiting
+    // until its input closes.
+    command
+        .args(["/c", "start", "/b"])
+        .arg(&probe)
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, "wait input");
+    let child = command.spawn().unwrap();
+    let (ended, exited) = std::sync::mpsc::channel();
+    child
+        .on_exit(move || {
+            ended.send(()).ok();
+        })
+        .unwrap();
+    exited
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("its end went unnoticed");
 }
 
 #[test]

@@ -4496,6 +4496,7 @@ dependencies = [
  "find-msvc-tools",
  "flate2",
  "futures",
+ "libc",
  "model",
  "notify",
  "plugin",

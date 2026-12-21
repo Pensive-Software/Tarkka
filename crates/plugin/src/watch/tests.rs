@@ -69,6 +69,41 @@ fn a_change_is_heard_while_something_keeps_writing_in_the_worktree() {
 }
 
 #[test]
+fn what_a_server_does_not_hear_about_does_not_hold_back_what_it_does() {
+    let worktree = tempfile::tempdir().unwrap();
+    let root = worktree.path().to_path_buf();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    let (tell, heard) = mpsc::channel();
+    let _watch = watch(&root, move |paths| {
+        tell.send(paths).ok();
+    })
+    .unwrap();
+    let writing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let writer = thread::spawn({
+        let (root, writing) = (root.clone(), writing.clone());
+        move || {
+            // Git's own files, which a server never hears about.
+            for line in 0.. {
+                if !writing.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                fs::write(root.join(".git").join("index"), line.to_string()).unwrap();
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    });
+    let wrote = Instant::now();
+    fs::write(root.join("a.rs"), "a").unwrap();
+    let paths = next(&heard);
+    let waited = wrote.elapsed();
+    writing.store(false, std::sync::atomic::Ordering::Relaxed);
+    writer.join().unwrap();
+    assert_eq!(paths, Some(vec!["a.rs".to_owned()]));
+    // Sooner than the longest wait, which only something it hears about would reach.
+    assert!(waited < LONGEST, "{waited:?}");
+}
+
+#[test]
 fn a_path_out_of_the_worktree_or_in_git_is_left_out() {
     let root = Path::new("/work");
     assert_eq!(

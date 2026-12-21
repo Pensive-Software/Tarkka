@@ -22,6 +22,9 @@ text.workspace = true
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 find-msvc-tools = "0.1"
 

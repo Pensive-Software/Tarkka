@@ -157,8 +157,7 @@ impl Command {
         policy.read.retain(|path| path.exists());
         policy.read.push(self.program.clone());
         for folder in &policy.write {
-            fs::create_dir_all(folder)
-                .with_context(|| format!("Couldn't make {}", folder.display()))?;
+            own_folder(folder)?;
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
@@ -246,17 +245,51 @@ const KEPT: &[&str] = &[
     "PUBLIC",
     "RUST_BACKTRACE",
     "RUST_LOG",
+    // What builds of C code a build script makes need.
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "CC",
+    "CXX",
+    "AR",
+    "PKG_CONFIG_PATH",
+    "LIBCLANG_PATH",
 ];
 
-/// Those kept too when a program may reach the internet, which it may need a proxy for.
-const KEPT_ONLINE: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
+/// Those kept too when a program may reach the internet: proxies, which may hold a password the
+/// proxy needs, the certificates to trust, and where rustup downloads from.
+const KEPT_ONLINE: &[&str] = &[
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NIX_SSL_CERT_FILE",
+    "RUSTUP_DIST_SERVER",
+    "RUSTUP_UPDATE_ROOT",
+];
+
+/// The beginnings of Cargo's network settings, kept when a program may reach the internet, such
+/// as a mirror in place of crates.io, but not its tokens.
+const KEPT_ONLINE_STARTS: &[&str] = &[
+    "CARGO_HTTP_",
+    "CARGO_NET_",
+    "CARGO_REGISTRIES_",
+    "CARGO_REGISTRY_",
+];
 
 /// Whether a sandboxed program keeps Tarkka's variable `key`, `online` or not. Names are matched
 /// ignoring case, as Windows does, and as proxies are often named in lowercase.
 fn kept(key: &OsStr, online: bool) -> bool {
-    let key = key.to_string_lossy();
+    let key = key.to_string_lossy().to_uppercase();
     let listed = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(&key));
-    listed(KEPT) || (online && listed(KEPT_ONLINE)) || key.starts_with("LC_")
+    let secret = key.ends_with("TOKEN") || key.contains("CREDENTIAL");
+    let network = listed(KEPT_ONLINE)
+        || (KEPT_ONLINE_STARTS
+            .iter()
+            .any(|start| key.starts_with(start))
+            && !secret);
+    listed(KEPT) || (online && network) || key.starts_with("LC_")
 }
 
 /// Whether two environment variable names name the same variable, ignoring case on Windows, as
@@ -324,17 +357,36 @@ impl std::fmt::Debug for Child {
     }
 }
 
+/// Makes `folder` one a sandbox may change: a real folder, and not a link a sandbox put in its
+/// place, as on macOS it can, which would lead its next start's grant, or what Tarkka writes
+/// there, to wherever the link leads. Makes it if it's missing.
+pub fn own_folder(folder: &Path) -> Result<()> {
+    if let Ok(found) = fs::symlink_metadata(folder) {
+        if found.is_dir() && !found.file_type().is_symlink() {
+            return Ok(());
+        }
+        fs::remove_file(folder)
+            .or_else(|_| fs::remove_dir(folder))
+            .with_context(|| format!("Couldn't replace {}", folder.display()))?;
+    }
+    fs::create_dir_all(folder).with_context(|| format!("Couldn't make {}", folder.display()))
+}
+
 /// Makes `link` a folder that leads to `target`, as a junction on Windows and a symbolic link
 /// elsewhere, so a sandbox can be given a folder of its own that holds another it may only read.
-/// Replaces a link at `link` that leads elsewhere.
+/// Replaces whatever else is at `link`, a link that leads elsewhere or what a sandbox put there,
+/// without following a link.
 pub fn link_folder(link: &Path, target: &Path) -> Result<()> {
     if fs::read_link(link).is_ok_and(|existing| same_path(&existing, target)) {
         return Ok(());
     }
-    if fs::symlink_metadata(link).is_ok() {
-        fs::remove_dir(link)
-            .or_else(|_| fs::remove_file(link))
-            .with_context(|| format!("Couldn't replace {}", link.display()))?;
+    if let Ok(found) = fs::symlink_metadata(link) {
+        let removed = if found.is_dir() && !found.file_type().is_symlink() {
+            fs::remove_dir_all(link)
+        } else {
+            fs::remove_dir(link).or_else(|_| fs::remove_file(link))
+        };
+        removed.with_context(|| format!("Couldn't replace {}", link.display()))?;
     }
     if let Some(parent) = link.parent() {
         fs::create_dir_all(parent)?;

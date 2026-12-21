@@ -28,7 +28,7 @@ When the system can't make a sandbox, the server doesn't start, and its notice s
 
 A sandbox is an AppContainer. A process in one can open only what grants its container, a capability it holds, or every app package, as Program Files does. rust-analyzer's holds the capability to reach the internet, and the others hold none. None can reach the machine's own ports or the local network.
 
-Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. A folder every app package may read already, such as a JDK in Program Files, where only an administrator could write a grant, isn't granted at all. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again. A folder only an administrator could grant that app packages can't read, as a JDK an installer unpacked elsewhere can be, is listed in `grants/refused`, so it isn't tried again, and a plugin asking for it isn't lent it.
+Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. A folder every app package may read already, such as a JDK in Program Files, where only an administrator could write a grant, isn't granted at all. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again. A folder only an administrator could grant that app packages can't read, as a JDK an installer unpacked elsewhere can be, isn't granted either, which Tarkka checks at each start before counting anything, and a plugin asking for it isn't lent it.
 
 The grants stay after Tarkka stops using a folder. They let only a Tarkka sandbox read it.
 
@@ -42,6 +42,8 @@ Compared to a server outside one, a process starts as fast, and reads files abou
 
 ## Linux
 
+Before each start, and before Tarkka writes in one, it checks that each folder a sandbox may change is still a folder rather than a link the sandbox put in its place, which on macOS it can, and would lead the grant, or Tarkka's own writes, to wherever the link leads.
+
 Each process starts in a process group of its own. Stopping a server ends everything in its group, and so does the server ending itself, once Tarkka notices, so a build script it started doesn't go on running.
 
 Landlock keeps the process to its folders and the system's own, such as `/usr` and `/etc`. A seccomp filter refuses it any socket, so it reaches neither the network nor another program's Unix socket, such as the session bus. rust-analyzer's filter refuses only Unix sockets, so it can reach the network, the machine's own ports included. Landlock is in Linux 5.13 and later. Without it, servers don't start.
@@ -52,5 +54,7 @@ Landlock keeps the process to its folders and the system's own, such as `/usr` a
 
 ## Not done yet
 
+- A pull request's build script can change its repository's Cargo home, such as by adding a `rustc-wrapper` to its `config.toml`, and that stays for the repository's later worktrees, the user's own checkout included, though not for other repositories. A Cargo home for each worktree would end that, at the cost of downloading every crate again for each pull request.
+- On Linux and macOS, a process that leaves its process group, as `setsid` does, isn't stopped with its server. It stays in the sandbox. Refusing `setsid` would also refuse rust-analyzer, which starts `cargo check` in a group of its own.
 - On Linux and macOS, rust-analyzer can reach the machine's own ports and the local network, which on Windows it can't. Landlock can keep it to ports such as 443 from Linux 6.7.
 - A server outside Tarkka's sandbox could analyze a repository the user hasn't trusted, which isn't allowed yet.
