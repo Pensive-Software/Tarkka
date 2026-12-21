@@ -110,6 +110,7 @@ trusted.
 ## Rules
 
 - Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp`, `pty` and `tarkka` each have their own `clippy.toml` that drops those rules.
+- Animations go through `components::Animate`, which times them by GPUI's executor clock. A flow moves that clock with `window.wait`, so an animation in it moves only then. GPUI's own `with_animation` reads the real clock, and clippy disallows it.
 - Each crate declares the settings it reads, and code reads and changes a setting through its declaration.
 - Components never see models. They render from the props they're given.
 - Backends implement traits defined in `model`. `ui` never depends on a backend crate, so only `tarkka` sees both sides. Each backend's tests, the fakes' included, run the checks in `model::fixtures::contract`, so a fake keeps the promises its trait makes. A backend's tests call its contract's macro, such as `model::git_contract!`, with a set-up that makes a fresh backend and sample. The macro writes a test for each check, so each runs alone and fails under its own name.

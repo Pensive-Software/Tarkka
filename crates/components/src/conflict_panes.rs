@@ -4,12 +4,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, CursorStyle, ElementId, MouseButton,
-    SharedString, Window, div, ease_out_quint, prelude::*, relative,
+    Animation, AnyElement, App, CursorStyle, ElementId, MouseButton, SharedString, Window, div,
+    ease_out_quint, prelude::*, relative,
 };
 use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
 
-use crate::{DiffRow, LineKind, SideName};
+use crate::{Animate, DiffRow, LineKind, SideName};
 
 /// Which of the side panes something is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,7 +184,7 @@ impl RenderOnce for PaneRow {
                         .child(DiffRow::new(LineKind::Conflict, None, line).narrow(true)),
                 );
             let slide = Animation::new(Self::SLIDE).with_easing(ease_out_quint());
-            copy.with_animation(id, slide, move |copy, delta| {
+            copy.animate(id, slide, move |copy, delta| {
                 copy.left(relative(start + (1. / 3. - start) * delta))
                     .ml(slot * (1. - delta))
             })

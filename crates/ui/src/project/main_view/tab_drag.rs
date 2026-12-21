@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use components::DraggedTab;
+use components::{Animate, DraggedTab};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, Entity,
-    Pixels, Point, Window, div, prelude::*, relative,
+    Animation, AnyElement, App, Bounds, Context, DragMoveEvent, ElementId, Entity, Pixels, Point,
+    Window, div, prelude::*, relative,
 };
 use theme::{ActiveTheme, dp};
 
@@ -128,7 +128,7 @@ impl MainView {
                     .border_color(colors.accent_border)
                     .bg(colors.accent_subtle),
             )
-            .with_animation(
+            .animate(
                 ElementId::NamedInteger("split-zone".into(), side as u64),
                 Animation::new(LIGHT),
                 |zone, delta| zone.opacity(delta),

@@ -2,11 +2,10 @@
 //! current category's pages, with the settings of the page being read under it.
 
 use components::{
-    Icon, IconName, Kbd, NavItem, NavList, Rail, RailButton, RailItem, SegmentedControl,
+    Animate, Icon, IconName, Kbd, NavItem, NavList, Rail, RailButton, RailItem, SegmentedControl,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Focusable, Window, deferred, div, ease_out_quint,
-    prelude::*,
+    Animation, AnyElement, Context, Focusable, Window, deferred, div, ease_out_quint, prelude::*,
 };
 use settings::Scope;
 use theme::{ActiveTheme, IconSize, Typeset};
@@ -248,18 +247,12 @@ impl SettingsView {
         let ease = ease_out_quint();
         div()
             .relative()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(list(from, cx))
-                    .with_animation(
-                        ("list-out", self.changes),
-                        Animation::new(CATEGORY_OUT),
-                        |layer, delta| layer.opacity(1. - delta),
-                    ),
-            )
-            .child(div().child(list(to, cx)).with_animation(
+            .child(div().absolute().inset_0().child(list(from, cx)).animate(
+                ("list-out", self.changes),
+                Animation::new(CATEGORY_OUT),
+                |layer, delta| layer.opacity(1. - delta),
+            ))
+            .child(div().child(list(to, cx)).animate(
                 ("list-in", self.changes),
                 Animation::new(CATEGORY_OUT + CATEGORY_IN),
                 move |layer, delta| {

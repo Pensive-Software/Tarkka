@@ -2,13 +2,10 @@
 
 use std::time::Duration;
 
-use gpui::{
-    Animation, AnimationExt, App, ElementId, Hsla, Transformation, Window, percentage, prelude::*,
-    svg,
-};
+use gpui::{Animation, App, ElementId, Hsla, Transformation, Window, percentage, prelude::*, svg};
 use theme::{ActiveTheme, Dp, IconSize};
 
-use crate::{IconName, icon::Size};
+use crate::{Animate, IconName, icon::Size};
 
 /// How long one turn takes.
 const TURN: Duration = Duration::from_millis(900);
@@ -55,7 +52,7 @@ impl RenderOnce for Spinner {
             .size(self.size.resolve(cx))
             .flex_none()
             .text_color(self.color.unwrap_or(cx.theme().colors.text_muted))
-            .with_animation(self.id, Animation::new(TURN).repeat(), |icon, delta| {
+            .animate(self.id, Animation::new(TURN).repeat(), |icon, delta| {
                 icon.with_transformation(Transformation::rotate(percentage(delta)))
             })
     }

@@ -5,13 +5,13 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, ElementId, MouseButton, Pixels, Point,
-    ScrollHandle, SharedString, Window, canvas, div, ease_out_quint, prelude::*,
+    Animation, AnyElement, App, Context, ElementId, MouseButton, Pixels, Point, ScrollHandle,
+    SharedString, Window, canvas, div, ease_out_quint, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 
 use crate::{
-    Callback, FadeText, Icon, IconName, ListRow, OnClick, callback, child_id,
+    Animate, Callback, FadeText, Icon, IconName, ListRow, OnClick, callback, child_id,
     fade_text::{Edge, FADE, paint_fade},
     tooltip::text_tooltip,
 };
@@ -583,7 +583,7 @@ fn render_room(id: &ElementId, room: Room, closes: bool, rem: Pixels) -> AnyElem
         return space.w(full).into_any_element();
     }
     space
-        .with_animation(
+        .animate(
             child_id(id, format!("room-{}", room.id)),
             Animation::new(ROOM).with_easing(ease_out_quint()),
             move |space, delta| space.w(full * if closes { 1. - delta } else { delta }),
