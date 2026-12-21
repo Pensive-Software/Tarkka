@@ -147,6 +147,9 @@ fn a_server_that_refuses_to_start_says_why() {
 #[test]
 fn a_server_hears_which_files_changed_rather_than_that_any_may_have() {
     let fixture = Fixture::new();
+    // There already, as a folder made after the watcher started might be heard of before its
+    // files are, and then only it, which says anything in it may have changed.
+    fixture.write("src/main.rs", "main");
     let Started { session, .. } = fixture.start();
     // The worktree's watched, so this says nothing the watcher didn't.
     session.files_changed(None);

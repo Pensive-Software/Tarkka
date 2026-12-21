@@ -3,6 +3,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, bail};
+use plugin_protocol::folder_kind;
 use serde::Deserialize;
 
 /// What a plugin's `plugin.toml` declares.
@@ -57,9 +58,9 @@ impl FolderKind {
     /// Its name in `plugin.toml` and settings.
     pub fn key(self) -> &'static str {
         match self {
-            Self::Jdks => "jdks",
-            Self::MavenRepository => "maven-repository",
-            Self::GradleCaches => "gradle-caches",
+            Self::Jdks => folder_kind::JDKS,
+            Self::MavenRepository => folder_kind::MAVEN_REPOSITORY,
+            Self::GradleCaches => folder_kind::GRADLE_CACHES,
         }
     }
 

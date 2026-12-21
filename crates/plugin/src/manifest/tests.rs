@@ -101,3 +101,11 @@ fn a_folder_is_seen_at_a_plain_path_of_its_own() {
     );
     assert!(Manifest::parse(&both).is_err());
 }
+
+#[test]
+fn every_kind_is_read_by_the_name_the_protocol_gives_it() {
+    for kind in FolderKind::ALL {
+        let manifest = Manifest::parse(&with_folder(kind.key(), "/x")).unwrap();
+        assert_eq!(manifest.folders[0].kind, kind);
+    }
+}

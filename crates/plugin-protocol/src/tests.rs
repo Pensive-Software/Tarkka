@@ -230,3 +230,18 @@ fn a_list_of_edits_is_applied_as_each_was_made_on_the_text_before_them() {
         assert_eq!(text, "A is a cat");
     }
 }
+
+#[test]
+fn a_completions_edits_are_one_list_in_order() {
+    let completion = Completion {
+        more_edits: vec![
+            Edit::new(Span::new(0, 0), "use a::B;\n"),
+            Edit::new(Span::new(30, 30), ")"),
+        ],
+        ..Completion::new("B::new(", CompletionKind::Function, Span::new(20, 21))
+    };
+    let starts: Vec<_> = (completion.edits().iter())
+        .map(|edit| edit.span.start)
+        .collect();
+    assert_eq!(starts, [0, 20, 30]);
+}

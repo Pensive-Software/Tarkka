@@ -509,6 +509,14 @@ impl Completion {
         self.edit.text = text.into();
         self
     }
+
+    /// `edit` and `more_edits` in order, as one list [`Edit::apply_all`] applies.
+    pub fn edits(&self) -> Vec<Edit> {
+        let mut edits = self.more_edits.clone();
+        let at = edits.partition_point(|edit| edit.span.start < self.edit.span.start);
+        edits.insert(at, self.edit.clone());
+        edits
+    }
 }
 
 /// What clicking a code lens does.
@@ -599,10 +607,22 @@ impl Token {
     }
 }
 
+/// The kinds of folder a `[[folder]]` in `plugin.toml` can ask for, as [`LentFolder::kind`] and
+/// [`calls::Start`]'s `folders_off` name them. They're strings, so a newer Tarkka can lend a kind
+/// a plugin built before it doesn't know.
+pub mod folder_kind {
+    /// Every JDK installed, each in a folder of its own.
+    pub const JDKS: &str = "jdks";
+    /// Maven's local repository.
+    pub const MAVEN_REPOSITORY: &str = "maven-repository";
+    /// The dependencies Gradle downloaded.
+    pub const GRADLE_CACHES: &str = "gradle-caches";
+}
+
 /// A folder lent to a server for a `[[folder]]` in `plugin.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LentFolder {
-    /// The kind the manifest asked for, such as `jdks`.
+    /// The kind the manifest asked for, one of [`folder_kind`]'s.
     pub kind: String,
     /// Where the server sees it: the manifest's `guest`, or, for a kind with many, such as
     /// `jdks`, a folder in it named for each, such as `/jdks/jdk-21.0.2`.
