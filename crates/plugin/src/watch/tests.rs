@@ -28,7 +28,10 @@ fn a_change_is_heard_once_the_worktree_is_still_without_gits_own_files() {
         paths.contains(&"src/a.rs".to_owned()) && paths.contains(&"b.rs".to_owned()),
         "{paths:?}"
     );
-    assert!(!paths.iter().any(|path| path.starts_with(".git")), "{paths:?}");
+    assert!(
+        !paths.iter().any(|path| path.starts_with(".git")),
+        "{paths:?}"
+    );
 
     fs::remove_file(root.join("b.rs")).unwrap();
     assert_eq!(next(&heard), Some(vec!["b.rs".to_owned()]));
@@ -37,7 +40,10 @@ fn a_change_is_heard_once_the_worktree_is_still_without_gits_own_files() {
 #[test]
 fn a_path_out_of_the_worktree_or_in_git_is_left_out() {
     let root = Path::new("/work");
-    assert_eq!(relative(root, &root.join("src/a.rs")), Some("src/a.rs".into()));
+    assert_eq!(
+        relative(root, &root.join("src/a.rs")),
+        Some("src/a.rs".into())
+    );
     assert_eq!(relative(root, &root.join(".git/HEAD")), None);
     assert_eq!(relative(root, root), None);
     assert_eq!(relative(root, Path::new("/elsewhere/a.rs")), None);

@@ -314,6 +314,33 @@ impl Hover {
     }
 }
 
+/// A change to a file: its bytes in `span` replaced with `text`. The span is in the text as the
+/// edits before it in the same change left it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub span: Span,
+    pub text: String,
+}
+
+impl Edit {
+    /// Applies it to `text`. A span that isn't in it, or doesn't fall between characters, means
+    /// the server's copy isn't the one Tarkka changed.
+    pub fn apply(&self, text: &mut String) -> Result<(), String> {
+        let range = self.span.range();
+        if range.start > range.end
+            || !text.is_char_boundary(range.start)
+            || !text.is_char_boundary(range.end)
+        {
+            return Err(format!(
+                "an edit of {range:?} doesn't fit a text of {} bytes",
+                text.len()
+            ));
+        }
+        text.replace_range(range, &self.text);
+        Ok(())
+    }
+}
+
 /// Where a symbol is defined.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Location {
@@ -502,11 +529,11 @@ pub mod calls {
         /// it when it says no, until its next call.
         work => Work { server: ServerId } -> bool;
 
-        /// Replaces the server's copy of a file with `text`, its `revision`.
+        /// Changes the server's copy of a file to its `revision`, by applying `edits` in order.
         change => Change {
             document: DocumentId,
             revision: u64,
-            text: String,
+            edits: Vec<Edit>,
         } -> ();
 
         /// The file on disk now matches the server's copy.

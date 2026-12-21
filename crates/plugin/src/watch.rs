@@ -88,9 +88,12 @@ fn add(
     ) {
         return;
     }
-    set.extend(event.paths.iter().filter_map(|path| {
-        (roots.iter()).find_map(|root| relative(root, path))
-    }));
+    set.extend(
+        event
+            .paths
+            .iter()
+            .filter_map(|path| (roots.iter()).find_map(|root| relative(root, path))),
+    );
     if set.len() > MOST {
         *paths = None;
     }

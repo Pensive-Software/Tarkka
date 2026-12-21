@@ -144,7 +144,9 @@ impl Handler for Plugin {
 
     fn change(&mut self, call: calls::Change) {
         if let Some(document) = self.documents.get_mut(&call.document) {
-            document.text = call.text;
+            for edit in &call.edits {
+                edit.apply(&mut document.text).unwrap();
+            }
             document.revision = call.revision;
         }
     }

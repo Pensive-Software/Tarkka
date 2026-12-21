@@ -37,7 +37,7 @@ use model::{
     Starting, TokenRole, TokenSpan,
 };
 use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
-use text::TextSnapshot;
+use text::{Rope, TextSnapshot};
 
 use crate::{
     LanguageServer, Plugin,
@@ -605,6 +605,34 @@ impl LanguageSession for PluginSession {
     }
 }
 
+/// The one edit that turns `old` into `new`: what's between the start and end they share, so a
+/// keystroke sends a character rather than the file.
+pub(crate) fn edit(old: &Rope, new: &Rope) -> protocol::Edit {
+    let mut start = (old.bytes())
+        .zip(new.bytes())
+        .take_while(|(old, new)| old == new)
+        .count();
+    // Both share the bytes before it, so a character boundary in one is one in the other.
+    let continues = |rope: &Rope, at: usize| at < rope.len_bytes() && rope.byte(at) & 0xc0 == 0x80;
+    while continues(old, start) {
+        start -= 1;
+    }
+    let most = old.len_bytes().min(new.len_bytes()) - start;
+    let (mut olds, mut news) = (old.bytes_at(old.len_bytes()), new.bytes_at(new.len_bytes()));
+    let mut shared = 0;
+    while shared < most && olds.prev().is_some_and(|byte| Some(byte) == news.prev()) {
+        shared += 1;
+    }
+    while shared > 0 && continues(old, old.len_bytes() - shared) {
+        shared -= 1;
+    }
+    let (old_end, new_end) = (old.len_bytes() - shared, new.len_bytes() - shared);
+    protocol::Edit {
+        span: protocol::Span::new(start, old_end),
+        text: new.byte_slice(start..new_end).to_string(),
+    }
+}
+
 /// A file open in a plugin's server.
 struct PluginFile {
     path: String,
@@ -690,6 +718,7 @@ impl SessionFile for PluginFile {
     fn change(&mut self, text: TextSnapshot) -> Result<()> {
         self.revision += 1;
         let revision = self.revision;
+        let edit = edit(self.latest.rope(), text.rope());
         self.latest = text.clone();
         if let Some(file) = self.shared.state().files.get_mut(&self.path) {
             file.versions.push_back((revision, text.clone()));
@@ -697,12 +726,11 @@ impl SessionFile for PluginFile {
                 file.versions.pop_front();
             }
         }
-        let text = text.rope().to_string();
         self.call(move |instance, document| match document {
             Some(document) => instance.call(calls::Change {
                 document,
                 revision,
-                text,
+                edits: vec![edit],
             }),
             None => Ok(()),
         })

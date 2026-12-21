@@ -415,3 +415,24 @@ fn closing_a_session_interrupts_a_call_that_never_ends() {
     // Closing on purpose isn't reported.
     assert!(block_on(stopped).is_err());
 }
+
+#[test]
+fn a_change_sends_only_what_differs_between_whole_characters() {
+    let cases = [
+        ("fn main() {}", "fn main() { x }", 11..11, " x "),
+        ("fn main() { x }", "fn main() {}", 11..14, ""),
+        ("aaa", "aaaa", 3..3, "a"),
+        ("same", "same", 4..4, ""),
+        ("", "new", 0..0, "new"),
+        // é and è share their first byte, and 🦀 and 🦞 their first three.
+        ("café!", "cafè!", 3..5, "è"),
+        ("a🦀b", "a🦞b", 1..5, "🦞"),
+    ];
+    for (old, new, span, text) in cases {
+        let edit = edit(&Rope::from_str(old), &Rope::from_str(new));
+        assert_eq!((edit.span.range(), edit.text.as_str()), (span, text), "{old} to {new}");
+        let mut applied = old.to_owned();
+        edit.apply(&mut applied).unwrap();
+        assert_eq!(applied, new);
+    }
+}
