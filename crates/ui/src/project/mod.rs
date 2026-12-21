@@ -629,7 +629,7 @@ impl Focusable for ProjectView {
 }
 
 impl Render for ProjectView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("project")
             .key_context(CONTEXT)
@@ -650,7 +650,7 @@ impl Render for ProjectView {
                 self.rail.clone()
             })
             .child(self.main_view.clone())
-            .children(self.closed_terminals(window, cx))
+            .children(self.closed_terminals(cx))
     }
 }
 

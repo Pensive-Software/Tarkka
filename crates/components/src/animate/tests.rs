@@ -1,26 +1,29 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use gpui::{Context, Render, TestAppContext, VisualTestContext, div};
+use gpui::{Context, Div, Render, TestAppContext, VisualTestContext, div};
 
 use super::*;
 
-/// Draws an empty element through `animation`, and keeps the value it last drew with.
+/// Draws an empty element through `animation`, set up by `options`, and keeps the value it last
+/// drew with.
 struct Animating {
     animation: Animation,
+    options: Box<dyn Fn(Animated<Div>) -> Animated<Div>>,
     drawn: Rc<Cell<f32>>,
 }
 
 impl Render for Animating {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let drawn = self.drawn.clone();
-        div().animate(
+        let animated = div().animate(
             "animating",
             self.animation.clone(),
             move |element, value| {
                 drawn.set(value);
                 element
             },
-        )
+        );
+        (self.options)(animated)
     }
 }
 
@@ -30,10 +33,22 @@ fn open(
     reduce_motion: bool,
     cx: &mut TestAppContext,
 ) -> (Rc<Cell<f32>>, &mut VisualTestContext) {
+    open_with(animation, reduce_motion, |animated| animated, cx)
+}
+
+/// Opens a window that draws `animation` set up by `options`, and returns the value it last drew
+/// with.
+fn open_with(
+    animation: Animation,
+    reduce_motion: bool,
+    options: impl Fn(Animated<Div>) -> Animated<Div> + 'static,
+    cx: &mut TestAppContext,
+) -> (Rc<Cell<f32>>, &mut VisualTestContext) {
     cx.update(|cx| cx.set_reduce_motion(reduce_motion));
     let drawn = Rc::new(Cell::new(f32::NAN));
     let (_, cx) = cx.add_window_view(|_, _| Animating {
         animation,
+        options: Box::new(options),
         drawn: drawn.clone(),
     });
     cx.run_until_parked();
@@ -112,4 +127,31 @@ fn reduced_motion_holds_a_repeating_animation_at_its_start(cx: &mut TestAppConte
     let (drawn, cx) = open(animation, true, cx);
     pass(Duration::from_millis(50), cx);
     assert_near(&drawn, 0.);
+}
+
+#[gpui::test]
+fn an_animation_started_before_it_draws_draws_as_far_along_as_its_start_puts_it(
+    cx: &mut TestAppContext,
+) {
+    let start = cx.executor().now();
+    cx.executor().advance_clock(Duration::from_millis(50));
+    let animation = Animation::new(Duration::from_millis(200));
+    let (drawn, cx) = open_with(
+        animation,
+        false,
+        move |animated| animated.starting_at(start),
+        cx,
+    );
+    assert_near(&drawn, 0.25);
+    pass(Duration::from_millis(50), cx);
+    assert_near(&drawn, 0.5);
+}
+
+#[gpui::test]
+fn an_animation_ignoring_reduced_motion_moves_with_motion_reduced(cx: &mut TestAppContext) {
+    let animation = Animation::new(Duration::from_millis(200));
+    let (drawn, cx) = open_with(animation, true, Animated::ignoring_reduced_motion, cx);
+    assert_near(&drawn, 0.);
+    pass(Duration::from_millis(50), cx);
+    assert_near(&drawn, 0.25);
 }

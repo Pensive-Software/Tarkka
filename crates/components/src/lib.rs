@@ -71,7 +71,7 @@ use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
 pub use action_menu::ActionMenu;
 pub use activity::Activity;
 pub use after_layout::{after_layout, draw_again};
-pub use animate::{Animate, Animated, each_frame, frame_time};
+pub use animate::{Animate, Animated, each_frame};
 pub use answer_buttons::{Answer, AnswerButtons};
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};

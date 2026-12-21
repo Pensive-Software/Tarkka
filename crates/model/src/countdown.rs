@@ -25,8 +25,17 @@ impl Countdown {
         self.running.is_none()
     }
 
-    /// The time left at `now`, a time from the executor's clock.
-    pub fn left_at(&self, now: Instant) -> Duration {
+    /// The time left when it last started running, or now while it's held.
+    pub fn left(&self) -> Duration {
+        self.left
+    }
+
+    /// When it last started running, by the executor's clock, unless it's held.
+    pub fn running_since(&self) -> Option<Instant> {
+        self.running.as_ref().map(|(since, _)| *since)
+    }
+
+    fn left_at(&self, now: Instant) -> Duration {
         match &self.running {
             Some((since, _)) => self.left.saturating_sub(now.duration_since(*since)),
             None => self.left,
