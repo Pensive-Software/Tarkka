@@ -287,9 +287,16 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
     for (key, value) in &start.host.env {
         command.env(key, value);
     }
+    let setup = start.language.as_ref().map(|language| language.setup());
+    let report = |fraction| {
+        if let Some(setup) = &setup {
+            setup.report(fraction);
+        }
+    };
     let mut child = command
-        .spawn()
+        .spawn_reporting(&report)
         .with_context(|| format!("Couldn't start a process for {}", start.name))?;
+    drop(setup);
     let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("the process for {} has no input or output", start.name);
     };

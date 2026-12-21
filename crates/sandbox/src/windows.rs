@@ -14,10 +14,15 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
         process::ExitStatusExt,
     },
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitStatus,
     ptr::{null, null_mut},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        mpsc::{self, RecvTimeoutError},
+    },
+    thread,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -70,7 +75,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{Command, Policy, Stderr, path_key};
+use crate::{Command, Policy, Report, Stderr, path_key};
 
 /// What a capability lets its holder do to a folder.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -217,23 +222,69 @@ fn derive_capability(name: &str) -> Result<Sid> {
     }
 }
 
-/// Only one grant is written at a time, so two servers starting in one worktree don't both walk
-/// it.
+/// Only one sandbox's grants are written at a time, so two servers starting in one worktree don't
+/// both walk it.
 static GRANTING: Mutex<()> = Mutex::new(());
 
-/// Lets the holder of a capability use `path` as `access` says, and returns that capability.
+/// How many of a folder's files are checked to see how far its grant has got.
+const SAMPLE: usize = 256;
+
+/// How often they're checked.
+const SAMPLED_EVERY: Duration = Duration::from_millis(250);
+
+/// Lets the holder of a capability use each file and folder `policy` names as it says, and returns
+/// the capabilities.
 ///
-/// The permission is written onto every file under `path`, which takes about a tenth of a
-/// millisecond a file, so it's done only when it isn't there already. `state` records each grant
-/// that finished, so one cut short, as when Tarkka was closed while it ran, is done again.
-fn grant(path: &Path, access: Access, state: Option<&Path>) -> Result<Sid> {
-    let (name, sid) = capability(path, access)?;
+/// The permission is written onto every file under a folder, which takes about a tenth of a
+/// millisecond a file, so it's done only when it isn't there already, and `report` is told how
+/// far it's got. The policy's `state` records each grant that finished, so one cut short, as when
+/// Tarkka was closed while it ran, is done again.
+fn grant_all(policy: &Policy, report: Report<'_>) -> Result<Vec<Sid>> {
     let _granting = GRANTING.lock().unwrap_or_else(|error| error.into_inner());
-    let done = state.map(|state| state.join("grants").join(&name));
-    let finished = done.as_ref().is_none_or(|done| done.exists());
-    if finished && has_grant(path, &sid, access.mask())? {
-        return Ok(sid);
+    let wanted = (policy.read.iter().map(|path| (path, Access::Read)))
+        .chain(policy.write.iter().map(|path| (path, Access::Write)));
+    let (mut sids, mut pending) = (Vec::new(), Vec::new());
+    for (path, access) in wanted {
+        let (name, sid) = capability(path, access)?;
+        let done = (policy.state.as_ref()).map(|state| state.join("grants").join(&name));
+        let finished = done.as_ref().is_none_or(|done| done.exists());
+        if !finished || !allows(path, &sid, access.mask(), false)? {
+            pending.push((path, access, sids.len(), done));
+        }
+        sids.push(sid);
     }
+    if pending.is_empty() {
+        return Ok(sids);
+    }
+    report(None);
+    let counted: Vec<_> = pending
+        .iter()
+        .map(|(path, ..)| Files::count(path))
+        .collect();
+    let total = counted.iter().map(|files| files.count).sum::<u64>() as f32;
+    let mut before = 0;
+    for ((path, access, sid, done), files) in pending.into_iter().zip(&counted) {
+        let sid = &sids[sid];
+        let (stop, stopped) = mpsc::channel::<()>();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut granted = 0.0_f32;
+                while stopped.recv_timeout(SAMPLED_EVERY) == Err(RecvTimeoutError::Timeout) {
+                    granted = granted.max(files.granted(sid, access.mask()));
+                    report(Some((before as f32 + granted * files.count as f32) / total));
+                }
+            });
+            let written = grant(path, access, sid, done.as_deref());
+            drop(stop);
+            written
+        })?;
+        before += files.count;
+    }
+    Ok(sids)
+}
+
+/// Lets the holder of `sid` use `path` as `access` says, and records in `done` that it did.
+fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<()> {
     let folder = path.is_dir();
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access.mask(),
@@ -289,7 +340,7 @@ fn grant(path: &Path, access: Access, state: Option<&Path>) -> Result<Sid> {
     // A file only an administrator may change, as Tarkka's own executable is when it's installed
     // in Program Files, which every app package may already read.
     if error == ERROR_ACCESS_DENIED && access == Access::Read {
-        return Ok(sid);
+        return Ok(());
     }
     if error != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(error as i32))
@@ -299,14 +350,71 @@ fn grant(path: &Path, access: Access, state: Option<&Path>) -> Result<Sid> {
         let recorded = done
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(&done, path.as_os_str().as_encoded_bytes()));
+            .and_then(|()| fs::write(done, path.as_os_str().as_encoded_bytes()));
         recorded.with_context(|| format!("Couldn't record that {} is granted", path.display()))?;
     }
-    Ok(sid)
+    Ok(())
 }
 
-/// Whether `path` itself lets `sid` do what `mask` says.
-fn has_grant(path: &Path, sid: &Sid, mask: u32) -> Result<bool> {
+/// What a grant writes to: a file, or a folder and everything in it, not following links.
+struct Files {
+    count: u64,
+    /// Some of them, each as likely as another, to check how far the grant has got.
+    sample: Vec<PathBuf>,
+}
+
+impl Files {
+    fn count(path: &Path) -> Self {
+        let mut files = Self {
+            count: 1,
+            sample: vec![path.to_path_buf()],
+        };
+        let mut random = 0x2545_f491_4f6c_dd1d_u64;
+        let mut folders = vec![path.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                // A junction or link, which a grant doesn't follow.
+                if kind.is_symlink() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    folders.push(entry.path());
+                }
+                files.count += 1;
+                // Keeps each with the same chance, whatever the count comes to.
+                random ^= random << 13;
+                random ^= random >> 7;
+                random ^= random << 17;
+                if files.sample.len() < SAMPLE {
+                    files.sample.push(entry.path());
+                } else if let Ok(slot) = usize::try_from(random % files.count)
+                    && slot < SAMPLE
+                {
+                    files.sample[slot] = entry.path();
+                }
+            }
+        }
+        files
+    }
+
+    /// The fraction of the sample that lets `sid` do what `mask` says.
+    fn granted(&self, sid: &Sid, mask: u32) -> f32 {
+        let granted = (self.sample.iter())
+            .filter(|path| allows(path, sid, mask, true).unwrap_or(false))
+            .count();
+        granted as f32 / self.sample.len() as f32
+    }
+}
+
+/// Whether `path` itself lets `sid` do what `mask` says, counting what it inherits only when
+/// `inherited`.
+fn allows(path: &Path, sid: &Sid, mask: u32, inherited: bool) -> Result<bool> {
     let path_wide = wide(path);
     // SAFETY: the path ends in nul, the ACL it returns lives in `descriptor` until it's freed,
     // and each ACE is read as the header its type says.
@@ -342,8 +450,9 @@ fn has_grant(path: &Path, sid: &Sid, mask: u32) -> Result<bool> {
                     continue;
                 }
                 let header = &*(ace as *const ACE_HEADER);
-                // ACCESS_ALLOWED_ACE_TYPE, set on this path rather than inherited.
-                if header.AceType != 0 || u32::from(header.AceFlags) & INHERITED_ACE != 0 {
+                // ACCESS_ALLOWED_ACE_TYPE.
+                let set_here = u32::from(header.AceFlags) & INHERITED_ACE == 0;
+                if header.AceType != 0 || !(inherited || set_here) {
                     continue;
                 }
                 let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
@@ -366,16 +475,13 @@ pub(crate) struct Child {
     id: u32,
 }
 
-pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> {
+pub(crate) fn spawn(
+    command: &Command,
+    policy: &Policy,
+    report: Report<'_>,
+) -> Result<crate::Child> {
     let container = container(&policy.name)?;
-    let state = policy.state.as_deref();
-    let mut capabilities = Vec::new();
-    for path in &policy.read {
-        capabilities.push(grant(path, Access::Read, state)?);
-    }
-    for path in &policy.write {
-        capabilities.push(grant(path, Access::Write, state)?);
-    }
+    let mut capabilities = grant_all(policy, report)?;
     // The internet, but not the local network, which is privateNetworkClientServer, nor the
     // machine's own ports, which no AppContainer reaches without an exemption.
     if policy.network {

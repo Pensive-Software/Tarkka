@@ -26,7 +26,7 @@ When the system can't make a sandbox, the server doesn't start, and its notice s
 
 A sandbox is an AppContainer. A process in one can open only what grants its container, a capability it holds, or every app package, as Program Files does. rust-analyzer's holds the capability to reach the internet, and the others hold none. None can reach the machine's own ports or the local network.
 
-Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Later starts see the grant is there and skip it, and files made later inherit it. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again.
+Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again.
 
 The grants stay after Tarkka stops using a folder. They let only a Tarkka sandbox read it.
 
@@ -46,7 +46,6 @@ Landlock keeps the process to its folders and the system's own, such as `/usr` a
 
 ## Not done yet
 
-- Tarkka doesn't show that it's granting a large folder. The server is slow to start, the first time, with no word why.
 - On Linux and macOS, rust-analyzer can reach the machine's own ports and the local network, which on Windows it can't. Landlock can keep it to ports such as 443 from Linux 6.7.
 - The target folders aren't cleaned up when a worktree goes away.
 - A server outside Tarkka's sandbox could analyze a repository the user hasn't trusted, which isn't allowed yet.

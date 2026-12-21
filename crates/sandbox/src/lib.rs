@@ -63,6 +63,9 @@ pub struct Policy {
     pub network: bool,
 }
 
+/// Told how far setting up a sandbox has got: `None` until it knows, then the fraction done.
+pub type Report<'a> = &'a (dyn Fn(Option<f32>) + Sync);
+
 /// Where a sandboxed program's errors go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stderr {
@@ -143,6 +146,13 @@ impl Command {
 
     /// Starts it. Fails, rather than run it outside a sandbox, when the system can't sandbox it.
     pub fn spawn(&self) -> Result<Child> {
+        self.spawn_reporting(&|_| {})
+    }
+
+    /// [`spawn`](Self::spawn), telling `report` how far it is through setting up the sandbox,
+    /// which on Windows can take minutes the first time it's given a large folder: `None` until
+    /// it knows, then the fraction done. It isn't told anything when there's nothing to set up.
+    pub fn spawn_reporting(&self, report: Report<'_>) -> Result<Child> {
         let mut policy = self.policy.clone();
         policy.read.retain(|path| path.exists());
         policy.read.push(self.program.clone());
@@ -152,11 +162,12 @@ impl Command {
         }
         #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
-            imp::spawn(self, &policy)
+            imp::spawn(self, &policy, report)
                 .with_context(|| format!("Couldn't start {} in a sandbox", self.program.display()))
         }
         #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
+            let _ = report;
             anyhow::bail!(
                 "Tarkka can't sandbox {} on this system, so it doesn't run it",
                 self.program.display()

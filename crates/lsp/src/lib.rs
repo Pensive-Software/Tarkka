@@ -25,7 +25,8 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::{FutureExt, channel::oneshot, future};
 use model::{
-    LanguageGroup, LanguageServerBackend, ServerOptions, ServerProvider, Started, Starting,
+    LanguageGroup, LanguageServerBackend, ProgressSender, ServerOptions, ServerProvider,
+    SetupProgress, Started, Starting,
 };
 use plugin::PluginServers;
 pub use plugin::{
@@ -104,13 +105,19 @@ impl LanguageServerBackend for LanguageServers {
     /// Installing can wait minutes for a download or another Tarkka's install, so it runs on a
     /// thread of its own rather than holding one other work needs.
     /// None of its own servers has options yet. A plugin's get theirs as they start.
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
         if self.plugins().has(provider) {
             // Each plugin keeps its data, and its compiled modules, next to the servers Tarkka
             // installs.
             return self
                 .plugins()
-                .start(worktree, provider, options, self.folder());
+                .start(worktree, provider, options, self.folder(), progress);
         }
         let Some(kind) = ServerKind::named(provider) else {
             return future::ready(Err(anyhow!(
@@ -130,10 +137,9 @@ impl LanguageServerBackend for LanguageServers {
                     return;
                 }
                 answer
-                    .send(
-                        installed
-                            .and_then(|(command, folder)| run(kind, &worktree, &command, &folder)),
-                    )
+                    .send(installed.and_then(|(command, folder)| {
+                        run(kind, &worktree, &command, &folder, progress)
+                    }))
                     .ok();
             });
         if let Err(error) = spawned {
@@ -162,19 +168,23 @@ fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<(ServerCommand, 
     Ok((command, folder))
 }
 
-/// Starts `kind` for `worktree` with `command`, in a sandbox whose folders are in `folder`.
+/// Starts `kind` for `worktree` with `command`, in a sandbox whose folders are in `folder`, telling
+/// `progress` about the work it does.
 fn run(
     kind: ServerKind,
     worktree: &Path,
     command: &ServerCommand,
     folder: &Path,
+    progress: ProgressSender,
 ) -> Result<Started> {
     let root_uri = uri::folder_uri(worktree)?;
     let sandboxed = policy::command(kind, worktree, command, folder)?;
+    let setup = SetupProgress::new(&progress);
     let mut child = sandboxed
         .command
-        .spawn()
+        .spawn_reporting(&|fraction| setup.report(fraction))
         .with_context(|| format!("Couldn't run {}", command.program.display()))?;
+    drop(setup);
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("{} has no standard input or output", kind.program());
     };
@@ -185,6 +195,7 @@ fn run(
         stdin,
         Some(child),
         sandboxed.lockfile,
+        progress,
     )
 }
 

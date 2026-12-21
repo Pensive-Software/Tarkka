@@ -9,7 +9,7 @@ use std::{ffi::OsString, fmt::Write as _, path::PathBuf};
 use anyhow::Result;
 
 pub(crate) use crate::unix::Child;
-use crate::{Command, Policy, unix};
+use crate::{Command, Policy, Report, unix};
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -66,7 +66,12 @@ const NETWORK: &str = r#"(allow system-socket)
   (subpath "/private/var/db/mds"))
 "#;
 
-pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> {
+/// Nothing takes long to set up here, so `_report` is never told anything.
+pub(crate) fn spawn(
+    command: &Command,
+    policy: &Policy,
+    _report: Report<'_>,
+) -> Result<crate::Child> {
     let mut profile = BASE.to_owned();
     if policy.network {
         profile.push_str(NETWORK);

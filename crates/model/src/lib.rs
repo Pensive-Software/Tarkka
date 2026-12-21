@@ -56,8 +56,9 @@ pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use language::{Comment, TokenRole, TokenSpan};
 pub use language_server::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageServerBackend, LanguageSession, ProgressUpdate, Reply, ServerOption,
-    ServerOptions, ServerProgress, ServerProvider, SessionFile, Stamped, Started, Starting,
+    LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender, ProgressUpdate, Reply,
+    ServerOption, ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress,
+    Stamped, Started, Starting,
 };
 pub use load::Load;
 pub use notice::{FixtureGap, Notice, Origin, Severity};

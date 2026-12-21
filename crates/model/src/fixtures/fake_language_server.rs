@@ -28,8 +28,9 @@ use text::TextSnapshot;
 
 use crate::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, FixtureGap, Hover, InlayHint,
-    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, Reply, ServerOption,
-    ServerOptions, ServerProvider, SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
+    InlayHintKind, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender, Reply,
+    ServerOption, ServerOptions, ServerProvider, SessionFile, Stamped, Started, Starting,
+    TokenRole, TokenSpan,
 };
 
 /// Its Rust server's provider ID.
@@ -87,7 +88,13 @@ impl LanguageServerBackend for FakeLanguageServers {
         ]
     }
 
-    fn start(&self, _worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        _worktree: &Path,
+        provider: &str,
+        _options: &ServerOptions,
+        _progress: ProgressSender,
+    ) -> Starting {
         if provider != FAKE_SERVER && !FAKE_JAVA_SERVERS.contains(&provider) {
             return future::ready(Err(FixtureGap(format!(
                 "FakeLanguageServers has no server called {provider}"
@@ -97,13 +104,13 @@ impl LanguageServerBackend for FakeLanguageServers {
         }
         // It never stops, so the sender goes with the session.
         let (stop, stopped) = oneshot::channel();
-        future::ready(Ok(Started::without_progress(
-            Arc::new(FakeSession {
+        future::ready(Ok(Started {
+            session: Arc::new(FakeSession {
                 open: Arc::default(),
                 _stop: Mutex::new(Some(stop)),
             }),
             stopped,
-        )))
+        }))
         .boxed()
     }
 }

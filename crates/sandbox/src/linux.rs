@@ -17,7 +17,7 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 
 pub(crate) use crate::unix::Child;
-use crate::{Command, Policy, unix};
+use crate::{Command, Policy, Report, unix};
 
 // Landlock's file rights, by the ABI version that added them.
 const EXECUTE: u64 = 1 << 0;
@@ -69,7 +69,12 @@ const SYSTEM_READ: &[&str] = &[
 ];
 const SYSTEM_WRITE: &[&str] = &["/dev/null", "/dev/full"];
 
-pub(crate) fn spawn(command: &Command, policy: &Policy) -> Result<crate::Child> {
+/// Nothing takes long to set up here, so `_report` is never told anything.
+pub(crate) fn spawn(
+    command: &Command,
+    policy: &Policy,
+    _report: Report<'_>,
+) -> Result<crate::Child> {
     let ruleset = ruleset(policy)?;
     let filter = socket_filter(policy.network);
     let (mut std, stdin, stdout) = unix::std_command(command, &command.program, &command.args)?;

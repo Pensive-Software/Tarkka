@@ -87,7 +87,7 @@ On the Java engine's benchmark, reading its 5,148 sources this way took its firs
 
 ### Progress
 
-Work that takes a while, such as a first index, shows in Tarkka's title bar while the user has the worktree open. A plugin begins or updates it with the `Progress` host call, which names the work with an ID of its own choosing, a title such as "Indexing", and, when it knows, how far along it is, from 0 to 1. `ProgressEnd` ends it. When more than one is going on, the one begun last shows. The guest's `progress` gives a handle that ends the work when it's dropped, so a panic doesn't leave it showing.
+Work that takes a while, such as a first index, shows in Tarkka's title bar while the user has the worktree open. A plugin begins or updates it with the `Progress` host call, which names the work with an ID of its own choosing, a title such as "Indexing", and, when it knows, how far along it is, from 0 to 1. `ProgressEnd` ends it. When more than one is going on, the one begun last shows. While a server starts, setting up its sandbox shows the same way, which on Windows can take a while the first time. The guest's `progress` gives a handle that ends the work when it's dropped, so a panic doesn't leave it showing.
 
 The plugin's allocator decides how well threads scale. The default one in `wasm32-wasip1-threads`'s libc has one lock, and 16 threads allocating at once spend most of their time waiting on it. A plugin that allocates from many threads needs one that caches per thread, which the SDK sets up.
 

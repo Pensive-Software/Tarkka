@@ -11,7 +11,10 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     task::{Context, Poll},
 };
 
@@ -79,8 +82,15 @@ pub trait LanguageServerBackend: Send + Sync + Debug {
     /// Starts the server `provider` names for the worktree at `worktree`, with `options` holding
     /// a value for each of its options, answering once it's installed, which can take minutes
     /// the first time, and its process runs. It then initializes in the background, and files
-    /// opened meanwhile wait for it.
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting;
+    /// opened meanwhile wait for it. `progress` hears about the work it does, such as setting up
+    /// as it starts and indexing once it runs, until the server stops.
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting;
 }
 
 /// A server starting.
@@ -91,25 +101,9 @@ pub struct Started {
     pub session: Arc<dyn LanguageSession>,
     /// Answers once, with why, when the server stops.
     pub stopped: oneshot::Receiver<String>,
-    /// The work it says it's doing, such as indexing, as it begins, goes on and ends.
-    pub progress: mpsc::UnboundedReceiver<ProgressUpdate>,
 }
 
-impl Started {
-    /// A session that never says what it's doing.
-    pub fn without_progress(
-        session: Arc<dyn LanguageSession>,
-        stopped: oneshot::Receiver<String>,
-    ) -> Self {
-        Self {
-            session,
-            stopped,
-            progress: mpsc::unbounded().1,
-        }
-    }
-}
-
-/// Work a running server says it's doing, which can take a while, such as indexing.
+/// Work a server says it's doing, which can take a while, such as indexing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerProgress {
     /// What it's doing, such as "Indexing".
@@ -127,6 +121,55 @@ pub struct ProgressUpdate {
     pub id: String,
     /// The work as it is now, or `None` when it's done.
     pub progress: Option<ServerProgress>,
+}
+
+/// Where a server's work goes, as it begins, goes on and ends.
+pub type ProgressSender = mpsc::UnboundedSender<ProgressUpdate>;
+
+/// Reports setting up a server's sandbox as its work, which on Windows can take minutes the first
+/// time it's given a large folder. The work ends when this is dropped, if it began.
+pub struct SetupProgress {
+    progress: ProgressSender,
+    begun: AtomicBool,
+}
+
+impl SetupProgress {
+    /// Its ID among the server's work.
+    pub const ID: &str = "sandbox";
+    pub const TITLE: &str = "Setting up its sandbox";
+
+    pub fn new(progress: &ProgressSender) -> Self {
+        Self {
+            progress: progress.clone(),
+            begun: AtomicBool::new(false),
+        }
+    }
+
+    /// How far it's got, if it knows.
+    pub fn report(&self, fraction: Option<f32>) {
+        self.begun.store(true, Ordering::Relaxed);
+        self.send(Some(ServerProgress {
+            title: Self::TITLE.into(),
+            message: None,
+            fraction,
+        }));
+    }
+
+    fn send(&self, progress: Option<ServerProgress>) {
+        let update = ProgressUpdate {
+            id: Self::ID.into(),
+            progress,
+        };
+        self.progress.unbounded_send(update).ok();
+    }
+}
+
+impl Drop for SetupProgress {
+    fn drop(&mut self) {
+        if *self.begun.get_mut() {
+            self.send(None);
+        }
+    }
 }
 
 /// One running server for one worktree.

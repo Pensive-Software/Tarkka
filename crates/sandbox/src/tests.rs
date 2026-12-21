@@ -125,6 +125,51 @@ fn a_linked_folder_leads_to_its_target_and_is_replaced_when_it_leads_elsewhere()
 }
 
 #[test]
+fn setting_up_a_sandbox_reports_how_far_it_has_got_only_while_there_is_work() {
+    let folder = tempfile::tempdir().unwrap();
+    for index in 0..2000 {
+        fs::write(folder.path().join(index.to_string()), "x").unwrap();
+    }
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: vec![folder.path().to_path_buf()],
+        ..Policy::default()
+    };
+    let reports = || {
+        let reports = std::sync::Mutex::new(Vec::new());
+        let mut command = Command::new(std::env::current_exe().unwrap(), policy.clone());
+        command
+            .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+            .env(PROBE, format!("read {}", folder.path().join("0").display()));
+        let mut child = command
+            .spawn_reporting(&|fraction| reports.lock().unwrap().push(fraction))
+            .unwrap();
+        child.wait().unwrap();
+        reports.into_inner().unwrap()
+    };
+    let first = reports();
+    if cfg!(windows) {
+        // Granting the folder is the work, and nothing knows how much there is until it's
+        // counted.
+        assert_eq!(first.first(), Some(&None), "{first:?}");
+        let fractions: Vec<f32> = first[1..]
+            .iter()
+            .map(|fraction| fraction.unwrap())
+            .collect();
+        assert!(
+            fractions.is_sorted()
+                && fractions
+                    .iter()
+                    .all(|fraction| (0.0..=1.0).contains(fraction)),
+            "{fractions:?}"
+        );
+    } else {
+        assert_eq!(first, []);
+    }
+    assert_eq!(reports(), []);
+}
+
+#[test]
 fn a_killed_program_ends() {
     let mut command = Command::new(
         std::env::current_exe().unwrap(),

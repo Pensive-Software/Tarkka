@@ -32,8 +32,9 @@ use futures::{
 };
 use model::{
     Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageSession, ProgressUpdate, Reply, ServerOption, ServerOptions,
-    ServerProgress, ServerProvider, SessionFile, Stamped, Started, Starting, TokenRole, TokenSpan,
+    LanguageGroup, LanguageSession, ProgressSender, ProgressUpdate, Reply, ServerOption,
+    ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started,
+    Starting, TokenRole, TokenSpan,
 };
 use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
 use text::TextSnapshot;
@@ -136,15 +137,17 @@ impl PluginServers {
         self.servers.iter().any(|found| found.server.id == provider)
     }
 
-    /// Starts the server `provider` names for `worktree`. When there's a `folder` to keep things
-    /// in, its `/data` is in [`DATA`] there, and its compiled module in [`COMPILED`]. Compiling a
-    /// large module can take seconds, so starting happens on the server's own thread.
+    /// Starts the server `provider` names for `worktree`, telling `progress` about the work it
+    /// does. When there's a `folder` to keep things in, its `/data` is in [`DATA`] there, and its
+    /// compiled module in [`COMPILED`]. Compiling a large module can take seconds, so starting
+    /// happens on the server's own thread.
     pub fn start(
         &self,
         worktree: &Path,
         provider: &str,
         options: &ServerOptions,
         folder: Option<PathBuf>,
+        progress: ProgressSender,
     ) -> Starting {
         let Some(found) = self
             .servers
@@ -173,7 +176,14 @@ impl PluginServers {
         let spawned = thread::Builder::new()
             .name(format!("{name} plugin"))
             .spawn(move || {
-                match start(&host, &found, &worktree, folder.as_deref(), options) {
+                match start(
+                    &host,
+                    &found,
+                    &worktree,
+                    folder.as_deref(),
+                    options,
+                    progress,
+                ) {
                     Ok((server, started, receiver, shared)) => {
                         // Tarkka stopped waiting, as when the language was turned off.
                         if answer.send(Ok(started)).is_ok() {
@@ -207,6 +217,7 @@ fn start(
     worktree: &Path,
     folder: Option<&Path>,
     options: Vec<protocol::OptionValue>,
+    progress: ProgressSender,
 ) -> Result<Ready> {
     let PluginServer { plugin, server } = found;
     let mut mounts = vec![
@@ -232,7 +243,6 @@ fn start(
         });
     }
     let (stopped, stopped_receiver) = oneshot::channel();
-    let (progress, progress_receiver) = mpsc::unbounded();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
         progress,
@@ -284,7 +294,6 @@ fn start(
     let started = Started {
         session,
         stopped: stopped_receiver,
-        progress: progress_receiver,
     };
     let server = Server {
         instance,
@@ -367,8 +376,8 @@ fn serve(mut server: Server, receiver: &std_mpsc::Receiver<Message>, shared: &Sh
 pub(crate) struct Shared {
     running: AtomicBool,
     state: Mutex<SharedState>,
-    /// To the session's progress.
-    progress: mpsc::UnboundedSender<ProgressUpdate>,
+    /// Where the server's work goes.
+    progress: ProgressSender,
 }
 
 struct SharedState {
@@ -439,6 +448,11 @@ impl Shared {
                 value,
             }))
             .ok();
+    }
+
+    /// Reports setting up the server's sandbox as its work.
+    pub(crate) fn setup(&self) -> SetupProgress {
+        SetupProgress::new(&self.progress)
     }
 
     /// The work `id` names, as it is now, or `None` when it's done.

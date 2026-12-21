@@ -42,12 +42,22 @@ impl Fixture {
     }
 
     fn start_with(&self, depth: &str) -> Result<Started> {
+        self.start_reporting(depth).0
+    }
+
+    /// Starts it, with where its work goes.
+    fn start_reporting(&self, depth: &str) -> (Result<Started>, Updates) {
         let options = ServerOptions::from([("depth".to_owned(), depth.to_owned())]);
         let folder = Some(self.cache.path().to_path_buf());
-        block_on(
-            self.servers
-                .start(self.worktree.path(), "test-server", &options, folder),
-        )
+        let (progress, updates) = mpsc::unbounded();
+        let started = block_on(self.servers.start(
+            self.worktree.path(),
+            "test-server",
+            &options,
+            folder,
+            progress,
+        ));
+        (started, updates)
     }
 }
 
@@ -60,6 +70,9 @@ fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
 }
 
 type Events = mpsc::UnboundedReceiver<FileEvent>;
+
+/// Where a server's work goes.
+type Updates = mpsc::UnboundedReceiver<ProgressUpdate>;
 
 fn open(
     session: &dyn LanguageSession,
@@ -149,11 +162,27 @@ fn a_plugin_lists_and_reads_many_files_at_once_only_in_its_folders() {
 #[test]
 fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
     let fixture = Fixture::new();
-    let Started {
-        session,
-        mut progress,
-        ..
-    } = fixture.start();
+    let (started, mut progress) = fixture.start_reporting("deep");
+    let Started { session, .. } = started.unwrap();
+    // Its sandbox is set up first, which on Windows grants the new worktree.
+    let mut setup = Vec::new();
+    while let Ok(update) = progress.try_recv() {
+        assert_eq!(update.id, SetupProgress::ID);
+        setup.push(update.progress);
+    }
+    if cfg!(windows) {
+        let reports = &setup[..setup.len() - 1];
+        assert!(
+            reports
+                .iter()
+                .flatten()
+                .all(|work| work.title == SetupProgress::TITLE),
+            "{setup:?}"
+        );
+        assert_eq!(setup.last(), Some(&None));
+    } else {
+        assert_eq!(setup, []);
+    }
     let text = snapshot(&SourceId::default(), 0, "progress");
     let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
     block_on(file.hover(0)).unwrap();

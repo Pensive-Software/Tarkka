@@ -7,10 +7,14 @@ use std::{
 };
 
 use anyhow::bail;
-use futures::{StreamExt, channel::mpsc::TryRecvError, executor::block_on};
+use futures::{
+    StreamExt,
+    channel::mpsc::{self, TryRecvError},
+    executor::block_on,
+};
 use model::{
-    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressUpdate,
-    ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
+    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender,
+    ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
     fixtures::contract,
 };
 use serde_json::{Value, json};
@@ -69,8 +73,15 @@ fn connect() -> (Started, Peer) {
 }
 
 fn connect_at(root: &str) -> (Started, Peer) {
+    let (started, peer, _) = connect_reporting(root);
+    (started, peer)
+}
+
+/// [`connect_at`], with where the session's work goes.
+fn connect_reporting(root: &str) -> (Started, Peer, mpsc::UnboundedReceiver<ProgressUpdate>) {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let (progress, updates) = mpsc::unbounded();
     let started = Session::start(
         "test",
         root.into(),
@@ -78,13 +89,19 @@ fn connect_at(root: &str) -> (Started, Peer) {
         client_writer,
         None,
         None,
+        progress,
     )
     .unwrap();
     let peer = Peer {
         reader: BufReader::new(server_reader),
         writer: server_writer,
     };
-    (started, peer)
+    (started, peer, updates)
+}
+
+/// Where a server's work goes, when the test doesn't look at it.
+fn progress() -> ProgressSender {
+    mpsc::unbounded().0
 }
 
 fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
@@ -113,12 +130,11 @@ fn open(
 fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
     let (
         Started {
-            session: _session,
-            mut progress,
-            ..
+            session: _session, ..
         },
         mut peer,
-    ) = connect();
+        mut progress,
+    ) = connect_reporting(ROOT);
     peer.initialize(json!({}));
     let send = |peer: &mut Peer, token: Value, value: Value| {
         peer.send(json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": value}}));
@@ -189,6 +205,7 @@ fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
         client_writer,
         None,
         Some(lockfile),
+        progress(),
     )
     .unwrap();
     let mut peer = Peer {
@@ -637,7 +654,13 @@ impl LanguageServerBackend for PipedServers {
         }]
     }
 
-    fn start(&self, worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        _options: &ServerOptions,
+        _progress: ProgressSender,
+    ) -> Starting {
         futures::future::ready(self.start_now(worktree, provider)).boxed()
     }
 }
@@ -661,6 +684,7 @@ impl PipedServers {
             client_writer,
             None,
             None,
+            progress(),
         )
     }
 }
@@ -682,8 +706,10 @@ fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     let backend = LanguageServers::new(None);
     let worktree = tempfile::tempdir().unwrap();
     let options = ServerOptions::new();
-    assert!(block_on(backend.start(worktree.path(), "no-such-server", &options)).is_err());
-    let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options))
+    assert!(
+        block_on(backend.start(worktree.path(), "no-such-server", &options, progress())).is_err()
+    );
+    let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options, progress()))
         .err()
         .unwrap();
     assert!(
@@ -754,7 +780,7 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         }
         std::fs::write(root.join(path), source).unwrap();
         let Started { session, .. } =
-            block_on(backend.start(&root, provider, &ServerOptions::new())).unwrap();
+            block_on(backend.start(&root, provider, &ServerOptions::new(), progress())).unwrap();
         let text = snapshot(&SourceId::default(), 0, source);
         let (file, mut events) = session.open(Path::new(path), language, text).unwrap();
         let wrong = source.find("wrong").unwrap();
@@ -865,7 +891,7 @@ pub fn probe(_: TokenStream) -> TokenStream {{
     write("app/src/lib.rs", source);
 
     let Started { session, .. } =
-        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new())).unwrap();
+        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new(), progress())).unwrap();
     let text = snapshot(&SourceId::default(), 0, source);
     let (_file, mut events) = session
         .open(Path::new("app/src/lib.rs"), "rust", text)

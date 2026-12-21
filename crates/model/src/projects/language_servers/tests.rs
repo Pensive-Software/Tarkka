@@ -12,7 +12,7 @@ use text::TextSnapshot;
 
 use super::*;
 use crate::{
-    FileEvent, FileKey, SessionFile, Source, Starting,
+    FileEvent, FileKey, ProgressSender, SessionFile, SetupProgress, Source, Starting,
     fixtures::{
         self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers, LANGUAGE_SAMPLE, SYNTAX_SAMPLE,
         TARKKA, TARKKA_ROOT,
@@ -28,8 +28,8 @@ struct Controlled {
     stops: Mutex<Vec<(Arc<AtomicBool>, oneshot::Sender<String>)>>,
     /// How many times any session heard files may have changed.
     changes_heard: Arc<AtomicUsize>,
-    /// To each session's progress.
-    progress: Mutex<Vec<mpsc::UnboundedSender<ProgressUpdate>>>,
+    /// Where each start's work goes.
+    progress: Mutex<Vec<ProgressSender>>,
 }
 
 impl LanguageServerBackend for Controlled {
@@ -37,15 +37,20 @@ impl LanguageServerBackend for Controlled {
         FakeLanguageServers.providers()
     }
 
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
-        let starting = FakeLanguageServers.start(worktree, provider, options);
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
+        let starting = FakeLanguageServers.start(worktree, provider, options, progress.clone());
         let (gate, opened) = oneshot::channel();
         self.gates.lock().unwrap().push(gate);
         let running = Arc::new(AtomicBool::new(true));
         let (stop, stopped) = oneshot::channel();
         self.stops.lock().unwrap().push((running.clone(), stop));
         let changes_heard = self.changes_heard.clone();
-        let (progress, progress_receiver) = mpsc::unbounded();
         self.progress.lock().unwrap().push(progress);
         async move {
             opened.await.ok();
@@ -58,7 +63,6 @@ impl LanguageServerBackend for Controlled {
             Ok(Started {
                 session: Arc::new(session),
                 stopped,
-                progress: progress_receiver,
             })
         }
         .boxed()
@@ -127,6 +131,24 @@ async fn a_worktree_shows_its_server_starting_then_the_work_it_began_last(cx: &m
         work(format!("Starting {label}"), None)
     );
     assert_eq!(shown("/elsewhere", cx), None);
+
+    // Work it does as it starts, such as setting up its sandbox, shows in its place.
+    let setup = SetupProgress::new(&servers.progress.lock().unwrap()[0]);
+    setup.report(None);
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: {}", SetupProgress::TITLE), None)
+    );
+    setup.report(Some(0.5));
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: {}", SetupProgress::TITLE), Some(0.5))
+    );
+    drop(setup);
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("Starting {label}"), None)
+    );
 
     servers.gates.lock().unwrap().remove(0).send(()).unwrap();
     assert_eq!(shown(TARKKA_ROOT, cx), None);
@@ -268,10 +290,16 @@ impl LanguageServerBackend for Recording {
         FakeLanguageServers.providers()
     }
 
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
         let start = (provider.to_owned(), options.clone());
         self.0.lock().unwrap().push(start);
-        FakeLanguageServers.start(worktree, provider, options)
+        FakeLanguageServers.start(worktree, provider, options, progress)
     }
 }
 

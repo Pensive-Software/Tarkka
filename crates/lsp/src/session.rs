@@ -19,8 +19,8 @@ use std::{
 use anyhow::{Result, anyhow, bail};
 use futures::channel::{mpsc, oneshot};
 use model::{
-    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, ProgressUpdate, Reply,
-    ServerProgress, SessionFile, Stamped, Started, TokenSpan,
+    Definition, Diagnostic, FileEvent, Hover, InlayHint, LanguageSession, ProgressSender,
+    ProgressUpdate, Reply, ServerProgress, SessionFile, Stamped, Started, TokenSpan,
 };
 use sandbox::Child;
 use serde_json::{Value, json};
@@ -51,7 +51,7 @@ struct Inner {
     writer: std_mpsc::Sender<Value>,
     running: AtomicBool,
     /// To the session's progress.
-    progress: mpsc::UnboundedSender<ProgressUpdate>,
+    progress: ProgressSender,
 }
 
 struct State {
@@ -102,7 +102,8 @@ enum Request {
 impl Session {
     /// Starts a session with the server that reads what's written to `writer` and answers on
     /// `reader`, analyzing the folder at `root_uri`. `process` is killed when it's dropped.
-    /// `lockfile` is the copy of the worktree's lockfile it reads, kept up with the worktree's.
+    /// `lockfile` is the copy of the worktree's lockfile it reads, kept up with the worktree's,
+    /// and `progress` hears about the work the server says it's doing.
     pub(crate) fn start(
         label: &str,
         root_uri: String,
@@ -110,10 +111,10 @@ impl Session {
         mut writer: impl Write + Send + 'static,
         process: Option<Child>,
         lockfile: Option<Lockfile>,
+        progress: ProgressSender,
     ) -> Result<Started> {
         let (to_writer, outgoing) = std_mpsc::channel::<Value>();
         let (stopped, stopped_receiver) = oneshot::channel();
-        let (progress, progress_receiver) = mpsc::unbounded();
         let name = root_uri
             .trim_end_matches('/')
             .rsplit('/')
@@ -179,7 +180,6 @@ impl Session {
                 lockfile,
             }),
             stopped: stopped_receiver,
-            progress: progress_receiver,
         })
     }
 }
