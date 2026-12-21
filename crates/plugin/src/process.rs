@@ -27,6 +27,7 @@ use std::{
         mpsc,
     },
     thread,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, bail};
@@ -45,6 +46,12 @@ pub const HOST_FLAG: &str = "--plugin-host";
 const MAGIC: &[u8] = b"\0tarkka plugin host 1\0";
 /// The most a host can print before [`MAGIC`].
 const MAX_PREAMBLE: usize = 64 << 10;
+/// The most a frame's header or bytes can be. A plugin reads files a few hundred at a time, so
+/// this is far more than a reply needs, and a host can't make Tarkka set aside 4 GiB at once.
+const MAX_PART: usize = 256 << 20;
+/// How long a host's output has to end after its process does, before Tarkka stops waiting for
+/// it, as another program may hold its pipe open.
+const OUTPUT_ENDS: Duration = Duration::from_secs(1);
 
 /// How Tarkka starts a plugin host.
 #[derive(Clone, Debug)]
@@ -110,8 +117,18 @@ fn write_frame(writer: &mut impl Write, header: &impl Serialize, bytes: &[u8]) -
 fn read_part(reader: &mut impl Read) -> io::Result<Vec<u8>> {
     let mut len = [0; 4];
     reader.read_exact(&mut len)?;
-    let mut part = vec![0; u32::from_le_bytes(len) as usize];
-    reader.read_exact(&mut part)?;
+    let len = u32::from_le_bytes(len) as usize;
+    if len > MAX_PART {
+        return Err(io::Error::other(format!(
+            "it sent {len} bytes at once, more than Tarkka reads"
+        )));
+    }
+    // Grows as the bytes arrive, rather than set aside all of them first.
+    let mut part = Vec::new();
+    reader.take(len as u64).read_to_end(&mut part)?;
+    if part.len() < len {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
     Ok(part)
 }
 
@@ -259,7 +276,8 @@ pub(crate) struct Start<'a> {
 /// A plugin running in a host, called from one thread.
 pub(crate) struct Instance {
     input: Arc<Mutex<PipeWriter>>,
-    replies: mpsc::Receiver<Vec<u8>>,
+    /// Each reply, or `None` once the host has ended.
+    replies: mpsc::Receiver<Option<Vec<u8>>>,
     process: Arc<Process>,
 }
 
@@ -270,6 +288,35 @@ struct Process {
     stopping: AtomicBool,
     /// Why it failed, once it did.
     failure: Mutex<Option<String>>,
+    /// Told why it failed, once.
+    failed: Box<dyn Fn(String) + Send + Sync>,
+}
+
+impl Process {
+    /// Records that the host ended for `reason`, and says so, unless Tarkka stopped it or it was
+    /// said already.
+    fn ended(&self, reason: String) {
+        if self.stopping.load(Ordering::Acquire) {
+            return;
+        }
+        {
+            let mut failure = lock(&self.failure);
+            if failure.is_some() {
+                return;
+            }
+            *failure = Some(reason.clone());
+        }
+        (self.failed)(reason);
+    }
+}
+
+/// A plugin's host that has started, and the plugin in it.
+pub(crate) struct Started {
+    pub instance: Instance,
+    pub stop: Stop,
+    /// Where the plugin would have seen the folders lent to it that its host can't read, which
+    /// it isn't lent.
+    pub left_out: Vec<String>,
 }
 
 /// Kills a plugin's host, ending every call and thread.
@@ -279,7 +326,7 @@ pub(crate) struct Stop {
 }
 
 /// Starts a host for a plugin, as `start` says, and starts the plugin in it.
-pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
+pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
     let mut command = sandbox::Command::new(&start.host.program, policy(&start));
     command
         .args(&start.host.args)
@@ -300,10 +347,33 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
     let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
         bail!("the process for {} has no input or output", start.name);
     };
+    // Such as a JDK only an administrator may let a sandbox read on Windows.
+    let mut left_out = Vec::new();
+    start.sandbox.mounts.retain(|mount| {
+        let unreadable = !mount.writable && child.unreadable().contains(&mount.host);
+        if unreadable {
+            left_out.push(mount.guest.clone());
+        }
+        !unreadable
+    });
+    let (replies, received) = mpsc::channel();
+    let (reading, read) = mpsc::channel::<()>();
     let process = Arc::new(Process {
         child: Mutex::new(child),
         stopping: AtomicBool::new(false),
         failure: Mutex::new(None),
+        failed: start.failed,
+    });
+    let watched = lock(&process.child).on_exit({
+        let (process, replies) = (process.clone(), replies.clone());
+        move || {
+            // Its output ends soon after, with whatever it said last, unless something else
+            // holds its pipe.
+            if read.recv_timeout(OUTPUT_ENDS) == Err(mpsc::RecvTimeoutError::Timeout) {
+                process.ended("its process ended".into());
+                replies.send(None).ok();
+            }
+        }
     });
     let stop = Stop {
         process: process.clone(),
@@ -320,18 +390,17 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
         write_frame(&mut *lock(&input), &launch, &[])?;
         Ok(())
     })();
-    if let Err(error) = launched {
+    if let Err(error) = launched.and(watched.map_err(anyhow::Error::from)) {
         stop.stop();
         return Err(error.context(format!("{}'s process didn't start", start.name)));
     }
-    let (replies, received) = mpsc::channel();
     let reader = Reader {
         name: start.name.to_owned(),
         language: start.language,
-        failed: start.failed,
         input: input.clone(),
         process: process.clone(),
         replies,
+        _reading: reading,
     };
     thread::Builder::new()
         .name(format!("{} plugin output", start.name))
@@ -342,7 +411,7 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
         process,
     };
     // The first reply says it launched.
-    if instance.replies.recv().is_err() {
+    if !matches!(instance.replies.recv(), Ok(Some(_))) {
         let reason = instance.failure();
         stop.stop();
         bail!(
@@ -351,7 +420,11 @@ pub(crate) fn start(start: Start<'_>) -> Result<(Instance, Stop)> {
             reason.unwrap_or_else(|| "its process ended".into())
         );
     }
-    Ok((instance, stop))
+    Ok(Started {
+        instance,
+        stop,
+        left_out,
+    })
 }
 
 /// What a plugin's host may reach: its module, its mounts, and its compiled modules.
@@ -394,10 +467,11 @@ fn skip_preamble(output: &mut impl Read) -> Result<()> {
 struct Reader {
     name: String,
     language: Option<Arc<Shared>>,
-    failed: Box<dyn Fn(String) + Send + Sync>,
     input: Arc<Mutex<PipeWriter>>,
     process: Arc<Process>,
-    replies: mpsc::Sender<Vec<u8>>,
+    replies: mpsc::Sender<Option<Vec<u8>>>,
+    /// Dropped as it ends, which tells the thread waiting for the process to end.
+    _reading: mpsc::Sender<()>,
 }
 
 impl Reader {
@@ -405,7 +479,7 @@ impl Reader {
         let reason = loop {
             match read_frame::<FromHost>(&mut output) {
                 Ok((FromHost::Launched | FromHost::Reply, reply)) => {
-                    self.replies.send(reply).ok();
+                    self.replies.send(Some(reply)).ok();
                 }
                 Ok((FromHost::HostCall { id }, request)) => {
                     let answer = match decode::<host::Request>(&request) {
@@ -420,15 +494,15 @@ impl Reader {
                     }
                 }
                 Ok((FromHost::Failed(reason), _)) => break reason,
-                Err(_) => break "its process ended".to_owned(),
+                Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                    break "its process ended".to_owned();
+                }
+                Err(error) => break format!("Tarkka couldn't read what it sent: {error}"),
             }
         };
-        if self.process.stopping.load(Ordering::Acquire) {
-            return;
-        }
-        lock(&self.process.failure).get_or_insert(reason.clone());
-        (self.failed)(reason);
-        // Dropping `replies` ends a call waiting on it.
+        self.process.ended(reason);
+        // Ends a call waiting on it.
+        self.replies.send(None).ok();
     }
 }
 
@@ -465,7 +539,8 @@ impl host::Handler for HostCalls<'_> {
             let progress = model::ServerProgress {
                 title: call.title,
                 message: call.message,
-                fraction: call.fraction,
+                // Not a number would stay one however it's clamped.
+                fraction: call.fraction.filter(|fraction| fraction.is_finite()),
             };
             language.progress(call.id, Some(progress));
         }
@@ -496,7 +571,9 @@ impl Instance {
         if write_frame(&mut *lock(&self.input), &ToHost::Call, &request).is_err() {
             return Err(self.ended());
         }
-        let reply = self.replies.recv().map_err(|_| self.ended())?;
+        let Ok(Some(reply)) = self.replies.recv() else {
+            return Err(self.ended());
+        };
         decode(&reply).context("it answered with something Tarkka couldn't read")
     }
 

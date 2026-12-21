@@ -245,3 +245,16 @@ fn a_completions_edits_are_one_list_in_order() {
         .collect();
     assert_eq!(starts, [0, 20, 30]);
 }
+
+#[test]
+fn an_import_added_where_a_completion_replaces_goes_before_it() {
+    let completion = Completion {
+        more_edits: vec![Edit::new(Span::new(0, 0), "import java.util.List;\n")],
+        ..Completion::new("List", CompletionKind::Class, Span::new(0, 3))
+    };
+    let edits = completion.edits();
+    assert_eq!(edits[0].span, Span::new(0, 0));
+    let mut text = "Lis x;".to_owned();
+    Edit::apply_all(&edits, &mut text).unwrap();
+    assert_eq!(text, "import java.util.List;\nList x;");
+}

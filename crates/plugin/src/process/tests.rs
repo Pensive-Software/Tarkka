@@ -59,7 +59,9 @@ fn wait_for_end(mut ended: impl FnMut() -> bool) {
 #[test]
 fn stopping_ends_the_host_and_its_threads() {
     let module = test_module();
-    let (mut instance, stop) = start(Start {
+    let Started {
+        mut instance, stop, ..
+    } = start(Start {
         host: &host(),
         id: "test-plugin",
         name: "test-plugin",
@@ -128,4 +130,20 @@ fn a_host_ends_when_tarkka_goes_away() {
 
     drop(input);
     wait_for_end(|| child.try_wait().unwrap().is_some());
+}
+
+#[test]
+fn a_frame_longer_than_tarkka_reads_is_refused_before_its_bytes_are_set_aside() {
+    let mut frame = (u32::MAX).to_le_bytes().to_vec();
+    frame.extend_from_slice(b"short");
+    let error = read_part(&mut frame.as_slice()).unwrap_err();
+    assert!(
+        error.to_string().contains("more than Tarkka reads"),
+        "{error}"
+    );
+    // One that says it's longer than what follows ends early.
+    let mut frame = 10_u32.to_le_bytes().to_vec();
+    frame.extend_from_slice(b"short");
+    let error = read_part(&mut frame.as_slice()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
 }

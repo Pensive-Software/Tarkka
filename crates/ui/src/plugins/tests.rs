@@ -8,6 +8,8 @@ use super::*;
 fn declared(cx: &mut TestAppContext) -> Arc<SamplePlugins> {
     let backend = Arc::new(SamplePlugins::default());
     cx.update(|cx| declare_settings(backend.clone(), cx));
+    // The folders are found off the main thread.
+    cx.run_until_parked();
     backend
 }
 

@@ -14,6 +14,7 @@ use std::{
         mpsc as std_mpsc,
     },
     thread,
+    time::Duration,
 };
 
 use anyhow::{Result, anyhow, bail};
@@ -36,12 +37,18 @@ const CONTENT_MODIFIED: i64 = -32801;
 const SERVER_CANCELLED: i64 = -32802;
 const TOKENS_IN_RANGE: &str = "textDocument/semanticTokens/range";
 const TOKENS_IN_FILE: &str = "textDocument/semanticTokens/full";
+/// How long a server's output has to end after its process does, before the session stops
+/// waiting for it.
+const OUTPUT_ENDS: Duration = Duration::from_secs(1);
 
 pub(crate) struct Session {
     inner: Arc<Inner>,
     process: Mutex<Option<Child>>,
-    /// The copy of the worktree's lockfile that rust-analyzer's Cargo reads.
-    lockfile: Option<Lockfile>,
+    /// Asks the thread that keeps the copy of the worktree's lockfile that rust-analyzer's Cargo
+    /// reads to copy it again, if it changed.
+    lockfile: Option<std_mpsc::Sender<()>>,
+    /// Asks it when the worktree's lockfile changes.
+    _watching: Option<notify::RecommendedWatcher>,
 }
 
 struct Inner {
@@ -173,11 +180,45 @@ impl Session {
                 };
                 reading.stop(reason);
             })?;
+        if let Some(process) = &process {
+            let ended = inner.clone();
+            // Its output ends with it, unless another program holds its pipe too.
+            process.on_exit(move || {
+                thread::sleep(OUTPUT_ENDS);
+                ended.stop("It ended.".to_owned());
+            })?;
+        }
+        let (lockfile, watching) = match lockfile {
+            Some(lockfile) => {
+                let (ask, asked) = std_mpsc::channel();
+                let watching = lockfile.watch({
+                    let ask = ask.clone();
+                    move || {
+                        ask.send(()).ok();
+                    }
+                });
+                let copying = inner.clone();
+                thread::Builder::new()
+                    .name(format!("{label} lockfile"))
+                    .spawn(move || {
+                        // Ends once the session's dropped, with the watch.
+                        while asked.recv().is_ok() {
+                            while asked.try_recv().is_ok() {}
+                            if matches!(lockfile.refresh(), Ok(true)) {
+                                copying.reload_workspace();
+                            }
+                        }
+                    })?;
+                (Some(ask), watching)
+            }
+            None => (None, None),
+        };
         Ok(Started {
             session: Arc::new(Self {
                 inner,
                 process: Mutex::new(process),
                 lockfile,
+                _watching: watching,
             }),
             stopped: stopped_receiver,
         })
@@ -251,24 +292,15 @@ impl LanguageSession for Session {
     }
 
     /// The server watches the worktree itself, but not the copy of its lockfile, which follows
-    /// the worktree's here. rust-analyzer loads its workspace again when the copy changes.
+    /// the worktree's here, as it's watched, and when this says it may have changed, on a thread
+    /// of its own. rust-analyzer loads its workspace again when the copy changes.
     fn files_changed(&self, paths: Option<&[PathBuf]>) {
         let Some(lockfile) = &self.lockfile else {
             return;
         };
-        let lockfile_changed =
-            paths.is_none_or(|paths| paths.iter().any(|path| path == Path::new("Cargo.lock")));
-        if !lockfile_changed || !matches!(lockfile.refresh(), Ok(true)) {
-            return;
+        if paths.is_none_or(|paths| paths.iter().any(|path| path == Path::new("Cargo.lock"))) {
+            lockfile.send(()).ok();
         }
-        let mut state = self.inner.state();
-        let id = state.next_id;
-        state.next_id += 1;
-        // Nothing waits for its answer.
-        self.inner.send(
-            &mut state,
-            request_message(id, "rust-analyzer/reloadWorkspace", Value::Null),
-        );
     }
 }
 
@@ -771,6 +803,18 @@ impl Inner {
         for file in state.files.values() {
             file.events.unbounded_send(event.clone()).ok();
         }
+    }
+
+    /// Asks rust-analyzer to load its workspace again, as when its lockfile changed.
+    fn reload_workspace(&self) {
+        let mut state = self.state();
+        let id = state.next_id;
+        state.next_id += 1;
+        // Nothing waits for its answer.
+        self.send(
+            &mut state,
+            request_message(id, "rust-analyzer/reloadWorkspace", Value::Null),
+        );
     }
 
     fn stop(&self, reason: String) {

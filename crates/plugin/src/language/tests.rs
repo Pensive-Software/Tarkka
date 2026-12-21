@@ -512,3 +512,26 @@ fn a_file_whose_change_did_not_fit_is_opened_again_whole() {
     assert_eq!(hover(file.as_ref()), "opened at 1, now 2");
     assert!(session.is_running());
 }
+
+#[test]
+fn a_file_opened_again_goes_on_from_the_revision_it_had() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let hover = |file: &dyn SessionFile| block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+    let (mut file, _events) = open(
+        session.as_ref(),
+        "src/main.rs",
+        &snapshot(&source, 0, "reopened"),
+    );
+    assert_eq!(hover(file.as_ref()), "opened at 0, now 0");
+    file.change(snapshot(&source, 1, "reopened ")).unwrap();
+    drop(file);
+    // So diagnostics a thread was still working out for its text before can't land on this.
+    let (file, _events) = open(
+        session.as_ref(),
+        "src/main.rs",
+        &snapshot(&source, 2, "reopened"),
+    );
+    assert_eq!(hover(file.as_ref()), "opened at 2, now 2");
+}

@@ -24,6 +24,7 @@ fn probe() {
                 std::time::Duration::from_secs(3),
             )
             .is_ok(),
+            "env" => std::env::var_os(target).is_some(),
             // Waits until Tarkka closes its input, or kills it.
             "wait" => std::io::stdin().read_to_end(&mut Vec::new()).is_ok(),
             _ => panic!("no step called {what}"),
@@ -93,7 +94,11 @@ fn a_sandboxed_program_reaches_only_what_it_is_given() {
         step("write", &readable.join("new.txt")),
         step("write", &hidden.join("new.txt")),
         format!("connect {}", listener.local_addr().unwrap()),
+        "env PATH".into(),
+        // Which Cargo sets for the test, as anyone's tokens might be.
+        "env CARGO_MANIFEST_DIR".into(),
     ];
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
     let expected = [
         "read worked",
         "read refused",
@@ -101,6 +106,8 @@ fn a_sandboxed_program_reaches_only_what_it_is_given() {
         "write refused",
         "write refused",
         "connect refused",
+        "env worked",
+        "env refused",
     ];
     assert_eq!(run_probe(policy.clone(), &steps), expected);
     assert_eq!(
@@ -109,6 +116,57 @@ fn a_sandboxed_program_reaches_only_what_it_is_given() {
     );
     // A second start finds its folders granted already, and reaches the same.
     assert_eq!(run_probe(policy, &steps), expected);
+}
+
+#[test]
+fn a_sandboxed_program_keeps_only_the_variables_it_needs_and_those_it_is_given() {
+    let inherited = [
+        ("PATH", "/bin"),
+        ("GITHUB_TOKEN", "secret"),
+        ("LC_ALL", "C"),
+        ("https_proxy", "http://proxy"),
+        ("REMOVED", "gone"),
+    ]
+    .map(|(key, value)| (OsString::from(key), OsString::from(value)));
+    let keys = |network: bool| {
+        let policy = Policy {
+            network,
+            ..Policy::default()
+        };
+        let mut command = Command::new("program", policy);
+        command.env("GIVEN", "here").env_remove("PATH");
+        (command.environment_from(inherited.clone()).into_iter())
+            .map(|(key, _)| key.into_string().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(false), ["GIVEN", "LC_ALL"]);
+    assert_eq!(keys(true), ["GIVEN", "https_proxy", "LC_ALL"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_sandboxed_program_started_ends_with_it_after_it_ends_itself() {
+    use std::io::BufRead as _;
+
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        ..Policy::default()
+    };
+    let mut command = Command::new("/bin/sh", policy);
+    command.args(["-c", "sleep 60 & echo $!"]);
+    let mut child = command.spawn().unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let sleeping: libc::pid_t = line.trim().parse().unwrap();
+    child.wait().unwrap();
+    let ended = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // SAFETY: a plain call, which only asks whether the process is there.
+        unsafe { libc::kill(sleeping, 0) != 0 }
+    });
+    assert!(ended, "what it started outlived it");
 }
 
 #[test]

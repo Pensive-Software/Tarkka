@@ -513,7 +513,8 @@ impl Completion {
     /// `edit` and `more_edits` in order, as one list [`Edit::apply_all`] applies.
     pub fn edits(&self) -> Vec<Edit> {
         let mut edits = self.more_edits.clone();
-        let at = edits.partition_point(|edit| edit.span.start < self.edit.span.start);
+        // After every edit that ends by its start, so an insertion where it starts goes first.
+        let at = edits.partition_point(|edit| edit.span.end <= self.edit.span.start);
         edits.insert(at, self.edit.clone());
         edits
     }
@@ -748,8 +749,10 @@ pub mod calls {
         } -> ();
 
         /// Opens the file at `path` in `language`, a language registry ID such as `java`, with
-        /// `text` as the server's copy until it's closed. `revision` is 0, unless Tarkka is
-        /// opening it again after a [`Change`] didn't fit.
+        /// `text` as the server's copy until it's closed, at `revision`. That's 0 the first time
+        /// a server opens the path, and after that one more than the last revision it had, so
+        /// diagnostics for its text before can't be taken for its text now. When a [`Change`]
+        /// didn't fit, it's that change's revision.
         open => Open {
             server: ServerId,
             path: String,

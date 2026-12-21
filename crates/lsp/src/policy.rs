@@ -6,10 +6,14 @@
 //! folders of its own, and reaches no network.
 //!
 //! rust-analyzer can also read the Rust toolchains, but not change them. Its Cargo home is a
-//! folder of its own, with a registry of its own, so it reads none of the user's Cargo settings or
-//! credentials, and a pull request can't plant code in a crate the user's own builds compile. It
-//! builds into a target folder of its own for each worktree, for the same reason, and its lockfile
-//! is a copy there too.
+//! folder of its own for each repository, with a registry of its own, so it reads none of the
+//! user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's
+//! own builds compile, or another repository's do. It builds into a target folder of its own for
+//! each worktree, for the same reason, and its lockfile is a copy there too.
+//!
+//! Tarkka itself writes in folders a sandbox may change only by moving a file it made elsewhere
+//! into place, and reads from them nothing it would follow a link in, so a link a sandbox plants
+//! can't lead Tarkka to a file of the user's.
 //!
 //! It may reach the internet, to download the crates a workspace needs, as it does again when a
 //! pull request adds one. So a pull request's code could send what's in the worktree somewhere,
@@ -25,6 +29,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
+use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use plugin::SANDBOX;
 use sandbox::{Command, Policy, link_folder, path_key};
 
@@ -49,6 +54,15 @@ pub(crate) fn command(
 ) -> Result<Sandboxed> {
     let state = folder.join(SANDBOX);
     let own = state.join(kind.program());
+    let repositories = own.join("repositories");
+    let repository = repository(worktree);
+    let shared = record(&repositories, &repository)?;
+    let cleaned = own.clone();
+    // A large folder takes a while to remove, which the server needn't wait for.
+    thread::Builder::new()
+        .name(format!("{} sandbox cleanup", kind.program()))
+        .spawn(move || clean(&cleaned))
+        .ok();
     let mut policy = Policy {
         name: kind.program().into(),
         read: vec![worktree.to_path_buf(), command.folder.clone()],
@@ -59,7 +73,7 @@ pub(crate) fn command(
     let mut env = Env::new();
     let mut lockfile = None;
     if kind == ServerKind::RustAnalyzer {
-        lockfile = Some(rust(worktree, &own, &mut policy, &mut env)?);
+        lockfile = Some(rust(worktree, &own, &shared, &mut policy, &mut env)?);
         #[cfg(windows)]
         msvc(&mut policy, &mut env);
     }
@@ -67,7 +81,7 @@ pub(crate) fn command(
     sandboxed
         .args(&command.args)
         .current_dir(worktree)
-        .temp(own.join("temp"));
+        .temp(shared.join("temp"));
     for (key, value) in env {
         match value {
             Some(value) => sandboxed.env(key, value),
@@ -80,9 +94,16 @@ pub(crate) fn command(
     })
 }
 
-/// Lets rust-analyzer, with its folders in `own`, run Cargo for `worktree`: rustup's toolchains,
-/// and a Cargo home, target folder and lockfile of its own. Gives the copy of the lockfile.
-fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Result<Lockfile> {
+/// Lets rust-analyzer, with its folders in `own`, and those for the repository in `shared`, run
+/// Cargo for `worktree`: rustup's toolchains, and a Cargo home, target folder and lockfile of its
+/// own. Gives the copy of the lockfile.
+fn rust(
+    worktree: &Path,
+    own: &Path,
+    shared: &Path,
+    policy: &mut Policy,
+    env: &mut Env,
+) -> Result<Lockfile> {
     let user_home = env::home_dir();
     let from_env = |key: &str, default: &str| {
         env::var_os(key)
@@ -90,15 +111,9 @@ fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Resu
             .filter(|path| path.is_absolute())
             .or_else(|| user_home.as_ref().map(|home| home.join(default)))
     };
-    let home = own.join("cargo-home");
-    // Its registry and git checkouts are its own, so only sandboxes ever change them. Earlier
-    // versions linked them to the user's.
-    for kept in ["registry", "git"] {
-        let path = home.join(kept);
-        if fs::read_link(&path).is_ok() {
-            fs::remove_dir(&path).ok();
-        }
-    }
+    // Not every repository's, so what one pull request's build script plants there, such as a
+    // `rustc-wrapper` in its `config.toml`, can't reach another repository.
+    let home = shared.join("cargo-home");
     // rustup's proxies, so `cargo` and `rustc` follow the worktree's `rust-toolchain.toml`.
     if let Some(bin) = from_env("CARGO_HOME", ".cargo")
         .map(|cargo| cargo.join("bin"))
@@ -112,19 +127,12 @@ fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Resu
         env.push(("RUSTUP_HOME".into(), Some(rustup.into())));
     }
     let targets = own.join("targets");
-    // A large target folder takes a while to remove, which the server needn't wait for.
-    let pruned = targets.clone();
-    thread::Builder::new()
-        .name("rust-analyzer target cleanup".into())
-        .spawn(move || prune_targets(&pruned))
-        .ok();
-    let target = targets.join(path_key(worktree));
-    let lockfile = Lockfile::new(worktree, target.join("Cargo.lock"))?;
-    // So the folder can be removed once the worktree's gone.
-    if let Some(path) = worktree.to_str() {
-        fs::write(target.join(TARGET_OF), path)
-            .with_context(|| format!("Couldn't write {}", target.display()))?;
-    }
+    let target = record(&targets, worktree)?;
+    let lockfile = Lockfile::new(
+        worktree,
+        target.join("Cargo.lock"),
+        targets.join(format!("{}.lock", path_key(worktree))),
+    )?;
     env.push(("CARGO_HOME".into(), Some(home.clone().into())));
     env.push(("CARGO_TARGET_DIR".into(), Some(target.clone().into())));
     env.push((
@@ -144,24 +152,86 @@ fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Resu
     Ok(lockfile)
 }
 
-/// The file in each of rust-analyzer's target folders that names the worktree it builds.
-pub(crate) const TARGET_OF: &str = "worktree";
+/// What ends the name of the file beside each of a sandbox's folders for a repository or
+/// worktree, which names it. It's beside the folder rather than in it, where the sandbox could
+/// change it.
+pub(crate) const RECORD: &str = "of";
 
-/// Removes each target folder in `targets` whose worktree is gone, as when a pull request's
-/// worktree is removed once it's reviewed. One that doesn't name its worktree is kept.
-pub(crate) fn prune_targets(targets: &Path) {
-    let Ok(folders) = fs::read_dir(targets) else {
+/// The folder in `folders` for `of`, a repository or worktree, which it makes, with a record
+/// beside it of what it's for, so it can be removed once that's gone.
+fn record(folders: &Path, of: &Path) -> Result<PathBuf> {
+    let key = path_key(of);
+    let folder = folders.join(&key);
+    fs::create_dir_all(&folder).with_context(|| format!("Couldn't make {}", folder.display()))?;
+    if let Some(path) = of.to_str() {
+        let record = folders.join(format!("{key}.{RECORD}"));
+        fs::write(&record, path).with_context(|| format!("Couldn't write {}", record.display()))?;
+    }
+    Ok(folder)
+}
+
+/// The repository `worktree` is a worktree of, which names the folders its worktrees share: its
+/// Git folder, which every worktree of it shares, or the worktree itself when it has none.
+fn repository(worktree: &Path) -> PathBuf {
+    let dot_git = worktree.join(".git");
+    let common = if dot_git.is_dir() {
+        Some(dot_git)
+    } else {
+        // A linked worktree's `.git` is a file that names its folder in the repository's, which
+        // names the repository's.
+        fs::read_to_string(&dot_git).ok().and_then(|text| {
+            let own = worktree.join(text.strip_prefix("gitdir:")?.trim());
+            let common = fs::read_to_string(own.join("commondir")).ok()?;
+            Some(own.join(common.trim()))
+        })
+    };
+    let common = common.unwrap_or_else(|| worktree.to_path_buf());
+    fs::canonicalize(&common).unwrap_or(common)
+}
+
+/// Removes what's left in `own`, a server's folders, of repositories and worktrees that are
+/// gone, as a pull request's worktree is once it's reviewed, and of earlier versions' folders.
+fn clean(own: &Path) {
+    // Every repository shared these before they had their own.
+    for old in ["cargo-home", "temp"] {
+        fs::remove_dir_all(own.join(old)).ok();
+    }
+    for folders in ["repositories", "targets"] {
+        prune(&own.join(folders));
+    }
+}
+
+/// Removes each folder in `folders` whose record names a repository or worktree that's gone,
+/// with its record and what else beside it starts with its name. One without a record is kept.
+pub(crate) fn prune(folders: &Path) {
+    let Ok(entries) = fs::read_dir(folders) else {
         return;
     };
-    for folder in folders.flatten() {
-        let folder = folder.path();
-        let Ok(worktree) = fs::read_to_string(folder.join(TARGET_OF)) else {
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
             continue;
         };
-        if !Path::new(&worktree).exists() {
-            fs::remove_dir_all(&folder).ok();
+        let record = folders.join(format!("{name}.{RECORD}"));
+        let Ok(of) = fs::read_to_string(&record) else {
+            continue;
+        };
+        if gone(Path::new(&of)) {
+            fs::remove_dir_all(entry.path()).ok();
+            fs::remove_file(folders.join(format!("{name}.lock"))).ok();
+            fs::remove_file(record).ok();
         }
     }
+}
+
+/// Whether nothing is at `path`, as far as can be told. One on a drive or share that isn't there
+/// now, as when it's unplugged, may come back.
+fn gone(path: &Path) -> bool {
+    let root = path.ancestors().last().unwrap_or(path);
+    matches!(path.try_exists(), Ok(false)) && matches!(root.try_exists(), Ok(true))
 }
 
 /// The copy of a worktree's `Cargo.lock` that Cargo uses in its place.
@@ -172,22 +242,27 @@ pub(crate) fn prune_targets(targets: &Path) {
 pub(crate) struct Lockfile {
     /// The worktree's.
     source: PathBuf,
+    /// In a folder the sandbox may change.
     copy: PathBuf,
+    /// Where the copy is written before it's moved into place, in a folder the sandbox can't
+    /// change, so Tarkka never writes through a link the sandbox put at `copy`.
+    staging: PathBuf,
     /// What was last copied from the worktree's, if anything.
     copied: Mutex<Option<Vec<u8>>>,
 }
 
 impl Lockfile {
-    /// The copy at `copy` of `worktree`'s lockfile, copied again from it. Without one, the copy
-    /// Cargo last wrote is kept.
-    pub(crate) fn new(worktree: &Path, copy: PathBuf) -> Result<Self> {
-        if let Some(folder) = copy.parent() {
+    /// The copy at `copy` of `worktree`'s lockfile, copied again from it through `staging`.
+    /// Without one, the copy Cargo last wrote is kept.
+    pub(crate) fn new(worktree: &Path, copy: PathBuf, staging: PathBuf) -> Result<Self> {
+        for folder in [copy.parent(), staging.parent()].into_iter().flatten() {
             fs::create_dir_all(folder)
                 .with_context(|| format!("Couldn't make {}", folder.display()))?;
         }
         let lockfile = Self {
             source: worktree.join("Cargo.lock"),
             copy,
+            staging,
             copied: Mutex::new(None),
         };
         lockfile.refresh()?;
@@ -196,21 +271,50 @@ impl Lockfile {
 
     /// Copies the worktree's lockfile again, if it changed since it was last copied, so the copy
     /// follows a pull request that changes it. Says whether it did.
+    ///
+    /// A lockfile that's a link isn't copied, as a pull request could make it one to a file of the
+    /// user's, such as a key, which the copy would put where the sandbox can read it.
     pub(crate) fn refresh(&self) -> Result<bool> {
-        let Ok(locked) = fs::read(&self.source) else {
-            return Ok(false);
-        };
         let mut copied = self
             .copied
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let is_file = fs::symlink_metadata(&self.source).is_ok_and(|found| found.is_file());
+        let Some(locked) = is_file.then(|| fs::read(&self.source).ok()).flatten() else {
+            return Ok(false);
+        };
         if copied.as_ref() == Some(&locked) {
             return Ok(false);
         }
-        fs::write(&self.copy, &locked)
+        fs::write(&self.staging, &locked)
+            .with_context(|| format!("Couldn't write {}", self.staging.display()))?;
+        // Replaces whatever is at the copy, a link included, rather than following it.
+        fs::rename(&self.staging, &self.copy)
             .with_context(|| format!("Couldn't write {}", self.copy.display()))?;
         *copied = Some(locked);
         Ok(true)
+    }
+
+    /// Tells `changed` when the worktree's lockfile may have changed, until the watch is dropped.
+    pub(crate) fn watch(&self, changed: impl Fn() + Send + 'static) -> Option<RecommendedWatcher> {
+        let folder = self.source.parent()?;
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<Event>| {
+            let lockfile =
+                |path: &PathBuf| path.file_name().is_some_and(|name| name == "Cargo.lock");
+            let relevant = match event {
+                Ok(event) => {
+                    !matches!(event.kind, EventKind::Access(_)) && event.paths.iter().any(lockfile)
+                }
+                // It may have missed it.
+                Err(_) => true,
+            };
+            if relevant {
+                changed();
+            }
+        })
+        .ok()?;
+        watcher.watch(folder, RecursiveMode::NonRecursive).ok()?;
+        Some(watcher)
     }
 }
 

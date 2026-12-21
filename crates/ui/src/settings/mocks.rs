@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    RunKind,
+    LanguageServerBackend as _, RunKind,
     fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
 };
 use settings::{Scope, Settings};
@@ -92,7 +92,9 @@ fn run_in(
 /// A window on tarkka with Settings open on Plugins, which lists the sample plugin, with
 /// `settings` loaded.
 fn plugins(settings: &str, window: &mut Window, cx: &mut App) -> AnyView {
-    plugins::declare_settings(Arc::new(plugins::SamplePlugins::default()), cx);
+    let backend = Arc::new(plugins::SamplePlugins::default());
+    // As declare_settings does once it's found the folders, which a mock can't wait for.
+    plugins::declare_found(backend.clone(), backend.plugins(), cx);
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     Settings::load(settings, cx);
     view.update(cx, |tarkka, cx| {

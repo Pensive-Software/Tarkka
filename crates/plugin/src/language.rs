@@ -278,7 +278,7 @@ fn start(
     found: &PluginServer,
     worktree: &Path,
     folder: Option<&Path>,
-    lent: Lent,
+    mut lent: Lent,
     options: Vec<protocol::OptionValue>,
     progress: ProgressSender,
 ) -> Result<Ready> {
@@ -312,12 +312,17 @@ fn start(
         progress,
         state: Mutex::new(SharedState {
             files: HashMap::new(),
+            revisions: HashMap::new(),
             stopped: Some(stopped),
         }),
     });
     let (sender, receiver) = std_mpsc::channel();
     let failed = sender.clone();
-    let (mut instance, stop) = process::start(process::Start {
+    let process::Started {
+        mut instance,
+        stop,
+        left_out,
+    } = process::start(process::Start {
         host,
         id: &plugin.manifest.id,
         name: &plugin.manifest.name,
@@ -332,6 +337,14 @@ fn start(
         }),
     })
     .with_context(|| format!("Couldn't start {}", server.name))?;
+    if let Some(needed) =
+        (left_out.iter()).find(|guest| ["/workspace", "/plugin"].contains(&guest.as_str()))
+    {
+        stop.stop();
+        bail!("{} couldn't read what it sees at {needed}", server.name);
+    }
+    lent.folders
+        .retain(|folder| !left_out.contains(&folder.guest));
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let started = instance.call(calls::Start {
         id: server.id.clone(),
@@ -504,6 +517,9 @@ pub(crate) struct Shared {
 struct SharedState {
     /// By path.
     files: HashMap<String, OpenFile>,
+    /// The last revision given to each path that was opened, so one opened again starts after
+    /// it, and diagnostics for its text before can't be taken for its text now.
+    revisions: HashMap<String, u64>,
     /// Taken when the server stops, or when its session's dropped so nothing reports it.
     stopped: Option<oneshot::Sender<String>>,
 }
@@ -643,19 +659,22 @@ impl LanguageSession for PluginSession {
             bail!("{} isn't valid UTF-8", path.display());
         };
         let (events, receiver) = mpsc::unbounded();
-        {
+        let revision = {
             let mut state = self.shared.state();
             if state.files.contains_key(&key) {
                 bail!("{key} is open already");
             }
+            let revision = state.revisions.get(&key).map_or(0, |last| last + 1);
+            state.revisions.insert(key.clone(), revision);
             state.files.insert(
                 key.clone(),
                 OpenFile {
                     events,
-                    versions: VecDeque::from([(0, text.clone())]),
+                    versions: VecDeque::from([(revision, text.clone())]),
                 },
             );
-        }
+            revision
+        };
         let (path, contents) = (key.clone(), text.rope().to_string());
         let language = language.to_owned();
         let file_language = language.clone();
@@ -665,7 +684,7 @@ impl LanguageSession for PluginSession {
                 path: path.clone(),
                 language,
                 text: contents,
-                revision: 0,
+                revision,
             })?;
             match opened {
                 Ok(document) => {
@@ -681,7 +700,7 @@ impl LanguageSession for PluginSession {
         let file = PluginFile {
             path: key,
             language: file_language,
-            revision: 0,
+            revision,
             latest: text,
             sender: self.sender.clone(),
             shared: self.shared.clone(),
@@ -832,10 +851,14 @@ impl SessionFile for PluginFile {
         let revision = self.revision;
         let edit = edit(self.latest.rope(), text.rope());
         self.latest = text.clone();
-        if let Some(file) = self.shared.state().files.get_mut(&self.path) {
-            file.versions.push_back((revision, text.clone()));
-            while file.versions.len() > VERSIONS_KEPT {
-                file.versions.pop_front();
+        {
+            let mut state = self.shared.state();
+            state.revisions.insert(self.path.clone(), revision);
+            if let Some(file) = state.files.get_mut(&self.path) {
+                file.versions.push_back((revision, text.clone()));
+                while file.versions.len() > VERSIONS_KEPT {
+                    file.versions.pop_front();
+                }
             }
         }
         let (path, language) = (self.path.clone(), self.language.clone());

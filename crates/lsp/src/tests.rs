@@ -188,7 +188,7 @@ fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
 }
 
 #[test]
-fn a_target_folder_is_removed_once_its_worktree_is_gone() {
+fn a_folder_is_removed_once_what_it_is_for_is_gone() {
     let folder = tempfile::tempdir().unwrap();
     let targets = folder.path().join("targets");
     let kept = folder.path().join("kept");
@@ -198,19 +198,39 @@ fn a_target_folder_is_removed_once_its_worktree_is_gone() {
         ("of-gone", Some(folder.path().join("gone"))),
         ("unnamed", None),
     ] {
-        let target = targets.join(target);
-        std::fs::create_dir_all(target.join("debug")).unwrap();
+        std::fs::create_dir_all(targets.join(target).join("debug")).unwrap();
         if let Some(worktree) = worktree {
-            std::fs::write(target.join(policy::TARGET_OF), worktree.to_str().unwrap()).unwrap();
+            let record = targets.join(format!("{target}.{}", policy::RECORD));
+            std::fs::write(record, worktree.to_str().unwrap()).unwrap();
         }
     }
-    policy::prune_targets(&targets);
+    std::fs::write(targets.join("of-gone.lock"), "staged").unwrap();
+    policy::prune(&targets);
     let mut left: Vec<_> = std::fs::read_dir(&targets)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     left.sort();
-    assert_eq!(left, ["of-kept", "unnamed"]);
+    assert_eq!(left, ["of-kept", "of-kept.of", "unnamed"]);
+}
+
+/// On Linux and macOS every path has the same root, so a drive's being away can't be told from
+/// a folder's being removed.
+#[cfg(windows)]
+#[test]
+fn a_folder_is_kept_while_the_drive_it_is_for_is_not_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let targets = folder.path().join("targets");
+    std::fs::create_dir_all(targets.join("away")).unwrap();
+    // A drive letter no drive has, as if it were unplugged.
+    let letter = ('D'..='Z')
+        .rev()
+        .find(|letter| !Path::new(&format!("{letter}:\\")).exists())
+        .unwrap();
+    let record = targets.join(format!("away.{}", policy::RECORD));
+    std::fs::write(&record, format!("{letter}:\\worktree")).unwrap();
+    policy::prune(&targets);
+    assert!(targets.join("away").exists());
 }
 
 #[test]
@@ -220,7 +240,8 @@ fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
     std::fs::create_dir(&worktree).unwrap();
     std::fs::write(worktree.join("Cargo.lock"), "first").unwrap();
     let copy = folder.path().join("target").join("Cargo.lock");
-    let lockfile = policy::Lockfile::new(&worktree, copy.clone()).unwrap();
+    let staging = folder.path().join("target.lock");
+    let lockfile = policy::Lockfile::new(&worktree, copy.clone(), staging).unwrap();
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "first");
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
@@ -248,6 +269,41 @@ fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
 
     assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "second");
+
+    // As a pull does, without the window coming back to the front.
+    std::fs::write(worktree.join("Cargo.lock"), "third").unwrap();
+    assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "third");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lockfile_copy_never_follows_a_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let worktree = folder.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let secret = folder.path().join("id_ed25519");
+    std::fs::write(&secret, "secret").unwrap();
+    // A pull request's lockfile that leads to a key of the user's isn't copied where a sandbox
+    // reads it.
+    std::os::unix::fs::symlink(&secret, worktree.join("Cargo.lock")).unwrap();
+    let target = folder.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let copy = target.join("Cargo.lock");
+    // Nor does Tarkka write through a link a sandbox put where the copy goes.
+    let bashrc = folder.path().join(".bashrc");
+    std::fs::write(&bashrc, "the user's").unwrap();
+    std::os::unix::fs::symlink(&bashrc, &copy).unwrap();
+    let lockfile =
+        policy::Lockfile::new(&worktree, copy.clone(), folder.path().join("target.lock")).unwrap();
+    assert!(std::fs::symlink_metadata(&copy).unwrap().is_symlink());
+
+    std::fs::remove_file(worktree.join("Cargo.lock")).unwrap();
+    std::fs::write(worktree.join("Cargo.lock"), "locked").unwrap();
+    assert!(lockfile.refresh().unwrap());
+    assert!(std::fs::symlink_metadata(&copy).unwrap().is_file());
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "locked");
+    assert_eq!(std::fs::read_to_string(&bashrc).unwrap(), "the user's");
 }
 
 #[test]

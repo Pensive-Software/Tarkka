@@ -8,15 +8,17 @@ A server starts only in a trusted repository, but trust is for a repository, not
 
 | Sandbox | Reads | Changes | Network |
 |---|---|---|---|
-| rust-analyzer | The worktree, its own install, the Rust toolchains in `RUSTUP_HOME`, and rustup's commands in `CARGO_HOME/bin` | Its own Cargo home, target folder and temporary folder | The internet |
-| tsgo | The worktree and its own install | Its own temporary folder | None |
-| A plugin host | Tarkka's executable, the plugin's folder and module, and the worktree | The plugin's `/data` folder and its compiled modules | None |
+| rust-analyzer | The worktree, its own install, the Rust toolchains in `RUSTUP_HOME`, and rustup's commands in `CARGO_HOME/bin` | The repository's Cargo home and temporary folder, and the worktree's target folder | The internet |
+| tsgo | The worktree and its own install | The repository's temporary folder | None |
+| A plugin host | Tarkka's executable, the plugin's folder and module, the worktree, and the folders lent to the plugin | The plugin's `/data` folder and its compiled modules | None |
 
-Each server's folders of its own are in `language-servers/sandbox/<server>` in the cache folder.
+Each server's folders of its own are in `language-servers/sandbox/<server>` in the cache folder: one in `repositories` for each repository, which its worktrees share, and for rust-analyzer one in `targets` for each worktree. A file beside each names what it's for, outside the folder so the sandbox can't change it, and once that's gone, as when a pull request's worktree is removed after review, the next server to start removes the folder. A worktree on a drive or share that isn't there for now, as when it's unplugged, keeps its folder on Windows. On Linux and macOS, where that can't be told from its being removed, the folder goes.
 
-rust-analyzer's Cargo home is a folder of its own, with a registry of its own, so it reads none of the user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's own builds compile. Only its `bin` links to the user's, for rustup's `cargo` and `rustc`. For the same reason it builds into a target folder of its own for each worktree, never the worktree's `target`, and runs no `RUSTC_WRAPPER`, such as a compiler cache. Each target folder names its worktree, and once that worktree is gone, as when a pull request's is removed after review, the next rust-analyzer to start removes the folder.
+A sandboxed program keeps only the variables of Tarkka's environment that finding programs, the system's folders and the language need, such as `PATH`, `HOME` and `LANG`, and rust-analyzer the proxy variables too. Tokens people keep in theirs, such as `GITHUB_TOKEN`, don't reach a build script.
 
-Its `Cargo.lock` is a copy in its target folder, which Cargo uses through `CARGO_RESOLVER_LOCKFILE_PATH`, so a workspace without one, as a library often is, still resolves. That takes Rust 1.97 or later. The copy is taken from the worktree as it starts, and again when Tarkka sees the worktree's change, after which rust-analyzer loads the workspace again.
+rust-analyzer's Cargo home is a folder of its own for each repository, with a registry of its own, so it reads none of the user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's own builds compile, or in what another repository's sandboxes run, such as a `rustc-wrapper` in the Cargo home's `config.toml`. Only its `bin` links to the user's, for rustup's `cargo` and `rustc`. For the same reason it builds into a target folder of its own for each worktree, never the worktree's `target`, and runs no `RUSTC_WRAPPER`, such as a compiler cache.
+
+Its `Cargo.lock` is a copy in its target folder, which Cargo uses through `CARGO_RESOLVER_LOCKFILE_PATH`, so a workspace without one, as a library often is, still resolves. That takes Rust 1.97 or later. The copy is taken from the worktree as it starts, and again whenever the worktree's changes, as a pull or a checkout changes it, after which rust-analyzer loads the workspace again. A lockfile that's a link isn't copied, as a pull request could make it one to a key of the user's. The copy is written beside the target folder, where the sandbox can't reach, and moved into place, so Tarkka never writes through a link the sandbox put there.
 
 It may reach the internet, to download the crates a workspace needs into its registry, the first time and whenever a pull request adds one. So a pull request's code could send what's in the worktree somewhere, files Git ignores, such as a `.env`, included. It still can't read anything else of the user's.
 
@@ -26,17 +28,21 @@ When the system can't make a sandbox, the server doesn't start, and its notice s
 
 A sandbox is an AppContainer. A process in one can open only what grants its container, a capability it holds, or every app package, as Program Files does. rust-analyzer's holds the capability to reach the internet, and the others hold none. None can reach the machine's own ports or the local network.
 
-Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. A folder every app package may read already, such as a JDK in Program Files, where only an administrator could write a grant, isn't granted at all. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again.
+Tarkka grants each folder a sandbox needs to a capability named from that folder's path, so the sandboxes given one folder share the grant. Windows writes the grant onto every file under the folder, about a tenth of a millisecond for each file, the first time a sandbox needs it. A small repository takes moments, a toolchain about 7 seconds, and a repository of 270,000 files about 35. Meanwhile the title bar shows the server setting up its sandbox, with how far it's got. Windows doesn't say how far a grant has got, so Tarkka counts the folder's files first, keeping a random 256 of them, and checks how many of those have the grant every quarter of a second. Later starts see the grant is there and skip it, and files made later inherit it. A folder every app package may read already, such as a JDK in Program Files, where only an administrator could write a grant, isn't granted at all. `language-servers/sandbox/grants` lists the grants that finished, so one cut short, as when Tarkka closed while it ran, is done again. A folder only an administrator could grant that app packages can't read, as a JDK an installer unpacked elsewhere can be, is listed in `grants/refused`, so it isn't tried again, and a plugin asking for it isn't lent it.
 
 The grants stay after Tarkka stops using a folder. They let only a Tarkka sandbox read it.
 
 A job holds each sandboxed process and everything it starts. Stopping a server ends the job, and so does Tarkka going away. The job also keeps its processes off the clipboard, the desktop and other programs' windows.
+
+A program Tarkka starts at the same moment, such as `git`, may inherit the ends of a server's pipes, which Windows lets any program started then inherit, and hold them open after the server ends. Tarkka lets them be inherited only while it starts the server, and also watches the server's process, so it notices the server ended even when its output hasn't.
 
 In a sandbox, rustc can't ask Windows where Visual Studio is, so Tarkka finds Visual Studio's linker and libraries as it starts rust-analyzer, and passes them in.
 
 Compared to a server outside one, a process starts as fast, and reads files about 10 to 25% slower.
 
 ## Linux
+
+Each process starts in a process group of its own. Stopping a server ends everything in its group, and so does the server ending itself, once Tarkka notices, so a build script it started doesn't go on running.
 
 Landlock keeps the process to its folders and the system's own, such as `/usr` and `/etc`. A seccomp filter refuses it any socket, so it reaches neither the network nor another program's Unix socket, such as the session bus. rust-analyzer's filter refuses only Unix sockets, so it can reach the network, the machine's own ports included. Landlock is in Linux 5.13 and later. Without it, servers don't start.
 

@@ -3,7 +3,8 @@
 //! machine, not a project, so every project follows the same ones.
 //!
 //! The settings are made from the plugins the backend found, once, so they live as long as the
-//! app.
+//! app. Finding the folders of each kind reads the disk, so that's done off the main thread, and
+//! the pages are listed once it's done.
 
 use std::sync::Arc;
 
@@ -34,14 +35,35 @@ struct FolderSetting {
 }
 
 /// Lists a page in Plugins for each plugin `backend` found that reads folders outside the
-/// worktree, and turns each kind off in it as its setting says, from now on. Without such a
-/// plugin, Settings lists no Plugins at all. Declaring them again keeps the ones already made.
+/// worktree, and turns each kind off in it as its setting says, from now on, once it has found
+/// the folders. Without such a plugin, Settings lists no Plugins at all. Declaring them again
+/// keeps the ones already made.
 pub fn declare_settings(backend: Arc<dyn LanguageServerBackend>, cx: &mut App) {
     if cx.has_global::<PluginSettings>() {
         return;
     }
+    let listing = backend.clone();
+    let found = cx
+        .background_executor()
+        .spawn(async move { listing.plugins() });
+    cx.spawn(async move |cx| {
+        let plugins = found.await;
+        cx.update(|cx| declare_found(backend, plugins, cx));
+    })
+    .detach();
+}
+
+/// [`declare_settings`] for `plugins`, which `backend` found.
+pub(crate) fn declare_found(
+    backend: Arc<dyn LanguageServerBackend>,
+    plugins: Vec<PluginSummary>,
+    cx: &mut App,
+) {
+    if cx.has_global::<PluginSettings>() {
+        return;
+    }
     let mut folders = Vec::new();
-    for plugin in backend.plugins() {
+    for plugin in plugins {
         if plugin.folders.is_empty() {
             continue;
         }

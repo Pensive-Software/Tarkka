@@ -175,10 +175,20 @@ impl Command {
         }
     }
 
-    /// Tarkka's environment with this command's changes, sorted by name.
-    #[cfg(windows)]
+    /// What the program's environment is: what it keeps of Tarkka's, as [`KEPT`] says, with
+    /// this command's changes, sorted by name.
     fn environment(&self) -> Vec<(OsString, OsString)> {
-        let mut env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        self.environment_from(std::env::vars_os())
+    }
+
+    /// [`environment`](Self::environment), from `inherited` rather than Tarkka's environment.
+    fn environment_from(
+        &self,
+        inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Vec<(OsString, OsString)> {
+        let mut env: Vec<(OsString, OsString)> = (inherited.into_iter())
+            .filter(|(key, _)| kept(key, self.policy.network))
+            .collect();
         for (key, value) in &self.env {
             env.retain(|(existing, _)| !same_key(existing, key));
             if let Some(value) = value {
@@ -190,23 +200,108 @@ impl Command {
     }
 }
 
-/// Whether two environment variable names name the same variable, ignoring case as Windows does.
-#[cfg(windows)]
+/// The variables of Tarkka's environment a sandboxed program keeps: what finding programs, the
+/// system's own folders and the language need. People keep tokens and keys in theirs, such as
+/// `GITHUB_TOKEN`, which a pull request's build script could otherwise read and send.
+const KEPT: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "LANG",
+    "LANGUAGE",
+    "TZ",
+    "TERM",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "__CF_USER_TEXT_ENCODING",
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "PATHEXT",
+    "OS",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "USERNAME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "RUST_BACKTRACE",
+    "RUST_LOG",
+];
+
+/// Those kept too when a program may reach the internet, which it may need a proxy for.
+const KEPT_ONLINE: &[&str] = &["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"];
+
+/// Whether a sandboxed program keeps Tarkka's variable `key`, `online` or not. Names are matched
+/// ignoring case, as Windows does, and as proxies are often named in lowercase.
+fn kept(key: &OsStr, online: bool) -> bool {
+    let key = key.to_string_lossy();
+    let listed = |names: &[&str]| names.iter().any(|name| name.eq_ignore_ascii_case(&key));
+    listed(KEPT) || (online && listed(KEPT_ONLINE)) || key.starts_with("LC_")
+}
+
+/// Whether two environment variable names name the same variable, ignoring case on Windows, as
+/// it does.
 fn same_key(a: &OsStr, b: &OsStr) -> bool {
-    a.to_string_lossy()
-        .eq_ignore_ascii_case(&b.to_string_lossy())
+    if cfg!(windows) {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    } else {
+        a == b
+    }
 }
 
 /// A sandboxed program that's running.
 pub struct Child {
     pub stdin: Option<PipeWriter>,
     pub stdout: Option<PipeReader>,
+    /// What it was to read that it can't, as only an administrator may let it.
+    unreadable: Vec<PathBuf>,
     inner: imp::Child,
 }
 
 impl Child {
     pub fn id(&self) -> u32 {
         self.inner.id()
+    }
+
+    /// The files and folders of its policy's `read` it can't read, which on Windows are those
+    /// only an administrator may let it read, unless every app package may read them already.
+    /// It can read every other.
+    pub fn unreadable(&self) -> &[PathBuf] {
+        &self.unreadable
+    }
+
+    /// Calls `exited` on a thread of its own once it has ended, even while something else holds
+    /// its pipes open, as a program Tarkka started at the same time on Windows might. Elsewhere,
+    /// its output ending says it has ended, so this does nothing.
+    pub fn on_exit(&self, exited: impl FnOnce() + Send + 'static) -> io::Result<()> {
+        #[cfg(windows)]
+        return self.inner.on_exit(exited);
+        #[cfg(not(windows))]
+        {
+            drop(exited);
+            Ok(())
+        }
     }
 
     /// Ends it, and every program it started.

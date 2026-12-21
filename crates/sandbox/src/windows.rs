@@ -251,25 +251,32 @@ const SAMPLED_EVERY: Duration = Duration::from_millis(250);
 /// millisecond a file, so it's done only when it isn't there already, and `report` is told how
 /// far it's got. The policy's `state` records each grant that finished, so one cut short, as when
 /// Tarkka was closed while it ran, is done again.
-fn grant_all(policy: &Policy, report: Report<'_>) -> Result<Vec<Sid>> {
+///
+/// Also returns what it couldn't let the sandbox read, as only an administrator may change who
+/// reads it, which the state records too, so it isn't tried again at each start.
+fn grant_all(policy: &Policy, report: Report<'_>) -> Result<(Vec<Sid>, Vec<PathBuf>)> {
     let _granting = GRANTING.lock().unwrap_or_else(|error| error.into_inner());
     let wanted = (policy.read.iter().map(|path| (path, Access::Read)))
         .chain(policy.write.iter().map(|path| (path, Access::Write)));
-    let (mut sids, mut pending) = (Vec::new(), Vec::new());
+    let (mut sids, mut pending, mut unreadable) = (Vec::new(), Vec::new(), Vec::new());
     for (path, access) in wanted {
         let (name, sid) = capability(path, access)?;
-        let done = (policy.state.as_ref()).map(|state| state.join("grants").join(&name));
+        let grants = (policy.state.as_ref()).map(|state| state.join("grants"));
+        let done = grants.as_ref().map(|grants| grants.join(&name));
+        let refused = grants.map(|grants| grants.join("refused").join(&name));
         let finished = done.as_ref().is_none_or(|done| done.exists());
         // Such as a JDK in Program Files, which only an administrator could grant anything in.
         let readable_already =
             access == Access::Read && allows(path, &all_packages(), access.mask(), true)?;
-        if !readable_already && (!finished || !allows(path, &sid, access.mask(), false)?) {
-            pending.push((path, access, sids.len(), done));
+        if refused.as_ref().is_some_and(|refused| refused.exists()) && !readable_already {
+            unreadable.push(path.clone());
+        } else if !readable_already && (!finished || !allows(path, &sid, access.mask(), false)?) {
+            pending.push((path, access, sids.len(), Records { done, refused }));
         }
         sids.push(sid);
     }
     if pending.is_empty() {
-        return Ok(sids);
+        return Ok((sids, unreadable));
     }
     report(None);
     let counted: Vec<_> = pending
@@ -278,10 +285,10 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<Vec<Sid>> {
         .collect();
     let total = counted.iter().map(|files| files.count).sum::<u64>() as f32;
     let mut before = 0;
-    for ((path, access, sid, done), files) in pending.into_iter().zip(&counted) {
+    for ((path, access, sid, records), files) in pending.into_iter().zip(&counted) {
         let sid = &sids[sid];
         let (stop, stopped) = mpsc::channel::<()>();
-        thread::scope(|scope| {
+        let granted = thread::scope(|scope| {
             scope.spawn(move || {
                 let mut granted = 0.0_f32;
                 while stopped.recv_timeout(SAMPLED_EVERY) == Err(RecvTimeoutError::Timeout) {
@@ -289,17 +296,30 @@ fn grant_all(policy: &Policy, report: Report<'_>) -> Result<Vec<Sid>> {
                     report(Some((before as f32 + granted * files.count as f32) / total));
                 }
             });
-            let written = grant(path, access, sid, done.as_deref());
+            let written = grant(path, access, sid, &records);
             drop(stop);
             written
         })?;
+        if !granted {
+            unreadable.push(path.clone());
+        }
         before += files.count;
     }
-    Ok(sids)
+    Ok((sids, unreadable))
 }
 
-/// Lets the holder of `sid` use `path` as `access` says, and records in `done` that it did.
-fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<()> {
+/// Where Tarkka records how a grant went, if anywhere.
+struct Records {
+    /// That it finished.
+    done: Option<PathBuf>,
+    /// That only an administrator could make it.
+    refused: Option<PathBuf>,
+}
+
+/// Lets the holder of `sid` use `path` as `access` says, and records in `records` that it did.
+/// Says whether it could, which it can't for a file or folder that only an administrator may
+/// let others read.
+fn grant(path: &Path, access: Access, sid: &Sid, records: &Records) -> Result<bool> {
     let folder = path.is_dir();
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: access.mask(),
@@ -352,23 +372,25 @@ fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<
         LocalFree(descriptor as HLOCAL);
         error
     };
-    // A file only an administrator may change, as Tarkka's own executable is when it's installed
-    // in Program Files, which every app package may already read.
-    if error == ERROR_ACCESS_DENIED && access == Access::Read {
-        return Ok(());
-    }
-    if error != ERROR_SUCCESS {
+    // A folder only an administrator may change, as a JDK an installer unpacked can be.
+    let granted = !(error == ERROR_ACCESS_DENIED && access == Access::Read);
+    if granted && error != ERROR_SUCCESS {
         return Err(io::Error::from_raw_os_error(error as i32))
             .with_context(|| format!("Couldn't let the sandbox use {}", path.display()));
     }
-    if let Some(done) = done {
-        let recorded = done
+    let record = if granted {
+        &records.done
+    } else {
+        &records.refused
+    };
+    if let Some(record) = record {
+        let recorded = record
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::write(done, path.as_os_str().as_encoded_bytes()));
-        recorded.with_context(|| format!("Couldn't record that {} is granted", path.display()))?;
+            .and_then(|()| fs::write(record, path.as_os_str().as_encoded_bytes()));
+        recorded.with_context(|| format!("Couldn't record how {} was granted", path.display()))?;
     }
-    Ok(())
+    Ok(granted)
 }
 
 /// What a grant writes to: a file, or a folder and everything in it, not following links.
@@ -501,7 +523,7 @@ pub(crate) fn spawn(
     report: Report<'_>,
 ) -> Result<crate::Child> {
     let container = container(&policy.name)?;
-    let mut capabilities = grant_all(policy, report)?;
+    let (mut capabilities, unreadable) = grant_all(policy, report)?;
     // The internet, but not the local network, which is privateNetworkClientServer, nor the
     // machine's own ports, which no AppContainer reaches without an exemption.
     if policy.network {
@@ -528,9 +550,7 @@ pub(crate) fn spawn(
         Stderr::Inherit => own_stderr().map_or_else(null_device, Ok)?,
         Stderr::Null => null_device()?,
     };
-    let stdin = inheritable(stdin.into())?;
-    let stdout = inheritable(stdout.into())?;
-    let stderr = inheritable(stderr)?;
+    let (stdin, stdout): (OwnedHandle, OwnedHandle) = (stdin.into(), stdout.into());
     let job = job()?;
 
     let inherited: [HANDLE; 3] = [
@@ -574,25 +594,38 @@ pub(crate) fn spawn(
     let directory = command.current_dir.as_deref().map(wide);
     // SAFETY: PROCESS_INFORMATION is plain data.
     let mut info: PROCESS_INFORMATION = unsafe { zeroed() };
+    // Any program Tarkka starts meanwhile inherits these too, as std's Command does every
+    // handle that may be inherited, which would keep the pipes open after the sandbox ends. So
+    // they may be inherited only for as short a time as can be.
+    let inheriting = [&stdin, &stdout, &stderr]
+        .into_iter()
+        .try_for_each(|handle| inherit(handle, true));
     // SAFETY: every string ends in nul, and the block in two.
-    let made = unsafe {
-        CreateProcessW(
-            program.as_ptr(),
-            line.as_mut_ptr(),
-            null(),
-            null(),
-            1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-            environment.as_ptr().cast(),
-            directory
-                .as_ref()
-                .map_or(null(), |directory| directory.as_ptr()),
-            &startup.StartupInfo,
-            &mut info,
-        )
-    };
-    if made == 0 {
-        return Err(io::Error::last_os_error()).context("Windows didn't start it");
+    let made = inheriting.is_ok()
+        && unsafe {
+            CreateProcessW(
+                program.as_ptr(),
+                line.as_mut_ptr(),
+                null(),
+                null(),
+                1,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                environment.as_ptr().cast(),
+                directory
+                    .as_ref()
+                    .map_or(null(), |directory| directory.as_ptr()),
+                &startup.StartupInfo,
+                &mut info,
+            )
+        } != 0;
+    let error = io::Error::last_os_error();
+    for handle in [&stdin, &stdout, &stderr] {
+        inherit(handle, false).ok();
+    }
+    drop((stdin, stdout, stderr));
+    inheriting?;
+    if !made {
+        return Err(error).context("Windows didn't start it");
     }
     // SAFETY: CreateProcessW returned these handles for Tarkka to close.
     let (process, _thread) = unsafe {
@@ -604,6 +637,7 @@ pub(crate) fn spawn(
     Ok(crate::Child {
         stdin: Some(stdin_writer),
         stdout: Some(stdout_reader),
+        unreadable,
         inner: Child {
             process,
             job,
@@ -632,6 +666,21 @@ impl Child {
 
     pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         self.wait_for(0)
+    }
+
+    pub fn on_exit(&self, exited: impl FnOnce() + Send + 'static) -> io::Result<()> {
+        let process = self.process.try_clone()?;
+        thread::Builder::new()
+            .name("sandbox exit".into())
+            .spawn(move || {
+                // SAFETY: the copy of the process's handle is open until the thread ends.
+                if unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) }
+                    == WAIT_OBJECT_0
+                {
+                    exited();
+                }
+            })?;
+        Ok(())
     }
 
     fn wait_for(&self, milliseconds: u32) -> io::Result<Option<ExitStatus>> {
@@ -746,20 +795,14 @@ impl Drop for AttributeList {
     }
 }
 
-/// `handle`, which a child may inherit.
-fn inheritable(handle: OwnedHandle) -> Result<OwnedHandle> {
+/// Lets a program Tarkka starts inherit `handle`, or stops it.
+fn inherit(handle: &OwnedHandle, inherited: bool) -> Result<()> {
+    let flags = if inherited { HANDLE_FLAG_INHERIT } else { 0 };
     // SAFETY: the handle is open.
-    if unsafe {
-        SetHandleInformation(
-            handle.as_raw_handle(),
-            HANDLE_FLAG_INHERIT,
-            HANDLE_FLAG_INHERIT,
-        )
-    } == 0
-    {
+    if unsafe { SetHandleInformation(handle.as_raw_handle(), HANDLE_FLAG_INHERIT, flags) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    Ok(handle)
+    Ok(())
 }
 
 /// A copy of Tarkka's own standard error, if it has one.

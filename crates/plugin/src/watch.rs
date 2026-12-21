@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::mpsc::{self, RecvTimeoutError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::Result;
@@ -15,6 +15,10 @@ use notify::{EventKind, RecursiveMode, Watcher as _};
 /// How long the worktree must be still before what changed is sent, so a checkout that changes
 /// many files arrives as one call.
 const QUIET: Duration = Duration::from_millis(200);
+
+/// The longest what changed waits to be sent, however busy the worktree is, as when a program
+/// writes its log in it all the time.
+const LONGEST: Duration = Duration::from_secs(2);
 
 /// More changes than this at once are sent as "anything may have changed", which a server checks
 /// as cheaply as it can, rather than as a list too long to be worth sending.
@@ -46,10 +50,16 @@ pub(crate) fn watch(
             // Ends once the watcher's dropped, which drops its sender.
             while let Ok(first) = received.recv() {
                 let mut paths = Some(BTreeSet::new());
+                let started = Instant::now();
+                let mut still_from = started;
                 let mut event = first;
                 loop {
-                    add(&roots, event, &mut paths);
-                    match received.recv_timeout(QUIET) {
+                    // Only what a server would hear about keeps it waiting.
+                    if add(&roots, event, &mut paths) {
+                        still_from = Instant::now();
+                    }
+                    let until = (still_from + QUIET).min(started + LONGEST);
+                    match received.recv_timeout(until.saturating_duration_since(Instant::now())) {
                         Ok(next) => event = next,
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => return,
@@ -65,38 +75,41 @@ pub(crate) fn watch(
 }
 
 /// Adds what `event` says changed in the worktree at `roots` to `paths`, or makes it `None` when
-/// it can't tell.
+/// it can't tell. Says whether it was anything a server would hear about.
 fn add(
     roots: &[PathBuf],
     event: notify::Result<notify::Event>,
     paths: &mut Option<BTreeSet<String>>,
-) {
+) -> bool {
     let Ok(event) = event else {
         *paths = None;
-        return;
+        return true;
     };
     if event.need_rescan() {
         *paths = None;
+        return true;
     }
-    let Some(set) = paths else {
-        return;
-    };
     // Reading a file, or changing only its times or permissions, changes nothing a server reads.
     if matches!(
         event.kind,
         EventKind::Access(_) | EventKind::Modify(notify::event::ModifyKind::Metadata(_))
     ) {
-        return;
+        return false;
     }
-    set.extend(
-        event
-            .paths
-            .iter()
-            .filter_map(|path| (roots.iter()).find_map(|root| relative(root, path))),
-    );
+    let mut changed = (event.paths.iter())
+        .filter_map(|path| (roots.iter()).find_map(|root| relative(root, path)))
+        .peekable();
+    if changed.peek().is_none() {
+        return false;
+    }
+    let Some(set) = paths else {
+        return true;
+    };
+    set.extend(changed);
     if set.len() > MOST {
         *paths = None;
     }
+    true
 }
 
 /// `path` relative to `worktree`, joined with `/`, unless it's outside it, in `.git`, or not
