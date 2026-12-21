@@ -8,7 +8,7 @@
 use std::{
     ffi::{OsStr, OsString, c_void},
     fs, io,
-    mem::{size_of, zeroed},
+    mem::{MaybeUninit, size_of, zeroed},
     os::windows::{
         ffi::OsStrExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
@@ -200,19 +200,22 @@ fn capability(path: &Path, access: Access) -> Result<(String, Sid)> {
 /// `internetClient`.
 fn derive_capability(name: &str) -> Result<Sid> {
     let wide_name = wide(name);
-    let (mut groups, mut group_count, mut sids, mut count) = (null_mut(), 0, null_mut(), 0);
-    // SAFETY: the name ends in nul, and every SID and array it returns is freed with LocalFree.
+    let (mut groups, mut sids) = (MaybeUninit::<*mut PSID>::uninit(), MaybeUninit::uninit());
+    let (mut group_count, mut count) = (0, 0);
+    // SAFETY: the name ends in nul, the arrays are read only once it says it wrote them, and
+    // every SID and array it returns is freed with LocalFree.
     unsafe {
         if DeriveCapabilitySidsFromName(
             wide_name.as_ptr(),
-            &mut groups,
+            groups.as_mut_ptr(),
             &mut group_count,
-            &mut sids,
+            sids.as_mut_ptr(),
             &mut count,
         ) == 0
         {
             return Err(io::Error::last_os_error().into());
         }
+        let (groups, sids) = (groups.assume_init(), sids.assume_init());
         let copy = if count == 0 || sids.is_null() {
             Err(anyhow::anyhow!("Windows made no capability called {name}"))
         } else {
@@ -457,8 +460,13 @@ fn allows(path: &Path, sid: &Sid, mask: u32, inherited: bool) -> Result<bool> {
             ) != 0
         {
             for index in 0..info.AceCount {
-                let mut ace: *mut c_void = null_mut();
-                if GetAce(dacl, index, &mut ace) == 0 || ace.is_null() {
+                let mut ace = MaybeUninit::<*mut c_void>::uninit();
+                if GetAce(dacl, index, ace.as_mut_ptr()) == 0 {
+                    continue;
+                }
+                // It wrote the ACE's address, as it succeeded.
+                let ace = ace.assume_init();
+                if ace.is_null() {
                     continue;
                 }
                 let header = &*(ace as *const ACE_HEADER);
