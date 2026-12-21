@@ -22,8 +22,8 @@
 use std::{collections::HashMap, fs, thread};
 
 use plugin_protocol::{
-    Diagnostic, DocumentId, Hover, InlayHint, InlayHintKind, Location, LogLevel, ServerId,
-    Severity, Span, Token, TokenRole,
+    CodeLens, Completion, Diagnostic, DocumentId, FileEdit, Hover, InlayHint, InlayHintKind,
+    Location, LogLevel, Reference, ServerId, Severity, Span, Token, TokenRole,
     calls::{self, Handler},
     guest, host,
 };
@@ -264,6 +264,27 @@ impl Handler for Plugin {
             token(0, 2, TokenRole::Keyword),
             token(1_000_000, 1_000_001, TokenRole::Variable),
         ])
+    }
+
+    // Tarkka doesn't ask for these yet.
+    fn completions(&mut self, _: calls::Completions) -> Result<Vec<Completion>, String> {
+        Ok(Vec::new())
+    }
+
+    fn references(&mut self, _: calls::References) -> Result<Vec<Reference>, String> {
+        Ok(Vec::new())
+    }
+
+    fn prepare_rename(&mut self, _: calls::PrepareRename) -> Result<Option<Span>, String> {
+        Ok(None)
+    }
+
+    fn rename(&mut self, _: calls::Rename) -> Result<Vec<FileEdit>, String> {
+        Err("it can't rename".into())
+    }
+
+    fn code_lenses(&mut self, _: calls::CodeLenses) -> Result<Vec<CodeLens>, String> {
+        Ok(Vec::new())
     }
 }
 

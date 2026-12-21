@@ -31,6 +31,47 @@ impl calls::Handler for Echo {
     fn semantic_tokens(&mut self, _: calls::SemanticTokens) -> Result<Vec<Token>, String> {
         Ok(Vec::new())
     }
+    fn completions(&mut self, call: calls::Completions) -> Result<Vec<Completion>, String> {
+        let typed = Span::new(call.offset as usize - 2, call.offset as usize);
+        Ok(vec![
+            Completion::new("toString()", CompletionKind::Method, typed)
+                .with_detail("String")
+                .inserting("toString"),
+        ])
+    }
+    fn references(&mut self, call: calls::References) -> Result<Vec<Reference>, String> {
+        let at = |path: &str| Reference::new(path, Span::new(4, 7));
+        Ok(if call.declaration {
+            vec![at("A.java"), at("B.java")]
+        } else {
+            vec![at("B.java")]
+        })
+    }
+    fn prepare_rename(&mut self, call: calls::PrepareRename) -> Result<Option<Span>, String> {
+        Ok((call.offset > 0).then(|| Span::new(0, 3)))
+    }
+    fn rename(&mut self, call: calls::Rename) -> Result<Vec<FileEdit>, String> {
+        if call.name == "class" {
+            return Err("class is a keyword".into());
+        }
+        Ok(vec![FileEdit {
+            path: "A.java".into(),
+            edits: vec![Edit {
+                span: Span::new(0, 3),
+                text: call.name,
+            }],
+        }])
+    }
+    fn code_lenses(&mut self, call: calls::CodeLenses) -> Result<Vec<CodeLens>, String> {
+        let offset = call.span.start as usize;
+        Ok(vec![
+            CodeLens::new(offset, "2 usages").with_action(LensAction::References {
+                offset: call.span.start,
+            }),
+            CodeLens::new(offset, "Overrides")
+                .with_action(LensAction::GoTo(Location::new("Base.java", 9))),
+        ])
+    }
 }
 
 /// Sends `call` through its encoding to [`Echo`], as Tarkka and a plugin would.
@@ -108,4 +149,53 @@ fn constructors_fill_the_optional_fields() {
 #[test]
 fn where_a_reply_is_packs_into_one_number() {
     assert_eq!(abi::unpack(abi::pack(0xdead_beef, 12)), (0xdead_beef, 12));
+}
+
+#[test]
+fn the_editor_s_calls_cross_with_what_they_say() {
+    let document = DocumentId(1);
+    let [completion] = round_trip(calls::Completions {
+        document,
+        offset: 10,
+    })
+    .unwrap()
+    .try_into()
+    .unwrap();
+    assert_eq!(completion.label, "toString()");
+    assert_eq!(completion.edit.text, "toString");
+    assert_eq!(completion.edit.span.range(), 8..10);
+    assert_eq!(completion.detail.as_deref(), Some("String"));
+    let references = |declaration| {
+        round_trip(calls::References {
+            document,
+            offset: 5,
+            declaration,
+        })
+        .unwrap()
+        .len()
+    };
+    assert_eq!((references(true), references(false)), (2, 1));
+    let prepare = |offset| round_trip(calls::PrepareRename { document, offset }).unwrap();
+    assert_eq!((prepare(0), prepare(1)), (None, Some(Span::new(0, 3))));
+    let rename = |name: &str| {
+        round_trip(calls::Rename {
+            document,
+            offset: 1,
+            name: name.into(),
+        })
+    };
+    assert_eq!(rename("Bar").unwrap()[0].edits[0].text, "Bar");
+    assert_eq!(rename("class"), Err("class is a keyword".into()));
+    let lenses = round_trip(calls::CodeLenses {
+        document,
+        span: Span::new(40, 60),
+    })
+    .unwrap();
+    assert_eq!(
+        lenses.iter().map(|lens| &lens.action).collect::<Vec<_>>(),
+        [
+            &Some(LensAction::References { offset: 40 }),
+            &Some(LensAction::GoTo(Location::new("Base.java", 9))),
+        ]
+    );
 }

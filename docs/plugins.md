@@ -121,7 +121,7 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 
 ## Not done yet
 
-- **More of the editor.** Completion, references, rename, code lenses and the rest of what Soopy Code's engine does need interfaces, and Tarkka needs the features they'd fill.
+- **More of the editor.** The protocol has calls for completion, references, rename and code lenses, which a server answers with nothing when it can't, but Tarkka has none of those features yet, so it never makes them. Quick fixes, signature help, outlines and the rest of what Soopy Code's engine does need calls too.
 - **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** Plugins lists only the plugins that read folders. A plugin that reads none, and why one didn't load, which only a notice says as Tarkka starts, aren't listed.

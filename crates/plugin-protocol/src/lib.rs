@@ -360,6 +360,147 @@ impl Location {
     }
 }
 
+/// A place in a file: its bytes in `span`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reference {
+    /// Relative to the worktree.
+    pub path: String,
+    /// In Tarkka's copy of the file when it's open there, or else the file on disk.
+    pub span: Span,
+}
+
+impl Reference {
+    pub fn new(path: impl Into<String>, span: Span) -> Self {
+        Self {
+            path: path.into(),
+            span,
+        }
+    }
+}
+
+/// Changes to one file. Unlike [`calls::Change`]'s, every span is in the text as it was before
+/// any of them, and they're in order and don't overlap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEdit {
+    /// Relative to the worktree.
+    pub path: String,
+    /// In Tarkka's copy of the file when it's open there, or else the file on disk.
+    pub edits: Vec<Edit>,
+}
+
+/// What a completion is, which picks its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompletionKind {
+    Keyword,
+    Class,
+    Interface,
+    Enum,
+    EnumMember,
+    TypeParameter,
+    Function,
+    Method,
+    Constructor,
+    Field,
+    Property,
+    Variable,
+    Constant,
+    Module,
+    Snippet,
+    Other,
+}
+
+/// A way to finish what's being typed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Completion {
+    /// What the list shows, such as `toString()`.
+    pub label: String,
+    pub kind: CompletionKind,
+    /// What the list shows beside it, such as its type or where it's from.
+    pub detail: Option<String>,
+    /// Markdown shown while it's chosen.
+    pub documentation: Option<String>,
+    /// What choosing it does: usually the word typed so far replaced with the name.
+    pub edit: Edit,
+    /// Other changes to the same file, such as an import added. Like `edit`'s, their spans are
+    /// in the text as it was asked about, and none overlaps another or `edit`.
+    pub more_edits: Vec<Edit>,
+    /// What the list sorts by, when not `label`.
+    pub sort_text: Option<String>,
+    /// What the typed word is matched against, when not `label`.
+    pub filter_text: Option<String>,
+}
+
+impl Completion {
+    /// `label`, which replaces `span` when chosen.
+    pub fn new(label: impl Into<String>, kind: CompletionKind, span: Span) -> Self {
+        let label = label.into();
+        Self {
+            edit: Edit {
+                span,
+                text: label.clone(),
+            },
+            label,
+            kind,
+            detail: None,
+            documentation: None,
+            more_edits: Vec::new(),
+            sort_text: None,
+            filter_text: None,
+        }
+    }
+
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn with_documentation(mut self, markdown: impl Into<String>) -> Self {
+        self.documentation = Some(markdown.into());
+        self
+    }
+
+    /// Inserts `text` rather than the label.
+    pub fn inserting(mut self, text: impl Into<String>) -> Self {
+        self.edit.text = text.into();
+        self
+    }
+}
+
+/// What clicking a code lens does.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LensAction {
+    /// Lists the references to the symbol at `offset` in the same file, as [`calls::References`]
+    /// finds them.
+    References { offset: u32 },
+    /// Goes to a place, such as the method a lens says this one overrides.
+    GoTo(Location),
+}
+
+/// A line of text the editor shows above a line of code, such as "3 usages".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeLens {
+    /// An offset on the line it's above, such as the start of the name it's about.
+    pub offset: u32,
+    pub title: String,
+    /// What clicking it does, or `None` when it only says something.
+    pub action: Option<LensAction>,
+}
+
+impl CodeLens {
+    pub fn new(offset: usize, title: impl Into<String>) -> Self {
+        Self {
+            offset: wire(offset),
+            title: title.into(),
+            action: None,
+        }
+    }
+
+    pub fn with_action(mut self, action: LensAction) -> Self {
+        self.action = Some(action);
+        self
+    }
+}
+
 /// How a name or word is colored. Tarkka's syntax colors keywords, literals and punctuation
 /// already, so a server can leave them out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -567,6 +708,43 @@ pub mod calls {
             document: DocumentId,
             span: Span,
         } -> Result<Vec<Token>, String>;
+
+        /// Ways to finish what's being typed at `offset`, best first. A server that doesn't
+        /// complete answers none.
+        completions => Completions {
+            document: DocumentId,
+            offset: u32,
+        } -> Result<Vec<Completion>, String>;
+
+        /// Every use of the symbol at `offset` in the worktree, and its declaration too when
+        /// `declaration` is set.
+        references => References {
+            document: DocumentId,
+            offset: u32,
+            declaration: bool,
+        } -> Result<Vec<Reference>, String>;
+
+        /// The name at `offset` that renaming would change, or `None` when there's nothing
+        /// there that can be renamed, such as a keyword or a library's class. Tarkka asks before
+        /// it offers to rename.
+        prepare_rename => PrepareRename {
+            document: DocumentId,
+            offset: u32,
+        } -> Result<Option<Span>, String>;
+
+        /// The changes that rename the symbol at `offset` to `name`, to every file it's used
+        /// in, or why it can't be renamed to that, such as a name that's taken.
+        rename => Rename {
+            document: DocumentId,
+            offset: u32,
+            name: String,
+        } -> Result<Vec<FileEdit>, String>;
+
+        /// The code lenses on the lines `span` touches, in order.
+        code_lenses => CodeLenses {
+            document: DocumentId,
+            span: Span,
+        } -> Result<Vec<CodeLens>, String>;
     }
 }
 
