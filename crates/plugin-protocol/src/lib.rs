@@ -498,6 +498,10 @@ pub mod calls {
             options: Vec<OptionValue>,
             /// How many threads the server can keep busy: the machine's cores.
             threads: u32,
+            /// Where it sees each folder lent for the `[[folder]]`s `plugin.toml` asks for, such
+            /// as `/jdks/jdk-21.0.2`. A kind the user turned off, or with none on this machine,
+            /// lends nothing.
+            folders: Vec<String>,
         } -> Result<ServerId, String>;
 
         /// Files in the worktree may have changed on disk, as by a checkout or another editor:

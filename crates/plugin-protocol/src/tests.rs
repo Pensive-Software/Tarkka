@@ -48,6 +48,7 @@ fn a_call_is_answered_with_its_own_reply() {
             value: "21".into(),
         }],
         threads: 16,
+        folders: vec!["/jdks/jdk-21".into()],
     });
     assert_eq!(started, Err("java".into()));
     let hover = round_trip(calls::Hover {

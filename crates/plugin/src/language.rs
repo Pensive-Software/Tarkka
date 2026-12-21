@@ -9,9 +9,12 @@
 //! - `/plugin`, the plugin's own folder, read-only, for data it ships with.
 //! - `/data`, a folder of its own in the cache folder, which it can write, for indexes it keeps
 //!   between runs. Its servers in every worktree share it.
+//!
+//! And, read-only, the folders of each kind its manifest asks for that [`Places::find`] finds,
+//! unless the user turned the kind off.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     fs,
     num::NonZeroUsize,
     ops::Range,
@@ -31,16 +34,17 @@ use futures::{
     future,
 };
 use model::{
-    Definition, Diagnostic, DiagnosticSeverity, FileEvent, Hover, InlayHint, InlayHintKind,
-    LanguageGroup, LanguageSession, ProgressSender, ProgressUpdate, Reply, ServerOption,
-    ServerOptions, ServerProgress, ServerProvider, SessionFile, SetupProgress, Stamped, Started,
-    Starting, TokenRole, TokenSpan,
+    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
+    InlayHintKind, LanguageGroup, LanguageSession, PluginFolder, PluginSummary, ProgressSender,
+    ProgressUpdate, Reply, ServerOption, ServerOptions, ServerProgress, ServerProvider,
+    SessionFile, SetupProgress, Stamped, Started, Starting, TokenRole, TokenSpan,
 };
 use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
 use text::{Rope, TextSnapshot};
 
 use crate::{
-    LanguageServer, Plugin,
+    FolderKind, FolderRequest, LanguageServer, Plugin,
+    folders::Places,
     process::{self, HostCommand, Instance, Stop},
     wasm::{Mount, Sandbox},
     watch::{self, Watch},
@@ -58,9 +62,14 @@ const VERSIONS_KEPT: usize = 8;
 /// The language servers of the plugins installed.
 #[derive(Debug, Default)]
 pub struct PluginServers {
+    plugins: Vec<Arc<Plugin>>,
     servers: Vec<PluginServer>,
     /// How to start the process each server runs in.
     host: Option<HostCommand>,
+    /// The kinds of folder the user turned off, by plugin ID.
+    folders_off: BTreeSet<(String, FolderKind)>,
+    /// Where folders are looked for, when not this machine's own places.
+    places: Option<Places>,
 }
 
 #[derive(Clone, Debug)]
@@ -81,6 +90,7 @@ impl PluginServers {
         let mut problems = Vec::new();
         for plugin in plugins {
             let plugin = Arc::new(plugin);
+            self.plugins.push(plugin.clone());
             for server in &plugin.manifest.language_servers {
                 let is_taken = taken.contains(&server.id.as_str())
                     || self
@@ -133,6 +143,47 @@ impl PluginServers {
             .collect()
     }
 
+    /// The plugins added, with the folders of each kind they ask for that are on this machine.
+    pub fn plugins(&self) -> Vec<PluginSummary> {
+        let places = self.places();
+        (self.plugins.iter())
+            .map(|plugin| {
+                let manifest = &plugin.manifest;
+                PluginSummary {
+                    id: manifest.id.clone(),
+                    name: manifest.name.clone(),
+                    version: manifest.version.clone(),
+                    description: manifest.description.clone(),
+                    folders: (manifest.folders.iter())
+                        .map(|folder| PluginFolder {
+                            kind: folder.kind.key().to_owned(),
+                            label: folder.kind.label().to_owned(),
+                            why: folder.why.clone(),
+                            found: (places.find(folder.kind).into_iter())
+                                .map(|found| found.path)
+                                .collect(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
+    /// Lends no folder of the kinds `off` names to servers that start from now on. A kind it
+    /// doesn't know is left out.
+    pub fn set_folders_off(&mut self, off: &FoldersOff) {
+        self.folders_off = (off.iter())
+            .filter_map(|(plugin, key)| {
+                let kind = FolderKind::ALL.into_iter().find(|kind| kind.key() == key)?;
+                Some((plugin.clone(), kind))
+            })
+            .collect();
+    }
+
+    fn places(&self) -> Places {
+        self.places.clone().unwrap_or_else(Places::from_env)
+    }
+
     /// Whether `provider` is one of these servers.
     pub fn has(&self, provider: &str) -> bool {
         self.servers.iter().any(|found| found.server.id == provider)
@@ -165,6 +216,12 @@ impl PluginServers {
             return future::ready(Err(anyhow!("Tarkka can't start plugins here"))).boxed();
         };
         let worktree = worktree.to_path_buf();
+        let id = &found.plugin.manifest.id;
+        let folders_on: Vec<_> = (found.plugin.manifest.folders.iter())
+            .filter(|folder| !self.folders_off.contains(&(id.clone(), folder.kind)))
+            .cloned()
+            .collect();
+        let places = self.places();
         let options: Vec<_> = options
             .iter()
             .map(|(key, value)| protocol::OptionValue {
@@ -177,11 +234,13 @@ impl PluginServers {
         let spawned = thread::Builder::new()
             .name(format!("{name} plugin"))
             .spawn(move || {
+                let lent = lend(&places, &folders_on);
                 match start(
                     &host,
                     &found,
                     &worktree,
                     folder.as_deref(),
+                    lent,
                     options,
                     progress,
                 ) {
@@ -211,12 +270,14 @@ impl PluginServers {
 /// A server that's started, and what its thread and session need.
 type Ready = (Server, Started, std_mpsc::Receiver<Message>, Arc<Shared>);
 
-/// Starts a process for `found`'s module, with `host`, and starts its server for `worktree` in it.
+/// Starts a process for `found`'s module, with `host`, and starts its server for `worktree` in it,
+/// lending it the folders in `lent` too.
 fn start(
     host: &HostCommand,
     found: &PluginServer,
     worktree: &Path,
     folder: Option<&Path>,
+    lent: Vec<Mount>,
     options: Vec<protocol::OptionValue>,
     progress: ProgressSender,
 ) -> Result<Ready> {
@@ -243,6 +304,8 @@ fn start(
             writable: true,
         });
     }
+    let folders = lent.iter().map(|mount| mount.guest.clone()).collect();
+    mounts.extend(lent);
     let (stopped, stopped_receiver) = oneshot::channel();
     let shared = Arc::new(Shared {
         running: AtomicBool::new(true),
@@ -274,6 +337,7 @@ fn start(
         id: server.id.clone(),
         options,
         threads: u32::try_from(threads).unwrap_or(u32::MAX),
+        folders,
     });
     let id = match started {
         Ok(Ok(id)) => id,
@@ -319,6 +383,24 @@ fn start(
         documents: HashMap::new(),
     };
     Ok((server, started, receiver, shared))
+}
+
+/// Each folder in `places` of a kind `requests` asks for, read-only, where the request says.
+fn lend(places: &Places, requests: &[FolderRequest]) -> Vec<Mount> {
+    let mut lent = Vec::new();
+    for request in requests {
+        for found in places.find(request.kind) {
+            lent.push(Mount {
+                guest: match found.name {
+                    Some(name) => format!("{}/{name}", request.guest),
+                    None => request.guest.clone(),
+                },
+                host: found.path,
+                writable: false,
+            });
+        }
+    }
+    lent
 }
 
 /// What the server's thread is asked to do.

@@ -15,11 +15,21 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_manifest("")
+    }
+
+    /// The test plugin, with `more` at the end of its manifest, looking for folders nowhere.
+    fn with_manifest(more: &str) -> Self {
         let plugins = tempfile::tempdir().unwrap();
-        install_test_plugin(plugins.path());
+        let manifest = install_test_plugin(plugins.path()).join("plugin.toml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, format!("{text}\n{more}")).unwrap();
         let found = crate::discover(plugins.path());
         assert!(found.problems.is_empty(), "{:?}", found.problems);
-        let mut servers = PluginServers::default();
+        let mut servers = PluginServers {
+            places: Some(Places::default()),
+            ..PluginServers::default()
+        };
         servers.set_host(crate::fixtures::host_command("fixtures::plugin_host"));
         assert!(servers.add(found.plugins, &[]).is_empty());
         Self {
@@ -157,6 +167,49 @@ fn a_server_hears_which_files_changed_rather_than_that_any_may_have() {
     let watched: Vec<_> = calls.flat_map(|call| call.split(',')).collect();
     assert!(watched.contains(&"src/new.rs"), "{heard}");
     assert!(!watched.contains(&"any"), "{heard}");
+}
+
+#[test]
+fn a_server_reads_the_folders_its_plugin_asks_for_unless_they_are_turned_off() {
+    let mut fixture = Fixture::with_manifest(
+        "[[folder]]\nkind = \"jdks\"\nguest = \"/jdks\"\nwhy = \"To compile against\"\n\n\
+         [[folder]]\nkind = \"maven-repository\"\nguest = \"/m2\"\nwhy = \"Libraries\"\n",
+    );
+    let home = tempfile::tempdir().unwrap();
+    let java = if cfg!(windows) { "java.exe" } else { "java" };
+    for jdk in ["jdk-21", "jdk-25"] {
+        let jdk = home.path().join(".jdks").join(jdk);
+        fs::create_dir_all(jdk.join("bin")).unwrap();
+        fs::write(jdk.join("release"), "").unwrap();
+        fs::write(jdk.join("bin").join(java), "").unwrap();
+    }
+    let maven = home.path().join(".m2/repository");
+    fs::create_dir_all(maven.join("org")).unwrap();
+    fixture.servers.places = Some(Places {
+        home: Some(home.path().to_path_buf()),
+        ..Places::default()
+    });
+    let [plugin] = fixture.servers.plugins().try_into().unwrap();
+    let found: Vec<_> = (plugin.folders.iter())
+        .map(|folder| (folder.kind.as_str(), folder.found.len()))
+        .collect();
+    assert_eq!(found, [("jdks", 2), ("maven-repository", 1)]);
+    let folders = |fixture: &Fixture| {
+        let Started { session, .. } = fixture.start();
+        let text = snapshot(&SourceId::default(), 0, "folders");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap().value.unwrap().markdown
+    };
+    assert_eq!(
+        folders(&fixture),
+        "/jdks/jdk-21: bin,release\n/jdks/jdk-25: bin,release\n/m2: org"
+    );
+    let off = FoldersOff::from([("test-plugin".to_owned(), "maven-repository".to_owned())]);
+    fixture.servers.set_folders_off(&off);
+    assert_eq!(
+        folders(&fixture),
+        "/jdks/jdk-21: bin,release\n/jdks/jdk-25: bin,release"
+    );
 }
 
 #[test]
@@ -430,7 +483,11 @@ fn a_change_sends_only_what_differs_between_whole_characters() {
     ];
     for (old, new, span, text) in cases {
         let edit = edit(&Rope::from_str(old), &Rope::from_str(new));
-        assert_eq!((edit.span.range(), edit.text.as_str()), (span, text), "{old} to {new}");
+        assert_eq!(
+            (edit.span.range(), edit.text.as_str()),
+            (span, text),
+            "{old} to {new}"
+        );
         let mut applied = old.to_owned();
         edit.apply(&mut applied).unwrap();
         assert_eq!(applied, new);

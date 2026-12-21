@@ -204,12 +204,12 @@ pub fn apply(projects: &Entity<Projects>, cx: &mut App) {
 }
 
 /// `text` for as long as the app runs, which a setting made at runtime names itself with.
-fn leak(text: String) -> &'static str {
+pub(crate) fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
 /// `setting` for as long as the app runs, which [`Settings::declare`] needs.
-fn forever<T>(setting: T) -> &'static T {
+pub(crate) fn forever<T>(setting: T) -> &'static T {
     Box::leak(Box::new(setting))
 }
 

@@ -9,6 +9,7 @@
 mod files;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
+mod folders;
 mod language;
 mod manifest;
 mod process;
@@ -23,7 +24,9 @@ use std::{
 use anyhow::{Context as _, Result};
 
 pub use language::{DATA, PluginServers, SANDBOX};
-pub use manifest::{Choice, Group, LanguageServer, Manifest, ServerOption};
+pub use manifest::{
+    Choice, FolderKind, FolderRequest, Group, LanguageServer, Manifest, ServerOption,
+};
 pub use process::{HOST_FLAG, HostCommand, run_host};
 pub use wasm::{Mount, Sandbox};
 

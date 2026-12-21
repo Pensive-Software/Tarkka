@@ -14,6 +14,7 @@
 //!   - `threads`: reads the file on disk from four threads at once, which each log.
 //!   - `thread-trap`: starts a thread that panics, and waits for it forever.
 //!   - `idle-thread`: starts a thread that waits forever, as an idle pool's do, and answers.
+//!   - `folders`: each folder it was lent beyond its own, with what's in it, one per line.
 //! - Puts every definition at the start of `b.txt`, or outside the worktree for `escape`.
 //! - Gives a hint at the start of the span asked about, and one past the end of the file.
 //! - Colors bytes 0..2 as a keyword, plus a token overlapping it and one past the end.
@@ -40,6 +41,8 @@ struct Plugin {
 struct Server {
     options: String,
     threads: u32,
+    /// The folders `plugin.toml` asked for that it was lent.
+    folders: Vec<String>,
     /// Each `files_changed` it heard.
     changes: Vec<String>,
 }
@@ -79,6 +82,7 @@ impl Handler for Plugin {
         self.server = Some(Server {
             options,
             threads: call.threads,
+            folders: call.folders,
             changes: Vec::new(),
         });
         Ok(ServerId(0))
@@ -187,6 +191,20 @@ impl Handler for Plugin {
             work.report(Some("3 of 4".into()), Some(0.75));
             drop(work);
             "reported".into()
+        } else if text.starts_with("folders") {
+            (self.server().folders.iter())
+                .map(|folder| {
+                    let mut names: Vec<String> = match fs::read_dir(folder) {
+                        Ok(entries) => (entries.flatten())
+                            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                            .collect(),
+                        Err(error) => vec![error.to_string()],
+                    };
+                    names.sort();
+                    format!("{folder}: {}", names.join(","))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
         } else if text.starts_with("changes") {
             self.server().changes.join("\n")
         } else if text.starts_with("thread-trap") {

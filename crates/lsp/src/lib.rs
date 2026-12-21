@@ -25,8 +25,8 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::{FutureExt, channel::oneshot, future};
 use model::{
-    LanguageGroup, LanguageServerBackend, ProgressSender, ServerOptions, ServerProvider,
-    SetupProgress, Started, Starting,
+    FoldersOff, LanguageGroup, LanguageServerBackend, PluginSummary, ProgressSender, ServerOptions,
+    ServerProvider, SetupProgress, Started, Starting,
 };
 use plugin::PluginServers;
 pub use plugin::{
@@ -151,6 +151,14 @@ impl LanguageServerBackend for LanguageServers {
                 .unwrap_or_else(|_| Err(anyhow!("{} stopped starting", kind.program())))
         }
         .boxed()
+    }
+
+    fn plugins(&self) -> Vec<PluginSummary> {
+        self.plugins().plugins()
+    }
+
+    fn set_plugin_folders_off(&self, off: FoldersOff) {
+        (self.plugins.write().unwrap_or_else(PoisonError::into_inner)).set_folders_off(&off);
     }
 }
 

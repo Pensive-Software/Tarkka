@@ -19,6 +19,7 @@ fn start_idle_thread(instance: &mut Instance) {
             id: "test-server".into(),
             options: Vec::new(),
             threads: 1,
+            folders: Vec::new(),
         })
         .unwrap()
         .unwrap();
@@ -109,6 +110,7 @@ fn a_host_ends_when_tarkka_goes_away() {
         id: "test-server".into(),
         options: Vec::new(),
         threads: 1,
+        folders: Vec::new(),
     }));
     write_frame(&mut input, &ToHost::Call, &start).unwrap();
     // It logs as it starts, which Tarkka answers.

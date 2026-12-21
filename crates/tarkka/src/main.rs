@@ -53,6 +53,7 @@ fn main() {
             ui::init(cx);
             settings(cx);
             ui::declare_language_settings(&language_servers.providers(), cx);
+            ui::declare_plugin_settings(language_servers.clone(), cx);
             if pty.is_some() {
                 ui::declare_terminal_settings(cx);
             }

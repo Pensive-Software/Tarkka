@@ -18,6 +18,58 @@ pub struct Manifest {
     /// The language servers it adds, written as `[[language_server]]` tables.
     #[serde(default, rename = "language_server")]
     pub language_servers: Vec<LanguageServer>,
+    /// Folders outside the worktree its servers read, such as the JDKs, written as `[[folder]]`
+    /// tables.
+    #[serde(default, rename = "folder")]
+    pub folders: Vec<FolderRequest>,
+}
+
+/// A folder of the user's a plugin asks to read. It names a kind, and Tarkka finds the folders of
+/// that kind itself, so a plugin can't name any other.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FolderRequest {
+    pub kind: FolderKind,
+    /// Where the plugin sees it, such as `/jdks`.
+    pub guest: String,
+    /// What the plugin reads in it, which the plugins page shows.
+    pub why: String,
+}
+
+/// A kind of folder Tarkka knows where to find, whose files are code anyone can download, never
+/// the user's settings or credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FolderKind {
+    /// Every JDK installed, each in a folder of its own named as it's installed, such as
+    /// `/jdks/jdk-21.0.2`.
+    Jdks,
+    /// Maven's local repository, `~/.m2/repository`, without the `settings.xml` beside it.
+    MavenRepository,
+    /// The dependencies Gradle downloaded, `caches/modules-2` in Gradle's home, without the
+    /// `gradle.properties` there.
+    GradleCaches,
+}
+
+impl FolderKind {
+    pub const ALL: [Self; 3] = [Self::Jdks, Self::MavenRepository, Self::GradleCaches];
+
+    /// Its name in `plugin.toml` and settings.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Jdks => "jdks",
+            Self::MavenRepository => "maven-repository",
+            Self::GradleCaches => "gradle-caches",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Jdks => "Installed JDKs",
+            Self::MavenRepository => "Maven repository",
+            Self::GradleCaches => "Gradle dependencies",
+        }
+    }
 }
 
 /// A language server a plugin adds: a WASI command component that speaks the Language Server
@@ -77,6 +129,31 @@ impl Manifest {
 
     fn validate(&self) -> Result<()> {
         check_id("id", &self.id)?;
+        let mut guests: Vec<&str> = vec!["/workspace", "/plugin", "/data"];
+        for folder in &self.folders {
+            let guest = folder.guest.as_str();
+            let parts: Vec<&str> = guest.split('/').skip(1).collect();
+            let plain = guest.starts_with('/')
+                && !parts.is_empty()
+                && (parts.iter()).all(|part| !part.is_empty() && *part != "." && *part != "..");
+            if !plain {
+                bail!(
+                    "folder {}'s guest, {guest:?}, isn't a plain absolute path",
+                    folder.kind.key()
+                );
+            }
+            let nested = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/"));
+            if let Some(taken) = guests
+                .iter()
+                .find(|taken| nested(guest, taken) || nested(taken, guest))
+            {
+                bail!(
+                    "folder {}'s guest, {guest}, overlaps {taken}",
+                    folder.kind.key()
+                );
+            }
+            guests.push(guest);
+        }
         for server in &self.language_servers {
             check_id("language_server.id", &server.id)?;
             check_id("language_server.group.id", &server.group.id)?;

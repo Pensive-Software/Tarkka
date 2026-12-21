@@ -41,6 +41,21 @@ fn a_project_only_category_shows_the_project_whichever_way_the_switch_is() {
     assert_eq!(only.shown_in(Scope::Everywhere, None), None);
 }
 
+#[test]
+fn an_everywhere_only_category_shows_everyones_whichever_way_the_switch_is() {
+    let everywhere = Category::new("Machine", "Everyone's").everywhere_only();
+    for (chosen, project) in [
+        (Scope::Project(4), Some(4)),
+        (Scope::Everywhere, Some(4)),
+        (Scope::Everywhere, None),
+    ] {
+        assert_eq!(
+            everywhere.shown_in(chosen, project),
+            Some(Scope::Everywhere)
+        );
+    }
+}
+
 #[gpui::test]
 fn a_select_shows_a_value_outside_its_choices_as_written(cx: &mut TestAppContext) {
     cx.update(|cx| {

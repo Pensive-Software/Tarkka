@@ -47,3 +47,57 @@ fn ids_are_plain() {
 fn unknown_keys_are_refused() {
     assert!(Manifest::parse(&format!("{JAVA}\nnetwork = true\n")).is_err());
 }
+
+/// `JAVA` asking for a folder of `kind`, seen at `guest`.
+fn with_folder(kind: &str, guest: &str) -> String {
+    format!("{JAVA}\n[[folder]]\nkind = \"{kind}\"\nguest = \"{guest}\"\nwhy = \"To read\"\n")
+}
+
+#[test]
+fn a_manifest_asks_for_folders_by_kind() {
+    let text = format!(
+        "{}\n[[folder]]\nkind = \"maven-repository\"\nguest = \"/m2\"\nwhy = \"Libraries\"\n",
+        with_folder("jdks", "/deps/jdks")
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    let kinds: Vec<_> = (manifest.folders.iter())
+        .map(|folder| (folder.kind, folder.guest.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (FolderKind::Jdks, "/deps/jdks"),
+            (FolderKind::MavenRepository, "/m2")
+        ]
+    );
+}
+
+#[test]
+fn a_folder_of_a_kind_tarkka_does_not_know_is_refused() {
+    assert!(Manifest::parse(&with_folder("home", "/home")).is_err());
+}
+
+#[test]
+fn a_folder_is_seen_at_a_plain_path_of_its_own() {
+    for guest in [
+        "jdks",
+        "/",
+        "/jdks/",
+        "/a//b",
+        "/a/../b",
+        "/workspace",
+        "/workspace/jdks",
+        "/data",
+        "/plugin/x",
+    ] {
+        assert!(
+            Manifest::parse(&with_folder("jdks", guest)).is_err(),
+            "{guest}"
+        );
+    }
+    let both = format!(
+        "{}\n[[folder]]\nkind = \"maven-repository\"\nguest = \"/jdks/m2\"\nwhy = \"x\"\n",
+        with_folder("jdks", "/jdks")
+    );
+    assert!(Manifest::parse(&both).is_err());
+}

@@ -1,6 +1,6 @@
 //! The settings view's mocks: a window on the sample project with Settings open.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
@@ -12,7 +12,7 @@ use settings::{Scope, Settings};
 use theme::DensityPreset;
 
 use super::{Place, SettingsView, Spot};
-use crate::{mock_window, root::Tarkka, run_configs};
+use crate::{mock_window, plugins, root::Tarkka, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
@@ -85,6 +85,18 @@ fn run_in(
         if let (Some(local), Some((row, typed))) = (local, open) {
             local.update(cx, |local, cx| local.typed(row, typed, window, cx));
         }
+    });
+    view.into()
+}
+
+/// A window on tarkka with Settings open on Plugins, which lists the sample plugin, with
+/// `settings` loaded.
+fn plugins(settings: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    plugins::declare_settings(Arc::new(plugins::SamplePlugins::default()), cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    Settings::load(settings, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_settings_at(Place::Category(&plugins::CATEGORY), window, cx);
     });
     view.into()
 }
@@ -316,6 +328,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     in_project(view, cx);
                     view.jump_to(GIT, None, cx);
                 },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "plugins", |w, cx| plugins("", w, cx)),
+        mock_window::mock("settings", "plugins_folder_off", |w, cx| {
+            plugins(
+                "[plugins.soopy-java.folders]\nmaven-repository = false\n",
                 w,
                 cx,
             )
