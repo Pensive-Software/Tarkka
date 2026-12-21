@@ -13,7 +13,7 @@ Its `plugin.toml` says what it adds, and its WebAssembly module does the work. T
 
 The API is the [`plugin-protocol`](../crates/plugin-protocol/src/lib.rs) crate: plain Rust types for every call, which cross as [postcard](https://docs.rs/postcard) through a small calling convention the crate's docs describe. A plugin exports `tarkka_call`, which answers what Tarkka asks, and imports `tarkka.call`, to ask Tarkka for something. A request or reply is bytes in the plugin's memory, and Tarkka copies them out before it reads them.
 
-- `calls` is what Tarkka asks of a plugin. For language servers that's starting a server for a worktree, opening each file in it, and hover, definition, inlay hints and semantic tokens on an open file. `Start` can refuse, as for options it can't use, and the notice shows the reason. `FilesChanged` says files in the worktree may have changed on disk. Tarkka has no watcher yet, so it only says so, without paths, when its window comes back to the front.
+- `calls` is what Tarkka asks of a plugin. For language servers that's starting a server for a worktree, opening each file in it, and hover, definition, inlay hints and semantic tokens on an open file. `Start` can refuse, as for options it can't use, and the notice shows the reason. `FilesChanged` says which files in the worktree changed on disk. Tarkka watches each plugin server's worktree, and sends the paths a moment after they stop changing. When it can't tell which changed, it says any may have, and then the server checks cheaply.
 - `host` is what a plugin asks of Tarkka, from any of its threads: writing to its log, a file's diagnostics, and that its analysis changed.
 
 Servers and files are numbers the plugin hands out. Offsets are UTF-8 bytes in the text Tarkka last gave the server, so neither side converts positions, and every answer is checked against that text before Tarkka uses it. Tarkka makes its calls from one thread, one at a time. Between calls it calls `Work` while the server says more is waiting, so it can check in steps, or wait on its own threads.
@@ -103,7 +103,6 @@ The plugin's allocator decides how well threads scale. The default one in `wasm3
 - **Folders a plugin asks for.** A Java server needs the JDK's class library and the build's dependency jars, which aren't in the worktree. A manifest could ask for folders, such as `JAVA_HOME` or `~/.m2/repository`, that the user lends it read-only.
 - **Edits.** A change sends the whole text. Sending the edits instead would save copying a large file on each keystroke.
 - **More of the editor.** Completion, references, rename, code lenses and the rest of what Soopy Code's engine does need interfaces, and Tarkka needs the features they'd fill.
-- **Watching the worktree.** `FilesChanged` never names the files yet. A watcher would let it, so a server could skip checking the rest.
 - **Limits.** Nothing caps a plugin's memory yet, past WebAssembly's 4 GiB, or what it asks its linker for.
 - **Untrusted repositories.** A plugin's server only reads the worktree, so it could analyze a repository the user hasn't trusted, which a server run as a process can't.
 - **Settings.** A page listing the plugins installed, and which loaded.

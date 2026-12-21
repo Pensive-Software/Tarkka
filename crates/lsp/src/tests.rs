@@ -188,6 +188,32 @@ fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
 }
 
 #[test]
+fn a_target_folder_is_removed_once_its_worktree_is_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let targets = folder.path().join("targets");
+    let kept = folder.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    for (target, worktree) in [
+        ("of-kept", Some(kept.clone())),
+        ("of-gone", Some(folder.path().join("gone"))),
+        ("unnamed", None),
+    ] {
+        let target = targets.join(target);
+        std::fs::create_dir_all(target.join("debug")).unwrap();
+        if let Some(worktree) = worktree {
+            std::fs::write(target.join(policy::TARGET_OF), worktree.to_str().unwrap()).unwrap();
+        }
+    }
+    policy::prune_targets(&targets);
+    let mut left: Vec<_> = std::fs::read_dir(&targets)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["of-kept", "unnamed"]);
+}
+
+#[test]
 fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
     let folder = tempfile::tempdir().unwrap();
     let worktree = folder.path().join("worktree");

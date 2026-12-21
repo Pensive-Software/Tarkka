@@ -21,6 +21,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
+    thread,
 };
 
 use anyhow::{Context as _, Result};
@@ -110,8 +111,20 @@ fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Resu
         policy.read.push(rustup.clone());
         env.push(("RUSTUP_HOME".into(), Some(rustup.into())));
     }
-    let target = own.join("targets").join(path_key(worktree));
+    let targets = own.join("targets");
+    // A large target folder takes a while to remove, which the server needn't wait for.
+    let pruned = targets.clone();
+    thread::Builder::new()
+        .name("rust-analyzer target cleanup".into())
+        .spawn(move || prune_targets(&pruned))
+        .ok();
+    let target = targets.join(path_key(worktree));
     let lockfile = Lockfile::new(worktree, target.join("Cargo.lock"))?;
+    // So the folder can be removed once the worktree's gone.
+    if let Some(path) = worktree.to_str() {
+        fs::write(target.join(TARGET_OF), path)
+            .with_context(|| format!("Couldn't write {}", target.display()))?;
+    }
     env.push(("CARGO_HOME".into(), Some(home.clone().into())));
     env.push(("CARGO_TARGET_DIR".into(), Some(target.clone().into())));
     env.push((
@@ -129,6 +142,26 @@ fn rust(worktree: &Path, own: &Path, policy: &mut Policy, env: &mut Env) -> Resu
     policy.write.extend([home, target]);
     policy.network = true;
     Ok(lockfile)
+}
+
+/// The file in each of rust-analyzer's target folders that names the worktree it builds.
+pub(crate) const TARGET_OF: &str = "worktree";
+
+/// Removes each target folder in `targets` whose worktree is gone, as when a pull request's
+/// worktree is removed once it's reviewed. One that doesn't name its worktree is kept.
+pub(crate) fn prune_targets(targets: &Path) {
+    let Ok(folders) = fs::read_dir(targets) else {
+        return;
+    };
+    for folder in folders.flatten() {
+        let folder = folder.path();
+        let Ok(worktree) = fs::read_to_string(folder.join(TARGET_OF)) else {
+            continue;
+        };
+        if !Path::new(&worktree).exists() {
+            fs::remove_dir_all(&folder).ok();
+        }
+    }
 }
 
 /// The copy of a worktree's `Cargo.lock` that Cargo uses in its place.

@@ -5577,6 +5577,7 @@ dependencies = [
  "futures",
  "libc",
  "model",
+ "notify",
  "plugin-protocol",
  "sandbox",
  "serde",

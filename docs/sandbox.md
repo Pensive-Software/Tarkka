@@ -14,7 +14,7 @@ A server starts only in a trusted repository, but trust is for a repository, not
 
 Each server's folders of its own are in `language-servers/sandbox/<server>` in the cache folder.
 
-rust-analyzer's Cargo home is a folder of its own, with a registry of its own, so it reads none of the user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's own builds compile. Only its `bin` links to the user's, for rustup's `cargo` and `rustc`. For the same reason it builds into a target folder of its own for each worktree, never the worktree's `target`, and runs no `RUSTC_WRAPPER`, such as a compiler cache.
+rust-analyzer's Cargo home is a folder of its own, with a registry of its own, so it reads none of the user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's own builds compile. Only its `bin` links to the user's, for rustup's `cargo` and `rustc`. For the same reason it builds into a target folder of its own for each worktree, never the worktree's `target`, and runs no `RUSTC_WRAPPER`, such as a compiler cache. Each target folder names its worktree, and once that worktree is gone, as when a pull request's is removed after review, the next rust-analyzer to start removes the folder.
 
 Its `Cargo.lock` is a copy in its target folder, which Cargo uses through `CARGO_RESOLVER_LOCKFILE_PATH`, so a workspace without one, as a library often is, still resolves. That takes Rust 1.97 or later. The copy is taken from the worktree as it starts, and again when Tarkka sees the worktree's change, after which rust-analyzer loads the workspace again.
 
@@ -47,5 +47,4 @@ Landlock keeps the process to its folders and the system's own, such as `/usr` a
 ## Not done yet
 
 - On Linux and macOS, rust-analyzer can reach the machine's own ports and the local network, which on Windows it can't. Landlock can keep it to ports such as 443 from Linux 6.7.
-- The target folders aren't cleaned up when a worktree goes away.
 - A server outside Tarkka's sandbox could analyze a repository the user hasn't trusted, which isn't allowed yet.

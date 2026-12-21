@@ -13,6 +13,7 @@ mod language;
 mod manifest;
 mod process;
 mod wasm;
+mod watch;
 
 use std::{
     fs, io,

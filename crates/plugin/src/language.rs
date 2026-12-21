@@ -43,6 +43,7 @@ use crate::{
     LanguageServer, Plugin,
     process::{self, HostCommand, Instance, Stop},
     wasm::{Mount, Sandbox},
+    watch::{self, Watch},
 };
 
 /// The folder in the cache folder that holds each plugin's `/data`, in a folder named by its ID.
@@ -286,10 +287,26 @@ fn start(
             return Err(error.context(format!("{} failed as it started", server.name)));
         }
     };
+    // Without it, the server hears only that anything may have changed, each time Tarkka's window
+    // comes back to the front.
+    let watching = watch::watch(worktree, {
+        let sender = sender.clone();
+        move |paths| {
+            let call: Call = Box::new(move |server: &mut Server| {
+                server.instance.call(calls::FilesChanged {
+                    server: server.id,
+                    paths,
+                })
+            });
+            sender.send(Message::Call(call)).ok();
+        }
+    })
+    .ok();
     let session = Arc::new(PluginSession {
         sender,
         stop: stop.clone(),
         shared: shared.clone(),
+        watching,
     });
     let started = Started {
         session,
@@ -490,6 +507,8 @@ struct PluginSession {
     sender: std_mpsc::Sender<Message>,
     stop: Stop,
     shared: Arc<Shared>,
+    /// The server's worktree, watched so it hears which files changed, unless it couldn't be.
+    watching: Option<Watch>,
 }
 
 impl Drop for PluginSession {
@@ -564,6 +583,10 @@ impl LanguageSession for PluginSession {
     }
 
     fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        // The watcher already said what changed, so the server needn't check everything.
+        if paths.is_none() && self.watching.is_some() {
+            return;
+        }
         let paths: Option<Vec<String>> = paths.map(|paths| {
             paths
                 .iter()

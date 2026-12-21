@@ -477,8 +477,13 @@ pub mod calls {
         /// the ones in `paths`, or any file when it's `None`. An open file's text is still the
         /// one [`Change`] last gave.
         ///
-        /// Tarkka sends `None` whenever its window comes back to the front, so a server should
-        /// check cheaply, as by modification time, rather than start over.
+        /// Tarkka watches the worktree, and sends the paths that changed a moment after they
+        /// stop changing, leaving out those in `.git`. A path can be a folder that was made,
+        /// moved or removed, and then anything in it may have changed. It sends `None` when it
+        /// can't tell which changed, as when the system missed some or too many changed at once,
+        /// or when it can't watch the worktree, and then each time its window comes back to the
+        /// front. A server should then check cheaply, as by modification time, rather than start
+        /// over.
         files_changed => FilesChanged {
             server: ServerId,
             paths: Option<Vec<String>>,

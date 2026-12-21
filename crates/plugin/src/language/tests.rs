@@ -135,15 +135,28 @@ fn a_server_that_refuses_to_start_says_why() {
 }
 
 #[test]
-fn a_server_hears_files_may_have_changed() {
+fn a_server_hears_which_files_changed_rather_than_that_any_may_have() {
     let fixture = Fixture::new();
     let Started { session, .. } = fixture.start();
+    // The worktree's watched, so this says nothing the watcher didn't.
     session.files_changed(None);
     session.files_changed(Some(&[PathBuf::from("src").join("a.rs"), "b.rs".into()]));
+    fixture.write("src/new.rs", "new");
     let text = snapshot(&SourceId::default(), 0, "changes");
     let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
-    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
-    assert_eq!(hover.markdown, "any\nsrc/a.rs,b.rs");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let heard = loop {
+        let heard = block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+        if heard.contains("src/new.rs") || Instant::now() > deadline {
+            break heard;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut calls = heard.lines();
+    assert_eq!(calls.next(), Some("src/a.rs,b.rs"), "{heard}");
+    let watched: Vec<_> = calls.flat_map(|call| call.split(',')).collect();
+    assert!(watched.contains(&"src/new.rs"), "{heard}");
+    assert!(!watched.contains(&"any"), "{heard}");
 }
 
 #[test]
