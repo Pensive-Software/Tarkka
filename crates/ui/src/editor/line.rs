@@ -3,6 +3,7 @@
 
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
+use components::draw_again;
 use gpui::{
     App, AvailableSpace, Bounds, ElementId, GlobalElementId, Hsla, LayoutId, Pixels, Point,
     ShapedLine, Style, TextAlign, TextStyle, WeakEntity, Window, fill, point, prelude::*, relative,
@@ -353,7 +354,7 @@ impl LineElement {
         editor
             .update(cx, |editor, cx| editor.set_scroll_x(scroll_x, cx))
             .ok();
-        window.request_animation_frame();
+        draw_again(window);
     }
 }
 

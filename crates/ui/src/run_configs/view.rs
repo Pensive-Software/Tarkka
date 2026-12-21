@@ -3,7 +3,7 @@
 
 use components::{
     Arrival, Button, ButtonStyle, IconName, Kbd, RowBounds, RunField, RunRow, RunTable,
-    SegmentedControl,
+    SegmentedControl, draw_again,
 };
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, Focusable, Pixels, SharedString, Subscription,
@@ -530,7 +530,7 @@ impl Render for RunConfigsView {
                 width: arriving.from.size.width,
             });
             if arrival.is_none() {
-                window.request_animation_frame();
+                draw_again(window);
             }
             Some((index, arriving.landing.clone(), arrival))
         });

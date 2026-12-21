@@ -1,6 +1,6 @@
 //! The toasts that offer to bring back the worktree's closed terminals until their shells end.
 
-use components::{Toast, Tone};
+use components::{Toast, Tone, frame_time};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
 use model::{Terminal, Terminals, UNDO_FOR};
 
@@ -17,23 +17,22 @@ impl ProjectView {
     ) -> Option<AnyElement> {
         let terminals = Terminals::try_global(cx)?;
         let list = terminals.read(cx);
-        let now = list.now();
-        let closing: Vec<(Entity<Terminal>, f32, bool)> = list
-            .closing_in(&self.worktree.path, cx)
-            .map(|closing| {
-                let left = closing.left_at(now).as_secs_f32() / UNDO_FOR.as_secs_f32();
-                (closing.terminal().clone(), left, closing.held())
-            })
-            .collect();
+        let closing: Vec<_> = list.closing_in(&self.worktree.path, cx).collect();
         if closing.is_empty() {
             return None;
         }
-        if closing.iter().any(|(_, _, held)| !held) {
-            window.request_animation_frame();
-        }
+        let running = closing.iter().any(|closing| !closing.countdown().held());
+        let now = frame_time(running, window, cx);
+        let closing: Vec<(Entity<Terminal>, f32)> = (closing.into_iter())
+            .map(|closing| {
+                let left = closing.countdown().left_at(now);
+                let left = left.as_secs_f32() / UNDO_FOR.as_secs_f32();
+                (closing.terminal().clone(), left)
+            })
+            .collect();
         let toasts: Vec<Toast> = closing
             .into_iter()
-            .map(|(terminal, left, _)| self.closed_terminal(&terminals, terminal, left, cx))
+            .map(|(terminal, left)| self.closed_terminal(&terminals, terminal, left, cx))
             .collect();
         let corner = div()
             .absolute()

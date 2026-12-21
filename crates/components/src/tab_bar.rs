@@ -9,17 +9,19 @@ use gpui::{
     SharedString, Window, canvas, div, ease_out_quint, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
+use web_time::Instant;
 
 use crate::{
-    Animate, Callback, FadeText, Icon, IconName, ListRow, OnClick, callback, child_id,
+    Animate, Callback, FadeText, Icon, IconName, ListRow, OnClick, callback, child_id, draw_again,
     fade_text::{Edge, FADE, paint_fade},
+    frame_time,
     tooltip::text_tooltip,
 };
 
 /// How long the room for a dragged tab takes to open or close.
 const ROOM: Duration = Duration::from_millis(120);
-/// How far the row scrolls each frame while a dragged tab rests in its fade, about 360 a second.
-const SCROLL_STEP: Dp = dp(6.);
+/// How far the row scrolls in a second while a dragged tab rests in its fade.
+const SCROLL_SPEED: Dp = dp(360.);
 /// The space between two tabs.
 const GAP: Dp = dp(2.);
 
@@ -80,9 +82,11 @@ struct Kept {
     closing: Option<Room>,
     /// How many rooms have opened, so each one's animation starts fresh.
     rooms: usize,
-    /// Where the pointer is while it drags a tab over the row, which scrolls the row each frame
-    /// while it rests in a fade.
+    /// Where the pointer is while it drags a tab over the row, which scrolls the row while it
+    /// rests in a fade.
     pointer: Option<Point<Pixels>>,
+    /// When the row last scrolled toward the pointer, while it rests in a fade.
+    scrolled_at: Option<Instant>,
     /// The scrolled row's children as last drawn: a tab by its index, or a room.
     children: Vec<Option<usize>>,
 }
@@ -316,37 +320,46 @@ impl Kept {
         self.children.iter().flatten().count()
     }
 
-    /// Scrolls the row a step toward the fade the pointer rests in while it drags a tab, and moves
-    /// the room under it. False once there's nowhere to scroll.
-    fn scroll_under_pointer(&mut self, window: &Window) -> bool {
-        let Some(pointer) = self.pointer else {
-            return false;
-        };
-        let rem = window.rem_size();
-        let (row, fade) = (self.scroll.bounds(), FADE.to_pixels(rem));
-        let step = SCROLL_STEP.to_pixels(rem);
-        let mut offset = self.scroll.offset();
-        let scrolled = if pointer.x < row.left() + fade {
-            (offset.x + step).min(Pixels::ZERO)
-        } else if pointer.x > row.right() - fade {
-            (offset.x - step).max(-self.scroll.max_offset().x)
+    /// Which way the row scrolls toward the fade the pointer rests in while it drags a tab: 1 to
+    /// the start, -1 to the end, or none once there's nowhere to scroll.
+    fn scroll_toward_pointer(&self, window: &Window) -> Option<f32> {
+        let pointer = self.pointer?;
+        let (row, fade) = (self.scroll.bounds(), FADE.to_pixels(window.rem_size()));
+        let offset = self.scroll.offset().x;
+        if pointer.x < row.left() + fade && offset < Pixels::ZERO {
+            Some(1.)
+        } else if pointer.x > row.right() - fade && offset > -self.scroll.max_offset().x {
+            Some(-1.)
         } else {
-            offset.x
-        };
-        if scrolled == offset.x {
-            return false;
+            None
         }
-        offset.x = scrolled;
+    }
+
+    /// Scrolls the row `toward` the pointer as far as it goes from when it last did until `now`,
+    /// and moves the room under the pointer.
+    fn scroll_under_pointer(&mut self, toward: Option<f32>, now: Instant, window: &Window) {
+        let since = self.scrolled_at.take();
+        let (Some(toward), Some(pointer)) = (toward, self.pointer) else {
+            return;
+        };
+        self.scrolled_at = Some(now);
+        let Some(since) = since else {
+            return;
+        };
+        let speed = SCROLL_SPEED.to_pixels(window.rem_size());
+        let step = speed * now.duration_since(since).as_secs_f32() * toward;
+        let mut offset = self.scroll.offset();
+        offset.x = (offset.x + step).clamp(-self.scroll.max_offset().x, Pixels::ZERO);
         self.scroll.set_offset(offset);
         let width = self.landing.map_or(Pixels::ZERO, |room| room.width);
         self.land(Some(self.landing_at(pointer.x)), width);
-        true
     }
 
     fn end_drag(&mut self) {
         self.landing = None;
         self.closing = None;
         self.pointer = None;
+        self.scrolled_at = None;
     }
 }
 
@@ -360,10 +373,11 @@ impl RenderOnce for TabBar {
             closing: None,
             rooms: 0,
             pointer: None,
+            scrolled_at: None,
             children: Vec::new(),
         });
         let dragging = cx.has_active_drag();
-        let (scroll, hovered, landing, closing) = kept.update(cx, |kept, _| {
+        let (scroll, hovered, landing, closing) = kept.update(cx, |kept, cx| {
             if !dragging {
                 kept.end_drag();
             }
@@ -375,12 +389,12 @@ impl RenderOnce for TabBar {
                 if shown {
                     kept.shown = self.selected;
                 } else {
-                    window.request_animation_frame();
+                    draw_again(window);
                 }
             }
-            if kept.scroll_under_pointer(window) {
-                window.request_animation_frame();
-            }
+            let toward = kept.scroll_toward_pointer(window);
+            let now = frame_time(toward.is_some(), window, cx);
+            kept.scroll_under_pointer(toward, now, window);
             (
                 kept.scroll.clone(),
                 kept.hovered,

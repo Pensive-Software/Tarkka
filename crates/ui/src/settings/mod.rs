@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use components::{Animate, NextCard};
+use components::{Animate, NextCard, draw_again};
 use gpui::{
     Animation, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Point, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div,
@@ -842,7 +842,7 @@ impl SettingsView {
             move |bounds, window, _| {
                 let end = Some((category, bounds.top() - scroll.offset().y));
                 if settings_end.replace(end) != end {
-                    window.refresh();
+                    draw_again(window);
                 }
             },
             |_, _, _, _| {},
@@ -859,7 +859,7 @@ impl SettingsView {
             move |bounds, window, _| {
                 let top = (bounds.top() - scroll.offset().y).round();
                 if tops.borrow_mut().insert((spot, setting), top) != Some(top) {
-                    window.refresh();
+                    draw_again(window);
                 }
             },
             |_, _, _, _| {},

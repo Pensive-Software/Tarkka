@@ -6,6 +6,7 @@ mod claims;
 mod clock;
 mod config;
 mod conflict;
+mod countdown;
 mod desktop;
 mod diff;
 mod document;
@@ -39,6 +40,7 @@ pub use changes::{
 pub use claims::{Claim, Claims};
 pub use config::{ConfigBackend, ConfigEvent, ConfigFiles};
 pub use conflict::{Conflict, ConflictSide, conflicts, taking};
+pub use countdown::Countdown;
 pub use desktop::Desktop;
 pub use diff::{
     ChangedLines, FileOrigin, FileSource, FileVersions, LineDiff, Version, changed_words,

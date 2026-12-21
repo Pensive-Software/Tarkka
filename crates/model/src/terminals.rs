@@ -5,12 +5,11 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
 };
 
-use gpui::{App, AppContext, Context, Entity, Global, Task};
+use gpui::{App, AppContext, Context, Entity, Global};
 
-use crate::{Backend, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR, clock};
+use crate::{Backend, Countdown, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR};
 
 #[derive(Default)]
 pub struct Terminals {
@@ -21,17 +20,13 @@ pub struct Terminals {
     /// Terminals whose tab closed, which end once [`UNDO_FOR`] passes unless reopened, in the
     /// order they closed.
     closing: Vec<Closing>,
-    /// The time a closing terminal's time is measured from, fixed in mocks so they don't change.
-    /// The clock otherwise.
-    pub as_of: Option<SystemTime>,
 }
 
 /// A terminal whose tab closed, and how much of its time to come back is left.
 pub struct Closing {
     terminal: Entity<Terminal>,
-    left: Duration,
-    /// While its time runs: since when, and the task that ends it once `left` runs out.
-    running: Option<(SystemTime, Task<()>)>,
+    /// Held while the pointer is on its Undo.
+    countdown: Countdown,
 }
 
 impl Closing {
@@ -39,18 +34,8 @@ impl Closing {
         &self.terminal
     }
 
-    /// Whether its time is held, as while the pointer is on its Undo.
-    pub fn held(&self) -> bool {
-        self.running.is_none()
-    }
-
-    pub fn left_at(&self, now: SystemTime) -> Duration {
-        match &self.running {
-            Some((since, _)) => self
-                .left
-                .saturating_sub(now.duration_since(*since).unwrap_or_default()),
-            None => self.left,
-        }
+    pub fn countdown(&self) -> &Countdown {
+        &self.countdown
     }
 }
 
@@ -126,10 +111,6 @@ impl Terminals {
         }
     }
 
-    pub fn now(&self) -> SystemTime {
-        self.as_of.unwrap_or_else(clock::now)
-    }
-
     /// The terminals closing in the worktree at `folder`, in the order they closed.
     pub fn closing_in<'a>(
         &'a self,
@@ -147,10 +128,24 @@ impl Terminals {
         }
         self.closing.push(Closing {
             terminal: terminal.clone(),
-            left: UNDO_FOR,
-            running: None,
+            countdown: Countdown::new(UNDO_FOR),
         });
         self.run_out(terminal, cx);
+    }
+
+    /// Takes `ago` off the time each closing terminal has left, as if it closed that long ago,
+    /// for a mock, whose clock holds still.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn closed_ago(&mut self, ago: std::time::Duration, cx: &mut Context<Self>) {
+        let closing: Vec<Entity<Terminal>> = (self.closing.iter_mut())
+            .map(|closing| {
+                closing.countdown = Countdown::new(UNDO_FOR.saturating_sub(ago));
+                closing.terminal.clone()
+            })
+            .collect();
+        for terminal in closing {
+            self.run_out(&terminal, cx);
+        }
     }
 
     /// Keeps closing `terminal` from ending while `held`, as while the pointer is on its Undo,
@@ -161,19 +156,13 @@ impl Terminals {
         held: bool,
         cx: &mut Context<Self>,
     ) {
-        let now = self.now();
-        let Some(closing) = self
-            .closing
-            .iter_mut()
-            .find(|closing| &closing.terminal == terminal)
-        else {
+        let Some(closing) = self.closing_mut(terminal) else {
             return;
         };
         // Running means not held, so a repeated hover event changes nothing.
-        match (held, closing.held()) {
+        match (held, closing.countdown.held()) {
             (true, false) => {
-                closing.left = closing.left_at(now);
-                closing.running = None;
+                closing.countdown.hold(cx);
                 cx.notify();
             }
             (false, true) => self.run_out(terminal, cx),
@@ -183,23 +172,16 @@ impl Terminals {
 
     /// Ends closing `terminal` once the rest of its time passes.
     fn run_out(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
-        let now = self.now();
-        let Some(closing) = self
-            .closing
-            .iter_mut()
-            .find(|closing| &closing.terminal == terminal)
-        else {
+        let Some(closing) = self.closing_mut(terminal) else {
             return;
         };
-        let left = closing.left;
         let terminal = terminal.clone();
-        let end = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(left).await;
-            this.update(cx, |terminals, cx| terminals.end(&terminal, cx))
-                .ok();
-        });
-        closing.running = Some((now, end));
+        (closing.countdown).run(cx, move |terminals, cx| terminals.end(&terminal, cx));
         cx.notify();
+    }
+
+    fn closing_mut(&mut self, terminal: &Entity<Terminal>) -> Option<&mut Closing> {
+        (self.closing.iter_mut()).find(|closing| &closing.terminal == terminal)
     }
 
     /// Lists a terminal [`Self::close`] took off again, first, before it ends.

@@ -164,6 +164,28 @@ fn closing_a_terminals_tab_ends_its_shell_once_the_undo_time_passes(cx: &mut Tes
     assert_eq!(app.shells_running(), 0);
 }
 
+#[gpui::test]
+fn a_closed_terminals_toast_runs_its_time_down_and_holds_it_under_the_pointer(
+    cx: &mut TestAppContext,
+) {
+    let (_app, mut window) = with_terminals(cx);
+    window.click("terminal");
+    window.click("close-tab:zsh");
+    let full = window.bounds("toast-timer").size.width;
+    // How much of the time to bring it back the line shows left, after `passed` more of it.
+    let left_after = |passed, window: &mut Window| {
+        window.wait(passed);
+        window.bounds("toast-timer").size.width / full
+    };
+    let near = |left: f32, expected: f32| assert!((left - expected).abs() < 0.01, "{left}");
+
+    near(left_after(UNDO_FOR / 4, &mut window), 0.75);
+    window.hover("toast");
+    near(left_after(UNDO_FOR / 4, &mut window), 0.75);
+    window.hover("terminal-pick");
+    near(left_after(UNDO_FOR / 4, &mut window), 0.5);
+}
+
 /// Closes a terminal's tab with tabs on, then brings it back with Undo under `tabs`.
 fn undo_brings_back_a_closed_terminal(tabs: &str, cx: &mut TestAppContext) {
     let (mut app, mut window) = with_terminals(cx);
