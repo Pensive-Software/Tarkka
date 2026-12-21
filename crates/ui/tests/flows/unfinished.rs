@@ -1,0 +1,118 @@
+use std::path::Path;
+
+use gpui::TestAppContext;
+use model::fixtures::{self, FakeGit, HARBOR, HARBOR_ROOT};
+
+use crate::driver::{App, Area, Key, Window};
+
+/// Harbor's sample, partway through a merge, with its Changes panel showing.
+fn merging(cx: &mut TestAppContext) -> (App, Window) {
+    let mut app = App::new(cx);
+    let window = app.open_changes(HARBOR);
+    assert!(app.changes(HARBOR_ROOT).merging().is_some());
+    (app, window)
+}
+
+/// Harbor's sample stopped partway through a rebase on a conflict, with its Changes panel
+/// showing.
+fn rebasing(cx: &mut TestAppContext) -> (App, Window) {
+    let git = FakeGit::default();
+    git.start_rebase(Path::new(HARBOR_ROOT), fixtures::rebasing());
+    let mut app = App::on_git(git, cx);
+    let window = app.open_changes(HARBOR);
+    (app, window)
+}
+
+fn ended(app: &App) -> bool {
+    let changes = app.changes(HARBOR_ROOT);
+    changes.in_progress.is_none() && changes.conflicted_count() == 0
+}
+
+#[gpui::test]
+fn abort_asks_once_then_ends_the_merge_and_says_so(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    window.click("Abort");
+    assert!(window.shows("confirm:Abort merge?"));
+    window.press(Key::Dismiss);
+    assert!(
+        !window.shows("confirm:Abort merge?"),
+        "Esc kept the question"
+    );
+
+    window.click("Abort");
+    window.click("Abort");
+    assert!(ended(&app));
+    assert!(window.shows("confirm:Aborted"));
+}
+
+#[gpui::test]
+fn abort_ends_a_rebase_too(cx: &mut TestAppContext) {
+    let (app, mut window) = rebasing(cx);
+    window.click("Abort");
+    assert!(window.shows("confirm:Abort rebase?"));
+    window.click("Abort");
+    assert!(ended(&app));
+    assert!(window.shows("confirm:Aborted"));
+}
+
+#[gpui::test]
+fn the_commit_button_continues_a_rebase_once_its_conflicts_are_settled(cx: &mut TestAppContext) {
+    let (app, mut window) = rebasing(cx);
+    assert!(!app.changes(HARBOR_ROOT).can_continue_rebase());
+    assert!(window.focus_is_in(Area::Project));
+    window.press(Key::Commit);
+    assert!(window.shows("notice-tooltip:Resolve the conflicts first"));
+    assert!(app.changes(HARBOR_ROOT).rebasing().is_some());
+
+    // Staging each conflicted file marks it resolved.
+    window.click("ring:stage-all");
+    assert!(app.changes(HARBOR_ROOT).can_continue_rebase());
+    window.click("button:Continue rebase");
+    assert!(app.changes(HARBOR_ROOT).in_progress.is_none());
+    assert!(window.shows("button:Rebased"));
+}
+
+/// Git's stash would end the merge.
+#[gpui::test]
+fn a_merge_left_to_finish_offers_no_discard(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    let changes = app.changes(HARBOR_ROOT);
+    let file = changes.uncommitted.first().expect("the merge has files");
+    window.right_click(&format!("row:{}", file.name()));
+    assert!(window.shows("menu-item:Copy path"));
+    assert!(!window.shows("menu-item:Discard changes"));
+    assert!(!window.shows("menu-item:Delete file"));
+    assert!(!window.shows("Stash"), "More is offered");
+}
+
+#[gpui::test]
+fn a_merge_left_to_finish_offers_neither_amend_nor_undo(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    let newest = app.changes(HARBOR_ROOT).commits[0].clone();
+    window.right_click(&format!("commit:{}", newest.title));
+    assert!(!window.shows("menu-item:Amend commit…"));
+    assert!(!window.shows("menu-item:Undo commit"));
+}
+
+/// Undoing a merge commit and committing again would make an ordinary commit.
+#[gpui::test]
+fn a_merge_commit_offers_amend_but_not_undo(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    window.click("ring:stage-all");
+    window.click("input:Commit message");
+    window.press(Key::SelectAll);
+    window.type_text("Merge the other branch");
+    window.press(Key::Commit);
+    let merge = app.changes(HARBOR_ROOT).commits[0].clone();
+    assert!(merge.merge, "it didn't commit the merge");
+
+    window.right_click(&format!("commit:{}", merge.title));
+    assert!(window.shows("menu-item:Amend commit…"));
+    assert!(!window.shows("menu-item:Undo commit"));
+    window.press(Key::Dismiss);
+
+    window.press(Key::OpenPalette);
+    window.type_text("last commit");
+    assert!(window.shows("palette-row:Amend last commit…"));
+    assert!(!window.shows("palette-row:Undo last commit"));
+}

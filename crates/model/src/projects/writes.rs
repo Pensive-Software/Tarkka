@@ -21,11 +21,13 @@ const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl WorktreeState {
     /// Stages `paths` in the cached changes, or unstages them, and returns the pathspecs that
-    /// do the same in Git's index. None before changes are read.
+    /// do the same in Git's index. None before changes are read. A read already running finds
+    /// the index as it was, so it's dropped, and the read after the write takes its place.
     fn set_staged(&mut self, paths: &[PathBuf], staged: bool) -> Option<Vec<PathBuf>> {
         let Some(Load::Ready(changes)) = self.changes.as_mut() else {
             return None;
         };
+        self.reads.advance();
         let changes = Arc::make_mut(changes);
         changes.set_staged_paths(paths, staged);
         Some(changes.staging_pathspecs(paths, staged))
@@ -48,7 +50,7 @@ impl Projects {
 
     /// [`Self::set_staged`] for every uncommitted file.
     pub fn set_all_staged(&mut self, worktree: &Path, staged: bool, cx: &mut Context<Self>) {
-        let paths = self.changes(worktree).map_or_else(Vec::new, |changes| {
+        let paths = self.changes(worktree, cx).map_or_else(Vec::new, |changes| {
             changes
                 .uncommitted
                 .iter()
@@ -65,11 +67,16 @@ impl Projects {
         staged: bool,
         cx: &mut Context<Self>,
     ) {
-        let state = self.worktrees.get_mut(worktree);
-        let Some(pathspecs) = state.and_then(|state| state.set_staged(paths, staged)) else {
+        let pathspecs = self.update_worktree(worktree, cx, |state, cx| {
+            let pathspecs = state.set_staged(paths, staged);
+            if pathspecs.is_some() {
+                cx.notify();
+            }
+            pathspecs
+        });
+        let Some(pathspecs) = pathspecs else {
             return;
         };
-        cx.notify();
 
         let title = if staged {
             "Couldn't stage"
@@ -384,12 +391,11 @@ impl Projects {
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
     /// after its files, unless the changes say Tarkka doesn't offer one.
     pub fn stash(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let changes = self.changes(worktree);
+        let changes = self.changes(worktree, cx);
         let offered = changes.is_none_or(|changes| changes.offers_stash());
         let files = changes.map(|changes| &changes.uncommitted[..]);
         let message = stash_message(files.unwrap_or_default());
         self.write_work(worktree, GitWork::Stash, cx, move |git, worktree, trust| {
-            // Git would stash a merge whose conflicts are resolved, and drop the merge.
             if !offered {
                 anyhow::bail!("Finish or abort the merge first");
             }
@@ -564,236 +570,4 @@ pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>)
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use gpui::{AppContext as _, TestAppContext};
-
-    use super::*;
-    use crate::{
-        Notices, Staging, TrustedRepositories,
-        fixtures::{self, FakeGit, RefusedWrite, RemoteCall},
-    };
-
-    #[gpui::test]
-    async fn staging_is_written_to_git_and_survives_the_next_read(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let projects = cx.new(|_| fixtures::trusting(Arc::default()));
-        let staging = |cx: &mut TestAppContext, path: &Path| {
-            projects.read_with(cx, |projects, _| {
-                projects
-                    .changes(&root)
-                    .unwrap()
-                    .file(path)
-                    .unwrap()
-                    .staging()
-            })
-        };
-        projects
-            .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
-            .await
-            .unwrap();
-        let path = projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
-            let unstaged = changes.uncommitted.iter();
-            let mut unstaged = unstaged.filter(|file| file.staging() == Staging::Unstaged);
-            unstaged.next().unwrap().path.clone()
-        });
-
-        projects.update(cx, |projects, cx| {
-            projects.set_staged(&root, &path, true, cx)
-        });
-        assert_eq!(staging(cx, &path), Staging::Staged);
-        cx.run_until_parked();
-        // Saving a file reads the changes again, as here.
-        projects
-            .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
-            .await
-            .unwrap();
-        assert_eq!(staging(cx, &path), Staging::Staged);
-    }
-
-    #[test]
-    fn a_stash_is_named_after_its_first_two_files() {
-        let files = fixtures::changes().uncommitted;
-        assert_eq!(stash_message(&files[1..2]), "row.rs");
-        assert_eq!(stash_message(&files[1..3]), "row.rs, scope.rs");
-        assert_eq!(stash_message(&files[1..6]), "row.rs, scope.rs and 3 more");
-    }
-
-    #[gpui::test]
-    async fn a_commit_waits_for_the_staging_before_it(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let projects = cx.new(|_| fixtures::trusting(Arc::default()));
-        projects
-            .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
-            .await
-            .unwrap();
-        let path = projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
-            let mut uncommitted = changes.uncommitted.iter();
-            let unstaged = uncommitted.find(|file| file.staging() == Staging::Unstaged);
-            unstaged.unwrap().path.clone()
-        });
-        projects.update(cx, |projects, cx| {
-            projects.set_all_staged(&root, false, cx);
-            projects.set_staged(&root, &path, true, cx);
-        });
-        let commit = projects.update(cx, |projects, cx| {
-            projects.commit(&root, "Stage, then commit".into(), cx)
-        });
-        commit.await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            let changes = projects.changes(&root).unwrap();
-            assert_eq!(changes.commits[0].title, "Stage, then commit");
-            assert!(changes.file(&path).is_none());
-        });
-    }
-
-    /// Git would stash harbor's merge once its conflict is resolved, and drop the merge.
-    #[gpui::test]
-    async fn a_merge_left_to_finish_is_kept_from_a_stash(cx: &mut TestAppContext) {
-        let root = PathBuf::from("~/code/harbor");
-        let git = Arc::new(fixtures::FakeGit::default());
-        let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        let conflicted = [PathBuf::from("src/gui/scale.rs")];
-        GitBackend::set_staged(&*git, &root, Trust::Trusted, &conflicted, true).unwrap();
-        let read = |cx: &mut TestAppContext| {
-            projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
-        };
-        read(cx).await.unwrap();
-        let stashed = projects.update(cx, |projects, cx| projects.stash(&root, cx));
-        assert!(stashed.await.is_err(), "stashed a merge left to finish");
-        read(cx).await.unwrap();
-        projects.read_with(cx, |projects, _| {
-            assert!(projects.changes(&root).unwrap().merging().is_some());
-        });
-    }
-
-    #[gpui::test]
-    async fn a_fetch_that_finishes_says_when_and_one_that_fails_does_not(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let git = Arc::new(FakeGit::default());
-        let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        let at = fixtures::as_of();
-        let fetched = |cx: &mut TestAppContext| {
-            projects.read_with(cx, |projects, _| projects.fetched(fixtures::TARKKA))
-        };
-        assert_eq!(fetched(cx), None);
-        projects.update(cx, |projects, cx| {
-            projects.as_of = Some(at);
-            projects.fetch_in_background(&root, cx);
-        });
-        cx.run_until_parked();
-        assert_eq!(fetched(cx), Some(at), "a background fetch");
-
-        let later = at + Duration::from_secs(60);
-        git.refuse_writes(Some(RefusedWrite::Fetch));
-        let fetch = projects.update(cx, |projects, cx| {
-            projects.as_of = Some(later);
-            projects.fetch(&root, cx)
-        });
-        assert!(fetch.await.is_err());
-        assert_eq!(fetched(cx), Some(at), "a fetch that failed");
-        git.refuse_writes(None);
-        let fetch = projects.update(cx, |projects, cx| projects.fetch(&root, cx));
-        fetch.await.unwrap();
-        assert_eq!(fetched(cx), Some(later), "the user's fetch");
-    }
-
-    /// Every fetch that runs fails, so each shows in the notices: held without a toast, and in
-    /// place of the one before.
-    #[gpui::test]
-    async fn a_background_fetch_waits_five_minutes_and_fails_quietly(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let git = Arc::new(FakeGit::default());
-        git.refuse_writes(Some(RefusedWrite::Fetch));
-        let projects = cx.new(|_| fixtures::trusting(git));
-        let at = fixtures::as_of();
-        let fetch_at = |minutes: u64, cx: &mut TestAppContext| {
-            projects.update(cx, |projects, cx| {
-                projects.as_of = Some(at + Duration::from_secs(minutes * 60));
-                projects.fetch_in_background(&root, cx);
-            });
-            cx.run_until_parked();
-            cx.update(|cx| {
-                let notices = Notices::global(cx).read(cx);
-                let counts = notices
-                    .held()
-                    .iter()
-                    .map(|held| held.count)
-                    .collect::<Vec<_>>();
-                (notices.errors_reported(), counts, notices.toasts().len())
-            })
-        };
-
-        assert_eq!(fetch_at(0, cx), (1, vec![1], 0));
-        assert_eq!(
-            fetch_at(4, cx),
-            (1, vec![1], 0),
-            "fetched again within five minutes"
-        );
-        assert_eq!(fetch_at(5, cx), (2, vec![1], 0));
-
-        projects.update(cx, |projects, cx| {
-            projects.set_trusted_repositories(TrustedRepositories::default(), cx)
-        });
-        assert_eq!(
-            fetch_at(10, cx),
-            (2, vec![1], 0),
-            "fetched in a repository that isn't trusted"
-        );
-        projects.update(cx, |projects, cx| {
-            projects.set_trusted_repositories(fixtures::trusted(), cx)
-        });
-        assert_eq!(
-            fetch_at(11, cx),
-            (3, vec![1], 0),
-            "the skipped fetch started the five minutes"
-        );
-    }
-
-    /// A commit clicked while a background fetch runs waits for nothing but the writes before it.
-    /// The fake answers at once, so this checks the fetch takes no place in that line.
-    #[gpui::test]
-    async fn a_background_fetch_never_holds_up_a_write(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let projects = cx.new(|_| fixtures::trusting(Arc::default()));
-        projects.update(cx, |projects, cx| {
-            projects.fetch_in_background(&root, cx);
-            assert!(
-                !projects.writes.is_busy(),
-                "the fetch is in line with the writes"
-            );
-        });
-    }
-
-    /// Git fails one of two fetches of a remote that overlap, so the user's pull waits for the
-    /// background fetch, and a background fetch never starts beside the user's pull. The test
-    /// executor never runs two Git calls at once, so the first half only checks the order.
-    #[gpui::test]
-    async fn a_pull_and_a_background_fetch_never_overlap(cx: &mut TestAppContext) {
-        let root = PathBuf::from(fixtures::TARKKA_ROOT);
-        let git = Arc::new(FakeGit::default());
-        let projects = cx.new(|_| fixtures::trusting(git.clone()));
-        let pull = projects.update(cx, |projects, cx| {
-            projects.as_of = Some(fixtures::as_of());
-            projects.fetch_in_background(&root, cx);
-            projects.pull(&root, cx)
-        });
-        pull.await.unwrap();
-        let background = RemoteCall::Fetch(Prompts::Never);
-        assert_eq!(git.reached_remote(), [background, RemoteCall::Pull]);
-
-        let pull = projects.update(cx, |projects, cx| {
-            projects.as_of = Some(fixtures::as_of() + BACKGROUND_FETCH_EVERY);
-            let pull = projects.pull(&root, cx);
-            projects.fetch_in_background(&root, cx);
-            pull
-        });
-        pull.await.unwrap();
-        cx.run_until_parked();
-        let calls = git.reached_remote();
-        assert_eq!(calls[2..], [RemoteCall::Pull], "fetched beside the pull");
-    }
-}
+mod tests;

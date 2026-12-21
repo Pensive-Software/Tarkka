@@ -48,12 +48,14 @@ impl PaletteChip {
             .bg(colors.surface_app)
             .typeset(density.small)
             .whitespace_nowrap()
-            .child(
+            .child({
+                let keyword = self.keyword;
                 div()
+                    .debug_selector(|| format!("keyword:{keyword}"))
                     .font_family(theme.fonts.code.clone())
                     .text_color(colors.text_muted)
-                    .child(self.keyword),
-            )
+                    .child(keyword)
+            })
             .children(
                 self.value
                     .map(|value| div().text_color(colors.text_strong).child(value)),

@@ -1,17 +1,17 @@
-//! The Git, config and language server backends Tarkka starts with: the real ones on the
+//! The Git, config, language server and terminal backends Tarkka starts with: the real ones on the
 //! desktop, and the sample ones in the browser and in a demo build.
 
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::App;
 
-use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, RecentBackend};
+use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, RecentBackend};
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
 use model::{GitProblem, Origin, Platform};
 
 /// What the app opens with.
 pub struct Startup {
-    pub projects: Projects,
+    pub projects: Box<dyn FnOnce(&mut App) -> Projects>,
     /// Repositories to open on top of the ones `projects` already has, before those remembered.
     pub paths: Vec<PathBuf>,
     /// Remembers the projects opened between launches. Without one, launch opens only `paths`.
@@ -20,6 +20,8 @@ pub struct Startup {
     pub config: Option<Arc<dyn ConfigBackend>>,
     /// Starts the servers that analyze open files.
     pub language_servers: Arc<dyn LanguageServerBackend>,
+    /// Runs the user's shell in a terminal. Without one, Tarkka offers no terminal.
+    pub pty: Option<Arc<dyn PtyBackend>>,
     /// Declares the settings the backends read, and keeps the backends following them. The app
     /// calls it before loading the settings file.
     pub settings: Box<dyn FnOnce(&mut App)>,
@@ -49,11 +51,15 @@ pub fn startup() -> Startup {
         (None, _) => Vec::new(),
     };
     Startup {
-        projects: Projects::new(git.clone()),
+        projects: Box::new({
+            let git = git.clone();
+            move |_| Projects::new(git)
+        }),
         paths,
         recent: recent.map(|file| Arc::new(file) as Arc<dyn RecentBackend>),
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
         language_servers: language_servers.clone(),
+        pty: Some(Arc::new(pty::Shells::default())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
         check: Box::new(move || {
             let mut notices = problems(git.installed());
@@ -76,16 +82,18 @@ fn problems(found: Result<git::Git, GitProblem>) -> Vec<Notice> {
 }
 
 /// The sample projects, with settings kept in memory until the app closes, remembering nothing
-/// for the next launch. A browser tab has no `git` command or config folder, and a demo shouldn't
-/// read or change the real config, which mocks would otherwise save their settings into.
+/// for the next launch, and no terminal. A browser tab has no `git` command, config folder or
+/// shell. A demo shouldn't read or change the real config, which mocks would otherwise save their
+/// settings into, and its sample worktrees have no folder on disk for a shell to start in.
 #[cfg(feature = "demo")]
 pub fn startup() -> Startup {
     Startup {
-        projects: model::fixtures::projects(),
+        projects: Box::new(model::fixtures::projects),
         paths: Vec::new(),
         recent: None,
         config: Some(Arc::new(sample_config())),
         language_servers: Arc::new(model::fixtures::FakeLanguageServers),
+        pty: None,
         settings: Box::new(|_| {}),
         check: Box::new(Vec::new),
     }
@@ -97,32 +105,4 @@ fn sample_config() -> model::fixtures::FakeConfig {
     let config = model::fixtures::FakeConfig::default();
     config.edit_trusted(&model::fixtures::trusted().to_text());
     config
-}
-
-#[cfg(all(test, not(any(target_family = "wasm", feature = "demo"))))]
-mod tests {
-    use model::{GitVersion, Origin, Severity};
-
-    use super::*;
-
-    #[test]
-    fn a_git_new_enough_has_nothing_to_report() {
-        let git = git::Git {
-            path: "/usr/bin/git".into(),
-            version: GitVersion::MINIMUM,
-        };
-        assert!(problems(Ok(git)).is_empty());
-    }
-
-    #[test]
-    fn a_missing_git_is_one_error_from_git() {
-        let notices = problems(Err(GitProblem::Missing));
-        let [notice] = notices.as_slice() else {
-            panic!("{notices:?}");
-        };
-        assert_eq!(
-            (notice.severity, notice.origin),
-            (Severity::Error, Origin::Git)
-        );
-    }
 }

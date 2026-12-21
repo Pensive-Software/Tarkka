@@ -130,7 +130,6 @@ impl RenderOnce for ConfirmButton {
             ConfirmState::Running(doing) => (Tone::Error, doing.clone()),
             ConfirmState::Done(tone, said) => (*tone, said.clone()),
         };
-        // Armed or running, it's in red.
         let red = matches!(self.state, ConfirmState::Armed | ConfirmState::Running(_));
         let density = cx.density();
         let (icon_size, radius) = match self.bordered {
@@ -141,6 +140,11 @@ impl RenderOnce for ConfirmButton {
         let (pad, gap) = match self.bordered {
             true => (dp(8.), dp(8.)),
             false => ((HEIGHT - density.icon(icon_size)) / 2., dp(6.)),
+        };
+        // At rest it says nothing, so tests find it by its tooltip.
+        let said = match (text.is_empty(), &self.tooltip) {
+            (true, Some(tooltip)) => tooltip.clone(),
+            _ => text.clone(),
         };
         let label = label(&self.id, text, red, pad, gap, window, cx);
         // Without an edge of its own, the outline lies over it, so asking doesn't move its icon.
@@ -197,6 +201,7 @@ impl RenderOnce for ConfirmButton {
         };
         let id = self.id.clone();
         let button = div()
+            .debug_selector(|| format!("confirm:{said}"))
             .id(self.id)
             .relative()
             .flex()

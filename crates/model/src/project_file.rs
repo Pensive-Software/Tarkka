@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::{GitBackend, Version};
 
@@ -12,10 +13,36 @@ use crate::{GitBackend, Version};
 pub const PROJECT_FILE: &str = ".tarkka/project.toml";
 
 /// A command the Run button can start, under the name its picker shows.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RunConfig {
     pub name: String,
     pub command: String,
+    /// Not in the file, since which file it's in says.
+    #[serde(skip)]
+    pub kind: RunKind,
+}
+
+/// Whose a run configuration is. A project's and a local one can have the same name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RunKind {
+    /// Shared with everyone who opens the project, in its `PROJECT_FILE`.
+    #[default]
+    Project,
+    /// The user's own, kept with their settings for the project.
+    Local,
+}
+
+impl RunKind {
+    /// Both kinds, the project's first, as the picker and Settings list them.
+    pub const ALL: [RunKind; 2] = [RunKind::Project, RunKind::Local];
+
+    /// The kind this one isn't.
+    pub fn other(self) -> RunKind {
+        match self {
+            RunKind::Project => RunKind::Local,
+            RunKind::Local => RunKind::Project,
+        }
+    }
 }
 
 /// The parts of a project file this crate reads. Other tables are left for their readers.
@@ -29,9 +56,45 @@ pub struct ProjectFile {
     pub base_branch: Option<String>,
 }
 
+/// A run configuration given a new name, for its table in the project file to follow it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rename {
+    pub from: String,
+    pub to: String,
+}
+
 impl ProjectFile {
     pub fn parse(text: &str) -> Result<Self> {
         Ok(toml::from_str(text)?)
+    }
+
+    /// `text`, a project file, with `run` as its run configurations and the rest as it was. A
+    /// configuration whose table was already there keeps it, with its comments and any keys this
+    /// version doesn't read, including one `renamed` since.
+    pub fn with_run(text: &str, run: &[RunConfig], renamed: Option<&Rename>) -> Result<String> {
+        let mut document = text.parse::<DocumentMut>()?;
+        let mut before = match document.remove("run") {
+            Some(Item::ArrayOfTables(tables)) => tables.into_iter().collect(),
+            _ => Vec::new(),
+        };
+        if !run.is_empty() {
+            let mut tables = ArrayOfTables::new();
+            for config in run {
+                let was = match renamed {
+                    Some(rename) if rename.to == config.name => &rename.from,
+                    _ => &config.name,
+                };
+                let kept = before.iter().position(|table: &Table| {
+                    table.get("name").and_then(Item::as_str) == Some(was)
+                });
+                let mut table = kept.map_or_else(Table::new, |index| before.remove(index));
+                table["name"] = value(&config.name);
+                table["command"] = value(&config.command);
+                tables.push(table);
+            }
+            document.insert("run", Item::ArrayOfTables(tables));
+        }
+        Ok(document.to_string())
     }
 
     /// The base branch the project file in the worktree at `worktree` names, if it has one.
@@ -46,39 +109,4 @@ impl ProjectFile {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_each_run_table_in_order_and_ignores_other_tables() {
-        let text = r#"
-            icon = "logo.svg"
-
-            [[run]]
-            name = "tarkka"
-            command = "cargo run"
-
-            [[run]]
-            name = "mocks"
-            command = "cargo mocks"
-        "#;
-        let names: Vec<String> = ProjectFile::parse(text)
-            .unwrap()
-            .run
-            .into_iter()
-            .map(|config| config.name)
-            .collect();
-        assert_eq!(names, ["tarkka", "mocks"]);
-    }
-
-    #[test]
-    fn a_file_without_run_tables_has_none() {
-        let file = ProjectFile::parse("icon = \"logo.svg\"\n").unwrap();
-        assert!(file.run.is_empty());
-    }
-
-    #[test]
-    fn a_run_table_without_a_command_is_an_error() {
-        assert!(ProjectFile::parse("[[run]]\nname = \"tarkka\"\n").is_err());
-    }
-}
+mod tests;

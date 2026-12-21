@@ -3,31 +3,40 @@
 
 use components::IconName;
 use gpui::App;
-use settings::{AnySetting, Scope, Settings};
+use model::RunKind;
+use settings::{AnySetting, Scope, Scopes, Settings};
 
-use crate::{editor, languages, notices, palette, project};
+use crate::{editor, languages, notices, palette, project, run_configs, terminal};
 
 /// The categories Tarkka knows, in the rail's order, with their icons. A setting can name a
 /// category that isn't here, and it's listed last with the gear for its icon.
-static KNOWN: [(&settings::Category, IconName); 7] = [
+static KNOWN: [(&settings::Category, IconName); 9] = [
     (&theme::APPEARANCE, IconName::Palette),
     (&palette::CATEGORY, IconName::Command),
     (&editor::CATEGORY, IconName::FileText),
     (&languages::CATEGORY, IconName::Braces),
     (&project::files_options::CATEGORY, IconName::Files),
     (&crate::GIT, IconName::GitBranch),
+    (&run_configs::CATEGORY, IconName::Play),
     (&notices::CATEGORY, IconName::Bell),
+    (&terminal::options::CATEGORY, IconName::SquareTerminal),
 ];
 
 pub(crate) struct Category {
     pub name: &'static str,
     pub icon: IconName,
     pub description: &'static str,
+    /// Whose settings its rows show and change.
+    pub scope: Scope,
+    /// Whether it shows `scope` whichever way the settings view is switched.
+    pub fixed: bool,
     pub pages: Vec<Page>,
 }
 
 pub(crate) struct Page {
     pub name: &'static str,
+    /// The kind of run configurations the page lists in place of settings.
+    pub run_configs: Option<RunKind>,
     /// Those of the first card, then each labeled card's.
     pub settings: Vec<&'static dyn AnySetting>,
     /// Where each card after the first starts in `settings`, with its label.
@@ -35,6 +44,17 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    /// Where the setting with `key` is on the page.
+    pub fn position(&self, key: &str) -> Option<usize> {
+        self.settings
+            .iter()
+            .position(|setting| setting.key() == key)
+    }
+
+    pub fn lists(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
     /// Each card's label, if it has one, and its range of `settings`. The first card has no
     /// label, and is left out when it has no settings.
     pub fn card_ranges(&self) -> Vec<(Option<&'static str>, std::ops::Range<usize>)> {
@@ -58,6 +78,12 @@ impl Page {
             .collect()
     }
 }
+
+/// Pages that list run configurations rather than settings, by category and name.
+static RUN_PAGES: [(&settings::Category, &str, RunKind); 2] = [
+    (&run_configs::CATEGORY, "Project", RunKind::Project),
+    (&run_configs::CATEGORY, "Local", RunKind::Local),
+];
 
 /// A page by its category's name and its own.
 type Listing = (&'static str, &'static str);
@@ -91,45 +117,29 @@ fn lay_out_cards(page: &mut Page, mut settings: Vec<Carded>) {
     }
 }
 
-/// Every declared setting that can be set and is shown in `scope`, by category and page.
-pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
+/// Every declared setting that can be set and is shown in the scope its category shows, by
+/// category and page, with the settings view switched to `chosen` in a window showing `project`.
+pub(crate) fn outline(chosen: Scope, project: Option<usize>, cx: &App) -> Vec<Category> {
     let mut categories: Vec<Category> = Vec::new();
-    // Each page's settings with the card each is listed in, by category and page name.
     let mut listed: Vec<(Listing, Vec<Carded>)> = Vec::new();
     let declared = cx
         .try_global::<Settings>()
         .into_iter()
         .flat_map(|settings| {
-            let declared = settings.declared();
-            declared.filter(move |(_, setting)| {
-                settings.applies(*setting, scope) && setting.shown(scope, cx)
+            settings.declared().filter_map(move |(page, setting)| {
+                let scope = page.category.shown_in(chosen, project)?;
+                (settings.applies(setting, scope) && setting.shown(scope, cx))
+                    .then_some((page, setting, scope))
             })
         });
-    for (page, setting) in declared {
+    for (page, setting, scope) in declared {
         let declared = page.category;
-        let category = match categories
-            .iter()
-            .position(|category| category.name == declared.name())
-        {
-            Some(index) => &mut categories[index],
-            None => {
-                let icon = KNOWN
-                    .iter()
-                    .find(|(known, _)| *known == declared)
-                    .map_or(IconName::Settings, |(_, icon)| *icon);
-                categories.push(Category {
-                    name: declared.name(),
-                    icon,
-                    description: declared.description(),
-                    pages: Vec::new(),
-                });
-                categories.last_mut().expect("just pushed")
-            }
-        };
+        let category = listed_category(&mut categories, declared, scope);
         let listing = (declared.name(), page.name);
         if !category.pages.iter().any(|known| known.name == page.name) {
             category.pages.push(Page {
                 name: page.name,
+                run_configs: None,
                 settings: Vec::new(),
                 cards: Vec::new(),
             });
@@ -138,6 +148,18 @@ pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
         match listed.iter_mut().find(|(known, _)| *known == listing) {
             Some((_, settings)) => settings.push(card),
             None => listed.push((listing, vec![card])),
+        }
+    }
+    for (declared, name, kind) in &RUN_PAGES {
+        if let Some(scope) = declared.shown_in(chosen, project) {
+            listed_category(&mut categories, declared, scope)
+                .pages
+                .push(Page {
+                    name,
+                    run_configs: Some(*kind),
+                    settings: Vec::new(),
+                    cards: Vec::new(),
+                });
         }
     }
     for category in &mut categories {
@@ -157,4 +179,34 @@ pub(crate) fn outline(scope: Scope, cx: &App) -> Vec<Category> {
             .unwrap_or(KNOWN.len())
     });
     categories
+}
+
+/// `declared` as `categories` lists it, showing `scope`, added at the end when it isn't yet.
+fn listed_category<'a>(
+    categories: &'a mut Vec<Category>,
+    declared: &'static settings::Category,
+    scope: Scope,
+) -> &'a mut Category {
+    let index = match categories
+        .iter()
+        .position(|category| category.name == declared.name())
+    {
+        Some(index) => index,
+        None => {
+            let icon = KNOWN
+                .iter()
+                .find(|(known, _)| *known == declared)
+                .map_or(IconName::Settings, |(_, icon)| *icon);
+            categories.push(Category {
+                name: declared.name(),
+                icon,
+                description: declared.description(),
+                scope,
+                fixed: declared.scopes() != Scopes::Both,
+                pages: Vec::new(),
+            });
+            categories.len() - 1
+        }
+    };
+    &mut categories[index]
 }

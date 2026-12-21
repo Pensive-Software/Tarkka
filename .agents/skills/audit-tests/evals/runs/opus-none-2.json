@@ -1,0 +1,53 @@
+{
+ "model": "opus",
+ "variant": "none",
+ "run": 2,
+ "agent_id": "a5ac427a7ed933dd8",
+ "usage": {
+  "total_tokens": 123121,
+  "tool_uses": 32,
+  "duration_ms": 244276,
+  "api_calls": 32,
+  "input_tokens": 2700344,
+  "output_tokens": 17936,
+  "first_call_input": 33605,
+  "last_call_input": 118747
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "rename",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "rename",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C08": "Drop the Tab press; C23 covers Tab in a menu.",
+  "C20": "Move the past-the-end and colon checks into their own test.",
+  "note": "Its first JSON block had a placeholder; the corrected array is recorded."
+ }
+}

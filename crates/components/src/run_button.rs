@@ -1,6 +1,7 @@
 //! The title bar's Run button: a split button that runs the chosen configuration, with a chevron
 //! that asks to open a picker for another. While it runs, stop and restart take play's and the
-//! chevron's places. After a failed run, a log segment appears and the outline turns red.
+//! chevron's places. Once a configuration has run, a log segment opens its log, drawn red with
+//! the outline after a failed run.
 
 use std::rc::Rc;
 
@@ -15,11 +16,14 @@ use crate::{
 /// Where the last run got to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum RunState {
+    /// Not run yet, so there's no log.
     Idle,
     /// Running for `elapsed`, such as 0:42.
     Running {
         elapsed: SharedString,
     },
+    /// Finished or stopped.
+    Ended,
     Failed,
 }
 
@@ -39,6 +43,8 @@ pub enum RunAction {
 pub struct RunChoice {
     pub name: SharedString,
     pub command: SharedString,
+    /// The user's own, which the picker lists under Local after the project's.
+    pub local: bool,
 }
 
 #[derive(IntoElement)]
@@ -134,8 +140,9 @@ impl RenderOnce for RunButton {
             }
         };
         let menu = opened.map(|opened| {
-            let mut rows: Vec<AnyElement> = vec![menu_section("Saved", cx)];
+            let mut rows: Vec<AnyElement> = Vec::new();
             if self.choices.is_empty() {
+                rows.push(menu_section("Saved", cx));
                 rows.push(
                     div()
                         .px_2()
@@ -148,15 +155,23 @@ impl RenderOnce for RunButton {
                 );
             }
             let count = self.choices.len();
+            let mut section = None;
             for (index, choice) in self.choices.into_iter().enumerate() {
+                if section != Some(choice.local) {
+                    section = Some(choice.local);
+                    let name = if choice.local { "Local" } else { "Project" };
+                    rows.push(menu_section(name, cx));
+                }
                 let hovered = opened.highlighted == Some(index);
                 let leading = if self.selected == Some(index) {
                     Leading::Check
                 } else {
                     Leading::Blank
                 };
+                let name = choice.name.clone();
                 rows.push(
                     menu_row(index, leading, hovered, cx)
+                        .debug_selector(move || format!("run-config:{name}"))
                         .child(div().flex_none().child(choice.name))
                         .child(
                             div()
@@ -187,6 +202,7 @@ impl RenderOnce for RunButton {
                     opened.highlighted == Some(count),
                     cx,
                 )
+                .debug_selector(|| "run-edit".into())
                 .child("Edit run configurations")
                 .on_click(pick(
                     RunAction::EditConfigs,
@@ -209,6 +225,7 @@ impl RenderOnce for RunButton {
         let segment = |id: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || format!("run-{id}"))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -236,7 +253,12 @@ impl RenderOnce for RunButton {
                     .size(IconSize::Medium)
                     .color(colors.diff_added),
             })
-            .child(name)
+            .child({
+                let shown = name.clone();
+                div()
+                    .debug_selector(move || format!("run-name:{shown}"))
+                    .child(name)
+            })
             .when_some(
                 match &self.state {
                     RunState::Running { elapsed } => Some(elapsed.clone()),
@@ -259,12 +281,16 @@ impl RenderOnce for RunButton {
                 },
                 &self.on_action,
             ));
-        let log = failed.then(|| {
+        let log = (self.state != RunState::Idle).then(|| {
             segment("log")
                 .child(
                     Icon::new(IconName::ScrollText)
                         .exact_size(dp(13.))
-                        .color(colors.diff_removed),
+                        .color(if failed {
+                            colors.diff_removed
+                        } else {
+                            colors.text_muted
+                        }),
                 )
                 .on_click(act(RunAction::OpenLog, &self.on_action))
         });
@@ -290,6 +316,9 @@ impl RenderOnce for RunButton {
         };
         let button = div()
             .id("run")
+            .when(failed, |button| {
+                button.debug_selector(|| "run-failed".into())
+            })
             .relative()
             .flex()
             .flex_none()
@@ -332,16 +361,19 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
 
     fn choices() -> Vec<RunChoice> {
         [
-            ("tarkka", "cargo run"),
+            ("tarkka", "cargo run", false),
             (
                 "demo",
                 "cargo run -p tarkka --features demo -- --size 1280x800",
+                false,
             ),
-            ("mocks", "cargo mocks"),
+            ("mocks", "cargo mocks", false),
+            ("trace", "RUST_LOG=debug cargo run", true),
         ]
-        .map(|(name, command)| RunChoice {
+        .map(|(name, command, local)| RunChoice {
             name: name.into(),
             command: command.into(),
+            local,
         })
         .into()
     }
@@ -358,6 +390,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 elapsed: "0:42".into(),
                             },
                         ),
+                        ("Ended", RunState::Ended),
                         ("Failed", RunState::Failed),
                     ]
                     .map(|(label, state)| {
@@ -383,7 +416,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 680.),
+        .size(800., 760.),
         mock::Mock::component("run_button", "picker", || {
             crate::Gallery::new("RunButton")
                 .section(
@@ -399,6 +432,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 400.),
+        .size(800., 480.),
     ]
 }

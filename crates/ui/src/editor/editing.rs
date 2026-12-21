@@ -1,0 +1,123 @@
+//! Changes to the text: typing over the selection, Enter with the line's indentation, and Undo
+//! and Redo, each saving afterwards when auto-save is on.
+
+use std::ops::Range;
+
+use gpui::{Context, Window};
+use model::Document;
+
+use super::{
+    Editor,
+    keys::{Newline, Redo, Undo},
+    saving::AUTO_SAVE_DELAY,
+};
+use crate::text_editing::{Selection, TextEditing, movement};
+
+impl Editor {
+    /// Types `text` at `offset`, as clicking there and typing would.
+    #[cfg(feature = "mocks")]
+    pub fn type_at(&mut self, offset: usize, text: &str, cx: &mut Context<Self>) {
+        self.insert(Some(offset..offset), text, cx);
+    }
+
+    /// Replaces the selection, or the bytes in `range`, with `text`, and puts the cursor after
+    /// it. Does nothing in a read-only document, or where it would reach into a conflict's
+    /// marker line.
+    pub(super) fn insert(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let range = self.selection.replaced(range);
+        if self.editable(cx) && !self.reaches_marker(&range, cx) {
+            self.edit(range, text, cx);
+        }
+    }
+
+    /// Replaces the bytes in `range` with `text` and puts the cursor after it.
+    pub(super) fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        self.clear_hover(cx);
+        self.conflicts.forget_step();
+        self.panes.stop_sliding();
+        let lines = document.read(cx).text();
+        let first = lines.byte_to_line(range.start);
+        let removed = lines.byte_to_line(range.end) - first;
+        self.shift_revealed(first, removed, text.matches('\n').count());
+        let auto_saves = self.auto_saves(cx);
+        document.update(cx, |document, cx| {
+            document.edit(range.clone(), text, cx);
+            if auto_saves {
+                document.save_after(AUTO_SAVE_DELAY, cx);
+            }
+        });
+        self.selection = Selection::at(range.start + text.len());
+        self.goal = None;
+        self.reveal_cursor(cx);
+    }
+
+    /// Moves the revealed lines below line `first` along, after an edit there that replaced
+    /// `removed` line breaks with `added`, so they stay on the same text.
+    fn shift_revealed(&mut self, first: usize, removed: usize, added: usize) {
+        let shift = |line: usize| {
+            if line <= first {
+                line
+            } else {
+                (line + added).saturating_sub(removed).max(first + 1)
+            }
+        };
+        for range in &mut self.revealed {
+            *range = shift(range.start)..shift(range.end);
+        }
+        self.revealed.retain(|range| !range.is_empty());
+    }
+
+    /// Starts a new line with the current line's indentation and line ending.
+    pub(super) fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.text(cx) else {
+            return;
+        };
+        let index = text.byte_to_line(self.selection.range.start);
+        let (_, line) = movement::line(text, index);
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let ending = if text.line(index).to_string().ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        self.insert(None, &format!("{ending}{indent}"), cx);
+    }
+
+    pub(super) fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        self.history(Document::undo, window, cx);
+    }
+
+    pub(super) fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        self.history(Document::redo, window, cx);
+    }
+
+    fn history(
+        &mut self,
+        step: fn(&mut Document, &mut Context<Document>) -> Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = self.document.clone() else {
+            return;
+        };
+        let auto_saves = self.auto_saves(cx);
+        let cursor = document.update(cx, |document, cx| {
+            let cursor = step(document, cx);
+            if cursor.is_some() && auto_saves {
+                document.save_after(AUTO_SAVE_DELAY, cx);
+            }
+            cursor
+        });
+        if let Some(cursor) = cursor {
+            self.move_cursor(cursor, false, window, cx);
+        }
+    }
+}

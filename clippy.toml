@@ -1,5 +1,5 @@
-# Only `git`, `config`, `disk`, `lsp`, `plugin`, `sandbox` and `tarkka` do I/O, and each has its own
-# clippy.toml that drops these rules. Every other crate goes through a model, so any view can
+# Only `git`, `config`, `disk`, `lsp`, `plugin`, `pty`, `sandbox` and `tarkka` do I/O, and each has its
+# own clippy.toml that drops these rules. Every other crate goes through a model, so any view can
 # render from mock data. Sizes go through theme::dp so they follow the zoom, and every color is a
 # role a theme file sets. See the rules in docs/architecture.md.
 
@@ -43,6 +43,9 @@ disallowed-methods = [
     { path = "gpui::Rgba::opacity", reason = "work out colors in a theme file, as a role; theme::faded is for a strength a setting decides or the clear end of a fade" },
     { path = "gpui::Rgba::alpha", reason = "work out colors in a theme file, as a role; theme::faded is for a strength a setting decides or the clear end of a fade" },
     { path = "gpui::Rgba::blend", reason = "work out colors in a theme file, as a role; theme::faded is for a strength a setting decides or the clear end of a fade" },
+    { path = "ui::root::Tarkka::new", reason = "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
+    { path = "ui::root::Tarkka::launching", reason = "a test that needs the whole window is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
+    { path = "ui::project::ProjectView::new", reason = "a test that drives a project's view is a flow, in crates/ui/tests/flows; other tests build the smaller view they test" },
 ]
 
 disallowed-types = [

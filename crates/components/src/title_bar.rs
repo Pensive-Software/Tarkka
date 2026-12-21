@@ -1,6 +1,6 @@
 //! The title bar Tarkka draws: project › branch and the worktree count on the left, each opening
-//! a menu under it, and background work, the notice badge, the Run button and the window
-//! controls, with the empty space dragging the window.
+//! a menu under it, and background work, the notice badge, the Terminal and Run buttons and the
+//! window controls, with the empty space dragging the window.
 
 use std::time::Duration;
 
@@ -65,6 +65,7 @@ pub struct TitleBar {
     restricted: bool,
     on_restricted: Option<Callback<()>>,
     activity: Option<AnyElement>,
+    terminal: Option<AnyElement>,
     run: Option<AnyElement>,
     settings_open: bool,
 }
@@ -95,6 +96,7 @@ impl TitleBar {
             restricted: false,
             on_restricted: None,
             activity: None,
+            terminal: None,
             run: None,
             settings_open: false,
         }
@@ -178,6 +180,12 @@ impl TitleBar {
         self
     }
 
+    /// The Terminal button, just before Run.
+    pub fn terminal(mut self, terminal: impl IntoElement) -> Self {
+        self.terminal = Some(terminal.into_any_element());
+        self
+    }
+
     /// The Run button, between the badge and the window controls.
     pub fn run(mut self, run: impl IntoElement) -> Self {
         self.run = Some(run.into_any_element());
@@ -215,7 +223,7 @@ impl RenderOnce for TitleBar {
             match menu {
                 Some((_, menu)) => crumb
                     .bg(colors.surface_selected)
-                    .child(menu_under(menu, bar_height, window)),
+                    .child(menu_under(menu, opens, bar_height, window)),
                 None => clicked(crumb, on_click, colors),
             }
         };
@@ -243,12 +251,14 @@ impl RenderOnce for TitleBar {
                         .typeset(density.label)
                         .child(project.initial),
                 )
-                .child(
+                .child({
+                    let name = project.name;
                     div()
+                        .debug_selector(|| format!("project:{name}"))
                         .typeset(density.body)
                         .text_color(colors.text_strong)
-                        .child(project.name),
-                );
+                        .child(name)
+                });
             let name = match self.settings_open {
                 // There the project's crumb goes back to the project.
                 true => clicked(name, self.on_project, colors),
@@ -267,6 +277,7 @@ impl RenderOnce for TitleBar {
                         )
                         .child(
                             div()
+                                .debug_selector(|| format!("branch:{branch}"))
                                 .font_family(theme.fonts.code.clone())
                                 .typeset(density.small)
                                 .text_color(colors.text)
@@ -360,6 +371,7 @@ impl RenderOnce for TitleBar {
                 })
             };
             let badge = div()
+                .debug_selector(|| format!("badge:{errors}:{warnings}"))
                 .id(id.clone())
                 .occlude()
                 .flex()
@@ -457,6 +469,7 @@ impl RenderOnce for TitleBar {
                     .min_w_0()
                     .children(self.activity)
                     .children(badge)
+                    .children(self.terminal)
                     .children(self.run)
                     .children(controls),
             )
@@ -478,11 +491,17 @@ fn clicked(
 }
 
 /// `menu` under the crumb it's a child of, no wider or taller than the window has room for.
-fn menu_under(menu: AnyElement, bar_height: Dp, window: &Window) -> impl IntoElement + use<> {
+fn menu_under(
+    menu: AnyElement,
+    crumb: TitleBarCrumb,
+    bar_height: Dp,
+    window: &Window,
+) -> impl IntoElement + use<> {
     let rem = window.rem_size();
     let margin = MENU_MARGIN.to_pixels(rem);
     let room = window.viewport_size();
     let fitted = div()
+        .debug_selector(move || format!("menu:{crumb:?}"))
         .flex()
         .flex_col()
         .max_w(room.width - margin * 2.)
@@ -508,6 +527,7 @@ fn drag_area(id: &'static str, window: &mut Window, cx: &mut App) -> Stateful<Di
     );
     div()
         .id(id)
+        .debug_selector(|| id.into())
         .h_full()
         .window_control_area(WindowControlArea::Drag)
         .on_mouse_down(MouseButton::Left, {
@@ -667,6 +687,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             vec![crate::RunChoice {
                                 name: "tarkka".into(),
                                 command: "cargo run".into(),
+                                local: false,
                             }],
                             Some(0),
                         ))),

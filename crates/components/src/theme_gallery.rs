@@ -100,7 +100,7 @@ impl RenderOnce for ThemeGallery {
             |role, preset| {
                 let size = preset.density().text(role);
                 let font = match role {
-                    TextRole::Code => fonts.code.clone(),
+                    TextRole::Code | TextRole::Terminal => fonts.code.clone(),
                     _ => fonts.ui.clone(),
                 };
                 div()
@@ -138,6 +138,7 @@ fn sample(role: TextRole) -> &'static str {
         TextRole::Small => "3 files changed · 2 hours ago",
         TextRole::Label => "CHANGES",
         TextRole::Code => "surface_raised = \"gray_3\"",
+        TextRole::Terminal => "❯ cargo test palette",
     }
 }
 

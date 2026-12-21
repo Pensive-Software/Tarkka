@@ -14,9 +14,12 @@ Words that mean something specific in Tarkka. Where a term also exists in GPUI o
 | Mock browser | A screen in `cargo demo` that lists every mock by subject, with its thumbnail, and opens any of them in the current window. Ctrl Shift M shows it from anywhere. Its grid for one subject matches that subject's atlas. |
 | Notice | What Tarkka tells the user about how something went: a success, warning or error, tagged with where it came from (UI, Git, Config or Fixture). It shows on the control it's about, or as a toast and in the badge's list. |
 | Fixture | Fixed sample data for mocks, tests and `cargo demo`, in `model` behind a `fixtures` feature. |
+| Flow | A test in `crates/ui/tests/flows` of something a user does in a whole window, pressing keys and clicking, then checking what the window draws and what Git holds after. |
 | Fake | A test double that stands in for backend logic, such as a `GitBackend` that answers from fixtures. Never called a mock. |
-| Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call them on a sample worktree or config folder. |
+| Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call the contract's macro, which writes a test for each check, run on a fresh sample worktree or config folder. |
 | Document | A changed file open in the main view, in `model`: its text and the committed text it's compared with. An uncommitted file's document edits and saves. A commit's is read-only. |
+| Tab | Something open in the main view: a file, or a view of another kind such as the terminal. A file's tab holds its document open until the tab closes. |
+| Half | One side of the main view once a tab's menu splits it, with its own tabs and editor. There are only ever two, and files selected in a panel open in the half used last. Not a pane, which is one of the conflict editor's three columns. |
 | Language server | A program that analyzes a language, such as rust-analyzer, which Tarkka talks to over the Language Server Protocol. One runs for each worktree and language it covers. It reports diagnostics, inlay hints, semantic tokens, hovers and where symbols are defined for the uncommitted files open there. |
 | Diagnostic | A problem a language server reports in a file, such as an error or a warning, with the bytes it's about. The editor underlines it and the hover card shows its message. |
 | Inlay hint | Text a language server asks the editor to show in a line without it being in the file, such as a binding's inferred type. It's anchored text in the line's `DisplayLine`. |

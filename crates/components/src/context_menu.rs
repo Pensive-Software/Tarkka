@@ -1,18 +1,18 @@
 //! A menu of actions on something right-clicked, each with an icon, at the pointer and above every
-//! pane. It asks to close on a click outside it or on an item.
+//! pane. It asks to close on a click outside it or on an action that's enabled.
 
 use std::rc::Rc;
 
-use gpui::{App, Pixels, Point, SharedString, Window, anchored, deferred, prelude::*};
+use gpui::{App, ElementId, Pixels, Point, Window, anchored, deferred, prelude::*};
 
 use crate::{
-    Callback, IconName, callback,
-    menu::{Leading, Opened, menu_row, menu_surface, pick},
+    Callback, callback,
+    menu::{MenuAction, Opened, action_rows, menu_surface},
 };
 
 #[derive(IntoElement)]
 pub struct ContextMenu {
-    items: Vec<(IconName, SharedString)>,
+    actions: Vec<MenuAction>,
     position: Option<Point<Pixels>>,
     opened: Opened,
     on_pick: Option<Callback<usize>>,
@@ -20,12 +20,10 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
-    pub fn new(items: impl IntoIterator<Item = (IconName, impl Into<SharedString>)>) -> Self {
+    /// Takes [`MenuAction`]s, or `(icon, label)` pairs for actions that are always enabled.
+    pub fn new(actions: impl IntoIterator<Item = impl Into<MenuAction>>) -> Self {
         Self {
-            items: items
-                .into_iter()
-                .map(|(icon, label)| (icon, label.into()))
-                .collect(),
+            actions: actions.into_iter().map(Into::into).collect(),
             position: None,
             opened: Opened::default(),
             on_pick: None,
@@ -46,13 +44,13 @@ impl ContextMenu {
         self
     }
 
-    /// Called with the index of the item clicked.
+    /// Called with the index of the action clicked.
     pub fn on_pick(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_pick = Some(Rc::new(handler));
         self
     }
 
-    /// Called to close it: on a click outside it, and after an item is picked.
+    /// Called to close it: on a click outside it, and after an action is picked.
     pub fn on_close(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(callback(handler));
         self
@@ -61,18 +59,14 @@ impl ContextMenu {
 
 impl RenderOnce for ContextMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rows: Vec<_> = self
-            .items
-            .into_iter()
-            .enumerate()
-            .map(|(index, (icon, label))| {
-                let highlighted = self.opened.highlighted == Some(index);
-                menu_row(index, Leading::Icon(icon), highlighted, cx)
-                    .child(label)
-                    .on_click(pick(index, &self.on_pick, &self.on_close))
-                    .into_any_element()
-            })
-            .collect();
+        let rows = action_rows(
+            self.actions,
+            self.opened.highlighted,
+            ElementId::from,
+            &self.on_pick,
+            &self.on_close,
+            cx,
+        );
         let surface = menu_surface(rows, self.opened.focus, self.on_close, cx);
         match self.position {
             Some(position) => deferred(
@@ -93,19 +87,50 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     use gpui::div;
     use theme::dp;
 
+    use crate::IconName;
+
+    fn menu(actions: Vec<MenuAction>, hovered: Option<usize>) -> gpui::AnyElement {
+        let menu = ContextMenu::new(actions).opened(Opened::highlighting(hovered));
+        div().w(dp(200.)).child(menu).into_any_element()
+    }
+
+    fn file_actions() -> Vec<MenuAction> {
+        vec![
+            (IconName::File, "New file").into(),
+            (IconName::Copy, "Copy path").into(),
+        ]
+    }
+
+    fn grouped(enabled: bool) -> Vec<MenuAction> {
+        vec![
+            (IconName::X, "Close").into(),
+            (IconName::CircleX, "Close others").into(),
+            MenuAction::new(IconName::Columns2, "Split right")
+                .enabled(enabled)
+                .divided(),
+            MenuAction::new(IconName::Rows2, "Split down").enabled(enabled),
+        ]
+    }
+
     vec![
         mock::Mock::component("context_menu", "gallery", || {
             crate::Gallery::new("ContextMenu")
                 .section(
                     "States",
-                    [("Resting", None), ("New file hovered", Some(0))].map(|(name, hovered)| {
-                        let items = [(IconName::File, "New file"), (IconName::Copy, "Copy path")];
-                        let menu = ContextMenu::new(items).opened(Opened::highlighting(hovered));
-                        (name, div().w(dp(200.)).child(menu).into_any_element())
-                    }),
+                    [
+                        ("Resting", menu(file_actions(), None)),
+                        ("New file hovered", menu(file_actions(), Some(0))),
+                    ],
+                )
+                .section(
+                    "Groups",
+                    [
+                        ("Split down hovered", menu(grouped(true), Some(3))),
+                        ("Splits grayed out", menu(grouped(false), None)),
+                    ],
                 )
                 .into_any_element()
         })
-        .size(560., 260.),
+        .size(560., 480.),
     ]
 }

@@ -58,6 +58,7 @@ impl RenderOnce for StatusRing {
         let stroke = dp(2.);
         let inner = self.size - stroke * 2.;
         div()
+            .debug_selector(|| format!("ring:{}", self.id))
             .id(self.id)
             .flex()
             .flex_none()
@@ -67,7 +68,9 @@ impl RenderOnce for StatusRing {
             .border_color(color)
             .when(self.fill == RingFill::Full, |ring| ring.bg(color))
             .when(self.fill == RingFill::Half, |ring| {
-                ring.child(div().w(inner / 2.).h(inner).rounded_l(inner / 2.).bg(color))
+                // As tall as the ring's inside, since a height of its own rounds separately and
+                // can fall a pixel short of the stroke.
+                ring.child(div().w(inner / 2.).h_full().rounded_l(inner / 2.).bg(color))
             })
             .when(self.on_click.is_some(), |ring| ring.cursor_pointer())
             .on_click_callback(self.on_click)
@@ -119,3 +122,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         .size(640., 420.),
     ]
 }
+
+#[cfg(all(test, feature = "mocks"))]
+mod tests;

@@ -114,12 +114,4 @@ impl ConfigBackend for FakeConfig {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::fixtures::contract;
-
-    #[test]
-    fn keeps_the_config_contract() {
-        contract::config(&FakeConfig::default());
-    }
-}
+mod tests;

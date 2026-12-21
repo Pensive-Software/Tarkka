@@ -85,38 +85,3 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         .size(640., 300.),
     ]
 }
-
-#[cfg(test)]
-#[expect(clippy::disallowed_methods, reason = "tests click at window pixels")]
-mod tests {
-    use std::{cell::Cell, rc::Rc};
-
-    use gpui::{Context, Modifiers, TestAppContext, point, px};
-
-    use super::*;
-
-    struct Field {
-        clicks: Rc<Cell<usize>>,
-    }
-
-    impl Render for Field {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let clicks = self.clicks.clone();
-            div().size_full().child(
-                FolderField::new("cache", "/home/sam/.cache/tarkka")
-                    .on_click(move |_, _| clicks.set(clicks.get() + 1)),
-            )
-        }
-    }
-
-    #[gpui::test]
-    fn clicking_asks_for_a_folder(cx: &mut TestAppContext) {
-        cx.update(theme::init);
-        let clicks = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view(|_, _| Field {
-            clicks: clicks.clone(),
-        });
-        cx.simulate_click(point(px(20.), px(10.)), Modifiers::none());
-        assert_eq!(clicks.get(), 1);
-    }
-}

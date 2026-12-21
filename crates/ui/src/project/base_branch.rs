@@ -40,7 +40,6 @@ pub fn follow_base_branches(projects: Entity<Projects>, cx: &mut App) {
     cx.observe_global::<Settings>(apply).detach();
 }
 
-/// Lists `projects`' branches in the setting.
 fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
     cx.set_global(OpenProjects(projects));
 }
@@ -70,7 +69,7 @@ fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
     let automatic = Choice::new(None, "Automatic");
     let note = projects
         .zip(project)
-        .and_then(|(projects, project)| automatic_base(projects, project));
+        .and_then(|(projects, project)| automatic_base(projects, project, cx));
     let automatic = match note {
         Some(note) => automatic.note(note),
         None => automatic,
@@ -87,12 +86,12 @@ fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
 
 /// The base Automatic reads `project`'s changes against, and where it came from, once a worktree's
 /// changes are read with one.
-fn automatic_base(projects: &Projects, project: &Project) -> Option<String> {
+fn automatic_base(projects: &Projects, project: &Project, cx: &App) -> Option<String> {
     let base = project
         .repository
         .worktrees
         .iter()
-        .find_map(|worktree| projects.changes(&worktree.path)?.base.clone())?;
+        .find_map(|worktree| projects.changes(&worktree.path, cx)?.base.clone())?;
     Some(match base.named {
         true => format!("{}, from {PROJECT_FILE}", base.branch),
         false => format!("{}, guessed", base.branch),
@@ -100,46 +99,4 @@ fn automatic_base(projects: &Projects, project: &Project) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use gpui::{AppContext as _, TestAppContext};
-    use model::fixtures::{self, TARKKA, TARKKA_ROOT};
-
-    use super::*;
-
-    #[gpui::test]
-    fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
-        cx.update(|cx| {
-            crate::declare_settings(cx);
-            follow_base_branches(projects.clone(), cx);
-        });
-        let base = |cx: &mut TestAppContext| {
-            cx.run_until_parked();
-            projects.read_with(cx, |projects, _| {
-                let changes = projects.changes(Path::new(TARKKA_ROOT)).unwrap();
-                changes.base.as_ref().map(|base| base.branch.to_string())
-            })
-        };
-        assert_eq!(base(cx).as_deref(), Some("master"));
-        let project = Scope::Project(TARKKA.0);
-        let pick = |branch: Option<&str>, cx: &mut TestAppContext| {
-            cx.update(|cx| {
-                let choices = choices(project, cx);
-                let wanted = branch.map(SharedString::from);
-                let index = choices.iter().position(|it| it.value == wanted).unwrap();
-                BASE_BRANCH.choose(index, project, cx);
-            });
-        };
-        // Checked out in the root, so it has no base of its own.
-        pick(Some("feat/command-palette"), cx);
-        assert_eq!(base(cx), None);
-        cx.update(|cx| {
-            let source = cx.global::<Settings>().project_source(TARKKA.0).unwrap();
-            assert!(source.contains("base_branch"), "{source}");
-        });
-        pick(None, cx);
-        assert_eq!(base(cx).as_deref(), Some("master"));
-    }
-}
+mod tests;

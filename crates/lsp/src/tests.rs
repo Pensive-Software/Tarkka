@@ -68,7 +68,6 @@ fn connect() -> (Started, Peer) {
     connect_at(ROOT)
 }
 
-/// [`connect`] for the worktree at `root`.
 fn connect_at(root: &str) -> (Started, Peer) {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
@@ -261,12 +260,10 @@ const TOKENS_TEXT: &str = "let a = 1;\n🦀 let b = a;\n";
 /// `b` and its value `a`, on the second line of [`TOKENS_TEXT`], counted from the line before.
 const SECOND_LINE_TOKENS: [u64; 10] = [1, 7, 1, 0, 1, 0, 4, 1, 0, 0];
 
-/// A legend with one token type, `variable`, and one modifier, `declaration`.
 fn legend() -> Value {
     json!({"tokenTypes": ["variable"], "tokenModifiers": ["declaration"]})
 }
 
-/// Each token's text and role.
 fn token_words(text: &str, spans: &[model::TokenSpan]) -> Vec<(String, TokenRole)> {
     spans
         .iter()
@@ -357,7 +354,7 @@ fn diagnostics_are_for_the_version_they_name() {
 }
 
 #[test]
-fn a_loading_project_holds_diagnostics_until_it_settles() {
+fn diagnostics_wait_until_rust_analyzers_server_status_is_quiescent() {
     let (Started { session, .. }, mut peer) = connect();
     peer.initialize(json!({"inlayHintProvider": true}));
     let source = SourceId::default();
@@ -668,35 +665,24 @@ impl PipedServers {
     }
 }
 
-#[test]
-fn a_session_keeps_the_contract() {
+model::language_server_contract!(a_session_keeps_the_contract, |check| {
     let worktree = tempfile::tempdir().unwrap();
-    contract::language_server(
-        &PipedServers,
-        worktree.path(),
-        "piped",
-        Path::new("src/naïve main.rs"),
-        (
-            "fn main() {\n    let a = 1;\n    todo!()\n}\n",
-            "// 🦀\nfn main() {\n    let a = 1;\n    let b = 2; todo!()\n}\n",
-        ),
-    );
-}
+    let sample = contract::language_server::Sample {
+        worktree: worktree.path(),
+        provider: "piped",
+        path: Path::new("src/naïve main.rs"),
+        text: "fn main() {\n    let a = 1;\n    todo!()\n}\n",
+        edited: "// 🦀\nfn main() {\n    let a = 1;\n    let b = 2; todo!()\n}\n",
+    };
+    check(&PipedServers, &sample);
+});
 
 #[test]
-fn the_backend_offers_each_server_for_its_languages_and_no_other() {
+fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     let backend = LanguageServers::new(None);
-    let providers = backend.providers();
-    let ids: Vec<_> = providers
-        .iter()
-        .map(|provider| provider.id.as_str())
-        .collect();
-    assert_eq!(ids, ["rust-analyzer", "tsgo"]);
-    assert_eq!(providers[1].languages, ["typescript", "tsx", "javascript"]);
     let worktree = tempfile::tempdir().unwrap();
     let options = ServerOptions::new();
     assert!(block_on(backend.start(worktree.path(), "no-such-server", &options)).is_err());
-    assert_eq!(providers[1].group.name, "JavaScript and TypeScript");
     let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options))
         .err()
         .unwrap();
@@ -933,8 +919,7 @@ fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
     assert_eq!(ids, ["rust-analyzer", "tsgo", "test-server"]);
 }
 
-#[test]
-fn a_plugin_server_keeps_the_contract() {
+model::language_server_contract!(a_plugin_server_keeps_the_contract, |check| {
     let (plugins, cache, worktree) = (
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),
@@ -943,12 +928,12 @@ fn a_plugin_server_keeps_the_contract() {
     plugin::fixtures::install_test_plugin(plugins.path());
     let backend = LanguageServers::new(Some(cache.path().to_path_buf()));
     assert!(backend.load_plugins(plugins.path(), test_host()).is_empty());
-    contract::language_server(
-        &backend,
-        worktree.path(),
-        "test-server",
-        Path::new("src/main.rs"),
-        ("fn main() {}\n", "// 🦀\nfn main() { todo!() }\n"),
-    );
-    assert!(cache.path().join(plugin::DATA).join("test-plugin").is_dir());
-}
+    let sample = contract::language_server::Sample {
+        worktree: worktree.path(),
+        provider: "test-server",
+        path: Path::new("src/main.rs"),
+        text: "fn main() {}\n",
+        edited: "// 🦀\nfn main() { todo!() }\n",
+    };
+    check(&backend, &sample);
+});

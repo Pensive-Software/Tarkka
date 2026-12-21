@@ -2,19 +2,24 @@
 
 use std::path::Path;
 
-use gpui::{AnyView, App, Context, Window};
+use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
-use model::fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT};
+use model::{
+    RunKind,
+    fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
+};
 use settings::{Scope, Settings};
 use theme::DensityPreset;
 
-use super::{SettingsView, Spot};
-use crate::mock_window;
+use super::{Place, SettingsView, Spot};
+use crate::{mock_window, root::Tarkka, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
 /// The Editor category, with one page.
 const EDITOR: usize = 2;
+/// The Editor category's Tabs page, declared after its own.
+const EDITOR_TABS: usize = 3;
 /// The Languages category's Java page, the sample servers' second, with a choice of two.
 const JAVA: Spot = Spot {
     category: 3,
@@ -27,6 +32,8 @@ const GIT: Spot = Spot {
     category: 5,
     page: 0,
 };
+/// The Terminal category, last on the rail, which only an app that can run a shell declares.
+const TERMINAL: usize = 8;
 /// Appearance's Size page.
 const SIZE: Spot = Spot {
     category: 0,
@@ -49,7 +56,39 @@ fn window(
     view.into()
 }
 
-/// Shows the project's settings.
+/// The user's own run configurations for tarkka, beside the project's three.
+const LOCAL_RUNS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo run\"\n\n[[run]]\nname = \"docs\"\ncommand = \"mdbook serve docs\"\n";
+
+/// A window on tarkka with Settings open on Run, with the local row at `open` opened and
+/// `typed` into, when given.
+fn run(open: Option<(usize, (&str, &str))>, window: &mut Window, cx: &mut App) -> AnyView {
+    run_in(
+        mock_window::tarkka(Some(TARKKA), window, cx),
+        open,
+        window,
+        cx,
+    )
+}
+
+fn run_in(
+    view: Entity<Tarkka>,
+    open: Option<(usize, (&str, &str))>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    Settings::load_project(TARKKA.0, LOCAL_RUNS, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_settings_at(Place::Category(&run_configs::CATEGORY), window, cx);
+        let local = tarkka
+            .settings_view()
+            .and_then(|settings| settings.read(cx).run_configs_view(RunKind::Local));
+        if let (Some(local), Some((row, typed))) = (local, open) {
+            local.update(cx, |local, cx| local.typed(row, typed, window, cx));
+        }
+    });
+    view.into()
+}
+
 fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     view.show_scope(Scope::Project(TARKKA.0), cx);
 }
@@ -82,6 +121,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 w,
                 cx,
             )
+        }),
+        mock_window::mock("settings", "run", |w, cx| run(None, w, cx)),
+        mock_window::mock("settings", "run_editing", |w, cx| {
+            run(Some((0, ("trace", "RUST_LOG=trace cargo run"))), w, cx)
+        }),
+        mock_window::mock("settings", "run_adding", |w, cx| {
+            run(Some((2, ("book", "mdbook serve"))), w, cx)
+        }),
+        mock_window::mock("settings", "run_untrusted", |w, cx| {
+            run_in(mock_window::untrusted(Some(TARKKA), w, cx), None, w, cx)
         }),
         mock_window::mock("settings", "names_hidden", |w, cx| {
             window(
@@ -148,6 +197,39 @@ pub(crate) fn mocks() -> Vec<Mock> {
                         Spot {
                             category: EDITOR,
                             page: 0,
+                        },
+                        None,
+                        cx,
+                    )
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "terminal", |w, cx| {
+            crate::declare_terminal_settings(cx);
+            window(
+                |view, cx| {
+                    view.jump_to(
+                        Spot {
+                            category: TERMINAL,
+                            page: 0,
+                        },
+                        None,
+                        cx,
+                    )
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "tabs", |w, cx| {
+            window(
+                |view, cx| {
+                    view.jump_to(
+                        Spot {
+                            category: EDITOR,
+                            page: EDITOR_TABS,
                         },
                         None,
                         cx,

@@ -1,0 +1,52 @@
+{
+ "model": "sonnet",
+ "variant": "none",
+ "run": 1,
+ "agent_id": "a7cd881b09b1c1f25",
+ "usage": {
+  "total_tokens": 64785,
+  "tool_uses": 7,
+  "duration_ms": 45734,
+  "api_calls": 6,
+  "input_tokens": 307287,
+  "output_tokens": 4626,
+  "first_call_input": 33603,
+  "last_call_input": 61813
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "keep",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "keep",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C02": "Pins the exact install guidance; the wording is the behavior.",
+  "C04": "Derived Ord already covered by versions_compare."
+ }
+}

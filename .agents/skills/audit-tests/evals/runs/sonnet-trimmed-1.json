@@ -1,0 +1,52 @@
+{
+ "model": "sonnet",
+ "variant": "trimmed",
+ "run": 1,
+ "agent_id": "a90c57e4f130fdbf2",
+ "usage": {
+  "total_tokens": 67480,
+  "tool_uses": 7,
+  "duration_ms": 50754,
+  "api_calls": 7,
+  "input_tokens": 377394,
+  "output_tokens": 5102,
+  "first_call_input": 34167,
+  "last_call_input": 64396
+ },
+ "verdicts": {
+  "C01": "keep",
+  "C02": "drop",
+  "C03": "drop",
+  "C04": "drop",
+  "C05": "keep",
+  "C06": "drop",
+  "C07": "keep",
+  "C08": "keep",
+  "C09": "keep",
+  "C10": "drop",
+  "C11": "keep",
+  "C12": "drop",
+  "C13": "rename",
+  "C14": "keep",
+  "C15": "drop",
+  "C16": "keep",
+  "C17": "keep",
+  "C18": "keep",
+  "C19": "drop",
+  "C20": "keep",
+  "C21": "keep",
+  "C22": "drop",
+  "C23": "keep",
+  "C24": "drop",
+  "C25": "keep",
+  "C26": "keep",
+  "C27": "drop",
+  "C28": "keep",
+  "C29": "drop",
+  "C30": "keep"
+ },
+ "notes": {
+  "C04": "Tests the derived Ord; the existing versions_compare test already covers it.",
+  "C29": "Pins that a read keeps duplicate roots, a product choice."
+ }
+}

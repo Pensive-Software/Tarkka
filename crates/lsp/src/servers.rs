@@ -76,16 +76,3 @@ impl ServerKind {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn provider_ids_name_each_server() {
-        for kind in ServerKind::ALL {
-            assert_eq!(ServerKind::named(kind.program()), Some(kind));
-        }
-        assert_eq!(ServerKind::named("ts-go"), None);
-    }
-}

@@ -2,16 +2,18 @@
 //! content.
 
 use gpui::{
-    AnyElement, App, Bounds, Div, Hsla, StyleRefinement, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, relative, size,
+    AnyElement, App, BorderStyle, Bounds, Div, Hsla, StyleRefinement, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, quad, relative, size,
 };
 use strum::{IntoStaticStr, VariantArray};
-use theme::{ActiveTheme, Dp, dp};
+use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 
 /// The width of the line's column. The content starts after it.
 const LINE_COLUMN: Dp = dp(24.);
 const LINE: Dp = dp(2.);
 const DASH: Dp = dp(3.);
+const OPEN_RING: Dp = dp(18.);
+const OPEN_DOT: Dp = dp(12.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray, IntoStaticStr)]
 pub enum TimelineLine {
@@ -171,16 +173,7 @@ impl RenderOnce for TimelineRow {
                     .into_any_element(),
             ),
             TimelineNode::Open => Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(dp(18.))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(colors.text_muted)
-                    .bg(colors.surface_panel)
-                    .child(dot(dp(12.), colors.text_strong))
+                open_node(colors.text_muted, colors.text_strong, colors.surface_panel)
                     .into_any_element(),
             ),
             TimelineNode::Tick => Some(
@@ -222,6 +215,33 @@ impl RenderOnce for TimelineRow {
             .child(column)
             .children(self.children)
     }
+}
+
+/// The open commit's ring and its dot, painted as one shape. GPUI rounds each box to device
+/// pixels on its own, which put a dot laid out in the ring half a pixel off center at some
+/// zooms and scales. Insetting it by whole device pixels keeps it centered at any of them.
+fn open_node(ring: Hsla, dot: Hsla, background: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let scale = window.scale_factor();
+            let ring_width = bounds.size.width * scale;
+            let dot_width = OPEN_DOT.to_pixels(window.rem_size()) * scale;
+            let inset = ((ring_width - dot_width) / 2.).round() / scale;
+            window.paint_quad(quad(
+                bounds,
+                bounds.size.width / 2.,
+                background,
+                HAIRLINE,
+                ring,
+                BorderStyle::Solid,
+            ));
+            let dot_bounds = bounds.inset(inset);
+            window.paint_quad(fill(dot_bounds, dot).corner_radii(dot_bounds.size.width / 2.));
+        },
+    )
+    .flex_none()
+    .size(OPEN_RING)
 }
 
 /// Short dashes down the whole height. GPUI has no dashed borders, so they're painted.
@@ -293,3 +313,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         .size(960., 480.),
     ]
 }
+
+#[cfg(all(test, feature = "mocks"))]
+mod tests;

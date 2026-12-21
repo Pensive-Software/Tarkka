@@ -25,7 +25,6 @@ pub(super) fn results(query: &Query) -> Results {
     let Ok(number) = typed.parse::<usize>() else {
         return empty("That isn't a line number", length);
     };
-    // A number past the end goes to the last line.
     let number = number.clamp(1, count);
     let text = file.text();
     let line = text.get_line(number - 1).map(|line| line.to_string());

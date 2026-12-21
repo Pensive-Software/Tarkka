@@ -1,4 +1,4 @@
-//! A labeled button in one of four emphases or as a warning that it discards work, with an
+//! A labeled button in one of five emphases or as a warning that it discards work, with an
 //! optional icon and shortcut, that can show its work running.
 
 use gpui::{App, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*};
@@ -197,6 +197,7 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let bare = self.label.is_empty();
+        let named = self.label.clone();
         let size = cx.density().small;
         let label = outcome::label(
             &self.id,
@@ -237,8 +238,13 @@ impl RenderOnce for Button {
             None => Icon::new(icon).size(IconSize::Small),
         };
         let id = self.id.clone();
+        let busy = self.busy;
         let button = div()
             .id(self.id)
+            .debug_selector(|| match busy {
+                true => format!("busy:{named}"),
+                false => format!("button:{named}"),
+            })
             .flex()
             .flex_none()
             .items_center()

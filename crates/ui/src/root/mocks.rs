@@ -1,20 +1,28 @@
 //! The root view's mocks: the first window waiting at launch, the landing screen, a project, and
-//! the command palette, the title bar's menus and the trust dialog over them.
+//! the command palette, the title bar's menus and the trust dialog over them, and a terminal in
+//! the main view.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use gpui::{AnyView, App, AppContext as _, Context, Window};
+use components::RunAction;
+use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, ServerProgress, TrustedRepositories,
-    fixtures::{self, FakeGit, HARBOR, TARKKA},
+    ProjectId, Projects, Runs, ServerProgress, Terminals,
+    fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
 
-use super::{Launch, RunControl, Screen, Tarkka};
+use super::{ButtonMenu, Launch, RunControl, Screen, Tarkka};
 use crate::{
     mock_window,
     palette::{Keyword, PaletteView, Tab, TitleMenu},
+    popover::PopoverHost,
+    project::{
+        MainView,
+        tab_options::{TABS, TabsMode},
+    },
+    terminal::mocks::{later, sample_runs},
 };
 
 /// Makes ~ the home folder, where the samples live, so the Projects folder is beside them.
@@ -61,7 +69,7 @@ fn worktrees(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
+    let view = mock_window::tarkka_on(fixtures::leftover_projects(cx), Some(HARBOR), window, cx);
     let palette = view.update(cx, |tarkka, cx| {
         tarkka.open_palette_scoped(Keyword::Worktree, window, cx);
         tarkka.palette.clone()
@@ -79,7 +87,7 @@ fn title_menu(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka_on(fixtures::leftover_projects(), Some(HARBOR), window, cx);
+    let view = mock_window::tarkka_on(fixtures::leftover_projects(cx), Some(HARBOR), window, cx);
     let palette = view.update(cx, |tarkka, cx| {
         tarkka.open_menu(menu, window, cx);
         tarkka.palette.clone()
@@ -89,10 +97,51 @@ fn title_menu(
     view.into()
 }
 
+/// The tarkka project's window under the `mode` Tabs setting, where the title bar's button
+/// started the sample shell after a file was opened, and `cargo test` was typed in it. Then
+/// `setup` sets it up further.
+fn terminal(
+    mode: TabsMode,
+    setup: fn(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    TABS.set(mode, cx);
+    let terminals = cx.new(|_| Terminals::new(Some(Arc::new(FakePty::default()))));
+    Terminals::set_global(terminals, cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        main_view(tarkka, cx).update(cx, |main_view, cx| {
+            main_view.select_uncommitted(1, cx);
+            main_view.show_last_terminal(window, cx);
+            if let Some(terminal) = main_view.shown_terminal(cx) {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.write(b"cargo test palette\r", cx)
+                });
+            }
+        });
+        setup(tarkka, window, cx);
+    });
+    view.into()
+}
+
+/// The tarkka project's window with the configuration at `choice` run in the sample shell, seen 42
+/// seconds into its run or two minutes after it ended.
+fn running(choice: usize, window: &mut Window, cx: &mut App) -> Entity<Tarkka> {
+    let runs = sample_runs(cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.run_action(RunAction::Choose(choice), window, cx);
+        tarkka.run_action(RunAction::Run, window, cx);
+    });
+    later(&runs, ["tarkka", "demo"][choice], cx);
+    view
+}
+
 /// The first window waiting at `launch`, without the timer that moves it on.
 fn launching(launch: Launch, window: &mut Window, cx: &mut App) -> AnyView {
     crate::declare_settings(cx);
-    let projects = cx.new(|_| model::fixtures::projects());
+    let projects = cx.new(|cx| model::fixtures::projects(cx));
     cx.new(|cx| {
         let mut tarkka = Tarkka::blank(projects, window, cx);
         tarkka.screen = Screen::Launching(launch);
@@ -103,11 +152,8 @@ fn launching(launch: Launch, window: &mut Window, cx: &mut App) -> AnyView {
 
 /// A window on the tarkka sample with no repository trusted, after Not now if `not_now`.
 fn untrusted(not_now: bool, window: &mut Window, cx: &mut App) -> AnyView {
-    let view = mock_window::tarkka(Some(TARKKA), window, cx);
-    view.update(cx, |tarkka, cx| {
-        tarkka.projects.update(cx, |projects, cx| {
-            projects.set_trusted_repositories(TrustedRepositories::default(), cx)
-        });
+    let view = mock_window::untrusted(Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, _| {
         if let Some(shown) = tarkka.screen.project_mut() {
             shown.not_now = not_now;
         }
@@ -120,7 +166,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("root", "empty", |window, cx| {
             crate::declare_settings(cx);
             let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
-            cx.new(|cx| Tarkka::new(projects, None, window, cx)).into()
+            #[expect(clippy::disallowed_methods, reason = "the mock draws the whole window")]
+            let root = cx.new(|cx| Tarkka::new(projects, None, window, cx));
+            root.into()
         }),
         mock_window::mock("root", "launching", |w, cx| {
             launching(Launch::Waiting, w, cx)
@@ -157,13 +205,65 @@ pub(crate) fn mocks() -> Vec<Mock> {
             untrusted(false, w, cx)
         }),
         mock_window::mock("root", "trust_not_now", |w, cx| untrusted(true, w, cx)),
-        mock_window::mock("root", "run_not_wired", |w, cx| {
-            let view = mock_window::tarkka(Some(TARKKA), w, cx);
-            view.update(cx, |tarkka, _| {
-                let notice = model::Notice::not_wired("Run");
-                tarkka.run_notice.show_lasting(RunControl, notice);
+        // The tarkka configuration running for 42 seconds.
+        mock_window::mock("root", "run_running", |w, cx| running(0, w, cx).into()),
+        // The demo configuration, which panics.
+        mock_window::mock("root", "run_failed", |w, cx| running(1, w, cx).into()),
+        mock_window::mock("root", "run_log", |window, cx| {
+            let view = running(1, window, cx);
+            view.update(cx, |tarkka, cx| {
+                tarkka.run_action(RunAction::OpenLog, window, cx)
             });
             view.into()
+        }),
+        mock_window::mock("root", "run_needs_desktop", |w, cx| {
+            let runs = cx.new(|_| Runs::new(None));
+            Runs::set_global(runs, cx);
+            let view = mock_window::tarkka(Some(TARKKA), w, cx);
+            view.update(cx, |tarkka, cx| tarkka.run_action(RunAction::Run, w, cx));
+            view.update(cx, |tarkka, _| {
+                let notice = tarkka.run_notice.on(RunControl).cloned();
+                tarkka.run_notice.show_lasting(RunControl, notice.unwrap());
+            });
+            view.into()
+        }),
+        mock_window::mock("root", "terminal", |w, cx| {
+            terminal(TabsMode::PerFile, |_, _, _| {}, w, cx)
+        }),
+        mock_window::mock("root", "terminal_tabs_off", |w, cx| {
+            terminal(TabsMode::Off, |_, _, _| {}, w, cx)
+        }),
+        // A file opened after the terminal, which keeps running in its tab.
+        mock_window::mock("root", "terminal_then_file", |w, cx| {
+            let open_file = |tarkka: &mut Tarkka, _: &mut Window, cx: &mut Context<Tarkka>| {
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.select_uncommitted(2, cx));
+            };
+            terminal(TabsMode::PerFile, open_file, w, cx)
+        }),
+        // The terminal's tab closed 3 seconds ago, and Undo offered until its shell ends.
+        mock_window::mock("root", "terminal_closed", |w, cx| {
+            fn close(tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>) {
+                let terminals = Terminals::global(cx);
+                let set_clock = |seconds, cx: &mut Context<Tarkka>| {
+                    let as_of = fixtures::as_of() + Duration::from_secs(seconds);
+                    terminals.update(cx, |terminals, _| terminals.as_of = Some(as_of));
+                };
+                set_clock(0, cx);
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.close_shown_tab(window, cx));
+                set_clock(3, cx);
+            }
+            terminal(TabsMode::PerFile, close, w, cx)
+        }),
+        // A second terminal started, and the menu open over it.
+        mock_window::mock("root", "terminal_menu", |w, cx| {
+            let open_menu = |tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>| {
+                main_view(tarkka, cx)
+                    .update(cx, |main_view, cx| main_view.open_terminal(window, cx));
+                tarkka.open_popover(ButtonMenu::Terminals, window, cx);
+            };
+            terminal(TabsMode::PerFile, open_menu, w, cx)
         }),
         mock_window::mock("root", "palette", |w, cx| {
             window(Some(TARKKA), Some(Tab::All), untouched, w, cx)
@@ -183,14 +283,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             window(Some(TARKKA), Some(Tab::Commands), untouched, w, cx)
         }),
         mock_window::mock("root", "stashes", |w, cx| {
-            stashes(fixtures::stashed_projects(|_| {}), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
         }),
         mock_window::fixed("root", "stashes_dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            stashes(fixtures::stashed_projects(|_| {}), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
         }),
         mock_window::mock("root", "no_stashes", |w, cx| {
-            stashes(fixtures::projects(), w, cx)
+            stashes(fixtures::projects(cx), w, cx)
         }),
         mock_window::mock("root", "scoped", |w, cx| {
             window(
@@ -450,4 +550,12 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
     ]
+}
+
+/// The main view of the project `tarkka` shows.
+fn main_view(tarkka: &Tarkka, cx: &App) -> Entity<MainView> {
+    let project = tarkka
+        .project_view()
+        .expect("the window opens on a project");
+    project.read(cx).main_view().clone()
 }

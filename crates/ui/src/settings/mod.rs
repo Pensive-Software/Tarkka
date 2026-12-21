@@ -23,7 +23,7 @@ use gpui::{
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-use model::{Claim, Claims, ConfigFiles, Notice, Origin};
+use model::{Claim, Claims, ConfigFiles, Notice, Origin, ProjectId, Projects, RunKind};
 #[cfg(test)]
 pub(crate) use outline::outline as outline_for_tests;
 use outline::{Category, outline};
@@ -36,7 +36,9 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
+    project::TrustWanted,
     rail_gear::GearClicked,
+    run_configs::{Moved, RunConfigsView},
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
@@ -71,6 +73,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(crate) enum SettingsEvent {
     /// Esc with nothing typed: back to the project.
     Close,
+    /// Something on a page can't change until the project is trusted. The window asks.
+    AskTrust,
 }
 
 /// A page within a category, by their places in the outline.
@@ -125,7 +129,7 @@ impl Place {
                 }
                 Place::Setting { key, .. } => {
                     known.pages.iter().enumerate().find_map(|(page, listed)| {
-                        let setting = listed.settings.iter().position(|it| it.key() == key)?;
+                        let setting = listed.position(key)?;
                         Some((Spot { category, page }, Some(setting)))
                     })
                 }
@@ -156,6 +160,11 @@ pub(crate) struct SettingsView {
     project: Option<(usize, SharedString)>,
     /// Whose settings the rows show and change.
     scope: Scope,
+    /// The project's run configurations of each kind, which the Run pages list.
+    run_configs: Vec<(RunKind, Entity<RunConfigsView>)>,
+    /// Sliding a configuration moved from one kind's table into the other's, and asking the
+    /// window for trust when a table wants it.
+    _run_tables: Vec<Subscription>,
     search: Entity<TextInput>,
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
@@ -212,8 +221,40 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl EventEmitter<GearClicked> for SettingsView {}
 
 impl SettingsView {
-    /// Everyone's settings, which can switch to the window's `project`'s.
-    pub fn new(project: Option<(usize, SharedString)>, cx: &mut Context<Self>) -> Self {
+    /// Everyone's settings, which can switch to the window's `project`'s, one of `projects`.
+    pub fn new(
+        project: Option<(usize, SharedString)>,
+        projects: Entity<Projects>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let run_configs: Vec<_> = project
+            .iter()
+            .flat_map(|(id, _)| {
+                RunKind::ALL.map(|kind| {
+                    let projects = projects.clone();
+                    let view = cx.new(|cx| RunConfigsView::new(projects, ProjectId(*id), kind, cx));
+                    (kind, view)
+                })
+            })
+            .collect();
+        let run_tables = run_configs
+            .iter()
+            .flat_map(|(_, view)| {
+                let moves = cx.subscribe(view, |settings: &mut Self, _, moved: &Moved, cx| {
+                    let to = settings
+                        .run_configs
+                        .iter()
+                        .find(|(kind, _)| *kind == moved.to);
+                    if let Some((_, to)) = to {
+                        to.update(cx, |to, cx| to.arrive(moved, cx));
+                    }
+                });
+                let trust = cx.subscribe(view, |_, _, _: &TrustWanted, cx| {
+                    cx.emit(SettingsEvent::AskTrust)
+                });
+                [moves, trust]
+            })
+            .collect();
         let search = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Search all settings", cx);
@@ -241,6 +282,8 @@ impl SettingsView {
         Self {
             focus_handle: cx.focus_handle(),
             scope: Scope::Everywhere,
+            run_configs,
+            _run_tables: run_tables,
             project,
             search,
             menus: Popover::default(),
@@ -274,20 +317,40 @@ impl SettingsView {
         }
     }
 
-    /// The project's name while its settings are shown.
-    fn project_name(&self) -> Option<SharedString> {
-        let (id, name) = self.project.as_ref()?;
-        (self.scope == Scope::Project(*id)).then(|| name.clone())
+    /// The table of `kind`'s run configurations, when there's a project.
+    #[cfg(any(test, feature = "mocks"))]
+    pub(crate) fn run_configs_view(&self, kind: RunKind) -> Option<Entity<RunConfigsView>> {
+        let (_, view) = self.run_configs.iter().find(|(known, _)| *known == kind)?;
+        Some(view.clone())
     }
 
-    /// Shows and changes the settings of `scope`, staying in the category being read, or going
-    /// to the top when `scope` has no settings there.
+    /// The project's name, when `scope` is its settings.
+    fn project_name(&self, scope: Scope) -> Option<SharedString> {
+        let (id, name) = self.project.as_ref()?;
+        (scope == Scope::Project(*id)).then(|| name.clone())
+    }
+
+    /// What the view lists, switched as it is.
+    fn outline(&self, cx: &App) -> Vec<Category> {
+        self.outline_in(self.scope, cx)
+    }
+
+    /// What the view lists, switched to `scope`.
+    fn outline_in(&self, scope: Scope, cx: &App) -> Vec<Category> {
+        outline(scope, self.project.as_ref().map(|(id, _)| *id), cx)
+    }
+
+    /// Switches the view to `scope`, staying in the category being read, or going to the top when
+    /// `scope` has no settings there. A category that shows one scope whichever way the view is
+    /// switched doesn't change.
     fn show_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
-        let reading = outline(self.scope, cx)
+        let reading = self
+            .outline(cx)
             .get(self.current.category)
             .map(|category| category.name);
         self.scope = scope;
-        let category = outline(scope, cx)
+        let category = self
+            .outline(cx)
             .iter()
             .position(|category| Some(category.name) == reading);
         match category {
@@ -495,12 +558,20 @@ impl SettingsView {
     }
 
     /// Shows `place` at once, as opening Settings from a control that names it does. A setting
-    /// shows in the scope it names, whose outline is where it's looked for.
+    /// shows in the scope it names, switching the view there unless its category shows one scope
+    /// either way.
     pub(crate) fn jump_to_place(&mut self, place: Place, cx: &mut Context<Self>) {
-        if let Place::Setting { scope, .. } = place {
-            self.show_scope(scope, cx);
+        if let Place::Setting { key, scope } = place {
+            let switched = self
+                .outline_in(scope, cx)
+                .iter()
+                .find(|category| category.pages.iter().any(|page| page.lists(key)))
+                .is_some_and(|category| !category.fixed);
+            if switched {
+                self.show_scope(scope, cx);
+            }
         }
-        let Some((spot, setting)) = place.find(&outline(self.scope, cx)) else {
+        let Some((spot, setting)) = place.find(&self.outline(cx)) else {
             return;
         };
         if self.search_from.is_some() {
@@ -573,7 +644,6 @@ impl SettingsView {
                 .iter()
                 .any(|anchor| matches!(anchor, Anchor::Page(_)));
         if !laid_out {
-            // Render again once it is.
             cx.notify();
             return;
         }
@@ -868,7 +938,7 @@ fn column(
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let outline = outline(self.scope, cx);
+        let outline = self.outline(cx);
         self.track(window, cx);
         self.show_pending(window, cx);
         let query = self.query(cx);
@@ -891,7 +961,11 @@ impl Render for SettingsView {
         };
         let rail = self.rail(&outline, hits.as_ref(), cx);
         let search_field = self.search_field(window, cx);
-        let scope_switch = self.scope_switch(cx);
+        let project_only = browsing
+            && outline
+                .get(self.current.category)
+                .is_some_and(|category| category.fixed);
+        let scope_switch = self.scope_switch(project_only, cx);
         let page = self.page_column(blocks, &outline, browsing, cx);
         let colors = &cx.theme().colors;
         div()
@@ -935,389 +1009,4 @@ impl Render for SettingsView {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "tests click and scroll at window pixels"
-)]
-mod tests {
-    use std::sync::Arc;
-
-    use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point, px};
-    use model::fixtures::{FakeConfig, TARKKA};
-
-    use super::*;
-    use crate::{
-        smooth_scroll::WHEEL_GLIDE,
-        test_support::{run_frames, tarkka_window},
-    };
-
-    fn settings_window(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualTestContext) {
-        let (root, cx) = tarkka_window(cx);
-        root.update_in(cx, |tarkka, window, cx| tarkka.open_settings(window, cx));
-        cx.run_until_parked();
-        let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        (view, cx)
-    }
-
-    #[gpui::test]
-    fn settings_open_on_everywhere_and_the_window_keeps_its_projects(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        let project = Scope::Project(TARKKA.0);
-        let drawn = |cx: &mut VisualTestContext| {
-            cx.update(|window, _| window.refresh());
-            cx.run_until_parked();
-            cx.update(|window, cx| Scope::of(window, cx))
-        };
-        assert_eq!(view.read_with(cx, |view, _| view.scope), Scope::Everywhere);
-        assert_eq!(drawn(cx), project);
-    }
-
-    /// A category only a project lists, and one after it that every scope lists, so it sits at a
-    /// different place in each outline.
-    static PROJECT_ONLY: settings::Category =
-        settings::Category::new("Project only", "Listed for a project");
-    static AFTER: settings::Category = settings::Category::new("After", "Listed everywhere");
-    static PROJECT_ONLY_SETTING: settings::Setting<bool> = settings::Setting {
-        key: "test.project_only",
-        name: "Project only",
-        description: "",
-        default: false,
-        control: settings::Control::Toggle,
-    };
-    static AFTER_SETTING: settings::Setting<bool> = settings::Setting {
-        key: "test.after",
-        name: "After",
-        description: "",
-        default: false,
-        control: settings::Control::Toggle,
-    };
-
-    fn declare_project_only(cx: &mut VisualTestContext) {
-        cx.update(|_, cx| {
-            let page = settings::Page::new(&PROJECT_ONLY, "Page");
-            Settings::declare_per_project(
-                page,
-                [&PROJECT_ONLY_SETTING as &dyn settings::AnySetting],
-                cx,
-            );
-            let page = settings::Page::new(&AFTER, "Page");
-            Settings::declare(page, [&AFTER_SETTING as &dyn settings::AnySetting], cx);
-        });
-    }
-
-    #[gpui::test]
-    fn leaving_a_category_only_projects_list_for_everywhere_goes_to_the_top(
-        cx: &mut TestAppContext,
-    ) {
-        let (view, cx) = settings_window(cx);
-        declare_project_only(cx);
-        let project = Scope::Project(model::fixtures::TARKKA.0);
-        let only = view.update(cx, |view, cx| {
-            view.show_scope(project, cx);
-            let outline = outline(project, cx);
-            let only = outline
-                .iter()
-                .position(|it| it.name == PROJECT_ONLY.name())
-                .unwrap();
-            view.jump_to_place(Place::Category(&PROJECT_ONLY), cx);
-            only
-        });
-        assert_eq!(current(&view, cx).category, only);
-        view.update(cx, |view, cx| view.show_scope(Scope::Everywhere, cx));
-        assert_eq!(current(&view, cx), Spot::START);
-    }
-
-    #[gpui::test]
-    fn switching_scope_stays_in_a_category_both_list(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        declare_project_only(cx);
-        let project = Scope::Project(model::fixtures::TARKKA.0);
-        let after = |scope, cx: &mut VisualTestContext| {
-            let outline = cx.update(|_, cx| outline(scope, cx));
-            outline
-                .iter()
-                .position(|it| it.name == AFTER.name())
-                .unwrap()
-        };
-        view.update(cx, |view, cx| {
-            view.jump_to_place(Place::Category(&AFTER), cx)
-        });
-        view.update(cx, |view, cx| view.show_scope(project, cx));
-        assert_eq!(current(&view, cx).category, after(project, cx));
-        assert_ne!(after(project, cx), after(Scope::Everywhere, cx));
-    }
-
-    fn offset(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Pixels {
-        view.read_with(cx, |view, _| view.scroll.handle().offset().y)
-    }
-
-    fn scroll(delta: ScrollDelta, cx: &mut VisualTestContext) {
-        let position = cx.debug_bounds("settings-page").unwrap().center();
-        cx.simulate_mouse_move(position, None, Modifiers::none());
-        cx.simulate_event(ScrollEvent {
-            position,
-            delta,
-            ..Default::default()
-        });
-    }
-
-    /// Lets every glide and fade finish a frame at a time, and draws the frames that follow.
-    fn settle(cx: &mut VisualTestContext) {
-        run_frames(cx, Duration::from_millis(480));
-        for _ in 0..3 {
-            cx.update(|window, _| window.refresh());
-            cx.run_until_parked();
-        }
-    }
-
-    fn current(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Spot {
-        view.read_with(cx, |view, _| view.current)
-    }
-
-    #[gpui::test]
-    fn the_palettes_gear_opens_the_palettes_settings(cx: &mut TestAppContext) {
-        let (root, cx) = tarkka_window(cx);
-        cx.dispatch_action(crate::root::OpenPalette);
-        cx.run_until_parked();
-        let gear = cx.debug_bounds("palette-settings").unwrap();
-        cx.simulate_click(gear.center(), Modifiers::none());
-        settle(cx);
-        let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        let palette = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)
-                .iter()
-                .position(|category| category.name == crate::palette::CATEGORY.name())
-                .unwrap()
-        });
-        assert_eq!(
-            current(&view, cx),
-            Spot {
-                category: palette,
-                page: 0
-            }
-        );
-    }
-
-    #[gpui::test]
-    fn ctrl_enter_on_a_palette_setting_shows_it_in_settings(cx: &mut TestAppContext) {
-        let (root, cx) = tarkka_window(cx);
-        cx.dispatch_action(crate::root::OpenPalette);
-        cx.run_until_parked();
-        // Second on the second page of its category, so landing on the page alone won't pass.
-        let setting = &crate::project::files_options::OPEN_WITH;
-        cx.simulate_input(&format!("setting:{}", setting.name));
-        cx.dispatch_action(crate::palette::ConfirmSecondary);
-        settle(cx);
-        let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        let (spot, reading, scope) =
-            view.read_with(cx, |view, _| (view.current, view.reading, view.scope));
-        assert!(spot.page > 0 && reading > 0, "{spot:?} {reading}");
-        let shown = view.update(cx, |_, cx| {
-            outline(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
-        });
-        assert_eq!(shown, setting.key);
-    }
-
-    #[gpui::test]
-    fn ctrl_enter_shows_a_setting_where_the_project_sets_it(cx: &mut TestAppContext) {
-        let (root, cx) = tarkka_window(cx);
-        cx.update(|_, cx| Settings::load_project(TARKKA.0, "density = \"dense\"\n", cx));
-        cx.dispatch_action(crate::root::OpenPalette);
-        cx.run_until_parked();
-        cx.simulate_input("setting:Density");
-        cx.dispatch_action(crate::palette::ConfirmSecondary);
-        settle(cx);
-        let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        let scope = view.read_with(cx, |view, _| view.scope);
-        assert_eq!(scope, Scope::Project(TARKKA.0));
-    }
-
-    #[gpui::test]
-    fn ctrl_enter_shows_a_setting_only_a_project_has(cx: &mut TestAppContext) {
-        let (root, cx) = tarkka_window(cx);
-        cx.dispatch_action(crate::root::OpenPalette);
-        cx.run_until_parked();
-        cx.simulate_input("setting:Base branch");
-        cx.dispatch_action(crate::palette::ConfirmSecondary);
-        settle(cx);
-        let view = root.read_with(cx, |tarkka, _| tarkka.settings_view().unwrap());
-        let (scope, spot, reading) =
-            view.read_with(cx, |view, _| (view.scope, view.current, view.reading));
-        assert_eq!(scope, Scope::Project(TARKKA.0));
-        let shown = view.update(cx, |_, cx| {
-            outline(scope, cx)[spot.category].pages[spot.page].settings[reading].key()
-        });
-        assert_eq!(shown, "base_branch");
-    }
-
-    #[gpui::test]
-    fn settings_toml_says_when_settings_are_only_in_memory(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        // As the demo and browser builds have it.
-        cx.update(|_, cx| {
-            let files = cx.new(|_| ConfigFiles::new(Arc::new(FakeConfig::default())));
-            ConfigFiles::set_global(files, cx);
-        });
-        view.update(cx, |view, cx| view.use_tool(Tool::OpenFile, cx));
-        cx.run_until_parked();
-        let severity = view.read_with(cx, |view, _| {
-            view.notice.on(Tool::OpenFile).map(|notice| notice.severity)
-        });
-        assert_eq!(severity, Some(model::Severity::Warning));
-    }
-
-    #[gpui::test]
-    fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        let pages: Vec<usize> = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)
-                .iter()
-                .map(|category| category.pages.len())
-                .collect()
-        });
-        for (category, count) in pages.into_iter().enumerate() {
-            view.update_in(cx, |view, window, cx| {
-                view.show_category(category, window, cx)
-            });
-            settle(cx);
-            for page in 0..count {
-                let spot = Spot { category, page };
-                view.update_in(cx, |view, window, cx| view.show_page(spot, window, cx));
-                settle(cx);
-                // Items keep their unscrolled bounds, so add the offset to see where one shows.
-                let (top, shown) = view.read_with(cx, |view, _| {
-                    let scroll = view.scroll.handle();
-                    let index = view.anchors.iter().position(|a| *a == Anchor::Page(spot));
-                    let item = index.and_then(|index| scroll.bounds_for_item(index));
-                    let shown = item.map(|item| item.top() + scroll.offset().y);
-                    (scroll.bounds().top(), shown)
-                });
-                assert_eq!(shown, Some(top), "{spot:?}");
-                assert_eq!(current(&view, cx), spot);
-            }
-        }
-    }
-
-    #[gpui::test]
-    fn the_wheel_stops_at_the_end_of_a_category(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        let last = view.update(cx, |_, cx| {
-            outline(Scope::Everywhere, cx)[0].pages.len() - 1
-        });
-        scroll(ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
-        settle(cx);
-        assert_eq!(
-            current(&view, cx),
-            Spot {
-                category: 0,
-                page: last
-            }
-        );
-    }
-
-    #[gpui::test]
-    fn the_wheel_reaches_the_last_setting_of_a_category(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        settle(cx);
-        scroll(ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
-        settle(cx);
-        let (reading, last) = view.update(cx, |view, cx| {
-            let page = view.current.page;
-            (
-                view.reading,
-                outline(Scope::Everywhere, cx)[0].pages[page].settings.len() - 1,
-            )
-        });
-        assert_eq!(reading, last);
-    }
-
-    #[gpui::test]
-    fn a_clicked_setting_stays_current_until_the_wheel_moves(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        settle(cx);
-        let spot = Spot {
-            category: 0,
-            page: 1,
-        };
-        view.update_in(cx, |view, window, cx| {
-            view.show_setting(spot, 2, window, cx)
-        });
-        settle(cx);
-        let shown =
-            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| (view.current, view.reading));
-        assert_eq!(shown(cx), (spot, 2));
-
-        scroll(ScrollDelta::Pixels(point(px(0.), px(30.))), cx);
-        settle(cx);
-        assert_ne!(shown(cx), (spot, 2));
-    }
-
-    #[gpui::test]
-    fn a_category_heading_is_part_of_its_first_page(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        view.update_in(cx, |view, window, cx| view.show_category(1, window, cx));
-        settle(cx);
-        scroll(ScrollDelta::Pixels(point(px(0.), px(-1.))), cx);
-        settle(cx);
-        assert_eq!(
-            current(&view, cx),
-            Spot {
-                category: 1,
-                page: 0
-            }
-        );
-    }
-
-    #[gpui::test]
-    fn the_next_card_docks_once_the_settings_end_on_screen(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        settle(cx);
-        let docked = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.docked);
-        // Appearance fits in the test window, though its first page is current.
-        assert_eq!(current(&view, cx).page, 0);
-        assert_eq!(docked(cx), Some(true));
-
-        let search = view.read_with(cx, |view, _| view.search.clone());
-        search.update(cx, |input, cx| input.set_text("font", cx));
-        settle(cx);
-        assert_eq!(docked(cx), Some(false));
-    }
-
-    #[gpui::test]
-    fn a_wheel_notch_glides_and_a_trackpad_moves_at_once(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        scroll(ScrollDelta::Lines(point(0., -2.)), cx);
-        run_frames(cx, WHEEL_GLIDE / 3);
-        let partway = offset(&view, cx);
-        run_frames(cx, WHEEL_GLIDE);
-        let done = offset(&view, cx);
-        assert!(
-            done < partway && partway < px(0.),
-            "{partway:?} then {done:?}"
-        );
-
-        scroll(ScrollDelta::Pixels(point(px(0.), px(-30.))), cx);
-        assert_eq!(offset(&view, cx), done - px(30.));
-    }
-
-    #[gpui::test]
-    fn clearing_a_search_goes_back_to_where_the_page_was(cx: &mut TestAppContext) {
-        let (view, cx) = settings_window(cx);
-        scroll(ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
-        let before = offset(&view, cx);
-        assert!(before < px(0.));
-
-        let search = view.read_with(cx, |view, _| view.search.clone());
-        search.update(cx, |input, cx| input.set_text("show", cx));
-        cx.run_until_parked();
-        assert_eq!(offset(&view, cx), px(0.));
-
-        view.update_in(cx, |view, window, cx| view.dismiss(&Dismiss, window, cx));
-        // The page is put back once every page is laid out again, a frame or two later.
-        for _ in 0..3 {
-            cx.update(|window, _| window.refresh());
-            cx.run_until_parked();
-        }
-        assert_eq!(offset(&view, cx), before);
-    }
-}
+mod tests;

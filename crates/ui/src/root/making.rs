@@ -68,7 +68,6 @@ impl Tarkka {
         self.make_in(request, into, window, cx);
     }
 
-    /// Makes what `request` names in `folder`.
     fn make_in(
         &mut self,
         request: NewRepository,

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Fails on any test module under crates/*/src written inline, so a source file's length is its code.
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+find crates/*/src -name '*.rs' -print0 | xargs -0 awk '
+  FNR == 1 { cfg = 0; open = 0 }
+  # The rest of an attribute that runs over several lines.
+  open > 0 { open += gsub(/\[/, "[") - gsub(/\]/, "]"); next }
+  # Only a module that exists for tests alone. `cfg(any(test, feature = ...))` is test support that
+  # mocks or fixtures also build, so it stays where it is.
+  /^[[:space:]]*#\[cfg\((test|all\((.*[ ,])?test[,)].*)\)\]/ { cfg = FNR }
+  cfg && /^[[:space:]]*(#\[cfg[^]]*\)\][[:space:]]*)?(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z0-9_]+[[:space:]]*\{/ {
+    name = $0
+    sub(/.*mod[[:space:]]+/, "", name)
+    sub(/[^A-Za-z0-9_].*/, "", name)
+    dir = FILENAME
+    if (dir ~ /\/(mod|lib|main)\.rs$/) sub(/\/[^\/]*$/, "", dir); else sub(/\.rs$/, "", dir)
+    printf "%s:%d: move the body of `mod %s` to %s/%s.rs and declare it with `mod %s;`\n", FILENAME, cfg, name, dir, name, name
+    found = 1
+    cfg = 0
+  }
+  # Comments and other attributes can sit between the cfg and the module.
+  cfg && FNR > cfg && /^[[:space:]]*#\[/ { open = gsub(/\[/, "[") - gsub(/\]/, "]"); next }
+  cfg && FNR > cfg && !/^[[:space:]]*(\/\/|$)/ { cfg = 0 }
+  END { exit found }
+'

@@ -14,7 +14,6 @@ use theme::{ActiveTheme, IconSize, Typeset};
 use super::{CATEGORY_IN, CATEGORY_OUT, SettingsView, Spot, Tool, outline::Category, search::Hits};
 use crate::{rail_gear::rail_gear, shortcut::shortcut, view_callback, view_callback_with};
 
-/// A row of a category's list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ListRow {
     Page(usize),
@@ -132,8 +131,18 @@ impl SettingsView {
     }
 
     /// Switches between the user's settings and the window's project's, when it shows a project.
-    pub(super) fn scope_switch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// In a category that only shows the project's, it says so instead.
+    pub(super) fn scope_switch(
+        &self,
+        project_only: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (id, name) = self.project.clone()?;
+        if project_only {
+            let notice =
+                SegmentedControl::notice("scope", IconName::FolderGit2, format!("For {name} only"));
+            return Some(div().mx_2p5().mb_2p5().child(notice).into_any_element());
+        }
         let project = Scope::Project(id);
         let selected = usize::from(self.scope == project);
         let switch = SegmentedControl::new("scope", ["Everywhere".into(), name], selected)
@@ -263,59 +272,4 @@ impl SettingsView {
 }
 
 #[cfg(test)]
-mod tests {
-    use components::IconName;
-    use settings::{AnySetting, Control, Setting};
-
-    use super::*;
-    use crate::settings::outline::Page;
-
-    static ONE: Setting<bool> = Setting {
-        key: "one",
-        name: "One",
-        description: "",
-        default: true,
-        control: Control::Toggle,
-    };
-    static TWO: Setting<bool> = Setting {
-        key: "two",
-        name: "Two",
-        description: "",
-        default: true,
-        control: Control::Toggle,
-    };
-
-    fn category() -> Category {
-        let page = |name, settings: Vec<&'static dyn AnySetting>| Page {
-            name,
-            settings,
-            cards: Vec::new(),
-        };
-        Category {
-            name: "Category",
-            icon: IconName::Settings,
-            description: "",
-            pages: vec![page("Single", vec![&ONE]), page("Double", vec![&ONE, &TWO])],
-        }
-    }
-
-    #[test]
-    fn only_the_open_page_lists_its_settings() {
-        let double = ListRow::Setting {
-            page: 1,
-            setting: 1,
-        };
-        let rows = list_rows(&category(), Some(1));
-        assert_eq!(rows.len(), 4);
-        assert_eq!(row_of(&rows, 1, 1), rows.iter().position(|r| *r == double));
-        assert_eq!(list_rows(&category(), Some(0)).len(), 2);
-        assert_eq!(list_rows(&category(), None).len(), 2);
-    }
-
-    #[test]
-    fn a_setting_without_a_row_shows_on_its_page() {
-        let rows = list_rows(&category(), Some(0));
-        assert_eq!(row_of(&rows, 1, 1), Some(1));
-        assert_eq!(row_of(&rows, 0, 0), Some(0));
-    }
-}
+mod tests;

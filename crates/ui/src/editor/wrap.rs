@@ -1,13 +1,15 @@
-//! Soft wrap: its settings, where a line breaks into rows, and where each of its bytes lands on
-//! them.
+//! Soft wrap: its settings and the editor following them, where a line breaks into rows, and where
+//! each of its bytes lands on them.
 
 use std::{ops::Range, rc::Rc};
 
-use gpui::{App, LineLayout, Pixels, ShapedLine};
+use gpui::{App, LineLayout, Pixels, Refineable, ShapedLine, TextStyleRefinement, Window};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
+use theme::ActiveTheme;
 
-use super::{CATEGORY, display_line::DisplayLine};
+use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
+use crate::text_editing::movement;
 
 /// How many columns past its line's indentation a hanging continuation row starts.
 const HANG: f32 = 4.;
@@ -91,6 +93,64 @@ impl Wrap {
             indent: WRAP_INDENT.get_in(scope, cx),
             marks: WRAP_GUTTER.get_in(scope, cx) == WrapGutter::Mark,
         })
+    }
+}
+
+impl Editor {
+    /// Takes up a change to the wrap settings, which changes every line's height.
+    pub(super) fn follow_wrap(&mut self, cx: &App) {
+        let wrap = Wrap::of(self.scope, cx);
+        if wrap != self.wrap {
+            self.wrap = wrap;
+            self.scroll_x = Pixels::ZERO;
+            self.list.remeasure();
+        }
+    }
+
+    /// Where the rows after a wrapped line's first start, while lines wrap.
+    pub(super) fn wrap_indent(&self) -> Option<WrapIndent> {
+        self.wrap.map(|wrap| wrap.indent)
+    }
+
+    /// Whether the gutter marks the rows after a wrapped line's first.
+    pub(super) fn marks_rows(&self) -> bool {
+        self.wrap.is_some_and(|wrap| wrap.marks)
+    }
+
+    /// Line `line` of the text, laid out on rows as the editor draws it while lines wrap. `None`
+    /// while they don't, or before the editor has drawn a line to take the width from. Every run
+    /// of a drawn line has the same font, so one run of it shapes the line as it's drawn.
+    pub(super) fn wrapped(&self, line: usize, window: &Window, cx: &App) -> Option<WrappedLine> {
+        let wrap = self.wrap?;
+        let width = self.layouts.borrow().first()?.bounds.size.width;
+        let document = self.document.as_ref()?.read(cx);
+        let theme = cx.theme();
+        let code = cx.density().code;
+        let mut style = window.text_style();
+        style.refine(&TextStyleRefinement {
+            font_family: Some(theme.fonts.code.clone()),
+            font_size: Some(code.size.into()),
+            font_weight: Some(code.weight),
+            line_height: Some(code.line_height.into()),
+            ..TextStyleRefinement::default()
+        });
+        let (start, text) = movement::line(document.text(), line);
+        let base = style.to_run(text.len());
+        let hints = render::hints(
+            document,
+            &self.syntax_viewport,
+            start,
+            &text,
+            &base,
+            &theme.colors,
+        );
+        let display = DisplayLine::compose(start, text, vec![base], &hints);
+        Some(line::wrapped_line(
+            display.into(),
+            Some((wrap.indent, width)),
+            &style,
+            window,
+        ))
     }
 }
 
@@ -354,107 +414,4 @@ pub(super) fn row_count(
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the tests measure text in a made-up font's pixels"
-)]
-mod tests {
-    use gpui::px;
-
-    use super::*;
-
-    /// A stop for every byte of `text`, as a font where each is 10 wide draws it.
-    fn mono(text: &str) -> Vec<(usize, Pixels)> {
-        (0..=text.len())
-            .map(|index| (index, px(index as f32 * 10.)))
-            .collect()
-    }
-
-    /// `text` as its rows, `columns` wide and with continuations `indent` columns narrower.
-    fn wrapped(text: &str, columns: usize, indent: usize) -> Vec<&str> {
-        let stops = mono(text);
-        let breaks = breaks(
-            text,
-            &stops,
-            px(columns as f32 * 10.),
-            px(indent as f32 * 10.),
-        );
-        let rows = Rows {
-            breaks,
-            indent: Pixels::ZERO,
-        };
-        (0..rows.count())
-            .map(|row| &text[rows.range(row, text.len())])
-            .collect()
-    }
-
-    #[test]
-    fn a_row_breaks_after_the_last_space_that_starts_on_it() {
-        assert_eq!(wrapped("one two three", 9, 0), ["one two ", "three"]);
-        // The space that ends a full row hangs past it.
-        assert_eq!(wrapped("one two three", 7, 0), ["one two ", "three"]);
-        assert_eq!(wrapped("a  b", 2, 0), ["a  ", "b"]);
-    }
-
-    #[test]
-    fn a_word_longer_than_a_row_breaks_where_the_row_ends() {
-        assert_eq!(wrapped("abcdefgh ij", 3, 0), ["abc", "def", "gh ", "ij"]);
-    }
-
-    #[test]
-    fn the_indentation_is_never_a_place_to_break() {
-        assert_eq!(wrapped("    abcdef", 6, 0), ["    ab", "cdef"]);
-    }
-
-    #[test]
-    fn continuation_rows_are_narrower_by_the_indent() {
-        assert_eq!(
-            wrapped("aa bb cc dd ee", 6, 3),
-            ["aa bb ", "cc ", "dd ", "ee"]
-        );
-    }
-
-    #[test]
-    fn a_line_that_fits_or_ends_in_spaces_stays_on_one_row() {
-        assert_eq!(wrapped("short", 10, 0), ["short"]);
-        assert_eq!(wrapped("fits     ", 5, 0), ["fits     "]);
-        assert_eq!(wrapped("", 5, 0), [""]);
-    }
-
-    #[test]
-    fn a_hanging_indent_starts_past_the_lines_own_but_keeps_half_the_row() {
-        let text = "    let a = b;";
-        let stops = mono(text);
-        let hanging = |width: f32| rows(text, &stops, WrapIndent::Hanging, px(width), px(10.));
-        assert_eq!(hanging(100.).indent, px(50.));
-        assert_eq!(hanging(80.).indent, px(40.));
-        let edge = rows(text, &stops, WrapIndent::Edge, px(100.), px(10.));
-        assert_eq!(edge.indent, Pixels::ZERO);
-    }
-
-    #[test]
-    fn a_row_keeps_a_space_free_at_its_right_edge() {
-        let text = "aaaa bbbb";
-        let stops = mono(text);
-        let breaks = |width: f32| rows(text, &stops, WrapIndent::Edge, px(width), px(10.)).breaks;
-        assert_eq!(breaks(100.), Vec::<usize>::new());
-        assert_eq!(breaks(90.), [5]);
-    }
-
-    #[test]
-    fn a_break_starts_the_row_below() {
-        let rows = Rows {
-            breaks: vec![4, 8],
-            indent: px(20.),
-        };
-        assert_eq!(rows.count(), 3);
-        assert_eq!(
-            [3, 4, 7, 8, 12].map(|index| rows.row_of(index)),
-            [0, 1, 1, 2, 2]
-        );
-        assert_eq!(rows.range(1, 12), 4..8);
-        assert_eq!(rows.range(2, 12), 8..12);
-        assert_eq!(rows.indent(0), Pixels::ZERO);
-        assert_eq!(rows.indent(2), px(20.));
-    }
-}
+mod tests;

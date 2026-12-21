@@ -21,10 +21,10 @@ use gpui::SharedString;
 use super::changes;
 use super::states::State;
 use crate::{
-    Base, Branch, Changes, Checkout, ConflictSides, FileKey, FileSource, FileVersions, FixtureGap,
-    GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch, Repository,
-    Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream, Version,
-    Worktree, WorktreeFiles, clock,
+    Base, Branch, Changes, Checkout, ConflictSides, Earlier, FileKey, FileSource, FileVersions,
+    FixtureGap, GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch,
+    Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream,
+    Version, Worktree, WorktreeFiles, clock,
 };
 use worktree::git_order;
 pub(super) use worktree::{Described, FakeWorktree, Recorded, SetAside, set};
@@ -266,7 +266,6 @@ impl FakeGit {
         }
     }
 
-    /// The trust the changes in `worktree` were last read with, or the versions of `file`.
     /// Each fetch, pull and push so far, in the order they ran.
     pub fn reached_remote(&self) -> Vec<RemoteCall> {
         self.reached_remote.lock().expect("not poisoned").clone()
@@ -276,6 +275,7 @@ impl FakeGit {
         self.reached_remote.lock().expect("not poisoned").push(call);
     }
 
+    /// The trust the changes in `worktree` were last read with, or the versions of `file`.
     pub fn read_with(&self, worktree: &Path, file: Option<&Path>) -> Option<Trust> {
         let read = (worktree.to_path_buf(), file.map(Path::to_path_buf));
         self.read_with
@@ -424,7 +424,6 @@ impl FakeGit {
         let when = SystemTime::UNIX_EPOCH;
         git.make(&root, "main".into(), when, branches, Vec::new())
             .expect("nothing is at the path");
-        // Git detaches HEAD for as long as a rebase runs.
         if matches!(
             state,
             State::Detached | State::RebaseStopped | State::RebaseResolved
@@ -501,7 +500,9 @@ impl FakeGit {
         allows: fn(&Changes) -> bool,
         refused: &str,
     ) -> Result<()> {
-        if !self.in_worktree(worktree, |state| Ok(allows(&state.changes(0))))? {
+        if !self.in_worktree(worktree, |state| {
+            Ok(allows(&state.changes(Earlier::up_to(0))))
+        })? {
             bail!("{refused}");
         }
         Ok(())
@@ -519,7 +520,7 @@ impl GitBackend for FakeGit {
             let Some(state) = states.get(&worktree.path) else {
                 continue;
             };
-            worktree.uncommitted = state.changes(0).uncommitted.len();
+            worktree.uncommitted = state.changes(Earlier::up_to(0)).uncommitted.len();
             if worktree.branch.is_none() {
                 worktree.commits_only_here = state.commits.len();
             }
@@ -558,7 +559,7 @@ impl GitBackend for FakeGit {
         &self,
         worktree: &Path,
         trust: Trust,
-        earlier: usize,
+        earlier: Earlier,
         base: Option<&str>,
     ) -> Result<Changes> {
         let repository = self.sample(worktree)?;
@@ -833,7 +834,6 @@ impl GitBackend for FakeGit {
     /// The worktree keeps its files, index and HEAD whichever branch it's on.
     fn check_out(&self, worktree: &Path, trust: Trust, checkout: &Checkout) -> Result<()> {
         trust.allow_write()?;
-        // A new branch at HEAD leaves the index as it is, so conflicts come along.
         let allows = match checkout {
             Checkout::New(_) => Changes::can_start_branch,
             _ => Changes::can_switch,
@@ -1157,178 +1157,4 @@ impl Repository {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        FileStatus, PROJECT_FILE, PROJECT_THEMES,
-        fixtures::{LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA_ROOT, contract, repositories},
-    };
-
-    const HARBOR_ROOT: &str = "~/code/harbor";
-    const TARKKA_LINKED: &str = "~/Projects/tarkka-wt/gutter-icons";
-
-    fn roots() -> Vec<PathBuf> {
-        repositories()
-            .into_iter()
-            .map(|(repository, _)| repository.root)
-            .collect()
-    }
-
-    #[test]
-    fn keeps_the_git_contract() {
-        contract::git(&FakeGit::default(), Path::new(TARKKA_ROOT));
-    }
-
-    /// The contract's reads on the sample the Merge mocks are drawn from: a conflicted file, a
-    /// staged rename and the rest, partway through a merge.
-    #[test]
-    fn keeps_the_git_contract_mid_merge() {
-        contract::git(&FakeGit::default(), Path::new(HARBOR_ROOT));
-    }
-
-    /// Harbor's merge, committed once its conflicted file is staged.
-    #[test]
-    fn keeps_the_contract_for_a_merge_commit() {
-        let (git, harbor) = (FakeGit::default(), Path::new(HARBOR_ROOT));
-        let changes = git.changes(harbor, Trust::Trusted, 0, None).unwrap();
-        let conflicted = changes
-            .uncommitted
-            .iter()
-            .filter(|file| file.is_conflicted());
-        let conflicted: Vec<_> = conflicted.map(|file| file.path.clone()).collect();
-        git.set_staged(harbor, Trust::Trusted, &conflicted, true)
-            .unwrap();
-        git.commit(harbor, Trust::Trusted, "Merge the other branch")
-            .unwrap();
-        contract::merge_commit(&git, harbor);
-    }
-
-    #[test]
-    fn keeps_the_table_of_states() {
-        contract::states(&mut |state, check| {
-            let (git, worktree) = FakeGit::in_state(state);
-            check(&git, &worktree);
-        });
-    }
-
-    #[test]
-    fn every_sample_project_has_changes_with_versions() {
-        let git = FakeGit::default();
-        for root in roots() {
-            let changes = git.changes(&root, Trust::Trusted, 0, None).unwrap();
-            let name = root.display();
-            assert!(!changes.uncommitted.is_empty(), "{name} has no files");
-            assert!(!changes.commits.is_empty(), "{name} has no commits");
-            let uncommitted = changes
-                .uncommitted
-                .iter()
-                .map(|file| (Source::Uncommitted, file));
-            let committed = changes.commits.iter().flat_map(|commit| {
-                let source = Source::Commit(commit.sha.clone());
-                commit.files.iter().map(move |file| (source.clone(), file))
-            });
-            for (source, file) in uncommitted.chain(committed) {
-                let key = FileKey {
-                    source,
-                    path: file.path.clone(),
-                };
-                git.versions(&root, Trust::Trusted, &key, file.renamed_from.as_deref())
-                    .unwrap();
-            }
-        }
-    }
-
-    #[test]
-    fn every_file_read_is_listed_but_the_editor_samples() {
-        for git in [FakeGit::default(), FakeGit::clean()] {
-            let worktrees = repositories()
-                .into_iter()
-                .flat_map(|(repository, _)| repository.worktrees);
-            for worktree in worktrees.map(|worktree| worktree.path) {
-                let listed = git.files(&worktree, Trust::Trusted).unwrap().files;
-                let may_read = |path: &Path| {
-                    listed.iter().any(|it| it == path)
-                        || changes::editor_sample(&worktree, path).is_some()
-                };
-                for path in paths_read(&git, &worktree) {
-                    let place = format!("{} in {}", path.display(), worktree.display());
-                    let read = git.read_file(&worktree, &path).unwrap();
-                    assert!(read == Version::Missing || may_read(&path), "read {place}");
-                    let key = FileKey {
-                        source: Source::Uncommitted,
-                        path: path.clone(),
-                    };
-                    if let Ok(FileVersions { new, .. }) =
-                        git.versions(&worktree, Trust::Trusted, &key, None)
-                    {
-                        assert!(
-                            new == Version::Missing || may_read(&path),
-                            "versions {place}"
-                        );
-                    }
-                }
-                let themes = git
-                    .toml_files(&worktree, Path::new(PROJECT_THEMES))
-                    .unwrap();
-                for theme in themes {
-                    let path = Path::new(PROJECT_THEMES).join(format!("{}.toml", theme.name));
-                    assert!(may_read(&path), "theme {}", path.display());
-                }
-            }
-        }
-    }
-
-    /// Every path Tarkka reads in `worktree`'s sample: each changed file at both its paths, the
-    /// project file and the editor samples.
-    fn paths_read(git: &FakeGit, worktree: &Path) -> Vec<PathBuf> {
-        let changes = git
-            .changes(worktree, Trust::Trusted, usize::MAX, None)
-            .unwrap();
-        let committed = changes.commits.iter().flat_map(|it| it.files.iter());
-        let changed = changes.uncommitted.iter().chain(committed);
-        let at_both = changed.flat_map(|file| [Some(&file.path), file.renamed_from.as_ref()]);
-        let fixed = [PROJECT_FILE, SYNTAX_SAMPLE, LANGUAGE_SAMPLE].map(PathBuf::from);
-        at_both.flatten().cloned().chain(fixed).collect()
-    }
-
-    #[test]
-    fn a_stash_pops_into_a_linked_worktree() {
-        let git = FakeGit::default();
-        let (main, linked) = (Path::new(TARKKA_ROOT), Path::new(TARKKA_LINKED));
-        let paths = |worktree| -> Vec<PathBuf> {
-            let changes = git.changes(worktree, Trust::Trusted, 0, None).unwrap();
-            changes
-                .uncommitted
-                .into_iter()
-                .map(|file| file.path)
-                .collect()
-        };
-        let stashed = paths(main);
-        git.stash(main, Trust::Trusted, "moved").unwrap();
-        let sha = git
-            .changes(linked, Trust::Trusted, 0, None)
-            .unwrap()
-            .stashes[0]
-            .sha
-            .clone();
-
-        git.restore_stash(linked, Trust::Trusted, &sha, Restore::Pop)
-            .unwrap();
-        assert_eq!(paths(linked), stashed);
-    }
-
-    #[test]
-    fn the_mid_merge_sample_has_a_rename_and_a_conflict() {
-        let changes = FakeGit::default()
-            .changes(Path::new(HARBOR_ROOT), Trust::Trusted, 0, None)
-            .unwrap();
-        let has = |status| {
-            changes
-                .uncommitted
-                .iter()
-                .any(|file| file.status() == status)
-        };
-        assert!(has(FileStatus::Renamed));
-        assert!(has(FileStatus::Conflicted));
-    }
-}
+mod tests;

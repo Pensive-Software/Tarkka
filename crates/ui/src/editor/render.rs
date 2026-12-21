@@ -108,6 +108,7 @@ impl Editor {
                 .marked
                 .as_ref()
                 .and_then(|range| local_range(&text, start, range));
+            let cursor = (focused && (start..=end).contains(&cursor)).then_some(cursor);
             let element = LineElement {
                 display: display_line(
                     DocumentSide::New,
@@ -121,7 +122,7 @@ impl Editor {
                 interaction: Some(LineInteraction {
                     line,
                     selection,
-                    cursor: (focused && (start..=end).contains(&cursor)).then_some(cursor),
+                    cursor,
                     autoscroll: self.autoscroll.then(|| this.clone()),
                     layouts: self.layouts.clone(),
                 }),
@@ -129,6 +130,7 @@ impl Editor {
                 wrap: self.wrap_indent(),
             };
             let row = DiffRow::new(kind, Some(line + 1), element)
+                .caret(cursor.is_some())
                 .narrow(panes)
                 .marks(self.marks_rows());
             let Some((x, row_below, card)) = self.hover_card(line, cx) else {
@@ -461,7 +463,14 @@ impl Render for Editor {
         let syntax = rows.clone();
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
-        let editor = div().id("editor").track_focus(&self.focus_handle);
+        let editor = div()
+            .id("editor")
+            .track_focus(&self.focus_handle)
+            .debug_selector(|| {
+                let file = (self.document.as_ref())
+                    .and_then(|document| document.read(cx).key().path.file_name());
+                format!("editor:{}", file.unwrap_or_default().to_string_lossy())
+            });
         let editor = text_editing::attach(editor, CONTEXT, cx)
             .on_action(cx.listener(Self::up))
             .on_action(cx.listener(Self::down))

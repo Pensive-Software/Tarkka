@@ -1,5 +1,5 @@
 //! A raised box of rows split by hairlines, each row filling on hover, such as a settings page's
-//! settings.
+//! settings, under an optional header that doesn't.
 
 use gpui::{AnyElement, App, ElementId, Window, div, prelude::*};
 use theme::{ActiveTheme, dp};
@@ -7,6 +7,7 @@ use theme::{ActiveTheme, dp};
 #[derive(IntoElement)]
 pub struct Card {
     id: ElementId,
+    header: Option<AnyElement>,
     rows: Vec<AnyElement>,
     hovered: Option<usize>,
 }
@@ -15,9 +16,16 @@ impl Card {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            header: None,
             rows: Vec::new(),
             hovered: None,
         }
+    }
+
+    /// A first row that names what the rows hold, such as a table's columns.
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = Some(header.into_any_element());
+        self
     }
 
     pub fn rows(mut self, rows: impl IntoIterator<Item = impl IntoElement>) -> Self {
@@ -39,13 +47,17 @@ impl RenderOnce for Card {
         // Inside the border, so a filled row keeps the card's corners.
         let corner = cx.density().radius_lg - dp(1.);
         let last = self.rows.len().saturating_sub(1);
+        let first = usize::from(self.header.is_none());
+        let header = self
+            .header
+            .map(|header| div().rounded_t(corner).child(header));
         let rows = self.rows.into_iter().enumerate().map(|(index, row)| {
             div()
                 .id(index)
-                .when(index > 0, |row| {
+                .when(index >= first, |row| {
                     row.border_t_1().border_color(colors.border_subtle)
                 })
-                .when(index == 0, |row| row.rounded_t(corner))
+                .when(index < first, |row| row.rounded_t(corner))
                 .when(index == last, |row| row.rounded_b(corner))
                 .map(|row| {
                     if self.hovered == Some(index) {
@@ -64,6 +76,7 @@ impl RenderOnce for Card {
             .border_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
+            .children(header)
             .children(rows)
     }
 }

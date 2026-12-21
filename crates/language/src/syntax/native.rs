@@ -16,19 +16,27 @@ use predicates::Predicate;
 const MAX_SOURCE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PROGRESS_CALLBACKS: usize = 20_000;
 
-pub(super) struct Grammar {
+/// A compiled Tree-sitter language and its highlight query, ready to share across parsers.
+pub struct CompiledGrammar {
     language: Language,
     query: Query,
     roles: Vec<Option<TokenRole>>,
     predicates: Vec<Vec<Predicate>>,
 }
 
-impl Grammar {
-    pub(super) fn new(language: Language, highlights: &str) -> Option<Self> {
-        let query = Query::new(&language, highlights);
-        #[cfg(test)]
+impl CompiledGrammar {
+    pub fn new(
+        language_id: &str,
+        language: impl Into<Language>,
+        upstream_highlights: &str,
+    ) -> Option<Self> {
+        let language = language.into();
+        let highlights = grammars::highlights(language_id, upstream_highlights);
+        let query = Query::new(&language, &highlights);
+        // Bundled queries are checked by the `grammars` tests, which need to see why one fails.
+        #[cfg(debug_assertions)]
         if let Err(error) = &query {
-            eprintln!("{error:?}");
+            eprintln!("{language_id}: {error:?}");
         }
         let mut query = query.ok()?;
         let roles = query
@@ -64,7 +72,7 @@ impl Grammar {
 }
 
 pub(super) struct Native {
-    grammar: &'static Grammar,
+    grammar: &'static CompiledGrammar,
     parser: Parser,
     tree: Option<Tree>,
     markdown: bool,

@@ -509,6 +509,7 @@ impl Element for TextElement {
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = div()
+            .debug_selector(|| format!("input:{}", self.placeholder))
             .flex()
             .w_full()
             .track_focus(&self.focus_handle(cx))
@@ -529,119 +530,4 @@ impl Focusable for TextInput {
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
-
-    use super::*;
-    use crate::test_support::{secondary, word};
-
-    fn input_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
-        crate::test_support::init(cx);
-        let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(cx));
-        input.update_in(cx, |input, window, cx| {
-            window.focus(&input.focus_handle(cx), cx)
-        });
-        (input, cx)
-    }
-
-    fn text(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> String {
-        input.read_with(cx, |input, _| input.text().to_string())
-    }
-
-    #[gpui::test]
-    fn select_all_cut_and_paste_go_through_the_clipboard(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("tarkka");
-        cx.simulate_keystrokes(&format!("{} {}", secondary("a"), secondary("x")));
-        assert_eq!(text(&input, cx), "");
-        let copied = cx.read_from_clipboard().and_then(|item| item.text());
-        assert_eq!(copied.as_deref(), Some("tarkka"));
-
-        cx.simulate_keystrokes(&format!("{} {}", secondary("v"), secondary("v")));
-        assert_eq!(text(&input, cx), "tarkkatarkka");
-    }
-
-    #[gpui::test]
-    fn arrows_backspace_and_delete_edit_around_the_cursor(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("abcd");
-        cx.simulate_keystrokes("left left backspace");
-        assert_eq!(text(&input, cx), "acd");
-        cx.simulate_keystrokes("delete");
-        assert_eq!(text(&input, cx), "ad");
-        cx.simulate_keystrokes("home");
-        cx.simulate_input("x");
-        cx.simulate_keystrokes("end");
-        cx.simulate_input("y");
-        assert_eq!(text(&input, cx), "xady");
-    }
-
-    #[gpui::test]
-    fn the_word_keys_move_and_delete_by_word(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("open the file");
-        cx.simulate_keystrokes(&format!("{} {}", word("left"), word("left")));
-        cx.simulate_input("x");
-        assert_eq!(text(&input, cx), "open xthe file");
-        cx.simulate_keystrokes(&word("backspace"));
-        assert_eq!(text(&input, cx), "open the file");
-    }
-
-    #[gpui::test]
-    fn shift_home_and_shift_end_select_to_the_ends(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("abcd");
-        cx.simulate_keystrokes("left left shift-home");
-        cx.simulate_input("x");
-        assert_eq!(text(&input, cx), "xcd");
-        cx.simulate_keystrokes("shift-end");
-        cx.simulate_input("y");
-        assert_eq!(text(&input, cx), "xy");
-    }
-
-    #[gpui::test]
-    fn home_stops_after_leading_spaces_first(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("  ab");
-        cx.simulate_keystrokes("home");
-        cx.simulate_input("x");
-        assert_eq!(text(&input, cx), "  xab");
-        cx.simulate_keystrokes("home home");
-        cx.simulate_input("y");
-        assert_eq!(text(&input, cx), "y  xab");
-    }
-
-    #[gpui::test]
-    fn pasted_line_breaks_become_spaces(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\nthree".into()));
-        cx.simulate_keystrokes(&secondary("v"));
-        assert_eq!(text(&input, cx), "one two three");
-    }
-
-    #[gpui::test]
-    fn an_input_methods_line_breaks_become_spaces(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        input.update_in(cx, |input, window, cx| {
-            input.replace_text_in_range(None, "a\r\nb\rc\nd", window, cx)
-        });
-        assert_eq!(text(&input, cx), "a b c d");
-        cx.simulate_keystrokes("home end");
-        cx.simulate_input("!");
-        assert_eq!(text(&input, cx), "a b c d!");
-    }
-
-    #[gpui::test]
-    fn a_composition_can_select_inside_a_combining_character(cx: &mut TestAppContext) {
-        let (input, cx) = input_window(cx);
-        cx.simulate_input("ab");
-        input.update_in(cx, |input, window, cx| {
-            input.replace_and_mark_text_in_range(None, "e\u{301}", Some(1..1), window, cx);
-            assert_eq!(input.marked_text_range(window, cx), Some(2..4));
-            assert_eq!(input.selection.range, 3..3);
-            input.replace_text_in_range(None, "\u{e9}", window, cx);
-            assert_eq!(input.marked_text_range(window, cx), None);
-        });
-        assert_eq!(text(&input, cx), "ab\u{e9}");
-    }
-}
+mod tests;

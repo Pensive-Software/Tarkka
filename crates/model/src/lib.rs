@@ -9,6 +9,7 @@ mod conflict;
 mod desktop;
 mod diff;
 mod document;
+mod emulator;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 mod generation;
@@ -20,8 +21,12 @@ mod notice;
 mod notices;
 mod project_file;
 mod projects;
+mod pty;
 mod queue;
 mod recent;
+mod runs;
+mod terminal;
+mod terminals;
 mod toml_file;
 mod unmerged;
 mod worktree_files;
@@ -41,10 +46,11 @@ pub use diff::{
 pub use document::{
     Document, DocumentEvent, DocumentSide, DocumentSnapshot, LinesStamp, SyntaxViewport,
 };
+pub use emulator::Emulator;
 pub(crate) use generation::Ticket;
 pub use git::{
-    Checkout, ConflictSides, GitBackend, Identity, Merged, Prompts, Reconcile, Repository, Restore,
-    Restored, remote_key,
+    Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts, Reconcile, Repository,
+    Restore, Restored, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use language::{Comment, TokenRole, TokenSpan};
@@ -56,15 +62,33 @@ pub use language_server::{
 pub use load::Load;
 pub use notice::{FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
-pub use project_file::{PROJECT_FILE, ProjectFile, RunConfig};
+pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
-    Amended, Branch, Discarded, Finished, GitWork, Opened, Operation, PROJECT_THEMES, Project,
-    ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking, Trust,
-    TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, stash_conflicted,
-    stopped_on_conflicts,
+    Amended, Branch, Discarded, Finished, GitWork, Opened, Opening, Operation, PROJECT_THEMES,
+    Project, ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking,
+    Trust, TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, WorktreeState,
+    stash_conflicted, stopped_on_conflicts,
 };
+pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
+pub use runs::{Run, RunStatus, Runs};
+pub use terminal::{Terminal, TerminalStatus};
+pub use terminals::{Closing, Terminals};
 pub use text::Rope;
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};
+/// The terminal emulator a [`Terminal`]'s screen comes from.
+pub use vt100;
 pub use worktree_files::WorktreeFiles;
+
+/// Installs the few grammars this crate's tests use, rather than linking every bundled one.
+#[cfg(test)]
+pub(crate) fn install_test_grammars() {
+    #[cfg(not(target_arch = "wasm32"))]
+    language::install_grammars(language::grammar_lookup! {
+        "javascript" => arborium_javascript,
+        "json" => arborium_json,
+        "rust" => arborium_rust,
+        "typescript" => arborium_typescript,
+    });
+}

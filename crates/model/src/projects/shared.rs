@@ -7,7 +7,9 @@ use anyhow::{Result, anyhow, bail};
 use gpui::{Context, Task};
 
 use super::{ProjectId, Projects, ProjectsEvent};
-use crate::{Notice, Notices, Origin, PROJECT_FILE, ProjectFile, RunConfig, TomlFile, Version};
+use crate::{
+    Notice, Notices, Origin, PROJECT_FILE, ProjectFile, Rename, RunConfig, TomlFile, Version,
+};
 
 /// Where a repository shares its themes, which only apply in that project.
 pub const PROJECT_THEMES: &str = ".tarkka/themes";
@@ -111,27 +113,53 @@ impl Projects {
         })
     }
 
+    /// Makes `configs` the run configurations `project`'s file shares, off the UI thread, then
+    /// reads them again. The rest of the file stays as it was, and a configuration `renamed`
+    /// keeps its table. Fails, changing nothing, in a repository that isn't trusted or while the
+    /// file doesn't parse.
+    pub fn set_run_configs(
+        &mut self,
+        project: ProjectId,
+        configs: Vec<RunConfig>,
+        renamed: Option<Rename>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let Some(root) = self.project(project).map(|it| it.repository.root.clone()) else {
+            return Task::ready(Err(anyhow!("the project isn't open")));
+        };
+        let written = self.call_git(
+            &root,
+            format!("Couldn't save {PROJECT_FILE}"),
+            move |git, root, trust| {
+                trust.allow_write()?;
+                let path = Path::new(PROJECT_FILE);
+                let text = match git.read_file(root, path)? {
+                    Version::Text(text) => text,
+                    Version::Missing => String::new(),
+                    Version::Binary => bail!("{PROJECT_FILE} isn't text"),
+                };
+                git.write_file(
+                    root,
+                    path,
+                    &ProjectFile::with_run(&text, &configs, renamed.as_ref())?,
+                )
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            written.await?;
+            let read = this.update(cx, |this, cx| {
+                this.read_changes(root, cx).detach();
+                this.read_run_configs(project, cx)
+            })?;
+            read.await
+        })
+    }
+
     pub(crate) fn insert_run_configs(&mut self, project: ProjectId, configs: Vec<RunConfig>) {
         self.project_state_mut(project).run_configs = configs;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::{AppContext as _, TestAppContext};
-
-    use crate::fixtures;
-
-    #[gpui::test]
-    async fn adding_a_theme_never_replaces_one(cx: &mut TestAppContext) {
-        let projects = cx.new(|_| fixtures::projects());
-        let mut add = |name: &str| {
-            projects.update(cx, |projects, cx| {
-                projects.add_theme(fixtures::TARKKA, name.into(), "# new".into(), cx)
-            })
-        };
-        assert!(add("new").await.is_ok());
-        assert!(add("new").await.is_err());
-        assert!(add("team-dusk").await.is_err());
-    }
-}
+mod tests;

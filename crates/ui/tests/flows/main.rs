@@ -1,0 +1,28 @@
+//! What a user does in a Tarkka window, driven by keys and clicks through `ui`'s public API alone,
+//! and checked against what the window draws and what Git holds after.
+
+mod branches;
+mod changes;
+mod committing;
+mod conflicts;
+mod deleted_side;
+mod discarding;
+mod driver;
+mod files_panel;
+mod focus;
+mod halves;
+mod making;
+mod menus;
+#[cfg(feature = "mocks")]
+mod mocks;
+mod palette;
+mod panels;
+mod removal;
+mod runs;
+mod settings;
+mod syncing;
+mod tabs;
+mod terminals;
+mod trust;
+mod unfinished;
+mod windows;

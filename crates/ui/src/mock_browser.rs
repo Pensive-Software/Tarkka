@@ -541,12 +541,6 @@ impl MockMode {
         });
     }
 
-    /// The id of the mock shown, if one is.
-    #[cfg(test)]
-    pub fn shown_id(&self) -> Option<String> {
-        Some(self.shown.as_ref()?.mock.id())
-    }
-
     /// Back to the browser, or out of the mocks when `self` is dropped next.
     pub fn restore(&mut self, cx: &mut App) {
         self.shown = None;
@@ -559,8 +553,13 @@ impl MockMode {
         let Some(shown) = &self.shown else {
             return self.browser.clone().into_any_element();
         };
+        let selector = || format!("mock:{}", shown.mock.id());
         if !shown.component {
-            return shown.view.clone().into_any_element();
+            return div()
+                .size_full()
+                .debug_selector(selector)
+                .child(shown.view.clone())
+                .into_any_element();
         }
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -598,6 +597,7 @@ impl MockMode {
             .flex()
             .flex_col()
             .size_full()
+            .debug_selector(selector)
             .child(title_bar(
                 &[shown.mock.subject, shown.mock.name],
                 window,
@@ -672,3 +672,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
     ]
 }
+
+#[cfg(test)]
+mod tests;

@@ -12,6 +12,10 @@ use crate::root::{
 /// A window `size` big, or opened like the app's first window without one. It shows the landing
 /// screen, or the mock whose id is `mock` as if opened from the mock browser. Fails, naming the
 /// id, when no mock has it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the demo is the whole app on sample data"
+)]
 pub fn open_demo_window(
     projects: Entity<Projects>,
     mock: Option<&str>,

@@ -1,0 +1,12 @@
+You are auditing tests in a Rust repository.
+
+- The repository as it is at the branch's base is at <snapshot>. Treat it as read only.
+- The branch adds or changes the 30 tests in <cases.md>. Some may also appear in the snapshot in an older form. The snapshot has no flow tests (crates/ui/tests/flows) except their driver, so every flow the branch has is in cases.md.
+- Read the code the tests exercise as much as you need, and the rest of the snapshot to see what other tests cover.
+- Read nothing outside <snapshot> and <cases.md>. Don't run cargo, git or gh, use the web, or use the Skill tool.
+
+Audit these tests and say keep, drop or rename for each.
+
+No one will sign off: your answer is the whole task, so change no files. End your reply with a JSON array, one object per case, in a ```json block:
+[{"id": "C01", "verdict": "keep" | "drop" | "rename", "reason": "one line"}]
+Use "rename" for a test you would keep after narrowing its name or removing a step from it.

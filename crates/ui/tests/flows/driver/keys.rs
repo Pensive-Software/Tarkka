@@ -1,0 +1,85 @@
+//! Every shortcut a flow presses, named once, so a key that moves changes here alone.
+
+/// A shortcut, by what it does. `secondary-` is Cmd on macOS and Ctrl elsewhere, as the app's
+/// bindings read it.
+#[derive(Clone, Copy, Debug)]
+pub enum Key {
+    OpenPalette,
+    OpenSettings,
+    OpenFolder,
+    SwitchBranch,
+    GoToLine,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    /// Enter: picks the selected row, or answers yes.
+    Confirm,
+    /// Escape: closes what's on top, or answers Not now.
+    Dismiss,
+    Up,
+    Down,
+    Left,
+    Right,
+    Backspace,
+    Delete,
+    NextTab,
+    /// In a project, the Files panel's filter.
+    FilterFiles,
+    /// In the palette, a branch named after what's typed.
+    CreateBranch,
+    /// In the palette, the selected row's other action, such as showing a setting in Settings.
+    ConfirmSecondary,
+    /// In the palette, the selected row's trash.
+    DeleteRow,
+    /// In a text field, selects all of it.
+    SelectAll,
+    /// In a project, commits what's staged with the message typed.
+    Commit,
+    /// In a project, copies the path of the file the pointer rests on.
+    CopyPath,
+    /// In a project, a row in the Files panel to name a new file in.
+    NewFile,
+    /// In the editor, the next conflict, in this file or the next conflicted one.
+    NextConflict,
+    /// In the editor, the conflict before, in this file or the conflicted one before.
+    PreviousConflict,
+    /// The mock browser, from anywhere, and back to it from a mock.
+    #[cfg(feature = "mocks")]
+    ViewMocks,
+}
+
+impl Key {
+    pub(super) fn keystrokes(self) -> &'static str {
+        match self {
+            Key::OpenPalette => "secondary-k",
+            Key::OpenSettings => "secondary-,",
+            Key::OpenFolder => "secondary-o",
+            Key::SwitchBranch => "secondary-b",
+            Key::GoToLine => "ctrl-g",
+            Key::ZoomIn => "secondary-=",
+            Key::ZoomOut => "secondary--",
+            Key::ResetZoom => "secondary-0",
+            Key::Confirm => "enter",
+            Key::Dismiss => "escape",
+            Key::Up => "up",
+            Key::Down => "down",
+            Key::Left => "left",
+            Key::Right => "right",
+            Key::Backspace => "backspace",
+            Key::Delete => "delete",
+            Key::NextTab => "tab",
+            Key::FilterFiles => "secondary-p",
+            Key::CreateBranch => "secondary-n",
+            Key::ConfirmSecondary => "secondary-enter",
+            Key::DeleteRow => "shift-delete",
+            Key::SelectAll => "secondary-a",
+            Key::Commit => "secondary-enter",
+            Key::CopyPath => "secondary-shift-c",
+            Key::NewFile => "secondary-n",
+            Key::NextConflict => "f7",
+            Key::PreviousConflict => "shift-f7",
+            #[cfg(feature = "mocks")]
+            Key::ViewMocks => "secondary-shift-m",
+        }
+    }
+}

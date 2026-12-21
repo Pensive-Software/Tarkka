@@ -77,11 +77,11 @@ The entry also adds Tarkka to your app launcher. The launcher runs `tarkka` from
 | Trunk | Builds Tarkka for the browser and serves it | You, with `cargo install trunk --locked` |
 | rust-analyzer and tsgo | Language servers for Rust and for JavaScript and TypeScript, which report problems, types and docs in the files you review | Nothing to install: Tarkka downloads the release it pins, checks its checksum and keeps it in your user cache folder, under `Tarkka/language-servers`. It never runs a server from a project or your `PATH`, since a repository under review could plant one. To keep them somewhere else, pick a Cache folder in Settings, under Storage, and they go in its `language-servers` folder |
 
-## Inspecting dependencies in a debugger
+## Inspecting variables in a debugger
 
-Debug builds keep only line tables for dependencies such as gpui. Backtraces show the file and line of every frame, and a debugger can still break on a line in gpui and step through it. What it can't show is gpui's local variables and types. Once tests are built, this saves about 3 GB in `target/`.
+Debug builds keep only line tables for dependencies such as gpui, and `limited` debug info for Tarkka's own crates, which adds the functions but leaves out local variables and types. Backtraces show the file and line of every frame, and a debugger can still break on a line and step through it. What it can't show is the variables. Writing less debug info makes each edit to `ui` or `model` rebuild in about half the time.
 
-To inspect gpui's variables in a debugger, build with full debug info for every dependency:
+To inspect variables in a debugger, build with full debug info for Tarkka and every dependency:
 
 ```sh
 cargo build --profile debug-deps
@@ -121,7 +121,7 @@ Old builds pile up in `target/` folders. [cargo-sweep](https://github.com/holmgr
 
 ## Before opening a pull request
 
-CI rejects formatting differences, any compiler or clippy warning, and failing tests. To run the same checks locally:
+CI rejects formatting differences, any compiler or clippy warning, failing tests, and a test module written inline in a source file instead of in a `tests.rs` of its own. To run the same checks locally:
 
 ```sh
 script/check

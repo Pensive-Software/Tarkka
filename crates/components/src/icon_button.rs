@@ -100,13 +100,18 @@ impl RenderOnce for IconButton {
                 if self.busy {
                     button.child(Spinner::new("busy").size(IconSize::Medium).color(color))
                 } else if let Some(mark) = mark {
-                    button.child(mark)
+                    button.child(match &self.tooltip {
+                        Some(text) => mark.marks(text.clone(), self.outcome),
+                        None => mark,
+                    })
                 } else {
                     button.child(Icon::new(self.icon).size(IconSize::Medium).color(color))
                 }
             })
             .when_some(self.tooltip, |button, text| {
-                button.tooltip(text_tooltip(text))
+                button
+                    .debug_selector(|| format!("icon-button:{text}"))
+                    .tooltip(text_tooltip(text))
             })
             .child(ring)
             .when(!self.busy, |button| button.on_click_callback(self.on_click))

@@ -80,6 +80,7 @@ pub struct DiffRow {
     narrow: bool,
     grow: bool,
     marks: bool,
+    caret: bool,
     content: AnyElement,
 }
 
@@ -91,6 +92,7 @@ impl DiffRow {
             narrow: false,
             grow: false,
             marks: false,
+            caret: false,
             content: content.into_any_element(),
         }
     }
@@ -111,6 +113,12 @@ impl DiffRow {
     /// Marks each row after the first in the number column, for content that wraps.
     pub fn marks(mut self, marks: bool) -> Self {
         self.marks = marks;
+        self
+    }
+
+    /// Whether the caret is on this row, which tests find as `caret-line:{number}`.
+    pub fn caret(mut self, caret: bool) -> Self {
+        self.caret = caret;
         self
     }
 }
@@ -156,10 +164,14 @@ impl RenderOnce for DiffRow {
             );
             div().flex_1().child(marks)
         });
+        let number = self.number;
         div()
             .flex()
             .w_full()
             .min_h(line_height)
+            .when(self.caret, |row| {
+                row.debug_selector(move || format!("caret-line:{}", number.unwrap_or_default()))
+            })
             .when(self.grow, |row| row.flex_1())
             .child(
                 number_column(self.narrow)

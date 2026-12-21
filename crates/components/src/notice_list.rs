@@ -119,7 +119,12 @@ impl RenderOnce for NoticeList {
                                 .gap_2()
                                 .typeset(density.body)
                                 .text_color(colors.text_strong)
-                                .child(row.title)
+                                .child({
+                                    let title = row.title;
+                                    div()
+                                        .debug_selector(|| format!("notice:{title}"))
+                                        .child(title)
+                                })
                                 .children(row.tag)
                                 .when(row.count > 1, |line| {
                                     line.child(

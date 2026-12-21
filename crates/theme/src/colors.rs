@@ -104,6 +104,25 @@ pub struct ThemeColors {
     pub accent_tint_hover: Hsla,
     /// Links and the info icon.
     pub accent_fg: Hsla,
+
+    /// The 16 colors a terminal program picks by number, in that order. Black is a dark gray and
+    /// white a light one, and each bright color follows its plain one unless a theme sets it.
+    pub ansi_black: Hsla,
+    pub ansi_red: Hsla,
+    pub ansi_green: Hsla,
+    pub ansi_yellow: Hsla,
+    pub ansi_blue: Hsla,
+    pub ansi_magenta: Hsla,
+    pub ansi_cyan: Hsla,
+    pub ansi_white: Hsla,
+    pub ansi_bright_black: Hsla,
+    pub ansi_bright_red: Hsla,
+    pub ansi_bright_green: Hsla,
+    pub ansi_bright_yellow: Hsla,
+    pub ansi_bright_blue: Hsla,
+    pub ansi_bright_magenta: Hsla,
+    pub ansi_bright_cyan: Hsla,
+    pub ansi_bright_white: Hsla,
 }
 
 /// Code foregrounds, tuned to remain legible over both diff fills.
@@ -198,8 +217,59 @@ impl ThemeColors {
             role("Accent", "accent_tint", self.accent_tint),
             role("Accent", "accent_tint_hover", self.accent_tint_hover),
             role("Accent", "accent_fg", self.accent_fg),
+            role("Terminal", "ansi_black", self.ansi_black),
+            role("Terminal", "ansi_red", self.ansi_red),
+            role("Terminal", "ansi_green", self.ansi_green),
+            role("Terminal", "ansi_yellow", self.ansi_yellow),
+            role("Terminal", "ansi_blue", self.ansi_blue),
+            role("Terminal", "ansi_magenta", self.ansi_magenta),
+            role("Terminal", "ansi_cyan", self.ansi_cyan),
+            role("Terminal", "ansi_white", self.ansi_white),
+            role("Terminal", "ansi_bright_black", self.ansi_bright_black),
+            role("Terminal", "ansi_bright_red", self.ansi_bright_red),
+            role("Terminal", "ansi_bright_green", self.ansi_bright_green),
+            role("Terminal", "ansi_bright_yellow", self.ansi_bright_yellow),
+            role("Terminal", "ansi_bright_blue", self.ansi_bright_blue),
+            role("Terminal", "ansi_bright_magenta", self.ansi_bright_magenta),
+            role("Terminal", "ansi_bright_cyan", self.ansi_bright_cyan),
+            role("Terminal", "ansi_bright_white", self.ansi_bright_white),
         ]);
         roles
+    }
+
+    /// The terminal color numbered `index`. The first 16 are roles. The rest are xterm's fixed
+    /// 6×6×6 color cube, then 24 grays from dark to light.
+    pub fn ansi(&self, index: u8) -> Hsla {
+        let roles = [
+            self.ansi_black,
+            self.ansi_red,
+            self.ansi_green,
+            self.ansi_yellow,
+            self.ansi_blue,
+            self.ansi_magenta,
+            self.ansi_cyan,
+            self.ansi_white,
+            self.ansi_bright_black,
+            self.ansi_bright_red,
+            self.ansi_bright_green,
+            self.ansi_bright_yellow,
+            self.ansi_bright_blue,
+            self.ansi_bright_magenta,
+            self.ansi_bright_cyan,
+            self.ansi_bright_white,
+        ];
+        match index {
+            0..16 => roles[usize::from(index)],
+            16..232 => {
+                let level = |step: u8| if step == 0 { 0 } else { 55 + step * 40 };
+                let cube = index - 16;
+                program_color(level(cube / 36), level(cube / 6 % 6), level(cube % 6))
+            }
+            232.. => {
+                let gray = 8 + (index - 232) * 10;
+                program_color(gray, gray, gray)
+            }
+        }
     }
 
     /// Whether the window is lighter than middle gray, so text on it is dark.
@@ -269,6 +339,15 @@ pub fn faded(color: Hsla, opacity: f32) -> Hsla {
     color.opacity(opacity)
 }
 
+/// A color a program picked rather than a theme, such as a terminal program's 24-bit color.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a program picks it, so no theme can set it as a role"
+)]
+pub fn program_color(red: u8, green: u8, blue: u8) -> Hsla {
+    gpui::rgb(u32::from_be_bytes([0, red, green, blue])).into()
+}
+
 /// The WCAG contrast ratio body text needs.
 const MINIMUM_CONTRAST: f32 = 4.5;
 
@@ -290,44 +369,4 @@ fn contrast(a: Hsla, b: Hsla) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn text_meets_the_contrast_minimum_on_every_surface_it_sits_on() {
-        for built_in in &crate::BUILT_IN {
-            let colors = built_in.theme().colors;
-            let text = [
-                ("text", colors.text),
-                ("text_muted", colors.text_muted),
-                ("text_faint", colors.text_faint),
-                ("diff_added", colors.diff_added),
-                ("diff_removed", colors.diff_removed),
-                ("diff_modified", colors.diff_modified),
-                ("accent_fg", colors.accent_fg),
-            ]
-            .into_iter()
-            .chain(
-                colors
-                    .syntax
-                    .roles()
-                    .into_iter()
-                    .map(|role| (role.name, role.color)),
-            );
-            let surfaces = [
-                ("surface_app", colors.surface_app),
-                ("surface_panel", colors.surface_panel),
-            ];
-            for (text_name, text) in text {
-                for (surface_name, surface) in surfaces {
-                    let ratio = contrast(text, surface);
-                    assert!(
-                        ratio >= MINIMUM_CONTRAST,
-                        "{text_name} on {surface_name} is {ratio:.2}:1 in {}",
-                        built_in.name
-                    );
-                }
-            }
-        }
-    }
-}
+mod tests;

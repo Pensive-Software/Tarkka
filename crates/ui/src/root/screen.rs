@@ -2,9 +2,9 @@
 //! screen or a project, with what's kept for as long as that project is shown.
 
 use gpui::{Entity, Subscription};
-use model::ProjectId;
+use model::{ProjectId, RunKind};
 
-use crate::{project::ProjectView, settings::SettingsView};
+use crate::{focus_back::FocusBack, project::ProjectView, settings::SettingsView};
 
 pub(super) enum Screen {
     /// The first window shows nothing until launch opens a project, so the landing screen doesn't
@@ -24,18 +24,21 @@ pub(super) enum Launch {
 pub(super) struct ShownProject {
     pub(super) id: ProjectId,
     pub(super) view: Entity<ProjectView>,
-    pub(super) palette_open: bool,
+    /// Set while the palette is open over the project, with what it gives the focus back to.
+    pub(super) palette: Option<FocusBack>,
     /// The trust dialog was answered Not now. It asks again when the window next opens the
     /// project.
     pub(super) not_now: bool,
-    /// The run configuration the Run button starts, by its place in the project's list.
-    pub(super) run_choice: usize,
+    /// The run configuration picked for the Run button, by kind and name, so it stays picked as
+    /// others come and go. None until one is picked.
+    pub(super) run_choice: Option<(RunKind, String)>,
     /// Hearing the view's gear and its wish for trust.
     _subscriptions: [Subscription; 2],
 }
 
 pub(super) struct ShownSettings {
     pub(super) view: Entity<SettingsView>,
+    pub(super) back: FocusBack,
     pub(super) _subscriptions: [Subscription; 2],
 }
 
@@ -54,10 +57,8 @@ impl Screen {
         }
     }
 
-    pub(super) fn close_palette(&mut self) {
-        if let Some(shown) = self.project_mut() {
-            shown.palette_open = false;
-        }
+    pub(super) fn close_palette(&mut self) -> Option<FocusBack> {
+        self.project_mut()?.palette.take()
     }
 
     /// Shows `view` of project `id`, with `subscriptions` hearing its events. Another worktree of
@@ -77,9 +78,9 @@ impl Screen {
                 *self = Self::Project(ShownProject {
                     id,
                     view,
-                    palette_open: false,
+                    palette: None,
                     not_now: false,
-                    run_choice: 0,
+                    run_choice: None,
                     _subscriptions: subscriptions,
                 })
             }

@@ -230,8 +230,11 @@ impl RenderOnce for ListRow {
         let label_start = step * (self.depth + slots) as f32;
         let slot = || div().flex().flex_none().items_center().w(step);
 
+        let named = self.label.clone();
+        let selected = self.selected;
         div()
             .id(self.id)
+            .debug_selector(|| format!("row:{named}"))
             .relative()
             .flex()
             .flex_none()
@@ -305,6 +308,9 @@ impl RenderOnce for ListRow {
             }))
             .child(
                 div()
+                    .when(selected, |label| {
+                        label.debug_selector(|| format!("row-selected:{named}"))
+                    })
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()

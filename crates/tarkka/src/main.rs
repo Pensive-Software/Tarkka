@@ -11,7 +11,7 @@ mod project_files;
 mod trust_sync;
 
 use gpui::{App, AppContext};
-use model::Notices;
+use model::{Notices, Runs, Terminals};
 
 #[cfg(all(target_family = "wasm", not(feature = "demo")))]
 compile_error!("the browser build is a demo build: build it with `--features demo`");
@@ -25,6 +25,8 @@ fn main() {
     {
         std::process::exit(lsp::run_plugin_host());
     }
+    #[cfg(not(target_family = "wasm"))]
+    grammars::install();
     #[cfg(target_family = "wasm")]
     {
         gpui_platform::web_init();
@@ -39,6 +41,7 @@ fn main() {
         recent,
         config,
         language_servers,
+        pty,
         settings,
         check,
     } = backends::startup();
@@ -50,9 +53,16 @@ fn main() {
             ui::init(cx);
             settings(cx);
             ui::declare_language_settings(&language_servers.providers(), cx);
+            if pty.is_some() {
+                ui::declare_terminal_settings(cx);
+            }
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
-            let projects = cx.new(|_| projects);
+            let projects = cx.new(|cx| projects(cx));
+            let runs = cx.new(|_| Runs::new(pty.clone()));
+            Runs::set_global(runs, cx);
+            let terminals = cx.new(|_| Terminals::new(pty));
+            Terminals::set_global(terminals, cx);
             match config {
                 Some(config) => config_sync::init(config, projects.clone(), cx),
                 // With nowhere to keep it, the list starts empty each launch.
@@ -82,6 +92,7 @@ fn main() {
             .detach();
 
             ui::follow_base_branches(projects.clone(), cx);
+            ui::follow_merge_commits(projects.clone(), cx);
             ui::follow_language_servers(projects.clone(), cx);
             projects.update(cx, |projects, cx| {
                 projects.set_language_servers(language_servers, cx)

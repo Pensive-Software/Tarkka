@@ -1,0 +1,249 @@
+//! Naming a new file in a row of the Files panel's tree, from Ctrl N, the palette or the tree's
+//! menu, then creating it for the view to open.
+
+use std::path::{Component, Path, PathBuf};
+
+use components::{FileIcon, ListRow, Tone};
+use gpui::{
+    AnyElement, App, AppContext as _, Context, Entity, Focusable, Subscription, Window, actions,
+    div, prelude::*,
+};
+use model::{Claims, Notice, Origin, WorktreeFiles};
+
+use super::{FilesEvent, FilesPanel};
+use crate::{
+    key_binding, notices,
+    project::{
+        Control,
+        files_options::{FileIcons, ICONS},
+        show_notice,
+    },
+    text_input::{Changed, TextInput},
+};
+
+actions!(project, [NewFile, CreateFile, CancelNewFile]);
+
+const CONTEXT: &str = "NewFileRow";
+const FAILED: &str = "Couldn't create file";
+
+pub(in crate::project) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        key_binding("secondary-n", NewFile, Some(crate::project::CONTEXT), cx),
+        key_binding("enter", CreateFile, Some(CONTEXT), cx),
+        key_binding("escape", CancelNewFile, Some(CONTEXT), cx),
+    ]);
+}
+
+/// The row a new file is named in, at the top of the folder it goes in.
+pub(super) struct NewFileRow {
+    /// Relative to the worktree's root, and empty for the root.
+    pub folder: PathBuf,
+    input: Entity<TextInput>,
+    /// How the name went when it was refused, until it's edited.
+    refused: Tone,
+    _subscriptions: [Subscription; 2],
+}
+
+impl FilesPanel {
+    /// Opens a row to name a new file in `folder`, relative to the root, or at the root when the
+    /// tree doesn't show `folder` or the files aren't listed yet.
+    pub(in crate::project) fn new_file_in(
+        &mut self,
+        folder: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A row already open would otherwise cancel the new one as its field loses focus.
+        self.new_file = None;
+        let files = self.worktree.files(cx);
+        let scope = self.worktree.scope();
+        let folder = self.reveal_folder(folder, files.as_deref(), scope, cx);
+        let input = cx.new(TextInput::new);
+        let focus = input.focus_handle(cx);
+        window.focus(&focus, cx);
+        let edited = cx.subscribe(&input, |this, _, _: &Changed, cx| {
+            if let Some(row) = &mut this.new_file {
+                row.refused = Tone::Neutral;
+            }
+            this.clear_notice(cx);
+            cx.notify();
+        });
+        let left = cx.on_blur(&focus, window, |this, _, cx| this.cancel_new_file(cx));
+        self.new_file = Some(NewFileRow {
+            folder,
+            input,
+            refused: Tone::Neutral,
+            _subscriptions: [edited, left],
+        });
+        cx.notify();
+    }
+
+    /// Creates the file named in the row, for the view to open. A name that can't be used, or a
+    /// file that couldn't be created, keeps the row open and says why.
+    fn create_file(&mut self, _: &CreateFile, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = &self.new_file else {
+            return;
+        };
+        if self.creating_file.is_some() {
+            return;
+        }
+        let path = match new_path(&row.folder, row.input.read(cx).text()) {
+            Ok(path) => path,
+            Err(hint) => return self.refuse_new_file(Notice::hint(hint), cx),
+        };
+        if self
+            .worktree
+            .files(cx)
+            .is_some_and(|files| taken(&files, &path))
+        {
+            let error = anyhow::anyhow!("{} already exists", path.display());
+            return self.refuse_new_file(Notice::failed(FAILED, Origin::Ui, &error), cx);
+        }
+        let worktree = self.worktree.path.clone();
+        // The row says why it failed while this panel is here to show it.
+        let claims = Claims::default();
+        let claim = claims.claim(());
+        let create = self.worktree.projects.update(cx, |projects, cx| {
+            projects.create_file(worktree, path.clone(), &claims, cx)
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = create.await;
+            drop(claim);
+            this.update(cx, |this, cx| {
+                this.creating_file = None;
+                match result {
+                    Ok(()) => this.created(path, cx),
+                    Err(error) => {
+                        this.refuse_new_file(Notice::failed(FAILED, Origin::Git, &error), cx)
+                    }
+                }
+            })
+            .ok();
+        });
+        self.creating_file = Some(task);
+    }
+
+    /// Shows the file just created at `path` in the tree, and tells the view to open it.
+    fn created(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.new_file = None;
+        self.locate(&path, cx);
+        cx.emit(FilesEvent::Created(path));
+    }
+
+    /// Outlines the row and shows `notice` on it.
+    fn refuse_new_file(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        if let Some(row) = &mut self.new_file {
+            row.refused = notices::tone(notice.severity);
+        }
+        show_notice(&self.notice, Control::NewFile, notice, cx);
+    }
+
+    fn clear_notice(&mut self, cx: &mut Context<Self>) {
+        (self.notice).update(cx, |notices, _| notices.clear(Control::NewFile));
+    }
+
+    fn cancel_new_file(&mut self, cx: &mut Context<Self>) {
+        if self.new_file.take().is_some() {
+            self.clear_notice(cx);
+            cx.notify();
+        }
+    }
+
+    fn on_cancel_new_file(&mut self, _: &CancelNewFile, _: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_new_file(cx);
+    }
+
+    /// The row's field, `depth` levels in, with the icon of the name typed so far.
+    pub(super) fn new_file_row(
+        &self,
+        index: usize,
+        depth: usize,
+        guides: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Some(row) = &self.new_file else {
+            return div().into_any_element();
+        };
+        let icons = ICONS.get_in(self.worktree.scope(), cx);
+        let name = row.input.read(cx).text().to_string();
+        let field = ListRow::new(index, "")
+            .depth(depth)
+            .guides(guides)
+            .field(row.input.clone(), row.refused)
+            .when(icons != FileIcons::Off, |field| {
+                field
+                    .disclosure_space()
+                    .leading(FileIcon::file(&name).mono(icons == FileIcons::Mono))
+            })
+            // Not the menu for the space under the rows, which a right click would otherwise reach.
+            .on_secondary_click(|_, _, _| {})
+            .when_some(
+                self.notice.read(cx).on(Control::NewFile),
+                |field, notice| field.below(notices::tooltip(notice)),
+            );
+        div()
+            .debug_selector(|| format!("new-file-in:{}", row.folder.display()))
+            .key_context(CONTEXT)
+            .on_action(cx.listener(Self::create_file))
+            .on_action(cx.listener(Self::on_cancel_new_file))
+            .child(field)
+            .into_any_element()
+    }
+
+    /// Types `name` in the row a new file is being named in, as if it had just been typed.
+    #[cfg(feature = "mocks")]
+    pub(crate) fn name_new_file(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Some(row) = &self.new_file {
+            row.input
+                .update(cx, |input, cx| input.set_text(name.to_string(), cx));
+        }
+    }
+
+    /// Names the new file `name` and presses Enter once the name has been typed, as a person
+    /// would.
+    #[cfg(feature = "mocks")]
+    pub(crate) fn create_new_file(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.name_new_file(name, cx);
+        cx.defer_in(window, |this, window, cx| {
+            this.create_file(&CreateFile, window, cx)
+        });
+    }
+}
+
+/// Where a file named `name` in `folder` goes, or a hint at why the name can't be used. A name
+/// with `/` in it makes folders on the way.
+fn new_path(folder: &Path, name: &str) -> Result<PathBuf, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Type a name for the file");
+    }
+    if name.ends_with(['/', std::path::MAIN_SEPARATOR]) {
+        return Err("Name a file, not a folder");
+    }
+    let path = Path::new(name);
+    if !path
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("Name a file inside the worktree");
+    }
+    Ok(folder.join(path))
+}
+
+/// Whether a file or folder is listed at `path`.
+fn taken(files: &WorktreeFiles, path: &Path) -> bool {
+    files
+        .files
+        .iter()
+        .chain(&files.ignored_files)
+        .chain(&files.ignored_folders)
+        .any(|listed| listed.starts_with(path))
+}
+
+#[cfg(test)]
+mod tests;

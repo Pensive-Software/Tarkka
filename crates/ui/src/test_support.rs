@@ -1,14 +1,40 @@
 //! The set-up, windows and input that ui's tests share.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::Cell, path::PathBuf, sync::Arc, time::Duration};
 
-use gpui::{AppContext, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Entity, Focusable, Modifiers, Pixels, Point, TestAppContext, VisualTestContext,
+};
 use model::{
     Projects,
     fixtures::{self, FakeGit},
 };
 
-use crate::{project::ProjectView, root::Tarkka};
+use crate::{
+    project::{Panel, ProjectView},
+    settings::SettingsView,
+};
+
+thread_local! {
+    static WHOLE_WINDOW: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lets the test on this thread build the whole window or a project's view, which only flows do
+/// otherwise. Clippy catches a test that calls `Tarkka::new` or `ProjectView::new`, and
+/// [`check_whole_window`] one that gets there through a mock or a function that opens a window.
+pub(crate) fn allow_whole_window() {
+    WHOLE_WINDOW.set(true);
+}
+
+/// Fails a test that builds the whole window or a project's view without
+/// [`allow_whole_window`].
+pub(crate) fn check_whole_window() {
+    assert!(
+        WHOLE_WINDOW.get(),
+        "a test that needs the whole window or a project's view is a flow, in \
+         crates/ui/tests/flows; other tests build the smaller view they test"
+    );
+}
 
 /// The theme, keys and settings, set up as the app sets them up.
 pub(crate) fn init(cx: &mut TestAppContext) {
@@ -18,12 +44,16 @@ pub(crate) fn init(cx: &mut TestAppContext) {
     });
 }
 
-/// A window on the sample tarkka project, laid out and idle.
-pub(crate) fn tarkka_window(cx: &mut TestAppContext) -> (Entity<Tarkka>, &mut VisualTestContext) {
-    init(cx);
-    let projects = cx.new(|_| fixtures::projects());
-    let (view, cx) =
-        cx.add_window_view(|window, cx| Tarkka::new(projects, Some(fixtures::TARKKA), window, cx));
+/// Settings in a window of their own, opened from the sample tarkka project in `projects`.
+pub(crate) fn settings_window(
+    projects: Entity<Projects>,
+    cx: &mut TestAppContext,
+) -> (Entity<SettingsView>, &mut VisualTestContext) {
+    let project = Some((fixtures::TARKKA.0, "tarkka".into()));
+    let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(project, projects, cx));
+    view.update_in(cx, |view, window, cx| {
+        window.focus(&view.focus_handle(cx), cx)
+    });
     cx.run_until_parked();
     (view, cx)
 }
@@ -42,6 +72,12 @@ pub(crate) fn run_frames(cx: &mut VisualTestContext, duration: Duration) {
         cx.run_until_parked();
         passed += frame;
     }
+}
+
+/// `gpui::px` for tests, which click, scroll and size windows in window pixels.
+#[expect(clippy::disallowed_methods, reason = "tests work in window pixels")]
+pub(crate) const fn px(pixels: f32) -> Pixels {
+    gpui::px(pixels)
 }
 
 /// Moves the pointer to `position` and clicks there.
@@ -72,20 +108,6 @@ pub(crate) fn word(key: &str) -> String {
     format!("{modifier}-{key}")
 }
 
-/// A window on the view of the sample worktree at `root`, in a repository that's trusted, so
-/// the view can change it.
-pub(crate) async fn project_window(
-    root: PathBuf,
-    cx: &mut TestAppContext,
-) -> (
-    Entity<ProjectView>,
-    Entity<Projects>,
-    &mut VisualTestContext,
-) {
-    let (view, projects, _, cx) = project_window_on(FakeGit::default(), root, cx).await;
-    (view, projects, cx)
-}
-
 /// A project's view in a window, with the projects and the fake Git behind it.
 pub(crate) type ProjectWindow<'a> = (
     Entity<ProjectView>,
@@ -94,7 +116,9 @@ pub(crate) type ProjectWindow<'a> = (
     &'a mut VisualTestContext,
 );
 
-/// [`project_window`] reading `git`.
+/// A window on the view of the sample worktree at `root` as `git` has it, showing the Changes
+/// panel, in a repository that's trusted, so the view can change it. Only the few tests no flow
+/// can drive build it, after [`allow_whole_window`].
 pub(crate) async fn project_window_on(
     git: FakeGit,
     root: impl Into<PathBuf>,
@@ -106,7 +130,13 @@ pub(crate) async fn project_window_on(
     let open = projects.update(cx, |projects, cx| projects.open(root.clone(), cx));
     let project = open.await.unwrap();
     let (view, cx) = cx.add_window_view(|window, cx| {
-        ProjectView::new(projects.clone(), project, root, window, cx)
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the tests no flow can drive build a project's view"
+        )]
+        let mut view = ProjectView::new(projects.clone(), project, root, window, cx);
+        view.show_panel(Panel::Changes, cx);
+        view
     });
     cx.run_until_parked();
     (view, projects, git, cx)

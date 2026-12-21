@@ -8,7 +8,9 @@ mod mock_mode;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod removal;
+mod run_button;
 mod screen;
+mod terminal_button;
 #[cfg(test)]
 mod tests;
 pub(crate) mod window;
@@ -18,9 +20,7 @@ use std::{
     time::Duration,
 };
 
-use components::{
-    Activity, RunAction, RunButton, RunChoice, Spinner, TitleBar, TitleBarProject, TrustDialog,
-};
+use components::{Activity, Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
     PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -28,7 +28,7 @@ use gpui::{
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
 use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
-use screen::{Launch, Screen, ShownProject, ShownSettings};
+use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
@@ -40,15 +40,17 @@ pub use window::open_window;
 use crate::mock_browser::MockMode;
 use crate::{
     control_notice::ControlNotice,
+    focus_back::FocusBack,
     key_binding,
     notices::NoticeOverlay,
     palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, TitleMenu, scrim},
     popover::{self, Popover, PopoverHost},
     project::{ProjectView, TrustWanted},
     rail_gear::GearClicked,
-    settings::{SettingsEvent, SettingsView},
+    settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
-    view_callback, view_callback_with,
+    ticking::Ticking,
+    view_callback,
     window_frame::{draws_window_controls, window_frame},
 };
 
@@ -98,6 +100,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 #[derive(Clone, Copy, PartialEq)]
 struct RunControl;
 
+/// The title bar button whose menu is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonMenu {
+    Terminals,
+    Run,
+}
+
 pub struct Tarkka {
     projects: Entity<Projects>,
     screen: Screen,
@@ -106,8 +115,10 @@ pub struct Tarkka {
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
-    /// The Run button's picker.
-    run_menu: Popover<()>,
+    /// Redraws the window each second while the Run button shows a run going.
+    run_clock: Ticking,
+    /// The Terminal button's menu or the Run button's picker.
+    button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
     /// New repositories this window asked for, until Git has made them.
     creating: Vec<PathBuf>,
@@ -116,6 +127,8 @@ pub struct Tarkka {
     made_claims: Vec<Claim>,
     /// The trust dialog's, so Escape reaches it and typing doesn't reach the project behind.
     trust_focus: FocusHandle,
+    /// What the trust dialog gives the focus back to once it stops asking.
+    trust_back: Option<FocusBack>,
     /// Set while the window shows the mock browser, or a mock opened from it.
     #[cfg(feature = "mocks")]
     mocks: Option<MockMode>,
@@ -189,6 +202,8 @@ impl Tarkka {
 
     /// A window that shows nothing yet.
     fn blank(projects: Entity<Projects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        #[cfg(test)]
+        crate::test_support::check_whole_window();
         let palette = cx.new(|cx| PaletteView::new(projects.clone(), cx));
         let notices = cx.new(|cx| NoticeOverlay::new(window, cx));
         cx.observe(&notices, |_, _, cx| cx.notify()).detach();
@@ -200,6 +215,7 @@ impl Tarkka {
         })
         .detach();
         cx.subscribe(&projects, Self::made).detach();
+        cx.on_focus_lost(window, Self::catch_lost_focus).detach();
         Self {
             projects,
             screen: Screen::Landing,
@@ -207,11 +223,13 @@ impl Tarkka {
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
-            run_menu: Popover::default(),
+            run_clock: Ticking::default(),
+            button_menu: Popover::default(),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
             made_claims: Vec::new(),
             trust_focus: cx.focus_handle(),
+            trust_back: None,
             #[cfg(feature = "mocks")]
             mocks: None,
             fades_in: false,
@@ -232,6 +250,9 @@ impl Tarkka {
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_mocks(cx);
         self.land();
+        // Settings takes the place of a palette open over the project, and gives the focus back
+        // to what the palette would have.
+        let back = (self.screen.close_palette()).unwrap_or_else(|| FocusBack::remember(window, cx));
         let view = match &self.settings {
             Some(settings) => settings.view.clone(),
             None => {
@@ -239,22 +260,38 @@ impl Tarkka {
                     let project = self.projects.read(cx).project(id)?;
                     Some((id.0, project.name.clone()))
                 });
-                let view = cx.new(|cx| SettingsView::new(project, cx));
+                let view = cx.new(|cx| SettingsView::new(project, self.projects.clone(), cx));
                 let closed =
                     cx.subscribe_in(&view, window, |tarkka, _, event, window, cx| match event {
                         SettingsEvent::Close => tarkka.close_settings(window, cx),
+                        SettingsEvent::AskTrust => tarkka.ask_trust(window, cx),
                     });
                 let gear = cx.subscribe_in(&view, window, Self::use_gear);
                 self.settings = Some(ShownSettings {
                     view: view.clone(),
+                    back,
                     _subscriptions: [closed, gear],
                 });
                 view
             }
         };
-        self.screen.close_palette();
         window.focus(&view.focus_handle(cx), cx);
         cx.notify();
+    }
+
+    /// Shows Settings at `place`.
+    pub(crate) fn open_settings_at(
+        &mut self,
+        place: Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(window, cx);
+        if let Some(settings) = &self.settings {
+            settings
+                .view
+                .update(cx, |view, cx| view.jump_to_place(place, cx));
+        }
     }
 
     /// Opens Settings, or closes it when it's open. `new_window` opens it in a window of its own.
@@ -280,12 +317,17 @@ impl Tarkka {
 
     /// Back to the project, or to the landing screen and its palette.
     fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = None;
-        self.focus_content(window, cx);
+        let back = self.settings.take().map(|settings| settings.back);
+        let given = self.asking_trust(cx).is_none()
+            && self.screen.project().is_some()
+            && back.is_some_and(|back| back.give_back(window, cx));
+        if !given {
+            self.focus_content(window, cx);
+        }
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "mocks"))]
+    #[cfg(feature = "mocks")]
     pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
         Some(self.settings.as_ref()?.view.clone())
     }
@@ -308,7 +350,7 @@ impl Tarkka {
     fn palette_open(&self) -> bool {
         self.screen
             .project()
-            .is_some_and(|shown| shown.palette_open)
+            .is_some_and(|shown| shown.palette.is_some())
     }
 
     /// Opens the palette on `tab`, or on the tab the `palette.open_on` setting names. On the
@@ -321,7 +363,9 @@ impl Tarkka {
         self.land();
         let overlay = match self.screen.project_mut() {
             Some(shown) => {
-                shown.palette_open = true;
+                if shown.palette.is_none() {
+                    shown.palette = Some(FocusBack::remember(window, cx));
+                }
                 true
             }
             None => {
@@ -332,12 +376,14 @@ impl Tarkka {
         let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
         let shown = self.shown_worktree(cx);
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
-        let open_file = self.project_view().and_then(|view| {
-            let open = view.read(cx).selected_uncommitted();
+        let main_view = self
+            .project_view()
+            .map(|view| view.read(cx).main_view().read(cx));
+        let open_file = main_view.and_then(|main_view| {
+            let open = main_view.selected_uncommitted();
             open.map(Path::to_path_buf)
         });
-        let editor = self.project_view();
-        let editor = editor.map(|view| view.read(cx).editor().downgrade());
+        let editor = main_view.map(|main_view| main_view.editor().downgrade());
         self.palette.update(cx, |palette, cx| {
             palette.reset(shown, editor, tab, overlay, cx);
             palette.set_open_file(open_file);
@@ -371,7 +417,8 @@ impl Tarkka {
     }
 
     /// Shows `project`'s worktree at `worktree`, with a fresh view unless it's the one already
-    /// shown.
+    /// shown. The fresh view keeps the shown view's panel width, and its panel too when it's
+    /// another worktree of the same project.
     fn show_worktree(
         &mut self,
         project: ProjectId,
@@ -384,14 +431,28 @@ impl Tarkka {
         self.settings = None;
         if self.shown_worktree(cx) != Some((project, &worktree)) {
             let projects = self.projects.clone();
-            let width = self
-                .screen
-                .project()
-                .map(|shown| shown.view.read(cx).panel_width());
+            let new_project = self.project_id() != Some(project);
+            let (width, panel) = match self.screen.project() {
+                Some(shown) => {
+                    let shown = shown.view.read(cx);
+                    (
+                        Some(shown.panel_width(cx)),
+                        (!new_project).then(|| shown.panel(cx)),
+                    )
+                }
+                None => (None, None),
+            };
             let view = cx.new(|cx| {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the window builds the view of each project it shows"
+                )]
                 let mut view = ProjectView::new(projects, project, worktree.clone(), window, cx);
                 if let Some(width) = width {
-                    view.set_panel_width(width);
+                    view.set_panel_width(width, cx);
+                }
+                if let Some(panel) = panel {
+                    view.show_panel(panel, cx);
                 }
                 view
             });
@@ -399,7 +460,6 @@ impl Tarkka {
             let trust = cx.subscribe_in(&view, window, |this, _, _: &TrustWanted, window, cx| {
                 this.ask_trust(window, cx)
             });
-            let new_project = self.project_id() != Some(project);
             self.projects.update(cx, |projects, cx| {
                 if new_project {
                     projects.read_run_configs(project, cx).detach();
@@ -429,18 +489,31 @@ impl Tarkka {
         (untrusted && !shown.not_now).then_some(shown.id)
     }
 
-    /// Moves focus to the trust dialog while it asks, so nothing typed reaches the project.
+    /// Moves focus to the trust dialog while it asks, so nothing typed reaches the project, and
+    /// gives it back once the dialog stops asking. Trusting takes a while, since Git keeps a trust
+    /// key first.
     fn focus_trust_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.asking_trust(cx).is_some() && !self.trust_focus.contains_focused(window, cx) {
-            window.focus(&self.trust_focus, cx);
+        if self.asking_trust(cx).is_some() {
+            if !self.trust_focus.contains_focused(window, cx) {
+                (self.trust_back).get_or_insert_with(|| FocusBack::remember(window, cx));
+                window.focus(&self.trust_focus, cx);
+                cx.notify();
+            }
+        } else if self.trust_back.is_some() || self.trust_focus.is_focused(window) {
+            let back = self.trust_back.take();
+            self.give_focus_back(back, window, cx);
             cx.notify();
         }
     }
 
-    /// Opens the trust dialog again after Not now, as the Restricted crumb and Run do, closing
-    /// Settings to show it.
+    /// Opens the trust dialog again after Not now, as the Restricted crumb, Run and Settings' Run
+    /// page do, closing Settings to show it.
     fn ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings = None;
+        // The dialog takes the place of Settings, and gives the focus back to what Settings would
+        // have.
+        if let Some(settings) = self.settings.take() {
+            self.trust_back = Some(settings.back);
+        }
         if let Some(shown) = self.screen.project_mut() {
             shown.not_now = false;
         }
@@ -461,7 +534,7 @@ impl Tarkka {
         } else if let Some(shown) = self.screen.project_mut() {
             shown.not_now = true;
         }
-        self.focus_content(window, cx);
+        self.focus_trust_dialog(window, cx);
         cx.notify();
     }
 
@@ -556,12 +629,14 @@ impl Tarkka {
         .detach();
     }
 
+    /// Closes the palette over the project. The focus goes back to what had it before it opened,
+    /// or to what the window shows when that's no longer drawn there.
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen.project().is_none() {
             return;
         }
-        self.screen.close_palette();
-        self.focus_content(window, cx);
+        let back = self.screen.close_palette();
+        self.give_focus_back(back, window, cx);
         cx.notify();
     }
 
@@ -578,15 +653,55 @@ impl Tarkka {
         }
     }
 
+    /// Gives the focus back to what `back` remembers, while the window draws it in what it shows,
+    /// or else focuses what it shows.
+    fn give_focus_back(
+        &mut self,
+        back: Option<FocusBack>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let content = self.content_focus(cx);
+        let given = match (back, content) {
+            (Some(back), Some(content)) if self.asking_trust(cx).is_none() => {
+                back.give_back_within(&content, window, cx)
+            }
+            _ => false,
+        };
+        if !given {
+            self.focus_content(window, cx);
+        }
+    }
+
+    /// Focuses what the window shows when the focus is left on nothing drawn, as when what
+    /// Settings gave it back to went while Settings hid it. A listener that ran first may have
+    /// placed it already, such as the main view's after its halves joined.
+    fn catch_lost_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placed = window
+            .focused(cx)
+            .is_some_and(|focus| self.focus_handle.contains(&focus, window));
+        if !placed && self.is_window_root(window, cx) {
+            self.focus_content(window, cx);
+        }
+    }
+
     /// Focuses what the window shows: Settings, the project, or the landing screen's palette.
     fn focus_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.asking_trust(cx).is_some() {
             return self.focus_trust_dialog(window, cx);
         }
+        match self.content_focus(cx) {
+            Some(content) => window.focus(&content, cx),
+            None => self.open_palette(None, window, cx),
+        }
+    }
+
+    /// The focus of Settings or the project, whichever the window shows.
+    fn content_focus(&self, cx: &App) -> Option<FocusHandle> {
         match (&self.settings, &self.screen) {
-            (Some(settings), _) => window.focus(&settings.view.focus_handle(cx), cx),
-            (None, Screen::Project(shown)) => window.focus(&shown.view.focus_handle(cx), cx),
-            (None, Screen::Launching(_) | Screen::Landing) => self.open_palette(None, window, cx),
+            (Some(settings), _) => Some(settings.view.focus_handle(cx)),
+            (None, Screen::Project(shown)) => Some(shown.view.focus_handle(cx)),
+            (None, Screen::Launching(_) | Screen::Landing) => None,
         }
     }
 
@@ -625,14 +740,10 @@ impl Tarkka {
                 }
                 self.close_palette(window, cx);
             }
-            PaletteEvent::OpenSettings { at } => {
-                self.open_settings(window, cx);
-                if let (Some(place), Some(settings)) = (at, &self.settings) {
-                    settings
-                        .view
-                        .update(cx, |view, cx| view.jump_to_place(place, cx));
-                }
-            }
+            PaletteEvent::OpenSettings { at } => match at {
+                Some(place) => self.open_settings_at(place, window, cx),
+                None => self.open_settings(window, cx),
+            },
             PaletteEvent::MakeRepository(ref request) => {
                 self.make_repository(request.clone(), window, cx)
             }
@@ -845,6 +956,7 @@ impl Tarkka {
         let restricted =
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();
         let title_bar = title_bar
+            .when_some(self.terminal_button(shown, cx), TitleBar::terminal)
             .run(self.run_button(shown, cx))
             .restricted(restricted)
             .on_restricted(view_callback(cx, |this: &mut Self, window, cx| {
@@ -865,62 +977,6 @@ impl Tarkka {
             })
     }
 
-    /// The Run button for the `shown` project's saved configurations. In a repository that isn't trusted,
-    /// running asks for trust. Nothing runs them yet, so otherwise running answers with a
-    /// notice.
-    fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
-        let project = shown.id;
-        let choices: Vec<RunChoice> = self
-            .projects
-            .read(cx)
-            .run_configs(project)
-            .iter()
-            .map(|config| RunChoice {
-                name: config.name.clone().into(),
-                command: config.command.clone().into(),
-            })
-            .collect();
-        let selected = (shown.run_choice < choices.len()).then_some(shown.run_choice);
-        RunButton::new(choices, selected)
-            .opened(self.run_menu.opened(&()))
-            .on_open(view_callback(cx, |this: &mut Self, window, cx| {
-                this.open_popover((), window, cx)
-            }))
-            .on_close(popover::dismiss(cx))
-            .notice(
-                self.run_notice
-                    .tooltip(RunControl)
-                    .map(IntoElement::into_any_element),
-            )
-            .outcome(self.run_notice.tone(RunControl))
-            .on_action(view_callback_with(
-                cx,
-                move |this: &mut Self, action: RunAction, window, cx| {
-                    let runs = matches!(action, RunAction::Run | RunAction::Restart);
-                    if runs && this.projects.read(cx).untrusted(project) {
-                        return this.ask_trust(window, cx);
-                    }
-                    let notice = match action {
-                        RunAction::Choose(index) => {
-                            if let Some(shown) = this.screen.project_mut() {
-                                shown.run_choice = index;
-                            }
-                            cx.notify();
-                            return;
-                        }
-                        RunAction::EditConfigs => Notice::not_wired("Editing run configurations"),
-                        RunAction::OpenLog => Notice::not_wired("The run log"),
-                        RunAction::Run | RunAction::Stop | RunAction::Restart => {
-                            Notice::not_wired("Run")
-                        }
-                    };
-                    this.run_notice
-                        .show(RunControl, notice, |this| &mut this.run_notice, cx);
-                    cx.notify();
-                },
-            ))
-    }
-
     /// The palette at a fixed height, so centering it keeps the search field still as results
     /// change.
     fn palette_slot(&self) -> impl IntoElement {
@@ -935,6 +991,7 @@ impl Tarkka {
 
     fn launch_spinner(&self) -> impl IntoElement {
         div()
+            .debug_selector(|| "launch-spinner".into())
             .size_full()
             .flex()
             .items_center()
@@ -994,6 +1051,7 @@ impl Render for Tarkka {
         scope.show_in(window, cx);
         theme::install(scope, cx);
         window.set_rem_size(theme::rem_size(window, cx));
+        self.keep_run_time(cx);
         let mut project_drawn = false;
         let screen = match self.mock_screen(window, cx) {
             Some(mocks) => {
@@ -1046,6 +1104,10 @@ impl Render for Tarkka {
             .flex_col()
             .size_full()
             .track_focus(&self.focus_handle)
+            // A click on nothing that takes the focus, such as the title bar or the landing
+            // screen around the palette, leaves it where it was, so what was typed in keeps its
+            // keys.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_action(popover::close_on_escape(cx))
             .bg(theme.colors.surface_app)
             .text_color(theme.colors.text)
@@ -1123,8 +1185,8 @@ impl Focusable for Tarkka {
     }
 }
 
-impl PopoverHost<()> for Tarkka {
-    fn popover(&mut self) -> &mut Popover<()> {
-        &mut self.run_menu
+impl PopoverHost<ButtonMenu> for Tarkka {
+    fn popover(&mut self) -> &mut Popover<ButtonMenu> {
+        &mut self.button_menu
     }
 }

@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui::{App, Global, SharedString, UpdateGlobal};
+use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 use crate::{AnySetting, Page, Scope};
@@ -19,6 +20,8 @@ pub struct Settings {
     clashes: BTreeSet<&'static str>,
     /// Keys of settings that only a project's file can set.
     per_project: HashSet<&'static str>,
+    /// Tables a project's file keeps for their own readers, with what's wrong with a value.
+    project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
     user: File,
     /// Each project's settings file, over the user's, by the project's id.
@@ -42,6 +45,9 @@ pub struct SelectAction {
 
 type RunAction = dyn Fn(Scope, &mut App);
 
+/// What's wrong with a table's value, if anything.
+type CheckTable = fn(&toml::Value) -> Option<String>;
+
 impl Global for Settings {}
 
 /// The table a project's settings file names its repository in, which isn't a setting.
@@ -53,6 +59,8 @@ pub const PROJECT_TABLE: &str = "project";
 struct File {
     source: String,
     values: HashMap<&'static str, toml::Value>,
+    /// The tables declared with `declare_project_table` that the file has.
+    tables: HashMap<&'static str, toml::Value>,
 }
 
 /// How the settings and theme files report a value they can't use. `key` is its dotted path.
@@ -100,6 +108,47 @@ impl Settings {
                 store.per_project.insert(setting.key());
             }
         }
+    }
+
+    /// Declares `name` as a table a project's file keeps for its own reader, such as a list of
+    /// `[[name]]` tables, so it isn't read as settings. A value that isn't a `T` is reported.
+    pub fn declare_project_table<T: DeserializeOwned>(name: &'static str, cx: &mut App) {
+        let store = cx.default_global::<Settings>();
+        if store.project_tables.iter().all(|(known, _)| *known != name) {
+            let check: CheckTable =
+                |value| T::deserialize(value.clone()).err().map(|e| e.to_string());
+            store.project_tables.push((name, check));
+        }
+    }
+
+    /// Writes `value` as the table `name` in `project`'s file, starting the file when the project
+    /// has none, and leaving the rest of it as it is. Returns false, writing nothing, while the
+    /// file isn't valid TOML.
+    pub fn set_project_table<T: Serialize>(
+        project: usize,
+        name: &'static str,
+        value: &T,
+        cx: &mut App,
+    ) -> bool {
+        let Ok(value) = toml::Value::try_from(value) else {
+            return false;
+        };
+        let file = cx
+            .default_global::<Settings>()
+            .projects
+            .entry(project)
+            .or_default();
+        if file.set_table(name, value) {
+            Settings::update_global(cx, |_, _| {});
+            return true;
+        }
+        false
+    }
+
+    /// The table `name` in `project`'s file, when it has one that's a `T`.
+    pub fn project_table<T: DeserializeOwned>(&self, project: usize, name: &str) -> Option<T> {
+        let value = self.projects.get(&project)?.tables.get(name)?;
+        T::deserialize(value.clone()).ok()
     }
 
     /// Whether `setting` can be set in `scope`.
@@ -200,8 +249,20 @@ impl Settings {
         let mut problems = Vec::new();
         match source.parse::<toml::Table>() {
             Ok(mut table) => {
+                file.tables.clear();
                 if scope != Scope::Everywhere {
                     table.remove(PROJECT_TABLE);
+                    for (name, check) in &self.project_tables {
+                        let Some(value) = table.remove(*name) else {
+                            continue;
+                        };
+                        match check(&value) {
+                            Some(wrong) => problems.push(bad_value(name, wrong)),
+                            None => {
+                                file.tables.insert(name, value);
+                            }
+                        }
+                    }
                 }
                 let mut values = HashMap::new();
                 self.read_table(table, "", scope, &mut values, &mut problems, cx);
@@ -286,6 +347,31 @@ impl Settings {
 }
 
 impl File {
+    /// Sets the table `name` to `value` in the tables and in the text, removing it for an empty
+    /// list. Returns false, changing nothing, while the text isn't valid TOML.
+    fn set_table(&mut self, name: &'static str, value: toml::Value) -> bool {
+        let Ok(mut document) = self.source.parse::<DocumentMut>() else {
+            return false;
+        };
+        document.remove(name);
+        let empty = value.as_array().is_some_and(Vec::is_empty);
+        if empty {
+            self.tables.remove(name);
+        } else {
+            let alone = toml::Table::from_iter([(name.to_string(), value.clone())]);
+            let written = toml::to_string(&alone)
+                .ok()
+                .and_then(|text| text.parse::<DocumentMut>().ok());
+            let Some(item) = written.and_then(|mut written| written.remove(name)) else {
+                return false;
+            };
+            document.insert(name, item);
+            self.tables.insert(name, value);
+        }
+        self.source = document.to_string();
+        true
+    }
+
     /// Sets `key` to `value`, or removes it for `None`, in the values and in the text. While the
     /// text isn't valid TOML the change stays in memory, so the file is left for the user to fix.
     fn edit(&mut self, key: &'static str, value: Option<toml::Value>) {
@@ -367,340 +453,4 @@ fn has_comment(table: &dyn TableLike, name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::TestAppContext;
-
-    use super::*;
-    use crate::{Category, Choice, Control, Setting};
-
-    static PALETTE_CATEGORY: Category = Category::new("Command palette", "Tabs and Active");
-    static APPEARANCE: Category = Category::new("Appearance", "Size");
-    const PALETTE: Page = Page::new(&PALETTE_CATEGORY, "Tabs");
-
-    static SHOW_TABS: Setting<bool> = Setting {
-        key: "palette.show_tabs",
-        name: "Tabs",
-        description: "",
-        default: true,
-        control: Control::Toggle,
-    };
-
-    static DAYS: Setting<u32> = Setting {
-        key: "palette.active_days",
-        name: "Active",
-        description: "",
-        default: 7,
-        control: Control::Select(|_, _| vec![Choice::new(7, "7 days")]),
-    };
-
-    static SCRIM: Setting<u32> = Setting {
-        key: "palette.scrim",
-        name: "Scrim",
-        description: "",
-        default: 50,
-        control: Control::Segmented(|_, _| vec![Choice::new(0, "None"), Choice::new(50, "50%")]),
-    };
-
-    static OPACITY: Setting<u32> = Setting {
-        key: "palette.opacity",
-        name: "Opacity",
-        description: "",
-        default: 100,
-        control: Control::Stepper(|_, _| vec![Choice::new(70, "70%"), Choice::new(100, "100%")]),
-    };
-
-    static DENSITY: Setting<String> = Setting {
-        key: "density",
-        name: "Density",
-        description: "",
-        default: String::new(),
-        control: Control::Select(|_, _| Vec::new()),
-    };
-
-    fn settings(source: &str, cx: &App) -> (Settings, Vec<String>) {
-        let mut settings = Settings {
-            declared: vec![
-                (PALETTE, &SHOW_TABS),
-                (PALETTE, &DAYS),
-                (PALETTE, &SCRIM),
-                (PALETTE, &OPACITY),
-                (Page::new(&APPEARANCE, "Size"), &DENSITY),
-            ],
-            ..Default::default()
-        };
-        let mut file = File::default();
-        let problems = settings.read(&mut file, source, Scope::Everywhere, cx);
-        settings.user = file;
-        (settings, problems)
-    }
-
-    /// The file's text after `edits`, each a key and its new value or `None` to remove it.
-    fn edited(source: &str, edits: &[(&'static str, Option<toml::Value>)], cx: &App) -> String {
-        let (mut settings, _) = settings(source, cx);
-        for (key, value) in edits {
-            settings.edit(Scope::Everywhere, key, value.clone());
-        }
-        settings.source().to_string()
-    }
-
-    #[gpui::test]
-    fn unknown_keys_and_bad_values_are_reported_and_the_rest_apply(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (settings, problems) = settings(
-                r#"
-                density = "dense"
-
-                [palette]
-                show_tab = false
-                active_days = "a week"
-                "#,
-                cx,
-            );
-            assert_eq!(
-                settings
-                    .value(Scope::Everywhere, "density")
-                    .unwrap()
-                    .as_str(),
-                Some("dense")
-            );
-            assert!(
-                settings
-                    .value(Scope::Everywhere, "palette.active_days")
-                    .is_none()
-            );
-            assert_eq!(problems.len(), 2);
-            assert!(problems[0].starts_with("`palette.show_tab` isn't a setting"));
-            assert!(problems[1].starts_with("`palette.active_days` is ignored because"));
-        });
-    }
-
-    #[gpui::test]
-    fn values_outside_the_choices_are_reported_like_bad_values(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (settings, problems) = settings("[palette]\nscrim = 999\nopacity = 0\n", cx);
-            assert!(settings.value(Scope::Everywhere, "palette.scrim").is_none());
-            assert!(
-                settings
-                    .value(Scope::Everywhere, "palette.opacity")
-                    .is_none()
-            );
-            assert_eq!(
-                problems,
-                [
-                    bad_value("palette.scrim", "expected one of 0, 50"),
-                    bad_value("palette.opacity", "expected one of 70, 100"),
-                ]
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn a_select_accepts_values_it_doesnt_list(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (settings, problems) = settings("[palette]\nactive_days = 12\n", cx);
-            assert!(problems.is_empty(), "{problems:?}");
-            let days = settings
-                .value(Scope::Everywhere, "palette.active_days")
-                .unwrap();
-            assert_eq!(days.as_integer(), Some(12));
-        });
-    }
-
-    #[gpui::test]
-    fn a_quoted_key_with_a_dot_isnt_the_setting(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (settings, problems) = settings("\"palette.show_tabs\" = false\n", cx);
-            assert!(
-                settings
-                    .value(Scope::Everywhere, "palette.show_tabs")
-                    .is_none()
-            );
-            assert_eq!(problems, ["`palette.show_tabs` isn't a setting"]);
-        });
-    }
-
-    static FIRST: Setting<bool> = Setting {
-        key: "shared",
-        name: "First",
-        description: "",
-        default: true,
-        control: Control::Toggle,
-    };
-
-    static SECOND: Setting<bool> = Setting {
-        key: "shared",
-        name: "Second",
-        description: "",
-        default: true,
-        control: Control::Toggle,
-    };
-
-    #[gpui::test]
-    fn the_first_of_two_settings_with_one_key_wins_and_the_clash_is_reported(
-        cx: &mut TestAppContext,
-    ) {
-        cx.update(|cx| {
-            let settings: [&'static dyn AnySetting; 3] = [&FIRST, &FIRST, &SECOND];
-            Settings::declare(PALETTE, settings, cx);
-            Settings::declare(PALETTE, [&SECOND as &dyn AnySetting], cx);
-            let store = cx.global::<Settings>();
-            assert_eq!(store.find("shared").unwrap().name(), "First");
-            assert_eq!(store.declared().count(), 1);
-            assert_eq!(
-                Settings::load("", cx),
-                ["Two settings are declared with the key `shared`"]
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn a_per_project_setting_only_applies_in_a_project(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Settings::declare_per_project(PALETTE, [&SHOW_TABS as &dyn AnySetting], cx);
-            let problems = Settings::load("[palette]\nshow_tabs = false\n", cx);
-            assert_eq!(
-                problems,
-                ["`palette.show_tabs` can only be set for a project"]
-            );
-            assert!(SHOW_TABS.get_in(Scope::Everywhere, cx));
-            Settings::load_project(1, "[palette]\nshow_tabs = false\n", cx);
-            assert!(!SHOW_TABS.get_in(Scope::Project(1), cx));
-            let store = cx.global::<Settings>();
-            assert!(!store.applies(&SHOW_TABS, Scope::Everywhere));
-            assert!(store.applies(&SHOW_TABS, Scope::Project(1)));
-            let key = SHOW_TABS.key;
-            assert_eq!(store.owner(Scope::Project(2), key), Scope::Project(2));
-        });
-    }
-
-    #[gpui::test]
-    fn a_per_project_setting_that_clashes_leaves_the_first_alone(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            Settings::declare(PALETTE, [&FIRST as &dyn AnySetting], cx);
-            Settings::declare_per_project(PALETTE, [&SECOND as &dyn AnySetting], cx);
-            assert!(cx.global::<Settings>().applies(&FIRST, Scope::Everywhere));
-        });
-    }
-
-    #[gpui::test]
-    fn invalid_toml_keeps_the_last_good_values(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (mut settings, _) = settings("density = \"dense\"", cx);
-            let mut file = std::mem::take(&mut settings.user);
-            let problems = settings.read(&mut file, "density = ", Scope::Everywhere, cx);
-            settings.user = file;
-            assert_eq!(problems.len(), 1);
-            assert_eq!(
-                settings
-                    .value(Scope::Everywhere, "density")
-                    .unwrap()
-                    .as_str(),
-                Some("dense")
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn edits_keep_comments_and_add_tables(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (mut settings, _) = settings("# Mine\ndensity = \"dense\" # for the laptop\n", cx);
-            settings.edit(Scope::Everywhere, "density", Some("calm".into()));
-            settings.edit(Scope::Everywhere, "palette.show_tabs", Some(false.into()));
-            assert_eq!(
-                settings.source(),
-                "# Mine\ndensity = \"calm\" # for the laptop\n\n[palette]\nshow_tabs = false\n"
-            );
-            settings.edit(Scope::Everywhere, "palette.show_tabs", None);
-            assert!(
-                settings
-                    .value(Scope::Everywhere, "palette.show_tabs")
-                    .is_none()
-            );
-            assert_eq!(
-                settings.source(),
-                "# Mine\ndensity = \"calm\" # for the laptop\n"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn removing_a_tables_last_key_removes_the_table(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let remove = [("palette.show_tabs", None)];
-            for source in [
-                "[palette]\nshow_tabs = false\n",
-                "palette = { show_tabs = false }\n",
-                "palette.show_tabs = false\n",
-            ] {
-                assert_eq!(edited(source, &remove, cx), "", "{source}");
-            }
-            assert_eq!(
-                edited("[palette]\nshow_tabs = false\nscrim = 0\n", &remove, cx),
-                "[palette]\nscrim = 0\n"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn a_table_with_a_comment_stays_when_its_last_key_goes(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let source = "# The palette\n[palette]\nshow_tabs = false\n";
-            assert_eq!(
-                edited(source, &[("palette.show_tabs", None)], cx),
-                "# The palette\n[palette]\n"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn removing_a_key_that_isnt_there_changes_nothing(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let remove = [("palette.show_tabs", None)];
-            assert_eq!(edited("", &remove, cx), "");
-            assert_eq!(edited("[palette]\n", &remove, cx), "[palette]\n");
-        });
-    }
-
-    #[gpui::test]
-    fn edits_replace_whatever_the_file_has_in_a_tables_place(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let write = [("palette.show_tabs", Some(false.into()))];
-            for source in [
-                "palette = 3\n",
-                "[[palette]]\nscrim = 0\n",
-                "palette = { scrim = 0 }\n",
-            ] {
-                let text = edited(source, &write, cx);
-                let (settings, _) = settings(&text, cx);
-                let value = settings.value(Scope::Everywhere, "palette.show_tabs");
-                assert_eq!(value.and_then(toml::Value::as_bool), Some(false), "{text}");
-            }
-        });
-    }
-
-    #[gpui::test]
-    fn a_table_value_is_written_so_it_reads_back(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let value: toml::Table = "size = 2\nnames = [\"a\"]".parse().unwrap();
-            let value = toml::Value::Table(value);
-            let text = edited("", &[("density", Some(value.clone()))], cx);
-            assert_eq!(text.parse::<toml::Table>().unwrap()["density"], value);
-        });
-    }
-
-    #[gpui::test]
-    fn edits_to_a_broken_file_stay_in_memory(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            let (mut settings, _) = settings("density = ", cx);
-            settings.edit(Scope::Everywhere, "density", Some("dense".into()));
-            assert_eq!(settings.source(), "density = ");
-            assert_eq!(
-                settings
-                    .value(Scope::Everywhere, "density")
-                    .unwrap()
-                    .as_str(),
-                Some("dense")
-            );
-        });
-    }
-}
+mod tests;

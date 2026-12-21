@@ -1,0 +1,194 @@
+use std::{path::Path, time::Duration};
+
+use gpui::TestAppContext;
+
+use super::*;
+use crate::{
+    GitBackend as _, Version,
+    fixtures::{self, FAKE_SERVER, FailingRead, FakeGit, FakeLanguageServers, LANGUAGE_SAMPLE},
+};
+
+const COLORS: &str = "crates/theme/src/colors.rs";
+
+fn uncommitted(path: &str) -> FileKey {
+    FileKey {
+        source: Source::Uncommitted,
+        path: path.into(),
+    }
+}
+
+fn open(projects: &Entity<Projects>, key: &FileKey, cx: &mut TestAppContext) -> Opening {
+    projects.update(cx, |projects, cx| {
+        projects.open_document(fixtures::TARKKA_ROOT.into(), key.clone(), cx)
+    })
+}
+
+fn is_open(projects: &Entity<Projects>, key: &FileKey, cx: &mut TestAppContext) -> bool {
+    projects.read_with(cx, |projects, cx| {
+        projects
+            .read_worktree(Path::new(fixtures::TARKKA_ROOT), cx)
+            .and_then(|state| state.document(key))
+            .is_some()
+    })
+}
+
+#[gpui::test]
+async fn a_file_that_failed_to_open_opens_when_asked_again(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::failing(FailingRead::Versions));
+    let projects = cx.new(|_| Projects::new(git.clone()));
+    let key = uncommitted(COLORS);
+    assert!(matches!(open(&projects, &key, cx).await, Load::Failed(_)));
+    git.fail(None);
+    assert!(open(&projects, &key, cx).await.document().is_some());
+}
+
+#[gpui::test]
+async fn asking_again_while_a_file_opens_gives_the_same_document(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let key = uncommitted(COLORS);
+    let first = open(&projects, &key, cx);
+    let second = open(&projects, &key, cx);
+    let (first, second) = (first.await, second.await);
+    let third = open(&projects, &key, cx).await;
+    let id = |opened: &Load<Opened>| opened.document().unwrap().entity_id();
+    assert_eq!(id(&first), id(&second));
+    assert_eq!(id(&first), id(&third));
+}
+
+#[gpui::test]
+async fn a_document_closes_once_nothing_holds_it(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let key = uncommitted(COLORS);
+    let opened = open(&projects, &key, cx).await;
+    let document = opened.document().unwrap().downgrade();
+    cx.run_until_parked();
+    assert!(is_open(&projects, &key, cx));
+    drop(opened);
+    cx.run_until_parked();
+    assert!(!is_open(&projects, &key, cx));
+    assert!(document.upgrade().is_none());
+}
+
+#[gpui::test]
+async fn edits_keep_a_document_open_until_they_are_saved(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::default());
+    let projects = cx.new(|_| Projects::new(git.clone()));
+    let key = uncommitted(COLORS);
+    let opened = open(&projects, &key, cx).await;
+    let delay = Duration::from_millis(500);
+    opened.document().unwrap().update(cx, |document, cx| {
+        document.edit(0..0, "// typed\n", cx);
+        document.save_after(delay, cx);
+    });
+    drop(opened);
+    cx.run_until_parked();
+    assert!(is_open(&projects, &key, cx), "closed before saving");
+    cx.executor().advance_clock(delay);
+    cx.run_until_parked();
+    let on_disk = git.read_file(Path::new(fixtures::TARKKA_ROOT), Path::new(COLORS));
+    assert!(matches!(on_disk.unwrap(), Version::Text(text) if text.starts_with("// typed")));
+    assert!(!is_open(&projects, &key, cx));
+}
+
+#[gpui::test]
+async fn a_save_being_waited_on_finishes_once_nothing_holds_the_document(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let key = uncommitted(COLORS);
+    let opened = open(&projects, &key, cx).await;
+    let saved = opened.document().unwrap().update(cx, |document, cx| {
+        document.edit(0..0, "// typed\n", cx);
+        document.saved(cx)
+    });
+    drop(opened);
+    assert!(saved.await, "the save was cancelled");
+    cx.run_until_parked();
+    assert!(!is_open(&projects, &key, cx));
+}
+
+#[gpui::test]
+async fn a_closed_document_leaves_its_language_server(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
+    });
+    let key = uncommitted(LANGUAGE_SAMPLE);
+    let server = |opened: &Load<Opened>, cx: &mut TestAppContext| {
+        let document = opened.document().unwrap();
+        document.read_with(cx, |document, _| {
+            document.language_server().map(str::to_owned)
+        })
+    };
+    let opened = open(&projects, &key, cx).await;
+    cx.run_until_parked();
+    assert_eq!(server(&opened, cx).as_deref(), Some(FAKE_SERVER));
+    let closed = opened.document().unwrap().entity_id();
+    drop(opened);
+    cx.run_until_parked();
+    let opened = open(&projects, &key, cx).await;
+    cx.run_until_parked();
+    assert_ne!(opened.document().unwrap().entity_id(), closed);
+    // The server refuses a file it has open already.
+    assert_eq!(server(&opened, cx).as_deref(), Some(FAKE_SERVER));
+}
+
+#[gpui::test]
+async fn opening_a_committed_rename_uses_the_changes_original_path(cx: &mut TestAppContext) {
+    let root = PathBuf::from(fixtures::TARKKA_ROOT);
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    projects
+        .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
+        .await
+        .unwrap();
+    let key = FileKey {
+        source: Source::Commit("6284693".into()),
+        path: "crates/model/src/projects.rs".into(),
+    };
+    let opened = open(&projects, &key, cx).await;
+    let document = opened.document().unwrap();
+    document.read_with(cx, |document, _| {
+        let old = document.source_snapshot(crate::DocumentSide::Base);
+        let new = document.source_snapshot(crate::DocumentSide::New);
+        assert_eq!(old.source.path, Path::new("crates/model/src/workspace.rs"));
+        assert_eq!(new.source.path, Path::new("crates/model/src/projects.rs"));
+        assert!(old.present && new.present);
+        assert!(!document.is_editable());
+        assert_eq!(
+            old.source.origin,
+            crate::FileOrigin::Commit(Some("ef032a6".into()))
+        );
+        assert_eq!(
+            new.source.origin,
+            crate::FileOrigin::Commit(Some("6284693".into()))
+        );
+    });
+}
+
+#[gpui::test]
+async fn catalog_changes_reach_open_and_pending_documents(cx: &mut TestAppContext) {
+    use crate::DocumentSide;
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let key = uncommitted(COLORS);
+    let pending = open(&projects, &key, cx);
+    let mut registry = language::Registry::default();
+    registry
+        .associate(language::Association::Extension("rs".into()), "text")
+        .unwrap();
+    projects.update(cx, |projects, cx| {
+        projects.set_languages(Arc::new(registry), cx)
+    });
+    let opened = pending.await;
+    let document = opened.document().unwrap();
+    let before = document.read_with(cx, |document, _| {
+        document.source_snapshot(DocumentSide::New)
+    });
+    assert_eq!(before.language.language.as_str(), "text");
+    projects.update(cx, |projects, cx| {
+        projects.set_languages(Arc::new(language::Registry::default()), cx)
+    });
+    let after = document.read_with(cx, |document, _| {
+        document.source_snapshot(DocumentSide::New)
+    });
+    assert_eq!(after.language.language.as_str(), "rust");
+    assert_eq!(after.text.stamp(), before.text.stamp());
+    assert!(!after.same_input(&before));
+}

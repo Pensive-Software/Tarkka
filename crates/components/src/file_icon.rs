@@ -8,7 +8,7 @@ use theme::{ActiveTheme, ColorRole, dp};
 
 use crate::{Icon, IconName, ListRow};
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct FileIcon {
     icon: IconName,
     color: ColorRole,
@@ -107,7 +107,6 @@ impl RenderOnce for FileIcon {
             (self.color)(colors)
         };
         let size = ListRow::mark(cx.density());
-        // A logo fills its box edge to edge, where Lucide's icons leave a margin.
         let drawn = if self.icon.is_logo() {
             size - dp(2.)
         } else {
