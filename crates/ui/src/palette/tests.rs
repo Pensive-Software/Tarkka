@@ -157,6 +157,29 @@ fn backspace_in_an_empty_query_removes_the_keyword(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |view, _| view.keyword.clone()), None);
 }
 
+#[gpui::test]
+fn an_all_caps_query_finds_what_the_lowercase_one_does_in_the_same_order(cx: &mut TestAppContext) {
+    let (view, cx) = palette_window(cx);
+    let mut found = |query: &str| {
+        view.update(cx, |view, cx| {
+            view.reset(None, None, Tab::All, false, cx);
+            view.set_query(query, cx);
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| {
+            let items = view.results(cx).into_items();
+            items.map(|item| item.action).collect::<Vec<_>>()
+        })
+    };
+    let theme = found("theme");
+    assert!(theme.contains(&Action::Step("theme")), "{theme:?}");
+    for query in ["theme", "setting:s", "active:f", "project:a", ">o"] {
+        let lowercase = found(query);
+        assert!(lowercase.len() > 1, "{query} finds {lowercase:?}");
+        assert_eq!(found(&query.to_uppercase()), lowercase, "{query}");
+    }
+}
+
 #[test]
 fn a_typed_keyword_becomes_a_chip_and_keeps_the_rest() {
     assert_eq!(
