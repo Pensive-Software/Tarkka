@@ -9,8 +9,13 @@ mod breadcrumb;
 mod button;
 mod button_group;
 mod card;
+mod checkbox;
 mod closed_panes;
 mod command_palette;
+mod comment_box;
+mod comment_card;
+mod comment_row;
+mod comment_title;
 mod confirm_button;
 mod conflict_panes;
 mod conflict_row;
@@ -82,15 +87,20 @@ pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
 pub use card::Card;
+pub use checkbox::{Checkbox, Ticked};
 pub use closed_panes::{ClosedConflict, ClosedPanes, ClosedPanesState, CrossingLine, Opening};
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
+pub use comment_box::CommentBox;
+pub use comment_card::{CommentCard, Said};
+pub use comment_row::CommentRow;
+pub use comment_title::CommentTitle;
 pub use confirm_button::{ConfirmButton, ConfirmState};
 pub use conflict_panes::{AnswerBar, Pane, PaneGap, PaneHeads, PaneRow, ResultBar};
 pub use conflict_row::{ConflictEdge, ConflictEnd, SideLabel, SideName};
 pub use context_menu::ContextMenu;
-pub use diff::{DiffRow, LineKind};
+pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
 pub use fade_text::FadeText;
 pub use file_icon::FileIcon;
@@ -222,6 +232,10 @@ pub fn mocks() -> Vec<mock::Mock> {
         resize_handle::mocks(),
         nav_list::mocks(),
         card::mocks(),
+        checkbox::mocks(),
+        comment_box::mocks(),
+        comment_card::mocks(),
+        comment_row::mocks(),
         setting_row::mocks(),
         settings_heading::mocks(),
         next_card::mocks(),

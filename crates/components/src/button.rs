@@ -1,4 +1,4 @@
-//! A labeled button in one of five emphases or as a warning that it discards work, with an
+//! A labeled button in one of six emphases or as a warning that it discards work, with an
 //! optional icon and shortcut, that can show its work running.
 
 use gpui::{App, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*};
@@ -20,6 +20,8 @@ pub enum ButtonStyle {
     Accent,
     /// A faint accent fill and edge, for actions on an accent-tinted surface such as a fold.
     Tinted,
+    /// An outline with nothing in it, for actions repeated down a page.
+    Quiet,
     /// The removed red on its edge and label, for an action that discards work.
     Danger,
 }
@@ -75,6 +77,14 @@ impl ButtonStyle {
                 label: colors.accent_fg,
                 divider: colors.accent_border,
                 hint: colors.accent_fg,
+            },
+            ButtonStyle::Quiet => Tone {
+                fill: colors.surface_app,
+                hover: colors.surface_selected,
+                border: colors.control_outline,
+                label: colors.text_muted,
+                divider: colors.border,
+                hint: colors.text_faint,
             },
             ButtonStyle::Danger => Tone {
                 fill: colors.button_secondary,

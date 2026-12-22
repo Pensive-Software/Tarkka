@@ -26,6 +26,7 @@ purple = "#a626a4"
 
 [colors]
 shadow = "#00000038"
+comment_stripe = "#eaeaea"
 diff_added = "#197c4a"
 diff_removed = "#cd2f2b"
 diff_modified = "#926200"

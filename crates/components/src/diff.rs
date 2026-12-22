@@ -8,9 +8,9 @@ use gpui::{
     AnyElement, App, Bounds, Div, Hsla, Pixels, TransformationMatrix, Window, canvas, div, point,
     prelude::*, size,
 };
-use theme::{ActiveTheme, Dp, ThemeColors, dp};
+use theme::{ActiveTheme, Dp, IconSize, ThemeColors, dp};
 
-use crate::IconName;
+use crate::{Icon, IconName};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
@@ -78,6 +78,8 @@ pub struct DiffRow {
     marks: bool,
     caret: bool,
     current: bool,
+    picked: Option<Picked>,
+    commentable: bool,
     content: AnyElement,
 }
 
@@ -99,6 +101,8 @@ impl DiffRow {
             marks: false,
             caret: false,
             current: false,
+            picked: None,
+            commentable: false,
             content: content.into_any_element(),
         }
     }
@@ -127,6 +131,27 @@ impl DiffRow {
         self.current = current;
         self
     }
+
+    /// An accent bar down the row's left edge, with a line over the first of the rows picked
+    /// together and under the last.
+    pub fn picked(mut self, picked: Option<Picked>) -> Self {
+        self.picked = picked;
+        self
+    }
+
+    /// Shows a plus over the number while the pointer is on the row, for a page that comments on
+    /// the lines whose numbers are clicked.
+    pub fn commentable(mut self) -> Self {
+        self.commentable = true;
+        self
+    }
+}
+
+/// Where a row is among the lines picked together: whether it's the first or the last of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    pub first: bool,
+    pub last: bool,
 }
 
 /// A mark beside every code line of the space it's given, for the rows a wrapped line continues
@@ -212,6 +237,38 @@ impl RenderOnce for DiffRow {
                         .bg(colors.text_strong),
                 )
             })
+            .when_some(self.picked, |row, picked| {
+                row.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .border_l_4()
+                        .when(picked.first, |edge| edge.border_t_1())
+                        .when(picked.last, |edge| edge.border_b_1())
+                        .border_color(colors.accent_solid),
+                )
+            })
+            .when(self.commentable, |row| {
+                row.group("line").child(
+                    div()
+                        .absolute()
+                        .left_2()
+                        .top(dp(2.))
+                        .size(dp(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(density.radius_sm)
+                        .bg(colors.accent_solid)
+                        .invisible()
+                        .group_hover("line", |plus| plus.visible())
+                        .child(
+                            Icon::new(IconName::Plus)
+                                .size(IconSize::Small)
+                                .color(colors.accent_label),
+                        ),
+                )
+            })
     }
 }
 
@@ -243,6 +300,40 @@ impl RenderOnce for Sample {
             .text_color(theme.colors.text)
             // Only rows that wrap show a mark.
             .child(DiffRow::new(kind, number, text).marks(true))
+    }
+}
+
+/// Lines of a change with two of them picked, in the code font.
+#[cfg(feature = "mocks")]
+#[derive(IntoElement)]
+struct PickedSample;
+
+#[cfg(feature = "mocks")]
+impl RenderOnce for PickedSample {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use theme::Typeset as _;
+
+        let row = |number, text: &'static str, picked| {
+            DiffRow::new(LineKind::Added, Some(number), text)
+                .current(true)
+                .picked(picked)
+        };
+        let picked = |first| {
+            Some(Picked {
+                first,
+                last: !first,
+            })
+        };
+        let theme = cx.theme();
+        div()
+            .w(dp(640.))
+            .whitespace_nowrap()
+            .font_family(theme.fonts.code.clone())
+            .typeset(cx.density().code)
+            .text_color(theme.colors.text)
+            .child(row(24, "let id = field(\"id\")?;", None))
+            .child(row(25, "let pier = field(\"pier\")?;", picked(true)))
+            .child(row(26, "let leaves = field(\"leaves\")?;", picked(false)))
     }
 }
 
@@ -296,6 +387,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     )],
                 )
                 .section(
+                    "On a page that takes comments",
+                    [(
+                        "Three lines of a change being read, two of them picked",
+                        PickedSample.into_any_element(),
+                    )],
+                )
+                .section(
                     "Content that wraps",
                     [(
                         "Its bar and fill run down every row, and the gutter can mark the rows \
@@ -314,6 +412,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 460.),
+        .size(800., 600.),
     ]
 }
