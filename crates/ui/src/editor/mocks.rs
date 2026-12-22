@@ -17,7 +17,7 @@ use settings::Scope;
 use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
-    Editor, Mode,
+    CONFLICT_LAYOUT, ConflictLayout, Editor, Mode,
     keys::FindPrevious,
     wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
 };
@@ -194,29 +194,19 @@ fn editor(mode: Mode, source: Source, window: &mut Window, cx: &mut App) -> AnyV
     )
 }
 
-/// The sample file a merge left two conflicts in, after the first one's sides got `answers`.
+/// The sample file a merge left two conflicts in, inline, after the first one's sides got
+/// `answers`.
 fn conflicted(
     answers: &'static [(ConflictSide, Answer)],
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    open(
-        HARBOR_ROOT,
-        CONFLICTED_SAMPLE,
-        Mode::File,
-        Source::Uncommitted,
-        move |editor, _, _, cx| {
-            editor.set_conflicted(true, cx);
-            for &(side, answer) in answers {
-                editor.answer(0, side, answer, cx);
-            }
-        },
-        window,
-        cx,
-    )
+    let editor = panes(answers, window, cx);
+    CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
+    editor
 }
 
-/// [`conflicted`] with the file's two sides read, so it opens in three panes.
+/// [`conflicted`], in three panes.
 fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &mut App) -> AnyView {
     open(
         HARBOR_ROOT,

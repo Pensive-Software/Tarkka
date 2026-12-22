@@ -263,9 +263,11 @@ pub enum Prompts {
     Never,
 }
 
-/// A conflicted file as each branch has it.
+/// A conflicted file as each branch has it, and as both started from it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConflictSides {
+    /// Missing when both branches added the file.
+    pub base: Version,
     /// The branch that was checked out. Missing when it deleted the file.
     pub ours: Version,
     /// The branch coming in. Missing when it deleted the file.

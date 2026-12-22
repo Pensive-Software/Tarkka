@@ -49,11 +49,9 @@ fn a_write_goes_ahead_as_the_table_says(
         "what {state:?} has left to finish"
     );
     let sides = backend.conflict_sides(worktree, Trusted, Path::new("f.txt"));
-    let read = sides.ok().map(|sides| (sides.ours, sides.theirs));
+    let read = sides.ok().map(|it| [it.base, it.ours, it.theirs]);
     let text = |text: &str| Version::Text(text.into());
-    let sides = state
-        .sides()
-        .map(|(ours, theirs)| (text(ours), text(theirs)));
+    let sides = state.sides().map(|sides| sides.map(text));
     assert_eq!(read, sides, "{state:?}'s conflict");
     let detached = repository.worktrees[0].branch.is_none();
     // Git detaches HEAD for as long as a rebase runs.

@@ -18,8 +18,8 @@ use gpui::SharedString;
 use super::{
     DOTFILES, GLYPH_UI, HARBOR, LANTERN, TARKKA, ZED,
     fake_git::{
-        Described, FakeWorktree, Recorded, SAMPLE_PROJECT_FILE, SAMPLE_PROJECT_THEME,
-        SAMPLE_THEME_FILE, set,
+        ConflictStages, Described, FakeWorktree, Recorded, SAMPLE_PROJECT_FILE,
+        SAMPLE_PROJECT_THEME, SAMPLE_THEME_FILE, set,
     },
 };
 use crate::{
@@ -63,6 +63,13 @@ pub(crate) fn editor_sample(worktree: &Path, path: &Path) -> Option<(Version, Ve
 /// Leaves tarkka's main worktree `state` as popping its newest stash does, which stops on a
 /// conflict in palette.rs.
 pub(crate) fn pop_conflicting_stash(state: &mut FakeWorktree) {
+    let kept = POPPED_PALETTE_ROW.iter().filter(|(mark, _)| *mark == ' ');
+    let stashed_on: Vec<_> = kept
+        .map(|&(_, line)| match line {
+            "            .h(px(28.))" => "            .h(px(32.))",
+            line => line,
+        })
+        .collect();
     file(
         "crates/components/src/palette.rs",
         FileStatus::Conflicted,
@@ -71,6 +78,7 @@ pub(crate) fn pop_conflicting_stash(state: &mut FakeWorktree) {
     )
     .symbol(SymbolKind::Function, "PaletteRow::render", (5, 0))
     .lines(POPPED_PALETTE_ROW)
+    .merge_base(&stashed_on)
     .apply(state);
 }
 
@@ -235,9 +243,17 @@ struct Sample {
     versions: (Version, Version),
     /// What the index has of a partly staged file: its first changed line.
     partly_staged: Option<Version>,
+    /// What both sides of a conflicted file started from.
+    merge_base: Version,
 }
 
 impl Sample {
+    /// Says the `lines` both sides of a conflicted file started from.
+    fn merge_base(mut self, lines: &[&str]) -> Self {
+        self.merge_base = Version::Text(lines.iter().map(|line| format!("{line}\n")).collect());
+        self
+    }
+
     fn old_path(&self) -> &Path {
         self.change
             .renamed_from
@@ -268,7 +284,11 @@ impl Sample {
         }
         if let (true, Version::Text(merged)) = (self.change.is_conflicted(), new) {
             let theirs = crate::taking(&merged.as_str().into(), crate::ConflictSide::Theirs);
-            state.conflicts.insert(path.clone(), Version::Text(theirs));
+            let left = ConflictStages {
+                base: self.merge_base,
+                theirs: Version::Text(theirs),
+            };
+            state.conflicts.insert(path.clone(), left);
         }
         state.described.push(Described {
             change: self.change,
@@ -837,6 +857,7 @@ impl Build for FileChange {
             change: self,
             versions,
             partly_staged,
+            merge_base: Version::Missing,
         }
     }
 }

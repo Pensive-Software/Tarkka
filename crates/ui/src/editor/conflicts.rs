@@ -101,6 +101,11 @@ impl Conflicts {
         self.waiting.iter().find(|it| it.conflict == *bytes)
     }
 
+    /// Whether `side` of the `conflict`th was dismissed.
+    pub(crate) fn dismissed(&self, conflict: usize, side: ConflictSide) -> bool {
+        self.answer(conflict, side) == Some(Answer::Dismissed)
+    }
+
     /// The conflict `line` is in, a marker line or a side's.
     fn at(&self, line: usize) -> Option<&Conflict> {
         let after = self

@@ -1,6 +1,7 @@
 use model::ChangedLines;
 
 use super::*;
+use crate::editor::side_lines::Sided;
 
 /// Line 10 of 100 replaced by one line.
 fn one_change() -> LineDiff {
@@ -122,12 +123,13 @@ fn a_diff_longer_than_the_text_is_clamped() {
 
 /// Line 2 of 60 changed, then a conflict on lines 40 to 45 that the diff sees as two added
 /// markers, a replaced line and an added marker.
-fn conflicted() -> (LineDiff, Vec<Conflict>) {
+fn conflicted() -> (LineDiff, Vec<SidedConflict>) {
     let mut lines = vec!["line"; 60];
     lines[40] = "<<<<<<< HEAD";
     lines[42] = "=======";
     lines[45] = ">>>>>>> side";
-    let conflicts = model::conflicts(&model::Rope::from_str(&lines.join("\n")));
+    let text = model::Rope::from_str(&lines.join("\n"));
+    let conflicts = Sided::new(&text, &model::conflicts(&text), None, None).conflicts;
     let changed = |old: Range<usize>, new: Range<usize>| ChangedLines { old, new };
     let changes = vec![
         changed(2..3, 2..3),
@@ -143,7 +145,12 @@ fn a_conflict_shows_as_its_sides_between_labels() {
     let (diff, conflicts) = conflicted();
     let rows = rows(&diff, 60, Mode::File, &[], None, &conflicts);
     let sided = |line, side| Row::Sided {
-        line,
+        line: SideLine::Own {
+            line,
+            in_file: None,
+            added: false,
+            pair: None,
+        },
         conflict: 0,
         side,
     };

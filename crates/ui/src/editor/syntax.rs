@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use gpui::{App, Entity, Hsla, WeakEntity};
-use model::{Document, DocumentSide, SyntaxViewport, TokenRole, TokenSpan};
+use model::{ConflictSide, Document, DocumentSide, SyntaxViewport, TokenRole, TokenSpan};
 use theme::SyntaxColors;
 
 use super::{Editor, Row, display_line::local_range};
@@ -60,7 +60,7 @@ impl Editor {
         });
     }
 
-    /// What the editor's document and the three panes' sides should be asked for.
+    /// What the editor's document and those of a conflict's sides should be asked for.
     fn syntax_wanted(&self, cx: &App) -> Vec<SyntaxRequest> {
         let own = self.document.clone().map(|document| SyntaxRequest {
             document,
@@ -68,13 +68,21 @@ impl Editor {
             syntax: self.syntax_requests(cx),
             analysis: self.language_server_request(cx),
         });
+        let in_view = self.rows_in_view(self.rows.len());
+        let lines = |file, rows| self.conflict_lines_of(file, rows);
         own.into_iter()
-            .chain(
-                self.panes
-                    .syntax_request(|rows| self.rows_in_view(rows), cx),
-            )
+            .chain(self.panes.syntax_requests(lines, in_view, cx))
             .filter(SyntaxRequest::asks)
             .collect()
+    }
+
+    /// The lines of `file`, a side's or what both sides started from, that `rows` show.
+    fn conflict_lines_of(&self, file: ConflictSide, rows: Range<usize>) -> Vec<usize> {
+        let inline = self.rows[rows.clone()].iter().filter_map(|row| match row {
+            Row::Sided { line, side, .. } => line.of(file, *side),
+            _ => None,
+        });
+        inline.chain(self.panes.lines_beside(file, rows)).collect()
     }
 
     /// The rows in view among the first `rows`, and those with [`PREFETCH_ROWS`] more each way.
@@ -108,7 +116,7 @@ impl Editor {
         let document = self.document.as_ref()?.read(cx);
         let (visible, around) = self.rows_in_view(self.rows.len())?;
         let covering = |rows: Range<usize>| {
-            let ranges = source_ranges(document, DocumentSide::New, &self.rows[rows], &[]);
+            let ranges = source_ranges(document, DocumentSide::New, &self.rows[rows]);
             Some(ranges.first()?.start..ranges.last()?.end)
         };
         let shown = covering(visible)?;
@@ -128,13 +136,7 @@ impl Editor {
         [DocumentSide::Base, DocumentSide::New]
             .into_iter()
             .filter_map(|side| {
-                let ranges = |rows: Range<usize>| {
-                    let beside = match side {
-                        DocumentSide::New => self.panes.merged_lines_beside(rows.clone()),
-                        DocumentSide::Base => Vec::new(),
-                    };
-                    source_ranges(document, side, &self.rows[rows], &beside)
-                };
+                let ranges = |rows: Range<usize>| source_ranges(document, side, &self.rows[rows]);
                 let shown = ranges(visible.clone());
                 if !document.syntax_viewport_needs(&self.syntax_viewport, side, &shown) {
                     return None;
@@ -150,21 +152,14 @@ impl Editor {
     }
 }
 
-/// The bytes of `side` that `rows` show, in order, and for the new side those of the `beside`
-/// lines too, which the three panes' sides show.
-fn source_ranges(
-    document: &Document,
-    side: DocumentSide,
-    rows: &[Row],
-    beside: &[usize],
-) -> Vec<Range<usize>> {
+/// The bytes of `side` that `rows` show, in order.
+fn source_ranges(document: &Document, side: DocumentSide, rows: &[Row]) -> Vec<Range<usize>> {
     let text = document.side_text(side);
     let lines = rows.iter().filter_map(|row| match (side, row) {
-        (DocumentSide::Base, Row::Removed { line, .. })
-        | (DocumentSide::New, Row::Line { line, .. } | Row::Sided { line, .. }) => Some(*line),
+        (DocumentSide::Base, Row::Removed { line, .. }) => Some(*line),
+        (DocumentSide::New, row) => row.text_line(),
         _ => None,
     });
-    let lines = lines.chain(beside.iter().copied());
     coalesced(lines.filter_map(|line| line_bytes(text, line)).collect())
 }
 

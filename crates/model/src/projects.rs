@@ -24,6 +24,7 @@ use std::{
 pub use amend::Amended;
 use anyhow::Result;
 use changes::ChangesRead;
+pub use conflicts::ConflictDocuments;
 pub use discard::Discarded;
 pub use documents::{Opened, Opening};
 use futures::future::Shared;

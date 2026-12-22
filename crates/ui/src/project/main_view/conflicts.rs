@@ -108,8 +108,8 @@ impl MainView {
         Some(controls.into_any_element())
     }
 
-    /// Reads the selected file's two sides for the editor's three panes, once for as long as
-    /// it's the conflicted file that shows. Otherwise the editor has none.
+    /// Reads the selected file's sides for the editor to show, once for as long as it's the
+    /// conflicted file that shows. Otherwise the editor has none.
     pub(in crate::project) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
         let wanted = self.selected().cloned().filter(|_| wanted);
         if self.half.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
