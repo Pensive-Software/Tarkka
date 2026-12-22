@@ -27,7 +27,7 @@ use crate::{
     Version, Worktree, WorktreeFiles, clock,
 };
 use worktree::git_order;
-pub(super) use worktree::{Described, FakeWorktree, Recorded, SetAside, set};
+pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
 pub(crate) const SAMPLE_PROJECT_FILE: &str = r#"[[run]]
@@ -150,15 +150,21 @@ impl FakeGit {
             "    max_entries: usize,",
             "}",
         ]);
+        let unmerged = |base: &Version, theirs| ConflictStages {
+            base: base.clone(),
+            theirs,
+        };
         self.in_worktree(root, |state| {
             let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
             for tree in [&mut state.head, &mut state.index, &mut state.disk] {
                 tree.insert(deleted_on_theirs.clone(), ours.clone());
             }
-            state.conflicts.insert(deleted_on_theirs, Version::Missing);
+            let left = unmerged(&ours, Version::Missing);
+            state.conflicts.insert(deleted_on_theirs, left);
             let deleted_on_ours = PathBuf::from(super::DELETED_ON_OURS);
             state.disk.insert(deleted_on_ours.clone(), theirs.clone());
-            state.conflicts.insert(deleted_on_ours, theirs);
+            let left = unmerged(&theirs, theirs.clone());
+            state.conflicts.insert(deleted_on_ours, left);
             Ok(())
         })
         .expect("a sample repository");
@@ -643,11 +649,12 @@ impl GitBackend for FakeGit {
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
         self.note_read(worktree, Some(path), trust);
         self.in_worktree(worktree, |state| {
-            let Some(theirs) = state.conflicts.get(path) else {
+            let Some(ConflictStages { base, theirs }) = state.conflicts.get(path) else {
                 bail!("{} has no conflict in the index", path.display());
             };
             let ours = state.head.get(path).cloned();
             Ok(ConflictSides {
+                base: base.clone(),
                 ours: ours.unwrap_or(Version::Missing),
                 theirs: theirs.clone(),
             })

@@ -83,8 +83,18 @@ impl MainView {
     }
 
     /// Delete's first press: it asks when deleting would lose work Git has no copy of, and
-    /// otherwise deletes.
+    /// otherwise deletes. Trust comes before the question, which asks about the file as it is by
+    /// then.
     pub fn press_delete(&mut self, cx: &mut Context<Self>) {
+        let trusted = self.worktree.trusted_or_ask(cx, |this, _, cx| {
+            // Something else may have settled the file since.
+            if this.half.editor.read(cx).deleted_side(cx).is_some() {
+                this.press_delete(cx)
+            }
+        });
+        if !trusted {
+            return;
+        }
         if self.half.editor.read(cx).deleting_loses_work(cx) {
             self.half.delete_file = ConfirmState::Armed;
             cx.notify();
@@ -109,9 +119,6 @@ impl MainView {
         let Some(key) = self.selected().cloned() else {
             return;
         };
-        if !self.worktree.trusted_or_ask(cx) {
-            return;
-        }
         let next = self.conflicted_file(&key.path, ConflictStep::Next, cx);
         // Auto-save mustn't write the file back while Git deletes it.
         let document = self.half.editor.read(cx).document().cloned();

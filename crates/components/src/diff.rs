@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Bounds, Div, Hsla, Pixels, TransformationMatrix, Window, canvas, div, point,
     prelude::*, size,
 };
-use theme::{ActiveTheme, ThemeColors, dp};
+use theme::{ActiveTheme, Dp, ThemeColors, dp};
 
 use crate::IconName;
 
@@ -17,8 +17,6 @@ pub enum LineKind {
     Context,
     Added,
     Removed,
-    /// On one side of a conflict.
-    Conflict,
 }
 
 impl LineKind {
@@ -27,7 +25,6 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added),
             LineKind::Removed => Some(colors.diff_removed),
-            LineKind::Conflict => Some(colors.diff_modified),
             LineKind::Context => None,
         }
     }
@@ -37,7 +34,7 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added_line),
             LineKind::Removed => Some(colors.diff_removed_line),
-            LineKind::Context | LineKind::Conflict => None,
+            LineKind::Context => None,
         }
     }
 
@@ -46,7 +43,7 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added_word),
             LineKind::Removed => Some(colors.diff_removed_word),
-            LineKind::Context | LineKind::Conflict => None,
+            LineKind::Context => None,
         }
     }
 }
@@ -58,7 +55,7 @@ pub(crate) fn number_column(narrow: bool) -> Div {
     if narrow {
         column.w(dp(30.)).pr(dp(6.))
     } else {
-        column.w(dp(44.)).pr_2()
+        column.w(NUMBER).pr_2()
     }
 }
 
@@ -66,7 +63,7 @@ pub(crate) fn number_column(narrow: bool) -> Div {
 pub(crate) fn edge_bar(hue: Option<Hsla>) -> Div {
     div()
         .flex_none()
-        .w(dp(2.))
+        .w(BAR)
         .when_some(hue, |bar, hue| bar.bg(hue))
 }
 
@@ -78,21 +75,30 @@ pub struct DiffRow {
     kind: LineKind,
     number: Option<usize>,
     narrow: bool,
-    grow: bool,
     marks: bool,
     caret: bool,
+    current: bool,
     content: AnyElement,
 }
 
+/// The number column's width, the edge bar's and the room before the content, in a row that isn't
+/// narrow.
+const NUMBER: Dp = dp(44.);
+const BAR: Dp = dp(2.);
+const LEAD: Dp = dp(12.);
+
 impl DiffRow {
+    /// Where a row's content starts, from its left edge.
+    pub const CONTENT_START: Dp = dp(NUMBER.0 + BAR.0 + LEAD.0);
+
     pub fn new(kind: LineKind, number: Option<usize>, content: impl IntoElement) -> Self {
         Self {
             kind,
             number,
             narrow: false,
-            grow: false,
             marks: false,
             caret: false,
+            current: false,
             content: content.into_any_element(),
         }
     }
@@ -101,12 +107,6 @@ impl DiffRow {
     /// several panes side by side.
     pub fn narrow(mut self, narrow: bool) -> Self {
         self.narrow = narrow;
-        self
-    }
-
-    /// Takes the height left in the column it's in, with its bar and fill running down it.
-    pub fn grow(mut self, grow: bool) -> Self {
-        self.grow = grow;
         self
     }
 
@@ -119,6 +119,12 @@ impl DiffRow {
     /// Whether the caret is on this row, which tests find as `caret-line:{number}`.
     pub fn caret(mut self, caret: bool) -> Self {
         self.caret = caret;
+        self
+    }
+
+    /// A bright bar down the row's left edge, for the lines of the change being read.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
         self
     }
 }
@@ -166,13 +172,13 @@ impl RenderOnce for DiffRow {
         });
         let number = self.number;
         div()
+            .relative()
             .flex()
             .w_full()
             .min_h(line_height)
             .when(self.caret, |row| {
                 row.debug_selector(move || format!("caret-line:{}", number.unwrap_or_default()))
             })
-            .when(self.grow, |row| row.flex_1())
             .child(
                 number_column(self.narrow)
                     .flex()
@@ -190,11 +196,22 @@ impl RenderOnce for DiffRow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when_else(self.narrow, |code| code.pl(dp(10.)), |code| code.pl_3())
+                    .when_else(self.narrow, |code| code.pl(dp(10.)), |code| code.pl(LEAD))
                     .overflow_hidden()
                     .when_some(fill, |code, fill| code.bg(fill))
                     .child(self.content),
             )
+            .when(self.current, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(dp(3.))
+                        .bg(colors.text_strong),
+                )
+            })
     }
 }
 

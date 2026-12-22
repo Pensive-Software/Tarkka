@@ -456,6 +456,7 @@ fn conflict_sides_read_a_nested_spaced_path_and_fail_for_a_clean_file() {
 
     let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new(file));
     let sides = sides.unwrap();
+    assert_eq!(sides.base, Version::Text("a\n".into()));
     assert_eq!(sides.ours, Version::Text("main\n".into()));
     assert_eq!(sides.theirs, Version::Missing);
     let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));
@@ -1406,6 +1407,25 @@ fn a_rebase_that_stops_says_how_far_it_got_and_goes_on_or_back() {
     let changes = repo.changes();
     assert!(changes.rebasing().is_none() && changes.uncommitted.is_empty());
     assert_eq!(titles(&repo), ["ours", "theirs", "first"]);
+}
+
+#[test]
+fn a_rebase_names_the_branch_it_goes_onto_whatever_heads_point_there() {
+    let (cli, repo) = (GitCli::from_env(), diverged(true));
+    // Git 2.48 and newer fetch the remote's HEAD when there's none, and older Git doesn't.
+    repo.run(&["config", "remote.origin.followRemoteHEAD", "never"]);
+    repo.run(&["update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD"]);
+    let pulled = cli.pull_with(&repo.path(), Trust::Trusted, Reconcile::Rebase);
+    assert_eq!(pulled.unwrap(), Merged::Conflicted);
+    let onto = || repo.changes().rebasing().unwrap().onto.clone();
+    assert_eq!(onto(), "origin/main");
+    repo.run(&["remote", "set-head", "origin", "main"]);
+    assert_eq!(onto(), "origin/main");
+    // With no remote branch there, a local one names it.
+    repo.run(&["branch", "--no-track", "upstream", "origin/main"]);
+    repo.run(&["update-ref", "--no-deref", "-d", "refs/remotes/origin/HEAD"]);
+    repo.run(&["update-ref", "-d", "refs/remotes/origin/main"]);
+    assert_eq!(onto(), "upstream");
 }
 
 #[test]

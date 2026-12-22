@@ -1,11 +1,11 @@
 //! How notices look: as a tooltip on the control they're about, as toasts in the window's
 //! corner, and as the list the badge opens.
 
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use components::{NoticeList, NoticeRow, Tag, Toast, Tone, Tooltip};
-use gpui::{App, Context, Entity, Subscription, Task, Window, div, prelude::*};
-use model::{Notice, Notices, Origin, Severity};
+use gpui::{App, Context, Entity, Subscription, Window, div, prelude::*};
+use model::{Countdown, Notice, Notices, Origin, Severity};
 use settings::{AnySetting, Category, Choice, Control, Page, Setting, Settings};
 use theme::{ActiveTheme, dp};
 
@@ -63,25 +63,14 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(Page::new(&CATEGORY, "Toasts"), settings, cx);
 }
 
-/// A toast on screen, and how much of its time is left.
+/// A toast on screen, and how much of its time is left. It drains unless the pointer holds it.
 struct Shown {
     id: u64,
     notice: Notice,
-    left: Duration,
-    /// While it drains: when it started to, and the task that folds it once `left` runs out.
-    draining: Option<(SystemTime, Task<()>)>,
+    countdown: Countdown,
 }
 
 impl Shown {
-    fn left_at(&self, now: SystemTime) -> Duration {
-        match &self.draining {
-            Some((since, _)) => self
-                .left
-                .saturating_sub(now.duration_since(*since).unwrap_or_default()),
-            None => self.left,
-        }
-    }
-
     /// Only an error folds into the badge, so only an error shows the time left until it does.
     fn shows_timer(&self) -> bool {
         self.notice.severity == Severity::Error
@@ -104,7 +93,7 @@ impl NoticeOverlay {
         });
         // A window that closes with a toast under the pointer never sees the pointer leave.
         let release = cx.on_release(|this, cx| {
-            let paused = this.toasts.iter().filter(|shown| shown.draining.is_none());
+            let paused = this.toasts.iter().filter(|shown| shown.countdown.held());
             let ids: Vec<u64> = paused.map(|shown| shown.id).collect();
             this.notices.update(cx, |notices, cx| {
                 for id in ids {
@@ -149,8 +138,7 @@ impl NoticeOverlay {
                 self.toasts.push(Shown {
                     id,
                     notice,
-                    left: total,
-                    draining: None,
+                    countdown: Countdown::new(total),
                 });
                 self.drain(id, cx);
             }
@@ -163,34 +151,28 @@ impl NoticeOverlay {
     }
 
     fn drain(&mut self, id: u64, cx: &mut Context<Self>) {
-        let now = self.notices.read(cx).now();
         let Some(shown) = self.toasts.iter_mut().find(|shown| shown.id == id) else {
             return;
         };
-        let left = shown.left;
-        let notices = self.notices.clone();
-        let fold = cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(left).await;
-            notices.update(cx, |notices, cx| notices.expire(id, cx));
+        (shown.countdown).run(cx, move |this, cx| {
+            this.notices
+                .update(cx, |notices, cx| notices.expire(id, cx))
         });
-        shown.draining = Some((now, fold));
     }
 
     /// Holds a toast while the pointer is on it, in every window, and lets it drain again when
     /// the pointer leaves.
     fn hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
-        let now = self.notices.read(cx).now();
         let Some(shown) = self.toasts.iter_mut().find(|shown| shown.id == id) else {
             return;
         };
-        // Draining means not held, so a repeated hover event changes nothing.
-        match (hovered, shown.draining.is_some()) {
-            (true, true) => {
-                shown.left = shown.left_at(now);
-                shown.draining = None;
+        // Held means not draining, so a repeated hover event changes nothing.
+        match (hovered, shown.countdown.held()) {
+            (true, false) => {
+                shown.countdown.hold(cx);
                 self.notices.update(cx, |notices, _| notices.pause(id));
             }
-            (false, false) => {
+            (false, true) => {
                 self.notices.update(cx, |notices, _| notices.resume(id));
                 self.drain(id, cx);
             }
@@ -199,13 +181,7 @@ impl NoticeOverlay {
         cx.notify();
     }
 
-    fn toast(
-        &self,
-        shown: &Shown,
-        total: Duration,
-        now: SystemTime,
-        cx: &mut Context<Self>,
-    ) -> Toast {
+    fn toast(&self, shown: &Shown, total: Duration, cx: &mut Context<Self>) -> Toast {
         let id = shown.id;
         let notice = &shown.notice;
         let toast = Toast::new(
@@ -228,8 +204,8 @@ impl NoticeOverlay {
         if !shown.shows_timer() {
             return toast;
         }
-        let left = shown.left_at(now).as_secs_f32() / total.as_secs_f32().max(f32::EPSILON);
-        toast.timer(left.min(1.))
+        let countdown = &shown.countdown;
+        toast.timer(total, countdown.left(), countdown.running_since())
     }
 
     fn list(&self, cx: &mut Context<Self>) -> NoticeList {
@@ -266,8 +242,7 @@ impl NoticeOverlay {
 }
 
 /// Toasts drop in under the title bar at the top right. The list opens under the badge, and
-/// hides the toasts while it's open. A draining timer is drawn from the notices' clock each
-/// frame, so a mock that fixes that clock draws the same line every time.
+/// hides the toasts while it's open.
 impl Render for NoticeOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title_bar = cx.density().row_height + dp(12.);
@@ -282,15 +257,10 @@ impl Render for NoticeOverlay {
         if self.list_open {
             return corner.top(title_bar + dp(4.)).child(self.list(cx));
         }
-        let draining = |shown: &Shown| shown.shows_timer() && shown.draining.is_some();
-        if self.toasts.iter().any(draining) {
-            window.request_animation_frame();
-        }
-        let now = self.notices.read(cx).now();
         let toasts: Vec<Toast> = self
             .toasts
             .iter()
-            .map(|shown| self.toast(shown, total, now, cx))
+            .map(|shown| self.toast(shown, total, cx))
             .collect();
         corner.top(title_bar + dp(12.)).children(toasts)
     }

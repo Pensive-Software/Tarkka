@@ -4,8 +4,10 @@
 use std::ops::Range;
 
 use components::IconName;
-use model::{Conflict, ConflictSide, LineDiff};
+use model::{ConflictSide, LineDiff};
 use strum::VariantArray;
+
+use super::side_lines::{SIDES, SideLine, SidedConflict};
 
 /// Unchanged lines kept around each change in Changes mode.
 const CONTEXT: usize = 3;
@@ -60,20 +62,23 @@ pub(crate) enum Row {
         down: bool,
         up: bool,
     },
-    /// A line of the text on one side of a conflict, the `conflict`th in the text.
+    /// A line one side of a conflict shows, the `conflict`th that does. It's `live` when `line`
+    /// counts the text's lines, and otherwise counts them with no conflict settled.
     Sided {
-        line: usize,
+        line: SideLine,
+        live: bool,
         conflict: usize,
         side: ConflictSide,
     },
     /// The label over a side of a conflict, where the marker line that starts the side is.
     SideLabel { conflict: usize, side: ConflictSide },
-    /// The edge under a conflict, where its closing marker line is.
-    ConflictEnd,
+    /// The edge under a conflict, whose last side is `side`.
+    ConflictEnd { conflict: usize, side: ConflictSide },
     /// In the three panes, a row the result has no line on, beside one a side has alone.
     Gap,
-    /// In the three panes, the `nth` row of an unsettled conflict, which the result shows as a
-    /// band in place of its lines.
+    /// In the three panes, the bar over a conflict.
+    Bar { conflict: usize },
+    /// In the three panes, the `nth` row under a conflict's bar, where the text has no line.
     Band { conflict: usize, nth: usize },
 }
 
@@ -81,7 +86,12 @@ impl Row {
     /// The text line a cursor can sit on, if the row is one.
     pub(crate) fn text_line(&self) -> Option<usize> {
         match self {
-            Row::Line { line, .. } | Row::Sided { line, .. } => Some(*line),
+            Row::Line { line, .. }
+            | Row::Sided {
+                line: SideLine::Own { line, .. },
+                live: true,
+                ..
+            } => Some(*line),
             _ => None,
         }
     }
@@ -105,15 +115,15 @@ impl Row {
 
 /// The rows for a text of `line_count` lines whose changes are `diff`. In Changes mode, lines in
 /// `revealed` and the cursor's line stay unfolded too. The diff may lag the text, so its ranges
-/// are clamped to it. Outside Plain mode, each of the text's `conflicts` shows as its sides, which
-/// never fold.
+/// are clamped to it. Outside Plain mode, each of the `conflicts` shows as its sides, which never
+/// fold.
 pub(crate) fn rows(
     diff: &LineDiff,
     line_count: usize,
     mode: Mode,
     revealed: &[Range<usize>],
     cursor: Option<usize>,
-    conflicts: &[Conflict],
+    conflicts: &[SidedConflict],
 ) -> Vec<Row> {
     let unchanged = |line| Row::Line {
         line,
@@ -126,7 +136,11 @@ pub(crate) fn rows(
     let unfolded: Vec<_> = revealed
         .iter()
         .cloned()
-        .chain(conflicts.iter().map(Conflict::lines))
+        .chain(conflicts.iter().map(|it| {
+            // One that left nothing shows over the line after it.
+            let lines = &it.framed.lines;
+            lines.start..lines.end.max(lines.start + 1)
+        }))
         .collect();
     let revealed = unfolded.as_slice();
     let mut rows = Vec::new();
@@ -147,7 +161,8 @@ pub(crate) fn rows(
             cursor,
         };
         unchanged_run(&mut rows, gap, &shown);
-        for (offset, line) in change.old.clone().enumerate() {
+        let old = change.old.clone().enumerate();
+        for (offset, line) in old.filter(|_| !in_conflict(conflicts, new.start)) {
             rows.push(Row::Removed {
                 line,
                 pair: (offset < new.len()).then(|| new.start + offset),
@@ -173,53 +188,91 @@ pub(crate) fn rows(
     frame_conflicts(rows, conflicts)
 }
 
-/// Turns the lines of each conflict into its sides: a label where each marker line is, the
-/// sides' lines between them, and an edge where the closing marker is. What the diff removed
-/// inside a conflict doesn't show, since the sides are what there is to read.
-fn frame_conflicts(rows: Vec<Row>, conflicts: &[Conflict]) -> Vec<Row> {
-    if conflicts.is_empty() {
-        return rows;
-    }
+/// Whether the sides of a conflict stand in for what the diff removed before `line` of the text:
+/// inside one, or where a settled one starts or ends.
+fn in_conflict(conflicts: &[SidedConflict], line: usize) -> bool {
+    conflicts.iter().any(|it| {
+        let Range { start, end } = it.framed.lines;
+        match it.framed.landed {
+            Some(_) => (start..=end).contains(&line),
+            None => start < line && line < end,
+        }
+    })
+}
+
+/// Puts each conflict's sides in place of its lines.
+fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
     let mut framed = Vec::with_capacity(rows.len());
-    let mut index = 0;
-    let mut inside = false;
+    let mut conflicts = conflicts.iter().enumerate().peekable();
+    let mut covered = 0;
     for row in rows {
-        let line = match row {
-            Row::Line { line, .. } => line,
-            Row::Removed { .. } if inside => continue,
-            row => {
-                framed.push(row);
+        if let Row::Line { line, .. } = row {
+            while let Some((index, sided)) =
+                conflicts.next_if(|(_, it)| it.framed.lines.start <= line)
+            {
+                push_sides(&mut framed, index, sided);
+                covered = sided.framed.lines.end;
+            }
+            if line < covered {
                 continue;
             }
-        };
-        while conflicts
-            .get(index)
-            .is_some_and(|conflict| conflict.lines().end <= line)
-        {
-            index += 1;
         }
-        let Some(conflict) = conflicts
-            .get(index)
-            .filter(|conflict| conflict.lines().contains(&line))
-        else {
-            framed.push(row);
-            continue;
-        };
-        inside = line != conflict.end();
-        framed.push(match (conflict.side_of(line), conflict.marker_of(line)) {
-            (Some(side), _) => Row::Sided {
-                line,
-                conflict: index,
-                side,
-            },
-            (None, Some(side)) => Row::SideLabel {
-                conflict: index,
-                side,
-            },
-            (None, None) => Row::ConflictEnd,
-        });
+        framed.push(row);
+    }
+    for (index, sided) in conflicts {
+        push_sides(&mut framed, index, sided);
     }
     framed
+}
+
+/// Pushes the `index`th conflict as its sides: a label over each one, its lines, and an edge under
+/// the last. Once it's settled, the sides go in the order their lines have in the text.
+fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
+    let SidedConflict {
+        framed,
+        sides,
+        kept,
+    } = sided;
+    let conflict = &framed.conflict;
+    let (ours, base, theirs) = (ConflictSide::Ours, ConflictSide::Base, ConflictSide::Theirs);
+    let order = match &framed.landed {
+        None if conflict.marker(base).is_some() => vec![ours, base, theirs],
+        Some([Some(ours_at), Some(theirs_at)]) if theirs_at.start < ours_at.start => {
+            vec![theirs, ours]
+        }
+        _ => vec![ours, theirs],
+    };
+    let last = order[order.len() - 1];
+    for side in order {
+        rows.push(Row::SideLabel {
+            conflict: index,
+            side,
+        });
+        let line = |live| {
+            move |line| Row::Sided {
+                line,
+                live,
+                conflict: index,
+                side,
+            }
+        };
+        let Some(nth) = SIDES.iter().position(|it| *it == side) else {
+            let lines = conflict.side(side).map(|line| {
+                let line = line - conflict.lines().start + framed.lines.start;
+                SideLine::plain(line)
+            });
+            rows.extend(lines.map(line(true)));
+            continue;
+        };
+        match &kept[nth] {
+            Some(kept) => rows.extend(kept.iter().copied().map(line(true))),
+            None => rows.extend(sides[nth].iter().copied().map(line(false))),
+        }
+    }
+    rows.push(Row::ConflictEnd {
+        conflict: index,
+        side: last,
+    });
 }
 
 /// Which unchanged lines in a run show.

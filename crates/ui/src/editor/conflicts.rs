@@ -1,6 +1,6 @@
-//! The conflicts in the editor's text: the side of each that has its answer while the other
-//! waits for one, settling a conflict once both do, stepping from one to the next, and keeping
-//! the cursor and edits off the marker lines.
+//! The conflicts in the editor's text, waiting for their answers or settled: giving a side its
+//! answer or taking it back, stepping from one to the next, and keeping the cursor and edits off
+//! the marker lines.
 
 use std::ops::Range;
 
@@ -8,7 +8,13 @@ use components::Answer;
 use gpui::{App, Context, EventEmitter, Window, actions};
 use model::{Conflict, ConflictSide, Rope, conflicts};
 
-use super::{Editor, Mode, pane_view::Landing, rows::Row};
+use super::{
+    Editor, Mode,
+    given::{Given, Settled},
+    pane_view::Landing,
+    rows::Row,
+    side_lines::SIDES,
+};
 use crate::text_editing::movement;
 
 actions!(editor, [NextConflict, PreviousConflict]);
@@ -26,23 +32,35 @@ pub struct ConflictsPassed(pub ConflictStep);
 
 impl EventEmitter<ConflictsPassed> for Editor {}
 
-/// The first answer a conflict got.
-struct Waiting {
-    /// The bytes the conflict covers, which say which conflict it is.
-    conflict: Range<usize>,
-    side: ConflictSide,
-    answer: Answer,
+/// A conflict as it shows, settled or not.
+#[derive(Clone, Debug)]
+pub(crate) struct Framed {
+    /// By its lines in [`Conflicts::unsettled`].
+    pub(crate) conflict: Conflict,
+    /// The lines of the text it covers, markers included until it's settled.
+    pub(crate) lines: Range<usize>,
+    /// The lines of the text each accepted side left, ours then theirs, once it's settled.
+    pub(crate) landed: Option<[Option<Range<usize>>; 2]>,
+    /// Which of the answers given is its.
+    given: Option<usize>,
 }
 
 #[derive(Default)]
 pub(crate) struct Conflicts {
     /// Whether Git has the file as conflicted. Marker lines in any other file are text of its own.
     conflicted: bool,
+    /// The ones left to settle.
     found: Vec<Conflict>,
-    /// The bytes each of `found` covers.
-    bytes: Vec<Range<usize>>,
-    /// At most one for a conflict, since its second answer settles it.
-    waiting: Vec<Waiting>,
+    /// Those and the settled ones, from the top.
+    framed: Vec<Framed>,
+    /// The text as it would be with none of them settled.
+    unsettled: Rope,
+    /// From the top, as `framed` is.
+    given: Vec<Given>,
+    /// What the edit about to happen leaves of the conflict it replaces, and its place in `given`.
+    arriving: Option<(usize, Given)>,
+    /// The revision of the text that edits have been followed to.
+    followed: usize,
     /// The conflict the last step between conflicts went to, until the cursor moves again.
     stepped_to: Option<usize>,
 }
@@ -52,9 +70,13 @@ impl Conflicts {
         self.conflicted
     }
 
-    /// Says whether Git has the file as conflicted, and returns whether that changed.
+    /// Says whether Git has the file as conflicted, and returns whether that changed. Once it
+    /// doesn't, as marking it resolved leaves it, there's nothing left to take back.
     fn set_conflicted(&mut self, conflicted: bool) -> bool {
         let changed = self.conflicted != conflicted;
+        if changed && !conflicted {
+            self.given.clear();
+        }
         self.conflicted = conflicted;
         changed
     }
@@ -64,44 +86,167 @@ impl Conflicts {
         self.stepped_to = None;
     }
 
-    /// Finds the conflicts in `text` again, or forgets them without one.
+    /// The answers given so far, and the revision of the text they're for.
+    pub(crate) fn given(&self) -> (usize, Vec<Given>) {
+        (self.followed, self.given.clone())
+    }
+
+    /// Conflicts with the answers from [`Self::given`], which only fit the text as it was then.
+    pub(crate) fn with_given((followed, given): (usize, Vec<Given>), revision: usize) -> Self {
+        Self {
+            given: if followed == revision {
+                given
+            } else {
+                Vec::new()
+            },
+            followed: revision,
+            ..Self::default()
+        }
+    }
+
+    /// Finds the conflicts in `text` again, or forgets them without one, though not their answers.
     pub(crate) fn find(&mut self, text: Option<&Rope>) {
         self.found = text.map(conflicts).unwrap_or_default();
-        let bytes = |conflict: &Conflict| bytes(text.expect("found in a text"), conflict.lines());
-        self.bytes = self.found.iter().map(bytes).collect();
-    }
-
-    /// Follows an edit that put `new` where `old` was, so each waiting answer stays with its
-    /// conflict. An edit inside a conflict changes what was answered for, so that answer goes.
-    pub(crate) fn follow(&mut self, old: &Range<usize>, new: &Range<usize>) {
-        self.waiting.retain_mut(|waiting| {
-            let conflict = &mut waiting.conflict;
-            if old.end <= conflict.start {
-                let moved = |offset: usize| offset - old.end + new.end;
-                *conflict = moved(conflict.start)..moved(conflict.end);
-                true
-            } else {
-                conflict.end <= old.start
+        self.framed = Vec::new();
+        let Some(text) = text else {
+            return;
+        };
+        let found: Vec<_> = (self.found.iter())
+            .map(|conflict| bytes(text, conflict.lines()))
+            .collect();
+        self.given.retain(|given| match given.settled {
+            Some(_) => {
+                let apart =
+                    |it: &Range<usize>| it.end <= given.bytes.start || given.bytes.end <= it.start;
+                given.covers_lines(text) && found.iter().all(apart)
             }
+            None => found.contains(&given.bytes),
         });
+        self.given
+            .sort_by_key(|given| (given.bytes.start, given.bytes.end));
+        let mut spans: Vec<_> = (self.given.iter().enumerate())
+            .filter(|(_, given)| given.settled.is_some())
+            .map(|(nth, given)| (given.bytes.clone(), Some(nth)))
+            .collect();
+        spans.extend(found.into_iter().map(|bytes| {
+            let given = self.given.iter().position(|it| it.bytes == bytes);
+            (bytes, given)
+        }));
+        spans.sort_by_key(|(bytes, _)| (bytes.start, bytes.end));
+
+        self.unsettled = text.clone();
+        for (bytes, given) in spans.iter().rev() {
+            let settled = given.and_then(|nth| self.given[nth].settled.as_ref());
+            if let Some(settled) = settled {
+                let chars = text.byte_to_char(bytes.start)..text.byte_to_char(bytes.end);
+                self.unsettled.remove(chars.clone());
+                self.unsettled.insert(chars.start, &settled.original);
+            }
+        }
+        let lines = |bytes: &Range<usize>| {
+            let end = text.byte_to_line(bytes.end);
+            // A last line without a line break is covered whole.
+            let partly = text.line_to_byte(end) < bytes.end;
+            text.byte_to_line(bytes.start)..end + usize::from(partly)
+        };
+        let unsettled = if spans.len() == self.found.len() {
+            self.found.clone()
+        } else {
+            conflicts(&self.unsettled)
+        };
+        self.framed = unsettled
+            .into_iter()
+            .zip(spans)
+            .map(|(conflict, (bytes, given))| {
+                let answers = given.map(|nth| &self.given[nth]);
+                let settled = answers.filter(|given| given.settled.is_some());
+                Framed {
+                    conflict,
+                    lines: lines(&bytes),
+                    landed: settled
+                        .map(|given| SIDES.map(|side| given.landed(side).as_ref().map(lines))),
+                    given,
+                }
+            })
+            .collect();
     }
 
+    /// Follows an edit that put `new` where `old` was and left the text at `revision`, so each
+    /// answer stays with its conflict. An edit that changes what was answered for forgets it. An
+    /// edit already followed is left out.
+    pub(crate) fn follow(&mut self, edits: &[(Range<usize>, Range<usize>)], revision: usize) {
+        if revision <= self.followed {
+            return;
+        }
+        self.followed = revision;
+        let arriving = self.arriving.take();
+        for (old, new) in edits {
+            let mut nth = 0;
+            self.given.retain_mut(|given| {
+                let above = arriving.as_ref().is_some_and(|(at, _)| *at <= nth);
+                nth += 1;
+                given.follow(old, new, above)
+            });
+        }
+        if let Some((at, given)) = arriving {
+            self.given.insert(at.min(self.given.len()), given);
+        }
+    }
+
+    /// The conflicts left to settle.
     pub(crate) fn all(&self) -> &[Conflict] {
         &self.found
     }
 
-    /// The answer `side` of the `conflict`th has, if it's the one answered so far.
+    /// Every conflict that shows, the settled ones too.
+    pub(crate) fn framed(&self) -> &[Framed] {
+        &self.framed
+    }
+
+    /// The text as it would be with no conflict settled, whose lines [`Framed::conflict`] counts.
+    pub(crate) fn unsettled(&self) -> &Rope {
+        &self.unsettled
+    }
+
+    /// Which of those that show is the `nth` left to settle.
+    fn framed_at(&self, nth: usize) -> Option<usize> {
+        let mut waiting = (0..self.framed.len()).filter(|&at| self.framed[at].landed.is_none());
+        waiting.nth(nth)
+    }
+
+    /// The answer `side` of the `conflict`th that shows has.
     pub(crate) fn answer(&self, conflict: usize, side: ConflictSide) -> Option<Answer> {
-        let waiting = self.waiting(conflict)?;
-        (waiting.side == side).then_some(waiting.answer)
+        let given = self.framed.get(conflict)?.given?;
+        self.given[given].answer(side)
     }
 
-    fn waiting(&self, conflict: usize) -> Option<&Waiting> {
-        let bytes = self.bytes.get(conflict)?;
-        self.waiting.iter().find(|it| it.conflict == *bytes)
+    /// The sides of the `conflict`th that shows that were accepted, in the order they were.
+    pub(crate) fn accepted(&self, conflict: usize) -> impl Iterator<Item = ConflictSide> {
+        let given = self.framed.get(conflict).and_then(|it| it.given);
+        let answers = given.into_iter().flat_map(|nth| &self.given[nth].answers);
+        answers
+            .filter(|(_, answer)| *answer == Answer::Accepted)
+            .map(|(side, _)| *side)
     }
 
-    /// The conflict `line` is in, a marker line or a side's.
+    /// How the `conflict`th that shows came out: accepted when either side went into the result.
+    /// None until it's settled.
+    pub(crate) fn outcome(&self, conflict: usize) -> Option<Answer> {
+        self.framed.get(conflict)?.landed.as_ref()?;
+        let taken = self.accepted(conflict).next().is_some();
+        Some(if taken {
+            Answer::Accepted
+        } else {
+            Answer::Dismissed
+        })
+    }
+
+    /// Whether `side` of the `conflict`th that shows was dismissed.
+    pub(crate) fn dismissed(&self, conflict: usize, side: ConflictSide) -> bool {
+        self.answer(conflict, side) == Some(Answer::Dismissed)
+    }
+
+    /// The conflict left to settle that `line` is in, on a marker line or a side's.
     fn at(&self, line: usize) -> Option<&Conflict> {
         let after = self
             .found
@@ -110,7 +255,7 @@ impl Conflicts {
         conflict.lines().contains(&line).then_some(conflict)
     }
 
-    /// Whether `line` is in a conflict.
+    /// Whether `line` is in a conflict left to settle.
     pub(crate) fn holds(&self, line: usize) -> bool {
         self.at(line).is_some()
     }
@@ -121,39 +266,80 @@ impl Conflicts {
             .is_some_and(|conflict| conflict.side_of(line).is_none())
     }
 
-    /// Gives `side` of the `conflict`th its answer. The first one waits. The second settles the
-    /// conflict, and returns the edit that does it: the conflict's bytes, and the accepted sides
-    /// to put there, in the order they were answered.
+    /// Gives `side` of the `conflict`th that shows its `answer`, or takes back the one it has.
+    /// The first answer waits for the other. The second settles the conflict, and taking one back
+    /// after that brings the conflict back. Both return the edit that does it: the bytes to
+    /// replace, and either the accepted sides in the order they were answered, or the conflict as
+    /// Git left it.
     pub(crate) fn give(
         &mut self,
         conflict: usize,
         side: ConflictSide,
-        answer: Answer,
+        answer: Option<Answer>,
         text: &Rope,
     ) -> Option<(Range<usize>, String)> {
-        let bytes_of = self.bytes.get(conflict)?.clone();
-        let Some(first) = self.waiting(conflict) else {
-            self.waiting.push(Waiting {
-                conflict: bytes_of,
-                side,
-                answer,
-            });
+        let framed = self.framed.get(conflict)?;
+        let bytes_of = bytes(text, framed.lines.clone());
+        let above = &self.framed[..conflict];
+        let slot = above.iter().filter(|it| it.given.is_some()).count();
+        let mut given = match framed.given {
+            Some(nth) => self.given[nth].clone(),
+            None => Given {
+                bytes: bytes_of.clone(),
+                answers: Vec::new(),
+                settled: None,
+            },
+        };
+        given.answers.retain(|(of, _)| *of != side);
+        given.answers.extend(answer.map(|answer| (side, answer)));
+        let edit = match (given.settled.take(), given.answers.len() == SIDES.len()) {
+            (None, true) => {
+                let lines = |side| {
+                    let lines = self
+                        .found
+                        .iter()
+                        .find(|it| it.lines() == framed.lines)?
+                        .side(side);
+                    Some(text.byte_slice(bytes(text, lines)).to_string())
+                };
+                let mut with = String::new();
+                let mut second = bytes_of.start;
+                for (nth, (side, answer)) in given.answers.iter().enumerate() {
+                    if nth == 1 {
+                        second += with.len();
+                    }
+                    if *answer == Answer::Accepted {
+                        with += &lines(*side)?;
+                    }
+                }
+                given.settled = Some(Settled {
+                    original: text.byte_slice(bytes_of.clone()).to_string(),
+                    second,
+                });
+                Some(with)
+            }
+            (Some(settled), false) => Some(settled.original),
+            (settled, _) => {
+                given.settled = settled;
+                None
+            }
+        };
+        if framed.given.is_some() {
+            self.given.remove(slot);
+        }
+        let Some(with) = edit else {
+            let kept = !given.answers.is_empty();
+            if kept {
+                self.given.insert(slot, given);
+            }
+            self.framed[conflict].given = kept.then_some(slot);
+            let numbered = self.framed.iter_mut().filter_map(|it| it.given.as_mut());
+            numbered.enumerate().for_each(|(nth, given)| *given = nth);
             return None;
         };
-        if first.side == side {
-            return None;
-        }
-        let conflict = &self.found[conflict];
-        let accepted = [(first.side, first.answer), (side, answer)]
-            .into_iter()
-            .filter(|(_, answer)| *answer == Answer::Accepted)
-            .map(|(side, _)| {
-                text.byte_slice(bytes(text, conflict.side(side)))
-                    .to_string()
-            })
-            .collect();
-        self.waiting.retain(|it| it.conflict != bytes_of);
-        Some((bytes_of, accepted))
+        given.bytes = bytes_of.start..bytes_of.start + with.len();
+        self.arriving = Some((slot, given));
+        Some((bytes_of, with))
     }
 }
 
@@ -182,9 +368,9 @@ impl Editor {
     /// does.
     #[cfg(feature = "mocks")]
     pub fn settle_conflicts(&mut self, cx: &mut Context<Self>) {
-        while self.conflict_count() > 0 {
-            self.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
-            self.answer(0, ConflictSide::Theirs, Answer::Dismissed, cx);
+        while let Some(conflict) = self.conflicts.framed_at(0) {
+            self.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
+            self.answer(conflict, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
         }
     }
 
@@ -234,9 +420,12 @@ impl Editor {
         self.goal = None;
         self.cursor_moved(cx);
         self.conflicts.stepped_to = Some(conflict);
+        let conflict = self.conflicts.framed_at(conflict);
         let top = |row: &Row| match row {
-            Row::SideLabel { conflict: of, side } => *of == conflict && *side == ConflictSide::Ours,
-            Row::Band { conflict: of, nth } => *of == conflict && *nth == 0,
+            Row::SideLabel { conflict: of, side } => {
+                Some(*of) == conflict && *side == ConflictSide::Ours
+            }
+            Row::Bar { conflict: of } => Some(*of) == conflict,
             _ => false,
         };
         if let Some(row) = self.rows.iter().position(top) {
@@ -314,47 +503,48 @@ impl Editor {
         })
     }
 
-    /// Gives a side of the `conflict`th conflict its answer. The second answer settles the
-    /// conflict into the sides that were accepted, in the order they were answered, as one undo
-    /// step.
+    /// Gives a side of the `conflict`th conflict that shows its answer, or takes back the one it
+    /// has. Settling a conflict, and bringing a settled one back, is one undo step.
     pub(super) fn answer(
         &mut self,
         conflict: usize,
         side: ConflictSide,
-        answer: Answer,
+        answer: Option<Answer>,
         cx: &mut Context<Self>,
     ) {
         let Some(document) = self.document.clone() else {
             return;
         };
-        let text = document.read(cx).text();
-        // Where this side's lines land if this answer settles the conflict: after the other
-        // side's, when those were accepted first.
-        let landing = self.conflicts.all().get(conflict).map(|found| {
-            let other = match side {
-                ConflictSide::Ours => ConflictSide::Theirs,
-                _ => ConflictSide::Ours,
-            };
-            let before = match self.conflicts.answer(conflict, other) {
-                Some(Answer::Accepted) => found.side(other).len(),
-                _ => 0,
-            };
-            let start = found.lines().start + before;
-            start..start + found.side(side).len()
-        });
-        let accepts = answer == Answer::Accepted;
-        let Some((range, accepted)) = self.conflicts.give(conflict, side, answer, text) else {
-            if accepts {
-                self.slide(side, Landing::Band(conflict), cx);
+        // An accepted side's lines land after the other's, when those were accepted first.
+        let first = self.conflicts.accepted(conflict).find(|it| *it != side);
+        let framed = self.conflicts.framed().get(conflict);
+        let rows = framed.and_then(|framed| {
+            let count = |side| framed.conflict.side(side).len();
+            let above = first.map_or(0, count);
+            match answer {
+                Some(Answer::Accepted) => Some(above..above + count(side)),
+                Some(Answer::Dismissed) => None,
+                // Nothing crosses, but the result closes over what leaves it.
+                None => self.panes.closes.then_some(0..0),
             }
-            cx.notify();
-            return;
-        };
-        document.update(cx, |document, _| document.break_undo_group());
-        self.edit(range, &accepted, cx);
-        document.update(cx, |document, _| document.break_undo_group());
-        if let Some(lines) = landing.filter(|_| accepts) {
-            self.slide(side, Landing::Lines(lines), cx);
+        });
+        let landing = rows.map(|rows| Landing { conflict, rows });
+        let text = document.read(cx).text();
+        match self.conflicts.give(conflict, side, answer, text) {
+            Some((range, with)) => {
+                document.update(cx, |document, _| document.break_undo_group());
+                self.edit(range, &with, cx);
+                document.update(cx, |document, _| document.break_undo_group());
+            }
+            None => {
+                if answer.is_none() {
+                    self.panes.stop_sliding();
+                }
+                cx.notify();
+            }
+        }
+        if let Some(landing) = landing {
+            self.slide(side, landing, cx);
         }
     }
 }
@@ -365,4 +555,4 @@ fn bytes(text: &Rope, lines: Range<usize>) -> Range<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

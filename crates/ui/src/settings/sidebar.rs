@@ -2,17 +2,16 @@
 //! current category's pages, with the settings of the page being read under it.
 
 use components::{
-    Icon, IconName, Kbd, NavItem, NavList, Rail, RailButton, RailItem, SegmentedControl,
+    Animate, IconName, NavItem, NavList, Rail, RailButton, RailItem, SegmentedControl,
 };
-use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Focusable, Window, deferred, div, ease_out_quint,
-    prelude::*,
-};
+use gpui::{Animation, AnyElement, Context, Window, deferred, div, ease_out_quint, prelude::*};
 use settings::Scope;
-use theme::{ActiveTheme, IconSize, Typeset};
 
 use super::{CATEGORY_IN, CATEGORY_OUT, SettingsView, Spot, Tool, outline::Category, search::Hits};
-use crate::{rail_gear::rail_gear, shortcut::shortcut, view_callback, view_callback_with};
+use crate::{
+    rail_gear::rail_gear, search_field::search_field, shortcut::shortcut, view_callback,
+    view_callback_with,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ListRow {
@@ -170,39 +169,14 @@ impl SettingsView {
     }
 
     pub(super) fn search_field(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
-        let focused = self.search.focus_handle(cx).is_focused(window);
         let hint = if self.query(cx).is_empty() {
             shortcut(&super::FocusSearch, cx)
         } else {
             shortcut(&super::Dismiss, cx)
         };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(density.row_height)
+        search_field(&self.search, hint, window, cx)
             .mx_2p5()
             .mb_2p5()
-            .px_2()
-            .rounded(density.radius_md)
-            .border_1()
-            .border_color(if focused {
-                colors.border_focus
-            } else {
-                colors.border
-            })
-            .bg(colors.surface_app)
-            .typeset(density.body)
-            .child(
-                Icon::new(IconName::Search)
-                    .size(IconSize::Medium)
-                    .color(colors.text_faint),
-            )
-            .child(div().flex_1().min_w_0().child(self.search.clone()))
-            .children(hint.map(Kbd::new))
             .into_any_element()
     }
 
@@ -256,18 +230,12 @@ impl SettingsView {
         let ease = ease_out_quint();
         div()
             .relative()
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .child(list(from, cx))
-                    .with_animation(
-                        ("list-out", self.changes),
-                        Animation::new(CATEGORY_OUT),
-                        |layer, delta| layer.opacity(1. - delta),
-                    ),
-            )
-            .child(div().child(list(to, cx)).with_animation(
+            .child(div().absolute().inset_0().child(list(from, cx)).animate(
+                ("list-out", self.changes),
+                Animation::new(CATEGORY_OUT),
+                |layer, delta| layer.opacity(1. - delta),
+            ))
+            .child(div().child(list(to, cx)).animate(
                 ("list-in", self.changes),
                 Animation::new(CATEGORY_OUT + CATEGORY_IN),
                 move |layer, delta| {

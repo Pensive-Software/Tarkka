@@ -1,11 +1,21 @@
-//! A conflict side's two answers, an arrow that takes it and an X that leaves it out, or the one
-//! it got.
+//! A conflict side's two answers joined in one control, an arrow that takes the side and an X
+//! that leaves it out. Once it has its answer, that shows with a button that takes it back.
 
-use gpui::{AnyElement, App, ElementId, Hsla, Window, div, prelude::*};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnyElement, App, Div, ElementId, Hsla, Stateful, Window, div, ease_out_quint,
+    prelude::*,
+};
 use strum::{IntoStaticStr, VariantArray};
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, IconSize, ThemeColors, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, child_id, tooltip::text_tooltip};
+use crate::{
+    Animate, Callback, Icon, IconName, child_id, tooltip::text_tooltip, transition::transition,
+};
+
+/// How long the control, and the frame around its conflict, take to show a new answer.
+pub(crate) const TURN: Duration = Duration::from_millis(160);
 
 /// What a side of a conflict was answered with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray, IntoStaticStr)]
@@ -16,12 +26,21 @@ pub enum Answer {
     Dismissed,
 }
 
-impl Answer {
-    fn tooltip(self) -> &'static str {
-        match self {
-            Answer::Accepted => "Accept this side",
-            Answer::Dismissed => "Dismiss this side",
-        }
+/// The hue of what frames a side with `answer`, or one that waits for it.
+pub(crate) fn answer_hue(answer: Option<Answer>, colors: &ThemeColors) -> Hsla {
+    match answer {
+        None => colors.diff_modified,
+        Some(Answer::Accepted) => colors.diff_added,
+        Some(Answer::Dismissed) => colors.text_disabled,
+    }
+}
+
+/// The fill behind the bar over a side with `answer`, or one that waits for it.
+pub(crate) fn answer_fill(answer: Option<Answer>, colors: &ThemeColors) -> Hsla {
+    match answer {
+        None => colors.conflict_fill,
+        Some(Answer::Accepted) => colors.diff_added_line,
+        Some(Answer::Dismissed) => colors.surface_panel,
     }
 }
 
@@ -30,131 +49,154 @@ pub struct AnswerButtons {
     id: ElementId,
     arrow: IconName,
     answer: Option<Answer>,
-    compact: bool,
     mirrored: bool,
-    on_answer: Option<Callback<Answer>>,
+    on_answer: Option<Callback<Option<Answer>>>,
 }
 
 impl AnswerButtons {
-    /// Both buttons. `arrow` points from the side to where its lines go.
+    /// `arrow` points from the side to where its lines go.
     pub fn new(id: impl Into<ElementId>, arrow: IconName) -> Self {
         Self {
             id: id.into(),
             arrow,
             answer: None,
-            compact: false,
             mirrored: false,
             on_answer: None,
         }
     }
 
-    /// Smaller buttons closer together, and an answer as its mark alone, for the slot beside a
-    /// line in a pane.
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-
-    /// The X first, so the arrow sits next to where it points, for a side on the left.
+    /// The X first, so the arrow sits next to where it points, for a side on the left. The
+    /// answer's word goes before the control.
     pub fn mirrored(mut self, mirrored: bool) -> Self {
         self.mirrored = mirrored;
         self
     }
 
-    /// The answer the side got, which shows in place of the buttons.
+    /// The answer the side has.
     pub fn answer(mut self, answer: Option<Answer>) -> Self {
         self.answer = answer;
         self
     }
 
-    pub fn on_answer(mut self, handler: impl Fn(Answer, &mut Window, &mut App) + 'static) -> Self {
+    /// Calls `handler` with the answer clicked, or None to take back the one the side has.
+    pub fn on_answer(
+        mut self,
+        handler: impl Fn(Option<Answer>, &mut Window, &mut App) + 'static,
+    ) -> Self {
         self.on_answer = Some(std::rc::Rc::new(handler));
         self
     }
 
+    /// The half that answers with `to` on a click.
     fn button(
         &self,
-        answer: Answer,
-        icon: IconName,
-        edge: Hsla,
-        mark: Hsla,
-        cx: &App,
-    ) -> AnyElement {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
-        let line = density.code.line_height;
-        let (width, height) = if self.compact {
-            (line, line - dp(2.))
-        } else {
-            (line + dp(6.), line)
+        to: Option<Answer>,
+        icon: AnyElement,
+        color: Hsla,
+        colors: &ThemeColors,
+    ) -> Stateful<Div> {
+        let (part, tooltip) = match to {
+            Some(Answer::Accepted) => ("accept", "Accept this side"),
+            Some(Answer::Dismissed) => ("dismiss", "Dismiss this side"),
+            None => ("undo", "Undo"),
         };
-        let hover = colors.surface_selected;
-        let on_answer = self.on_answer.clone();
-        div()
-            .id(child_id(&self.id, <&str>::from(answer)))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(width)
-            .h(height)
-            .border_1()
-            .border_color(edge)
-            .rounded(density.radius_sm)
-            .bg(colors.button_secondary)
-            .hover(move |button| button.bg(hover))
-            .child(Icon::new(icon).size(IconSize::Medium).color(mark))
-            .tooltip(text_tooltip(answer.tooltip().into()))
-            .when_some(on_answer, |button, on_answer| {
-                button.on_click(move |_, window, cx| {
+        let (hover, strong) = (colors.surface_selected, colors.text_strong);
+        half()
+            .id(child_id(&self.id, part))
+            .text_color(color)
+            .hover(move |half| half.bg(hover).text_color(strong))
+            .child(icon)
+            .tooltip(text_tooltip(tooltip.into()))
+            .when_some(self.on_answer.clone(), |half, on_answer| {
+                half.on_click(move |_, window, cx| {
                     cx.stop_propagation();
-                    on_answer(answer, window, cx);
+                    on_answer(to, window, cx);
                 })
             })
-            .into_any_element()
     }
 }
 
+fn half() -> Div {
+    div()
+        .flex()
+        .h_full()
+        .w(dp(27.))
+        .items_center()
+        .justify_center()
+}
+
 impl RenderOnce for AnswerButtons {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let change = transition(&self.id, self.answer, window, cx);
         let colors = &cx.theme().colors;
-        let row = div().flex().flex_none().items_center();
-        match self.answer {
+        let density = cx.density();
+        let icon = |icon: IconName, color: Hsla| {
+            let shown = div().child(Icon::new(icon).size(IconSize::Medium).color(color));
+            if !change.moved() {
+                return shown.into_any_element();
+            }
+            let id = change.animation_id(&self.id, <&str>::from(icon));
+            let fade = Animation::new(TURN).with_easing(ease_out_quint());
+            (shown.animate(id, fade, |shown, delta| shown.opacity(delta))).into_any_element()
+        };
+        let muted = colors.text_muted;
+        let undo = || self.button(None, icon(IconName::Undo2, muted), muted, colors);
+        let (left, right) = match self.answer {
             None => {
-                let accept = self.button(
-                    Answer::Accepted,
-                    self.arrow,
-                    colors.text_muted,
-                    colors.text_strong,
-                    cx,
-                );
-                let dismiss = self.button(
-                    Answer::Dismissed,
-                    IconName::X,
-                    colors.control_outline,
-                    colors.text_muted,
-                    cx,
-                );
-                let buttons = if self.mirrored {
-                    [dismiss, accept]
+                let (accept, dismiss) = (Some(Answer::Accepted), Some(Answer::Dismissed));
+                let strong = colors.text_strong;
+                let accept = self.button(accept, icon(self.arrow, strong), strong, colors);
+                let dismiss = self.button(dismiss, icon(IconName::X, muted), muted, colors);
+                if self.mirrored {
+                    (dismiss.into_any_element(), accept)
                 } else {
-                    [accept, dismiss]
-                };
-                row.when_else(self.compact, |row| row.gap(dp(2.)), |row| row.gap_2())
-                    .children(buttons)
+                    (accept.into_any_element(), dismiss)
+                }
             }
             Some(answer) => {
-                let (icon, hue) = match answer {
-                    Answer::Accepted => (IconName::Check, colors.diff_added),
-                    Answer::Dismissed => (IconName::X, colors.text_faint),
+                let mark = match answer {
+                    Answer::Accepted => IconName::Check,
+                    Answer::Dismissed => IconName::X,
                 };
-                row.gap(dp(6.))
-                    .typeset(cx.density().small)
-                    .text_color(colors.text_faint)
-                    .child(Icon::new(icon).size(IconSize::Medium).color(hue))
-                    .when(!self.compact, |row| row.child(<&str>::from(answer)))
+                let taken = answer == Answer::Accepted;
+                let done = half()
+                    .when(taken, |half| half.bg(colors.diff_added_line))
+                    .child(icon(mark, answer_hue(Some(answer), colors)));
+                (done.into_any_element(), undo())
             }
-        }
+        };
+        let outline = match self.answer {
+            Some(Answer::Accepted) => colors.diff_added,
+            _ => colors.control_outline,
+        };
+        let control = div()
+            .flex()
+            .flex_none()
+            .h(dp(22.))
+            .border_1()
+            .border_color(outline)
+            .rounded(density.radius_sm)
+            .overflow_hidden()
+            .bg(colors.button_secondary)
+            .child(left)
+            .child(right.border_l_1().border_color(outline));
+        let word = self.answer.map(|answer| {
+            div()
+                .typeset(density.small)
+                .text_color(match answer {
+                    Answer::Accepted => colors.diff_added,
+                    Answer::Dismissed => colors.text_faint,
+                })
+                .child(<&str>::from(answer))
+        });
+        div()
+            .flex()
+            .flex_none()
+            .when(self.mirrored, |row| row.flex_row_reverse())
+            .items_center()
+            .gap_2()
+            .child(control)
+            .children(word)
     }
 }
 
@@ -162,53 +204,27 @@ impl RenderOnce for AnswerButtons {
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("answer_buttons", "gallery", || {
+            let sample = |label: &'static str, arrow, mirrored| {
+                let answers = [None, Some(Answer::Accepted), Some(Answer::Dismissed)];
+                answers.map(|answer| {
+                    let word = answer.map_or("Waiting", <&str>::from);
+                    let buttons = AnswerButtons::new(format!("{label}-{word}"), arrow)
+                        .answer(answer)
+                        .mirrored(mirrored);
+                    (word, buttons.into_any_element())
+                })
+            };
             crate::Gallery::new("AnswerButtons")
                 .section(
-                    "Waiting for an answer",
-                    [
-                        ("Ours", IconName::ChevronsRight),
-                        ("Theirs", IconName::ChevronsLeft),
-                    ]
-                    .map(|(label, arrow)| {
-                        (label, AnswerButtons::new(label, arrow).into_any_element())
-                    }),
+                    "Mirrored, for a side on the left",
+                    sample("ours", IconName::ChevronsRight, true),
                 )
                 .section(
-                    "Compact, for a pane",
-                    [
-                        ("Ours, mirrored", IconName::ChevronsRight, None, true),
-                        ("Theirs", IconName::ChevronsLeft, None, false),
-                        (
-                            "Accepted",
-                            IconName::ChevronsLeft,
-                            Some(Answer::Accepted),
-                            false,
-                        ),
-                        (
-                            "Dismissed",
-                            IconName::ChevronsLeft,
-                            Some(Answer::Dismissed),
-                            false,
-                        ),
-                    ]
-                    .map(|(label, arrow, answer, mirrored)| {
-                        let buttons = AnswerButtons::new(label, arrow)
-                            .answer(answer)
-                            .compact(true)
-                            .mirrored(mirrored);
-                        (label, buttons.into_any_element())
-                    }),
-                )
-                .section(
-                    "Answered",
-                    Answer::VARIANTS.iter().map(|&answer| {
-                        let label = <&str>::from(answer);
-                        let buttons = AnswerButtons::new(label, IconName::ChevronsRight);
-                        (label, buttons.answer(Some(answer)).into_any_element())
-                    }),
+                    "For a side on the right",
+                    sample("theirs", IconName::ChevronsLeft, false),
                 )
                 .into_any_element()
         })
-        .size(560., 420.),
+        .size(560., 320.),
     ]
 }

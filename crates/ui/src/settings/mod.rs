@@ -15,11 +15,11 @@ use std::{
     time::Duration,
 };
 
-use components::NextCard;
+use components::{Animate, NextCard, draw_again};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Pixels, Point, ScrollEvent, SharedString, Subscription, Task, Window, actions,
-    canvas, div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, relative,
+    Animation, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    Point, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div,
+    ease_out_quint, linear_color_stop, linear_gradient, prelude::*, relative,
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -36,9 +36,8 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
-    project::TrustWanted,
     rail_gear::GearClicked,
-    run_configs::{Moved, RunConfigsView},
+    run_configs::{AskTrust, Moved, RunConfigsView},
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
@@ -249,7 +248,7 @@ impl SettingsView {
                         to.update(cx, |to, cx| to.arrive(moved, cx));
                     }
                 });
-                let trust = cx.subscribe(view, |_, _, _: &TrustWanted, cx| {
+                let trust = cx.subscribe(view, |_, _, _: &AskTrust, cx| {
                     cx.emit(SettingsEvent::AskTrust)
                 });
                 [moves, trust]
@@ -774,7 +773,7 @@ impl SettingsView {
                 let total = (CATEGORY_OUT + CATEGORY_IN).as_secs_f32();
                 let out_share = CATEGORY_OUT.as_secs_f32() / total;
                 let ease = ease_out_quint();
-                page.with_animation(
+                page.animate(
                     ("page-in", self.changes),
                     Animation::new(CATEGORY_OUT + CATEGORY_IN),
                     move |page, delta| {
@@ -800,7 +799,7 @@ impl SettingsView {
                         .top(*offset)
                         .children(column(old, end(*from), gutter, None)),
                 )
-                .with_animation(
+                .animate(
                     ("page-out", self.changes),
                     Animation::new(CATEGORY_OUT),
                     |layer, delta| layer.opacity(1. - delta),
@@ -811,7 +810,7 @@ impl SettingsView {
             .then(|| self.next_card(&outline[category + 1], category + 1, gutter, cx))
             .map(|dock| match self.docking {
                 Some(_) => dock
-                    .with_animation(
+                    .animate(
                         ("dock", self.dock_moves),
                         Animation::new(DOCK).with_easing(ease_out_quint()),
                         move |dock, delta| {
@@ -842,7 +841,7 @@ impl SettingsView {
             move |bounds, window, _| {
                 let end = Some((category, bounds.top() - scroll.offset().y));
                 if settings_end.replace(end) != end {
-                    window.refresh();
+                    draw_again(window);
                 }
             },
             |_, _, _, _| {},
@@ -859,7 +858,7 @@ impl SettingsView {
             move |bounds, window, _| {
                 let top = (bounds.top() - scroll.offset().y).round();
                 if tops.borrow_mut().insert((spot, setting), top) != Some(top) {
-                    window.refresh();
+                    draw_again(window);
                 }
             },
             |_, _, _, _| {},

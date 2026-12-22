@@ -5,14 +5,14 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Div, ElementId, Entity, MouseButton, Pixels, Point,
-    SharedString, Stateful, Window, WindowControlArea, anchored, deferred, div, ease_out_quint,
-    point, prelude::*, px,
+    Animation, AnyElement, App, Div, ElementId, Entity, MouseButton, Pixels, Point, SharedString,
+    Stateful, Window, WindowControlArea, anchored, deferred, div, ease_out_quint, point,
+    prelude::*, px,
 };
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Breadcrumb, Callback, Icon, IconButton, IconName, Tone, callback,
+    Animate, Breadcrumb, Callback, Icon, IconButton, IconName, Tone, callback,
     tooltip::text_tooltip,
     transition::{mix, transition},
 };
@@ -398,7 +398,7 @@ impl RenderOnce for TitleBar {
             };
             match reported.moved() && reported.to > reported.from {
                 true => badge
-                    .with_animation(
+                    .animate(
                         reported.animation_id(&id, "pulse"),
                         Animation::new(PULSE).with_easing(ease_out_quint()),
                         move |badge, delta| badge.bg(mix(flash, rest, delta)),

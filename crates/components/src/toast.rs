@@ -1,10 +1,17 @@
 //! A notice in the window's corner, outlined in its tone, with a line along its bottom that
 //! drains until it folds away.
 
-use gpui::{App, ElementId, SharedString, Window, div, prelude::*, relative};
-use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
+use std::time::Duration;
 
-use crate::{Button, ButtonStyle, Callback, IconButton, IconName, Tag, Tone, callback};
+use gpui::{
+    Animation, AnyElement, App, ElementId, Hsla, SharedString, Window, div, prelude::*, relative,
+};
+use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
+use web_time::Instant;
+
+use crate::{
+    Animate, Button, ButtonStyle, Callback, IconButton, IconName, Tag, Tone, callback, child_id,
+};
 
 /// Wide enough for a path in its detail before it wraps.
 const WIDTH: Dp = dp(340.);
@@ -17,7 +24,7 @@ pub struct Toast {
     tag: Option<Tag>,
     /// The second line, and whether it's in the code font.
     detail: Option<(SharedString, bool)>,
-    timer: Option<f32>,
+    timer: Option<Timer>,
     action: Option<(SharedString, Callback<()>)>,
     on_close: Option<Callback<()>>,
     on_hover: Option<Callback<bool>>,
@@ -56,9 +63,11 @@ impl Toast {
         self
     }
 
-    /// The line along the bottom: `left` of the toast's time, from 1 to 0.
-    pub fn timer(mut self, left: f32) -> Self {
-        self.timer = Some(left);
+    /// The line along the bottom: how much of `total` is `left`. While the time runs, `left` is
+    /// what was left when it started running `since`, a time from the executor's clock, and the
+    /// line runs down from there.
+    pub fn timer(mut self, total: Duration, left: Duration, since: Option<Instant>) -> Self {
+        self.timer = Some(Timer { total, left, since });
         self
     }
 
@@ -90,14 +99,14 @@ impl RenderOnce for Toast {
         let density = cx.density();
         let hue = (self.tone.mark(colors)).map_or(colors.text_faint, |(_, hue)| hue);
         // Inset by the corner radius, so the line stays clear of the rounded corners.
-        let line = self.timer.map(|left| {
+        let line = self.timer.map(|timer| {
             div()
                 .absolute()
                 .bottom_0()
                 .left(density.radius_lg)
                 .right(density.radius_lg)
                 .h(HAIRLINE)
-                .child(div().h_full().bg(hue).w(relative(left)))
+                .child(timer.line(child_id(&self.id, "timer"), hue))
         });
         div()
             .id(self.id)
@@ -183,6 +192,36 @@ impl RenderOnce for Toast {
     }
 }
 
+/// How much of a toast's time is left, and since when it runs.
+struct Timer {
+    total: Duration,
+    left: Duration,
+    since: Option<Instant>,
+}
+
+impl Timer {
+    /// The part of the line for the time left. It runs down with motion reduced too, since it
+    /// tells the reader how long the toast stays.
+    fn line(&self, id: ElementId, hue: Hsla) -> AnyElement {
+        let left = self.left.as_secs_f32() / self.total.as_secs_f32().max(f32::EPSILON);
+        let left = left.min(1.);
+        let line = div()
+            .debug_selector(|| "toast-timer".into())
+            .h_full()
+            .bg(hue)
+            .w(relative(left));
+        let Some(since) = self.since else {
+            return line.into_any_element();
+        };
+        line.animate(id, Animation::new(self.left), move |line, ran| {
+            line.w(relative(left * (1. - ran)))
+        })
+        .starting_at(since)
+        .ignoring_reduced_motion()
+        .into_any_element()
+    }
+}
+
 #[cfg(feature = "mocks")]
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
@@ -198,7 +237,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 .detail(
                                     "~/code/harbor-wt/tooltip-clip is not in a sample repository",
                                 )
-                                .timer(0.55)
+                                .timer(Duration::from_secs(20), Duration::from_secs(11), None)
                                 .into_any_element(),
                         ),
                         (
@@ -206,7 +245,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             Toast::new("action", Tone::Neutral, "Closed cargo test")
                                 .note("Its shell stops in 8 seconds")
                                 .action("Undo", |_, _| {})
-                                .timer(0.6)
+                                .timer(Duration::from_secs(20), Duration::from_secs(12), None)
                                 .into_any_element(),
                         ),
                         (

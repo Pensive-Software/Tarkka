@@ -53,12 +53,21 @@ fn window(
 
 fn untouched(_: &mut PaletteView, _: &mut Context<PaletteView>) {}
 
-/// The tarkka project's window on `projects`, with the palette open on `stash:`.
-fn stashes(projects: Projects, window: &mut Window, cx: &mut App) -> AnyView {
+/// The tarkka project's window on `projects`, with the palette open on `stash:` and set up by
+/// `setup`.
+fn stashes(
+    projects: Projects,
+    setup: fn(&mut PaletteView, &mut Context<PaletteView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let view = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
-    view.update(cx, |tarkka, cx| {
-        tarkka.open_palette_scoped(Keyword::Stash, window, cx)
+    let palette = view.update(cx, |tarkka, cx| {
+        tarkka.open_palette_scoped(Keyword::Stash, window, cx);
+        tarkka.palette.clone()
     });
+    // After the palette hears its query was cleared, which takes back a question.
+    cx.defer(move |cx| palette.update(cx, setup));
     view.into()
 }
 
@@ -244,15 +253,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
         // The terminal's tab closed 3 seconds ago, and Undo offered until its shell ends.
         mock_window::mock("root", "terminal_closed", |w, cx| {
             fn close(tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>) {
-                let terminals = Terminals::global(cx);
-                let set_clock = |seconds, cx: &mut Context<Tarkka>| {
-                    let as_of = fixtures::as_of() + Duration::from_secs(seconds);
-                    terminals.update(cx, |terminals, _| terminals.as_of = Some(as_of));
-                };
-                set_clock(0, cx);
                 main_view(tarkka, cx)
                     .update(cx, |main_view, cx| main_view.close_shown_tab(window, cx));
-                set_clock(3, cx);
+                Terminals::global(cx).update(cx, |terminals, cx| {
+                    terminals.closed_ago(Duration::from_secs(3), cx)
+                });
             }
             terminal(TabsMode::PerFile, close, w, cx)
         }),
@@ -283,14 +288,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
             window(Some(TARKKA), Some(Tab::Commands), untouched, w, cx)
         }),
         mock_window::mock("root", "stashes", |w, cx| {
-            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), untouched, w, cx)
+        }),
+        mock_window::mock("root", "stashes_asking", |w, cx| {
+            let asking = |palette: &mut PaletteView, cx: &mut Context<_>| palette.delete_row(1, cx);
+            stashes(fixtures::stashed_projects(|_| {}, cx), asking, w, cx)
         }),
         mock_window::fixed("root", "stashes_dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), untouched, w, cx)
         }),
         mock_window::mock("root", "no_stashes", |w, cx| {
-            stashes(fixtures::projects(cx), w, cx)
+            stashes(fixtures::projects(cx), untouched, w, cx)
         }),
         mock_window::mock("root", "scoped", |w, cx| {
             window(

@@ -6,6 +6,7 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
+use components::each_frame;
 use gpui::{
     App, Context, DispatchPhase, Div, EntityId, HitboxBehavior, ListState, Pixels, ScrollEvent,
     ScrollHandle, Stateful, UniformListScrollHandle, Window, canvas, point, prelude::*,
@@ -249,21 +250,15 @@ impl<T: Scrollable> SmoothScroll<T> {
             start: cx.background_executor().now(),
             duration,
         }));
-        self.next_frame(id, view, window);
-    }
-
-    /// Steps glide `id` just before the display draws the next frame, which shows the page
-    /// there, until it lands.
-    fn next_frame(&self, id: u64, view: EntityId, window: &Window) {
+        // Each step comes just before the display draws the next frame, which shows the page
+        // there, until it lands.
         let scroll = self.clone();
-        window.on_next_frame(move |window, cx| {
-            let Some(done) = scroll.step(id, cx.background_executor().now()) else {
-                return;
+        each_frame(window, move |now, _, cx| {
+            let Some(done) = scroll.step(id, now) else {
+                return false;
             };
             cx.notify(view);
-            if done < 1. {
-                scroll.next_frame(id, view, window);
-            }
+            done < 1.
         });
     }
 

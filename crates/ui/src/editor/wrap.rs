@@ -3,7 +3,9 @@
 
 use std::{ops::Range, rc::Rc};
 
-use gpui::{App, LineLayout, Pixels, Refineable, ShapedLine, TextStyleRefinement, Window};
+use gpui::{
+    App, LineLayout, Pixels, Refineable, ShapedLine, TextStyle, TextStyleRefinement, Window,
+};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::ActiveTheme;
@@ -80,10 +82,10 @@ pub(crate) fn declare_settings(cx: &mut App) {
 
 /// How the editor wraps its lines, as its settings say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Wrap {
-    pub indent: WrapIndent,
+pub(crate) struct Wrap {
+    pub(super) indent: WrapIndent,
     /// Whether a continuation row is marked in the gutter.
-    pub marks: bool,
+    pub(super) marks: bool,
 }
 
 impl Wrap {
@@ -94,6 +96,21 @@ impl Wrap {
             marks: WRAP_GUTTER.get_in(scope, cx) == WrapGutter::Mark,
         })
     }
+}
+
+/// The style code is drawn in, for a line made outside the element that sets it.
+pub(crate) fn code_style(window: &Window, cx: &App) -> TextStyle {
+    let code = cx.density().code;
+    let mut style = window.text_style();
+    style.refine(&TextStyleRefinement {
+        font_family: Some(cx.theme().fonts.code.clone()),
+        font_size: Some(code.size.into()),
+        font_weight: Some(code.weight),
+        line_height: Some(code.line_height.into()),
+        color: Some(cx.theme().colors.text),
+        ..TextStyleRefinement::default()
+    });
+    style
 }
 
 impl Editor {
@@ -124,16 +141,7 @@ impl Editor {
         let wrap = self.wrap?;
         let width = self.layouts.borrow().first()?.bounds.size.width;
         let document = self.document.as_ref()?.read(cx);
-        let theme = cx.theme();
-        let code = cx.density().code;
-        let mut style = window.text_style();
-        style.refine(&TextStyleRefinement {
-            font_family: Some(theme.fonts.code.clone()),
-            font_size: Some(code.size.into()),
-            font_weight: Some(code.weight),
-            line_height: Some(code.line_height.into()),
-            ..TextStyleRefinement::default()
-        });
+        let style = code_style(window, cx);
         let (start, text) = movement::line(document.text(), line);
         let base = style.to_run(text.len());
         let hints = render::hints(
@@ -142,7 +150,7 @@ impl Editor {
             start,
             &text,
             &base,
-            &theme.colors,
+            &cx.theme().colors,
         );
         let display = DisplayLine::compose(start, text, vec![base], &hints);
         Some(line::wrapped_line(

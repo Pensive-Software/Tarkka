@@ -17,8 +17,9 @@ use settings::Scope;
 use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
-    Editor, Mode,
+    CONFLICT_LAYOUT, ConflictLayout, Editor, Mode,
     keys::FindPrevious,
+    pane_render::{EMPTY_RESULT, EmptyResult},
     wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
 };
 
@@ -172,9 +173,30 @@ pub(crate) fn mocks() -> Vec<Mock> {
         .size(940., 480.),
         // Then ours clicked in too, so the first conflict is both sides, theirs first.
         Mock::new("editor", "panes_settled", |window, cx| {
+            panes(THEIRS_THEN_OURS, window, cx)
+        })
+        .size(940., 480.),
+        // The result as tall as the sides, which the setting can keep it at.
+        Mock::new("editor", "panes_open", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(&[], window, cx)
+        })
+        .size(940., 480.),
+        Mock::new("editor", "panes_open_theirs_accepted", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(&[(ConflictSide::Theirs, Answer::Accepted)], window, cx)
+        })
+        .size(940., 480.),
+        Mock::new("editor", "panes_open_settled", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(THEIRS_THEN_OURS, window, cx)
+        })
+        .size(940., 480.),
+        // Neither side went in, so the result stays closed.
+        Mock::new("editor", "panes_neither", |window, cx| {
             const ANSWERS: &[(ConflictSide, Answer)] = &[
-                (ConflictSide::Theirs, Answer::Accepted),
-                (ConflictSide::Ours, Answer::Accepted),
+                (ConflictSide::Ours, Answer::Dismissed),
+                (ConflictSide::Theirs, Answer::Dismissed),
             ];
             panes(ANSWERS, window, cx)
         })
@@ -194,29 +216,24 @@ fn editor(mode: Mode, source: Source, window: &mut Window, cx: &mut App) -> AnyV
     )
 }
 
-/// The sample file a merge left two conflicts in, after the first one's sides got `answers`.
+const THEIRS_THEN_OURS: &[(ConflictSide, Answer)] = &[
+    (ConflictSide::Theirs, Answer::Accepted),
+    (ConflictSide::Ours, Answer::Accepted),
+];
+
+/// The sample file a merge left two conflicts in, inline, after the first one's sides got
+/// `answers`.
 fn conflicted(
     answers: &'static [(ConflictSide, Answer)],
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    open(
-        HARBOR_ROOT,
-        CONFLICTED_SAMPLE,
-        Mode::File,
-        Source::Uncommitted,
-        move |editor, _, _, cx| {
-            editor.set_conflicted(true, cx);
-            for &(side, answer) in answers {
-                editor.answer(0, side, answer, cx);
-            }
-        },
-        window,
-        cx,
-    )
+    let editor = panes(answers, window, cx);
+    CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
+    editor
 }
 
-/// [`conflicted`] with the file's two sides read, so it opens in three panes.
+/// [`conflicted`], in three panes.
 fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &mut App) -> AnyView {
     open(
         HARBOR_ROOT,
@@ -237,7 +254,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
                 editor.update(cx, |editor, cx| {
                     editor.set_conflict_sides(sides, cx);
                     for &(side, answer) in answers {
-                        editor.answer(0, side, answer, cx);
+                        editor.answer(0, side, Some(answer), cx);
                     }
                     // A mock is the state at rest, after an accepted side's lines have landed.
                     editor.panes.stop_sliding();

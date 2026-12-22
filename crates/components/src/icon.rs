@@ -68,6 +68,7 @@ pub enum IconName {
     ListTree,
     LoaderCircle,
     LocateFixed,
+    MessageSquare,
     Minus,
     Palette,
     PanelLeft,
@@ -90,6 +91,8 @@ pub enum IconName {
     #[strum(serialize = "trash-2")]
     Trash2,
     TriangleAlert,
+    #[strum(serialize = "undo-2")]
+    Undo2,
     WindowClose,
     WindowMaximize,
     WindowMinimize,

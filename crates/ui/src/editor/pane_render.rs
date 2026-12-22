@@ -1,28 +1,27 @@
-//! How the editor shows a conflicted file in three panes: the setting that picks them, when they
-//! show, and what each of the result's rows draws beside it.
+//! How the editor shows a conflicted file in three panes: the settings for them, when they show,
+//! and what each has on a row.
 
 use components::{
-    Answer, AnswerButtons, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads, PaneRow,
-    SideLine, Unresolved,
+    AnswerBar, AnswerButtons, ConflictEdge, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads,
+    PaneRow, ResultBar,
 };
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, SharedString, WeakEntity, Window, div, prelude::*,
+    AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, prelude::*,
 };
-use model::{ConflictSide, Document, DocumentSide};
+use model::{ConflictDocuments, ConflictSide};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
-use theme::ActiveTheme;
 
 use super::{
     CATEGORY, Editor,
-    display_line::{DisplayLine, Underlines, runs},
     line::LineElement,
     pane_view::Landing,
-    panes::SideCell,
+    panes::{InBand, SideCell},
+    read_only::Look,
+    render::read_only,
     rows::Row,
-    syntax::foregrounds,
+    side_lines::SIDES,
 };
-use crate::text_editing::movement;
 
 /// How a conflicted file's conflicts are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,27 +48,64 @@ pub(crate) static CONFLICT_LAYOUT: Setting<ConflictLayout> = Setting {
     }),
 };
 
+/// How the three panes show a result that nothing has gone into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmptyResult {
+    /// As a line, which opens as lines go in. Each pane is as tall as its own lines.
+    Closed,
+    /// As room as tall as the sides, so lines stay level across the panes.
+    Open,
+}
+
+pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
+    key: "editor.empty_result",
+    name: "Empty result",
+    description: "In the panes, Closed shuts a conflict's result to a line until a side goes in. \
+                  Open keeps it as tall as the sides, so lines stay level across the panes",
+    default: EmptyResult::Closed,
+    control: Control::Segmented(|_, _| {
+        vec![
+            Choice::new(EmptyResult::Closed, "Closed"),
+            Choice::new(EmptyResult::Open, "Open"),
+        ]
+    }),
+};
+
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 1] = [&CONFLICT_LAYOUT];
+    let settings: [&'static dyn AnySetting; 2] = [&CONFLICT_LAYOUT, &EMPTY_RESULT];
     Settings::declare(Page::new(&CATEGORY, "Conflicts"), settings, cx);
 }
 
 /// The pane `side` shows in.
-fn pane(side: ConflictSide) -> Pane {
+pub(super) fn pane(side: ConflictSide) -> Pane {
     match side {
         ConflictSide::Theirs => Pane::Theirs,
         _ => Pane::Ours,
     }
 }
 
+/// A line of the result that isn't in the text yet, or is on its way there.
+pub(super) fn result_line(line: LineElement) -> DiffRow {
+    DiffRow::new(LineKind::Context, None, line).narrow(true)
+}
+
 impl Editor {
-    /// Gives the editor a conflicted file's two sides, as `Projects::open_conflict_sides` reads
-    /// them, which the three panes need. None takes them away.
-    pub fn set_conflict_sides(&mut self, sides: Option<Entity<Document>>, cx: &mut Context<Self>) {
-        let colored = sides
-            .as_ref()
-            .map(|sides| cx.observe(sides, |_, _, cx| cx.notify()));
-        self.panes.set_sides(sides, colored);
+    /// Gives the editor a conflicted file's sides, as `Projects::open_conflict_sides` reads
+    /// them, which the three panes and the marks on each side's lines need. None takes them away.
+    pub fn set_conflict_sides(
+        &mut self,
+        opened: Option<ConflictDocuments>,
+        cx: &mut Context<Self>,
+    ) {
+        let documents = opened
+            .iter()
+            .flat_map(|it| [Some(&it.sides), it.base.as_ref()]);
+        let colored = documents
+            .flatten()
+            .map(|document| cx.observe(document, |_, _, cx| cx.notify()))
+            .collect();
+        self.panes.set_sides(opened, colored, cx);
         self.update_rows(cx);
     }
 
@@ -109,7 +145,7 @@ impl Editor {
     /// The panes' rows for the document as it is now.
     pub(super) fn pane_rows(&mut self, cx: &App) -> Option<Vec<Row>> {
         let document = self.document.as_ref()?.read(cx);
-        self.panes.rows(document, self.conflicts.all(), cx)
+        self.panes.rows(document, &self.conflicts, cx)
     }
 
     /// Follows the editor's width, read from the last frame, which decides whether there's room
@@ -162,109 +198,157 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let Some((row, [ours, theirs])) = self.panes.row(index) else {
+        let Some((_, [ours, theirs])) = self.panes.row(index) else {
             return center;
         };
-        let band = match row {
-            Row::Band { conflict, nth } => Some((*conflict, *nth)),
-            _ => None,
-        };
-        let deleted = self.deleted_side(cx);
-        let side = |cell, side| {
-            if deleted == Some(side) && index == 0 {
-                self.render_deleted_note(side, cx)
-            } else {
-                self.render_side_cell(cell, side, band, this, window, cx)
-            }
-        };
+        let side = |cell, side| self.render_side(index, cell, side, this, window, cx);
         let panes_row = PaneRow::new(
             side(ours, ConflictSide::Ours),
             center,
             side(theirs, ConflictSide::Theirs),
         );
-        // A conflict's band is edged above its first row and under its last.
-        let panes_row = match band {
-            Some((_, nth)) => panes_row.band(nth == 0, self.panes.ends_band(index)),
+        let panes_row = match self.panes.in_band(index) {
+            Some(band) => self.frame(panes_row, band),
             None => panes_row,
         };
-        // A line crossing from a side is drawn over the row, and the result's own shows once
+        // A line crossing from a side is drawn over the rows, and the result's own shows once
         // it lands.
-        let crossing = self.panes.crossing(row, self.conflicts.all());
-        let crossing = crossing.and_then(|(from, line, nth)| {
-            let line = self.merged_line(line, false, window, cx)?;
+        let crossing = self.panes.crossing(index).and_then(|crossing| {
+            let text = self.conflicts.unsettled();
+            let (nth, from, _) = self.panes.opening()?;
+            let line = self.conflict_line(text, crossing.line, from, Look::Plain, window, cx)?;
             let id = ElementId::Name(format!("slide-{nth}-{index}").into());
-            Some((id, pane(from), line))
+            Some((id, pane(from), crossing.up(), line))
         });
-        match crossing {
-            Some((id, from, line)) => panes_row.crossing(id, from, line).into_any_element(),
-            None => panes_row.into_any_element(),
-        }
+        panes_row
+            .awaits(self.panes.awaits(index))
+            .when_some(crossing, |row, (id, from, up, line)| {
+                row.crossing(id, from, up, line)
+            })
+            .into_any_element()
     }
 
-    /// What ours or theirs shows on a row: its line there if it has one, and beside the first
-    /// line of a conflict the buttons that answer for the side, or the answer it got.
-    fn render_side_cell(
+    /// Draws the frame around a conflict where it runs along `row`: over its first row and under
+    /// its last, though under the result only once it's settled. Until then a line runs under
+    /// what the first accepted side put there, where the other's lines would go.
+    fn frame(
         &self,
+        row: PaneRow,
+        InBand {
+            conflict,
+            down,
+            last,
+        }: InBand,
+    ) -> PaneRow {
+        let outcome = self.conflicts.outcome(conflict);
+        let [ours, theirs] = SIDES.map(|side| self.conflicts.answer(conflict, side));
+        let edges = |name: &str, shown: [bool; 3]| {
+            let panes = [("ours", ours), ("result", outcome), ("theirs", theirs)];
+            let mut panes = panes.into_iter().zip(shown).map(|((pane, answer), shown)| {
+                let id = format!("edge-{conflict}-{pane}-{name}");
+                shown.then(|| ConflictEdge::new(ElementId::Name(id.into()), answer))
+            });
+            std::array::from_fn(|_| panes.next().flatten())
+        };
+        let taken = self.conflicts.accepted(conflict).next().is_some();
+        let result = match outcome {
+            Some(_) => last,
+            None => taken && down == self.result_lines(conflict),
+        };
+        row.edges(
+            edges("top", [down == 0; 3]),
+            edges("bottom", [last, result, last]),
+        )
+    }
+
+    /// The control that answers for `side` of the `conflict`th conflict that shows.
+    pub(super) fn answer_buttons(
+        &self,
+        conflict: usize,
+        side: ConflictSide,
+        this: &WeakEntity<Self>,
+    ) -> AnswerButtons {
+        let (name, arrow) = match side {
+            ConflictSide::Theirs => ("theirs", IconName::ChevronsLeft),
+            _ => ("ours", IconName::ChevronsRight),
+        };
+        let this = this.clone();
+        let id = ElementId::Name(format!("answer-{conflict}-{name}").into());
+        AnswerButtons::new(id, arrow)
+            .answer(self.conflicts.answer(conflict, side))
+            .on_answer(move |answer, _, cx| {
+                this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
+                    .ok();
+            })
+    }
+
+    /// What ours or theirs shows on the `index`th row, whose line there is `cell`.
+    pub(super) fn render_side(
+        &self,
+        index: usize,
         cell: SideCell,
         side: ConflictSide,
-        band: Option<(usize, usize)>,
         this: &WeakEntity<Self>,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let ours = side == ConflictSide::Ours;
-        let answer = band.and_then(|(conflict, _)| self.conflicts.answer(conflict, side));
-        let line = match cell {
-            SideCell::Gap => return PaneGap::new().in_band(band.is_some()).into_any_element(),
-            SideCell::Line(line) => {
-                let read = self
-                    .panes
-                    .side_line(side, line, cx)
-                    .map(|(spans, start, text)| {
-                        self.read_only_line(spans, start, text, false, window, cx)
-                    });
-                SideLine::new(
-                    pane(side),
-                    LineKind::Context,
-                    Some(line + 1),
-                    div().children(read),
-                )
-                .marks(self.marks_rows())
-            }
-            SideCell::Conflict { line, number } => {
-                let dimmed = answer == Some(Answer::Dismissed);
-                let read = self.merged_line(line, dimmed, window, cx);
-                let number = number.map(|number| number + 1);
-                SideLine::new(pane(side), LineKind::Conflict, number, div().children(read))
-                    .marks(self.marks_rows())
-            }
+        if index == 0 && self.deleted_side(cx) == Some(side) {
+            return self.render_deleted_note(side, cx);
+        }
+        let Some((Row::Bar { conflict }, _)) = self.panes.row(index) else {
+            return self.render_side_cell(index, cell, side, window, cx);
         };
-        // Beside the conflict's first row, where the side's lines start.
-        let answers =
-            band.filter(|(_, nth)| *nth == 0 && matches!(cell, SideCell::Conflict { .. }));
-        let answers = answers.map(|(conflict, _)| {
-            let this = this.clone();
-            let (name, arrow) = if ours {
-                ("ours", IconName::ChevronsRight)
-            } else {
-                ("theirs", IconName::ChevronsLeft)
-            };
-            let id = ElementId::Name(format!("pane-answer-{conflict}-{name}").into());
-            AnswerButtons::new(id, arrow)
-                .answer(answer)
-                .compact(true)
-                .mirrored(ours)
-                .on_answer(move |answer, _, cx| {
-                    this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
-                        .ok();
-                })
-        });
-        line.when_some(answers, SideLine::answers)
-            .into_any_element()
+        let answer = self.conflicts.answer(*conflict, side);
+        let buttons = self.answer_buttons(*conflict, side, this);
+        read_only(AnswerBar::new(pane(side), answer, buttons))
     }
 
-    /// The result's part of a conflict's band on its `nth` row: the lines of the side accepted
-    /// so far, as they'll land, or a word that nothing is yet.
+    /// What ours or theirs shows on the `index`th row: its line there, if it has one.
+    fn render_side_cell(
+        &self,
+        index: usize,
+        cell: SideCell,
+        side: ConflictSide,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let (kind, number, line) = match cell {
+            SideCell::Gap => return PaneGap.into_any_element(),
+            SideCell::Line(line) => {
+                let read = self.side_line(side, line, window, cx);
+                (LineKind::Context, Some(line), read)
+            }
+            SideCell::Conflict(line) => {
+                let band = self.panes.in_band(index);
+                let dismissed = band.is_some_and(|it| self.conflicts.dismissed(it.conflict, side));
+                let look = Look::of(dismissed);
+                let text = self.conflicts.unsettled();
+                let read = self.conflict_line(text, line, side, look, window, cx);
+                (line.kind(dismissed), line.of(side, side), read)
+            }
+        };
+        let number = number.map(|line| line + 1);
+        let line = DiffRow::new(kind, number, div().children(line));
+        read_only(line.narrow(true).marks(self.marks_rows()))
+    }
+
+    /// The result's part of the bar over a conflict: whose lines went in, in what order.
+    pub(super) fn render_result_bar(&self, conflict: usize) -> AnyElement {
+        let outcome = self.conflicts.outcome(conflict);
+        let taken: Vec<_> = self.conflicts.accepted(conflict).collect();
+        let taken = match (taken.as_slice(), outcome) {
+            ([], None) => "",
+            ([], Some(_)) => "Neither side",
+            ([ConflictSide::Theirs], _) => "Theirs",
+            ([_], _) => "Ours",
+            ([ConflictSide::Theirs, ..], _) => "Theirs, then ours",
+            _ => "Ours, then theirs",
+        };
+        read_only(ResultBar::new(outcome, taken))
+    }
+
+    /// The result's part of a conflict on the `nth` row under its bar, where the text has no
+    /// line: one of the side accepted first, as it'll land, until the other has its answer.
     pub(super) fn render_band(
         &self,
         conflict: usize,
@@ -272,69 +356,16 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let accepted = [ConflictSide::Ours, ConflictSide::Theirs]
-            .into_iter()
-            .find(|side| self.conflicts.answer(conflict, *side) == Some(Answer::Accepted));
-        let found = self.conflicts.all().get(conflict);
-        let line = accepted
-            .zip(found)
-            .and_then(|(side, found)| found.side(side).nth(nth))
-            .and_then(|line| self.merged_line(line, false, window, cx));
-        let content = match line {
-            Some(line) => line.into_any_element(),
-            None if nth == 0 && accepted.is_none() => Unresolved.into_any_element(),
-            None => div().into_any_element(),
-        };
-        DiffRow::new(LineKind::Conflict, None, content)
-            .narrow(true)
-            .grow(true)
-            .into_any_element()
-    }
-
-    /// Line `line` of the merged text, to read and not to edit.
-    fn merged_line(
-        &self,
-        line: usize,
-        dimmed: bool,
-        window: &Window,
-        cx: &App,
-    ) -> Option<LineElement> {
-        let document = self.document.as_ref()?.read(cx);
-        let (start, text) = movement::line(document.text(), line);
-        let spans = document.syntax_spans(&self.syntax_viewport, DocumentSide::New);
-        Some(self.read_only_line(spans, start, text, dimmed, window, cx))
-    }
-
-    /// A line that's there to read: `text`, which starts at byte `start` of what `spans` color.
-    fn read_only_line(
-        &self,
-        spans: &[model::TokenSpan],
-        start: usize,
-        text: String,
-        dimmed: bool,
-        window: &Window,
-        cx: &App,
-    ) -> LineElement {
-        let colors = &cx.theme().colors;
-        let mut base = window.text_style().to_run(text.len());
-        let foregrounds = if dimmed {
-            base.color = colors.text_disabled;
-            Vec::new()
-        } else {
-            foregrounds(spans, start, &text, &colors.syntax)
-        };
-        let underlines = Underlines {
-            problems: &[],
-            marked: None,
-            link: None,
-        };
-        let styles = runs(&text, base, &foregrounds, &[], underlines);
-        LineElement {
-            display: DisplayLine::compose(start, text, styles, &[]).into(),
-            fills: Vec::new(),
-            scroll_x: self.scroll_x,
-            wrap: self.wrap_indent(),
-            interaction: None,
+        let waits = self.conflicts.outcome(conflict).is_none();
+        let accepted = self.conflicts.accepted(conflict).next().filter(|_| waits);
+        let line = accepted.and_then(|side| {
+            let line = self.panes.own_line(conflict, side, nth)?;
+            let text = self.conflicts.unsettled();
+            self.conflict_line(text, line, side, Look::Plain, window, cx)
+        });
+        match line {
+            Some(line) => read_only(result_line(line)),
+            None => PaneGap.into_any_element(),
         }
     }
 }

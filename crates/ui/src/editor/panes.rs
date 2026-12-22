@@ -3,9 +3,12 @@
 
 use std::ops::Range;
 
-use model::{Conflict, ConflictSide, LineDiff, Rope, taking};
+use model::Rope;
 
-use super::rows::Row;
+use super::{
+    rows::Row,
+    side_lines::{SIDES, SideFile, SideLine, SidedConflict},
+};
 
 /// What one side's pane shows on a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,9 +17,8 @@ pub(crate) enum SideCell {
     Gap,
     /// A line of the side's own file.
     Line(usize),
-    /// A line of a conflict's side in the merged text, which is what accepting the side takes.
-    /// Numbered as the side's file has it, when that's known.
-    Conflict { line: usize, number: Option<usize> },
+    /// A line of a conflict's side.
+    Conflict(SideLine),
 }
 
 /// The rows of the three panes: the result's in `rows`, and beside each one what ours and theirs
@@ -25,80 +27,86 @@ pub(crate) enum SideCell {
 pub(crate) struct Panes {
     pub(crate) rows: Vec<Row>,
     pub(crate) sides: Vec<[SideCell; 2]>,
+    /// The rows each conflict takes, its bar first.
+    pub(crate) bands: Vec<Range<usize>>,
+}
+
+/// A row of a conflict in the three panes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InBand {
+    /// The `conflict`th that shows.
+    pub(crate) conflict: usize,
+    /// How far under the conflict's bar the row is, which the lines start 1 under.
+    pub(crate) down: usize,
+    /// Whether it's the conflict's last row.
+    pub(crate) last: bool,
 }
 
 impl Panes {
-    /// Lines up `ours` and `theirs`, each side's whole file, with the `merged` text and the
-    /// `conflicts` in it. A conflict is a band as tall as its longer side, with each side's lines
-    /// from its top. `added` says which of the merged lines to mark as added.
+    /// Lines up each side's file with the `text` and the `conflicts` that show in it. A conflict
+    /// is a bar over a band as tall as the longest of its sides and what it left in the text, each
+    /// from the band's top. `added` says which of the text's lines to mark as added.
     pub(crate) fn new(
-        merged: &Rope,
-        conflicts: &[Conflict],
-        [ours, theirs]: [&str; 2],
+        text: &Rope,
+        conflicts: &[SidedConflict],
+        sides: &[SideFile; 2],
         added: impl Fn(usize) -> bool,
     ) -> Self {
-        let sides = [
-            SideLines::new(ours, merged, ConflictSide::Ours),
-            SideLines::new(theirs, merged, ConflictSide::Theirs),
-        ];
         // A text that ends in a line break has an empty last line, which the cursor can sit on
         // and no side has.
-        let count = merged.len_lines();
-        let ends_empty = merged.line(count - 1).len_bytes() == 0;
+        let count = text.len_lines();
+        let ends_empty = text.line(count - 1).len_bytes() == 0;
         let lines = if ends_empty { count - 1 } else { count };
 
         let mut panes = Self::default();
-        // Where each side is in the merged text as taking that side leaves it.
+        // Where each side is in the merged text as taking that side leaves it, and whether what
+        // it has alone before there still needs its rows.
         let mut at = [0; 2];
+        let mut waits = [true; 2];
         let mut conflicts = conflicts.iter().enumerate().peekable();
         let mut line = 0;
-        while line < lines {
-            panes.push_alone(&sides, at);
-            let cell = |side: usize, nth: usize| sides[side].paired(at[side] + nth);
-            match conflicts.next_if(|(_, conflict)| conflict.lines().start == line) {
-                Some((index, conflict)) => {
-                    let parts =
-                        [ConflictSide::Ours, ConflictSide::Theirs].map(|it| conflict.side(it));
-                    for nth in 0..parts[0].len().max(parts[1].len()).max(1) {
-                        let side = |side: usize| match parts[side].clone().nth(nth) {
-                            Some(line) => SideCell::Conflict {
-                                line,
-                                number: cell(side, nth),
-                            },
-                            None => SideCell::Gap,
-                        };
-                        let band = Row::Band {
-                            conflict: index,
-                            nth,
-                        };
-                        panes.push(band, [side(0), side(1)]);
-                    }
-                    at = [at[0] + parts[0].len(), at[1] + parts[1].len()];
-                    line = conflict.lines().end;
+        loop {
+            panes.push_alone([0, 1].map(|side| match waits[side] {
+                true => sides[side].alone_before(at[side]),
+                false => 0..0,
+            }));
+            if let Some((index, sided)) = conflicts.next_if(|(_, it)| it.framed.lines.start == line)
+            {
+                panes.push_band(index, sided);
+                for side in [0, 1] {
+                    let taken = sided.framed.conflict.side(SIDES[side]).len();
+                    at[side] += taken;
+                    waits[side] = taken > 0;
                 }
-                None => {
-                    let side = |side| cell(side, 0).map_or(SideCell::Gap, SideCell::Line);
-                    let row = Row::Line {
-                        line,
-                        added: added(line),
-                        pair: None,
-                    };
-                    panes.push(row, [side(0), side(1)]);
-                    at = [at[0] + 1, at[1] + 1];
-                    line += 1;
-                }
+                line = sided.framed.lines.end;
+            } else if line < lines {
+                let side = |side: usize| {
+                    let line = sides[side].paired(at[side]);
+                    line.map_or(SideCell::Gap, SideCell::Line)
+                };
+                panes.push(text_line(line, added(line)), [side(0), side(1)]);
+                at = [at[0] + 1, at[1] + 1];
+                waits = [true; 2];
+                line += 1;
+            } else {
+                break;
             }
         }
-        panes.push_alone(&sides, at);
         if ends_empty {
-            let last = Row::Line {
-                line: lines,
-                added: false,
-                pair: None,
-            };
-            panes.push(last, [SideCell::Gap; 2]);
+            panes.push(text_line(lines, false), [SideCell::Gap; 2]);
         }
         panes
+    }
+
+    /// The conflict the `index`th row is in, if it's in one.
+    pub(crate) fn in_band(&self, index: usize) -> Option<InBand> {
+        let conflict = self.bands.partition_point(|rows| rows.end <= index);
+        let rows = self.bands.get(conflict)?;
+        rows.contains(&index).then(|| InBand {
+            conflict,
+            down: index - rows.start,
+            last: index + 1 == rows.end,
+        })
     }
 
     fn push(&mut self, row: Row, sides: [SideCell; 2]) {
@@ -106,10 +114,8 @@ impl Panes {
         self.sides.push(sides);
     }
 
-    /// Pushes a row for each line the sides have alone before where each is `at`, from the top
-    /// on both.
-    fn push_alone(&mut self, sides: &[SideLines; 2], at: [usize; 2]) {
-        let alone = [sides[0].alone_before(at[0]), sides[1].alone_before(at[1])];
+    /// Pushes a row for each line the sides have `alone`, from the top on both.
+    fn push_alone(&mut self, alone: [Range<usize>; 2]) {
         for nth in 0..alone[0].len().max(alone[1].len()) {
             let side = |side: usize| {
                 let line = alone[side].clone().nth(nth);
@@ -118,43 +124,35 @@ impl Panes {
             self.push(Row::Gap, [side(0), side(1)]);
         }
     }
+
+    fn push_band(&mut self, conflict: usize, SidedConflict { framed, sides, .. }: &SidedConflict) {
+        let start = self.rows.len();
+        self.push(Row::Bar { conflict }, [SideCell::Gap; 2]);
+        let settled = match framed.landed {
+            Some(_) => framed.lines.clone(),
+            None => 0..0,
+        };
+        let tallest = sides[0].len().max(sides[1].len()).max(settled.len());
+        for nth in 0..tallest.max(1) {
+            let side = |side: usize| {
+                let line = sides[side].get(nth).copied();
+                line.map_or(SideCell::Gap, SideCell::Conflict)
+            };
+            let row = match settled.clone().nth(nth) {
+                Some(line) => text_line(line, false),
+                None => Row::Band { conflict, nth },
+            };
+            self.push(row, [side(0), side(1)]);
+        }
+        self.bands.push(start..self.rows.len());
+    }
 }
 
-/// How one side's file differs from the merged text as taking that side everywhere leaves it,
-/// which is the side's file plus what merged in cleanly from the other.
-struct SideLines(LineDiff);
-
-impl SideLines {
-    fn new(side: &str, merged: &Rope, which: ConflictSide) -> Self {
-        Self(LineDiff::new(side, &taking(merged, which)))
-    }
-
-    /// The side's line beside line `at` of the merged text taking this side, if it has one.
-    fn paired(&self, at: usize) -> Option<usize> {
-        let changes = &self.0.changes;
-        let after = changes.partition_point(|change| change.new.start <= at);
-        let Some(change) = after.checked_sub(1).map(|last| &changes[last]) else {
-            return Some(at);
-        };
-        if at < change.new.end {
-            let side = change.old.start + (at - change.new.start);
-            (side < change.old.end).then_some(side)
-        } else {
-            Some(at - change.new.end + change.old.end)
-        }
-    }
-
-    /// The side's lines that nothing in the merged text is beside, which come before line `at`
-    /// of it.
-    fn alone_before(&self, at: usize) -> Range<usize> {
-        let changes = &self.0.changes;
-        let ends_here = changes.partition_point(|change| change.new.end < at);
-        match changes.get(ends_here) {
-            Some(change) if change.new.end == at => {
-                change.old.start + change.new.len().min(change.old.len())..change.old.end
-            }
-            _ => 0..0,
-        }
+fn text_line(line: usize, added: bool) -> Row {
+    Row::Line {
+        line,
+        added,
+        pair: None,
     }
 }
 

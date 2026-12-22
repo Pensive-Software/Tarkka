@@ -12,7 +12,7 @@ use settings::ControlState;
 use crate::{age::age, fuzzy::Fuzzy, project::StashVerb};
 
 use super::{
-    Action, Confirm, ConfirmSecondary, Keyword,
+    Action, Confirm, ConfirmSecondary, DeleteRow, Keyword,
     commands::Command,
     merges::MergeFrom,
     results::{Item, Query, SettingRow, kbd},
@@ -316,7 +316,6 @@ pub(super) fn project_item(query: &Query, project: &Project, matches: Vec<Range<
     }
 }
 
-/// Enter pops the stash, Ctrl Enter applies it, and Ctrl Backspace drops it.
 fn stash_item(
     query: &Query,
     stash: &Stash,
@@ -326,6 +325,7 @@ fn stash_item(
     let hints = [
         query.hint(&Confirm, "Pop"),
         query.hint(&ConfirmSecondary, "Apply"),
+        query.hint(&DeleteRow, "Drop"),
     ];
     let mut entry = PaletteEntry::new(stash.message.clone())
         .icon(IconName::Archive)

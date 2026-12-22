@@ -1,4 +1,5 @@
-//! What the trash on a row of the `worktree:` list deletes, and what that would discard.
+//! What the trash on a row of the `worktree:` or `stash:` list deletes, and what that would
+//! discard.
 
 use std::path::{Path, PathBuf};
 
@@ -15,20 +16,23 @@ pub enum Target {
         name: SharedString,
     },
     Branch(SharedString),
+    /// The stash with this sha.
+    Stash(SharedString),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Deletion {
     pub project: ProjectId,
     pub target: Target,
-    /// What deleting it discards, which its trash asks about first. `None` discards nothing.
+    /// The work deleting it discards, such as uncommitted files and unmerged commits, which its
+    /// trash's tooltip says while it asks. `None` when there's none.
     pub loses: Option<SharedString>,
 }
 
 impl Deletion {
     /// What the trash deletes on the row that does `action`, in the window that shows `shown`:
-    /// a linked worktree other than the one shown, or a local branch other than the base. A
-    /// branch has no trash until the commits its base lacks are counted.
+    /// a linked worktree other than the one shown, a local branch other than the base, or a
+    /// stash. A branch has no trash until the commits its base lacks are counted.
     pub(super) fn of(
         projects: &Projects,
         shown: Option<(ProjectId, &Path)>,
@@ -73,6 +77,11 @@ impl Deletion {
                     loses.map(Into::into),
                 )
             }
+            Action::Stashed(_, sha) => (
+                &shown?.0,
+                Target::Stash(sha.clone()),
+                Some("Discards its changes".into()),
+            ),
             _ => return None,
         };
         Some(Self {
@@ -90,7 +99,8 @@ impl Deletion {
         }
     }
 
-    /// The Git work that deletes it, which runs once at a time.
+    /// The Git work that deletes it, which runs once at a time. `None` for a stash, since the
+    /// Changes panel drops it.
     pub(super) fn operation(&self, projects: &Projects) -> Option<Operation> {
         Some(match &self.target {
             Target::Worktree { folder, .. } => Operation::RemoveWorktree {
@@ -100,6 +110,7 @@ impl Deletion {
                 root: projects.project(self.project)?.repository.root.clone(),
                 branch: branch.clone(),
             },
+            Target::Stash(_) => return None,
         })
     }
 

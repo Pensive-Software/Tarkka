@@ -4,12 +4,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, SharedString, Window, deferred, div,
-    ease_out_quint, prelude::*,
+    Animation, AnyElement, App, ElementId, SharedString, Window, deferred, div, ease_out_quint,
+    prelude::*,
 };
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, OnClick as _, Tone, Tooltip, callback, outcome};
+use crate::{Animate, Callback, Icon, IconName, OnClick as _, Tone, Tooltip, callback, outcome};
 
 /// How long the fill and the bar take to reach a new item, and the rail to widen or narrow.
 const SLIDE: Duration = Duration::from_millis(150);
@@ -320,11 +320,11 @@ impl RenderOnce for Rail {
                 let slide = Animation::new(SLIDE).with_easing(ease_out_quint());
                 let between = move |delta: f32| top(from) + (top(to) - top(from)) * delta;
                 vec![
-                    fill.with_animation(("rail-fill", from * 1000 + to), slide.clone(), {
+                    fill.animate(("rail-fill", from * 1000 + to), slide.clone(), {
                         move |fill, delta| fill.top(between(delta))
                     })
                     .into_any_element(),
-                    bar.with_animation(("rail-bar", from * 1000 + to), slide, {
+                    bar.animate(("rail-bar", from * 1000 + to), slide, {
                         move |bar, delta| bar.top(between(delta) + dp(8.))
                     })
                     .into_any_element(),
@@ -388,7 +388,7 @@ impl RenderOnce for Rail {
         };
         match self.names_toggled {
             Some(toggle) => rail
-                .with_animation(
+                .animate(
                     ("rail-names", toggle),
                     Animation::new(SLIDE).with_easing(ease_out_quint()),
                     move |rail, delta| rail.w(from + (to - from) * delta),

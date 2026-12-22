@@ -1,6 +1,11 @@
+use components::Answer;
 use model::ChangedLines;
 
 use super::*;
+use crate::editor::{
+    conflicts::tests::{found, settle},
+    side_lines::Sided,
+};
 
 /// Line 10 of 100 replaced by one line.
 fn one_change() -> LineDiff {
@@ -122,12 +127,13 @@ fn a_diff_longer_than_the_text_is_clamped() {
 
 /// Line 2 of 60 changed, then a conflict on lines 40 to 45 that the diff sees as two added
 /// markers, a replaced line and an added marker.
-fn conflicted() -> (LineDiff, Vec<Conflict>) {
+fn conflicted() -> (LineDiff, Vec<SidedConflict>) {
     let mut lines = vec!["line"; 60];
     lines[40] = "<<<<<<< HEAD";
     lines[42] = "=======";
     lines[45] = ">>>>>>> side";
-    let conflicts = model::conflicts(&model::Rope::from_str(&lines.join("\n")));
+    let (conflicts, text) = found(&lines.join("\n"));
+    let conflicts = Sided::new(&text, &text, conflicts.framed(), None, None).conflicts;
     let changed = |old: Range<usize>, new: Range<usize>| ChangedLines { old, new };
     let changes = vec![
         changed(2..3, 2..3),
@@ -143,7 +149,13 @@ fn a_conflict_shows_as_its_sides_between_labels() {
     let (diff, conflicts) = conflicted();
     let rows = rows(&diff, 60, Mode::File, &[], None, &conflicts);
     let sided = |line, side| Row::Sided {
-        line,
+        line: SideLine::Own {
+            line,
+            in_file: None,
+            added: false,
+            pair: None,
+        },
+        live: true,
         conflict: 0,
         side,
     };
@@ -158,7 +170,10 @@ fn a_conflict_shows_as_its_sides_between_labels() {
             label(ConflictSide::Theirs),
             sided(43, ConflictSide::Theirs),
             sided(44, ConflictSide::Theirs),
-            Row::ConflictEnd,
+            Row::ConflictEnd {
+                conflict: 0,
+                side: ConflictSide::Theirs
+            },
             Row::Line {
                 line: 46,
                 added: false,
@@ -182,5 +197,64 @@ fn a_conflict_never_folds_and_plain_shows_its_markers() {
         rows_in(Mode::Plain)
             .iter()
             .all(|row| matches!(row, Row::Line { .. }))
+    );
+}
+
+/// The rows for `merged` after its only conflict's sides get `answers`: a side's line as `o` or
+/// `t` and its number, in brackets when it isn't in the text any more.
+fn framed(merged: &str, head: &str, answers: [(ConflictSide, Answer); 2]) -> Vec<String> {
+    let (mut conflicts, mut text) = found(merged);
+    settle(&mut conflicts, &mut text, 0, answers);
+    let sided = Sided::new(&text, conflicts.unsettled(), conflicts.framed(), None, None);
+    let diff = LineDiff::new(head, &text.to_string());
+    let rows = rows(
+        &diff,
+        text.len_lines(),
+        Mode::Changes,
+        &[],
+        None,
+        &sided.conflicts,
+    );
+    let name = |side: &ConflictSide| match side {
+        ConflictSide::Theirs => "t",
+        _ => "o",
+    };
+    rows.iter()
+        .map(|row| match row {
+            Row::Line { line, .. } => (line + 1).to_string(),
+            Row::Removed { line, .. } => format!("-{}", line + 1),
+            Row::SideLabel { side, .. } => format!("{}:", name(side)),
+            Row::Sided { line, side, .. } => match row.text_line() {
+                Some(line) => format!("{}{}", name(side), line + 1),
+                None => match line {
+                    SideLine::Own { line, .. } => format!("({}{})", name(side), line + 1),
+                    SideLine::Removed { .. } => unreachable!("there's no base"),
+                },
+            },
+            Row::ConflictEnd { .. } => "end".to_owned(),
+            row => format!("{row:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn a_settled_conflict_shows_its_sides_in_the_order_they_landed() {
+    use Answer::{Accepted, Dismissed};
+    use ConflictSide::{Ours, Theirs};
+
+    let merged = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\nb";
+    let head = "a\nours\nb";
+    assert_eq!(
+        framed(merged, head, [(Theirs, Accepted), (Ours, Accepted)]),
+        ["1", "t:", "t2", "o:", "o3", "end", "4"]
+    );
+    // Ours, which HEAD has, shows as the side that was dismissed and not as removed too.
+    assert_eq!(
+        framed(merged, head, [(Ours, Dismissed), (Theirs, Accepted)]),
+        ["1", "o:", "(o3)", "t:", "t2", "end", "3"]
+    );
+    assert_eq!(
+        framed(merged, head, [(Ours, Dismissed), (Theirs, Dismissed)]),
+        ["1", "o:", "(o3)", "t:", "(t5)", "end", "2"]
     );
 }

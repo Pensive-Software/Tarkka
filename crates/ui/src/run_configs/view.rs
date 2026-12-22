@@ -3,7 +3,7 @@
 
 use components::{
     Arrival, Button, ButtonStyle, IconName, Kbd, RowBounds, RunField, RunRow, RunTable,
-    SegmentedControl,
+    SegmentedControl, draw_again,
 };
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, Focusable, Pixels, SharedString, Subscription,
@@ -16,7 +16,6 @@ use theme::{ActiveTheme, Typeset};
 use super::{run_configs, set_local};
 use crate::{
     key_binding,
-    project::TrustWanted,
     text_input::{Changed, TextInput},
     view_callback, view_callback_with,
 };
@@ -56,7 +55,11 @@ pub(crate) struct Moved {
 }
 
 impl EventEmitter<Moved> for RunConfigsView {}
-impl EventEmitter<TrustWanted> for RunConfigsView {}
+
+/// The button beside the repository that isn't trusted was pressed.
+pub struct AskTrust;
+
+impl EventEmitter<AskTrust> for RunConfigsView {}
 
 struct Arriving {
     name: String,
@@ -352,7 +355,7 @@ impl RunConfigsView {
             .project(self.project)
             .map(|project| project.name.clone())
             .unwrap_or_default();
-        let trust = view_callback(cx, |_: &mut Self, _, cx| cx.emit(TrustWanted));
+        let trust = view_callback(cx, |_: &mut Self, _, cx| cx.emit(AskTrust));
         RunRow::Note {
             icon: IconName::ShieldOff,
             text: format!("{name} isn't trusted, so these can't be changed").into(),
@@ -530,7 +533,7 @@ impl Render for RunConfigsView {
                 width: arriving.from.size.width,
             });
             if arrival.is_none() {
-                window.request_animation_frame();
+                draw_again(window);
             }
             Some((index, arriving.landing.clone(), arrival))
         });

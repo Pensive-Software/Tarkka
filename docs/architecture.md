@@ -67,17 +67,10 @@ the same byte mapping. A click inside anchored text resolves to its anchor, and 
 caret at that offset sits before the text.
 
 `model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
-shows them as their sides only in a file Git has as conflicted, which the project view tells
-it, so marker lines in any other file stay text. Each side takes one answer. The first waits
-in the editor and follows its conflict through edits elsewhere. The second replaces the
-conflict with the sides that were accepted, in the order they were answered, as one undo step.
-
-In an editor wide enough for it, a conflicted file opens in three panes: ours, the result and
-theirs. `Projects::open_conflict_sides` reads both sides from Git's index as one read-only
-document, ours as its base and theirs as its text, so each side has its lines and colors. The
-result is the file's own document and stays editable. The editor lines the three up row by
-row, by diffing each side against the merged text as taking that side everywhere leaves it,
-and shows a conflict as a band the cursor steps over.
+looks for them only in a file Git has as conflicted, which the project view tells it, so marker
+lines in any other file are ordinary text. `Projects::open_conflict_sides` reads both sides from
+Git's index as one read-only document, ours as its base and theirs as its text, and what both
+started from as a second. There is no second when both sides added the file.
 
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
@@ -146,4 +139,4 @@ crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `g
 
 `tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty`, with the `plugin` and `sandbox` crates `lsp` uses, are desktop-only dependencies. So is `grammars`: the browser build has never had Tree-sitter grammars, and highlights only Java. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
 
-The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there, and each card in the mock browser says "Rendering" where the desktop shows a thumbnail.
+The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there.

@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use components::Button;
-use gpui::{Anchor, App, Context, Entity, SharedString, Task, anchored, deferred, div, prelude::*};
+use gpui::{
+    Anchor, App, Context, Entity, SharedString, Task, Window, anchored, deferred, div, prelude::*,
+};
 use model::{Finished, GitWork, Notice, Operation, Projects, Severity};
 
 use super::{ChangesPanel, StashVerb};
@@ -31,18 +33,27 @@ impl ChangesPanel {
         })
     }
 
-    /// Starts the Git work `start` begins for `control`, unless it's already running. Projects
-    /// runs it to the end, and the control shows busy until then. If this panel is still here
-    /// once Git did it, `done` runs. How it went shows through [`Self::finished`].
+    /// Starts the Git work `start` begins for `control`, unless it's already running, once the
+    /// repository is trusted. Projects runs it to the end, and the control shows busy until then.
+    /// If this panel is still here once Git did it, `done` runs. How it went shows through
+    /// [`Self::finished`]. Whatever picks the work by what's in the worktree asks for trust itself,
+    /// since that may change while the window asks.
     pub(super) fn run_git<T: 'static>(
         &mut self,
         control: Control,
-        start: impl FnOnce(&mut Projects, &Path, &mut Context<Projects>) -> Task<anyhow::Result<T>>,
+        start: impl FnOnce(&mut Projects, &Path, &mut Context<Projects>) -> Task<anyhow::Result<T>>
+        + 'static,
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.is_running(control, cx) || !self.worktree.trusted_or_ask(cx) {
+        if self.is_running(control, cx) {
             return;
+        }
+        if !self.worktree.trusted(cx) {
+            let again = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+                this.run_git(control, start, done, cx)
+            };
+            return self.worktree.ask_trust_to(cx, again);
         }
         self.notice.update(cx, |notice, _| notice.clear(control));
         let worktree = self.worktree.path.clone();

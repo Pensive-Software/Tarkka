@@ -4,12 +4,12 @@
 use std::{ops::Range, rc::Rc, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, ElementId, FontWeight, HighlightStyle, SharedString, StyledText,
-    Window, div, ease_out_quint, prelude::*,
+    Animation, App, ElementId, FontWeight, HighlightStyle, SharedString, StyledText, Window, div,
+    ease_out_quint, prelude::*,
 };
 use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
 
-use crate::Callback;
+use crate::{Animate, Callback};
 
 /// How long the highlight takes to reach a new page.
 const SLIDE: Duration = Duration::from_millis(150);
@@ -116,7 +116,7 @@ impl RenderOnce for NavList {
                 .child(guide(colors.text_strong));
             match self.previous.filter(|from| *from != to) {
                 Some(from) => highlight
-                    .with_animation(
+                    .animate(
                         ("highlight", from * 1000 + to),
                         Animation::new(SLIDE).with_easing(ease_out_quint()),
                         move |highlight, delta| {

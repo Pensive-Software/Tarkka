@@ -4,13 +4,13 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString,
-    Window, div, ease_in_out, prelude::*,
+    Animation, AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div,
+    ease_in_out, prelude::*,
 };
 use theme::{ActiveTheme, Dp, IconSize, TextSize, faded};
 
 use crate::{
-    Icon, Tone, child_id,
+    Animate, Icon, Tone, child_id,
     transition::{mix, transition},
 };
 
@@ -43,7 +43,7 @@ pub(crate) fn outline<E: Styled + IntoElement + 'static>(
     let (from, to) = (color(change.from), color(change.to));
     if change.moved() {
         control
-            .with_animation(
+            .animate(
                 change.animation_id(id, "outline"),
                 Animation::new(EASE).with_easing(ease_in_out),
                 move |control, delta| control.border_color(mix(from, to, delta)),
@@ -121,7 +121,7 @@ pub(crate) fn label(
     }
     label
         .overflow_hidden()
-        .with_animation(
+        .animate(
             child_id(id, format!("label-{generation}")),
             Animation::new(EASE).with_easing(ease_in_out),
             // Let go of the width once it's reached, so the label keeps its own.

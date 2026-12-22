@@ -1,5 +1,5 @@
 //! Whether Git stopped a command on conflicts, as a merge or a stash restore does when the
-//! changes it brings in clash, and the two sides of a file it stopped on.
+//! changes it brings in clash, and the versions of a file it stopped on.
 
 use std::{ffi::OsString, path::Path};
 
@@ -19,8 +19,8 @@ pub(crate) fn stopped_on(cli: &Runner<'_>, before: bool) -> Result<bool> {
     Ok(!before && any(cli)?)
 }
 
-/// The conflicted file at `path` as each branch has it, from the index, where a side that
-/// deleted the file has no entry.
+/// The conflicted file at `path` as each branch has it and as both started from it, from the
+/// index, where a side that deleted the file has no entry, nor the base of one that both added.
 pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
     let unmerged = cli.git(&[
         OsString::from("ls-files"),
@@ -44,6 +44,7 @@ pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
         }
     };
     Ok(ConflictSides {
+        base: side(ConflictSide::Base)?,
         ours: side(ConflictSide::Ours)?,
         theirs: side(ConflictSide::Theirs)?,
     })

@@ -1,9 +1,11 @@
 //! One line of text that fades out at its end when it doesn't fit, instead of ending in an
 //! ellipsis.
 
+use std::ops::Range;
+
 use gpui::{
-    App, Bounds, Hsla, Pixels, SharedString, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, point, prelude::*, size,
+    App, Bounds, HighlightStyle, Hsla, Pixels, SharedString, StyledText, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::*, size,
 };
 use theme::{ActiveTheme, ColorRole, Dp, dp};
 
@@ -14,6 +16,7 @@ pub(crate) const FADE: Dp = dp(28.);
 pub struct FadeText {
     text: SharedString,
     background: ColorRole,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
 }
 
 impl FadeText {
@@ -22,7 +25,17 @@ impl FadeText {
         Self {
             text: text.into(),
             background: |colors| colors.surface_panel,
+            highlights: Vec::new(),
         }
+    }
+
+    /// Styles byte ranges of the text, in order, in ways that don't change its width.
+    pub fn highlights(
+        mut self,
+        highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    ) -> Self {
+        self.highlights = highlights.into_iter().collect();
+        self
     }
 
     /// The color behind the text, which the fade ends in.
@@ -42,7 +55,7 @@ impl RenderOnce for FadeText {
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
-            .child(self.text)
+            .child(StyledText::new(self.text).with_highlights(self.highlights))
             .child(
                 canvas(
                     move |bounds, window, _| {

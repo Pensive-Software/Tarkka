@@ -20,9 +20,9 @@ use std::{
     time::Duration,
 };
 
-use components::{Activity, Spinner, TitleBar, TitleBarProject, TrustDialog};
+use components::{Activity, Animate, Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
+    Animation, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
     PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
 };
 #[cfg(feature = "mocks")]
@@ -107,6 +107,14 @@ enum ButtonMenu {
     Run,
 }
 
+type Act = dyn FnOnce(&mut Tarkka, &mut Window, &mut Context<Tarkka>);
+
+/// Something asked of a repository that has to be trusted first.
+struct AwaitingTrust {
+    project: ProjectId,
+    act: Box<Act>,
+}
+
 pub struct Tarkka {
     projects: Entity<Projects>,
     screen: Screen,
@@ -129,6 +137,8 @@ pub struct Tarkka {
     trust_focus: FocusHandle,
     /// What the trust dialog gives the focus back to once it stops asking.
     trust_back: Option<FocusBack>,
+    /// What to do once the project's repository is trusted, while the trust dialog asks.
+    awaiting_trust: Option<AwaitingTrust>,
     /// Set while the window shows the mock browser, or a mock opened from it.
     #[cfg(feature = "mocks")]
     mocks: Option<MockMode>,
@@ -211,7 +221,8 @@ impl Tarkka {
         // The list of trusted repositories can arrive after the project shows.
         cx.observe_in(&projects, window, |tarkka, _, window, cx| {
             tarkka.leave_deleted_worktree(window, cx);
-            tarkka.focus_trust_dialog(window, cx)
+            tarkka.focus_trust_dialog(window, cx);
+            tarkka.act_once_trusted(window, cx)
         })
         .detach();
         cx.subscribe(&projects, Self::made).detach();
@@ -230,6 +241,7 @@ impl Tarkka {
             made_claims: Vec::new(),
             trust_focus: cx.focus_handle(),
             trust_back: None,
+            awaiting_trust: None,
             #[cfg(feature = "mocks")]
             mocks: None,
             fades_in: false,
@@ -361,18 +373,10 @@ impl Tarkka {
             return;
         }
         self.land();
-        let overlay = match self.screen.project_mut() {
-            Some(shown) => {
-                if shown.palette.is_none() {
-                    shown.palette = Some(FocusBack::remember(window, cx));
-                }
-                true
-            }
-            None => {
-                self.settings = None;
-                false
-            }
-        };
+        let overlay = self.screen.project().is_some();
+        if !overlay {
+            self.settings = None;
+        }
         let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
         let shown = self.shown_worktree(cx);
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
@@ -388,6 +392,14 @@ impl Tarkka {
             palette.reset(shown, editor, tab, overlay, cx);
             palette.set_open_file(open_file);
         });
+        self.show_palette(window, cx);
+    }
+
+    /// Shows the palette as it was last, over the project if there's one, and focuses it.
+    fn show_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(shown) = self.screen.project_mut() {
+            (shown.palette).get_or_insert_with(|| FocusBack::remember(window, cx));
+        }
         window.focus(&self.palette.focus_handle(cx), cx);
         cx.notify();
     }
@@ -457,9 +469,14 @@ impl Tarkka {
                 view
             });
             let gear = cx.subscribe_in(&view, window, Self::use_gear);
-            let trust = cx.subscribe_in(&view, window, |this, _, _: &TrustWanted, window, cx| {
-                this.ask_trust(window, cx)
-            });
+            let asked_in = worktree.clone();
+            let trust = cx.subscribe_in(
+                &view,
+                window,
+                move |this, _, wanted: &TrustWanted, window, cx| {
+                    this.trust_wanted(project, asked_in.clone(), wanted.clone(), window, cx)
+                },
+            );
             self.projects.update(cx, |projects, cx| {
                 if new_project {
                     projects.read_run_configs(project, cx).detach();
@@ -521,6 +538,53 @@ impl Tarkka {
         cx.notify();
     }
 
+    /// Asks for trust in `project`'s repository, then does `act` once it's trusted. Not now, or
+    /// showing another project, forgets it.
+    fn ask_trust_to(
+        &mut self,
+        project: ProjectId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let act = Box::new(act);
+        self.awaiting_trust = Some(AwaitingTrust { project, act });
+        self.ask_trust(window, cx);
+    }
+
+    /// Asks for trust for what the view of `worktree` wants, which it does once the worktree is
+    /// read again. A failed read is reported, and drops it.
+    fn trust_wanted(
+        &mut self,
+        project: ProjectId,
+        worktree: PathBuf,
+        wanted: TrustWanted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_trust_to(project, window, cx, move |this, window, cx| {
+            let read = (this.projects).update(cx, |projects, cx| projects.catch_up(worktree, cx));
+            cx.spawn_in(window, async move |_, cx| {
+                if read.await.is_ok() {
+                    cx.update(|window, cx| wanted.act(window, cx)).ok();
+                }
+            })
+            .detach();
+        });
+    }
+
+    /// Does what waited for trust, if the project shown is now trusted.
+    fn act_once_trusted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.project_id();
+        let waiting = (self.awaiting_trust.take()).filter(|it| shown == Some(it.project));
+        match waiting {
+            Some(it) if self.projects.read(cx).trusts(it.project) == Some(true) => {
+                (it.act)(self, window, cx)
+            }
+            waiting => self.awaiting_trust = waiting,
+        }
+    }
+
     /// Trusts the shown project's repository, or leaves it restricted until the window next
     /// opens it.
     fn answer_trust(&mut self, trusted: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -533,6 +597,7 @@ impl Tarkka {
                 .detach();
         } else if let Some(shown) = self.screen.project_mut() {
             shown.not_now = true;
+            self.awaiting_trust = None;
         }
         self.focus_trust_dialog(window, cx);
         cx.notify();
@@ -862,7 +927,9 @@ impl Tarkka {
         self.close_palette(window, cx);
         let projects = self.projects.read(cx);
         if projects.trusts(project) != Some(true) {
-            self.ask_trust(window, cx);
+            self.ask_trust_to(project, window, cx, move |this, window, cx| {
+                this.add_worktree(project, folder, checkout, new_window, window, cx)
+            });
             return;
         }
         let Some(from) = self.worktree_for_git(project, cx) else {
@@ -1036,7 +1103,7 @@ impl Tarkka {
 
 /// `element` fading in from clear the first time it draws.
 fn fade_in<E: Styled + IntoElement + 'static>(element: E, id: &'static str) -> impl IntoElement {
-    element.with_animation(id, Animation::new(FADE_IN), |element, delta| {
+    element.animate(id, Animation::new(FADE_IN), |element, delta| {
         element.opacity(delta)
     })
 }

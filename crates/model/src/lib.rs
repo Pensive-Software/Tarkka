@@ -6,6 +6,7 @@ mod claims;
 mod clock;
 mod config;
 mod conflict;
+mod countdown;
 mod desktop;
 mod diff;
 mod document;
@@ -39,6 +40,7 @@ pub use changes::{
 pub use claims::{Claim, Claims};
 pub use config::{ConfigBackend, ConfigEvent, ConfigFiles};
 pub use conflict::{Conflict, ConflictSide, conflicts, taking};
+pub use countdown::Countdown;
 pub use desktop::Desktop;
 pub use diff::{
     ChangedLines, FileOrigin, FileSource, FileVersions, LineDiff, Version, changed_words,
@@ -65,10 +67,10 @@ pub use notice::{FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
-    Amended, Branch, Discarded, Finished, GitWork, Opened, Opening, Operation, PROJECT_THEMES,
-    Project, ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices, ServerWork, Tracking,
-    Trust, TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree, WorktreeState,
-    stash_conflicted, stopped_on_conflicts,
+    Amended, Branch, ConflictDocuments, Discarded, Finished, GitWork, Opened, Opening, Operation,
+    PROJECT_THEMES, Project, ProjectId, Projects, ProjectsEvent, RemoteBranch, ServerChoices,
+    ServerWork, Tracking, Trust, TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree,
+    WorktreeState, stash_conflicted, stopped_on_conflicts,
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};

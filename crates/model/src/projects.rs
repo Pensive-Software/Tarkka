@@ -24,6 +24,7 @@ use std::{
 pub use amend::Amended;
 use anyhow::Result;
 use changes::ChangesRead;
+pub use conflicts::ConflictDocuments;
 pub use discard::Discarded;
 pub use documents::{Opened, Opening};
 use futures::future::Shared;
@@ -355,6 +356,16 @@ impl Projects {
         self.read_themes(project, cx).detach();
         self.read_changes(worktree.clone(), cx).detach();
         self.read_files(worktree, cx).detach();
+    }
+
+    /// Reads the project's worktrees and branches again, and what the base lacks of each branch.
+    /// Each failure is reported.
+    pub fn read_worktrees(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        // Reading the repository counts them again once they've been counted.
+        if self.unmerged(project).is_none() {
+            self.read_unmerged(project, cx).detach();
+        }
+        self.read_repository(project, cx).detach();
     }
 
     /// Reads the project's worktrees, branches and identity again, so a repository put where it

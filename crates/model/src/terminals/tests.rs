@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::{EntityId, TestAppContext};
 
 use super::*;
@@ -91,16 +93,8 @@ fn a_reopened_terminal_keeps_running(cx: &mut TestAppContext) {
 fn a_held_terminal_keeps_the_time_it_had_left(cx: &mut TestAppContext) {
     let terminals = terminals(cx);
     let terminal = open(&terminals, TARKKA_ROOT, cx);
-    let start = crate::fixtures::as_of();
-    terminals.update(cx, |terminals, cx| {
-        terminals.as_of = Some(start);
-        terminals.close(&terminal, cx);
-    });
-    // Moves the clock the time left is read from with the one the shell ends by.
+    terminals.update(cx, |terminals, cx| terminals.close(&terminal, cx));
     let pass = |by: Duration, cx: &mut TestAppContext| {
-        terminals.update(cx, |terminals, _| {
-            terminals.as_of = Some(terminals.now() + by)
-        });
         cx.executor().advance_clock(by);
         cx.run_until_parked();
     };
