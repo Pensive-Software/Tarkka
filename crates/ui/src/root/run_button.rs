@@ -90,7 +90,13 @@ impl Tarkka {
         };
         let starts = matches!(action, RunAction::Run | RunAction::Restart);
         if starts && self.projects.read(cx).untrusted(project) {
-            return self.ask_trust(window, cx);
+            let pressed = self.shown_config(cx);
+            return self.ask_trust_to(project, window, cx, move |this, window, cx| {
+                // Another command may have taken its place since, which nobody asked to run.
+                if this.shown_config(cx) == pressed {
+                    this.run_action(action, window, cx)
+                }
+            });
         }
         let notice = match action {
             RunAction::Choose(index) => {

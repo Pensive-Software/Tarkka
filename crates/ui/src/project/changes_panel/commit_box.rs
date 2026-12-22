@@ -15,34 +15,48 @@ use crate::{
 impl ChangesPanel {
     /// Commits what's staged with the message typed, then clears the message. With nothing
     /// staged or no message, the button says so instead, and a pushed commit being amended
-    /// warns first. Says whether it answered here, with a hint or a warning.
-    pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// warns first.
+    pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_running(Control::Commit, cx) {
-            return false;
+            return;
         }
-        if let Some(commit) = self.amending(cx) {
-            return self.amend_typed(&commit, window, cx);
-        }
+        let amending = self.amending(cx);
         let changes = self.worktree.changes(cx);
-        if changes.can_continue_rebase() {
-            self.continue_rebase(cx);
-            return false;
-        }
-        if !changes.offers_commit() {
-            let hint = match changes.conflicted_count() {
-                0 => "Stage a file to commit",
-                _ => "Resolve the conflicts first",
-            };
-            return self.hint_on_commit(hint, cx);
+        let continues = amending.is_none() && changes.can_continue_rebase();
+        if amending.is_none() && !continues && !changes.offers_commit() {
+            return self.hint_on_commit(
+                match changes.conflicted_count() {
+                    0 => "Stage a file to commit",
+                    _ => "Resolve the conflicts first",
+                },
+                cx,
+            );
         }
         let typed = self.message.read(cx).text().to_string();
-        let message = match changes.merging() {
-            _ if !typed.trim().is_empty() => self.message_typed(typed),
-            Some(merging) => merging.message.to_string(),
-            None => {
-                window.focus(&self.message.focus_handle(cx), cx);
-                return self.hint_on_commit("Write a commit message first", cx);
+        let merging = changes.merging().filter(|_| amending.is_none());
+        if typed.trim().is_empty() && merging.is_none() && !continues {
+            window.focus(&self.message.focus_handle(cx), cx);
+            return self.hint_on_commit("Write a commit message first", cx);
+        }
+        // A commit in place of the amend asked for would add one under the old one's title.
+        let amended = amending.as_ref().map(|commit| commit.sha.clone());
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, window, cx| {
+            if this.amending(cx).map(|commit| commit.sha) == amended {
+                this.commit_staged(window, cx)
             }
+        });
+        if !trusted {
+            return;
+        }
+        if let Some(commit) = amending {
+            return self.amend_typed(&commit, window, cx);
+        }
+        if continues {
+            return self.continue_rebase(cx);
+        }
+        let message = match merging {
+            Some(merging) if typed.trim().is_empty() => merging.message.to_string(),
+            _ => self.message_typed(typed),
         };
         self.run_git(
             Control::Commit,
@@ -50,14 +64,12 @@ impl ChangesPanel {
             |this, (), cx| this.committed(cx),
             cx,
         );
-        false
     }
 
-    /// Says `hint` on Commit in place of committing, which answers here, so the view shows this
-    /// panel for it.
-    pub(super) fn hint_on_commit(&self, hint: &'static str, cx: &mut Context<Self>) -> bool {
+    /// Says `hint` on Commit in place of committing.
+    fn hint_on_commit(&self, hint: &'static str, cx: &mut Context<Self>) {
         self.show_notice(Control::Commit, Notice::hint(hint), cx);
-        true
+        cx.emit(ChangesEvent::Answered);
     }
 
     /// Clears the message once a commit took what was staged.
@@ -75,7 +87,11 @@ impl ChangesPanel {
     /// Merges `branch` into the worktree's. Stopping on conflicts leaves them to resolve, with
     /// Git's message for the merge in place of an empty commit message.
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
-        if !self.worktree.trusted_or_ask(cx) {
+        let again = branch.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.merge(again, cx));
+        if !trusted {
             return;
         }
         let worktree = self.worktree.path.clone();

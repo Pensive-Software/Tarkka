@@ -171,11 +171,25 @@ impl Projects {
                     }
                     if result.is_ok() {
                         let uncommitted = |source: &Source| *source == Source::Uncommitted;
-                        this.refresh_documents(&worktree, uncommitted, cx);
+                        this.refresh_documents(&worktree, uncommitted, cx).detach();
                     }
                 }
             })?;
             result
+        })
+    }
+
+    /// Reads the changes in the worktree at `worktree` again, and then its open files, for what's
+    /// done next to work from what's there now.
+    pub fn catch_up(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let read = self.read_changes(worktree.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            read.await?;
+            this.update(cx, |this, cx| {
+                this.refresh_documents(&worktree, |_| true, cx)
+            })?
+            .await;
+            Ok(())
         })
     }
 

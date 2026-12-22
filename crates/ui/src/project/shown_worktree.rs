@@ -3,13 +3,13 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use gpui::{App, Context, Entity, EventEmitter, SharedString};
+use gpui::{App, Context, Entity, EventEmitter, SharedString, Window};
 use model::{
     Changes, FileChange, FileKey, ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 
-use super::TrustWanted;
+use super::trust_wanted::TrustWanted;
 
 #[derive(Clone)]
 pub(super) struct ShownWorktree {
@@ -79,12 +79,31 @@ impl ShownWorktree {
     }
 
     /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for
-    /// trust, even before the list of trusted repositories is read.
-    pub fn trusted_or_ask<T: EventEmitter<TrustWanted>>(&self, cx: &mut Context<T>) -> bool {
-        let trusted = self.projects.read(cx).trusts(self.project) == Some(true);
+    /// trust, even before the list of trusted repositories is read, and once it's given does
+    /// `act` in place of what the caller stops. By then the worktree is read again, so `act`
+    /// decides afresh from what's in it.
+    pub fn trusted_or_ask<T: EventEmitter<TrustWanted>>(
+        &self,
+        cx: &mut Context<T>,
+        act: impl FnOnce(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) -> bool {
+        let trusted = self.trusted(cx);
         if !trusted {
-            cx.emit(TrustWanted);
+            self.ask_trust_to(cx, act);
         }
         trusted
+    }
+
+    pub fn trusted(&self, cx: &App) -> bool {
+        self.projects.read(cx).trusts(self.project) == Some(true)
+    }
+
+    /// Has the window ask for trust, and then do `act`, as [`Self::trusted_or_ask`] does.
+    pub fn ask_trust_to<T: EventEmitter<TrustWanted>>(
+        &self,
+        cx: &mut Context<T>,
+        act: impl FnOnce(&mut T, &mut Window, &mut Context<T>) + 'static,
+    ) {
+        cx.emit(TrustWanted::to(cx.weak_entity(), act));
     }
 }

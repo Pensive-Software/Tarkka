@@ -130,7 +130,10 @@ impl ChangesPanel {
     }
 
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
-        if !self.worktree.trusted_or_ask(cx) {
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.set_all_staged(staged, cx));
+        if !trusted {
             return;
         }
         let worktree = self.worktree.path.clone();

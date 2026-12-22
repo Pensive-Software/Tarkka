@@ -250,7 +250,7 @@ impl Projects {
             if self.changes(&worktree, cx).is_some() {
                 self.read_changes(worktree.clone(), cx).detach();
             }
-            self.refresh_documents(&worktree, |_| true, cx);
+            self.refresh_documents(&worktree, |_| true, cx).detach();
         }
         result
     }

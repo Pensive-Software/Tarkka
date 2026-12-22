@@ -469,9 +469,14 @@ impl Tarkka {
                 view
             });
             let gear = cx.subscribe_in(&view, window, Self::use_gear);
-            let trust = cx.subscribe_in(&view, window, |this, _, _: &TrustWanted, window, cx| {
-                this.ask_trust(window, cx)
-            });
+            let asked_in = worktree.clone();
+            let trust = cx.subscribe_in(
+                &view,
+                window,
+                move |this, _, wanted: &TrustWanted, window, cx| {
+                    this.trust_wanted(project, asked_in.clone(), wanted.clone(), window, cx)
+                },
+            );
             self.projects.update(cx, |projects, cx| {
                 if new_project {
                     projects.read_run_configs(project, cx).detach();
@@ -545,6 +550,27 @@ impl Tarkka {
         let act = Box::new(act);
         self.awaiting_trust = Some(AwaitingTrust { project, act });
         self.ask_trust(window, cx);
+    }
+
+    /// Asks for trust for what the view of `worktree` wants, which it does once the worktree is
+    /// read again. A failed read is reported, and drops it.
+    fn trust_wanted(
+        &mut self,
+        project: ProjectId,
+        worktree: PathBuf,
+        wanted: TrustWanted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_trust_to(project, window, cx, move |this, window, cx| {
+            let read = (this.projects).update(cx, |projects, cx| projects.catch_up(worktree, cx));
+            cx.spawn_in(window, async move |_, cx| {
+                if read.await.is_ok() {
+                    cx.update(|window, cx| wanted.act(window, cx)).ok();
+                }
+            })
+            .detach();
+        });
     }
 
     /// Does what waited for trust, if the project shown is now trusted.

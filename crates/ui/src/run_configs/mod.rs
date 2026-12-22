@@ -6,7 +6,7 @@ mod view;
 use gpui::App;
 use model::{ProjectId, Projects, RunConfig, RunKind};
 use settings::{Category, Settings};
-pub(crate) use view::{Moved, RunConfigsView, bind_keys};
+pub(crate) use view::{AskTrust, Moved, RunConfigsView, bind_keys};
 
 /// Where Settings lists a project's run configurations.
 pub(crate) static CATEGORY: Category =
