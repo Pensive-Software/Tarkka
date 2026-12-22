@@ -15,11 +15,13 @@ pub struct Avatar {
 }
 
 impl Avatar {
+    pub(crate) const SIZE: Dp = dp(20.);
+
     /// 20 px across, in every density.
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
-            size: dp(20.),
+            size: Self::SIZE,
         }
     }
 

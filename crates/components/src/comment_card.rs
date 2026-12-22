@@ -10,7 +10,7 @@ use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
     Button, ButtonStyle, Callback, DiffRow, OnClick as _, Part, Said, callback, child_id,
-    comment_text::SaidInFull,
+    comment_text::{SaidInFull, replies},
 };
 
 /// The space around the card.
@@ -109,15 +109,6 @@ impl CommentCard {
     }
 }
 
-/// "2 replies", or nothing when there are none.
-pub(crate) fn replies(said: &[Said]) -> Option<String> {
-    match said.len() {
-        0 | 1 => None,
-        2 => Some("1 reply".into()),
-        count => Some(format!("{} replies", count - 1)),
-    }
-}
-
 /// The handler for the comment at `index` of a thread's.
 pub(crate) fn turns(
     handler: &Option<Callback<(usize, Part)>>,
@@ -168,12 +159,7 @@ impl RenderOnce for CommentCard {
                 .collect()
             }
             false => {
-                let replies = replies(&self.said).map(|replies| {
-                    div()
-                        .flex_none()
-                        .text_color(colors.text_muted)
-                        .child(replies)
-                });
+                let replies = replies(&self.said, cx);
                 let line = self.said.first().map(|said| {
                     let background: ColorRole = |colors| colors.surface_app;
                     div()
