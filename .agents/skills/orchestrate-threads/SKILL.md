@@ -26,7 +26,7 @@ Each PR in a stack targets the branch below it, so it shows only its own diff. A
 
 ## Starting threads
 
-Start every thread on Opus 5.5 at high effort, whatever model you're running on. Name the model in the launch, because a thread that isn't given one inherits yours.
+Start every thread on Opus 5.6 at high effort, whatever model you're running on. Name the model in the launch, because a thread that isn't given one inherits yours.
 
 ## Briefs
 
