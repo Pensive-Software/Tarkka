@@ -1,7 +1,7 @@
 //! The panel beside the rail: All open, the person's own filters and the suggested ones,
 //! each with how many it finds.
 
-use components::ListRow;
+use components::{Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
@@ -63,6 +63,21 @@ impl FiltersPanel {
             cx,
         )
     }
+
+    fn new_filter(&self, cx: &Context<Self>) -> ListRow {
+        let making = self.finder.read(cx).entries(Kind::New).next().is_some();
+        let plus = Icon::new(IconName::Plus)
+            .size(IconSize::Large)
+            .color(cx.theme().colors.text_muted);
+        ListRow::new("new-filter", "New filter")
+            .large()
+            .leading(plus)
+            .muted()
+            .selected(making)
+            .on_click(view_callback_with(cx, |panel: &mut Self, _, _, cx| {
+                panel.finder.update(cx, |finder, cx| finder.start_new(cx))
+            }))
+    }
 }
 
 impl Render for FiltersPanel {
@@ -116,7 +131,8 @@ impl Render for FiltersPanel {
                 section()
                     .when(suggested.is_empty(), |section| section.border_b(dp(0.)))
                     .child(heading("Your filters"))
-                    .children(entries(Kind::Own)),
+                    .children(entries(Kind::Own))
+                    .child(self.new_filter(cx)),
             )
             .when(!suggested.is_empty(), |panel| {
                 panel.child(
