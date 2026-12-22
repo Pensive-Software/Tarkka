@@ -25,6 +25,7 @@ mod projects;
 mod pty;
 mod queue;
 mod recent;
+mod review;
 mod runs;
 mod terminal;
 mod terminals;
@@ -73,6 +74,7 @@ pub use projects::{
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use recent::{RecentBackend, RecentProject};
+pub use review::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 pub use runs::{Run, RunStatus, Runs};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};

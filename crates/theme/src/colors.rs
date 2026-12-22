@@ -21,6 +21,8 @@ pub struct ThemeColors {
     pub surface_selected: Hsla,
     /// Every other row of a list whose rows are hard to tell apart.
     pub row_stripe: Hsla,
+    /// Every other comment, whose rows are taller and less alike than a table's, so it's stronger.
+    pub comment_stripe: Hsla,
     /// The drop shadow under floating surfaces. Each `Shadow` size scales its alpha.
     pub shadow: Hsla,
     /// The shadow around the window, where Tarkka draws the window's frame.
@@ -181,6 +183,7 @@ impl ThemeColors {
             role("Surfaces", "surface_raised", self.surface_raised),
             role("Surfaces", "surface_selected", self.surface_selected),
             role("Surfaces", "row_stripe", self.row_stripe),
+            role("Surfaces", "comment_stripe", self.comment_stripe),
             role("Surfaces", "shadow", self.shadow),
             role("Surfaces", "window_shadow", self.window_shadow),
             role("Surfaces", "scrim", self.scrim),
