@@ -50,6 +50,8 @@ pub struct TextSize {
 
 #[derive(Clone, Debug)]
 pub struct Density {
+    /// The preset these sizes come from.
+    pub preset: DensityPreset,
     pub heading: TextSize,
     pub title: TextSize,
     pub body: TextSize,
@@ -84,6 +86,7 @@ impl DensityPreset {
         };
         match self {
             Self::Calm => Density {
+                preset: self,
                 heading: text(20., 26., FontWeight::SEMIBOLD),
                 title: text(16., 22., FontWeight::SEMIBOLD),
                 body: text(14., 22., FontWeight::NORMAL),
@@ -103,6 +106,7 @@ impl DensityPreset {
                 icon_xl: dp(19.),
             },
             Self::Dense => Density {
+                preset: self,
                 heading: text(18., 24., FontWeight::SEMIBOLD),
                 title: text(15., 20., FontWeight::SEMIBOLD),
                 body: text(12., 16., FontWeight::NORMAL),

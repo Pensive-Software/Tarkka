@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 
 use components::IconName;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
-    actions, div, prelude::*,
+    AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
+    Subscription, Window, actions, div, prelude::*,
 };
 use model::{Checkout, FileKey, Load, Notice, ProjectId, Projects, Source};
 #[cfg(feature = "mocks")]
@@ -38,6 +38,8 @@ use self::{
     rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
 };
+#[cfg(feature = "mocks")]
+use crate::pull_requests::{self, Finder};
 use crate::{control_notice::ControlNotice, editor::Mode, key_binding, rail_gear::GearClicked};
 
 #[cfg(feature = "mocks")]
@@ -169,6 +171,8 @@ pub struct ProjectView {
     #[cfg(feature = "mocks")]
     notice: Entity<ControlNotice<Control>>,
     rail: Entity<PanelRail>,
+    /// The page in place of the main view while Pull requests shows, once there are any.
+    pull_requests: Option<AnyView>,
     focus_handle: FocusHandle,
     _subscriptions: [Subscription; 8],
 }
@@ -249,6 +253,7 @@ impl ProjectView {
             #[cfg(feature = "mocks")]
             notice,
             rail,
+            pull_requests: None,
             focus_handle,
             _subscriptions: [
                 refocused,
@@ -272,6 +277,21 @@ impl ProjectView {
     /// The tabs beside the panel and the editor that shows them.
     pub(crate) fn main_view(&self) -> &Entity<MainView> {
         &self.main_view
+    }
+
+    /// Shows the pull requests `finder` has, and returns their page.
+    #[cfg(feature = "mocks")]
+    pub(crate) fn set_pull_requests(
+        &mut self,
+        finder: Entity<Finder>,
+        cx: &mut Context<Self>,
+    ) -> Entity<pull_requests::Page> {
+        let projects = self.worktree.projects.clone();
+        let (panel, page) = pull_requests::views(finder, projects, cx);
+        (self.rail).update(cx, |rail, _| rail.set_pull_requests(panel.into()));
+        self.pull_requests = Some(page.clone().into());
+        self.show_panel(Panel::PullRequests, cx);
+        page
     }
 
     /// Shows that `control` isn't wired up yet, as if it had just been used.
@@ -436,6 +456,11 @@ impl ProjectView {
                     main_view.follow_panel(panel == Panel::Changes, mode, cx)
                 });
             }
+            Panel::PullRequests if self.pull_requests.is_some() => {
+                self.rail.update(cx, |rail, cx| rail.show(panel, cx));
+                (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
+                cx.notify();
+            }
             Panel::PullRequests => self
                 .rail
                 .update(cx, |rail, cx| rail.answer_unwired(panel, cx)),
@@ -455,7 +480,6 @@ impl ProjectView {
     fn editor_mode(&self, cx: &App) -> Mode {
         match self.panel(cx) {
             Panel::Files => self.files_panel.read(cx).editor_mode(),
-            // Pull requests is never the shown panel yet.
             Panel::Changes | Panel::PullRequests => self.changes_panel.read(cx).editor_mode(),
         }
     }
@@ -642,13 +666,16 @@ impl Render for ProjectView {
             .flex_1()
             .min_h_0()
             .child({
-                if self.panel(cx) == Panel::Files {
+                if self.panel(cx) != Panel::Changes {
                     // None of the Changes panel's controls are drawn to claim.
                     (self.changes_panel).update(cx, |panel, _| panel.release_claims());
                 }
                 self.rail.clone()
             })
-            .child(self.main_view.clone())
+            .child(match &self.pull_requests {
+                Some(page) if self.panel(cx) == Panel::PullRequests => page.clone(),
+                _ => self.main_view.clone().into(),
+            })
             .children(self.closed_terminals(cx))
     }
 }
