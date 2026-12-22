@@ -53,12 +53,21 @@ fn window(
 
 fn untouched(_: &mut PaletteView, _: &mut Context<PaletteView>) {}
 
-/// The tarkka project's window on `projects`, with the palette open on `stash:`.
-fn stashes(projects: Projects, window: &mut Window, cx: &mut App) -> AnyView {
+/// The tarkka project's window on `projects`, with the palette open on `stash:` and set up by
+/// `setup`.
+fn stashes(
+    projects: Projects,
+    setup: fn(&mut PaletteView, &mut Context<PaletteView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let view = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
-    view.update(cx, |tarkka, cx| {
-        tarkka.open_palette_scoped(Keyword::Stash, window, cx)
+    let palette = view.update(cx, |tarkka, cx| {
+        tarkka.open_palette_scoped(Keyword::Stash, window, cx);
+        tarkka.palette.clone()
     });
+    // After the palette hears its query was cleared, which takes back a question.
+    cx.defer(move |cx| palette.update(cx, setup));
     view.into()
 }
 
@@ -279,14 +288,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
             window(Some(TARKKA), Some(Tab::Commands), untouched, w, cx)
         }),
         mock_window::mock("root", "stashes", |w, cx| {
-            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), untouched, w, cx)
+        }),
+        mock_window::mock("root", "stashes_asking", |w, cx| {
+            let asking = |palette: &mut PaletteView, cx: &mut Context<_>| palette.delete_row(1, cx);
+            stashes(fixtures::stashed_projects(|_| {}, cx), asking, w, cx)
         }),
         mock_window::fixed("root", "stashes_dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());
-            stashes(fixtures::stashed_projects(|_| {}, cx), w, cx)
+            stashes(fixtures::stashed_projects(|_| {}, cx), untouched, w, cx)
         }),
         mock_window::mock("root", "no_stashes", |w, cx| {
-            stashes(fixtures::projects(cx), w, cx)
+            stashes(fixtures::projects(cx), untouched, w, cx)
         }),
         mock_window::mock("root", "scoped", |w, cx| {
             window(

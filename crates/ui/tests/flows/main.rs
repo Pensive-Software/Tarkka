@@ -20,6 +20,7 @@ mod panels;
 mod removal;
 mod runs;
 mod settings;
+mod stashes;
 mod syncing;
 mod tabs;
 mod terminals;

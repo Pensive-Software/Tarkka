@@ -21,7 +21,8 @@ enum Gone {
 }
 
 impl Leaving {
-    /// The row `deletion` deletes, as it shows now.
+    /// The row `deletion` deletes, as it shows now. `None` for a stash, since the palette closes
+    /// on dropping it.
     pub fn of(projects: &Projects, deletion: &Deletion) -> Option<Self> {
         let repository = &projects.project(deletion.project)?.repository;
         let row = match &deletion.target {
@@ -34,6 +35,7 @@ impl Leaving {
                 let at = branches.position(|it| &it.name == name)?;
                 Gone::Branch(repository.branches[at].clone(), at)
             }
+            Target::Stash(_) => return None,
         };
         Some(Self {
             project: deletion.project,
