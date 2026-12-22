@@ -3,12 +3,14 @@
 
 use components::{Button, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked};
 use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*};
-use theme::{ActiveTheme, Dp, Shadow, Typeset, dp};
+use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
 
 use super::{super::ReadingView, Copying};
 use crate::{view_callback, view_callback_with};
 
 const WIDTH: Dp = dp(560.);
+/// What's left of the page beside it at least.
+const MARGIN: Dp = dp(8.);
 const TALLEST: Dp = dp(440.);
 /// How much of the page's height it may cover.
 const MOST: f32 = 0.62;
@@ -16,6 +18,14 @@ const TOP_BAR: Dp = dp(46.);
 const FOOTER: Dp = dp(48.);
 
 impl ReadingView {
+    /// How wide the list is inside its border.
+    pub(super) fn comments_width(&self, window: &Window) -> Option<Pixels> {
+        let rem = window.rem_size();
+        let page = self.bounds.get()?.size.width - (MARGIN * 2.).to_pixels(rem);
+        let width = WIDTH.to_pixels(rem).min(page.max(Pixels::ZERO));
+        Some(width - HAIRLINE * 2.)
+    }
+
     pub(in crate::reading) fn comments_panel(
         &mut self,
         window: &mut Window,
@@ -50,7 +60,7 @@ impl ReadingView {
             .flex()
             .flex_col()
             .w(WIDTH)
-            .max_w((page.size.width - dp(16.).to_pixels(rem)).max(Pixels::ZERO))
+            .max_w((page.size.width - (MARGIN * 2.).to_pixels(rem)).max(Pixels::ZERO))
             .when(!empty, |panel| panel.h(height))
             .overflow_hidden()
             .rounded(density.radius_lg)

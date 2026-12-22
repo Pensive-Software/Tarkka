@@ -7,7 +7,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | Crate | Job | Depends on |
 |---|---|---|
 | `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
-| `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
+| `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `markdown`, `model`, `settings`, `theme` |
 | `components` | Stateless building blocks that render from props and the theme. | `markdown`, `settings`, `theme` |
 | `markdown` | Reads markdown into blocks of styled text for `components` to draw: comments and descriptions as GitHub reads them, and documentation. | |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
@@ -57,6 +57,10 @@ the source, provider selection and edit history match. The document notifies edi
 when results arrive and releases a viewport's work when its editor detaches. An edit moves
 the spans already shown along with the text, so typing keeps its colors until the edited
 text's arrive.
+
+Code that isn't in a document, such as a block in a comment, is colored with `model::highlight`,
+which parses it alone. `ui::written` runs it on the background executor and keeps the result with
+the text it read, so a comment is parsed and colored once rather than each time it's drawn.
 
 The editor composes each visible source row into a `DisplayLine`. Each styled part
 either covers source bytes or displays text at a single source offset. Both diff sides

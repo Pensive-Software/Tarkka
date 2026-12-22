@@ -36,6 +36,7 @@ use model::{ReviewThread, SyntaxViewport};
 use theme::{ActiveTheme, Typeset, dp};
 
 use self::{
+    cards::CardHeights,
     comments::{CommentId, Comments},
     comments_list::CommentsList,
     dropped::Dropped,
@@ -142,6 +143,7 @@ pub(crate) struct ReadingView {
     find: Entity<TextInput>,
     keys_open: bool,
     comments: Comments,
+    card_heights: CardHeights,
     comment_list: CommentsList,
     /// The lines a comment would go on.
     pick: Option<Pick>,
@@ -222,6 +224,7 @@ impl ReadingView {
             find,
             keys_open: false,
             comments,
+            card_heights: CardHeights::default(),
             comment_list: CommentsList::default(),
             pick: None,
             picked_by: PickedBy::default(),
@@ -242,6 +245,7 @@ impl ReadingView {
     /// there are fewer than there were.
     fn update_file(&mut self, file: usize, cx: &App) {
         self.files[file].update_body(cx);
+        self.comments.color_again(file);
         self.lay_out();
     }
 
@@ -312,6 +316,8 @@ impl Focusable for ReadingView {
 
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.color_comments(cx);
+        self.measure_cards(window, cx);
         self.measure(window, cx);
         if let Some(scroll) = self.pending.filter(|_| self.scroll_ready()) {
             self.pending = None;

@@ -1,28 +1,16 @@
 //! The comments on some lines of code, drawn under the last of them: one line until it's open,
 //! then everything that was said.
 
-use gpui::{App, Div, ElementId, Pixels, SharedString, Window, div, prelude::*, relative};
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AvailableSpace, Div, ElementId, Pixels, Window, div, prelude::*, size,
+};
 use theme::{ActiveTheme, ColorRole, Density, Dp, Typeset, dp};
 
-use crate::{Callback, DiffRow, FadeText, OnClick as _, callback, child_id};
-
-/// One person's comment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Said {
-    pub author: SharedString,
-    pub text: SharedString,
-}
-
-impl Said {
-    /// The comment on one line, for where that's all there's room for.
-    pub(crate) fn in_brief(&self) -> String {
-        self.text.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
-}
-
-/// How wide the names are, in the card and in the list of comments, so what's said lines up.
-pub(crate) const AUTHOR: Dp = dp(72.);
-pub(crate) const GAP: Dp = dp(10.);
+use crate::{
+    Callback, DiffRow, OnClick as _, Part, Said, callback, child_id, comment_text::SaidInFull,
+};
 
 /// The space around the card.
 const ABOVE: Dp = dp(4.);
@@ -32,31 +20,37 @@ pub(crate) const WIDEST: Dp = dp(760.);
 const PADDING_X: Dp = dp(12.);
 const PADDING_Y: Dp = dp(5.);
 const BORDER: Dp = dp(1.);
-/// The buttons of one that can still change, and what it's waiting for.
-const CHANGES: Dp = dp(170.);
 
 #[derive(IntoElement)]
 pub struct CommentCard {
     id: ElementId,
     said: Vec<Said>,
+    width: Pixels,
     open: bool,
     current: bool,
     on_click: Option<Callback<()>>,
     on_edit: Option<Callback<()>>,
     on_delete: Option<Callback<()>>,
+    on_turn: Option<Callback<(usize, Part)>>,
 }
 
 impl CommentCard {
-    /// A comment and the replies to it.
-    pub fn new(id: impl Into<ElementId>, said: impl IntoIterator<Item = Said>) -> Self {
+    /// A comment and the replies to it, on a page `width` wide.
+    pub fn new(
+        id: impl Into<ElementId>,
+        said: impl IntoIterator<Item = Said>,
+        width: Pixels,
+    ) -> Self {
         Self {
             id: id.into(),
             said: said.into_iter().collect(),
+            width,
             open: false,
             current: false,
             on_click: None,
             on_edit: None,
             on_delete: None,
+            on_turn: None,
         }
     }
 
@@ -88,54 +82,37 @@ impl CommentCard {
         self
     }
 
-    /// How tall it is with the space around it, on a page `width` wide. It's the same as what's
-    /// drawn, so a page can place what's under it without drawing it.
-    pub fn height(&self, width: Pixels, window: &Window, cx: &App) -> Pixels {
+    /// Called with a part of one of the comments that was clicked, and which comment it's in.
+    pub fn on_turn(
+        mut self,
+        handler: impl Fn((usize, Part), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_turn = Some(Rc::new(handler));
+        self
+    }
+
+    /// How tall one that's closed is with the space around it.
+    pub fn closed_height(density: &Density) -> Dp {
+        ABOVE + (BORDER + PADDING_Y) * 2. + density.body.line_height + BELOW
+    }
+
+    /// How tall it is with the space around it, so a page can place what's under it without
+    /// drawing it. Only for while a view draws.
+    pub fn height(self, window: &mut Window, cx: &mut App) -> Pixels {
+        let space = size(
+            AvailableSpace::Definite(self.width),
+            AvailableSpace::MinContent,
+        );
+        let mut card = self.into_any_element();
+        card.layout_as_root(space, window, cx).height
+    }
+
+    /// How wide the card is inside its border.
+    fn inside(&self, window: &Window) -> Pixels {
         let rem = window.rem_size();
-        let density = cx.density();
-        let card =
-            (width - (DiffRow::CONTENT_START + RIGHT).to_pixels(rem)).min(WIDEST.to_pixels(rem));
-        let mut beside = (BORDER + PADDING_X) * 2. + AUTHOR + GAP;
-        if self.on_edit.is_some() {
-            beside = beside + CHANGES + GAP;
-        }
-        // A pixel to spare, since layout may round the text's width down.
-        let text = card - beside.to_pixels(rem) - window.pixel_snap(BORDER.to_pixels(rem));
-        let line = density.body.line_height.to_pixels(rem);
-        let rows = self.shown().iter().map(|said| {
-            let lines = match self.open {
-                true => wrapped_lines(&said.text, text, window, cx),
-                false => 1,
-            };
-            line * lines as f32 + (PADDING_Y * 2.).to_pixels(rem)
-        });
-        rows.sum::<Pixels>() + (ABOVE + BELOW + BORDER * 2.).to_pixels(rem)
+        let room = self.width - (DiffRow::CONTENT_START + RIGHT).to_pixels(rem);
+        room.min(WIDEST.to_pixels(rem)) - (BORDER * 2.).to_pixels(rem)
     }
-
-    fn shown(&self) -> &[Said] {
-        match self.open {
-            true => &self.said,
-            false => &self.said[..self.said.len().min(1)],
-        }
-    }
-}
-
-/// How many lines `text` takes in body text when it wraps `width` wide.
-fn wrapped_lines(text: &SharedString, width: Pixels, window: &Window, cx: &App) -> usize {
-    let theme = cx.theme();
-    let mut style = window.text_style();
-    style.font_family = theme.fonts.ui.clone();
-    style.font_weight = cx.density().body.weight;
-    let size = cx.density().body.size.to_pixels(window.rem_size());
-    let run = style.to_run(text.len());
-    let lines = window
-        .text_system()
-        .shape_text(text.clone(), size, &[run], Some(width), None)
-        .unwrap_or_default();
-    lines
-        .iter()
-        .map(|line| line.wrap_boundaries().len() + 1)
-        .sum()
 }
 
 /// "2 replies", or nothing when there are none.
@@ -147,11 +124,23 @@ pub(crate) fn replies(said: &[Said]) -> Option<String> {
     }
 }
 
+/// The handler for the comment at `index` of a thread's.
+pub(crate) fn turns(
+    handler: &Option<Callback<(usize, Part)>>,
+    index: usize,
+) -> Option<Callback<Part>> {
+    let handler = handler.clone()?;
+    Some(Rc::new(move |part, window, cx| {
+        handler((index, part), window, cx)
+    }))
+}
+
 impl RenderOnce for CommentCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inside = self.inside(window);
         let theme = cx.theme();
         let colors = &theme.colors;
-        let density: &Density = cx.density();
+        let density = cx.density();
         let id = self.id.clone();
         let action = |label: &'static str, handler: Option<Callback<()>>| {
             div()
@@ -166,46 +155,47 @@ impl RenderOnce for CommentCard {
             div()
                 .flex()
                 .flex_none()
-                .justify_end()
                 .gap_3()
-                .w(CHANGES)
                 .text_color(colors.text_muted)
                 .child("Not sent")
                 .child(action("Edit", self.on_edit.clone()))
                 .child(action("Delete", self.on_delete.clone()))
+                .into_any_element()
         });
-        let mut replies = replies(&self.said).filter(|_| !self.open);
-        let open = self.open;
-        let shown = self.shown().to_vec();
-        let rows = shown.into_iter().enumerate().map(|(index, said)| {
-            let stripe = index % 2 == 1;
-            let text = match open {
-                true => div()
-                    .whitespace_normal()
-                    .text_color(colors.text_strong)
-                    .child(said.text.clone())
-                    .into_any_element(),
-                false => FadeText::new(said.in_brief())
-                    .background(|colors| colors.surface_app)
-                    .into_any_element(),
-            };
-            div()
-                .flex()
-                .gap(GAP)
-                .px(PADDING_X)
-                .py(PADDING_Y)
-                .when(stripe, |row| row.bg(colors.surface_raised))
-                .child(author(said.author, stripe, cx))
-                .child(div().flex_1().min_w_0().child(text))
-                .children(changes.take())
-                .children(replies.take().map(|replies| {
+        let rows: Vec<AnyElement> = match self.open {
+            true => {
+                let said = self.said.into_iter().enumerate();
+                said.map(|(index, said)| {
+                    let id = child_id(&id, index.to_string());
+                    SaidInFull::new(id, said, inside, (PADDING_X, PADDING_X))
+                        .when(index % 2 == 1, SaidInFull::stripe)
+                        .after(changes.take())
+                        .on_turn(turns(&self.on_turn, index))
+                        .into_any_element()
+                })
+                .collect()
+            }
+            false => {
+                let replies = replies(&self.said).map(|replies| {
                     div()
                         .flex_none()
                         .text_color(colors.text_muted)
                         .child(replies)
-                }))
-        });
-        let rows: Vec<_> = rows.collect();
+                });
+                let line = self.said.first().map(|said| {
+                    let background: ColorRole = |colors| colors.surface_app;
+                    div()
+                        .flex()
+                        .gap_3()
+                        .px(PADDING_X)
+                        .py(PADDING_Y)
+                        .child(said.brief(child_id(&id, "brief"), true, background, cx))
+                        .children(replies)
+                        .into_any_element()
+                });
+                line.into_iter().collect()
+            }
+        };
         div()
             .pt(ABOVE)
             .pb(BELOW)
@@ -219,7 +209,7 @@ impl RenderOnce for CommentCard {
                     .id(self.id)
                     .debug_selector(|| "comment-card".into())
                     .relative()
-                    .w(relative(1.))
+                    .w_full()
                     .max_w(WIDEST)
                     .overflow_hidden()
                     .rounded(density.radius_md)
@@ -240,19 +230,6 @@ impl RenderOnce for CommentCard {
     }
 }
 
-/// The name before what someone said.
-pub(crate) fn author(name: SharedString, stripe: bool, cx: &App) -> impl IntoElement + use<> {
-    let background: ColorRole = match stripe {
-        true => |colors| colors.surface_raised,
-        false => |colors| colors.surface_app,
-    };
-    div()
-        .flex_none()
-        .w(AUTHOR)
-        .text_color(cx.theme().colors.text_muted)
-        .child(FadeText::new(name).background(background))
-}
-
 /// The bar down the left of the comment being read.
 pub(crate) fn edge(color: ColorRole, cx: &App) -> Div {
     div()
@@ -265,42 +242,6 @@ pub(crate) fn edge(color: ColorRole, cx: &App) -> Div {
 }
 
 #[cfg(feature = "mocks")]
-pub(crate) fn mocks() -> Vec<mock::Mock> {
-    vec![
-        mock::Mock::component("comment_card", "gallery", || {
-            let said = || {
-                [
-                    ("mira", "The office can end a hold early. Does anything tell the boats waiting behind this one, or do they find out from the timetable the next time it's read?"),
-                    ("jonas", "They find out from the timetable."),
-                    ("mira", "Good, then this is fine."),
-                ]
-                .map(|(author, text)| Said {
-                    author: author.into(),
-                    text: text.into(),
-                })
-            };
-            let unsent = Said {
-                author: "You".into(),
-                text: "Name the pier here too.\nIt's the first thing the office asks.".into(),
-            };
-            crate::Gallery::new("CommentCard")
-                .section(
-                    "Someone else's",
-                    [
-                        ("Closed", CommentCard::new("closed", said()).into_any_element()),
-                        ("Open", CommentCard::new("open", said()).open(true).into_any_element()),
-                        ("Being read in the list", CommentCard::new("current", said()).current(true).into_any_element()),
-                    ],
-                )
-                .section(
-                    "Your own",
-                    [(
-                        "Not sent yet",
-                        CommentCard::new("unsent", [unsent]).unsent(|_, _| {}, |_, _| {}).into_any_element(),
-                    )],
-                )
-                .into_any_element()
-        })
-        .size(900., 620.),
-    ]
-}
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::{mocks, said};

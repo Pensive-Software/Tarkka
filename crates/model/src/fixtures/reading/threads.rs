@@ -17,6 +17,41 @@ fn said(comments: &[(&str, &str)]) -> Vec<ReviewComment> {
         .collect()
 }
 
+/// One that's too long to show in full at first.
+const LONG: &str = "\
+These two repeat what the timetable has. One place for both would keep them the same.
+
+### Where each is used
+
+1. `BOARDING` is when the gate opens, and the screens count down to it.
+2. `LAST_CALL` is when the gate closes. The office changes it in a storm.
+
+> [!WARNING]
+> The keeper reads its own copy, so changing one here leaves the gate open a minute too long.
+
+I'd move both to the timetable and pass it in:
+
+```rust
+pub struct Timetable {
+    pub boarding: Minutes,
+    pub last_call: Minutes,
+}
+
+impl Timetable {
+    pub fn is_last_call(&self, boat: &Crossing, now: Minutes) -> bool {
+        now + self.last_call >= boat.leaves() && now < boat.leaves()
+    }
+}
+```
+
+<details><summary>What the gate did on the day of the storm</summary>
+
+It stayed open until 17:42, two minutes after the last boat had left.
+
+</details>
+
+It can wait for the next pull request if you'd rather keep this one small.";
+
 /// A thread on `lines` lines of the file whose path ends in `file`, from the first one with
 /// `text` in it.
 fn on(
@@ -58,7 +93,7 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
                 ),
                 (
                     "jonas",
-                    "They come in this order in the feed, so I kept them apart. I can name the order in a comment.",
+                    "They come in *this* order in the feed, so I kept them apart. I can name the order in a comment on `read_hold`.",
                 ),
             ],
             cx,
@@ -68,7 +103,7 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
             ("holds/hold.rs", "left.sort_by_key", 1),
             &[(
                 "jonas",
-                "Does the id matter once the times are equal? The screens show the pier first.",
+                "The screens show the pier first, so it should come before the id once the times are equal.\n\n```suggestion\n    left.sort_by_key(|hold| (hold.leaves(), hold.pier.number(), hold.id));\n```",
             )],
             cx,
         ),
@@ -86,7 +121,7 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
             ("holds/hold.rs", "Some(hold) => write!", 1),
             &[(
                 "mira",
-                "This names the train but not how late it is, which is the first thing people on the pier ask.",
+                "This names the train but not **how late** it is, which is the first thing people on the pier ask. The board already has a helper for it:\n\n```rust\nlet late = hold.minutes_left(now);\nwrite!(f, \", waiting {late} min for {}\", hold.train)\n```",
             )],
             cx,
         ),
@@ -100,7 +135,7 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
                 ),
                 (
                     "mira",
-                    "Agreed. A line with the screen's name would be enough.",
+                    "Agreed. It would be enough to log:\n\n- the screen's name\n- when it was last seen",
                 ),
                 ("jonas", "And the pier, so someone can walk over to it."),
             ],
@@ -111,17 +146,14 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
             ("events/hold_event.rs", "let text =", 1),
             &[(
                 "mira",
-                "Is this read out as well as shown? The time would need to be in words.",
+                "Is this read out as well as shown? The time would need to be in words.\n\n| Shown | Read out |\n| ---: | --- |\n| 7:05 | five past seven |\n| 7:30 | half past seven |\n| 12:00 | noon |",
             )],
             cx,
         ),
         on(
             files,
             ("sailing/crossing.rs", "const BOARDING", 2),
-            &[(
-                "jonas",
-                "These two repeat what the timetable has. One place for both would keep them the same.",
-            )],
+            &[("jonas", LONG)],
             cx,
         ),
         on(
@@ -129,7 +161,7 @@ pub fn everyday_threads(files: &[ChangedFile], cx: &App) -> Vec<ReviewThread> {
             ("sailing/timetable.rs", "pub fn upcoming", 1),
             &[(
                 "mira",
-                "A held boat can move past the next one here, so the name is a little misleading.",
+                "A held boat can move past the next one here, so the name is a little misleading. See #402 and [the timetable rules](https://example.com/timetable).",
             )],
             cx,
         ),

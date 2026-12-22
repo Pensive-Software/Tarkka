@@ -1,4 +1,4 @@
-//! Text with styles, code and links in it, which wraps.
+//! Text with styles, code and links in it, which wraps or fades out at the end of one line.
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -9,9 +9,12 @@ use gpui::{
     div, fill, point, prelude::*, size,
 };
 use markdown::{Link, Text};
-use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
 
-use crate::child_id;
+use crate::{
+    child_id,
+    fade_text::{Edge, paint_fade},
+};
 
 /// How far the fill behind code reaches past it, and in from the lines above and below.
 const CODE_X: Dp = dp(3.);
@@ -21,6 +24,8 @@ const CODE_Y: Dp = dp(2.);
 pub(crate) struct Prose {
     id: ElementId,
     text: Text,
+    /// What it fades into, when it stays on one line.
+    line: Option<ColorRole>,
 }
 
 impl Prose {
@@ -28,7 +33,14 @@ impl Prose {
         Self {
             id: id.into(),
             text: spaced(text),
+            line: None,
         }
+    }
+
+    /// Keeps it on one line that fades into `background`, with links that only look like them.
+    pub fn line(mut self, background: ColorRole) -> Self {
+        self.line = Some(background);
+        self
     }
 }
 
@@ -47,7 +59,7 @@ impl RenderOnce for Prose {
             .spans
             .into_iter()
             .filter_map(|span| match span.link {
-                Some(Link::Address(address)) => Some((span.range, address)),
+                Some(Link::Address(address)) if self.line.is_none() => Some((span.range, address)),
                 _ => None,
             });
         let addresses: Vec<_> = addresses.collect();
@@ -60,6 +72,21 @@ impl RenderOnce for Prose {
         let theme = cx.theme();
         let fill = theme.colors.surface_selected;
         let radius = cx.density().radius_sm;
+        let fade = self.line.map(|background| {
+            let background = background(&theme.colors);
+            let layout = layout.clone();
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let lines = layout.line_layouts();
+                    if lines.iter().any(|line| line.width() > bounds.size.width) {
+                        paint_fade(bounds, Edge::End, background, window);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
         let code = (!code.is_empty()).then(|| {
             canvas(
                 |_, _, _| {},
@@ -71,10 +98,15 @@ impl RenderOnce for Prose {
         div()
             .relative()
             .min_w_0()
-            .whitespace_normal()
+            .when_else(
+                self.line.is_some(),
+                |line| line.overflow_hidden().whitespace_nowrap(),
+                |text| text.whitespace_normal(),
+            )
             .children(code)
             .child(styled)
             .children(links)
+            .children(fade)
     }
 }
 

@@ -49,6 +49,7 @@ use settings::Scope;
 pub use conflicts::{ConflictStep, ConflictsPassed, NextConflict, PreviousConflict};
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
+pub(crate) use display_line::local_range;
 pub(crate) use keys::bind_keys;
 use line::Layouts;
 pub use pane_render::ConflictLayout;

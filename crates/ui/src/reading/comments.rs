@@ -1,10 +1,15 @@
 //! Every comment on the page: the threads others started and the ones you haven't sent, where
 //! each is, and whether it goes in what's sent or copied.
 
-use components::Said;
+use std::{collections::BTreeSet, rc::Rc};
+
+use components::{CodeLook, Part, Said};
+use gpui::Task;
+use markdown::Document;
 use model::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 
 use super::lines::{Lines, RowKind, Under};
+use crate::written::{Replaced, Written};
 
 /// Who a comment that isn't sent is from.
 const YOU: &str = "You";
@@ -17,11 +22,23 @@ pub(super) struct Comment {
     /// The file it's on, by its place in the list, if it's one of those being read.
     pub file: Option<usize>,
     pub thread: ReviewThread,
+    /// The text of each of the thread's comments.
+    pub written: Vec<Written>,
+    pub coloring: Option<Coloring>,
+    /// The parts of each that were opened or closed.
+    turned: BTreeSet<(usize, Part)>,
     pub unsent: bool,
     /// Whether it goes in what's sent or copied.
     pub included: bool,
     /// Whether it's open in the code.
     pub open: bool,
+}
+
+/// The work that colors a comment's code, which ends when it's dropped.
+pub(super) struct Coloring {
+    /// The lines its suggestions were compared with.
+    pub replaced: Option<Replaced>,
+    pub _task: Task<()>,
 }
 
 impl Comment {
@@ -34,10 +51,26 @@ impl Comment {
     }
 
     pub fn said(&self) -> impl Iterator<Item = Said> {
-        self.thread.comments.iter().map(|comment| Said {
-            author: comment.author.clone().into(),
-            text: comment.text.clone().into(),
+        let comments = self.thread.comments.iter().zip(&self.written).enumerate();
+        comments.map(|(index, (comment, written))| {
+            let turned = self.turned.iter().filter(|(of, _)| *of == index);
+            Said::new(comment.author.clone(), written.document.clone())
+                .look(written.look.clone())
+                .turned(turned.map(|(_, part)| *part).collect())
         })
+    }
+
+    /// Opens or closes a part of the comment at `index` of the thread's.
+    pub fn turn(&mut self, turned: (usize, Part)) {
+        if !self.turned.remove(&turned) {
+            self.turned.insert(turned);
+        }
+    }
+
+    pub fn set_looks(&mut self, looks: Vec<(usize, Vec<CodeLook>)>) {
+        for (index, look) in looks {
+            self.written[index].look = Rc::from(look);
+        }
     }
 
     /// All that's said in it, for changing it.
@@ -61,6 +94,8 @@ pub(super) struct Comments {
     all: Vec<Comment>,
     /// The same, in the order the page has them.
     order: Vec<CommentId>,
+    /// Those to compare with the lines they're on and color, as they're new or those changed.
+    uncolored: Vec<CommentId>,
     next: CommentId,
 }
 
@@ -114,9 +149,15 @@ impl Comments {
     ) -> CommentId {
         let id = self.next;
         self.next += 1;
+        self.uncolored.push(id);
+        let written = thread.comments.iter();
+        let written = written.map(|comment| Written::new(Document::comment(&comment.text)));
         self.all.push(Comment {
             id,
             file,
+            written: written.collect(),
+            coloring: None,
+            turned: BTreeSet::new(),
             thread,
             unsent,
             included,
@@ -125,12 +166,26 @@ impl Comments {
         id
     }
 
+    /// The comments to color, which then count as colored.
+    pub fn take_uncolored(&mut self) -> Vec<CommentId> {
+        std::mem::take(&mut self.uncolored)
+    }
+
+    /// Has the comments on `file` compared with its lines again, once those changed or arrived.
+    pub fn color_again(&mut self, file: usize) {
+        let on_file = self.all.iter().filter(|comment| comment.file == Some(file));
+        self.uncolored.extend(on_file.map(|comment| comment.id));
+    }
+
     pub fn remove(&mut self, id: CommentId) -> Option<Comment> {
         Some(self.all.remove(self.place(id)?))
     }
 
     /// Puts back a comment that was removed.
-    pub fn restore(&mut self, comment: Comment) {
+    pub fn restore(&mut self, mut comment: Comment) {
+        // Its lines may have changed since, or it was removed before it had its colors.
+        comment.coloring = None;
+        self.uncolored.push(comment.id);
         let at = self.all.partition_point(|other| other.id < comment.id);
         self.all.insert(at, comment);
     }

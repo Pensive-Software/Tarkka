@@ -1,5 +1,5 @@
 use super::*;
-use crate::{LanguageRegistration, Registry, TokenRole};
+use crate::{LanguageHint, LanguageRegistration, Registry, TokenRole, highlight};
 use text::{Rope, SourceId, TextEdit};
 
 fn stamp() -> SourceStamp {
@@ -437,4 +437,20 @@ fn new_source_selection_or_cancelled_work_does_not_publish_old_spans() {
     });
     registry.register(java).unwrap();
     assert!(tokens(&mut state, &before, &registry.resolve("Source.java")).is_empty());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_piece_of_code_is_colored_by_any_name_of_its_language() {
+    install_test_grammars();
+    let hints = [
+        LanguageHint::Name("rust".into()),
+        LanguageHint::Name("RS".into()),
+        LanguageHint::Path("src/pier.rs".into()),
+    ];
+    for hint in hints {
+        let source = "let pier = 4;";
+        has_role(source, &highlight(source, &hint), "let", TokenRole::Keyword);
+    }
+    assert_eq!(highlight("let", &LanguageHint::Name("nothing".into())), []);
 }

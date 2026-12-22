@@ -1,19 +1,25 @@
 //! A comment's row in the list of them, which opens to all that was said.
 
-use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*};
+use std::rc::Rc;
+
+use gpui::{AnyElement, App, ElementId, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
-    Callback, Checkbox, FadeText, OnClick as _, Said, callback, child_id,
-    comment_card::{GAP, author, edge, replies},
+    Callback, Checkbox, OnClick as _, Part, Said, callback, child_id,
+    comment_card::{edge, replies, turns},
+    comment_text::SaidInFull,
 };
 
+/// Between the tick and what was said.
+const GAP: Dp = dp(10.);
 const PADDING: Dp = dp(18.);
 
 #[derive(IntoElement)]
 pub struct CommentRow {
     id: ElementId,
     said: Vec<Said>,
+    width: Pixels,
     place: SharedString,
     named: bool,
     included: bool,
@@ -21,18 +27,22 @@ pub struct CommentRow {
     detail: Option<AnyElement>,
     on_click: Option<Callback<()>>,
     on_include: Option<Callback<()>>,
+    on_turn: Option<Callback<(usize, Part)>>,
 }
 
 impl CommentRow {
-    /// A comment and the replies to it, with the lines it's on, such as "53-55".
+    /// A comment and the replies to it, with the lines it's on, such as "53-55", in a list `width`
+    /// wide.
     pub fn new(
         id: impl Into<ElementId>,
         said: impl IntoIterator<Item = Said>,
         place: impl Into<SharedString>,
+        width: Pixels,
     ) -> Self {
         Self {
             id: id.into(),
             said: said.into_iter().collect(),
+            width,
             place: place.into(),
             named: true,
             included: true,
@@ -40,10 +50,11 @@ impl CommentRow {
             detail: None,
             on_click: None,
             on_include: None,
+            on_turn: None,
         }
     }
 
-    /// Whether to say who said it, which a list of your own comments leaves out.
+    /// Whether its one line says who said it, which a list of your own comments leaves out.
     pub fn named(mut self, named: bool) -> Self {
         self.named = named;
         self
@@ -76,6 +87,15 @@ impl CommentRow {
         self.on_include = Some(callback(handler));
         self
     }
+
+    /// Called with a part of one of the comments that was clicked, and which comment it's in.
+    pub fn on_turn(
+        mut self,
+        handler: impl Fn((usize, Part), &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_turn = Some(Rc::new(handler));
+        self
+    }
 }
 
 impl RenderOnce for CommentRow {
@@ -84,64 +104,78 @@ impl RenderOnce for CommentRow {
         let density = cx.density();
         let open = self.detail.is_some();
         let stripe = self.stripe && !open;
-        let count = if open { self.said.len() } else { 1 };
-        let mut replies = replies(&self.said).filter(|_| !open);
-        let mut place = Some(self.place);
         let mut tick = Some(
             Checkbox::new(child_id(&self.id, "include"), self.included)
                 .when_some(self.on_include, |tick, handler| {
                     tick.on_click(move |window, cx| handler((), window, cx))
                 }),
         );
-        let named = self.named;
-        let included = self.included;
-        let rows = self.said.into_iter().take(count).map(|said| {
-            let background: ColorRole = match stripe {
-                true => |colors| colors.surface_raised,
-                false => |colors| colors.surface_app,
-            };
-            let text = match open {
-                true => div()
-                    .whitespace_normal()
-                    .text_color(colors.text_strong)
-                    .child(said.text.clone())
-                    .into_any_element(),
-                false => div()
-                    .text_color(if included {
-                        colors.text
-                    } else {
-                        colors.text_faint
+        let place = div()
+            .flex_none()
+            .text_color(colors.text_muted)
+            .child(self.place);
+        let rows: Vec<AnyElement> = match open {
+            true => {
+                let mut place = Some(place.into_any_element());
+                let said = self.said.into_iter().enumerate();
+                said.map(|(index, said)| {
+                    let id = child_id(&self.id, index.to_string());
+                    let left = PADDING + Checkbox::SIZE + GAP;
+                    let tick = tick.take().map(|tick| {
+                        // Centered on the line with the name.
+                        div().pl(PADDING).pt(dp(2.)).child(tick).into_any_element()
+                    });
+                    SaidInFull::new(id, said, self.width, (left, PADDING))
+                        .when(index % 2 == 1, SaidInFull::stripe)
+                        .before(tick)
+                        .after(place.take())
+                        .on_turn(turns(&self.on_turn, index))
+                        .into_any_element()
+                })
+                .collect()
+            }
+            false => {
+                let background: ColorRole = match stripe {
+                    true => |colors| colors.surface_raised,
+                    false => |colors| colors.surface_app,
+                };
+                let replies = replies(&self.said);
+                let id = child_id(&self.id, "brief");
+                let brief = self
+                    .said
+                    .first()
+                    .map(|said| said.brief(id, self.named, background, cx));
+                let line = div()
+                    .flex()
+                    .gap(GAP)
+                    .px(PADDING)
+                    .py_2()
+                    .text_color(match self.included {
+                        true => colors.text,
+                        false => colors.text_faint,
                     })
-                    .child(FadeText::new(said.in_brief()).background(background))
-                    .into_any_element(),
-            };
-            div()
-                .flex()
-                .gap(GAP)
-                .px(PADDING)
-                .py_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .w(Checkbox::SIZE)
-                        .h(density.body.line_height)
-                        .children(tick.take()),
-                )
-                .children(named.then(|| author(said.author, stripe, cx)))
-                .child(div().flex_1().min_w_0().child(text))
-                .children(place.take().map(|place| {
-                    div()
-                        .flex()
-                        .flex_none()
-                        .gap_3()
-                        .text_color(colors.text_muted)
-                        .children(replies.take())
-                        .child(place)
-                }))
-        });
-        let rows: Vec<_> = rows.collect();
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .w(Checkbox::SIZE)
+                            .h(density.body.line_height)
+                            .children(tick),
+                    )
+                    .children(brief)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_3()
+                            .text_color(colors.text_muted)
+                            .children(replies)
+                            .child(place),
+                    );
+                vec![line.into_any_element()]
+            }
+        };
         div()
             .id(self.id)
             .debug_selector(move || match open {
@@ -184,43 +218,67 @@ impl RenderOnce for CommentRow {
 
 #[cfg(feature = "mocks")]
 pub(crate) fn mocks() -> Vec<mock::Mock> {
-    use crate::CommentTitle;
+    use crate::{CommentTitle, comment_card::said};
+
+    #[derive(IntoElement)]
+    struct List;
+
+    impl RenderOnce for List {
+        fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+            const WIDTH: Dp = dp(560.);
+            let width = WIDTH.to_pixels(window.rem_size());
+            let long = || {
+                said(&[
+                    (
+                        "mira",
+                        "Does a hold *ever* get cleared on its own? It looks like `holds` only grows, which the office would notice by noon.",
+                    ),
+                    ("jonas", "The keeper drops it when the boat leaves."),
+                ])
+            };
+            let row = |id: &'static str, said, place: &'static str| {
+                CommentRow::new(id, said, place, width)
+            };
+            div()
+                .w(WIDTH)
+                .child(CommentTitle::file("hold.rs", "crates/ferry/src/holds", 5))
+                .child(row("closed", long(), "53-55"))
+                .child(
+                    row(
+                        "striped",
+                        said(&[("jonas", "Nothing reads this yet.")]),
+                        "60",
+                    )
+                    .stripe(true)
+                    .included(false),
+                )
+                .child(row("open", long(), "78").open("The code and its buttons go here"))
+                .child(row(
+                    "suggestion",
+                    said(&[("mira", "```suggestion\nlet pier = hold.pier;\n```")]),
+                    "81",
+                ))
+                .child(
+                    row("yours", said(&[("You", "Say **which** pier.")]), "90")
+                        .named(false)
+                        .stripe(true),
+                )
+                .child(CommentTitle::resolved(2, false, |_, _| {}))
+        }
+    }
 
     vec![
         mock::Mock::component("comment_row", "gallery", || {
-            let said = |said: &[(&'static str, &'static str)]| -> Vec<Said> {
-                said.iter()
-                    .map(|&(author, text)| Said {
-                        author: author.into(),
-                        text: text.into(),
-                    })
-                    .collect()
-            };
-            let long = said(&[
-                ("mira", "Does a hold ever get cleared on its own? It looks like it only grows, which the office would notice by noon."),
-                ("jonas", "The keeper drops it when the boat leaves."),
-            ]);
-            let list = div()
-                .w(dp(560.))
-                .child(CommentTitle::file("hold.rs", "crates/ferry/src/holds", 3))
-                .child(CommentRow::new("closed", long.clone(), "53-55"))
-                .child(
-                    CommentRow::new("striped", said(&[("jonas", "Nothing reads this yet.")]), "60")
-                        .stripe(true)
-                        .included(false),
-                )
-                .child(CommentRow::new("open", long, "78").open("The code and its buttons go here"))
-                .child(CommentTitle::resolved(2, false, |_, _| {}));
             crate::Gallery::new("CommentRow")
                 .section(
                     "A list",
                     [(
-                        "A file's title, a row, one left out, an open one and the resolved ones",
-                        list.into_any_element(),
+                        "A file's title, a row, one left out, an open one, a suggestion, your own and the resolved ones",
+                        List.into_any_element(),
                     )],
                 )
                 .into_any_element()
         })
-        .size(700., 420.),
+        .size(700., 560.),
     ]
 }

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use components::LineKind;
 use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, size};
 use model::{DiffLine, ReviewComment, ReviewPlace, UNDO_FOR, fixtures::reading};
 
@@ -163,6 +164,119 @@ fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
             "{width} wide: a row {row:?} tall for a card {card:?} tall, with {around:?} around it"
         );
     }
+}
+
+#[gpui::test]
+fn the_rest_of_a_long_comment_shows_and_hides_without_closing_it(cx: &mut TestAppContext) {
+    let (view, cx) = page(1000., cx);
+    view.update(cx, |view, cx| {
+        view.comments = Comments::default();
+        let long = "One of them moving would be easy to miss.\n\n".repeat(20);
+        let thread = ReviewThread {
+            path: view.files[0].file.change.path.clone(),
+            place: ReviewPlace::Lines {
+                first: DiffLine::New(2),
+                last: DiffLine::New(2),
+            },
+            comments: vec![ReviewComment {
+                author: "mira".into(),
+                text: long,
+            }],
+            resolved: false,
+        };
+        view.comments.add_thread(Some(0), thread);
+        view.lay_out();
+        view.toggle_thread(0, cx);
+    });
+    settle(cx);
+    let click_more = |cx: &mut VisualTestContext| {
+        let line = cx.debug_bounds("more-line").expect("it shows");
+        click(cx, line.center());
+        settle(cx);
+    };
+    let folded = row_and_card(&view, cx);
+    click_more(cx);
+    let whole = row_and_card(&view, cx);
+    assert!(whole.1 > folded.1 + px(200.), "{whole:?} from {folded:?}");
+    // The rows under it made room for all of it.
+    assert_eq!(whole.0 - whole.1, folded.0 - folded.1);
+    click_more(cx);
+    assert_eq!(row_and_card(&view, cx), folded);
+}
+
+/// The first line of the only suggestion on the page, if it's one that's taken out.
+fn taken_out(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(usize, String)> {
+    view.read_with(cx, |view, _| {
+        let mut looks = view
+            .comments
+            .unresolved()
+            .flat_map(|comment| &comment.written)
+            .flat_map(|written| written.look.iter());
+        let line = looks.find_map(|look| look.lines.first())?;
+        assert_eq!(line.kind, LineKind::Removed);
+        Some((line.number?, line.text.to_string()))
+    })
+}
+
+#[gpui::test]
+fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = page(1000., cx);
+    let (id, file, line) = view.read_with(cx, |view, _| {
+        let mut comments = view.comments.unresolved();
+        let is_suggestion = |comment: &&comments::Comment| {
+            let mut codes = comment.written.iter().flat_map(|text| &text.document.code);
+            codes.any(|code| code.is_suggestion())
+        };
+        let comment = comments.find(is_suggestion).unwrap();
+        let Some((DiffLine::New(line), _)) = comment.lines() else {
+            panic!("it's on a line of the new file");
+        };
+        (comment.id, comment.file.unwrap(), line)
+    });
+    let height = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.card_heights.get(id).unwrap())
+    };
+    view.update(cx, |view, cx| view.toggle_thread(id, cx));
+    settle(cx);
+    let whole = height(cx);
+    let document = view.read_with(cx, |view, _| view.files[file].file.document.clone());
+    let document = document.unwrap();
+    let text = document.read_with(cx, |document, _| document.text().line(line).to_string());
+    let expected = Some((line + 1, text.trim_end().to_string()));
+    assert_eq!(taken_out(&view, cx), expected);
+
+    let load = |document, cx: &mut VisualTestContext| {
+        view.update(cx, |view, cx| {
+            view.files[file].file.document = document;
+            view.update_file(file, cx);
+            cx.notify();
+        });
+        settle(cx);
+    };
+    load(None, cx);
+    assert_eq!(taken_out(&view, cx), None);
+    load(Some(document.clone()), cx);
+    assert_eq!(taken_out(&view, cx), expected);
+    assert_eq!(height(cx), whole);
+
+    // Another file's text stands in for this one changing, since a commit's can't.
+    let other = view.read_with(cx, |view, cx| {
+        let mut others = view
+            .files
+            .iter()
+            .filter_map(|file| file.file.document.clone());
+        let differs = |other: &Entity<model::Document>| {
+            let other = other.read(cx);
+            line + 1 < other.line_count() && other.text().line(line) != text
+        };
+        others.find(differs).unwrap()
+    });
+    let changed = other.read_with(cx, |other, _| other.text().line(line).to_string());
+    load(Some(other), cx);
+    let changed = changed.trim_end().to_string();
+    assert_eq!(taken_out(&view, cx), Some((line + 1, changed)));
 }
 
 #[gpui::test]

@@ -2,6 +2,7 @@
 //! Independent of I/O, GPUI and document editing.
 
 mod catalog;
+mod snippet;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -9,6 +10,7 @@ mod tokens;
 
 use std::{collections::BTreeMap, fmt, sync::Arc};
 
+pub use snippet::{LanguageHint, highlight};
 #[cfg(not(target_arch = "wasm32"))]
 pub use syntax::{CompiledGrammar, GrammarLookup, TREE_SITTER_LANGUAGES, install_grammars};
 pub use syntax::{SyntaxCancellation, SyntaxState, validate_syntax_ranges};
@@ -358,6 +360,18 @@ impl Registry {
                 })
             })
             .unwrap_or_else(|| LanguageId("text".into()));
+        self.selection(language)
+    }
+
+    /// Like [`Registry::resolve`], for a language by its name, alias or extension.
+    pub fn resolve_name(&self, name: &str) -> Selection {
+        match self.language(name) {
+            Some(language) => self.selection(language),
+            None => self.resolve(&format!("code.{name}")),
+        }
+    }
+
+    fn selection(&self, language: LanguageId) -> Selection {
         let registration = &self.languages[&language];
         let provider = |capability| {
             registration

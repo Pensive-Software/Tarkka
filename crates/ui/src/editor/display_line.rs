@@ -145,7 +145,7 @@ impl DisplayLine {
 }
 
 /// Clip absolute bytes to the displayed line, preserving scalar boundaries.
-pub(super) fn local_range(text: &str, start: usize, bytes: &Range<usize>) -> Option<Range<usize>> {
+pub(crate) fn local_range(text: &str, start: usize, bytes: &Range<usize>) -> Option<Range<usize>> {
     let from = bytes.start.max(start) - start;
     let to = bytes.end.min(start + text.len()).saturating_sub(start);
     (from < to && text.is_char_boundary(from) && text.is_char_boundary(to)).then_some(from..to)

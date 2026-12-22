@@ -41,6 +41,7 @@ mod search_field;
 mod setting_control;
 mod settings;
 mod shortcut;
+mod syntax_role;
 mod terminal;
 #[cfg(test)]
 mod test_support;
@@ -49,6 +50,7 @@ mod text_input;
 mod ticking;
 mod tree;
 mod window_frame;
+mod written;
 
 use std::{rc::Rc, time::Duration};
 
