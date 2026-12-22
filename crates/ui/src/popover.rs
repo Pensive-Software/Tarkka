@@ -27,7 +27,7 @@ struct Open<K> {
     focus: FocusHandle,
     back: FocusBack,
     highlighted: Option<usize>,
-    /// Closes it when something else takes the focus, or when it's no longer drawn.
+    /// Closes it when something outside it takes the focus, or when it's no longer drawn.
     _blurred: Subscription,
 }
 
@@ -85,7 +85,9 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let blurred = cx.on_blur(&focus, window, <Self as PopoverHost<K>>::close_popover);
+        let blurred = cx.on_focus_out(&focus, window, |view, _, window, cx| {
+            PopoverHost::<K>::close_popover(view, window, cx)
+        });
         self.popover().open = Some(Open {
             key,
             focus,
@@ -96,13 +98,13 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         cx.notify();
     }
 
-    /// Closes the popover. While it has the focus, the focus goes back to what had it before, or
-    /// to this view when that's gone.
+    /// Closes the popover. While it or a field in it has the focus, the focus goes back to what
+    /// had it before, or to this view when that's gone.
     fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.popover().open.take() else {
             return;
         };
-        if open.focus.is_focused(window) && !open.back.give_back(window, cx) {
+        if open.focus.contains_focused(window, cx) && !open.back.give_back(window, cx) {
             window.focus(&self.focus_handle(cx), cx);
         }
         cx.notify();
