@@ -62,7 +62,7 @@ pub struct ClosedPanesState(Rc<RefCell<Drawn>>);
 
 #[derive(Default)]
 struct Drawn {
-    rows: Range<usize>,
+    rows: [Range<usize>; 3],
     /// How tall the result was in each conflict in view.
     results: HashMap<usize, Pixels>,
     /// The opening under way, and how tall the result was before it.
@@ -72,8 +72,9 @@ struct Drawn {
 }
 
 impl ClosedPanesState {
-    /// The rows any pane last showed.
-    pub fn rows(&self) -> Range<usize> {
+    /// The rows each pane last showed, from the left. One that closes over a conflict another
+    /// is in the middle of shows rows far past the other's.
+    pub fn rows(&self) -> [Range<usize>; 3] {
         self.0.borrow().rows.clone()
     }
 }
@@ -95,7 +96,7 @@ impl ClosedPanes {
 
     /// The panes over `list`, which they fill and scroll with. Its rows are
     /// [`Self::measured_row`]s. `cell` makes what a row has in a pane, by where the pane is from
-    /// the left, or None where it has nothing in a conflict.
+    /// the left. It's asked only for rows in view that the pane has something on.
     pub fn new(
         list: ListState,
         state: ClosedPanesState,
@@ -209,12 +210,6 @@ impl RenderOnce for ClosedPanes {
     }
 }
 
-/// A row's cells, laid out, and how tall each is.
-struct Row {
-    cells: [Option<AnyElement>; 3],
-    heights: [Pixels; 3],
-}
-
 /// The result of one conflict on its way to fitting its lines.
 struct Moving {
     conflict: usize,
@@ -273,6 +268,114 @@ impl Placed {
     }
 }
 
+/// The panes' cells, each laid out the first time it's asked how tall it is.
+struct Cells<'a> {
+    columns: &'a Columns,
+    measures: &'a Measures,
+    moving: Option<Moving>,
+    made: Made,
+    window: &'a mut Window,
+    cx: &'a mut App,
+}
+
+/// The cells laid out so far and how tall each is, by its row and pane.
+type Made = HashMap<(usize, usize), (Option<AnyElement>, Pixels)>;
+
+impl Cells<'_> {
+    /// How tall what `pane` has on `row` is, before a result that's opening cuts it off.
+    fn natural(&mut self, row: usize, pane: usize) -> Pixels {
+        if !self.columns.shows(row, pane) {
+            return Pixels::ZERO;
+        }
+        if let Some((_, height)) = self.made.get(&(row, pane)) {
+            return *height;
+        }
+        let (window, cx) = (&mut *self.window, &mut *self.cx);
+        let Some(cell) = (self.columns.0.cell)(row, pane, window, cx) else {
+            return Pixels::ZERO;
+        };
+        let mut cell = div().w_full().child(cell).into_any_element();
+        let room = size(
+            self.measures.widths[pane].into(),
+            AvailableSpace::MinContent,
+        );
+        let height = cell.layout_as_root(room, window, cx).height;
+        self.made.insert((row, pane), (Some(cell), height));
+        height
+    }
+
+    /// How far the result that's `opening` is.
+    fn moving(&mut self, opening: &Opening) -> Option<Moving> {
+        let conflict = self.columns.0.conflicts.get(opening.conflict)?;
+        if conflict.lines[RESULT] > MOST_MOVING {
+            return None;
+        }
+        let edge = self.measures.edge;
+        let (from, progress) = {
+            let mut drawn = self.columns.0.state.0.borrow_mut();
+            let last = drawn.results.get(&opening.conflict).copied();
+            match drawn.opening {
+                Some((nth, from)) if nth == opening.nth => (from, drawn.progress),
+                _ => {
+                    let from = last.unwrap_or(edge);
+                    drawn.opening = Some((opening.nth, from));
+                    (from, drawn.progress)
+                }
+            }
+        };
+        let mut whole = Pixels::ZERO;
+        let first = conflict.rows.start + 1;
+        let tops = (first..first + conflict.lines[RESULT]).map(|row| {
+            let top = whole;
+            whole += self.natural(row, RESULT);
+            top
+        });
+        let tops = tops.collect();
+        let whole = whole.max(edge);
+        Some(Moving {
+            conflict: opening.conflict,
+            tops,
+            whole,
+            shown: from + (whole - from) * progress,
+            progress,
+        })
+    }
+}
+
+impl Heights for Cells<'_> {
+    fn full(&mut self, row: usize) -> Pixels {
+        let natural = [0, 1, 2].map(|pane| self.natural(row, pane));
+        natural.into_iter().fold(Pixels::ZERO, Pixels::max)
+    }
+
+    /// Outside a conflict the panes stay level.
+    fn own(&mut self, row: usize, pane: usize) -> Pixels {
+        let Some(at) = self.columns.conflict_at(row) else {
+            return self.full(row);
+        };
+        let natural = self.natural(row, pane);
+        if pane != RESULT {
+            return natural;
+        }
+        let conflict = &self.columns.0.conflicts[at];
+        let nth = row - conflict.rows.start;
+        let mut own = natural;
+        if nth == 0 && conflict.lines[RESULT] == 0 {
+            own = self.measures.edge;
+        }
+        if let Some(moving) = self.moving.as_ref().filter(|it| it.conflict == at) {
+            if let Some(top) = nth.checked_sub(1).and_then(|line| moving.tops.get(line)) {
+                own = (moving.shown - *top).clamp(Pixels::ZERO, natural);
+            }
+            // What it hasn't closed over yet goes under its lines.
+            if row + 1 == conflict.rows.end {
+                own += (moving.shown - moving.whole).max(Pixels::ZERO);
+            }
+        }
+        own
+    }
+}
+
 struct Columns(ClosedPanes);
 
 impl IntoElement for Columns {
@@ -291,109 +394,44 @@ impl Columns {
         conflicts.get(at)?.rows.contains(&row).then_some(at)
     }
 
-    fn lay_out(&self, row: usize, widths: [Pixels; 3], window: &mut Window, cx: &mut App) -> Row {
-        let mut heights = [Pixels::ZERO; 3];
-        let cells = [0, 1, 2].map(|pane| {
-            let cell = (self.0.cell)(row, pane, window, cx)?;
-            let mut cell = div().w_full().child(cell).into_any_element();
-            let room = size(widths[pane].into(), AvailableSpace::MinContent);
-            heights[pane] = cell.layout_as_root(room, window, cx).height;
-            Some(cell)
-        });
-        Row { cells, heights }
-    }
-
-    /// How far the result that's opening is, with its lines laid out into `rows`.
-    fn moving(
-        &self,
-        measures: &Measures,
-        rows: &mut HashMap<usize, Row>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Option<Moving> {
-        let opening = self.0.opening.as_ref()?;
-        let conflict = self.0.conflicts.get(opening.conflict)?;
-        if conflict.lines[RESULT] > MOST_MOVING {
-            return None;
-        }
-        let (from, progress) = {
-            let mut drawn = self.0.state.0.borrow_mut();
-            let last = drawn.results.get(&opening.conflict).copied();
-            match drawn.opening {
-                Some((nth, from)) if nth == opening.nth => (from, drawn.progress),
-                _ => {
-                    let from = last.unwrap_or(measures.edge);
-                    drawn.opening = Some((opening.nth, from));
-                    (from, drawn.progress)
-                }
-            }
-        };
-        let mut whole = Pixels::ZERO;
-        let first = conflict.rows.start + 1;
-        let tops = (first..first + conflict.lines[RESULT]).map(|row| {
-            let laid_out = self.lay_out(row, measures.widths, window, cx);
-            let top = whole;
-            whole += laid_out.heights[RESULT];
-            rows.insert(row, laid_out);
-            top
-        });
-        let tops = tops.collect();
-        let whole = whole.max(measures.edge);
-        Some(Moving {
-            conflict: opening.conflict,
-            tops,
-            whole,
-            shown: from + (whole - from) * progress,
-            progress,
-        })
-    }
-
-    /// How tall `row` is in each pane, given how tall its cells are. Outside a conflict the panes
-    /// stay level.
-    fn heights(
-        &self,
-        row: usize,
-        natural: [Pixels; 3],
-        measures: &Measures,
-        moving: Option<&Moving>,
-    ) -> Heights {
-        let full = natural.into_iter().fold(Pixels::ZERO, Pixels::max);
+    /// Whether `pane` has anything on `row`, which in a conflict it has only down to its last
+    /// line there.
+    fn shows(&self, row: usize, pane: usize) -> bool {
         let Some(at) = self.conflict_at(row) else {
-            return Heights {
-                own: [full; 3],
-                full,
-            };
-        };
-        let conflict = &self.0.conflicts[at];
-        let mut own = natural;
-        let nth = row - conflict.rows.start;
-        if nth == 0 && conflict.lines[RESULT] == 0 {
-            own[RESULT] = measures.edge;
-        }
-        if let Some(moving) = moving.filter(|moving| moving.conflict == at) {
-            if let Some(top) = nth.checked_sub(1).and_then(|line| moving.tops.get(line)) {
-                own[RESULT] = (moving.shown - *top).clamp(Pixels::ZERO, natural[RESULT]);
-            }
-            // What it hasn't closed over yet goes under its lines.
-            if row + 1 == conflict.rows.end {
-                own[RESULT] += (moving.shown - moving.whole).max(Pixels::ZERO);
-            }
-        }
-        Heights { own, full }
-    }
-
-    /// About how tall `row` is in `pane`, without laying it out.
-    fn rough(&self, row: usize, pane: usize, measures: &Measures) -> Pixels {
-        let Some(at) = self.conflict_at(row) else {
-            return measures.line;
+            return true;
         };
         let conflict = &self.0.conflicts[at];
         match row - conflict.rows.start {
-            0 if pane != RESULT => measures.bar,
-            0 if conflict.lines[RESULT] == 0 => measures.edge,
-            nth if nth > 0 && nth <= conflict.lines[pane] => measures.line,
-            _ => Pixels::ZERO,
+            0 => pane != RESULT,
+            nth => nth <= conflict.lines[pane],
         }
+    }
+
+    /// About how tall `rows` are together in `pane`, without laying them out.
+    fn rough(&self, rows: Range<usize>, pane: usize, measures: &Measures) -> Pixels {
+        let overlap = |a: &Range<usize>, b: &Range<usize>| {
+            a.end.min(b.end).saturating_sub(a.start.max(b.start))
+        };
+        let conflicts = &self.0.conflicts;
+        let first = conflicts.partition_point(|conflict| conflict.rows.end <= rows.start);
+        let mut lines = rows.len();
+        let mut tops = Pixels::ZERO;
+        for conflict in &conflicts[first..] {
+            let Range { start, end } = conflict.rows;
+            if start >= rows.end {
+                break;
+            }
+            let own = start + 1..start + 1 + conflict.lines[pane];
+            lines = lines + overlap(&rows, &own) - overlap(&rows, &(start..end));
+            if rows.contains(&start) {
+                tops += match pane {
+                    RESULT if conflict.lines[RESULT] == 0 => measures.edge,
+                    RESULT => Pixels::ZERO,
+                    _ => measures.bar,
+                };
+            }
+        }
+        tops + measures.line * lines as f32
     }
 
     /// Draws the frame around the conflict at `at`, whose top and bottom each pane has at `ends`.
@@ -554,20 +592,26 @@ impl Columns {
     ) -> Vec<AnyElement> {
         let measures = Measures::new(bounds.size.width, window, cx);
         let Measures { starts, widths, .. } = measures;
-        let mut rows = HashMap::new();
-        let moving = self.moving(&measures, &mut rows, window, cx);
+        let opening = self.0.opening.take();
+        let mut cells = Cells {
+            columns: self,
+            measures: &measures,
+            moving: None,
+            made: Made::new(),
+            window: &mut *window,
+            cx: &mut *cx,
+        };
+        cells.moving = opening.as_ref().and_then(|opening| cells.moving(opening));
         let scroll = self.0.list.logical_scroll_top();
         let walks = walk(
             self.0.list.item_count(),
             (scroll.item_ix, scroll.offset_in_item),
             bounds.size.height,
-            |row| {
-                let laid_out = rows
-                    .entry(row)
-                    .or_insert_with(|| self.lay_out(row, widths, window, cx));
-                self.heights(row, laid_out.heights, &measures, moving.as_ref())
-            },
+            &mut cells,
         );
+        let Cells {
+            moving, mut made, ..
+        } = cells;
         let mut placed = Placed {
             origin: bounds.origin,
             elements: Vec::new(),
@@ -591,7 +635,7 @@ impl Columns {
             placed.place(shield, point(left, Pixels::ZERO), room, window, cx);
         }
 
-        let crossing = match (&moving, self.0.opening.take()) {
+        let crossing = match (&moving, opening) {
             (Some(_), Some(opening)) => Some(opening),
             _ => None,
         };
@@ -601,18 +645,20 @@ impl Columns {
         };
         for (pane, walk) in walks.iter().enumerate() {
             for row in walk.rows() {
-                let Some(laid_out) = rows.get_mut(&row) else {
+                if !self.shows(row, pane) {
                     continue;
-                };
-                let (top, natural) = (walk.top(row), laid_out.heights[pane]);
-                let full = laid_out.heights.into_iter().fold(Pixels::ZERO, Pixels::max);
+                }
+                let tall = |pane| made.get(&(row, pane)).map_or(Pixels::ZERO, |it| it.1);
+                let (top, natural) = (walk.top(row), tall(pane));
+                let full = [0, 1, 2].map(tall).into_iter().fold(natural, Pixels::max);
                 if natural < full && self.conflict_at(row).is_none() {
                     let at = point(starts[pane], top + natural);
                     let room = exactly(widths[pane], full - natural);
                     placed.place(div().size_full().bg(gap), at, room, window, cx);
                 }
                 let shows = pane != RESULT || !lands_on(row);
-                if let Some(mut cell) = laid_out.cells[pane].take().filter(|_| shows) {
+                let cell = made.get_mut(&(row, pane)).and_then(|it| it.0.take());
+                if let Some(mut cell) = cell.filter(|_| shows) {
                     let at = bounds.origin + point(starts[pane], top);
                     cell.prepaint_at(at, window, cx);
                     placed.elements.push(cell);
@@ -639,7 +685,7 @@ impl Columns {
                 continue;
             }
             let ends = [0, 1, 2].map(|pane| {
-                let rough = |row| self.rough(row, pane, &measures);
+                let rough = |rows| self.rough(rows, pane, &measures);
                 [start, end].map(|row| walks[pane].reach(row, rough))
             });
             results.insert(at, ends[RESULT][1] - ends[RESULT][0]);
@@ -653,7 +699,7 @@ impl Columns {
                 Pane::Theirs => 2,
             };
             let top =
-                |pane: usize, row| walks[pane].reach(row, |row| self.rough(row, pane, &measures));
+                |pane: usize, row| walks[pane].reach(row, |rows| self.rough(rows, pane, &measures));
             let landed = top(RESULT, first);
             let last = opening.lines.len().saturating_sub(1);
             for (nth, crossing) in opening.lines.into_iter().enumerate() {
@@ -683,7 +729,7 @@ impl Columns {
         }
 
         let mut drawn = self.0.state.0.borrow_mut();
-        drawn.rows = in_view;
+        drawn.rows = walks.each_ref().map(Walk::rows);
         drawn.results = results;
         placed.elements
     }
@@ -788,3 +834,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         .size(1000., 640.),
     ]
 }
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests lay the panes out in window pixels"
+)]
+mod tests;

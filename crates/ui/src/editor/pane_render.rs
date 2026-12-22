@@ -181,9 +181,9 @@ impl Editor {
                 answers: [ours, self.conflicts.outcome(nth), theirs],
             }
         });
-        let opening = self.panes.opening().map(|(nth, from, landing)| {
-            let first = self.panes.bands()[landing.conflict].start + 1;
-            let lines = self.panes.crossings().into_iter().map(|crossing| {
+        let opening = self.panes.opening().and_then(|(nth, from, landing)| {
+            let first = self.panes.bands().get(landing.conflict)?.start + 1;
+            let lines = self.panes.crossings().map(|crossing| {
                 let this = this.clone();
                 CrossingLine {
                     from: first + crossing.starts,
@@ -199,12 +199,12 @@ impl Editor {
                     }),
                 }
             });
-            Opening {
+            Some(Opening {
                 nth,
                 conflict: landing.conflict,
                 from: pane(from),
                 lines: lines.collect(),
-            }
+            })
         });
         let this = this.clone();
         let cell = move |row, pane, window: &mut Window, cx: &mut App| {

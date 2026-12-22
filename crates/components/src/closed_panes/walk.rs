@@ -5,11 +5,13 @@ use std::ops::Range;
 
 use gpui::Pixels;
 
-/// How tall a row is in each pane, and where it takes the most room.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Heights {
-    pub own: [Pixels; 3],
-    pub full: Pixels,
+/// How tall rows are, asked for one at a time since each may have to be laid out.
+pub(super) trait Heights {
+    /// How tall `row` is where it takes the most room.
+    fn full(&mut self, row: usize) -> Pixels;
+
+    /// How tall `row` is in `pane`, which is never more than in full.
+    fn own(&mut self, row: usize, pane: usize) -> Pixels;
 }
 
 /// The rows of one pane that reach into view.
@@ -34,14 +36,14 @@ impl Walk {
         [self.tops[0], self.tops[self.tops.len() - 1]]
     }
 
-    /// Where `row` starts, taking rows out of view to be as tall as `rough` says.
-    pub fn reach(&self, row: usize, rough: impl Fn(usize) -> Pixels) -> Pixels {
+    /// Where `row` starts, taking rows out of view to be as tall as `rough` says they are
+    /// together.
+    pub fn reach(&self, row: usize, rough: impl Fn(Range<usize>) -> Pixels) -> Pixels {
         let rows = self.rows();
-        let across = |rows: Range<usize>| rows.fold(Pixels::ZERO, |sum, row| sum + rough(row));
         if row < rows.start {
-            self.tops[0] - across(row..rows.start)
+            self.tops[0] - rough(row..rows.start)
         } else if row > rows.end {
-            self.ends()[1] + across(rows.end..row)
+            self.ends()[1] + rough(rows.end..row)
         } else {
             self.top(row)
         }
@@ -55,25 +57,25 @@ pub(super) fn walk(
     count: usize,
     (top, past): (usize, Pixels),
     view: Pixels,
-    mut heights: impl FnMut(usize) -> Heights,
+    heights: &mut impl Heights,
 ) -> [Walk; 3] {
     let top = top.min(count);
     let mut scrolled = past;
     let mut row = top;
     while row > 0 && scrolled < view / 3. {
         row -= 1;
-        scrolled += heights(row).full;
+        scrolled += heights.full(row);
     }
     let level = scrolled.min(view / 3.);
     let (mut row, mut into) = (top, past + level);
-    while row < count && into >= heights(row).full {
-        into -= heights(row).full;
+    while row < count && into >= heights.full(row) {
+        into -= heights.full(row);
         row += 1;
     }
     [0, 1, 2].map(|pane| {
         // A pane with less on the row waits with its end there while the others pass.
         let held = match row < count {
-            true => into.min(heights(row).own[pane]),
+            true => into.min(heights.own(row, pane)),
             false => Pixels::ZERO,
         };
         let start = level - held;
@@ -81,7 +83,7 @@ pub(super) fn walk(
         let (mut first, mut y) = (row, start);
         while first > 0 && y > Pixels::ZERO {
             first -= 1;
-            y -= heights(first).own[pane];
+            y -= heights.own(first, pane);
             tops.push(y);
         }
         tops.reverse();
@@ -91,7 +93,7 @@ pub(super) fn walk(
             if y >= view {
                 break;
             }
-            y += heights(row).own[pane];
+            y += heights.own(row, pane);
             tops.push(y);
         }
         Walk { first, tops }

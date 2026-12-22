@@ -5,11 +5,16 @@ use gpui::px;
 use super::*;
 
 /// Rows 10 tall, but for rows 20 to 25, which only the first pane has.
-fn heights(row: usize) -> Heights {
-    let others = if (20..25).contains(&row) { 0. } else { 10. };
-    Heights {
-        own: [px(10.), px(others), px(others)],
-        full: px(10.),
+struct Tens;
+
+impl Heights for Tens {
+    fn full(&mut self, _: usize) -> Pixels {
+        px(10.)
+    }
+
+    fn own(&mut self, row: usize, pane: usize) -> Pixels {
+        let missing = pane > 0 && (20..25).contains(&row);
+        px(if missing { 0. } else { 10. })
     }
 }
 
@@ -18,9 +23,9 @@ fn heights(row: usize) -> Heights {
 fn starts(scrolled: f32) -> [[f32; 3]; 2] {
     let top = (scrolled / 10.) as usize;
     let past = px(scrolled - top as f32 * 10.);
-    let walks = walk(100, (top, past), px(90.), heights);
+    let walks = walk(100, (top, past), px(90.), &mut Tens);
     [0, 1].map(|pane| {
-        let rough = |row| heights(row).own[pane];
+        let rough = |rows: Range<usize>| rows.fold(px(0.), |sum, row| sum + Tens.own(row, pane));
         [0, 20, 25].map(|row| f32::from(walks[pane].reach(row, rough)))
     })
 }

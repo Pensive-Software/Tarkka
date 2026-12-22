@@ -17,7 +17,7 @@ use super::{
     panes::{InBand, Panes, SideCell},
     rows::Row,
     side_lines::{self, Base, SideLine, Sided},
-    syntax::{SyntaxRequest, coalesced},
+    syntax::{PaneRows, SyntaxRequest, coalesced},
 };
 use crate::text_editing::movement;
 
@@ -389,21 +389,18 @@ impl PaneView {
     }
 
     /// The lines crossing into the result.
-    pub(super) fn crossings(&self) -> Vec<Crossing> {
-        let Some(((_, from, to), (_, sided))) = self.opening().zip(self.sided.as_ref()) else {
-            return Vec::new();
-        };
-        let Some(conflict) = sided.conflicts.get(to.conflict) else {
-            return Vec::new();
-        };
-        let lines = own_lines(&conflict.sides[nth_side(from)]).zip(to.rows.clone());
-        lines
-            .map(|((starts, line), lands)| Crossing {
-                line,
-                starts,
-                lands,
-            })
-            .collect()
+    pub(super) fn crossings(&self) -> impl Iterator<Item = Crossing> + '_ {
+        let slide = self.opening().zip(self.sided.as_ref());
+        let lines = slide.and_then(|((_, from, to), (_, sided))| {
+            let conflict = sided.conflicts.get(to.conflict)?;
+            Some(own_lines(&conflict.sides[nth_side(from)]).zip(to.rows.clone()))
+        });
+        let lines = lines.into_iter().flatten();
+        lines.map(|((starts, line), lands)| Crossing {
+            line,
+            starts,
+            lands,
+        })
     }
 
     /// The line crossing into the result that the `index`th row draws.
@@ -411,8 +408,7 @@ impl PaneView {
         let (_, _, to) = self.opening()?;
         let band = self.in_band(index)?;
         let row = band.down.checked_sub(1)?;
-        let mut lines = self.crossings().into_iter();
-        lines.find(|it| band.conflict == to.conflict && it.drawn_on() == row)
+        (self.crossings()).find(|it| band.conflict == to.conflict && it.drawn_on() == row)
     }
 
     /// Whether a line crossing into the result has yet to land on the `index`th row.
@@ -424,17 +420,20 @@ impl PaneView {
     }
 
     /// The lines of `file`, which is a side's or what both started from, that the sides' cells of
-    /// `rows` show.
-    pub(super) fn lines_beside(&self, file: ConflictSide, rows: Range<usize>) -> Vec<usize> {
+    /// ours' `rows` and theirs show.
+    pub(super) fn lines_beside(&self, file: ConflictSide, rows: [Range<usize>; 2]) -> Vec<usize> {
         let Some((_, panes)) = &self.aligned else {
             return Vec::new();
         };
-        let cells = panes.sides[rows]
-            .iter()
-            .flat_map(|cells| side_lines::SIDES.iter().zip(cells));
+        let cells = side_lines::SIDES.into_iter().zip(rows).enumerate();
         cells
-            .filter_map(|(&side, cell)| match cell {
-                SideCell::Line(line) => (side == file).then_some(*line),
+            .flat_map(|(nth, (side, rows))| {
+                panes.sides[rows]
+                    .iter()
+                    .map(move |cells| (side, cells[nth]))
+            })
+            .filter_map(|(side, cell)| match cell {
+                SideCell::Line(line) => (side == file).then_some(line),
                 SideCell::Conflict(line) => line.of(file, side),
                 SideCell::Gap => None,
             })
@@ -446,18 +445,18 @@ impl PaneView {
     /// `lines` gives the lines of a file that some rows show.
     pub(super) fn syntax_requests(
         &self,
-        lines: impl Fn(ConflictSide, Range<usize>) -> Vec<usize>,
-        in_view: Option<(Range<usize>, Range<usize>)>,
+        lines: impl Fn(ConflictSide, &PaneRows) -> Vec<usize>,
+        in_view: Option<[PaneRows; 2]>,
         cx: &App,
     ) -> Vec<SyntaxRequest> {
-        let Some((visible, around)) = in_view else {
+        let Some([visible, around]) = in_view else {
             return Vec::new();
         };
         let request = |held: &Entity<Document>, files: &[(ConflictSide, DocumentSide)]| {
             let document = held.read(cx);
             let needed = files.iter().filter_map(|&(file, side)| {
                 let text = document.side_text(side);
-                let ranges = |rows| {
+                let ranges = |rows: &PaneRows| {
                     let lines = lines(file, rows).into_iter();
                     coalesced(
                         lines
@@ -465,10 +464,10 @@ impl PaneView {
                             .collect(),
                     )
                 };
-                let shown = ranges(visible.clone());
+                let shown = ranges(&visible);
                 let needed = !shown.is_empty()
                     && document.syntax_viewport_needs(&self.viewport, side, &shown);
-                needed.then(|| (side, ranges(around.clone())))
+                needed.then(|| (side, ranges(&around)))
             });
             SyntaxRequest {
                 document: held.clone(),

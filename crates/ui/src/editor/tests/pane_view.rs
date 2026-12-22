@@ -157,3 +157,24 @@ async fn a_crossing_line_is_drawn_by_the_lower_of_the_rows_it_leaves_and_reaches
     );
     assert_eq!(crossing(ConflictSide::Ours, cx), [(2, [1, 0])]);
 }
+
+#[gpui::test]
+async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
+    cx: &mut TestAppContext,
+) {
+    let (editor, cx) = three_panes_editor(cx).await;
+    editor.update(cx, |editor, cx| {
+        editor.answer(1, ConflictSide::Theirs, Some(Answer::Accepted), cx);
+    });
+    // A change that isn't typed, as a reload makes.
+    let document = editor.read_with(cx, |editor, _| editor.document.clone().unwrap());
+    document.update(cx, |document, cx| {
+        let whole = 0..document.text().len_bytes();
+        document.edit(whole, "fn main() {}\n", cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.shows_panes());
+        assert!(editor.panes.bands().is_empty());
+    });
+}
