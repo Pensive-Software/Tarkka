@@ -85,6 +85,8 @@ pub struct Command {
     current_dir: Option<PathBuf>,
     stderr: Stderr,
     policy: Policy,
+    /// Files it's kept from seeing are there, where the system can.
+    hidden: Vec<PathBuf>,
 }
 
 impl Command {
@@ -98,6 +100,7 @@ impl Command {
             current_dir: None,
             stderr: Stderr::Null,
             policy,
+            hidden: Vec::new(),
         }
     }
 
@@ -131,6 +134,14 @@ impl Command {
 
     pub fn stderr(&mut self, stderr: Stderr) -> &mut Self {
         self.stderr = stderr;
+        self
+    }
+
+    /// Keeps it from seeing that the file at `path` is there, where the system can, which is on
+    /// macOS. On Windows it can't see a file it isn't given anyway, and on Linux it sees the
+    /// file is there but can't read it.
+    pub fn hide(&mut self, path: impl Into<PathBuf>) -> &mut Self {
+        self.hidden.push(path.into());
         self
     }
 

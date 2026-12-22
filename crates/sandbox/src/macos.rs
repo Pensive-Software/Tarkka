@@ -92,6 +92,19 @@ pub(crate) fn spawn(
     for (index, path) in policy.write.iter().enumerate() {
         add("file-read* file-write*", &format!("WRITE_{index}"), path);
     }
+    // After what's allowed, as the last rule that matches wins.
+    for (index, path) in command.hidden.iter().enumerate() {
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        let key = format!("HIDDEN_{index}");
+        let mut define = OsString::from(format!("-D{key}="));
+        define.push(path.as_os_str());
+        args.push(define);
+        writeln!(
+            profile,
+            "(deny file-read* file-read-metadata (literal (param \"{key}\")))"
+        )
+        .ok();
+    }
     args.push("-p".into());
     args.push(profile.into());
     args.push(command.program.clone().into_os_string());

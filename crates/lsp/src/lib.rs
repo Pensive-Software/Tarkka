@@ -7,6 +7,7 @@
 //! It also starts the servers plugins add, which run as WebAssembly in a sandbox. See the
 //! `plugin` crate.
 
+mod cargo_config;
 mod install;
 mod policy;
 mod protocol;

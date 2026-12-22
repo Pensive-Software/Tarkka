@@ -16,6 +16,7 @@ fn probe() {
         let (what, target) = step.split_once(' ').unwrap();
         let worked = match what {
             "read" => fs::read(target).is_ok(),
+            "see" => Path::new(target).exists(),
             "write" => fs::write(target, "written").is_ok(),
             // Windows drops a sandbox's packets rather than refuse them, so this doesn't wait
             // for the system's own timeout.
@@ -375,6 +376,43 @@ fn a_sandbox_with_network_looks_up_names() {
     };
     let steps = ["lookup index.crates.io:443".to_owned()];
     assert_eq!(run_probe(policy, &steps), ["lookup worked"]);
+}
+
+/// Such as Cargo settings above a worktree with a secret in them, which Cargo would stop at if it
+/// saw them there but couldn't read them.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_hidden_file_is_not_seen_to_be_there() {
+    let root = tempfile::tempdir().unwrap();
+    let hidden = root.path().join("config.toml");
+    let shown = root.path().join("shown.toml");
+    fs::write(&hidden, "token = \"hunter2\"").unwrap();
+    fs::write(&shown, "").unwrap();
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        ..Policy::default()
+    };
+    let mut command = Command::new(std::env::current_exe().unwrap(), policy);
+    command
+        .args(["tests::probe", "--exact", "--nocapture", "--test-threads=1"])
+        .env(PROBE, [step("see", &hidden), step("see", &shown)].join("|"))
+        .hide(&hidden);
+    let mut child = command.spawn().unwrap();
+    drop(child.stdin.take());
+    let mut output = String::new();
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut output)
+        .unwrap();
+    child.wait().unwrap();
+    let seen: Vec<_> = output
+        .lines()
+        .filter_map(|line| line.split_once("probe: "))
+        .map(|(_, step)| step)
+        .collect();
+    assert_eq!(seen, ["see refused", "see worked"]);
 }
 
 /// Windows keeps a sandbox off the machine's own ports even with the internet, so only the other

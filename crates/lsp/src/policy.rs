@@ -7,7 +7,8 @@
 //!
 //! rust-analyzer can also read the Rust toolchains, but not change them. Its Cargo home is a
 //! folder of its own for each repository, with a registry of its own, so it reads none of the
-//! user's Cargo settings or credentials, and a pull request can't plant code in a crate the user's
+//! user's credentials, and of the user's Cargo settings only those above the worktree with no
+//! secret in them, which Cargo reads wherever its home is, and a pull request can't plant code in a crate the user's
 //! own builds compile, or another repository's do. It builds into a target folder of its own for
 //! each worktree, for the same reason, and its lockfile is a copy there too.
 //!
@@ -34,7 +35,10 @@ use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use plugin::SANDBOX;
 use sandbox::{Command, Policy, link_folder, own_folder, path_key, place_file};
 
-use crate::servers::{ServerCommand, ServerKind};
+use crate::{
+    cargo_config,
+    servers::{ServerCommand, ServerKind},
+};
 
 /// Changes to a sandboxed program's environment: a value to set, or `None` to remove.
 type Env = Vec<(String, Option<OsString>)>;
@@ -73,12 +77,17 @@ pub(crate) fn command(
     };
     let mut env = Env::new();
     let mut lockfile = None;
+    let mut hidden = Vec::new();
     if kind == ServerKind::RustAnalyzer {
         lockfile = Some(rust(worktree, &own, &shared, &mut policy, &mut env)?);
+        hidden = cargo_settings(worktree, &mut policy)?;
         #[cfg(windows)]
         msvc(&mut policy, &mut env);
     }
     let mut sandboxed = Command::new(&command.program, policy);
+    for path in hidden {
+        sandboxed.hide(path);
+    }
     sandboxed
         .args(&command.args)
         .current_dir(worktree)
@@ -152,6 +161,33 @@ fn rust(
     policy.write.extend([home, target]);
     policy.network = true;
     Ok(lockfile)
+}
+
+/// Lets rust-analyzer read the Cargo settings above `worktree`, such as the user's own
+/// `~/.cargo/config.toml`, as Cargo stops at one it can see but not read, unless one may hold a
+/// secret. Gives those that may, to keep it from seeing. On Linux, where it can't be kept from
+/// seeing one, rust-analyzer doesn't start while one may.
+fn cargo_settings(worktree: &Path, policy: &mut Policy) -> Result<Vec<PathBuf>> {
+    let above = cargo_config::above(worktree);
+    #[cfg(target_os = "linux")]
+    if let Some(secret) = above.secret.first() {
+        anyhow::bail!(
+            "rust-analyzer would stop at {}, which Cargo reads for every project in {}, but which \
+             Tarkka keeps from it, as `{}` in it may be a secret a pull request's build script \
+             could read. Moving secrets to Cargo's credentials.toml, or to environment \
+             variables, lets it start.",
+            secret.path.display(),
+            secret
+                .path
+                .parent()
+                .and_then(Path::parent)
+                .unwrap_or(Path::new("/"))
+                .display(),
+            secret.why
+        );
+    }
+    policy.read.extend(above.readable);
+    Ok(above.secret.into_iter().map(|secret| secret.path).collect())
 }
 
 /// What ends the name of the file beside each of a sandbox's folders for a repository or
