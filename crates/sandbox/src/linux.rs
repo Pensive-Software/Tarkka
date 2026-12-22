@@ -227,49 +227,80 @@ const X32: u32 = 0x4000_0000;
 /// The bits of a socket's type that say its kind, below flags such as `SOCK_CLOEXEC`.
 const SOCK_TYPE_MASK: u32 = 0xf;
 
-fn op(code: u16, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
-    libc::sock_filter { code, jt, jf, k }
+/// Where a filter's instruction goes on to when a test is true or false.
+#[derive(Clone, Copy)]
+enum To {
+    Next,
+    Allow,
+    Refuse,
+    /// Checking a socket pair's type.
+    Pair,
 }
 
 /// A seccomp filter that refuses every new socket, of any kind, and io_uring, which can make
 /// them too, or with `network`, only Unix sockets, which reach other programs, such as the
 /// session bus. Pipes and stream socket pairs still work, but not datagram ones, as one end can
-/// be connected to another program's datagram socket, such as journald's. A call made for
-/// another architecture is refused.
+/// be connected to another program's datagram socket, such as journald's. It also refuses the
+/// kernel's keyrings, which can hold the user's secrets. A call made for another architecture is
+/// refused.
 fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
-    let refuse = RET_ERRNO | libc::EACCES as u32;
-    if network {
-        return vec![
-            op(LD_W_ABS, 0, 0, ARCH),
-            op(JEQ_K, 0, 11, AUDIT_ARCH),
-            op(LD_W_ABS, 0, 0, NR),
-            op(JGE_K, 9, 0, X32),
-            op(JEQ_K, 8, 0, libc::SYS_io_uring_setup as u32),
-            op(JEQ_K, 3, 0, libc::SYS_socketpair as u32),
-            op(JEQ_K, 0, 5, libc::SYS_socket as u32),
-            op(LD_W_ABS, 0, 0, ARG_0),
-            op(JEQ_K, 4, 3, libc::AF_UNIX as u32),
-            // A socket pair's type.
-            op(LD_W_ABS, 0, 0, ARG_1),
-            op(AND_K, 0, 0, SOCK_TYPE_MASK),
-            op(JEQ_K, 1, 0, libc::SOCK_DGRAM as u32),
-            op(RET_K, 0, 0, RET_ALLOW),
-            op(RET_K, 0, 0, refuse),
-        ];
+    use To::{Allow, Next, Pair, Refuse};
+    let mut refused = vec![
+        libc::SYS_io_uring_setup,
+        libc::SYS_keyctl,
+        libc::SYS_add_key,
+        libc::SYS_request_key,
+    ];
+    if !network {
+        refused.push(libc::SYS_socket);
     }
-    vec![
-        op(LD_W_ABS, 0, 0, ARCH),
-        op(JEQ_K, 0, 9, AUDIT_ARCH),
-        op(LD_W_ABS, 0, 0, NR),
-        op(JGE_K, 7, 0, X32),
-        op(JEQ_K, 6, 0, libc::SYS_socket as u32),
-        op(JEQ_K, 5, 0, libc::SYS_io_uring_setup as u32),
-        op(JEQ_K, 0, 3, libc::SYS_socketpair as u32),
-        // A socket pair's type.
-        op(LD_W_ABS, 0, 0, ARG_1),
-        op(AND_K, 0, 0, SOCK_TYPE_MASK),
-        op(JEQ_K, 1, 0, libc::SOCK_DGRAM as u32),
-        op(RET_K, 0, 0, RET_ALLOW),
-        op(RET_K, 0, 0, refuse),
-    ]
+    let mut program = vec![
+        (LD_W_ABS, Next, Next, ARCH),
+        (JEQ_K, Next, Refuse, AUDIT_ARCH),
+        (LD_W_ABS, Next, Next, NR),
+        (JGE_K, Refuse, Next, X32),
+    ];
+    program.extend(
+        refused
+            .into_iter()
+            .map(|call| (JEQ_K, Refuse, Next, call as u32)),
+    );
+    if network {
+        program.extend([
+            (JEQ_K, Pair, Next, libc::SYS_socketpair as u32),
+            (JEQ_K, Next, Allow, libc::SYS_socket as u32),
+            (LD_W_ABS, Next, Next, ARG_0),
+            (JEQ_K, Refuse, Allow, libc::AF_UNIX as u32),
+        ]);
+    } else {
+        program.push((JEQ_K, Pair, Allow, libc::SYS_socketpair as u32));
+    }
+    let pair = program.len();
+    program.extend([
+        (LD_W_ABS, Next, Next, ARG_1),
+        (AND_K, Next, Next, SOCK_TYPE_MASK),
+        (JEQ_K, Refuse, Allow, libc::SOCK_DGRAM as u32),
+        (RET_K, Next, Next, RET_ALLOW),
+        (RET_K, Next, Next, RET_ERRNO | libc::EACCES as u32),
+    ]);
+    let (allow, refuse) = (program.len() - 2, program.len() - 1);
+    let jump = |from: usize, to: To| {
+        let target = match to {
+            Next => from + 1,
+            Allow => allow,
+            Refuse => refuse,
+            Pair => pair,
+        };
+        u8::try_from(target - (from + 1)).expect("a filter jumps less than 256 forward")
+    };
+    program
+        .into_iter()
+        .enumerate()
+        .map(|(at, (code, jt, jf, k))| libc::sock_filter {
+            code,
+            jt: jump(at, jt),
+            jf: jump(at, jf),
+            k,
+        })
+        .collect()
 }

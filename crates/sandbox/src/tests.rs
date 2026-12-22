@@ -41,6 +41,17 @@ fn probe() {
                 }
                 made == 0
             }
+            // Refused by the filter, rather than failing as the kernel might, such as for no
+            // keyring to find.
+            #[cfg(target_os = "linux")]
+            "keyring" => {
+                const GET_KEYRING_ID: libc::c_long = 0;
+                const SESSION_KEYRING: libc::c_long = -3;
+                // SAFETY: a plain call, which asks for the session keyring's number.
+                let asked =
+                    unsafe { libc::syscall(libc::SYS_keyctl, GET_KEYRING_ID, SESSION_KEYRING, 0) };
+                asked >= 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EACCES)
+            }
             // Waits until Tarkka closes its input, or kills it.
             "wait" => std::io::stdin().read_to_end(&mut Vec::new()).is_ok(),
             _ => panic!("no step called {what}"),
@@ -317,13 +328,14 @@ fn a_program_that_isnt_there_fails_to_start() {
 }
 
 /// One end of a datagram pair can be connected to another program's socket, such as journald's,
-/// which a stream pair's can't.
+/// which a stream pair's can't. The kernel's keyrings can hold the user's secrets.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones() {
+fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones_nor_reaches_keyrings() {
     let steps = [
         "socketpair stream".to_owned(),
         "socketpair datagram".to_owned(),
+        "keyring session".to_owned(),
     ];
     for network in [false, true] {
         let policy = Policy {
@@ -333,7 +345,7 @@ fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones() {
         };
         assert_eq!(
             run_probe(policy, &steps),
-            ["socketpair worked", "socketpair refused"],
+            ["socketpair worked", "socketpair refused", "keyring refused"],
             "with network {network}"
         );
     }

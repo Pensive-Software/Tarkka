@@ -46,7 +46,7 @@ Before each start, and before Tarkka writes in one, it checks that each folder a
 
 Each process starts in a process group of its own. Stopping a server ends everything in its group, and so does the server ending itself, once Tarkka notices, so a build script it started doesn't go on running. Tarkka kills what's left in the group after the server has ended but before it collects it, so the group's number can't yet be another's.
 
-Landlock keeps the process to its folders and the system's own, such as `/usr` and `/etc`. A seccomp filter refuses it any socket, so it reaches neither the network nor another program's Unix socket, such as the session bus. rust-analyzer's filter refuses only Unix sockets, so it can reach the network, the machine's own ports included. Both refuse datagram socket pairs, as one end of a pair can be connected to another program's datagram socket, such as journald's. Stream socket pairs, which can't be, still work. Landlock is in Linux 5.13 and later. Without it, servers don't start.
+Landlock keeps the process to its folders and the system's own, such as `/usr` and `/etc`. A seccomp filter refuses it any socket, so it reaches neither the network nor another program's Unix socket, such as the session bus. rust-analyzer's filter refuses only Unix sockets, so it can reach the network, the machine's own ports included. Both refuse datagram socket pairs, as one end of a pair can be connected to another program's datagram socket, such as journald's. Stream socket pairs, which can't be, still work. Both refuse the kernel's keyrings too, which can hold the user's secrets, such as Kerberos tickets. Landlock is in Linux 5.13 and later. Without it, servers don't start.
 
 ## macOS
 
