@@ -30,6 +30,7 @@ fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
         let files = files.into_iter().map(|file| ReadFile {
             change: file.change,
             document: Some(file.document),
+            failed: None,
         });
         let subject = Subject::PullRequest {
             number: 418,

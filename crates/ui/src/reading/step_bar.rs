@@ -7,7 +7,8 @@ use theme::{Density, Dp, dp};
 
 use super::{
     Dismiss, FindFile, GoToLines, PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView,
-    ShowKeys, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment, steps::Next,
+    ShowKeys, StageFile, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment, room::Room,
+    steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -18,6 +19,8 @@ const BAR_MARGIN: Dp = dp(12.);
 pub(super) fn room(density: &Density) -> Dp {
     StepBar::height(density) + BAR_MARGIN
 }
+
+const FIND: &str = "Find a file";
 
 /// `count` as people write it, with a comma between thousands.
 fn grouped(count: usize) -> String {
@@ -60,9 +63,10 @@ impl ReadingView {
             }
         };
         let keys = |action: &dyn Action| shortcut(action, cx);
+        let room = self.room(window);
         let bar = StepBar::new(
             "step-bar",
-            Step::new("Back", keys(&StepBack)).enabled(back),
+            Step::new("Back", keys(&StepBack).filter(|_| room > Room::Least)).enabled(back),
             Step::new(label, keys(&StepForward).filter(|_| more)).enabled(more),
             count,
         )
@@ -86,37 +90,52 @@ impl ReadingView {
             .flex_col()
             .items_center()
             .gap_2()
-            .children(
-                self.keys_open
-                    .then(|| key_list(self.comment_list.is_open(), cx)),
-            )
+            .children(self.keys_open.then(|| key_list(&self.page_keys(), cx)))
             .child(bar)
     }
 }
 
-/// Every key of the page, or of the list of `comments` over it, as the keymap has them.
-fn key_list(comments: bool, cx: &App) -> KeyList {
-    let rows: &[(&str, &[&dyn Action])] = match comments {
-        true => &[
+/// What a key does, with the actions it runs.
+type KeyRow = (&'static str, &'static [&'static dyn Action]);
+
+impl ReadingView {
+    /// Every key of the page, or of the list of comments while it's over it.
+    fn page_keys(&self) -> Vec<KeyRow> {
+        const COMMENTS: &[KeyRow] = &[
             ("Next comment", &[&StepForward]),
             ("Back", &[&StepBack]),
             ("Tick it or clear it", &[&ToggleIncluded]),
             ("Go to its lines", &[&GoToLines]),
             ("Undo deleting one", &[&UndoDrop]),
             ("Close the comments", &[&Dismiss]),
-        ],
-        false => &[
+        ];
+        const PAGE: &[KeyRow] = &[
             ("Next change, or the rest of a long one", &[&StepForward]),
             ("Back", &[&StepBack]),
             ("Pick a line", &[&PickUp, &PickDown]),
             ("Pick several lines", &[&PickMoreUp, &PickMoreDown]),
             ("Comment on them", &[&WriteComment]),
             ("Undo discarding a comment", &[&UndoDrop]),
-            ("Find a file", &[&FindFile]),
+            (FIND, &[&FindFile]),
             ("Close what's open", &[&Dismiss]),
             ("This list", &[&ShowKeys]),
-        ],
-    };
+        ];
+        if self.comment_list.is_open() {
+            return COMMENTS.to_vec();
+        }
+        let mut keys = PAGE.to_vec();
+        if self.listed_beside {
+            keys.retain(|(label, _)| *label != FIND);
+        }
+        if self.subject.is_uncommitted() {
+            keys.insert(2, ("Stage the file, or unstage it", &[&StageFile]));
+        }
+        keys
+    }
+}
+
+/// These keys as the keymap has them.
+fn key_list(rows: &[KeyRow], cx: &App) -> KeyList {
     KeyList::new(rows.iter().map(|(label, actions)| {
         let keys = actions.iter().filter_map(|action| shortcut(*action, cx));
         ((*label).into(), keys.collect())

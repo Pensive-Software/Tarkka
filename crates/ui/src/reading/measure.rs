@@ -6,7 +6,7 @@ use gpui::{App, Context, Pixels, TextStyle, Window};
 use theme::{ActiveTheme, Density, Dp, dp};
 
 use super::{
-    ReadingView,
+    ReadingView, blocked,
     geometry::Geometry,
     lines::RowKind,
     step_bar,
@@ -108,9 +108,9 @@ impl ReadingView {
         // The row at the top stays there when lines wrap differently, unless rows were added.
         let rows = self.geometry.rows();
         let same_rows = rows > 0 && rows == self.lines.rows.len();
-        let at_top = same_rows.then(|| {
-            let row = self.geometry.row_at(self.scroll_top());
-            (row, self.scroll_top() - self.geometry.top(row))
+        let at_top = self.held.take().or_else(|| {
+            let row = same_rows.then(|| self.geometry.row_at(self.scroll_top()))?;
+            Some((row, self.scroll_top() - self.geometry.top(row)))
         });
         let style = code_style(window, cx);
         let text_system = window.text_system();
@@ -133,8 +133,10 @@ impl ReadingView {
         let header = header_height(density).to_pixels(rem);
         let fold = FoldRow::height(density).to_pixels(rem);
         let line = density.code.line_height.to_pixels(rem);
+        let blocked = blocked::height(density).to_pixels(rem);
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
+            RowKind::Note(why) if why.blocks() => blocked,
             RowKind::Note(_) => line,
             RowKind::Comment(id) => self.card_heights.get(*id).unwrap_or_default(),
             RowKind::Writing => CommentBox::height(density).to_pixels(rem),

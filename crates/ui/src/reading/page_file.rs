@@ -2,8 +2,10 @@
 
 use std::ops::Range;
 
-use gpui::{App, Entity};
-use model::{DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, ReviewThread};
+use gpui::{App, Entity, SharedString};
+use model::{
+    DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, ReviewThread, conflicts,
+};
 
 use super::lines::{Body, NoLines};
 use crate::editor;
@@ -16,6 +18,8 @@ pub(crate) struct ReadFile {
     pub change: FileChange,
     /// Both of its versions, or `None` for a file with no lines, such as an image.
     pub document: Option<Entity<Document>>,
+    /// Why its versions couldn't be read, if they couldn't.
+    pub failed: Option<SharedString>,
 }
 
 /// A file and what the page shows of it.
@@ -41,6 +45,16 @@ impl PageFile {
 
     /// Lays the file's lines out again, with what's revealed.
     pub fn update_body(&mut self, cx: &App) {
+        if self.file.failed.is_some() {
+            self.body = Body::Note(NoLines::Failed);
+            return;
+        }
+        if self.file.change.is_conflicted() {
+            let document = self.file.document.as_ref();
+            let left = document.map_or(0, |it| conflicts(it.read(cx).text()).len());
+            self.body = Body::Note(NoLines::Conflicts(left));
+            return;
+        }
         let Some(document) = &self.file.document else {
             self.body = Body::Note(NoLines::Binary);
             return;

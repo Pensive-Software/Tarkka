@@ -2,13 +2,16 @@
 //! file's changes in one scroll that Space steps through, beside a list of the files that
 //! follows along. Comments go on its lines, and a list has all of them.
 
+mod blocked;
 mod cards;
 mod comments;
 mod comments_list;
 mod dropped;
+mod file_title;
 mod files_list;
 mod geometry;
 mod lines;
+mod loading;
 mod measure;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
@@ -19,20 +22,29 @@ mod page_file;
 mod picking;
 mod progress;
 mod prompt;
+mod reread;
+mod room;
 mod snippet;
 mod step_bar;
 mod steps;
 mod subject;
+mod tab;
+mod title_row;
 mod writing;
 
-use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
-
-use components::{Button, FadeText, SmoothScroll, draw_again};
-use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Subscription, Task,
-    Window, actions, canvas, div, prelude::*, relative,
+use std::{
+    cell::Cell,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
 };
-use model::{ReviewThread, SyntaxViewport};
+
+use components::{SmoothScroll, draw_again};
+use gpui::{
+    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
+    Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
+};
+use model::{FileChange, ReviewThread, SyntaxViewport};
 use theme::{ActiveTheme, Typeset, dp};
 
 use self::{
@@ -43,6 +55,7 @@ use self::{
     files_list::FilesList,
     geometry::Geometry,
     lines::Lines,
+    loading::Loading,
     measure::Measured,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
@@ -53,7 +66,6 @@ pub(crate) use self::{page_file::ReadFile, subject::Subject};
 use crate::{
     PANEL, key_binding,
     text_input::{Changed, TextInput},
-    view_callback,
 };
 
 actions!(
@@ -77,7 +89,8 @@ actions!(
         TakeLineBelow,
         ToggleIncluded,
         GoToLines,
-        UndoDrop
+        UndoDrop,
+        StageFile
     ]
 );
 
@@ -104,6 +117,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("shift-down", PickMoreDown, page, cx),
         key_binding("c", WriteComment, page, cx),
         key_binding("x", ToggleIncluded, page, cx),
+        key_binding("s", StageFile, page, cx),
         key_binding("enter", GoToLines, page, cx),
         key_binding("secondary-z", UndoDrop, page, cx),
         key_binding("secondary-enter", AddComment, Some(WRITING), cx),
@@ -115,8 +129,24 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Asks for these comments to be sent to the pull request.
 pub(crate) struct SendComments(pub Vec<CommentId>);
 
+/// What the page asks of what it's in.
+#[derive(Clone, Debug)]
+pub(crate) enum ReadingEvent {
+    /// Stage all of a file, or unstage it once it's fully staged.
+    ToggleStaged(PathBuf),
+    /// Open a file on its own, to edit it or to resolve its conflicts.
+    Open(PathBuf),
+    /// Read a file that failed again, for [`ReadingView::replace_file`].
+    ReadAgain(PathBuf),
+    /// Read all of them again, after none could be.
+    ReadAllAgain,
+}
+
 pub(crate) struct ReadingView {
     subject: Subject,
+    loading: Loading,
+    /// Whether what it's in lists the files beside it, so it has no list of its own.
+    listed_beside: bool,
     files: Vec<PageFile>,
     list: FilesList,
     lines: Lines,
@@ -132,6 +162,9 @@ pub(crate) struct ReadingView {
     pinned: bool,
     /// Where to scroll once the page is laid out.
     pending: Option<Pixels>,
+    /// The row to keep at the top and how far past it the page is, once a file above it has other
+    /// lines.
+    held: Option<(usize, Pixels)>,
     scroll: SmoothScroll,
     /// Where the page was scrolled to in the last frame.
     scrolled: Pixels,
@@ -140,6 +173,8 @@ pub(crate) struct ReadingView {
     viewport: SyntaxViewport,
     /// The files whose lines were colored for the last frame.
     colored: Range<usize>,
+    /// The file whose title the pointer is on.
+    hovered_title: Option<usize>,
     find: Entity<TextInput>,
     keys_open: bool,
     comments: Comments,
@@ -155,11 +190,14 @@ pub(crate) struct ReadingView {
     /// What a mock does once the page is laid out.
     #[cfg(feature = "mocks")]
     then: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
-    _documents: Vec<Subscription>,
+    /// Follows the document of each file that has one.
+    documents: Vec<Option<Subscription>>,
     _find: Subscription,
 }
 
 impl EventEmitter<SendComments> for ReadingView {}
+
+impl EventEmitter<ReadingEvent> for ReadingView {}
 
 impl ReadingView {
     pub fn new(
@@ -169,18 +207,21 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) -> Self {
         outline::sort(&mut files, |file| &file.change.path);
+        Self::in_order(subject, files, threads, cx)
+    }
+
+    /// The view with `files` in the order they came.
+    fn in_order(
+        subject: Subject,
+        files: Vec<ReadFile>,
+        threads: Vec<ReviewThread>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let paths: Vec<PathBuf> = files.iter().map(|file| file.change.path.clone()).collect();
-        let documents = files.iter().enumerate().filter_map(|(index, file)| {
-            let document = file.document.as_ref()?;
-            Some(cx.observe(document, move |this: &mut Self, document, cx| {
-                if this.files[index].lines_from != Some(document.read(cx).lines_stamp()) {
-                    this.update_file(index, cx);
-                    this.progress = Progress::new(&this.lines, this.files.len());
-                }
-                cx.notify();
-            }))
-        });
-        let documents = documents.collect();
+        let documents = files.iter().enumerate();
+        let documents = documents
+            .map(|(index, file)| Self::watch(index, file.document.as_ref(), cx))
+            .collect();
         let mut files: Vec<_> = files
             .into_iter()
             .map(|file| PageFile::new(file, cx))
@@ -206,6 +247,10 @@ impl ReadingView {
         });
         let mut view = Self {
             subject,
+            loading: Loading::Done {
+                after_spinner: false,
+            },
+            listed_beside: false,
             list: FilesList::new(&paths),
             progress: Progress::new(&lines, files.len()),
             files,
@@ -216,11 +261,13 @@ impl ReadingView {
             current: 0,
             pinned: true,
             pending: None,
+            held: None,
             scroll: SmoothScroll::new(),
             scrolled: Pixels::ZERO,
             reading: None,
             viewport: SyntaxViewport::default(),
             colored: 0..0,
+            hovered_title: None,
             find,
             keys_open: false,
             comments,
@@ -234,11 +281,32 @@ impl ReadingView {
             focus_handle: cx.focus_handle(),
             #[cfg(feature = "mocks")]
             then: None,
-            _documents: documents,
+            documents,
             _find: typed,
         };
         view.pick_change(0);
         view
+    }
+
+    /// Leaves out its own list of the files, for a view beside one that has them.
+    pub fn listed_beside(mut self) -> Self {
+        self.listed_beside = true;
+        self
+    }
+
+    /// Follows a file as it's staged or unstaged.
+    pub fn set_change(&mut self, change: &FileChange, cx: &mut Context<Self>) {
+        let mut files = self.files.iter_mut().map(|file| &mut file.file.change);
+        if let Some(shown) = files.find(|shown| shown.path == change.path) {
+            *shown = change.clone();
+            cx.notify();
+        }
+    }
+
+    /// The path of the file being read.
+    pub fn reading(&self) -> Option<&Path> {
+        let file = self.files.get(self.current_file())?;
+        Some(&file.file.change.path)
     }
 
     /// Lays `file`'s lines out again and measures the page. The change being read stays, unless
@@ -283,6 +351,9 @@ impl ReadingView {
     }
 
     fn find_file(&mut self, _: &FindFile, window: &mut Window, cx: &mut Context<Self>) {
+        if self.listed_beside {
+            return cx.propagate();
+        }
         window.focus(&self.find.focus_handle(cx), cx);
     }
 
@@ -333,16 +404,19 @@ impl Render for ReadingView {
         self.follow_writing(window, cx);
         self.keep_pick_in_view(window, cx);
         self.settle(window, cx);
-        let page = self.page(window, cx);
-        let list = self.files_panel(window, cx);
+        let title = self.title_row(window, cx);
+        let content = match self.instead_of_files(cx) {
+            Some(instead) => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .child(self.progress_bar(cx))
+                .child(instead)
+                .into_any_element(),
+            None if self.files.is_empty() => nothing_changed(cx).into_any_element(),
+            None => self.files_and_page(window, cx),
+        };
         let colors = &cx.theme().colors;
-        let density = cx.density();
-        let progress = div().flex_none().h(dp(4.)).bg(colors.border).child(
-            div()
-                .h_full()
-                .w(relative(self.progress.share()))
-                .bg(colors.text_strong),
-        );
         div()
             .id("reading")
             .key_context(CONTEXT)
@@ -360,6 +434,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::toggle_included))
             .on_action(cx.listener(Self::go_to_lines))
             .on_action(cx.listener(Self::undo_drop))
+            .on_action(cx.listener(Self::stage_file))
             .flex()
             .flex_col()
             .size_full()
@@ -367,45 +442,46 @@ impl Render for ReadingView {
             .bg(colors.surface_app)
             .font_family(cx.theme().fonts.ui.clone())
             .text_color(colors.text)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(density.row_height + dp(10.))
-                    .pl(density.row_padding)
-                    .pr_2()
-                    .typeset(density.body)
-                    .text_color(colors.text_muted)
-                    .child(div().flex_1().min_w_0().child(
-                        FadeText::new(self.subject.title()).background(|colors| colors.surface_app),
-                    ))
-                    .children((!self.files.is_empty()).then(|| {
-                        Button::new("comments", format!("Comments {}", self.waiting()))
-                            .on_click(view_callback(cx, Self::toggle_comments))
-                    })),
-            )
-            .map(|view| match self.files.is_empty() {
-                true => view.child(nothing_changed(cx)),
-                false => view.child(progress).child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_none()
-                                .w(PANEL)
-                                .bg(colors.surface_panel)
-                                .border_r_1()
-                                .border_color(colors.border_subtle)
-                                .child(list),
-                        )
-                        .child(page),
-                ),
-            })
+            .child(title)
+            .child(content)
+    }
+}
+
+impl ReadingView {
+    /// The page with how much of it is read over it, beside its own list of files if it has one.
+    fn files_and_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let page = self.page(window, cx);
+        let list = (!self.listed_beside).then(|| self.files_panel(window, cx));
+        let colors = &cx.theme().colors;
+        let list = list.map(|list| {
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(PANEL)
+                .bg(colors.surface_panel)
+                .border_r_1()
+                .border_color(colors.border_subtle)
+                .child(list)
+        });
+        let files = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(self.progress_bar(cx))
+            .child(div().flex().flex_1().min_h_0().children(list).child(page));
+        self.arriving(files, "files-arriving")
+    }
+
+    fn progress_bar(&self, cx: &App) -> impl IntoElement + use<> {
+        let colors = &cx.theme().colors;
+        div().flex_none().h(dp(4.)).bg(colors.border).child(
+            div()
+                .h_full()
+                .w(relative(self.progress.share()))
+                .bg(colors.text_strong),
+        )
     }
 }
 

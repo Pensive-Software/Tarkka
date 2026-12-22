@@ -1,16 +1,15 @@
 //! Draws the page of changes: the rows on screen, and the header of the file they're in over
 //! them.
 
-use std::{ops::Range, path::Path};
+use std::ops::Range;
 
-use components::{DiffRow, DiffStat, FadeText, FileIcon, FoldRow, LineKind};
-use gpui::{AnyElement, App, Context, MouseButton, Pixels, TextStyle, Window, div, prelude::*};
+use components::{DiffRow, FoldRow, LineKind};
+use gpui::{AnyElement, Context, MouseButton, Pixels, TextStyle, Window, div, prelude::*};
 use theme::{ActiveTheme, HAIRLINE, Typeset};
 
 use super::{
     ReadingView,
-    lines::{Body, PageRow, RowKind},
-    measure::header_height,
+    lines::{PageRow, RowKind},
     noted_bounds,
     picking::{Marked, PickedBy},
 };
@@ -25,6 +24,7 @@ const COLORED_AROUND: usize = 30;
 impl ReadingView {
     pub(super) fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.bounds.get().filter(|_| self.geometry.rows() > 0);
+        let room = self.room(window);
         let (rows, header) = match shown {
             Some(bounds) => {
                 let top = self.scroll_top().max(Pixels::ZERO);
@@ -58,7 +58,7 @@ impl ReadingView {
                 let rows = rows.into_iter().chain(comment).collect();
                 // A header that just reached the top is the one over it.
                 let over = self.geometry.row_at(top + HAIRLINE);
-                let header = self.file_header(self.lines.rows[over].file, cx);
+                let header = self.file_title(self.lines.rows[over].file, true, room, cx);
                 (
                     rows,
                     Some(div().absolute().top_0().left_0().right_0().child(header)),
@@ -177,7 +177,7 @@ impl ReadingView {
         let change = self.lines.changes.get(self.current);
         let current = change.is_some_and(|change| change.rows.contains(&row));
         match kind {
-            RowKind::Header => self.file_header(file, cx),
+            RowKind::Header => self.file_title(file, false, self.room(window), cx),
             RowKind::Comment(id) => self
                 .measurements(window, cx)
                 .and_then(|measured| self.comment_card(*id, measured.width, cx))
@@ -186,6 +186,9 @@ impl ReadingView {
                 .writing_box(window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
             RowKind::Note(note) => {
+                if let Some(blocked) = self.blocked_row(file, *note, current, cx) {
+                    return blocked;
+                }
                 let theme = cx.theme();
                 let note = div()
                     .font_family(theme.fonts.ui.clone())
@@ -230,58 +233,5 @@ impl ReadingView {
                     )
             }
         }
-    }
-
-    /// The bar over a file's lines: what it's called, where it is and how much of it changed.
-    fn file_header(&self, file: usize, cx: &App) -> AnyElement {
-        let theme = cx.theme();
-        let colors = &theme.colors;
-        let density = cx.density();
-        let change = &self.files[file].file.change;
-        let folder = |path: &Path| match path.parent() {
-            Some(folder) if folder != Path::new("") => folder.to_string_lossy().into_owned(),
-            _ => String::new(),
-        };
-        let place = match &change.renamed_from {
-            Some(from) => format!("from {}", from.display()),
-            None => folder(&change.path),
-        };
-        let name = change.name();
-        let (added, removed) = match &self.files[file].body {
-            Body::Note(_) => (0, 0),
-            Body::Code(_) => (change.added, change.removed),
-        };
-        div()
-            .debug_selector(|| format!("reading-file:{name}"))
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(header_height(density))
-            .px(density.row_padding)
-            .bg(colors.surface_raised)
-            .border_y_1()
-            .border_color(colors.border)
-            .font_family(theme.fonts.ui.clone())
-            .typeset(density.body)
-            .whitespace_nowrap()
-            .child(FileIcon::file(&name))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(colors.text_strong)
-                    .when(change.status() == model::FileStatus::Deleted, |name| {
-                        name.line_through()
-                    })
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(colors.text_muted)
-                    .child(FadeText::new(place)),
-            )
-            .child(DiffStat::new(added, removed))
-            .into_any_element()
     }
 }

@@ -225,10 +225,15 @@ impl Comments {
 
     /// How many on `file` are waiting for something: to be resolved, or to be sent.
     pub fn waiting_on(&self, file: usize) -> usize {
+        self.shown_on(file).count()
+    }
+
+    /// The threads the page shows on `file`.
+    pub fn shown_on(&self, file: usize) -> impl Iterator<Item = &ReviewThread> {
         self.all
             .iter()
-            .filter(|comment| comment.file == Some(file) && !comment.thread.resolved)
-            .count()
+            .filter(move |comment| comment.file == Some(file) && !comment.thread.resolved)
+            .map(|comment| &comment.thread)
     }
 
     /// The rows the page shows them in. Resolved ones are only in the list.

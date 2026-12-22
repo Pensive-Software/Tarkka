@@ -11,7 +11,9 @@ use model::FileStatus;
 use theme::{ActiveTheme, Typeset};
 
 use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
+    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView,
+    lines::NoLines,
+    noted_bounds,
     outline::{self, Entry, Folder, Toggled},
 };
 use crate::{clear_after, search_field::search_field, shortcut::shortcut, view_callback};
@@ -127,9 +129,16 @@ impl ReadingView {
         outline::is_open(folder, reading, &self.list.toggled)
     }
 
-    fn read_in(&self, files: Range<usize>) -> usize {
+    /// How many of `files` are read, which one something blocks isn't.
+    pub(super) fn read_in(&self, files: Range<usize>) -> usize {
         files
-            .filter(|&file| self.progress.is_read(file, &self.lines))
+            .filter(|&file| {
+                let blocked = self.files[file]
+                    .body
+                    .no_lines()
+                    .is_some_and(NoLines::blocks);
+                !blocked && self.progress.is_read(file, &self.lines)
+            })
             .count()
     }
 

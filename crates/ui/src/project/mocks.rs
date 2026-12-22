@@ -1,6 +1,8 @@
 //! One mock per board on the app shell canvas: the tarkka project's window in each state,
 //! built from the sample changes, then harbor's window partway through a merge.
 
+mod reading_tab;
+
 use std::sync::Arc;
 
 use gpui::{AnyView, App, Context, Window, prelude::*};
@@ -30,6 +32,12 @@ const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
     ! [rejected] feat/command-palette -> feat/command-palette (fetch first)";
 
 pub(crate) fn mocks() -> Vec<Mock> {
+    let mut mocks = window_mocks();
+    mocks.extend(reading_tab::mocks());
+    mocks
+}
+
+fn window_mocks() -> Vec<Mock> {
     vec![
         mock_window::mock("project", "opened", |window, cx| {
             mock_window::opened_on(fixtures::projects(cx), Some(TARKKA), window, cx).into()

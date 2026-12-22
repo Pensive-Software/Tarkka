@@ -14,6 +14,11 @@ use crate::editor::Place;
 pub(crate) trait TabItem: Render {
     fn label(&self, cx: &App) -> SharedString;
 
+    /// The short sha after its label, for something from one commit.
+    fn sha(&self, _cx: &App) -> Option<SharedString> {
+        None
+    }
+
     fn icon(&self) -> IconName;
 
     /// Whether closing it would lose work, such as a terminal still running a command.
@@ -34,6 +39,7 @@ pub(crate) trait TabItem: Render {
 trait ItemHandle {
     fn id(&self) -> EntityId;
     fn label(&self, cx: &App) -> SharedString;
+    fn sha(&self, cx: &App) -> Option<SharedString>;
     fn icon(&self, cx: &App) -> IconName;
     fn unsaved(&self, cx: &App) -> bool;
     fn closed(&self, cx: &mut App);
@@ -48,6 +54,10 @@ impl<T: TabItem> ItemHandle for Entity<T> {
 
     fn label(&self, cx: &App) -> SharedString {
         self.read(cx).label(cx)
+    }
+
+    fn sha(&self, cx: &App) -> Option<SharedString> {
+        self.read(cx).sha(cx)
     }
 
     fn icon(&self, cx: &App) -> IconName {
@@ -146,6 +156,10 @@ impl FileTab {
 impl ItemTab {
     pub fn label(&self, cx: &App) -> SharedString {
         self.item.label(cx)
+    }
+
+    pub fn sha(&self, cx: &App) -> Option<SharedString> {
+        self.item.sha(cx)
     }
 
     pub fn icon(&self, cx: &App) -> IconName {
