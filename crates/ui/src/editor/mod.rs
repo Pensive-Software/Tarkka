@@ -2,6 +2,7 @@
 //! from the keyboard, mouse and input method, settles a conflicted file's conflicts side by side,
 //! and saves as the save setting says.
 
+mod closed_panes;
 mod conflicts;
 mod definition;
 mod deleted_side;
