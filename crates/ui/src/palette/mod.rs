@@ -16,8 +16,8 @@ mod worktrees;
 use std::path::PathBuf;
 
 use components::{
-    CommandPalette, ConfirmButton, ConfirmState, IconButton, IconName, KeyHint, PaletteEntry,
-    PaletteSection, after_layout,
+    CommandPalette, ConfirmButton, ConfirmState, IconName, KeyHint, PaletteEntry, PaletteSection,
+    after_layout,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
@@ -186,7 +186,7 @@ pub(crate) enum Action {
     Sync(Control),
     /// Stashes the uncommitted changes.
     Stash,
-    /// Pops, applies or drops the stash with this sha.
+    /// Pops or applies the stash with this sha.
     Stashed(StashVerb, SharedString),
     /// Discards the uncommitted changes to the file at this path, which the window shows.
     Discard(PathBuf),
@@ -254,15 +254,15 @@ pub enum PaletteEvent {
     Sync(Control),
     /// Closes the palette and stashes the uncommitted changes.
     Stash,
-    /// Closes the palette and pops, applies or drops the stash with this sha.
+    /// Closes the palette and pops or applies the stash with this sha.
     Stashed(StashVerb, SharedString),
     /// Closes the palette and discards the changes to the file at this path, or to every file
     /// with none.
     Discard(Option<PathBuf>),
     /// Closes the palette and clones a repository or makes a new one.
     MakeRepository(NewRepository),
-    /// Deletes a worktree or a branch, losing work only as the `Loss` accepts. The palette stays
-    /// open on the list.
+    /// Deletes a worktree or a branch, losing work only as the `Loss` accepts, with the palette
+    /// left open on the list. Or closes the palette and drops a stash.
     Delete(Deletion, Loss),
     Dismiss,
 }
@@ -289,6 +289,8 @@ pub struct PaletteView {
     /// Rows deleted from the worktree list, kept while they fold shut.
     leaving: Vec<Leaving>,
     overlay: bool,
+    /// Follows the changes in the worktree shown, which hold its repository's stashes.
+    _changes: Option<Subscription>,
     _subscriptions: [Subscription; 3],
 }
 
@@ -301,10 +303,7 @@ impl PaletteView {
             palette.query_changed(cx)
         });
         // A row goes once its worktree or branch does, while the palette stays open.
-        let read = cx.observe(&projects, |palette, _, cx| {
-            palette.keep_asking(cx);
-            cx.notify()
-        });
+        let read = cx.observe(&projects, |palette, _, cx| palette.list_changed(cx));
         let finished = cx.subscribe(&projects, |palette, _, finished: &Finished, cx| {
             palette.finished(finished, cx)
         });
@@ -323,6 +322,7 @@ impl PaletteView {
             asking: None,
             leaving: Vec::new(),
             overlay: false,
+            _changes: None,
             _subscriptions: [typed, read, finished],
         };
         palette.update_placeholder(cx);
@@ -339,6 +339,10 @@ impl PaletteView {
         overlay: bool,
         cx: &mut Context<Self>,
     ) {
+        self._changes = shown.as_ref().map(|(_, worktree)| {
+            let state = (self.projects).update(cx, |projects, cx| projects.worktree(worktree, cx));
+            cx.observe(&state, |palette, _, cx| palette.list_changed(cx))
+        });
         self.shown = shown;
         self.open_file = None;
         self.editor = editor;
@@ -568,6 +572,11 @@ impl PaletteView {
         }
     }
 
+    fn list_changed(&mut self, cx: &mut Context<Self>) {
+        self.keep_asking(cx);
+        cx.notify();
+    }
+
     /// Keeps the question on its row once the list has changed, saying what the delete would
     /// discard now, with the row still selected so that Enter answers it. A row that's gone, or
     /// that another window is deleting, no longer asks.
@@ -615,11 +624,11 @@ impl PaletteView {
         }
     }
 
-    /// What the trash deletes on the row that does `action`. Only the worktree list and the
-    /// worktree menu have one.
+    /// What the trash deletes on the row that does `action`. Only the lists of worktrees and
+    /// stashes and the worktree menu have one.
     fn deletion(&self, action: &Action, cx: &App) -> Option<Deletion> {
-        let listed =
-            self.keyword == Some(Keyword::Worktree) || self.menu == Some(TitleMenu::Worktrees);
+        let listed = matches!(self.keyword, Some(Keyword::Worktree | Keyword::Stash))
+            || self.menu == Some(TitleMenu::Worktrees);
         let shown = self.shown.as_ref();
         let shown = shown.map(|(project, worktree)| (*project, worktree.as_path()));
         Deletion::of(self.projects.read(cx), shown, action).filter(|_| listed)
@@ -666,7 +675,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Has Git delete it. The row says so until it's done, then folds shut.
+    /// Has Git delete it. A worktree's or a branch's row says so until it's done, then folds shut.
     fn delete(&mut self, deletion: Deletion, cx: &mut Context<Self>) {
         self.asking = None;
         self.leaving
@@ -713,8 +722,7 @@ impl PaletteView {
         .detach();
     }
 
-    /// The row as the worktree list draws it, with its trash: asking before it deletes, or
-    /// saying Git is deleting what it names.
+    /// The row with its trash: asking before it deletes, or saying Git is deleting what it names.
     fn deletable(
         &self,
         entry: PaletteEntry,
@@ -738,6 +746,7 @@ impl PaletteView {
             }
             (_, Target::Worktree { .. }, _) => "Delete worktree".into(),
             (_, Target::Branch(_), _) => "Delete branch".into(),
+            (_, Target::Stash(_), _) => "Drop stash".into(),
         };
         let trash = ConfirmButton::new("delete", IconName::Trash2, "Delete?")
             .state(state.clone())
@@ -938,15 +947,6 @@ fn setting_control_for(
     Some(setting_control(setting, &state, shown, scope, menus))
 }
 
-/// Drops the stash with `sha`, from its row.
-fn drop_button(sha: SharedString, cx: &mut Context<PaletteView>) -> IconButton {
-    IconButton::new("drop", IconName::Trash2)
-        .tooltip("Drop stash")
-        .on_click(view_callback(cx, move |_: &mut PaletteView, _, cx| {
-            cx.emit(PaletteEvent::Stashed(StashVerb::Drop, sha.clone()))
-        }))
-}
-
 impl PopoverHost<&'static str> for PaletteView {
     fn popover(&mut self) -> &mut Popover<&'static str> {
         &mut self.menus
@@ -1031,7 +1031,6 @@ impl Render for PaletteView {
                 ref action if let Some(deletion) = self.deletion(action, cx) => {
                     self.deletable(item.entry, deletion, cx)
                 }
-                Action::Stashed(_, sha) => item.entry.hover_control(drop_button(sha, cx)),
                 Action::Step(key) => match setting_control_for(self, key, &menus, cx) {
                     Some(control) => item.entry.control(control),
                     None => item.entry,
