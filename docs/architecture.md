@@ -64,34 +64,10 @@ the same byte mapping. A click inside anchored text resolves to its anchor, and 
 caret at that offset sits before the text.
 
 `model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
-shows them as their sides only in a file Git has as conflicted, which the project view tells
-it, so marker lines in any other file stay text. Each side takes one answer. The first waits
-in the editor and follows its conflict through edits elsewhere. The second replaces the
-conflict with the sides that were accepted, in the order they were answered, as one undo step.
-
-A settled conflict stays framed, with its sides and a button that takes each answer back, until
-the file is marked resolved. The editor keeps the text it replaced and follows the lines it
-left through edits. Putting every such text back gives the file as if no conflict were settled,
-which is what the sides are read from and lined up with, so they stay put as conflicts settle.
-A tab keeps its file's answers while another shows. An edit across a settled conflict's edge
-forgets it, as undoing does.
-
-In an editor wide enough for it, a conflicted file opens in three panes: ours, the result and
-theirs. `Projects::open_conflict_sides` reads both sides from Git's index as one read-only
-document, ours as its base and theirs as its text, so each side has its lines and colors. The
-result is the file's own document and stays editable. The editor lines the three up row by
-row, by diffing each side against the merged text as taking that side everywhere leaves it,
-and shows a conflict as a bar over a band, which the cursor steps over until it's settled.
-
-The panes share one list of rows. Where the empty result closes to a line, the panes stop being
-level, so `components::ClosedPanes` draws them over that list, which then only scrolls and
-measures. They're level at a row a third of the way down the view, and each pane goes its own
-way from there. A row never takes more room in a pane than in the list, so a row the list
-scrolls into view is in view in every pane.
-
-In both layouts a side's lines in a conflict are marked against what both sides started from,
-which `open_conflict_sides` reads as a second document. Git has none when both sides added the
-file, and then nothing is marked.
+looks for them only in a file Git has as conflicted, which the project view tells it, so marker
+lines in any other file are ordinary text. `Projects::open_conflict_sides` reads both sides from
+Git's index as one read-only document, ours as its base and theirs as its text, and what both
+started from as a second. There is no second when both sides added the file.
 
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
@@ -155,4 +131,4 @@ crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `g
 
 `tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies. So is `grammars`: the browser build has never had Tree-sitter grammars, and highlights only Java. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
 
-The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there, and each card in the mock browser says "Rendering" where the desktop shows a thumbnail.
+The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there.
