@@ -127,7 +127,7 @@ impl RenderOnce for StepBar {
                 .flex_none()
                 .w(HAIRLINE)
                 .h(Self::height(density) / 2.)
-                .bg(colors.border_strong)
+                .bg(colors.border)
         };
         let radius = density.radius_lg;
         let inner = radius - dp(1.);
@@ -140,7 +140,7 @@ impl RenderOnce for StepBar {
             .h(Self::height(density))
             .rounded(radius)
             .border_1()
-            .border_color(colors.border_strong)
+            .border_color(colors.border)
             .bg(colors.surface_panel)
             .shadow(Shadow::Small.layers(cx))
             .typeset(density.body)

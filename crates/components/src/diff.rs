@@ -208,7 +208,7 @@ impl RenderOnce for DiffRow {
                 number_column(self.narrow)
                     .flex()
                     .flex_col()
-                    .text_color(hue.unwrap_or(colors.diff_line_number))
+                    .text_color(hue.unwrap_or(colors.text_disabled))
                     .child(
                         div()
                             .h(line_height)

@@ -30,7 +30,7 @@ impl RenderOnce for Kbd {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let (border, text) = match self.bright {
-            true => (colors.border_strong, colors.text),
+            true => (colors.border, colors.text),
             false => (colors.border_subtle, colors.text_faint),
         };
         div()

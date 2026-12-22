@@ -97,7 +97,7 @@ impl RenderOnce for CommentRow {
         let included = self.included;
         let rows = self.said.into_iter().take(count).map(|said| {
             let background: ColorRole = match stripe {
-                true => |colors| colors.comment_stripe,
+                true => |colors| colors.surface_raised,
                 false => |colors| colors.surface_app,
             };
             let text = match open {
@@ -154,11 +154,11 @@ impl RenderOnce for CommentRow {
             .typeset(density.body)
             .whitespace_nowrap()
             .bg(match stripe {
-                true => colors.comment_stripe,
+                true => colors.surface_raised,
                 false => colors.surface_app,
             })
             .when(open, |row| {
-                row.border_y_1().border_color(colors.border_strong).pb_3()
+                row.border_y_1().border_color(colors.border).pb_3()
             })
             .on_click_callback(self.on_click)
             .children(rows)

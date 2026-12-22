@@ -258,7 +258,7 @@ impl ReadingView {
             .px(density.row_padding)
             .bg(colors.surface_raised)
             .border_y_1()
-            .border_color(colors.border_strong)
+            .border_color(colors.border)
             .font_family(theme.fonts.ui.clone())
             .typeset(density.body)
             .whitespace_nowrap()

@@ -72,7 +72,7 @@ impl RenderOnce for CommentTitle {
             .text_color(colors.text_muted);
         let title = match self.kind {
             TitleKind::File { name, folder } => title
-                .border_color(colors.border_strong)
+                .border_color(colors.border)
                 .bg(colors.surface_panel)
                 .child(FileIcon::file(&name))
                 .child(div().flex_none().text_color(colors.text_strong).child(name))
