@@ -25,7 +25,7 @@ pub struct ListRow {
     code: bool,
     muted: bool,
     dimmed: bool,
-    compact: bool,
+    size: Size,
     trailing: Option<AnyElement>,
     below: Option<AnyElement>,
     selected: bool,
@@ -40,6 +40,13 @@ pub struct ListRow {
 struct Field {
     field: AnyElement,
     tone: Tone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Compact,
+    Normal,
+    Large,
 }
 
 /// What fills the arrow's slot.
@@ -63,7 +70,7 @@ impl ListRow {
             code: false,
             muted: false,
             dimmed: false,
-            compact: false,
+            size: Size::Normal,
             trailing: None,
             below: None,
             selected: false,
@@ -141,7 +148,13 @@ impl ListRow {
 
     /// Small text in a row 4 px shorter, for rows nested under another, such as symbols.
     pub fn compact(mut self) -> Self {
-        self.compact = true;
+        self.size = Size::Compact;
+        self
+    }
+
+    /// A taller row, for a short list that has a panel to itself.
+    pub fn large(mut self) -> Self {
+        self.size = Size::Large;
         self
     }
 
@@ -213,11 +226,14 @@ impl RenderOnce for ListRow {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
-        let (mark, step) = (Self::mark(density), Self::step(density));
-        let height = if self.compact {
-            density.row_height - dp(4.)
-        } else {
-            density.row_height
+        let (height, text) = match self.size {
+            Size::Compact => (density.row_height - dp(4.), density.small),
+            Size::Normal => (density.row_height, density.body),
+            Size::Large => (density.row_height + dp(6.), density.body),
+        };
+        let (mark, step) = match self.size {
+            Size::Large => (height / 2., height - dp(8.)),
+            _ => (Self::mark(density), Self::step(density)),
         };
         let label_color = match self.label_color {
             _ if self.dimmed => colors.text_disabled,
@@ -318,11 +334,7 @@ impl RenderOnce for ListRow {
                     .when(self.code, |label| {
                         label.font_family(theme.fonts.code.clone())
                     })
-                    .typeset(if self.compact {
-                        density.small
-                    } else {
-                        density.body
-                    })
+                    .typeset(text)
                     .text_color(label_color)
                     .map(|label| match self.field {
                         Some(Field { field, tone }) => label.child(
@@ -478,6 +490,18 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ],
                 )
                 .section(
+                    "Large",
+                    [(
+                        "Selected and resting",
+                        column(vec![
+                            file("k", "Quick reviews", RingFill::Full)
+                                .large()
+                                .selected(true),
+                            file("l", "Not reviewed yet", RingFill::Full).large(),
+                        ]),
+                    )],
+                )
+                .section(
                     "With a tooltip below",
                     [(
                         "Hovered, path shown",
@@ -510,6 +534,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 1160.),
+        .size(960., 1290.),
     ]
 }

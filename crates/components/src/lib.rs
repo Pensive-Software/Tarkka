@@ -27,6 +27,7 @@ mod diff_stat;
 mod fade_text;
 mod file_icon;
 mod file_nav;
+mod filter_menu;
 mod fold_row;
 mod folder_field;
 #[cfg(feature = "mocks")]
@@ -34,6 +35,7 @@ mod gallery;
 mod hover_card;
 mod icon;
 mod icon_button;
+mod icon_picker;
 mod kbd;
 mod key_list;
 mod label_pill;
@@ -45,6 +47,7 @@ mod notice_list;
 mod outcome;
 mod panel_message;
 mod rail;
+mod range_slider;
 mod resize_handle;
 mod reviews_card;
 mod run_button;
@@ -109,6 +112,7 @@ pub use diff_stat::DiffStat;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
+pub use filter_menu::{FilterChoice, FilterMenu};
 pub use fold_row::FoldRow;
 pub use folder_field::FolderField;
 #[cfg(feature = "mocks")]
@@ -116,6 +120,7 @@ pub use gallery::Gallery;
 pub use hover_card::{HoverBlock, HoverCard};
 pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
+pub use icon_picker::IconPicker;
 pub use kbd::Kbd;
 pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
@@ -126,6 +131,7 @@ pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
 pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
+pub use range_slider::RangeSlider;
 pub use resize_handle::ResizeHandle;
 pub use reviews_card::{ReviewMark, Reviewer, ReviewsCard};
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
@@ -205,6 +211,9 @@ pub fn mocks() -> Vec<mock::Mock> {
         notice_list::mocks(),
         toggle::mocks(),
         select::mocks(),
+        filter_menu::mocks(),
+        icon_picker::mocks(),
+        range_slider::mocks(),
         reviews_card::mocks(),
         folder_field::mocks(),
         segmented_control::mocks(),

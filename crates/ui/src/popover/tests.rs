@@ -16,6 +16,8 @@ struct Host {
     field_cancelled: bool,
     /// Whether the popover is drawn, as a menu is while its panel shows.
     drawn: bool,
+    /// A field in the popover itself, which is then a plain box around it.
+    inside: Option<FocusHandle>,
     popover: Popover<()>,
 }
 
@@ -38,11 +40,16 @@ impl Render for Host {
             .popover
             .shown()
             .filter(|_| self.drawn)
-            .map(|(_, opened)| {
-                ContextMenu::new([(IconName::File, "New file")])
+            .map(|(_, opened)| match &self.inside {
+                Some(inside) => div()
+                    .track_focus(&opened.focus.expect("it's open"))
+                    .child(div().track_focus(inside).size(dp(20.)))
+                    .into_any_element(),
+                None => ContextMenu::new([(IconName::File, "New file")])
                     .position(point(dp(300.).to_pixels(rem), dp(20.).to_pixels(rem)))
                     .opened(opened)
                     .on_close(dismiss(cx))
+                    .into_any_element(),
             });
         div()
             .size_full()
@@ -77,6 +84,7 @@ fn opened_over_the_field(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualT
         field: Some(cx.focus_handle()),
         field_cancelled: false,
         drawn: true,
+        inside: None,
         popover: Popover::default(),
     });
     // An inactive window reports no change of focus.
@@ -87,6 +95,17 @@ fn opened_over_the_field(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualT
     });
     cx.run_until_parked();
     (host, cx)
+}
+
+/// Moves the focus from the open popover to a field in it.
+fn focus_inside(host: &Entity<Host>, cx: &mut VisualTestContext) {
+    let inside = host.update(cx, |host, cx| {
+        cx.notify();
+        host.inside.insert(cx.focus_handle()).clone()
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.focus(&inside, cx));
+    cx.run_until_parked();
 }
 
 fn is_open(host: &Entity<Host>, cx: &mut VisualTestContext) -> bool {
@@ -133,6 +152,25 @@ fn losing_the_focus_closes_it_and_leaves_the_focus_where_it_went(cx: &mut TestAp
     cx.run_until_parked();
     assert!(!is_open(&host, cx));
     cx.update(|window, _| assert!(elsewhere.is_focused(window)));
+}
+
+#[gpui::test]
+fn a_field_in_it_can_take_the_focus(cx: &mut TestAppContext) {
+    let (host, cx) = opened_over_the_field(cx);
+    focus_inside(&host, cx);
+    assert!(is_open(&host, cx), "focusing its own field closed it");
+    host.update_in(cx, |host, window, cx| window.focus(&host.focus, cx));
+    cx.run_until_parked();
+    assert!(!is_open(&host, cx), "it stayed open without the focus");
+    host.update_in(cx, |host, window, _| assert!(host.focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn closing_it_from_a_field_in_it_gives_the_focus_back(cx: &mut TestAppContext) {
+    let (host, cx) = opened_over_the_field(cx);
+    focus_inside(&host, cx);
+    host.update_in(cx, |host, window, cx| host.close_popover(window, cx));
+    assert!(field_is_focused(&host, cx));
 }
 
 #[gpui::test]
