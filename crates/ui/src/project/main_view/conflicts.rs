@@ -267,7 +267,12 @@ impl MainView {
         ) else {
             return;
         };
-        if !self.worktree.trusted_or_ask(cx) {
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
+            if this.half.editor.read(cx).conflict_count() == 0 {
+                this.resolve(go_on, cx)
+            }
+        });
+        if !trusted {
             return;
         }
         let next = go_on

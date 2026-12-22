@@ -2,7 +2,7 @@
 //! with a warning before either changes a commit that's already pushed.
 
 use components::{IconButton, IconName, WarningDialog};
-use gpui::{AnyElement, App, Context, Focusable as _, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 use model::{Commit, short_sha};
 use theme::{ActiveTheme, Typeset};
 
@@ -95,24 +95,18 @@ impl ChangesPanel {
     }
 
     /// Amends `commit` with what's staged and the message typed, after a warning when it's
-    /// pushed. Without a message, the button says so instead. Says whether it answered with a
-    /// hint or a warning.
+    /// pushed.
     pub(super) fn amend_typed(
         &mut self,
         commit: &Commit,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if self.message.read(cx).text().trim().is_empty() {
-            window.focus(&self.message.focus_handle(cx), cx);
-            return self.hint_on_commit("Write a commit message first", cx);
-        }
+    ) {
         if commit.pushed {
             self.open_popover(Rewrite::Amend, window, cx);
-            return true;
+            return cx.emit(ChangesEvent::Answered);
         }
         self.amend_now(commit, cx);
-        false
     }
 
     /// Amends `commit` under the title typed, with the description it has.
@@ -138,28 +132,27 @@ impl ChangesPanel {
             .detach();
     }
 
-    /// Takes the newest commit off the branch, after a warning when it's pushed, and says
-    /// whether it started or warned. Its changes stay staged. A merge stays, since committing
-    /// its changes again wouldn't make a merge.
-    pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Takes the newest commit off the branch, after a warning when it's pushed. Its changes stay
+    /// staged. A merge stays, since committing its changes again wouldn't make a merge.
+    pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let undoable = self.worktree.changes(cx).can_undo_commit();
-        match self.rewritable(cx).filter(|_| undoable) {
-            Some(commit) if commit.pushed => {
-                self.open_popover(Rewrite::Undo, window, cx);
-                true
-            }
-            Some(commit) => self.undo_commit_now(commit, cx),
-            None => false,
+        let Some(commit) = self.rewritable(cx).filter(|_| undoable) else {
+            return;
+        };
+        let trusted = self.worktree.trusted_or_ask(cx, Self::undo_last_commit);
+        if !trusted {
+            return;
         }
+        match commit.pushed {
+            true => self.open_popover(Rewrite::Undo, window, cx),
+            false => self.undo_commit_now(commit, cx),
+        }
+        cx.emit(ChangesEvent::Answered);
     }
 
     /// Undoes `commit`, and puts its title in the commit box unless something is typed there,
-    /// so committing again makes it as it was. Its files show uncommitted. Says whether it
-    /// started.
-    fn undo_commit_now(&mut self, commit: Commit, cx: &mut Context<Self>) -> bool {
-        if !self.worktree.trusted_or_ask(cx) {
-            return false;
-        }
+    /// so committing again makes it as it was. Its files show uncommitted.
+    fn undo_commit_now(&mut self, commit: Commit, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         let undo = self
             .worktree
@@ -184,7 +177,6 @@ impl ChangesPanel {
             .ok();
         })
         .detach();
-        true
     }
 
     /// The message to commit with when `typed` is in the commit box: with the description of the
@@ -207,9 +199,7 @@ impl ChangesPanel {
         PopoverHost::<Rewrite>::close_popover(self, window, cx);
         match (rewrite, self.rewritable(cx)) {
             (Rewrite::Amend, Some(commit)) => self.amend_now(&commit, cx),
-            (Rewrite::Undo, Some(commit)) => {
-                self.undo_commit_now(commit, cx);
-            }
+            (Rewrite::Undo, Some(commit)) => self.undo_commit_now(commit, cx),
             (_, None) => {}
         }
     }

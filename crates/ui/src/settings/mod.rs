@@ -36,9 +36,8 @@ use crate::{
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
-    project::TrustWanted,
     rail_gear::GearClicked,
-    run_configs::{Moved, RunConfigsView},
+    run_configs::{AskTrust, Moved, RunConfigsView},
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
@@ -249,7 +248,7 @@ impl SettingsView {
                         to.update(cx, |to, cx| to.arrive(moved, cx));
                     }
                 });
-                let trust = cx.subscribe(view, |_, _, _: &TrustWanted, cx| {
+                let trust = cx.subscribe(view, |_, _, _: &AskTrust, cx| {
                     cx.emit(SettingsEvent::AskTrust)
                 });
                 [moves, trust]

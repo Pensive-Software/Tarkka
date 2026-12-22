@@ -36,6 +36,12 @@ impl ChangesPanel {
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
         }
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.stash(cx));
+        if !trusted {
+            return;
+        }
         self.run_git(
             Control::Stash,
             |projects, worktree, cx| projects.stash(worktree, cx),

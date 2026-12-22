@@ -9,7 +9,10 @@ use std::{
 };
 
 use anyhow::Result;
-use futures::{FutureExt as _, future::Shared};
+use futures::{
+    FutureExt as _,
+    future::{self, Shared},
+};
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task, WeakEntity};
 
 use super::{Projects, WorktreeState};
@@ -237,21 +240,21 @@ impl Projects {
     }
 
     /// Reads each open file in `worktree` from a source `which` picks again, for its document to
-    /// follow the disk and Git.
+    /// follow the disk and Git. Ends once each of them has.
     pub(super) fn refresh_documents(
         &mut self,
         worktree: &Path,
         which: impl Fn(&Source) -> bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<()> {
         let Some(state) = self.read_worktree(worktree, cx) else {
-            return;
+            return Task::ready(());
         };
         let open: Vec<_> = (state.open_documents())
             .filter(|(key, _)| which(&key.source))
             .map(|(key, document)| (key.clone(), document))
             .collect();
-        for (key, document) in open {
+        let refreshes = open.into_iter().map(|(key, document)| {
             let stamp = document.update(cx, |document, _| document.start_refresh());
             let document = document.downgrade();
             let read = self.read_versions(worktree, &key, cx);
@@ -270,8 +273,11 @@ impl Projects {
                 })
                 .ok();
             })
-            .detach();
-        }
+        });
+        let refreshes = future::join_all(refreshes.collect::<Vec<_>>());
+        cx.spawn(async move |_, _| {
+            refreshes.await;
+        })
     }
 }
 

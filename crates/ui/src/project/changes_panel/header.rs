@@ -256,7 +256,21 @@ impl ChangesPanel {
     /// Aborts the merge or the rebase left to finish.
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = false;
-        match self.worktree.changes(cx).in_progress {
+        let in_progress = self.worktree.changes(cx).in_progress.clone();
+        if in_progress.is_none() {
+            return;
+        }
+        let asked = in_progress.clone();
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
+            // What took its place since wasn't asked about.
+            if this.worktree.changes(cx).in_progress == asked {
+                this.abort(cx)
+            }
+        });
+        if !trusted {
+            return;
+        }
+        match in_progress {
             Some(InProgress::Merge(_)) => self.abort_merge(cx),
             Some(InProgress::Rebase(_)) => self.run_git(
                 Control::Abort,

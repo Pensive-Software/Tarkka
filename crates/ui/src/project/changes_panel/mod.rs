@@ -44,6 +44,8 @@ pub(crate) enum ChangesEvent {
     LayoutChanged,
     /// Discard was picked for these uncommitted files.
     DiscardPicked(Vec<PathBuf>),
+    /// Discard all was picked.
+    DiscardAllPicked,
     /// Git took uncommitted files away: a commit, an amend, a stash, or a rebase going on or
     /// aborted.
     UncommittedTaken,
@@ -51,6 +53,9 @@ pub(crate) enum ChangesEvent {
     StashRestored,
     /// The commit with this sha came off the branch, and its files are uncommitted again.
     CommitUndone(SharedString),
+    /// Something asked of the panel, maybe while another one shows, answers in it: with a hint, a
+    /// warning, or the files of a commit being undone.
+    Answered,
 }
 
 /// The Changes panel of the worktree a project view shows.

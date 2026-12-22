@@ -15,6 +15,7 @@ mod rail;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod tree;
+mod trust_wanted;
 pub(crate) mod worktree_folder;
 
 use std::path::{Path, PathBuf};
@@ -48,6 +49,7 @@ actions!(project, [CopyPath, CommitStaged, FilterFiles, Disarm]);
 #[cfg(feature = "mocks")]
 pub(crate) use changes_panel::Rewrite;
 pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits};
+pub(crate) use trust_wanted::TrustWanted;
 
 const CONTEXT: &str = "ProjectView";
 
@@ -205,11 +207,12 @@ impl ProjectView {
         let changes_happened = cx.subscribe(&changes_panel, Self::follow_changes_panel);
         let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
         let main_view_happened = cx.subscribe(&main_view, Self::follow_main_view);
-        let changes_trust = cx.subscribe(&changes_panel, |_, _, _: &TrustWanted, cx| {
-            cx.emit(TrustWanted)
+        let changes_trust = cx.subscribe(&changes_panel, |_, _, wanted: &TrustWanted, cx| {
+            cx.emit(wanted.clone())
         });
-        let main_view_trust =
-            cx.subscribe(&main_view, |_, _, _: &TrustWanted, cx| cx.emit(TrustWanted));
+        let main_view_trust = cx.subscribe(&main_view, |_, _, wanted: &TrustWanted, cx| {
+            cx.emit(wanted.clone())
+        });
         let rail = cx.new(|cx| {
             let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
             PanelRail::new(notice.clone(), changes, files, cx)
@@ -366,20 +369,14 @@ impl ProjectView {
         }
     }
 
-    /// Takes the newest commit off the branch, as the palette does. The Changes panel shows its
-    /// files once it starts, or the warning first for a pushed commit.
+    /// Takes the newest commit off the branch, as the palette does.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.changes_panel).update(cx, |panel, cx| panel.undo_last_commit(window, cx)) {
-            self.show_panel(Panel::Changes, cx);
-        }
+        (self.changes_panel).update(cx, |panel, cx| panel.undo_last_commit(window, cx));
     }
 
-    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view. The panel shows
-    /// when it answers with a hint or a warning.
+    /// Commits from the Changes panel, as Ctrl Enter does anywhere in the view.
     fn commit_staged(&mut self, _: &CommitStaged, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx)) {
-            self.show_panel(Panel::Changes, cx);
-        }
+        (self.changes_panel).update(cx, |panel, cx| panel.commit_staged(window, cx));
     }
 
     /// Shows the Changes panel with the commit message focused, as the palette's Commit does.
@@ -499,11 +496,13 @@ impl ProjectView {
                 (self.main_view).update(cx, |main_view, cx| main_view.forget_symbol(cx))
             }
             ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
+            ChangesEvent::DiscardAllPicked => self.discard_all(cx),
             ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
             ChangesEvent::StashRestored => (self.main_view).update(cx, |main_view, cx| {
                 main_view.select_first_unless_selected(cx)
             }),
             ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
+            ChangesEvent::Answered => self.show_panel(Panel::Changes, cx),
         }
     }
 
@@ -562,7 +561,11 @@ impl ProjectView {
     /// Checks out a branch, then shows its changes from the top. Git's refusal toasts, since no
     /// control here started it.
     pub(crate) fn check_out(&mut self, checkout: Checkout, cx: &mut Context<Self>) {
-        if !self.worktree.trusted_or_ask(cx) {
+        let again = checkout.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.check_out(again, cx));
+        if !trusted {
             return;
         }
         let (project, worktree) = (self.worktree.project, self.worktree.path.clone());
@@ -603,9 +606,6 @@ impl ProjectView {
 }
 
 impl EventEmitter<GearClicked> for ProjectView {}
-
-/// A control would change the repository, which isn't trusted. The window asks for trust.
-pub(crate) struct TrustWanted;
 
 impl EventEmitter<TrustWanted> for ProjectView {}
 

@@ -12,8 +12,17 @@ impl ProjectView {
     /// Discards the uncommitted changes to the files at `paths`, and shows the Changes panel
     /// with its files unfolded, where the line that offers Undo takes their place. The file
     /// after them is shown when one of them was.
-    pub(crate) fn discard(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if paths.is_empty() || !self.worktree.trusted_or_ask(cx) {
+    pub(crate) fn discard(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        paths.retain(|path| changes.file(path).is_some());
+        if paths.is_empty() {
+            return;
+        }
+        let again = paths.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.discard(again, cx));
+        if !trusted {
             return;
         }
         self.show_panel(Panel::Changes, cx);
@@ -39,6 +48,15 @@ impl ProjectView {
     /// [`Self::discard`] for every uncommitted file.
     pub(crate) fn discard_all(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
+        if changes.uncommitted.is_empty() {
+            return;
+        }
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.discard_all(cx));
+        if !trusted {
+            return;
+        }
         let paths = changes.uncommitted.iter().map(|file| file.path.clone());
         self.discard(paths.collect(), cx);
     }

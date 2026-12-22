@@ -160,12 +160,7 @@ impl ChangesPanel {
                 cx.write_to_clipboard(ClipboardItem::new_string(path));
             }
             (Item::Stash, _) => self.stash(cx),
-            (Item::DiscardAll, _) => {
-                let changes = self.worktree.changes(cx);
-                let paths = changes.uncommitted.iter().map(|file| file.path.clone());
-                let paths = paths.collect();
-                cx.emit(ChangesEvent::DiscardPicked(paths))
-            }
+            (Item::DiscardAll, _) => cx.emit(ChangesEvent::DiscardAllPicked),
             (Item::Amend, _) => {
                 self.start_amend(window, cx);
             }

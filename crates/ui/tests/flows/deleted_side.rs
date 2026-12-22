@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    FileStatus, GitBackend as _, Staging,
+    FileChange, FileStatus, GitBackend as _, Staging, Trust,
     fixtures::{
         self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite,
     },
@@ -133,4 +133,69 @@ fn a_rebase_says_where_by_the_commit_it_replays(cx: &mut TestAppContext) {
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     let (_, mut window) = showing(git, "auto", "hidpi.rs", cx);
     assert!(window.shows("deleted-on:Deleted on a3f19c2"));
+}
+
+/// Harbor untrusted, after Not now, with an unsaved edit in hidpi.rs, which a side deleted.
+fn untrusted_with_edits(cx: &mut TestAppContext) -> (App, Window) {
+    let (mut app, mut window) = showing(deleted_on_each_side(), "manual", "hidpi.rs", cx);
+    type_in_the_file(&mut window);
+    app.trust_none();
+    window.press(Key::Dismiss);
+    (app, window)
+}
+
+#[gpui::test]
+fn delete_asks_about_the_edits_once_the_repository_is_trusted(cx: &mut TestAppContext) {
+    let (app, mut window) = untrusted_with_edits(cx);
+    window.click("confirm:Delete file");
+    window.click("trust-repository");
+    assert!(window.shows("confirm:Delete?"));
+    assert!(app.on_disk(HARBOR_ROOT, DELETED_ON_THEIRS));
+    window.click("confirm:Delete?");
+    assert!(!app.on_disk(HARBOR_ROOT, DELETED_ON_THEIRS));
+}
+
+#[gpui::test]
+fn keep_saves_the_edits_and_stages_the_file_once_the_repository_is_trusted(
+    cx: &mut TestAppContext,
+) {
+    let (app, mut window) = untrusted_with_edits(cx);
+    window.click("button:Keep");
+    window.click("trust-repository");
+    let kept = app.file(HARBOR_ROOT, DELETED_ON_THEIRS);
+    assert!(kept.contains("// edited"));
+    let staging = listed(&app, DELETED_ON_THEIRS).map(|(_, staging)| staging);
+    assert_eq!(staging, Some(Staging::Staged));
+}
+
+#[gpui::test]
+fn delete_is_dropped_when_the_file_was_kept_elsewhere_by_then(cx: &mut TestAppContext) {
+    let (mut app, mut window) = showing(deleted_on_each_side(), "auto", "font_cache.rs", cx);
+    app.trust_none();
+    window.press(Key::Dismiss);
+    window.click("confirm:Delete file");
+    app.outside_tarkka(|git| {
+        let kept = [DELETED_ON_OURS.into()];
+        git.set_staged(Path::new(HARBOR_ROOT), Trust::Trusted, &kept, true)
+            .unwrap()
+    });
+    window.click("trust-repository");
+    assert!(app.on_disk(HARBOR_ROOT, DELETED_ON_OURS));
+}
+
+#[gpui::test]
+fn keep_is_dropped_when_the_file_has_conflicts_by_then(cx: &mut TestAppContext) {
+    let (mut app, mut window) = showing(deleted_on_each_side(), "auto", "font_cache.rs", cx);
+    app.trust_none();
+    window.press(Key::Dismiss);
+    window.click("button:Keep");
+    let conflicted = "<<<<<<< ours\n=======\nfn cache() {}\n>>>>>>> theirs\n";
+    app.outside_tarkka(|git| {
+        let (root, file) = (Path::new(HARBOR_ROOT), Path::new(DELETED_ON_OURS));
+        git.write_file(root, file, conflicted).unwrap()
+    });
+    window.click("trust-repository");
+    let changes = app.changes(HARBOR_ROOT);
+    let file = changes.file(Path::new(DELETED_ON_OURS));
+    assert!(file.is_some_and(FileChange::is_conflicted));
 }

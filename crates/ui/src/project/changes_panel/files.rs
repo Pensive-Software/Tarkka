@@ -1,7 +1,10 @@
 //! The rows of a list of changed files, as a list, a tree or by symbol, and the path that shows
 //! under the one the pointer rests on.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use components::{DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip};
 use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Window, div, prelude::*};
@@ -100,12 +103,23 @@ impl ChangesPanel {
         else {
             return;
         };
-        if !self.worktree.trusted_or_ask(cx) {
+        self.set_staged(path.to_path_buf(), staging != Staging::Staged, cx);
+    }
+
+    fn set_staged(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
+        if self.worktree.changes(cx).file(&path).is_none() {
+            return;
+        }
+        let again = path.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.set_staged(again, staged, cx));
+        if !trusted {
             return;
         }
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
-            projects.set_staged(&worktree, path, staging != Staging::Staged, cx)
+            projects.set_staged(&worktree, &path, staged, cx)
         });
     }
 
