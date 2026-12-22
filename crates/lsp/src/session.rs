@@ -203,6 +203,7 @@ impl Session {
                 // It may have changed while the server's sandbox was set up, before the watch.
                 ask.send(()).ok();
                 let copying = inner.clone();
+                let label = label.to_owned();
                 thread::Builder::new()
                     .name(format!("{label} lockfile"))
                     .spawn(move || {
@@ -215,8 +216,14 @@ impl Session {
                                     Err(std_mpsc::RecvTimeoutError::Disconnected) => return,
                                 }
                             }
-                            if matches!(lockfile.refresh(), Ok(true)) {
-                                copying.reload_workspace();
+                            match lockfile.refresh() {
+                                Ok(true) => copying.reload_workspace(),
+                                Ok(false) => {}
+                                // Such as a file Windows briefly holds. The next change tries
+                                // again.
+                                Err(error) => {
+                                    eprintln!("Couldn't copy the lockfile for {label}: {error:#}");
+                                }
                             }
                         }
                     })?;

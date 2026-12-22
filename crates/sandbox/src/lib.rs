@@ -154,6 +154,16 @@ impl Command {
     /// it knows, then the fraction done. It isn't told anything when there's nothing to set up.
     pub fn spawn_reporting(&self, report: Report<'_>) -> Result<Child> {
         let mut policy = self.policy.clone();
+        // The certificates the variables it keeps say to trust, wherever they are.
+        if policy.network {
+            let certificates = self.environment().into_iter().filter(|(key, value)| {
+                CERTIFICATES.iter().any(|name| same_key(key, name.as_ref()))
+                    && Path::new(value).is_absolute()
+            });
+            policy
+                .read
+                .extend(certificates.map(|(_, value)| value.into()));
+        }
         policy.read.retain(|path| path.exists());
         policy.read.push(self.program.clone());
         for folder in &policy.write {
@@ -269,6 +279,9 @@ const KEPT_ONLINE: &[&str] = &[
     "RUSTUP_UPDATE_ROOT",
 ];
 
+/// Those of [`KEPT_ONLINE`] that name certificates, which the program is let read.
+const CERTIFICATES: &[&str] = &["SSL_CERT_FILE", "SSL_CERT_DIR", "NIX_SSL_CERT_FILE"];
+
 /// The beginnings of Cargo's network settings, kept when a program may reach the internet, such
 /// as a mirror in place of crates.io, but not its tokens.
 const KEPT_ONLINE_STARTS: &[&str] = &[
@@ -370,6 +383,17 @@ pub fn own_folder(folder: &Path) -> Result<()> {
             .with_context(|| format!("Couldn't replace {}", folder.display()))?;
     }
     fs::create_dir_all(folder).with_context(|| format!("Couldn't make {}", folder.display()))
+}
+
+/// Moves a file Tarkka wrote at `staged`, in a folder no sandbox may change, to `at`, in one a
+/// sandbox may, replacing whatever is there, a link a sandbox put there included, rather than
+/// following it. The file can then be used as one made there could be, which on Windows a moved
+/// file otherwise can't, as it keeps the permissions of the folder it was written in.
+pub fn place_file(staged: &Path, at: &Path) -> Result<()> {
+    #[cfg(windows)]
+    return windows::place_file(staged, at);
+    #[cfg(unix)]
+    return fs::rename(staged, at).with_context(|| format!("Couldn't write {}", at.display()));
 }
 
 /// Makes `link` a folder that leads to `target`, as a junction on Windows and a symbolic link

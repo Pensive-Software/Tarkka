@@ -32,7 +32,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher as _};
 use plugin::SANDBOX;
-use sandbox::{Command, Policy, link_folder, own_folder, path_key};
+use sandbox::{Command, Policy, link_folder, own_folder, path_key, place_file};
 
 use crate::servers::{ServerCommand, ServerKind};
 
@@ -303,8 +303,7 @@ impl Lockfile {
             fs::remove_dir_all(&self.copy).ok();
         }
         // Replaces whatever is at the copy, a link included, rather than following it.
-        fs::rename(&self.staging, &self.copy)
-            .with_context(|| format!("Couldn't write {}", self.copy.display()))?;
+        place_file(&self.staging, &self.copy)?;
         *copied = Some(locked);
         Ok(true)
     }

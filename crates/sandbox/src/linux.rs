@@ -68,6 +68,8 @@ const SYSTEM_READ: &[&str] = &[
     "/dev/zero",
 ];
 const SYSTEM_WRITE: &[&str] = &["/dev/null", "/dev/full"];
+/// Which name servers to ask, which a program that may reach the internet reads.
+const RESOLV_CONF: &str = "/etc/resolv.conf";
 
 /// Nothing takes long to set up here, so `_report` is never told anything.
 pub(crate) fn spawn(
@@ -158,6 +160,11 @@ fn ruleset(policy: &Policy) -> Result<OwnedFd> {
     for path in system_read.chain(policy.read.iter().map(|path| path.as_path())) {
         allow(&ruleset, path, READ & handled)?;
     }
+    // Often a link into /run, as to systemd-resolved's settings, which the rule follows. Without
+    // it, names are looked up at 127.0.0.1, where nothing may answer.
+    if policy.network {
+        allow(&ruleset, Path::new(RESOLV_CONF), READ & handled)?;
+    }
     let system_write = SYSTEM_WRITE.iter().map(Path::new);
     for path in system_write.chain(policy.write.iter().map(|path| path.as_path())) {
         allow(&ruleset, path, handled)?;
@@ -238,10 +245,12 @@ enum To {
 }
 
 /// A seccomp filter that refuses every new socket, of any kind, and io_uring, which can make
-/// them too, or with `network`, only Unix sockets, which reach other programs, such as the
-/// session bus. Pipes and stream socket pairs still work, but not datagram ones, as one end can
-/// be connected to another program's datagram socket, such as journald's. It also refuses the
-/// kernel's keyrings, which can hold the user's secrets. A call made for another architecture is
+/// them too, or with `network`, all but internet sockets and netlink, which name lookups use, so
+/// none reaches another program, as a Unix socket can, such as the session bus. Pipes and stream
+/// socket pairs still work, but not datagram ones, as one end can be connected to another
+/// program's datagram socket, such as journald's. It also refuses the kernel's keyrings, which
+/// can hold the user's secrets, and System V's shared memory, queues and semaphores, which
+/// another program's may be reached through by number. A call made for another architecture is
 /// refused.
 fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
     use To::{Allow, Next, Pair, Refuse};
@@ -250,6 +259,17 @@ fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
         libc::SYS_keyctl,
         libc::SYS_add_key,
         libc::SYS_request_key,
+        libc::SYS_shmget,
+        libc::SYS_shmat,
+        libc::SYS_shmctl,
+        libc::SYS_msgget,
+        libc::SYS_msgsnd,
+        libc::SYS_msgrcv,
+        libc::SYS_msgctl,
+        libc::SYS_semget,
+        libc::SYS_semop,
+        libc::SYS_semtimedop,
+        libc::SYS_semctl,
     ];
     if !network {
         refused.push(libc::SYS_socket);
@@ -270,16 +290,20 @@ fn socket_filter(network: bool) -> Vec<libc::sock_filter> {
             (JEQ_K, Pair, Next, libc::SYS_socketpair as u32),
             (JEQ_K, Next, Allow, libc::SYS_socket as u32),
             (LD_W_ABS, Next, Next, ARG_0),
-            (JEQ_K, Refuse, Allow, libc::AF_UNIX as u32),
+            (JEQ_K, Allow, Next, libc::AF_INET as u32),
+            (JEQ_K, Allow, Next, libc::AF_INET6 as u32),
+            (JEQ_K, Allow, Refuse, libc::AF_NETLINK as u32),
         ]);
     } else {
         program.push((JEQ_K, Pair, Allow, libc::SYS_socketpair as u32));
     }
     let pair = program.len();
+    // A socket pair's kind. Unix sockets make a raw one a datagram one.
     program.extend([
         (LD_W_ABS, Next, Next, ARG_1),
         (AND_K, Next, Next, SOCK_TYPE_MASK),
-        (JEQ_K, Refuse, Allow, libc::SOCK_DGRAM as u32),
+        (JEQ_K, Allow, Next, libc::SOCK_STREAM as u32),
+        (JEQ_K, Allow, Refuse, libc::SOCK_SEQPACKET as u32),
         (RET_K, Next, Next, RET_ALLOW),
         (RET_K, Next, Next, RET_ERRNO | libc::EACCES as u32),
     ]);

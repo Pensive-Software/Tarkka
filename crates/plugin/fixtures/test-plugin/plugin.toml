@@ -17,4 +17,5 @@ choices = [
     { value = "shallow", label = "Shallow" },
     { value = "deep", label = "Deep" },
     { value = "refuse", label = "Refuse to start" },
+    { value = "hang", label = "Never finish starting" },
 ]

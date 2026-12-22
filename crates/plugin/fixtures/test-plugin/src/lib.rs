@@ -2,7 +2,8 @@
 //! protocol crate's calling convention directly, without the plugin SDK.
 //!
 //! Its language server:
-//! - Refuses to start when its `depth` option is `refuse`.
+//! - Refuses to start when its `depth` option is `refuse`, and never finishes starting when it's
+//!   `hang`, counting in `/data/starting` meanwhile.
 //! - Publishes diagnostics from `work`, not as files change, as a server that checks in the
 //!   background would. Revision 0 says how many bytes the file has on disk, read through the
 //!   sandbox, and later ones say how many the edit has.
@@ -79,6 +80,12 @@ impl Handler for Plugin {
     fn start(&mut self, call: calls::Start) -> Result<ServerId, String> {
         if call.options.iter().any(|option| option.value == "refuse") {
             return Err(format!("{} was told to refuse", call.id));
+        }
+        if call.options.iter().any(|option| option.value == "hang") {
+            for count in 0_u64.. {
+                fs::write("/data/starting", count.to_string()).ok();
+                thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
         guest::log(LogLevel::Info, format!("{} started", call.id));
         let options = call

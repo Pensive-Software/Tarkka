@@ -25,11 +25,14 @@ fn probe() {
             )
             .is_ok(),
             "env" => std::env::var_os(target).is_some(),
+            "lookup" => std::net::ToSocketAddrs::to_socket_addrs(target).is_ok(),
             #[cfg(unix)]
             "socketpair" => {
                 let kind = match target {
                     "stream" => libc::SOCK_STREAM,
                     "datagram" => libc::SOCK_DGRAM,
+                    "seqpacket" => libc::SOCK_SEQPACKET,
+                    "raw" => libc::SOCK_RAW,
                     _ => panic!("no socket kind called {target}"),
                 };
                 let mut fds = [0; 2];
@@ -334,7 +337,10 @@ fn a_program_that_isnt_there_fails_to_start() {
 fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones_nor_reaches_keyrings() {
     let steps = [
         "socketpair stream".to_owned(),
+        "socketpair seqpacket".to_owned(),
         "socketpair datagram".to_owned(),
+        // Which Unix sockets make a datagram one.
+        "socketpair raw".to_owned(),
         "keyring session".to_owned(),
     ];
     for network in [false, true] {
@@ -345,10 +351,30 @@ fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones_nor_reach
         };
         assert_eq!(
             run_probe(policy, &steps),
-            ["socketpair worked", "socketpair refused", "keyring refused"],
+            [
+                "socketpair worked",
+                "socketpair worked",
+                "socketpair refused",
+                "socketpair refused",
+                "keyring refused",
+            ],
             "with network {network}"
         );
     }
+}
+
+/// As downloading crates needs. The name has to be looked up through the system's settings, so
+/// this reaches the internet.
+#[cfg(not(windows))]
+#[test]
+fn a_sandbox_with_network_looks_up_names() {
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        network: true,
+        ..Policy::default()
+    };
+    let steps = ["lookup index.crates.io:443".to_owned()];
+    assert_eq!(run_probe(policy, &steps), ["lookup worked"]);
 }
 
 /// Windows keeps a sandbox off the machine's own ports even with the internet, so only the other
@@ -452,4 +478,32 @@ fn a_folder_anyone_may_open_is_left_as_it_is() {
     // Neither shut anyone out.
     fs::write(open.join("mine.txt"), "mine").unwrap();
     assert_eq!(fs::read_dir(&open).unwrap().count(), 1);
+}
+
+/// Such as the copy of a worktree's lockfile, written where no sandbox may change it, then moved
+/// into a folder that was lent to one at an earlier start.
+#[test]
+fn a_file_placed_in_a_lent_folder_is_used_as_one_made_there() {
+    let root = tempfile::tempdir().unwrap();
+    let lent = root.path().join("lent");
+    let staging = root.path().join("staging");
+    fs::create_dir_all(&lent).unwrap();
+    fs::create_dir_all(&staging).unwrap();
+    let policy = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: Vec::new(),
+        write: vec![lent.clone()],
+        state: Some(root.path().join("state")),
+        network: false,
+    };
+    let placed = lent.join("Cargo.lock");
+    let steps = [step("read", &placed), step("write", &placed)];
+    assert_eq!(
+        run_probe(policy.clone(), &steps),
+        ["read refused", "write worked"]
+    );
+    fs::write(staging.join("Cargo.lock"), "copied").unwrap();
+    place_file(&staging.join("Cargo.lock"), &placed).unwrap();
+    assert_eq!(fs::read_to_string(&placed).unwrap(), "copied");
+    assert_eq!(run_probe(policy, &steps), ["read worked", "write worked"]);
 }

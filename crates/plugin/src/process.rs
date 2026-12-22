@@ -296,6 +296,65 @@ pub(crate) struct Start<'a> {
     /// Called once if the plugin fails outside a call, as when one of its threads traps, with
     /// why.
     pub failed: Box<dyn Fn(String) + Send + Sync>,
+    /// Stops the host if whoever waits for it stops waiting.
+    pub abandoned: Abandon,
+}
+
+/// Lets whoever waits for a plugin to start stop its host, should they stop waiting, as a plugin
+/// that never finishes starting would otherwise run until Tarkka quits.
+#[derive(Clone, Default)]
+pub(crate) struct Abandon(Arc<Mutex<Abandoned>>);
+
+#[derive(Default)]
+struct Abandoned {
+    /// Set once nothing waits for it.
+    abandoned: bool,
+    /// Its host, once it has one.
+    stop: Option<Stop>,
+}
+
+impl Abandon {
+    /// Keeps `stop` until the host has started, or stops it now if nothing waits for it.
+    fn hold(&self, stop: &Stop) {
+        let mut state = lock(&self.0);
+        if state.abandoned {
+            stop.stop();
+        } else {
+            state.stop = Some(stop.clone());
+        }
+    }
+
+    /// Stops keeping the host, as it started, or failed to.
+    pub fn release(&self) {
+        lock(&self.0).stop = None;
+    }
+
+    /// What stops the host when it's dropped, unless the host is [`Waiting::over`] first.
+    pub fn waiting(&self) -> Waiting {
+        Waiting(Some(self.clone()))
+    }
+}
+
+/// Stops a plugin's host when it's dropped while it's still starting.
+pub(crate) struct Waiting(Option<Abandon>);
+
+impl Waiting {
+    /// The wait ended, with the host started or failed.
+    pub fn over(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        if let Some(abandon) = self.0.take() {
+            let mut state = lock(&abandon.0);
+            state.abandoned = true;
+            if let Some(stop) = state.stop.take() {
+                stop.stop();
+            }
+        }
+    }
 }
 
 /// A plugin running in a host, called from one thread.
@@ -403,6 +462,7 @@ pub(crate) fn start(mut start: Start<'_>) -> Result<Started> {
     let stop = Stop {
         process: process.clone(),
     };
+    start.abandoned.hold(&stop);
     let mut output = BufReader::new(output);
     let launched = (|| -> Result<Frames> {
         skip_preamble(&mut output)?;

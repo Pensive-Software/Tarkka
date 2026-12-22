@@ -239,20 +239,22 @@ impl PluginServers {
             })
             .collect();
         let (answer, answered) = oneshot::channel();
+        let abandoned = process::Abandon::default();
+        let waiting = abandoned.waiting();
         let name = found.server.id.clone();
         let spawned = thread::Builder::new()
             .name(format!("{name} plugin"))
             .spawn(move || {
                 let lent = lend(&places, &folders_on, &folders_off);
-                match start(
-                    &host,
-                    &found,
-                    &worktree,
-                    folder.as_deref(),
+                let asked = Asked {
                     lent,
                     options,
                     progress,
-                ) {
+                    abandoned: abandoned.clone(),
+                };
+                let started = start(&host, &found, &worktree, folder.as_deref(), asked);
+                abandoned.release();
+                match started {
                     Ok((server, started, receiver, shared)) => {
                         // Tarkka stopped waiting, as when the language was turned off.
                         if answer.send(Ok(started)).is_ok() {
@@ -268,28 +270,46 @@ impl PluginServers {
             return future::ready(Err(error.into())).boxed();
         }
         async move {
-            answered
+            // Dropped while the server starts, as when its language is turned off, it stops it.
+            let started = answered
                 .await
-                .unwrap_or_else(|_| Err(anyhow!("{name} stopped starting")))
+                .unwrap_or_else(|_| Err(anyhow!("{name} stopped starting")));
+            waiting.over();
+            started
         }
         .boxed()
     }
+}
+
+/// What a server is started with, beyond its plugin and worktree.
+struct Asked {
+    /// The folders lent to it.
+    lent: Lent,
+    options: Vec<protocol::OptionValue>,
+    /// Where the work it reports goes.
+    progress: ProgressSender,
+    /// Stops it if nothing waits for it any more.
+    abandoned: process::Abandon,
 }
 
 /// A server that's started, and what its thread and session need.
 type Ready = (Server, Started, std_mpsc::Receiver<Message>, Arc<Shared>);
 
 /// Starts a process for `found`'s module, with `host`, and starts its server for `worktree` in it,
-/// lending it the folders in `lent` too.
+/// as `asked` says.
 fn start(
     host: &HostCommand,
     found: &PluginServer,
     worktree: &Path,
     folder: Option<&Path>,
-    mut lent: Lent,
-    options: Vec<protocol::OptionValue>,
-    progress: ProgressSender,
+    asked: Asked,
 ) -> Result<Ready> {
+    let Asked {
+        mut lent,
+        options,
+        progress,
+        abandoned,
+    } = asked;
     let PluginServer { plugin, server } = found;
     let mut mounts = vec![
         Mount {
@@ -343,6 +363,7 @@ fn start(
         failed: Box::new(move |reason| {
             failed.send(Message::Failed(reason)).ok();
         }),
+        abandoned,
     })
     .with_context(|| format!("Couldn't start {}", server.name))?;
     if let Some(needed) =

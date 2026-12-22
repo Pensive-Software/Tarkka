@@ -73,8 +73,8 @@ impl FolderKind {
     }
 }
 
-/// A language server a plugin adds: a WASI command component that speaks the Language Server
-/// Protocol on its standard input and output.
+/// A language server a plugin adds: a WebAssembly module, built for `wasm32-wasip1-threads`, that
+/// answers the calls of the plugin protocol.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LanguageServer {
@@ -82,7 +82,7 @@ pub struct LanguageServer {
     /// dashes.
     pub id: String,
     pub name: String,
-    /// The component to run, relative to the plugin's folder.
+    /// The module to run, relative to the plugin's folder.
     pub module: PathBuf,
     /// The registry's IDs or aliases for the languages it analyzes, such as `java`.
     pub languages: Vec<String>,
@@ -101,7 +101,7 @@ pub struct Group {
     pub name: String,
 }
 
-/// A choice the user makes about how a server runs, given to it in `initializationOptions`.
+/// A choice the user makes about how a server runs, given to it in its `Start` call's options.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerOption {

@@ -71,6 +71,7 @@ fn stopping_ends_the_host_and_its_threads() {
         sandbox_state: None,
         language: None,
         failed: Box::new(|_| {}),
+        abandoned: Abandon::default(),
     })
     .unwrap();
     start_idle_thread(&mut instance);

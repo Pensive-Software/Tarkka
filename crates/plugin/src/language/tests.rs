@@ -144,6 +144,44 @@ fn a_server_that_refuses_to_start_says_why() {
     assert_eq!(format!("{error:#}"), "test-server was told to refuse");
 }
 
+/// As when its language is turned off while it starts, which would otherwise leave it running
+/// until Tarkka quits.
+#[test]
+fn a_server_that_never_finishes_starting_stops_once_nothing_waits_for_it() {
+    let fixture = Fixture::new();
+    let options = ServerOptions::from([("depth".to_owned(), "hang".to_owned())]);
+    let starting = fixture.servers.start(
+        fixture.worktree.path(),
+        "test-server",
+        &options,
+        Some(fixture.cache.path().to_path_buf()),
+        mpsc::unbounded().0,
+    );
+    let counted = fixture
+        .cache
+        .path()
+        .join(DATA)
+        .join("test-plugin")
+        .join("starting");
+    let count = || fs::read_to_string(&counted).ok();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count().is_none() {
+        assert!(Instant::now() < deadline, "it never got to starting");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(starting);
+    // It counts every 10 ms while it runs.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let before = count();
+        thread::sleep(Duration::from_millis(200));
+        if count() == before {
+            break;
+        }
+        assert!(Instant::now() < deadline, "it went on starting");
+    }
+}
+
 #[test]
 fn a_server_hears_which_files_changed_rather_than_that_any_may_have() {
     let fixture = Fixture::new();

@@ -11,6 +11,7 @@ use std::{
     mem::{MaybeUninit, size_of, zeroed},
     os::windows::{
         ffi::OsStrExt,
+        fs::OpenOptionsExt as _,
         io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
         process::ExitStatusExt,
     },
@@ -33,22 +34,25 @@ use windows_sys::Win32::{
         WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     Security::{
-        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_REVISION, ACL_SIZE_INFORMATION,
+        AclSizeInformation,
         Authorization::{
             EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE,
-            SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID,
-            TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+            SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, SetSecurityInfo,
+            TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
         },
         CopySid, DACL_SECURITY_INFORMATION, DeriveCapabilitySidsFromName, EqualSid, FreeSid,
-        GetAce, GetAclInformation, GetLengthSid, INHERITED_ACE,
+        GetAce, GetAclInformation, GetLengthSid, INHERITED_ACE, InitializeAcl,
         Isolation::{CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName},
         NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, SECURITY_CAPABILITIES,
         SID_AND_ATTRIBUTES, SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
     },
     Storage::FileSystem::{
         CreateFileW, DELETE, FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS,
         FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
-        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, WRITE_DAC,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL,
+        WRITE_DAC,
     },
     System::{
         Console::{GetStdHandle, STD_ERROR_HANDLE},
@@ -420,6 +424,44 @@ fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<
         recorded.with_context(|| format!("Couldn't record that {} is granted", path.display()))?;
     }
     Ok(granted)
+}
+
+/// Moves the file at `staged` to `at`, then gives it the entries `at`'s folder passes on and no
+/// others, as a file made there would have. A moved file otherwise keeps those of the folder it
+/// was written in, which a sandbox lent `at`'s folder may not be able to open.
+pub(crate) fn place_file(staged: &Path, at: &Path) -> Result<()> {
+    // Opened before it's moved, so the entries go to the file moved even if a sandbox puts
+    // something else at `at` meanwhile.
+    let file = fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | WRITE_DAC)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(staged)
+        .with_context(|| format!("Couldn't open {}", staged.display()))?;
+    fs::rename(staged, at).with_context(|| format!("Couldn't write {}", at.display()))?;
+    // An empty list, aligned as the call needs, unprotected, so the folder's entries fill it.
+    let mut list = [0_u32; size_of::<ACL>().div_ceil(size_of::<u32>())];
+    let list = list.as_mut_ptr().cast::<ACL>();
+    // SAFETY: the list is as large as an empty one, and aligned for it, and the handle is open.
+    let error = unsafe {
+        if InitializeAcl(list, size_of::<ACL>() as u32, ACL_REVISION) == 0 {
+            return Err(io::Error::last_os_error())
+                .with_context(|| format!("Couldn't let the sandbox use {}", at.display()));
+        }
+        SetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | UNPROTECTED_DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            list,
+            null(),
+        )
+    };
+    if error != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(error as i32))
+            .with_context(|| format!("Couldn't let the sandbox use {}", at.display()));
+    }
+    Ok(())
 }
 
 /// What a grant writes to: a file, or a folder and everything in it, not following links.

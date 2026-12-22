@@ -55,6 +55,7 @@ const BASE: &str = r#"(version 1)
 /// against.
 const NETWORK: &str = r#"(allow system-socket)
 (allow network-outbound (remote ip))
+(allow network-outbound (literal "/private/var/run/mDNSResponder"))
 (allow mach-lookup
   (global-name "com.apple.dnssd.service")
   (global-name "com.apple.SystemConfiguration.configd")
