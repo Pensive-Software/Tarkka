@@ -1,7 +1,7 @@
 [package]
 name = "lsp"
 version = "0.1.0"
-description = "A language server backend that starts rust-analyzer and tsgo, installing them when missing."
+description = "A language server backend that starts rust-analyzer and tsgo in sandboxes, installing them when missing, and the servers plugins add."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -11,13 +11,24 @@ anyhow.workspace = true
 flate2 = "1"
 futures.workspace = true
 model.workspace = true
+notify.workspace = true
+plugin.workspace = true
+sandbox.workspace = true
 serde_json = "1"
 sha2 = "0.10"
 tar = "0.4.46"
 tempfile.workspace = true
 text.workspace = true
+toml.workspace = true
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+find-msvc-tools = "0.1"
+
 [dev-dependencies]
 model = { workspace = true, features = ["fixtures"] }
+plugin = { workspace = true, features = ["fixtures"] }

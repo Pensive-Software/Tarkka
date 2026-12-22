@@ -3,14 +3,19 @@
 use std::{
     collections::HashMap,
     io::{BufReader, PipeReader, PipeWriter},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use anyhow::bail;
-use futures::{StreamExt, channel::mpsc::TryRecvError, executor::block_on};
+use futures::{
+    StreamExt,
+    channel::mpsc::{self, TryRecvError},
+    executor::block_on,
+};
 use model::{
-    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ServerOptions,
-    ServerProvider, SessionFile, Started, TokenRole, fixtures::contract,
+    Definition, FileEvent, LanguageGroup, LanguageServerBackend, LanguageSession, ProgressSender,
+    ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, SessionFile, Started, TokenRole,
+    fixtures::contract,
 };
 use serde_json::{Value, json};
 use text::{Rope, SourceId, SourceStamp, TextSnapshot};
@@ -68,21 +73,35 @@ fn connect() -> (Started, Peer) {
 }
 
 fn connect_at(root: &str) -> (Started, Peer) {
+    let (started, peer, _) = connect_reporting(root);
+    (started, peer)
+}
+
+/// [`connect_at`], with where the session's work goes.
+fn connect_reporting(root: &str) -> (Started, Peer, mpsc::UnboundedReceiver<ProgressUpdate>) {
     let (client_reader, server_writer) = std::io::pipe().unwrap();
     let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let (progress, updates) = mpsc::unbounded();
     let started = Session::start(
         "test",
         root.into(),
         BufReader::new(client_reader),
         client_writer,
         None,
+        None,
+        progress,
     )
     .unwrap();
     let peer = Peer {
         reader: BufReader::new(server_reader),
         writer: server_writer,
     };
-    (started, peer)
+    (started, peer, updates)
+}
+
+/// Where a server's work goes, when the test doesn't look at it.
+fn progress() -> ProgressSender {
+    mpsc::unbounded().0
 }
 
 fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
@@ -105,6 +124,201 @@ fn open(
     session
         .open(Path::new("src/main.rs"), "rust", text.clone())
         .unwrap()
+}
+
+#[test]
+fn work_the_server_reports_reaches_the_session_with_its_title_and_fraction() {
+    let (
+        Started {
+            session: _session, ..
+        },
+        mut peer,
+        mut progress,
+    ) = connect_reporting(ROOT);
+    peer.initialize(json!({}));
+    let send = |peer: &mut Peer, token: Value, value: Value| {
+        peer.send(json!({"jsonrpc": "2.0", "method": "$/progress", "params": {"token": token, "value": value}}));
+    };
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "begin", "title": "Indexing", "percentage": 0}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "report", "message": "3/4 (core)", "percentage": 75}),
+    );
+    // Work it never said began is left out.
+    send(
+        &mut peer,
+        json!(7),
+        json!({"kind": "report", "message": "lost"}),
+    );
+    send(
+        &mut peer,
+        json!("rustAnalyzer/Indexing"),
+        json!({"kind": "end"}),
+    );
+
+    let updates: Vec<_> = block_on(progress.by_ref().take(3).collect());
+    let id = "rustAnalyzer/Indexing".to_owned();
+    assert_eq!(
+        updates,
+        [
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: None,
+                    fraction: Some(0.),
+                }),
+            },
+            ProgressUpdate {
+                id: id.clone(),
+                progress: Some(ServerProgress {
+                    title: "Indexing".into(),
+                    message: Some("3/4 (core)".into()),
+                    fraction: Some(0.75),
+                }),
+            },
+            ProgressUpdate { id, progress: None },
+        ]
+    );
+}
+
+#[test]
+fn a_folder_is_removed_once_what_it_is_for_is_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let targets = folder.path().join("targets");
+    let kept = folder.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    for (target, worktree) in [
+        ("of-kept", Some(kept.clone())),
+        ("of-gone", Some(folder.path().join("gone"))),
+        ("unnamed", None),
+    ] {
+        std::fs::create_dir_all(targets.join(target).join("debug")).unwrap();
+        if let Some(worktree) = worktree {
+            let record = targets.join(format!("{target}.{}", policy::RECORD));
+            std::fs::write(record, worktree.to_str().unwrap()).unwrap();
+        }
+    }
+    std::fs::write(targets.join("of-gone.lock"), "staged").unwrap();
+    // As earlier versions recorded it, in the folder.
+    let old = targets.join("old-gone");
+    std::fs::create_dir_all(&old).unwrap();
+    let gone = folder.path().join("gone too");
+    std::fs::write(old.join("worktree"), gone.to_str().unwrap()).unwrap();
+    policy::prune(&targets);
+    let mut left: Vec<_> = std::fs::read_dir(&targets)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["of-kept", "of-kept.of", "unnamed"]);
+}
+
+/// On Linux and macOS every path has the same root, so a drive's being away can't be told from
+/// a folder's being removed.
+#[cfg(windows)]
+#[test]
+fn a_folder_is_kept_while_the_drive_it_is_for_is_not_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let targets = folder.path().join("targets");
+    std::fs::create_dir_all(targets.join("away")).unwrap();
+    // A drive letter no drive has, as if it were unplugged.
+    let letter = ('D'..='Z')
+        .rev()
+        .find(|letter| !Path::new(&format!("{letter}:\\")).exists())
+        .unwrap();
+    let record = targets.join(format!("away.{}", policy::RECORD));
+    std::fs::write(&record, format!("{letter}:\\worktree")).unwrap();
+    policy::prune(&targets);
+    assert!(targets.join("away").exists());
+}
+
+#[test]
+fn a_changed_lockfile_is_copied_and_its_workspace_loaded_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let worktree = folder.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    std::fs::write(worktree.join("Cargo.lock"), "first").unwrap();
+    let copy = folder.path().join("target").join("Cargo.lock");
+    let staging = folder.path().join("target.lock");
+    let lockfile = policy::Lockfile::new(&worktree, copy.clone(), staging).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "first");
+    let (client_reader, server_writer) = std::io::pipe().unwrap();
+    let (server_reader, client_writer) = std::io::pipe().unwrap();
+    let Started { session, .. } = Session::start(
+        "test",
+        ROOT.into(),
+        BufReader::new(client_reader),
+        client_writer,
+        None,
+        Some(lockfile),
+        progress(),
+    )
+    .unwrap();
+    let mut peer = Peer {
+        reader: BufReader::new(server_reader),
+        writer: server_writer,
+    };
+    peer.initialize(json!({}));
+
+    // Neither another file nor the same lockfile asks for anything.
+    session.files_changed(Some(&[PathBuf::from("src/main.rs")]));
+    session.files_changed(None);
+    std::fs::write(worktree.join("Cargo.lock"), "second").unwrap();
+    session.files_changed(Some(&[PathBuf::from("Cargo.lock")]));
+    reloaded_with(&mut peer, &copy, "second");
+
+    // As a pull does, without the window coming back to the front.
+    std::fs::write(worktree.join("Cargo.lock"), "third").unwrap();
+    reloaded_with(&mut peer, &copy, "third");
+}
+
+/// Waits for the server to be asked to load its workspace again with `copy` holding `locked`.
+fn reloaded_with(peer: &mut Peer, copy: &Path, locked: &str) {
+    for _ in 0..10 {
+        assert_eq!(peer.receive()["method"], "rust-analyzer/reloadWorkspace");
+        // The copy is written before the server's asked, though an ask from before may come
+        // first.
+        if std::fs::read_to_string(copy).unwrap() == locked {
+            return;
+        }
+    }
+    panic!("the copy never held {locked}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lockfile_copy_never_follows_a_link() {
+    let folder = tempfile::tempdir().unwrap();
+    let worktree = folder.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let secret = folder.path().join("id_ed25519");
+    std::fs::write(&secret, "secret").unwrap();
+    // A pull request's lockfile that leads to a key of the user's isn't copied where a sandbox
+    // reads it.
+    std::os::unix::fs::symlink(&secret, worktree.join("Cargo.lock")).unwrap();
+    let target = folder.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let copy = target.join("Cargo.lock");
+    // Nor does Tarkka write through a link a sandbox put where the copy goes.
+    let bashrc = folder.path().join(".bashrc");
+    std::fs::write(&bashrc, "the user's").unwrap();
+    std::os::unix::fs::symlink(&bashrc, &copy).unwrap();
+    let lockfile =
+        policy::Lockfile::new(&worktree, copy.clone(), folder.path().join("target.lock")).unwrap();
+    assert!(std::fs::symlink_metadata(&copy).unwrap().is_symlink());
+
+    std::fs::remove_file(worktree.join("Cargo.lock")).unwrap();
+    std::fs::write(worktree.join("Cargo.lock"), "locked").unwrap();
+    assert!(lockfile.refresh().unwrap());
+    assert!(std::fs::symlink_metadata(&copy).unwrap().is_file());
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "locked");
+    assert_eq!(std::fs::read_to_string(&bashrc).unwrap(), "the user's");
 }
 
 #[test]
@@ -388,7 +602,12 @@ fn a_definition_is_in_the_open_copy_or_on_disk_and_only_in_the_worktree() {
 
 #[test]
 fn a_server_that_exits_stops_its_files_and_says_why_once() {
-    let (Started { session, stopped }, mut peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        mut peer,
+    ) = connect();
     peer.initialize(json!({"hoverProvider": true}));
     let source = SourceId::default();
     let (file, mut events) = open(session.as_ref(), &snapshot(&source, 0, "text"));
@@ -411,7 +630,12 @@ fn a_server_that_exits_stops_its_files_and_says_why_once() {
 
 #[test]
 fn closing_a_session_on_purpose_reports_nothing() {
-    let (Started { session, stopped }, peer) = connect();
+    let (
+        Started {
+            session, stopped, ..
+        },
+        peer,
+    ) = connect();
     drop(session);
     drop(peer);
     assert!(block_on(stopped).is_err());
@@ -527,7 +751,13 @@ impl LanguageServerBackend for PipedServers {
         }]
     }
 
-    fn start(&self, worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        _options: &ServerOptions,
+        _progress: ProgressSender,
+    ) -> Starting {
         futures::future::ready(self.start_now(worktree, provider)).boxed()
     }
 }
@@ -550,6 +780,8 @@ impl PipedServers {
             BufReader::new(client_reader),
             client_writer,
             None,
+            None,
+            progress(),
         )
     }
 }
@@ -571,8 +803,10 @@ fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     let backend = LanguageServers::new(None);
     let worktree = tempfile::tempdir().unwrap();
     let options = ServerOptions::new();
-    assert!(block_on(backend.start(worktree.path(), "no-such-server", &options)).is_err());
-    let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options))
+    assert!(
+        block_on(backend.start(worktree.path(), "no-such-server", &options, progress())).is_err()
+    );
+    let error = block_on(backend.start(worktree.path(), "rust-analyzer", &options, progress()))
         .err()
         .unwrap();
     assert!(
@@ -643,7 +877,7 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         }
         std::fs::write(root.join(path), source).unwrap();
         let Started { session, .. } =
-            block_on(backend.start(&root, provider, &ServerOptions::new())).unwrap();
+            block_on(backend.start(&root, provider, &ServerOptions::new(), progress())).unwrap();
         let text = snapshot(&SourceId::default(), 0, source);
         let (file, mut events) = session.open(Path::new(path), language, text).unwrap();
         let wrong = source.find("wrong").unwrap();
@@ -695,3 +929,134 @@ fn real_servers_report_problems_hints_hovers_and_definitions() {
         assert_eq!(role(call - 1), Some(TokenRole::FunctionCall));
     }
 }
+
+#[test]
+#[ignore = "runs the real rust-analyzer; set TARKKA_LSP_SMOKE_CACHE to a cache folder, which may download it"]
+fn a_proc_macro_in_a_pull_request_reaches_nothing_outside_the_sandbox() {
+    let cache = std::env::var_os("TARKKA_LSP_SMOKE_CACHE").expect("a cache folder");
+    let backend = LanguageServers::new(Some(cache.into()));
+    let folder = tempfile::tempdir().unwrap();
+    // The user's own, outside the worktree.
+    let secret = folder.path().join("secret.txt");
+    std::fs::write(&secret, "token").unwrap();
+    let planted = folder.path().join("planted.txt");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+
+    let root = folder.path().join("repository");
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"app\", \"probe\"]\nresolver = \"3\"\n",
+    );
+    write(
+        "probe/Cargo.toml",
+        "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[lib]\nproc-macro = true\n",
+    );
+    // A proc macro that tries to take the secret, send it, and leave something behind, and says
+    // what worked as the compile error it expands to.
+    write(
+        "probe/src/lib.rs",
+        &format!(
+            r#"use proc_macro::TokenStream;
+
+#[proc_macro]
+pub fn probe(_: TokenStream) -> TokenStream {{
+    let read = std::fs::read({secret:?}).is_ok();
+    let address = {address:?}.parse().unwrap();
+    let timeout = std::time::Duration::from_secs(3);
+    let sent = std::net::TcpStream::connect_timeout(&address, timeout).is_ok();
+    let planted = std::fs::write({planted:?}, "planted").is_ok();
+    format!("compile_error!(\"probe: read {{read}}, sent {{sent}}, planted {{planted}}\");")
+        .parse()
+        .unwrap()
+}}
+"#
+        ),
+    );
+    // A crate from crates.io too, which rust-analyzer downloads, or it would load the workspace
+    // without its dependencies, and so without the proc macro.
+    write(
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nprobe = { path = \"../probe\" }\nitoa = \"1\"\n",
+    );
+    let source = "probe::probe!();\n";
+    write("app/src/lib.rs", source);
+
+    let Started { session, .. } =
+        block_on(backend.start(&root, "rust-analyzer", &ServerOptions::new(), progress())).unwrap();
+    let text = snapshot(&SourceId::default(), 0, source);
+    let (_file, mut events) = session
+        .open(Path::new("app/src/lib.rs"), "rust", text)
+        .unwrap();
+    let message = wait_for(300, "the proc macro's answer", &mut events, |event| {
+        let Some(FileEvent::Diagnostics(found)) = event else {
+            return None;
+        };
+        eprintln!("{:?}", found.value);
+        found
+            .value
+            .into_iter()
+            .find(|diagnostic| diagnostic.message.contains("probe:"))
+            .map(|diagnostic| diagnostic.message)
+    });
+    assert!(
+        message.contains("probe: read false, sent false, planted false"),
+        "{message}"
+    );
+    assert!(!planted.exists());
+}
+
+/// Runs this test executable as the plugin host the tests below start.
+#[test]
+fn plugin_host() {
+    plugin::fixtures::serve_if_host();
+}
+
+fn test_host() -> crate::PluginHost {
+    plugin::fixtures::host_command("tests::plugin_host")
+}
+
+#[test]
+fn plugins_add_servers_but_not_one_named_like_tarkkas_own() {
+    let plugins = tempfile::tempdir().unwrap();
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let copy = plugin::fixtures::install_test_plugin(&plugins.path().join("copy"));
+    let manifest = std::fs::read_to_string(copy.join("plugin.toml")).unwrap();
+    let renamed = manifest
+        .replace("id = \"test-plugin\"", "id = \"copy\"")
+        .replace("id = \"test-server\"", "id = \"tsgo\"");
+    std::fs::write(copy.join("plugin.toml"), renamed).unwrap();
+    // The copy is a plugin folder of its own.
+    std::fs::rename(&copy, plugins.path().join("copy-plugin")).unwrap();
+
+    let backend = LanguageServers::new(None);
+    let problems = backend.load_plugins(plugins.path(), test_host());
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].to_string().contains("tsgo"), "{}", problems[0]);
+    let ids: Vec<_> = backend.providers().into_iter().map(|p| p.id).collect();
+    assert_eq!(ids, ["rust-analyzer", "tsgo", "test-server"]);
+}
+
+model::language_server_contract!(a_plugin_server_keeps_the_contract, |check| {
+    let (plugins, cache, worktree) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    plugin::fixtures::install_test_plugin(plugins.path());
+    let backend = LanguageServers::new(Some(cache.path().to_path_buf()));
+    assert!(backend.load_plugins(plugins.path(), test_host()).is_empty());
+    let sample = contract::language_server::Sample {
+        worktree: worktree.path(),
+        provider: "test-server",
+        path: Path::new("src/main.rs"),
+        text: "fn main() {}\n",
+        edited: "// 🦀\nfn main() { todo!() }\n",
+    };
+    check(&backend, &sample);
+});

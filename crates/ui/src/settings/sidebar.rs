@@ -130,16 +130,24 @@ impl SettingsView {
     }
 
     /// Switches between the user's settings and the window's project's, when it shows a project.
-    /// In a category that only shows the project's, it says so instead.
+    /// In a category that shows one scope either way, `fixed`, it says which instead.
     pub(super) fn scope_switch(
         &self,
-        project_only: bool,
+        fixed: Option<Scope>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (id, name) = self.project.clone()?;
-        if project_only {
-            let notice =
-                SegmentedControl::notice("scope", IconName::FolderGit2, format!("For {name} only"));
+        if let Some(fixed) = fixed {
+            let notice = match fixed {
+                Scope::Project(_) => SegmentedControl::notice(
+                    "scope",
+                    IconName::FolderGit2,
+                    format!("For {name} only"),
+                ),
+                Scope::Everywhere => {
+                    SegmentedControl::notice("scope", IconName::Settings, "For every project")
+                }
+            };
             return Some(div().mx_2p5().mb_2p5().child(notice).into_any_element());
         }
         let project = Scope::Project(id);

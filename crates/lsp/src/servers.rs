@@ -11,6 +11,8 @@ pub(crate) enum ServerKind {
 /// An executable to start, and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServerCommand {
+    /// The folder it's installed in, which it may read.
+    pub folder: PathBuf,
     pub program: PathBuf,
     pub args: Vec<String>,
 }
@@ -62,9 +64,11 @@ impl ServerKind {
         }
     }
 
-    pub fn command(self, program: PathBuf) -> ServerCommand {
+    /// How to run it from `folder`, where `executable` is.
+    pub fn command(self, folder: PathBuf, executable: &str) -> ServerCommand {
         ServerCommand {
-            program,
+            program: folder.join(executable),
+            folder,
             args: match self {
                 Self::RustAnalyzer => vec![],
                 Self::TsGo => vec!["--lsp".into(), "--stdio".into()],

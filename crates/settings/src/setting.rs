@@ -23,6 +23,9 @@ pub enum Scopes {
     Both,
     /// Only a project's, whichever way the view is switched.
     ProjectOnly,
+    /// Only everyone's, whichever way the view is switched, for what's about the machine rather
+    /// than a project, such as what plugins may read.
+    EverywhereOnly,
 }
 
 impl Category {
@@ -50,6 +53,12 @@ impl Category {
         self
     }
 
+    /// Shows everyone's settings whichever way the settings view is switched.
+    pub const fn everywhere_only(mut self) -> Self {
+        self.scopes = Scopes::EverywhereOnly;
+        self
+    }
+
     pub const fn name(&self) -> &'static str {
         self.name
     }
@@ -68,6 +77,7 @@ impl Category {
         match self.scopes {
             Scopes::Both => Some(chosen),
             Scopes::ProjectOnly => project.map(Scope::Project),
+            Scopes::EverywhereOnly => Some(Scope::Everywhere),
         }
     }
 }

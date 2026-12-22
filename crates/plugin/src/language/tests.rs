@@ -1,0 +1,578 @@
+use std::time::{Duration, Instant};
+
+use futures::executor::block_on;
+use text::{Rope, SourceId, SourceStamp};
+
+use super::*;
+use crate::fixtures::install_test_plugin;
+
+struct Fixture {
+    servers: PluginServers,
+    worktree: tempfile::TempDir,
+    cache: tempfile::TempDir,
+    _plugins: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_manifest("")
+    }
+
+    /// The test plugin, with `more` at the end of its manifest, looking for folders nowhere.
+    fn with_manifest(more: &str) -> Self {
+        let plugins = tempfile::tempdir().unwrap();
+        let manifest = install_test_plugin(plugins.path()).join("plugin.toml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(&manifest, format!("{text}\n{more}")).unwrap();
+        let found = crate::discover(plugins.path());
+        assert!(found.problems.is_empty(), "{:?}", found.problems);
+        let mut servers = PluginServers {
+            places: Some(Places::default()),
+            ..PluginServers::default()
+        };
+        servers.set_host(crate::fixtures::host_command("fixtures::plugin_host"));
+        assert!(servers.add(found.plugins, &[]).is_empty());
+        Self {
+            servers,
+            worktree: tempfile::tempdir().unwrap(),
+            cache: tempfile::tempdir().unwrap(),
+            _plugins: plugins,
+        }
+    }
+
+    /// Writes `text` to `path` in the worktree.
+    fn write(&self, path: &str, text: &str) {
+        let path = self.worktree.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn start(&self) -> Started {
+        self.start_with("deep").unwrap()
+    }
+
+    fn start_with(&self, depth: &str) -> Result<Started> {
+        self.start_reporting(depth).0
+    }
+
+    /// Starts it, with where its work goes.
+    fn start_reporting(&self, depth: &str) -> (Result<Started>, Updates) {
+        let options = ServerOptions::from([("depth".to_owned(), depth.to_owned())]);
+        let folder = Some(self.cache.path().to_path_buf());
+        let (progress, updates) = mpsc::unbounded();
+        let started = block_on(self.servers.start(
+            self.worktree.path(),
+            "test-server",
+            &options,
+            folder,
+            progress,
+        ));
+        (started, updates)
+    }
+}
+
+fn snapshot(source: &SourceId, revision: usize, text: &str) -> TextSnapshot {
+    let stamp = SourceStamp {
+        source: source.clone(),
+        revision,
+    };
+    TextSnapshot::new(stamp, &Rope::from_str(text))
+}
+
+type Events = mpsc::UnboundedReceiver<FileEvent>;
+
+/// Where a server's work goes.
+type Updates = mpsc::UnboundedReceiver<ProgressUpdate>;
+
+fn open(
+    session: &dyn LanguageSession,
+    path: &str,
+    text: &TextSnapshot,
+) -> (Box<dyn SessionFile>, Events) {
+    session.open(Path::new(path), "rust", text.clone()).unwrap()
+}
+
+/// The first event `check` picks out within a while.
+fn wait_for<T>(events: &mut Events, mut check: impl FnMut(FileEvent) -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match events.try_recv() {
+            Ok(event) => {
+                if let Some(found) = check(event) {
+                    return found;
+                }
+            }
+            Err(_) => {
+                assert!(Instant::now() < deadline, "nothing came");
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+fn diagnostics(event: FileEvent) -> Option<Stamped<Vec<Diagnostic>>> {
+    match event {
+        FileEvent::Diagnostics(found) => Some(found),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_plugin_lists_its_servers_with_their_options() {
+    let fixture = Fixture::new();
+    let [provider] = fixture.servers.providers().try_into().unwrap();
+    assert_eq!(provider.id, "test-server");
+    assert_eq!(provider.group.id, "rust");
+    assert_eq!(provider.options[0].default_value(), "shallow");
+}
+
+#[test]
+fn a_server_named_like_another_is_left_out() {
+    let fixture = Fixture::new();
+    let found = crate::discover(fixture._plugins.path());
+    let problems = PluginServers::default().add(found.plugins, &["test-server"]);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[test]
+fn a_server_that_refuses_to_start_says_why() {
+    let fixture = Fixture::new();
+    let Err(error) = fixture.start_with("refuse") else {
+        panic!("it started");
+    };
+    // Just the plugin's reason, which the notice shows.
+    assert_eq!(format!("{error:#}"), "test-server was told to refuse");
+}
+
+/// As when its language is turned off while it starts, which would otherwise leave it running
+/// until Tarkka quits.
+#[test]
+fn a_server_that_never_finishes_starting_stops_once_nothing_waits_for_it() {
+    let fixture = Fixture::new();
+    let options = ServerOptions::from([("depth".to_owned(), "hang".to_owned())]);
+    let starting = fixture.servers.start(
+        fixture.worktree.path(),
+        "test-server",
+        &options,
+        Some(fixture.cache.path().to_path_buf()),
+        mpsc::unbounded().0,
+    );
+    let counted = fixture
+        .cache
+        .path()
+        .join(DATA)
+        .join("test-plugin")
+        .join("starting");
+    let count = || fs::read_to_string(&counted).ok();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while count().is_none() {
+        assert!(Instant::now() < deadline, "it never got to starting");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(starting);
+    // It counts every 10 ms while it runs.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let before = count();
+        thread::sleep(Duration::from_millis(200));
+        if count() == before {
+            break;
+        }
+        assert!(Instant::now() < deadline, "it went on starting");
+    }
+}
+
+#[test]
+fn a_server_hears_which_files_changed_rather_than_that_any_may_have() {
+    let fixture = Fixture::new();
+    // There already, as a folder made after the watcher started might be heard of before its
+    // files are, and then only it, which says anything in it may have changed.
+    fixture.write("src/main.rs", "main");
+    let Started { session, .. } = fixture.start();
+    // The worktree's watched, so this says nothing the watcher didn't.
+    session.files_changed(None);
+    session.files_changed(Some(&[PathBuf::from("src").join("a.rs"), "b.rs".into()]));
+    fixture.write("src/new.rs", "new");
+    let text = snapshot(&SourceId::default(), 0, "changes");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let heard = loop {
+        let heard = block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+        if heard.contains("src/new.rs") || Instant::now() > deadline {
+            break heard;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let mut calls = heard.lines();
+    assert_eq!(calls.next(), Some("src/a.rs,b.rs"), "{heard}");
+    let watched: Vec<_> = calls.flat_map(|call| call.split(',')).collect();
+    assert!(watched.contains(&"src/new.rs"), "{heard}");
+    assert!(!watched.contains(&"any"), "{heard}");
+}
+
+#[test]
+fn a_server_reads_the_folders_its_plugin_asks_for_unless_they_are_turned_off() {
+    let mut fixture = Fixture::with_manifest(
+        "[[folder]]\nkind = \"jdks\"\nguest = \"/jdks\"\nwhy = \"To compile against\"\n\n\
+         [[folder]]\nkind = \"maven-repository\"\nguest = \"/m2\"\nwhy = \"Libraries\"\n",
+    );
+    let home = tempfile::tempdir().unwrap();
+    let java = if cfg!(windows) { "java.exe" } else { "java" };
+    for jdk in ["jdk-21", "jdk-25"] {
+        let jdk = home.path().join(".jdks").join(jdk);
+        fs::create_dir_all(jdk.join("bin")).unwrap();
+        fs::write(jdk.join("release"), "").unwrap();
+        fs::write(jdk.join("bin").join(java), "").unwrap();
+    }
+    let maven = home.path().join(".m2/repository");
+    fs::create_dir_all(maven.join("org")).unwrap();
+    fixture.servers.places = Some(Places {
+        home: Some(home.path().to_path_buf()),
+        ..Places::default()
+    });
+    let [plugin] = fixture.servers.plugins().try_into().unwrap();
+    let found: Vec<_> = (plugin.folders.iter())
+        .map(|folder| (folder.kind.as_str(), folder.found.len()))
+        .collect();
+    assert_eq!(found, [("jdks", 2), ("maven-repository", 1)]);
+    let folders = |fixture: &Fixture| {
+        let Started { session, .. } = fixture.start();
+        let text = snapshot(&SourceId::default(), 0, "folders");
+        let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+        block_on(file.hover(0)).unwrap().value.unwrap().markdown
+    };
+    // Until Settings says which kinds are off, none is lent, as it might be.
+    assert_eq!(folders(&fixture), "off: ");
+    fixture.servers.set_folders_off(&FoldersOff::new());
+    assert_eq!(
+        folders(&fixture),
+        "jdks /jdks/jdk-21: bin,release\njdks /jdks/jdk-25: bin,release\n\
+         maven-repository /m2: org\noff: "
+    );
+    let off = FoldersOff::from([("test-plugin".to_owned(), "maven-repository".to_owned())]);
+    fixture.servers.set_folders_off(&off);
+    assert_eq!(
+        folders(&fixture),
+        "jdks /jdks/jdk-21: bin,release\njdks /jdks/jdk-25: bin,release\noff: maven-repository"
+    );
+}
+
+#[test]
+fn a_plugin_lists_and_reads_many_files_at_once_only_in_its_folders() {
+    let fixture = Fixture::new();
+    fixture.write("src/a.rs", "a");
+    fixture.write("src/b.rs", "b");
+    fixture.write("skipped/c.rs", "c");
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "bulk");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+    assert_eq!(hover.markdown, "src/a.rs,src/b.rs\na,b,Refused");
+}
+
+#[test]
+fn work_a_plugin_reports_reaches_the_session_as_it_begins_goes_on_and_ends() {
+    let fixture = Fixture::new();
+    let (started, mut progress) = fixture.start_reporting("deep");
+    let Started { session, .. } = started.unwrap();
+    // Its sandbox is set up first, which on Windows grants the new worktree.
+    let mut setup = Vec::new();
+    while let Ok(update) = progress.try_recv() {
+        assert_eq!(update.id, SetupProgress::ID);
+        setup.push(update.progress);
+    }
+    if cfg!(windows) {
+        let reports = &setup[..setup.len() - 1];
+        assert!(
+            reports
+                .iter()
+                .flatten()
+                .all(|work| work.title == SetupProgress::TITLE),
+            "{setup:?}"
+        );
+        assert_eq!(setup.last(), Some(&None));
+    } else {
+        assert_eq!(setup, []);
+    }
+    let text = snapshot(&SourceId::default(), 0, "progress");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    block_on(file.hover(0)).unwrap();
+    let mut next = || progress.try_recv().unwrap();
+    let begun = next();
+    let indexing = |message: Option<&str>, fraction| {
+        Some(ServerProgress {
+            title: "Indexing".into(),
+            message: message.map(str::to_owned),
+            fraction,
+        })
+    };
+    assert_eq!(begun.progress, indexing(None, None));
+    // Kept apart from Tarkka's own, such as setting up the sandbox.
+    assert!(begun.id.starts_with(PLUGIN_PROGRESS), "{}", begun.id);
+    let reported = next();
+    assert_eq!(reported.id, begun.id);
+    assert_eq!(reported.progress, indexing(Some("3 of 4"), Some(0.75)));
+    assert_eq!(
+        next(),
+        ProgressUpdate {
+            id: begun.id,
+            progress: None
+        }
+    );
+}
+
+#[test]
+fn diagnostics_from_background_work_are_stamped_with_their_revision() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.rs", "fn main() {}");
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let first = snapshot(&source, 0, "fn main() { edited }");
+    let (mut file, mut events) = open(session.as_ref(), "src/main.rs", &first);
+    // It read the file through its sandbox, so it counts the bytes on disk.
+    let found = wait_for(&mut events, diagnostics);
+    assert_eq!(found.stamp, *first.stamp());
+    assert_eq!(found.value[0].message, "12 bytes on disk");
+    assert_eq!(found.value[0].range, 0..1);
+    assert!(matches!(wait_for(&mut events, Some), FileEvent::Refresh));
+
+    let second = snapshot(&source, 1, "abc");
+    file.change(second.clone()).unwrap();
+    let found = wait_for(&mut events, diagnostics);
+    assert_eq!(found.stamp, *second.stamp());
+    assert_eq!(found.value[0].message, "revision 1 has 3 bytes");
+    assert!(fixture.cache.path().join(DATA).join("test-plugin").is_dir());
+}
+
+#[test]
+fn answers_are_checked_against_the_text_they_were_for() {
+    let fixture = Fixture::new();
+    fixture.write("b.txt", "target");
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "fn main() {}");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+
+    let hover = block_on(file.hover(3)).unwrap();
+    assert_eq!(hover.stamp, *text.stamp());
+    let hover = hover.value.unwrap();
+    assert_eq!(
+        (hover.range, hover.markdown.as_str()),
+        (Some(0..1), "options: depth=deep")
+    );
+    let definition = block_on(file.definition(3)).unwrap().value.unwrap();
+    assert_eq!(
+        definition,
+        Definition {
+            path: "b.txt".into(),
+            offset: 0
+        }
+    );
+    // The hint past the end of the file is dropped.
+    let hints = block_on(file.inlay_hints(4..8)).unwrap().value;
+    let offsets: Vec<_> = hints.iter().map(|hint| hint.offset).collect();
+    assert_eq!(offsets, [4]);
+    // So are the token past the end and the one overlapping another.
+    let tokens = block_on(file.semantic_tokens(0..12)).unwrap().value;
+    let found: Vec<_> = tokens.iter().map(|t| (t.bytes(), t.role())).collect();
+    assert_eq!(found, [(0..2, TokenRole::Keyword)]);
+}
+
+#[test]
+fn a_server_reaches_only_what_it_was_lent() {
+    let fixture = Fixture::new();
+    fixture.write("probe.rs", "probe");
+    fs::write(
+        fixture
+            .worktree
+            .path()
+            .parent()
+            .unwrap()
+            .join("outside.txt"),
+        "secret",
+    )
+    .ok();
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "probe");
+    let (file, _events) = open(session.as_ref(), "probe.rs", &text);
+    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+    assert_eq!(
+        hover.markdown.lines().collect::<Vec<_>>(),
+        [
+            "read: ok",
+            "read-plugin: ok",
+            "write-workspace: error",
+            "write-plugin: error",
+            "write-data: ok",
+            "escape: error",
+            "env: 0",
+        ]
+    );
+    assert!(!fixture.worktree.path().join("new.txt").exists());
+}
+
+#[test]
+fn a_definition_outside_the_worktree_is_dropped() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "escape");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    assert_eq!(block_on(file.definition(0)).unwrap().value, None);
+}
+
+#[test]
+fn a_refusal_is_an_error_for_that_request_alone() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let (file, _events) = open(
+        session.as_ref(),
+        "src/main.rs",
+        &snapshot(&source, 0, "refuse"),
+    );
+    let error = block_on(file.hover(0)).unwrap_err();
+    assert_eq!(error.to_string(), "no hover here");
+    let (unopened, _events) = open(session.as_ref(), "unopenable.rs", &snapshot(&source, 0, ""));
+    let error = block_on(unopened.hover(0)).unwrap_err();
+    assert!(error.to_string().contains("wouldn't open"), "{error}");
+    assert!(session.is_running());
+}
+
+#[test]
+fn a_trap_stops_the_server_and_says_why() {
+    let fixture = Fixture::new();
+    let Started {
+        session, stopped, ..
+    } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "trap");
+    let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
+    assert!(block_on(file.hover(0)).is_err());
+    let reason = block_on(stopped).unwrap();
+    assert!(reason.starts_with("It failed"), "{reason}");
+    assert!(!session.is_running());
+    wait_for(&mut events, |event| {
+        matches!(event, FileEvent::Stopped(_)).then_some(())
+    });
+}
+
+#[test]
+fn a_server_reads_files_from_threads_of_its_own() {
+    let fixture = Fixture::new();
+    fixture.write("src/main.rs", "on disk");
+    let Started { session, .. } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "threads");
+    let (file, _events) = open(session.as_ref(), "src/main.rs", &text);
+    let hover = block_on(file.hover(0)).unwrap().value.unwrap();
+    assert_eq!(hover.markdown, "read 7,7,7,7\ncores: true");
+}
+
+#[test]
+fn a_thread_that_traps_stops_the_server_and_says_why() {
+    let fixture = Fixture::new();
+    let Started {
+        session, stopped, ..
+    } = fixture.start();
+    // Its main thread waits on the one that traps, so only being woken stops it.
+    let text = snapshot(&SourceId::default(), 0, "thread-trap");
+    let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
+    assert!(block_on(file.hover(0)).is_err());
+    let reason = block_on(stopped).unwrap();
+    assert!(reason.starts_with("It failed: thread 1 failed"), "{reason}");
+    assert!(!session.is_running());
+    wait_for(&mut events, |event| {
+        matches!(event, FileEvent::Stopped(_)).then_some(())
+    });
+}
+
+#[test]
+fn a_compiled_module_is_kept_for_the_next_run() {
+    let fixture = Fixture::new();
+    drop(fixture.start());
+    let compiled = fixture.cache.path().join(COMPILED).join("test-plugin");
+    let kept: Vec<_> = fs::read_dir(&compiled).unwrap().flatten().collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].path().extension().is_some_and(|ext| ext == "cwasm"));
+    // Another run loads it rather than compiling.
+    drop(fixture.start());
+    assert_eq!(fs::read_dir(&compiled).unwrap().count(), 1);
+}
+
+#[test]
+fn closing_a_session_interrupts_a_call_that_never_ends() {
+    let fixture = Fixture::new();
+    let Started {
+        session, stopped, ..
+    } = fixture.start();
+    let text = snapshot(&SourceId::default(), 0, "spin");
+    let (file, mut events) = open(session.as_ref(), "src/main.rs", &text);
+    let reply = file.hover(0);
+    // Let the call start before closing.
+    thread::sleep(Duration::from_millis(100));
+    drop(session);
+    assert!(block_on(reply).is_err());
+    wait_for(&mut events, |event| {
+        matches!(event, FileEvent::Stopped(_)).then_some(())
+    });
+    // Closing on purpose isn't reported.
+    assert!(block_on(stopped).is_err());
+}
+
+#[test]
+fn a_change_sends_only_what_differs_between_whole_characters() {
+    let cases = [
+        ("fn main() {}", "fn main() { x }", 11..11, " x "),
+        ("fn main() { x }", "fn main() {}", 11..14, ""),
+        ("aaa", "aaaa", 3..3, "a"),
+        ("same", "same", 4..4, ""),
+        ("", "new", 0..0, "new"),
+        // é and è share their first byte, and 🦀 and 🦞 their first three.
+        ("café!", "cafè!", 3..5, "è"),
+        ("a🦀b", "a🦞b", 1..5, "🦞"),
+    ];
+    for (old, new, span, text) in cases {
+        let edit = edit(&Rope::from_str(old), &Rope::from_str(new));
+        assert_eq!(
+            (edit.span.range(), edit.text.as_str()),
+            (span, text),
+            "{old} to {new}"
+        );
+        let mut applied = old.to_owned();
+        edit.apply(&mut applied).unwrap();
+        assert_eq!(applied, new);
+    }
+}
+
+#[test]
+fn a_file_whose_change_did_not_fit_is_opened_again_whole() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let (mut file, _events) = open(session.as_ref(), "src/main.rs", &snapshot(&source, 0, "a"));
+    let hover = |file: &dyn SessionFile| block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+    file.change(snapshot(&source, 1, "diverged")).unwrap();
+    file.change(snapshot(&source, 2, "reopened")).unwrap();
+    assert_eq!(hover(file.as_ref()), "opened at 1, now 2");
+    assert!(session.is_running());
+}
+
+#[test]
+fn a_file_opened_again_goes_on_from_the_revision_it_had() {
+    let fixture = Fixture::new();
+    let Started { session, .. } = fixture.start();
+    let source = SourceId::default();
+    let hover = |file: &dyn SessionFile| block_on(file.hover(0)).unwrap().value.unwrap().markdown;
+    let (mut file, _events) = open(
+        session.as_ref(),
+        "src/main.rs",
+        &snapshot(&source, 0, "reopened"),
+    );
+    assert_eq!(hover(file.as_ref()), "opened at 0, now 0");
+    file.change(snapshot(&source, 1, "reopened ")).unwrap();
+    drop(file);
+    // So diagnostics a thread was still working out for its text before can't land on this.
+    let (file, _events) = open(
+        session.as_ref(),
+        "src/main.rs",
+        &snapshot(&source, 2, "reopened"),
+    );
+    assert_eq!(hover(file.as_ref()), "opened at 2, now 2");
+}

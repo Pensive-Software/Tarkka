@@ -7,6 +7,9 @@
 //! Each project chooses which of a language group's servers runs, if any, and the options it
 //! starts with. Changing either stops the servers no longer wanted, which also gives one that
 //! failed another try.
+//!
+//! The title bar shows what a worktree's servers are busy with: one starting, which can take
+//! minutes the first time, or work one says it's doing, such as indexing.
 
 use std::{
     collections::HashMap,
@@ -15,13 +18,14 @@ use std::{
 };
 
 use anyhow::Result;
+use futures::{StreamExt as _, channel::mpsc};
 use gpui::{Context, Entity, Task, WeakEntity};
 use language::{Capability, ProviderRegistration, Registry};
 
 use super::{ProjectId, Projects, Trust};
 use crate::{
     Backend, Document, LanguageGroup, LanguageServerBackend, LanguageSession, Notice, Notices,
-    Origin, ServerOptions, ServerProvider, Severity, Started,
+    Origin, ProgressUpdate, ServerOptions, ServerProgress, ServerProvider, Severity, Started,
 };
 
 pub(super) struct LanguageServers {
@@ -31,6 +35,19 @@ pub(super) struct LanguageServers {
     sessions: HashMap<(PathBuf, String), Slot>,
     /// The options each session in `sessions` started with.
     started_with: HashMap<(PathBuf, String), ServerOptions>,
+    /// What the next work a server begins is numbered, so the latest begun shows.
+    next_work: u64,
+    /// What the next start is numbered, so work a replaced start reports is ignored.
+    next_start: u64,
+}
+
+/// What a worktree's servers are busy with, for the title bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerWork {
+    /// What's happening, such as "rust-analyzer: Indexing".
+    pub label: String,
+    /// How far along it is, from 0 to 1, when that's known.
+    pub fraction: Option<f32>,
 }
 
 /// Which server analyzes each group of languages in a project, and the options each server
@@ -45,14 +62,32 @@ pub struct ServerChoices {
     pub options: HashMap<String, ServerOptions>,
 }
 
+/// The work a server's doing, by its ID, each with the number it began as.
+type Work = Vec<(String, u64, ServerProgress)>;
+
+/// The work begun last, with its number.
+fn latest(work: &Work) -> Option<(u64, &ServerProgress)> {
+    (work.iter())
+        .max_by_key(|(_, begun, _)| *begun)
+        .map(|(_, begun, progress)| (*begun, progress))
+}
+
 enum Slot {
     /// With the documents waiting for it. Dropping the slot drops `start`, so a start that was
     /// stopped or replaced never fills the slot that follows it, and its failure goes unreported.
     Starting {
         waiting: Vec<WeakEntity<Document>>,
         start: Task<()>,
+        /// Which start it is.
+        number: u64,
+        work: Work,
     },
-    Running(Arc<dyn LanguageSession>),
+    Running {
+        session: Arc<dyn LanguageSession>,
+        /// The start it came from.
+        number: u64,
+        work: Work,
+    },
     /// It failed to start or stopped.
     Failed,
 }
@@ -70,6 +105,8 @@ impl Projects {
             backend: Backend::new(backend, Origin::Language),
             sessions: HashMap::new(),
             started_with: HashMap::new(),
+            next_work: 0,
+            next_start: 0,
         });
         self.set_languages(self.configured_languages.clone(), cx);
     }
@@ -254,7 +291,7 @@ impl Projects {
         }
         let key = (worktree.to_path_buf(), provider.clone());
         match servers.sessions.get_mut(&key) {
-            Some(Slot::Running(session)) if session.is_running() => {
+            Some(Slot::Running { session, .. }) if session.is_running() => {
                 let session = session.clone();
                 document.update(cx, |document, cx| {
                     document.attach_language_server(&provider, &session, cx)
@@ -270,7 +307,22 @@ impl Projects {
             }
             Some(Slot::Failed) => {}
             // Never started, or stopped without telling yet.
-            Some(Slot::Running(_)) | None => self.start_language_server(key, document, cx),
+            Some(Slot::Running { .. }) | None => self.start_language_server(key, document, cx),
+        }
+    }
+
+    /// Tells each server running for `worktree` that any of its files may have changed on disk.
+    pub(super) fn language_server_files_changed(&self, worktree: &Path) {
+        let Some(servers) = &self.language_servers else {
+            return;
+        };
+        for ((at, _), slot) in &servers.sessions {
+            if at == worktree
+                && let Slot::Running { session, .. } = slot
+                && session.is_running()
+            {
+                session.files_changed(None);
+            }
         }
     }
 
@@ -318,12 +370,30 @@ impl Projects {
             .find(|provider| provider.id == key.1)
             .map_or_else(|| key.1.clone(), |provider| provider.label.clone());
         servers.started_with.insert(key.clone(), options.clone());
+        let number = servers.next_start;
+        servers.next_start += 1;
         let (worktree, provider) = key.clone();
+        let (progress, mut updates) = mpsc::unbounded();
         let started = servers.backend.wait(
             format!("Couldn't start {label}"),
-            |backend| backend.start(&worktree, &provider, &options),
+            |backend| backend.start(&worktree, &provider, &options, progress),
             cx,
         );
+        // Until the server stops, which drops its end.
+        cx.spawn({
+            let key = key.clone();
+            async move |this, cx| {
+                while let Some(update) = updates.next().await {
+                    let updated = this.update(cx, |this, cx| {
+                        this.language_server_progressed(&key, number, update, cx)
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
         let start = cx.spawn({
             let key = key.clone();
             async move |this, cx| {
@@ -335,9 +405,13 @@ impl Projects {
             }
         });
         let waiting = vec![document.downgrade()];
-        servers
-            .sessions
-            .insert(key, Slot::Starting { waiting, start });
+        let starting = Slot::Starting {
+            waiting,
+            start,
+            number,
+            work: Work::new(),
+        };
+        servers.sessions.insert(key, starting);
     }
 
     fn language_server_started(
@@ -350,11 +424,16 @@ impl Projects {
         let Some(servers) = &mut self.language_servers else {
             return;
         };
-        let waiting = match servers.sessions.remove(&key) {
+        let (waiting, number, work) = match servers.sessions.remove(&key) {
             // This is `start` finishing, so it has nothing left to cancel.
-            Some(Slot::Starting { waiting, start }) => {
+            Some(Slot::Starting {
+                waiting,
+                start,
+                number,
+                work,
+            }) => {
                 start.detach();
-                waiting
+                (waiting, number, work)
             }
             // Replaced meanwhile, as by a new backend.
             Some(slot) => {
@@ -368,9 +447,14 @@ impl Projects {
             servers.sessions.insert(key, Slot::Failed);
             return;
         };
-        servers
-            .sessions
-            .insert(key.clone(), Slot::Running(session.clone()));
+        servers.sessions.insert(
+            key.clone(),
+            Slot::Running {
+                session: session.clone(),
+                number,
+                work,
+            },
+        );
         let provider = key.1.clone();
         let running = Arc::downgrade(&session);
         cx.spawn(async move |this, cx| {
@@ -389,7 +473,7 @@ impl Projects {
                 // its slot.
                 if let Some(servers) = &mut this.language_servers
                     && let Some(slot) = servers.sessions.get_mut(&key)
-                    && matches!(slot, Slot::Running(session) if running.ptr_eq(&Arc::downgrade(session)))
+                    && matches!(slot, Slot::Running { session, .. } if running.ptr_eq(&Arc::downgrade(session)))
                 {
                     *slot = Slot::Failed;
                 }
@@ -403,6 +487,141 @@ impl Projects {
                 document.attach_language_server(&provider, &session, cx)
             });
         }
+    }
+}
+
+impl Projects {
+    /// What the servers for `worktree` are busy with, if anything: one starting, or else the
+    /// work one began last and hasn't finished.
+    pub fn language_server_work(&self, worktree: &Path) -> Option<ServerWork> {
+        let servers = self.language_servers.as_ref()?;
+        let label = |provider: &str| {
+            servers
+                .providers
+                .iter()
+                .find(|known| known.id == provider)
+                .map_or(provider, |known| known.label.as_str())
+                .to_owned()
+        };
+        let doing = |provider: &str, progress: &ServerProgress| ServerWork {
+            label: format!("{}: {}", label(provider), progress.title),
+            fraction: progress.fraction,
+        };
+        let mut starting: Vec<_> = servers
+            .sessions
+            .iter()
+            .filter(|((at, _), _)| at == worktree)
+            .filter_map(|((_, provider), slot)| match slot {
+                Slot::Starting { work, .. } => Some((provider, work)),
+                _ => None,
+            })
+            .collect();
+        starting.sort_by_key(|(provider, _)| *provider);
+        if let Some((provider, work)) = starting.first() {
+            return Some(match latest(work) {
+                Some((_, progress)) => doing(provider, progress),
+                None => ServerWork {
+                    label: format!("Starting {}", label(provider)),
+                    fraction: None,
+                },
+            });
+        }
+        let ((_, provider), progress) = servers
+            .sessions
+            .iter()
+            .filter(|((at, _), _)| at == worktree)
+            .filter_map(|(key, slot)| match slot {
+                Slot::Running { work, .. } => latest(work).map(|latest| (key, latest)),
+                _ => None,
+            })
+            .max_by_key(|(_, (begun, _))| *begun)
+            .map(|(key, (_, progress))| (key, progress))?;
+        Some(doing(provider, progress))
+    }
+
+    /// Applies `update` to the work of the server at `key`, if it's still from the start
+    /// `number`.
+    fn language_server_progressed(
+        &mut self,
+        key: &(PathBuf, String),
+        number: u64,
+        update: ProgressUpdate,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(servers) = &mut self.language_servers else {
+            return;
+        };
+        let work = match servers.sessions.get_mut(key) {
+            Some(
+                Slot::Starting {
+                    number: at, work, ..
+                }
+                | Slot::Running {
+                    number: at, work, ..
+                },
+            ) if *at == number => work,
+            _ => return,
+        };
+        let known = work.iter().position(|(id, _, _)| *id == update.id);
+        match (known, update.progress) {
+            (Some(index), Some(progress)) => work[index].2 = progress,
+            (Some(index), None) => {
+                work.remove(index);
+            }
+            (None, Some(progress)) => {
+                work.push((update.id, servers.next_work, progress));
+                servers.next_work += 1;
+            }
+            (None, None) => return,
+        }
+        cx.notify();
+    }
+
+    /// Shows the server `provider` running in `worktree`, doing `progress`, as if it had just
+    /// said so.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub fn show_language_server_work(
+        &mut self,
+        worktree: &Path,
+        provider: &str,
+        progress: ServerProgress,
+    ) {
+        use futures::FutureExt as _;
+
+        let backend: Arc<dyn LanguageServerBackend> =
+            Arc::new(crate::fixtures::FakeLanguageServers);
+        let servers = self
+            .language_servers
+            .get_or_insert_with(|| LanguageServers {
+                providers: backend.providers(),
+                backend: Backend::new(backend.clone(), Origin::Language),
+                sessions: HashMap::new(),
+                started_with: HashMap::new(),
+                next_work: 0,
+                next_start: 0,
+            });
+        let started = backend
+            .start(
+                worktree,
+                provider,
+                &ServerOptions::new(),
+                mpsc::unbounded().0,
+            )
+            .now_or_never()
+            .expect("a fake server starts at once")
+            .expect("the fake servers have it");
+        let work = vec![("shown".to_owned(), servers.next_work, progress)];
+        servers.next_work += 1;
+        let number = servers.next_start;
+        servers.next_start += 1;
+        servers.sessions.insert(
+            (worktree.to_path_buf(), provider.to_owned()),
+            Slot::Running {
+                session: started.session,
+                number,
+                work,
+            },
+        );
     }
 }
 

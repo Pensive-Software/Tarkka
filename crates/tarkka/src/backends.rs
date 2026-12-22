@@ -7,7 +7,7 @@ use gpui::App;
 
 use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, RecentBackend};
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
-use model::{GitProblem, Platform};
+use model::{GitProblem, Origin, Platform};
 
 /// What the app opens with.
 pub struct Startup {
@@ -45,6 +45,11 @@ pub fn startup() -> Startup {
     }
     let git = Arc::new(git::GitCli::from_env());
     let language_servers = Arc::new(lsp::LanguageServers::default());
+    let plugin_problems = match (config.as_ref(), lsp::PluginHost::this_executable()) {
+        (Some(config), Ok(host)) => language_servers.load_plugins(&config.plugins_dir(), host),
+        (Some(_), Err(error)) => vec![error],
+        (None, _) => Vec::new(),
+    };
     Startup {
         projects: Box::new({
             let git = git.clone();
@@ -56,7 +61,13 @@ pub fn startup() -> Startup {
         language_servers: language_servers.clone(),
         pty: Some(Arc::new(pty::Shells::default())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
-        check: Box::new(move || problems(git.installed())),
+        check: Box::new(move || {
+            let mut notices = problems(git.installed());
+            notices.extend(plugin_problems.iter().map(|problem| {
+                Notice::failed("A plugin couldn't be loaded", Origin::Language, problem)
+            }));
+            notices
+        }),
     }
 }
 

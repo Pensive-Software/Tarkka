@@ -1,0 +1,1075 @@
+//! Language servers that plugins add, as [`plugin_protocol::calls`] describes them.
+//!
+//! Each server runs in an instance of its plugin on a thread of its own, which makes every call
+//! into it, one at a time, in the order Tarkka asked. While nothing is asked, the thread calls the
+//! server's `work` until it says it's done. The server can start threads of its own.
+//!
+//! A server sees three folders and nothing else:
+//! - `/workspace`, the worktree, read-only.
+//! - `/plugin`, the plugin's own folder, read-only, for data it ships with.
+//! - `/data`, a folder of its own in the cache folder, which it can write, for indexes it keeps
+//!   between runs. Its servers in every worktree share it.
+//!
+//! And, read-only, the folders of each kind its manifest asks for that [`Places::find`] finds,
+//! unless the user turned the kind off.
+
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    fs,
+    num::NonZeroUsize,
+    ops::Range,
+    path::{Component as PathComponent, Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+        mpsc as std_mpsc,
+    },
+    thread,
+};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use futures::{
+    FutureExt,
+    channel::{mpsc, oneshot},
+    future,
+};
+use model::{
+    Definition, Diagnostic, DiagnosticSeverity, FileEvent, FoldersOff, Hover, InlayHint,
+    InlayHintKind, LanguageGroup, LanguageSession, PluginFolder, PluginSummary, ProgressSender,
+    ProgressUpdate, Reply, ServerOption, ServerOptions, ServerProgress, ServerProvider,
+    SessionFile, SetupProgress, Stamped, Started, Starting, TokenRole, TokenSpan,
+};
+use plugin_protocol::{self as protocol, DocumentId, ServerId, calls, host};
+use text::{Rope, TextSnapshot};
+
+use crate::{
+    FolderKind, FolderRequest, LanguageServer, Plugin,
+    folders::Places,
+    process::{self, HostCommand, Instance, Stop},
+    wasm::{Mount, Sandbox},
+    watch::{self, Watch},
+};
+
+/// The folder in the cache folder that holds each plugin's `/data`, in a folder named by its ID.
+pub const DATA: &str = "plugin-data";
+/// The folder in the cache folder that keeps plugins' modules compiled before.
+pub(crate) const COMPILED: &str = "plugin-modules";
+/// Where, in the folder Tarkka installs servers in, it keeps what it set up for sandboxes.
+pub const SANDBOX: &str = "sandbox";
+/// What starts the IDs of the work a plugin reports.
+pub(crate) const PLUGIN_PROGRESS: &str = "plugin:";
+/// Versions of each file kept for diagnostics that arrive for one before the latest.
+const VERSIONS_KEPT: usize = 8;
+
+/// The language servers of the plugins installed.
+#[derive(Debug, Default)]
+pub struct PluginServers {
+    plugins: Vec<Arc<Plugin>>,
+    servers: Vec<PluginServer>,
+    /// How to start the process each server runs in.
+    host: Option<HostCommand>,
+    /// The kinds of folder the user turned off, by plugin ID, once Settings has said. Until
+    /// then no folder is lent, as one the user turned off might be.
+    folders_off: Option<BTreeSet<(String, FolderKind)>>,
+    /// Where folders are looked for, when not this machine's own places.
+    places: Option<Places>,
+}
+
+#[derive(Clone, Debug)]
+struct PluginServer {
+    plugin: Arc<Plugin>,
+    server: LanguageServer,
+}
+
+impl PluginServers {
+    /// Starts each server's process with `host`, which no server can start without.
+    pub fn set_host(&mut self, host: HostCommand) {
+        self.host = Some(host);
+    }
+
+    /// Adds the servers of `plugins`, except any whose ID is taken, as by one in `taken`.
+    /// Returns why each server was left out.
+    pub fn add(&mut self, plugins: Vec<Plugin>, taken: &[&str]) -> Vec<anyhow::Error> {
+        let mut problems = Vec::new();
+        for plugin in plugins {
+            let plugin = Arc::new(plugin);
+            self.plugins.push(plugin.clone());
+            for server in &plugin.manifest.language_servers {
+                let is_taken = taken.contains(&server.id.as_str())
+                    || self
+                        .servers
+                        .iter()
+                        .any(|other| other.server.id == server.id);
+                if is_taken {
+                    problems.push(anyhow!(
+                        "{}'s language server {} is left out, as another server is called that",
+                        plugin.manifest.name,
+                        server.id
+                    ));
+                    continue;
+                }
+                self.servers.push(PluginServer {
+                    plugin: plugin.clone(),
+                    server: server.clone(),
+                });
+            }
+        }
+        problems
+    }
+
+    pub fn providers(&self) -> Vec<ServerProvider> {
+        self.servers
+            .iter()
+            .map(|PluginServer { server, .. }| ServerProvider {
+                id: server.id.clone(),
+                label: server.name.clone(),
+                languages: server.languages.clone(),
+                group: LanguageGroup {
+                    id: server.group.id.clone(),
+                    name: server.group.name.clone(),
+                },
+                options: server
+                    .options
+                    .iter()
+                    .map(|option| ServerOption {
+                        key: option.key.clone(),
+                        name: option.name.clone(),
+                        description: option.description.clone(),
+                        choices: option
+                            .choices
+                            .iter()
+                            .map(|choice| (choice.value.clone(), choice.label.clone()))
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The plugins added, with the folders of each kind they ask for that are on this machine.
+    pub fn plugins(&self) -> Vec<PluginSummary> {
+        let places = self.places();
+        (self.plugins.iter())
+            .map(|plugin| {
+                let manifest = &plugin.manifest;
+                PluginSummary {
+                    id: manifest.id.clone(),
+                    name: manifest.name.clone(),
+                    version: manifest.version.clone(),
+                    description: manifest.description.clone(),
+                    folders: (manifest.folders.iter())
+                        .map(|folder| PluginFolder {
+                            kind: folder.kind.key().to_owned(),
+                            label: folder.kind.label().to_owned(),
+                            why: folder.why.clone(),
+                            found: (places.find(folder.kind).into_iter())
+                                .map(|found| found.path)
+                                .collect(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
+    /// Lends no folder of the kinds `off` names to servers that start from now on. A kind it
+    /// doesn't know is left out. Until it's first called, no folder is lent at all.
+    pub fn set_folders_off(&mut self, off: &FoldersOff) {
+        self.folders_off = Some(
+            (off.iter())
+                .filter_map(|(plugin, key)| {
+                    let kind = FolderKind::ALL.into_iter().find(|kind| kind.key() == key)?;
+                    Some((plugin.clone(), kind))
+                })
+                .collect(),
+        );
+    }
+
+    fn places(&self) -> Places {
+        self.places.clone().unwrap_or_else(Places::from_env)
+    }
+
+    /// Whether `provider` is one of these servers.
+    pub fn has(&self, provider: &str) -> bool {
+        self.servers.iter().any(|found| found.server.id == provider)
+    }
+
+    /// Starts the server `provider` names for `worktree`, telling `progress` about the work it
+    /// does. When there's a `folder` to keep things in, its `/data` is in [`DATA`] there, and its
+    /// compiled module in [`COMPILED`]. Compiling a large module can take seconds, so starting
+    /// happens on the server's own thread.
+    pub fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        folder: Option<PathBuf>,
+        progress: ProgressSender,
+    ) -> Starting {
+        let Some(found) = self
+            .servers
+            .iter()
+            .find(|found| found.server.id == provider)
+            .cloned()
+        else {
+            return future::ready(Err(anyhow!(
+                "Tarkka doesn't know a language server called {provider}"
+            )))
+            .boxed();
+        };
+        let Some(host) = self.host.clone() else {
+            return future::ready(Err(anyhow!("Tarkka can't start plugins here"))).boxed();
+        };
+        let worktree = worktree.to_path_buf();
+        let id = &found.plugin.manifest.id;
+        let (folders_on, folders_off): (Vec<_>, Vec<_>) = match &self.folders_off {
+            Some(off) => (found.plugin.manifest.folders.iter())
+                .cloned()
+                .partition(|folder| !off.contains(&(id.clone(), folder.kind))),
+            // Settings says which are off once it has found them all, which can take a moment
+            // as Tarkka starts.
+            None => (Vec::new(), Vec::new()),
+        };
+        let places = self.places();
+        let options: Vec<_> = options
+            .iter()
+            .map(|(key, value)| protocol::OptionValue {
+                key: key.clone(),
+                value: value.clone(),
+            })
+            .collect();
+        let (answer, answered) = oneshot::channel();
+        let abandoned = process::Abandon::default();
+        let waiting = abandoned.waiting();
+        let name = found.server.id.clone();
+        let spawned = thread::Builder::new()
+            .name(format!("{name} plugin"))
+            .spawn(move || {
+                let lent = lend(&places, &folders_on, &folders_off);
+                let asked = Asked {
+                    lent,
+                    options,
+                    progress,
+                    abandoned: abandoned.clone(),
+                };
+                let started = start(&host, &found, &worktree, folder.as_deref(), asked);
+                abandoned.release();
+                match started {
+                    Ok((server, started, receiver, shared)) => {
+                        // Tarkka stopped waiting, as when the language was turned off.
+                        if answer.send(Ok(started)).is_ok() {
+                            serve(server, &receiver, &shared);
+                        }
+                    }
+                    Err(error) => {
+                        answer.send(Err(error)).ok();
+                    }
+                }
+            });
+        if let Err(error) = spawned {
+            return future::ready(Err(error.into())).boxed();
+        }
+        async move {
+            // Dropped while the server starts, as when its language is turned off, it stops it.
+            let started = answered
+                .await
+                .unwrap_or_else(|_| Err(anyhow!("{name} stopped starting")));
+            waiting.over();
+            started
+        }
+        .boxed()
+    }
+}
+
+/// What a server is started with, beyond its plugin and worktree.
+struct Asked {
+    /// The folders lent to it.
+    lent: Lent,
+    options: Vec<protocol::OptionValue>,
+    /// Where the work it reports goes.
+    progress: ProgressSender,
+    /// Stops it if nothing waits for it any more.
+    abandoned: process::Abandon,
+}
+
+/// A server that's started, and what its thread and session need.
+type Ready = (Server, Started, std_mpsc::Receiver<Message>, Arc<Shared>);
+
+/// Starts a process for `found`'s module, with `host`, and starts its server for `worktree` in it,
+/// as `asked` says.
+fn start(
+    host: &HostCommand,
+    found: &PluginServer,
+    worktree: &Path,
+    folder: Option<&Path>,
+    asked: Asked,
+) -> Result<Ready> {
+    let Asked {
+        mut lent,
+        options,
+        progress,
+        abandoned,
+    } = asked;
+    let PluginServer { plugin, server } = found;
+    let mut mounts = vec![
+        Mount {
+            host: worktree.to_path_buf(),
+            guest: "/workspace".into(),
+            writable: false,
+        },
+        Mount {
+            host: plugin.folder.clone(),
+            guest: "/plugin".into(),
+            writable: false,
+        },
+    ];
+    if let Some(folder) = folder {
+        let data = folder.join(DATA).join(&plugin.manifest.id);
+        fs::create_dir_all(&data)
+            .with_context(|| format!("Couldn't make {} for {}", data.display(), server.name))?;
+        mounts.push(Mount {
+            host: data,
+            guest: "/data".into(),
+            writable: true,
+        });
+    }
+    mounts.extend(lent.mounts);
+    let (stopped, stopped_receiver) = oneshot::channel();
+    let shared = Arc::new(Shared {
+        running: AtomicBool::new(true),
+        progress,
+        state: Mutex::new(SharedState {
+            files: HashMap::new(),
+            revisions: HashMap::new(),
+            stopped: Some(stopped),
+        }),
+    });
+    let (sender, receiver) = std_mpsc::channel();
+    let failed = sender.clone();
+    let process::Started {
+        mut instance,
+        stop,
+        left_out,
+    } = process::start(process::Start {
+        host,
+        id: &plugin.manifest.id,
+        name: &plugin.manifest.name,
+        module: &plugin.module(server),
+        sandbox: Sandbox { mounts },
+        // Each plugin's of its own, as a plugin's host may change them.
+        compiled: folder.map(|folder| folder.join(COMPILED).join(&plugin.manifest.id)),
+        sandbox_state: folder.map(|folder| folder.join(SANDBOX)),
+        language: Some(shared.clone()),
+        failed: Box::new(move |reason| {
+            failed.send(Message::Failed(reason)).ok();
+        }),
+        abandoned,
+    })
+    .with_context(|| format!("Couldn't start {}", server.name))?;
+    if let Some(needed) =
+        (left_out.iter()).find(|guest| ["/workspace", "/plugin"].contains(&guest.as_str()))
+    {
+        stop.stop();
+        bail!("{} couldn't read what it sees at {needed}", server.name);
+    }
+    lent.folders
+        .retain(|folder| !left_out.contains(&folder.guest));
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let started = instance.call(calls::Start {
+        id: server.id.clone(),
+        options,
+        threads: u32::try_from(threads).unwrap_or(u32::MAX),
+        folders: lent.folders,
+        folders_off: lent.off,
+    });
+    let id = match started {
+        Ok(Ok(id)) => id,
+        // The plugin's own reason, which the notice shows as it is.
+        Ok(Err(reason)) => {
+            stop.stop();
+            bail!(reason);
+        }
+        Err(error) => {
+            stop.stop();
+            return Err(error.context(format!("{} failed as it started", server.name)));
+        }
+    };
+    // Without it, the server hears only that anything may have changed, each time Tarkka's window
+    // comes back to the front.
+    let watching = watch::watch(worktree, {
+        let sender = sender.clone();
+        move |paths| {
+            let call: Call = Box::new(move |server: &mut Server| {
+                server.instance.call(calls::FilesChanged {
+                    server: server.id,
+                    paths,
+                })
+            });
+            sender.send(Message::Call(call)).ok();
+        }
+    })
+    .ok();
+    let session = Arc::new(PluginSession {
+        sender,
+        stop: stop.clone(),
+        shared: shared.clone(),
+        watching,
+    });
+    let started = Started {
+        session,
+        stopped: stopped_receiver,
+    };
+    let server = Server {
+        instance,
+        stop,
+        id,
+        documents: HashMap::new(),
+    };
+    Ok((server, started, receiver, shared))
+}
+
+/// The folders lent to a server for its plugin's `[[folder]]`s, and how it's told of them.
+struct Lent {
+    mounts: Vec<Mount>,
+    folders: Vec<protocol::LentFolder>,
+    /// The kinds turned off.
+    off: Vec<String>,
+}
+
+/// Each folder in `places` of a kind `on` asks for, read-only, where the request says, and none
+/// of the kinds `off` asks for.
+fn lend(places: &Places, on: &[FolderRequest], off: &[FolderRequest]) -> Lent {
+    let mut lent = Lent {
+        mounts: Vec::new(),
+        folders: Vec::new(),
+        off: off
+            .iter()
+            .map(|folder| folder.kind.key().to_owned())
+            .collect(),
+    };
+    for request in on {
+        for found in places.find(request.kind) {
+            let guest = match found.name {
+                Some(name) => format!("{}/{name}", request.guest),
+                None => request.guest.clone(),
+            };
+            lent.folders.push(protocol::LentFolder {
+                kind: request.kind.key().to_owned(),
+                guest: guest.clone(),
+            });
+            lent.mounts.push(Mount {
+                guest,
+                host: found.path,
+                writable: false,
+            });
+        }
+    }
+    lent
+}
+
+/// What the server's thread is asked to do.
+enum Message {
+    Call(Call),
+    /// One of the plugin's own threads failed.
+    Failed(String),
+    /// The session was dropped.
+    Quit,
+}
+
+/// A call into the server. An error means the plugin failed, after which it can't be used.
+type Call = Box<dyn FnOnce(&mut Server) -> Result<()> + Send>;
+
+/// The instance a server runs in, with the documents open in it.
+struct Server {
+    instance: Instance,
+    stop: Stop,
+    id: ServerId,
+    /// By path.
+    documents: HashMap<String, DocumentId>,
+}
+
+/// Makes the calls `receiver` asks for, and the server's background work between them, until
+/// the session is dropped or the server fails.
+fn serve(mut server: Server, receiver: &std_mpsc::Receiver<Message>, shared: &Shared) {
+    let mut working = true;
+    let reason = loop {
+        let message = if working {
+            match receiver.try_recv() {
+                Ok(message) => Some(message),
+                Err(std_mpsc::TryRecvError::Empty) => None,
+                Err(std_mpsc::TryRecvError::Disconnected) => break "It was closed.".to_owned(),
+            }
+        } else {
+            match receiver.recv() {
+                Ok(message) => Some(message),
+                Err(_) => break "It was closed.".to_owned(),
+            }
+        };
+        let result = match message {
+            Some(Message::Quit) => break "It was closed.".to_owned(),
+            Some(Message::Failed(reason)) => break format!("It failed: {reason}"),
+            Some(Message::Call(call)) => {
+                // A call can leave work to do, such as checking an edit.
+                working = true;
+                call(&mut server)
+            }
+            None => {
+                let id = server.id;
+                server
+                    .instance
+                    .call(calls::Work { server: id })
+                    .map(|more| working = more)
+            }
+        };
+        if let Err(error) = result {
+            // A call fails when another of the plugin's threads did, which says why.
+            let reason = server
+                .instance
+                .failure()
+                .unwrap_or_else(|| format!("{error:#}"));
+            break format!("It failed: {reason}");
+        }
+    };
+    // Its other threads, and its process, stop with it.
+    server.stop.stop();
+    shared.stop(reason);
+}
+
+/// What a session's handles and its server's events share.
+pub(crate) struct Shared {
+    running: AtomicBool,
+    state: Mutex<SharedState>,
+    /// Where the server's work goes.
+    progress: ProgressSender,
+}
+
+struct SharedState {
+    /// By path.
+    files: HashMap<String, OpenFile>,
+    /// The last revision given to each path that was opened, so one opened again starts after
+    /// it, and diagnostics for its text before can't be taken for its text now.
+    revisions: HashMap<String, u64>,
+    /// Taken when the server stops, or when its session's dropped so nothing reports it.
+    stopped: Option<oneshot::Sender<String>>,
+}
+
+struct OpenFile {
+    events: mpsc::UnboundedSender<FileEvent>,
+    /// The latest revisions and their text, newest last.
+    versions: VecDeque<(u64, TextSnapshot)>,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, SharedState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stop(&self, reason: String) {
+        self.running.store(false, Ordering::Release);
+        let mut state = self.state();
+        if let Some(stopped) = state.stopped.take() {
+            stopped.send(reason.clone()).ok();
+        }
+        for file in state.files.values() {
+            file.events
+                .unbounded_send(FileEvent::Stopped(reason.clone()))
+                .ok();
+        }
+    }
+
+    /// The server's diagnostics for an open file, from any of its threads.
+    pub(crate) fn publish_diagnostics(&self, call: host::PublishDiagnostics) {
+        let state = self.state();
+        let Some(file) = state.files.get(&call.path) else {
+            return;
+        };
+        // Diagnostics for a revision Tarkka no longer keeps are out of date anyway.
+        let Some((_, text)) = file
+            .versions
+            .iter()
+            .find(|(kept, _)| *kept == call.revision)
+        else {
+            return;
+        };
+        let value = call
+            .diagnostics
+            .into_iter()
+            .filter_map(|diagnostic| {
+                Some(Diagnostic {
+                    range: span(text, diagnostic.span)?,
+                    severity: match diagnostic.severity {
+                        protocol::Severity::Error => DiagnosticSeverity::Error,
+                        protocol::Severity::Warning => DiagnosticSeverity::Warning,
+                        protocol::Severity::Information => DiagnosticSeverity::Information,
+                        protocol::Severity::Hint => DiagnosticSeverity::Hint,
+                    },
+                    message: diagnostic.message,
+                    source: diagnostic.source,
+                })
+            })
+            .collect();
+        file.events
+            .unbounded_send(FileEvent::Diagnostics(Stamped {
+                stamp: text.stamp().clone(),
+                value,
+            }))
+            .ok();
+    }
+
+    /// Reports setting up the server's sandbox as its work.
+    pub(crate) fn setup(&self) -> SetupProgress {
+        SetupProgress::new(&self.progress)
+    }
+
+    /// The work the plugin calls `id`, as it is now, or `None` when it's done. Its IDs are kept
+    /// apart from Tarkka's own, such as [`SetupProgress::ID`], so it can't end Tarkka's work.
+    pub(crate) fn progress(&self, id: String, progress: Option<ServerProgress>) {
+        self.progress
+            .unbounded_send(ProgressUpdate {
+                id: format!("{PLUGIN_PROGRESS}{id}"),
+                progress,
+            })
+            .ok();
+    }
+
+    /// Hints and tokens the server gave before are out of date.
+    pub(crate) fn refresh(&self) {
+        for file in self.state().files.values() {
+            file.events.unbounded_send(FileEvent::Refresh).ok();
+        }
+    }
+}
+
+/// `span` as a range of bytes in `text`, if it's one.
+fn span(text: &TextSnapshot, span: protocol::Span) -> Option<Range<usize>> {
+    let range = span.start as usize..span.end as usize;
+    text::validate_range(text.rope(), &range).ok()?;
+    Some(range)
+}
+
+/// `range` as a span, which it fits in as files Tarkka opens are under 4 GiB.
+fn to_span(range: &Range<usize>) -> protocol::Span {
+    protocol::Span {
+        start: range.start as u32,
+        end: range.end as u32,
+    }
+}
+
+/// A running server, for one worktree.
+struct PluginSession {
+    sender: std_mpsc::Sender<Message>,
+    stop: Stop,
+    shared: Arc<Shared>,
+    /// The server's worktree, watched so it hears which files changed, unless it couldn't be.
+    watching: Option<Watch>,
+}
+
+impl Drop for PluginSession {
+    fn drop(&mut self) {
+        // Closing on purpose isn't news.
+        self.shared.state().stopped = None;
+        self.sender.send(Message::Quit).ok();
+        // A call in progress could take a while, or never end.
+        self.stop.stop();
+    }
+}
+
+impl LanguageSession for PluginSession {
+    fn open(
+        &self,
+        path: &Path,
+        language: &str,
+        text: TextSnapshot,
+    ) -> Result<(Box<dyn SessionFile>, mpsc::UnboundedReceiver<FileEvent>)> {
+        if !self.is_running() {
+            bail!("the server stopped");
+        }
+        let Some(key) = path.to_str().map(|path| path.replace('\\', "/")) else {
+            bail!("{} isn't valid UTF-8", path.display());
+        };
+        if text.rope().len_bytes() > process::MAX_TEXT {
+            bail!("{key} is too large for a plugin's server");
+        }
+        let (events, receiver) = mpsc::unbounded();
+        let revision = {
+            let mut state = self.shared.state();
+            if state.files.contains_key(&key) {
+                bail!("{key} is open already");
+            }
+            let revision = state.revisions.get(&key).map_or(0, |last| last + 1);
+            state.revisions.insert(key.clone(), revision);
+            state.files.insert(
+                key.clone(),
+                OpenFile {
+                    events,
+                    versions: VecDeque::from([(revision, text.clone())]),
+                },
+            );
+            revision
+        };
+        let (path, contents) = (key.clone(), text.rope().to_string());
+        let language = language.to_owned();
+        let file_language = language.clone();
+        let call: Call = Box::new(move |server: &mut Server| {
+            let opened = server.instance.call(calls::Open {
+                server: server.id,
+                path: path.clone(),
+                language,
+                text: contents,
+                revision,
+            })?;
+            match opened {
+                Ok(document) => {
+                    server.documents.insert(path, document);
+                }
+                Err(error) => eprintln!("Couldn't open {path} in a plugin's server: {error}"),
+            }
+            Ok(())
+        });
+        self.sender
+            .send(Message::Call(call))
+            .map_err(|_| anyhow!("the server stopped"))?;
+        let file = PluginFile {
+            path: key,
+            language: file_language,
+            revision,
+            latest: text,
+            sender: self.sender.clone(),
+            shared: self.shared.clone(),
+        };
+        Ok((Box::new(file), receiver))
+    }
+
+    fn is_running(&self) -> bool {
+        self.shared.running.load(Ordering::Acquire)
+    }
+
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        // The watcher already said what changed, so the server needn't check everything.
+        if paths.is_none() && self.watching.is_some() {
+            return;
+        }
+        let paths: Option<Vec<String>> = paths.map(|paths| {
+            paths
+                .iter()
+                // A server can't be told about a file it couldn't open.
+                .filter_map(|path| path.to_str().map(|path| path.replace('\\', "/")))
+                .collect()
+        });
+        let call: Call = Box::new(move |server: &mut Server| {
+            server.instance.call(calls::FilesChanged {
+                server: server.id,
+                paths,
+            })
+        });
+        // A server that stopped has nothing to update.
+        self.sender.send(Message::Call(call)).ok();
+    }
+}
+
+/// The one edit that turns `old` into `new`: what's between the start and end they share, so a
+/// keystroke sends a character rather than the file.
+pub(crate) fn edit(old: &Rope, new: &Rope) -> protocol::Edit {
+    let mut start = (old.bytes())
+        .zip(new.bytes())
+        .take_while(|(old, new)| old == new)
+        .count();
+    // Both share the bytes before it, so a character boundary in one is one in the other.
+    let continues = |rope: &Rope, at: usize| at < rope.len_bytes() && rope.byte(at) & 0xc0 == 0x80;
+    while continues(old, start) {
+        start -= 1;
+    }
+    let most = old.len_bytes().min(new.len_bytes()) - start;
+    let (mut olds, mut news) = (old.bytes_at(old.len_bytes()), new.bytes_at(new.len_bytes()));
+    let mut shared = 0;
+    while shared < most && olds.prev().is_some_and(|byte| Some(byte) == news.prev()) {
+        shared += 1;
+    }
+    while shared > 0 && continues(old, old.len_bytes() - shared) {
+        shared -= 1;
+    }
+    let (old_end, new_end) = (old.len_bytes() - shared, new.len_bytes() - shared);
+    protocol::Edit {
+        span: protocol::Span::new(start, old_end),
+        text: new.byte_slice(start..new_end).to_string(),
+    }
+}
+
+/// A file open in a plugin's server.
+struct PluginFile {
+    path: String,
+    language: String,
+    revision: u64,
+    latest: TextSnapshot,
+    sender: std_mpsc::Sender<Message>,
+    shared: Arc<Shared>,
+}
+
+impl PluginFile {
+    /// Calls `call` with the document, or `None` if the server wouldn't open it.
+    fn call(
+        &self,
+        call: impl FnOnce(&mut Instance, Option<DocumentId>) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let path = self.path.clone();
+        let boxed: Call = Box::new(move |server: &mut Server| {
+            let document = server.documents.get(&path).copied();
+            call(&mut server.instance, document)
+        });
+        self.sender
+            .send(Message::Call(boxed))
+            .map_err(|_| anyhow!("the server stopped"))
+    }
+
+    /// Asks the server about the latest text with `ask`, converting its answer with `convert`.
+    fn ask<A: Send + 'static, T: Send + 'static>(
+        &self,
+        ask: impl FnOnce(&mut Instance, DocumentId) -> Result<Result<A, String>> + Send + 'static,
+        convert: impl FnOnce(A, &TextSnapshot) -> T + Send + 'static,
+    ) -> Reply<T> {
+        let (answer, answered) = oneshot::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let text = self.latest.clone();
+        let cancelled_call = cancelled.clone();
+        let path = self.path.clone();
+        let sent = self.call(move |instance, document| {
+            if cancelled_call.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let Some(document) = document else {
+                answer
+                    .send(Err(anyhow!("the server wouldn't open {path}")))
+                    .ok();
+                return Ok(());
+            };
+            let answered = ask(instance, document)?;
+            answer
+                .send(
+                    answered
+                        .map(|value| Stamped {
+                            stamp: text.stamp().clone(),
+                            value: convert(value, &text),
+                        })
+                        .map_err(|error| anyhow!("{error}")),
+                )
+                .ok();
+            Ok(())
+        });
+        if let Err(error) = sent {
+            return Reply::ready(Err(error));
+        }
+        Reply::new(answered, move || cancelled.store(true, Ordering::Release))
+    }
+}
+
+impl Drop for PluginFile {
+    fn drop(&mut self) {
+        self.shared.state().files.remove(&self.path);
+        let path = self.path.clone();
+        let close: Call =
+            Box::new(
+                move |server: &mut Server| match server.documents.remove(&path) {
+                    Some(document) => server.instance.call(calls::Close { document }),
+                    None => Ok(()),
+                },
+            );
+        self.sender.send(Message::Call(close)).ok();
+    }
+}
+
+impl SessionFile for PluginFile {
+    fn change(&mut self, text: TextSnapshot) -> Result<()> {
+        self.revision += 1;
+        let revision = self.revision;
+        let edit = edit(self.latest.rope(), text.rope());
+        self.latest = text.clone();
+        {
+            let mut state = self.shared.state();
+            state.revisions.insert(self.path.clone(), revision);
+            if let Some(file) = state.files.get_mut(&self.path) {
+                file.versions.push_back((revision, text.clone()));
+                while file.versions.len() > VERSIONS_KEPT {
+                    file.versions.pop_front();
+                }
+            }
+        }
+        let (path, language) = (self.path.clone(), self.language.clone());
+        let change: Call = Box::new(move |server: &mut Server| {
+            let Some(&document) = server.documents.get(&path) else {
+                return Ok(());
+            };
+            let changed = server.instance.call(calls::Change {
+                document,
+                revision,
+                edits: vec![edit],
+            })?;
+            let Err(reason) = changed else {
+                return Ok(());
+            };
+            // Its copy isn't Tarkka's, so it gets Tarkka's whole.
+            eprintln!("A plugin's server lost track of {path}, so it's opened again: {reason}");
+            server.documents.remove(&path);
+            server.instance.call(calls::Close { document })?;
+            let opened = server.instance.call(calls::Open {
+                server: server.id,
+                path: path.clone(),
+                language,
+                text: text.rope().to_string(),
+                revision,
+            })?;
+            match opened {
+                Ok(document) => {
+                    server.documents.insert(path, document);
+                }
+                Err(error) => eprintln!("Couldn't open {path} in a plugin's server: {error}"),
+            }
+            Ok(())
+        });
+        self.sender
+            .send(Message::Call(change))
+            .map_err(|_| anyhow!("the server stopped"))
+    }
+
+    fn saved(&mut self) -> Result<()> {
+        self.call(|instance, document| match document {
+            Some(document) => instance.call(calls::Saved { document }),
+            None => Ok(()),
+        })
+    }
+
+    fn hover(&self, offset: usize) -> Reply<Option<Hover>> {
+        let offset = offset as u32;
+        self.ask(
+            move |instance, document| instance.call(calls::Hover { document, offset }),
+            |hover: Option<protocol::Hover>, text| {
+                hover.map(|hover| Hover {
+                    range: hover.span.and_then(|found| span(text, found)),
+                    markdown: hover.markdown,
+                })
+            },
+        )
+    }
+
+    fn definition(&self, offset: usize) -> Reply<Option<Definition>> {
+        let offset = offset as u32;
+        self.ask(
+            move |instance, document| instance.call(calls::Definition { document, offset }),
+            |location: Option<protocol::Location>, _| {
+                let location = location?;
+                let path = PathBuf::from(&location.path);
+                // A plugin can't send Tarkka outside the worktree.
+                let inside = path.components().next().is_some()
+                    && path
+                        .components()
+                        .all(|component| matches!(component, PathComponent::Normal(_)));
+                inside.then_some(Definition {
+                    path,
+                    offset: location.offset as usize,
+                })
+            },
+        )
+    }
+
+    fn inlay_hints(&self, range: Range<usize>) -> Reply<Vec<InlayHint>> {
+        let span = to_span(&range);
+        self.ask(
+            move |instance, document| instance.call(calls::InlayHints { document, span }),
+            |hints: Vec<protocol::InlayHint>, text| {
+                let mut hints: Vec<_> = hints
+                    .into_iter()
+                    .filter_map(|hint| {
+                        let offset = hint.offset as usize;
+                        text::validate_range(text.rope(), &(offset..offset)).ok()?;
+                        Some(InlayHint {
+                            offset,
+                            label: hint.label,
+                            kind: match hint.kind {
+                                protocol::InlayHintKind::Type => InlayHintKind::Type,
+                                protocol::InlayHintKind::Parameter => InlayHintKind::Parameter,
+                                protocol::InlayHintKind::Other => InlayHintKind::Other,
+                            },
+                            tooltip: hint.tooltip,
+                        })
+                    })
+                    .collect();
+                hints.sort_by_key(|hint| hint.offset);
+                hints
+            },
+        )
+    }
+
+    fn semantic_tokens(&self, range: Range<usize>) -> Reply<Vec<TokenSpan>> {
+        let span = to_span(&range);
+        self.ask(
+            move |instance, document| instance.call(calls::SemanticTokens { document, span }),
+            move |tokens: Vec<protocol::Token>, text| {
+                let rope = text.rope();
+                // Only the lines asked about, whatever the server sends.
+                let lines = |end: usize| rope.byte_to_line(end.min(rope.len_bytes()));
+                let first = rope.line_to_byte(lines(range.start));
+                let last = lines(range.end);
+                let past = if last + 1 < rope.len_lines() {
+                    rope.line_to_byte(last + 1)
+                } else {
+                    rope.len_bytes() + 1
+                };
+                let mut spans: Vec<_> = tokens
+                    .into_iter()
+                    .filter_map(|token| {
+                        let bytes = token.span.start as usize..token.span.end as usize;
+                        if bytes.start < first || bytes.start >= past {
+                            return None;
+                        }
+                        TokenSpan::new(text, bytes, role(token.role)).ok()
+                    })
+                    .collect();
+                spans.sort_by_key(|token| token.bytes().start);
+                // Overlaps are a server's mistake, and the first of them wins.
+                let mut end = 0;
+                spans.retain(|token| {
+                    let keep = token.bytes().start >= end;
+                    if keep {
+                        end = token.bytes().end;
+                    }
+                    keep
+                });
+                spans
+            },
+        )
+    }
+}
+
+fn role(role: protocol::TokenRole) -> TokenRole {
+    use protocol::TokenRole as Sent;
+    match role {
+        Sent::Keyword => TokenRole::Keyword,
+        Sent::String => TokenRole::String,
+        Sent::Number => TokenRole::Number,
+        Sent::Comment => TokenRole::Comment,
+        Sent::Type => TokenRole::Type,
+        Sent::AbstractClass => TokenRole::AbstractClass,
+        Sent::Interface => TokenRole::Interface,
+        Sent::Enum => TokenRole::Enum,
+        Sent::Function => TokenRole::Function,
+        Sent::FunctionCall => TokenRole::FunctionCall,
+        Sent::Method => TokenRole::Method,
+        Sent::StaticMethod => TokenRole::StaticMethod,
+        Sent::AbstractMethod => TokenRole::AbstractMethod,
+        Sent::MethodCall => TokenRole::MethodCall,
+        Sent::Variable => TokenRole::Variable,
+        Sent::Parameter => TokenRole::Parameter,
+        Sent::Property => TokenRole::Property,
+        Sent::Constant => TokenRole::Constant,
+        Sent::Annotation => TokenRole::Annotation,
+        Sent::TypeParameter => TokenRole::TypeParameter,
+        Sent::Operator => TokenRole::Operator,
+        Sent::Plain => TokenRole::Plain,
+        Sent::Tag => TokenRole::Tag,
+        Sent::TagAttribute => TokenRole::TagAttribute,
+        Sent::TagValue => TokenRole::TagValue,
+        Sent::CapturedVariable => TokenRole::CapturedVariable,
+    }
+}
+
+#[cfg(test)]
+mod tests;

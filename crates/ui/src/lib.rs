@@ -15,6 +15,7 @@ mod mock_browser;
 mod mock_window;
 mod notices;
 mod palette;
+mod plugins;
 mod popover;
 mod project;
 mod projects_folder;
@@ -49,6 +50,7 @@ pub use languages::{
 #[cfg(feature = "mocks")]
 pub use mock_browser::MockThumbnails;
 pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
+pub use plugins::declare_settings as declare_plugin_settings;
 pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window};
 pub use terminal::options::declare_settings as declare_terminal_settings;

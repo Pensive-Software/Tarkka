@@ -1,6 +1,6 @@
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use futures::{
@@ -12,7 +12,7 @@ use text::TextSnapshot;
 
 use super::*;
 use crate::{
-    FileEvent, FileKey, SessionFile, Source, Starting,
+    FileEvent, FileKey, ProgressSender, SessionFile, SetupProgress, Source, Starting,
     fixtures::{
         self, FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers, LANGUAGE_SAMPLE, SYNTAX_SAMPLE,
         TARKKA, TARKKA_ROOT,
@@ -26,6 +26,10 @@ struct Controlled {
     gates: Mutex<Vec<oneshot::Sender<()>>>,
     /// Each session's running flag, and what says it stopped.
     stops: Mutex<Vec<(Arc<AtomicBool>, oneshot::Sender<String>)>>,
+    /// How many times any session heard files may have changed.
+    changes_heard: Arc<AtomicUsize>,
+    /// Where each start's work goes.
+    progress: Mutex<Vec<ProgressSender>>,
 }
 
 impl LanguageServerBackend for Controlled {
@@ -33,18 +37,31 @@ impl LanguageServerBackend for Controlled {
         FakeLanguageServers.providers()
     }
 
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
-        let starting = FakeLanguageServers.start(worktree, provider, options);
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
+        let starting = FakeLanguageServers.start(worktree, provider, options, progress.clone());
         let (gate, opened) = oneshot::channel();
         self.gates.lock().unwrap().push(gate);
         let running = Arc::new(AtomicBool::new(true));
         let (stop, stopped) = oneshot::channel();
         self.stops.lock().unwrap().push((running.clone(), stop));
+        let changes_heard = self.changes_heard.clone();
+        self.progress.lock().unwrap().push(progress);
         async move {
             opened.await.ok();
             let session = starting.await?.session;
+            let session = Stoppable {
+                session,
+                running,
+                changes_heard,
+            };
             Ok(Started {
-                session: Arc::new(Stoppable { session, running }),
+                session: Arc::new(session),
                 stopped,
             })
         }
@@ -55,6 +72,7 @@ impl LanguageServerBackend for Controlled {
 struct Stoppable {
     session: Arc<dyn LanguageSession>,
     running: Arc<AtomicBool>,
+    changes_heard: Arc<AtomicUsize>,
 }
 
 impl LanguageSession for Stoppable {
@@ -70,6 +88,151 @@ impl LanguageSession for Stoppable {
     fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
+
+    fn files_changed(&self, paths: Option<&[PathBuf]>) {
+        assert_eq!(paths, None, "Tarkka doesn't know which files changed");
+        self.changes_heard.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[gpui::test]
+async fn a_worktree_shows_its_server_starting_then_the_work_it_began_last(cx: &mut TestAppContext) {
+    let servers = Arc::new(Controlled::default());
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(servers.clone(), cx)
+    });
+    let key = FileKey {
+        source: Source::Uncommitted,
+        path: LANGUAGE_SAMPLE.into(),
+    };
+    projects
+        .update(cx, |projects, cx| {
+            projects.open_document(TARKKA_ROOT.into(), key, cx)
+        })
+        .await
+        .document()
+        .unwrap();
+    let label = FakeLanguageServers
+        .providers()
+        .into_iter()
+        .find(|provider| provider.id == FAKE_SERVER)
+        .unwrap()
+        .label;
+    let shown = |worktree: &str, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        projects.read_with(cx, |projects, _| {
+            projects.language_server_work(Path::new(worktree))
+        })
+    };
+    let work = |label: String, fraction| Some(ServerWork { label, fraction });
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("Starting {label}"), None)
+    );
+    assert_eq!(shown("/elsewhere", cx), None);
+
+    // Work it does as it starts, such as setting up its sandbox, shows in its place.
+    let setup = SetupProgress::new(&servers.progress.lock().unwrap()[0]);
+    setup.report(None);
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: {}", SetupProgress::TITLE), None)
+    );
+    setup.report(Some(0.5));
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: {}", SetupProgress::TITLE), Some(0.5))
+    );
+    drop(setup);
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("Starting {label}"), None)
+    );
+
+    servers.gates.lock().unwrap().remove(0).send(()).unwrap();
+    assert_eq!(shown(TARKKA_ROOT, cx), None);
+
+    let report = |id: &str, title: Option<&str>, fraction| {
+        let progress = title.map(|title| ServerProgress {
+            title: title.into(),
+            message: None,
+            fraction,
+        });
+        servers.progress.lock().unwrap()[0]
+            .unbounded_send(ProgressUpdate {
+                id: id.into(),
+                progress,
+            })
+            .unwrap();
+    };
+    report("loading", Some("Loading"), None);
+    report("indexing", Some("Indexing"), Some(0.25));
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: Indexing"), Some(0.25))
+    );
+    // Work going on doesn't take the place of work begun since.
+    report("loading", Some("Loading"), Some(0.5));
+    report("indexing", Some("Indexing"), Some(0.75));
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: Indexing"), Some(0.75))
+    );
+    report("indexing", None, None);
+    assert_eq!(
+        shown(TARKKA_ROOT, cx),
+        work(format!("{label}: Loading"), Some(0.5))
+    );
+    report("loading", None, None);
+    assert_eq!(shown(TARKKA_ROOT, cx), None);
+}
+
+#[gpui::test]
+async fn refreshing_a_worktree_tells_its_servers_files_may_have_changed(cx: &mut TestAppContext) {
+    let servers = Arc::new(Controlled::default());
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(servers.clone(), cx)
+    });
+    let key = FileKey {
+        source: Source::Uncommitted,
+        path: LANGUAGE_SAMPLE.into(),
+    };
+    projects
+        .update(cx, |projects, cx| {
+            projects.open_document(TARKKA_ROOT.into(), key, cx)
+        })
+        .await
+        .document()
+        .unwrap();
+    let project = projects.read_with(cx, |projects, _| {
+        let found = projects
+            .projects
+            .iter()
+            .find(|project| project.repository.root == Path::new(TARKKA_ROOT));
+        found.unwrap().id
+    });
+    let refresh = |worktree: &str, cx: &mut TestAppContext| {
+        projects.update(cx, |projects, cx| {
+            projects.refresh(project, worktree.into(), cx)
+        });
+        cx.run_until_parked();
+    };
+    let heard = || servers.changes_heard.load(Ordering::Relaxed);
+
+    // A server still starting has nothing to tell.
+    refresh(TARKKA_ROOT, cx);
+    assert_eq!(heard(), 0);
+
+    servers.gates.lock().unwrap().remove(0).send(()).unwrap();
+    cx.run_until_parked();
+    refresh(TARKKA_ROOT, cx);
+    assert_eq!(heard(), 1);
+
+    // Another worktree's refresh is none of its business.
+    refresh("/elsewhere", cx);
+    assert_eq!(heard(), 1);
 }
 
 #[gpui::test]
@@ -127,10 +290,16 @@ impl LanguageServerBackend for Recording {
         FakeLanguageServers.providers()
     }
 
-    fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting {
+    fn start(
+        &self,
+        worktree: &Path,
+        provider: &str,
+        options: &ServerOptions,
+        progress: ProgressSender,
+    ) -> Starting {
         let start = (provider.to_owned(), options.clone());
         self.0.lock().unwrap().push(start);
-        FakeLanguageServers.start(worktree, provider, options)
+        FakeLanguageServers.start(worktree, provider, options, progress)
     }
 }
 

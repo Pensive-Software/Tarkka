@@ -124,6 +124,12 @@ async fn a_repository_replaced_while_open_stops_being_trusted(cx: &mut TestAppCo
         assert_eq!(projects.trusts(TARKKA), Some(false))
     });
     assert_eq!(server(&document, cx), None);
+    // The refresh that found it replaced read it as trusted, as it began before knowing, and
+    // may have finished last. Reads from then on are restricted.
+    projects.update(cx, |projects, cx| {
+        projects.refresh(TARKKA, TARKKA_ROOT.into(), cx)
+    });
+    cx.run_until_parked();
     let read_with = git.read_with(Path::new(TARKKA_ROOT), None);
     assert_eq!(read_with, Some(Trust::Restricted));
 }

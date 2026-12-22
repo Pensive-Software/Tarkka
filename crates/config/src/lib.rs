@@ -36,6 +36,11 @@ impl ConfigFolder {
         Self { dir }
     }
 
+    /// Where plugins are installed, each in a folder of its own.
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.dir.join("plugins")
+    }
+
     fn settings_path(&self) -> PathBuf {
         self.dir.join("settings.toml")
     }

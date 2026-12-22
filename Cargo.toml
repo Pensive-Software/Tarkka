@@ -18,7 +18,10 @@ language = { path = "crates/language" }
 lsp = { path = "crates/lsp" }
 mock = { path = "crates/mock" }
 model = { path = "crates/model" }
+plugin = { path = "crates/plugin" }
+plugin-protocol = { path = "crates/plugin-protocol" }
 pty = { path = "crates/pty" }
+sandbox = { path = "crates/sandbox" }
 settings = { path = "crates/settings" }
 theme = { path = "crates/theme" }
 text = { path = "crates/text" }

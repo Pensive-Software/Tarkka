@@ -1,0 +1,40 @@
+[package]
+name = "plugin"
+version = "0.1.0"
+description = "Finds the plugins installed in Tarkka's config folder, and runs their WebAssembly in a sandbox, in a sandboxed process of its own."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+model.workspace = true
+plugin-protocol.workspace = true
+sandbox.workspace = true
+serde.workspace = true
+sha2 = "0.10"
+notify.workspace = true
+text.workspace = true
+toml.workspace = true
+# Only what runs a module, with threads: no debugger, profiler or GC. WASI needs `async`.
+wasmtime = { version = "51", default-features = false, features = [
+    "anyhow",
+    "async",
+    "cranelift",
+    "parallel-compilation",
+    "runtime",
+    "std",
+    "threads",
+] }
+wasmtime-wasi = { version = "51", default-features = false, features = ["p1"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+# `fixtures::test_plugin`, which builds a tiny plugin for tests to install.
+fixtures = []

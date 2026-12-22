@@ -8,7 +8,7 @@ use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, Runs, Terminals,
+    ProjectId, Projects, Runs, ServerProgress, Terminals,
     fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
@@ -454,6 +454,20 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("root", "cloning", |w, cx| {
             let view = mock_window::tarkka(Some(TARKKA), w, cx);
             view.update(cx, |tarkka, cx| tarkka.show_cloning("zed", cx));
+            view.into()
+        }),
+        mock_window::mock("root", "language_server_indexing", |w, cx| {
+            let view = mock_window::tarkka(Some(TARKKA), w, cx);
+            view.update(cx, |tarkka, cx| {
+                tarkka.show_language_server_work(
+                    ServerProgress {
+                        title: "Indexing".into(),
+                        message: Some("120/400 (serde)".into()),
+                        fraction: Some(0.3),
+                    },
+                    cx,
+                )
+            });
             view.into()
         }),
         mock_window::mock("root", "clone_asked_again", |w, cx| {

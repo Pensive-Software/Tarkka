@@ -1,0 +1,15 @@
+[package]
+name = "plugin-protocol"
+version = "0.1.0"
+description = "The calls Tarkka and its plugins make to each other, and how they cross into and out of a plugin's WebAssembly."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+serde.workspace = true
+
+[features]
+# `guest`: the plugin's side of the calling convention, for the plugin SDK.
+guest = []
