@@ -12,7 +12,7 @@ use gpui::{Bounds, Context, Pixels, SharedString, Task, Window};
 use super::{
     GoToLines, ReadingView, ToggleIncluded,
     comments::{Comment, CommentId},
-    picking::Pick,
+    picking::{Pick, PickedBy},
 };
 use crate::smooth_scroll::SmoothScroll;
 
@@ -27,6 +27,7 @@ enum Copying {
 struct Home {
     current: usize,
     pick: Option<Pick>,
+    picked_by: PickedBy,
     scroll: Pixels,
 }
 
@@ -133,6 +134,7 @@ impl ReadingView {
             list.home = Some(Home {
                 current: self.current,
                 pick: self.pick,
+                picked_by: self.picked_by,
                 scroll,
             });
         }
@@ -159,6 +161,7 @@ impl ReadingView {
         if back && moved {
             self.set_current(home.current, cx);
             self.pick = home.pick;
+            self.picked_by = home.picked_by;
             self.glide(home.scroll, window, cx);
         }
         cx.notify();
@@ -220,6 +223,7 @@ impl ReadingView {
             && self.is_measured(window, cx)
         {
             self.pick = Some(Pick { file, from, to });
+            self.picked_by = PickedBy::List;
             if let Some(rows) = self.picked_rows() {
                 let changes = &self.lines.changes;
                 let change = changes

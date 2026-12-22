@@ -10,7 +10,7 @@ use super::{
     comments::{Comment, CommentId},
     dropped::What,
     lines::{RowKind, Under},
-    picking::Pick,
+    picking::{Pick, PickedBy},
     snippet::numbers,
 };
 use crate::{shortcut::shortcut, text_input::TextInput, view_callback};
@@ -23,6 +23,12 @@ pub(super) struct Writing {
     was: Option<Comment>,
     /// Whether the next frame scrolls to show all of it.
     follow: bool,
+}
+
+impl Writing {
+    pub fn pick(&self) -> Pick {
+        self.pick
+    }
 }
 
 impl ReadingView {
@@ -171,6 +177,7 @@ impl ReadingView {
                 from: last,
                 to: last,
             });
+            self.picked_by = PickedBy::Page;
         }
         self.lay_out();
         window.focus(&self.focus_handle, cx);

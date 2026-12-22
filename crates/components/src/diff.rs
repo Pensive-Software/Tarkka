@@ -132,8 +132,7 @@ impl DiffRow {
         self
     }
 
-    /// An accent bar down the row's left edge, with a line over the first of the rows picked
-    /// together and under the last.
+    /// An accent bar down the row's left edge, and a fill over the lines someone picked.
     pub fn picked(mut self, picked: Option<Picked>) -> Self {
         self.picked = picked;
         self
@@ -147,11 +146,13 @@ impl DiffRow {
     }
 }
 
-/// Where a row is among the lines picked together: whether it's the first or the last of them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Picked {
-    pub first: bool,
-    pub last: bool,
+/// How a row that a comment would go on is marked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Picked {
+    /// Only at its edge, for the line that's next until someone picks others.
+    Next,
+    /// Filled, for lines someone picked or is writing on.
+    Lines,
 }
 
 /// A mark beside every code line of the space it's given, for the rows a wrapped line continues
@@ -237,15 +238,18 @@ impl RenderOnce for DiffRow {
                         .bg(colors.text_strong),
                 )
             })
-            .when_some(self.picked, |row, picked| {
+            .when(self.picked == Some(Picked::Lines), |row| {
+                row.bg(colors.accent_tint_hover)
+            })
+            .when(self.picked.is_some(), |row| {
                 row.child(
                     div()
                         .absolute()
-                        .inset_0()
-                        .border_l_4()
-                        .when(picked.first, |edge| edge.border_t_1())
-                        .when(picked.last, |edge| edge.border_b_1())
-                        .border_color(colors.accent_solid),
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w_1()
+                        .bg(colors.accent_solid),
                 )
             })
             .when(self.commentable, |row| {
@@ -318,12 +322,6 @@ impl RenderOnce for PickedSample {
                 .current(true)
                 .picked(picked)
         };
-        let picked = |first| {
-            Some(Picked {
-                first,
-                last: !first,
-            })
-        };
         let theme = cx.theme();
         div()
             .w(dp(640.))
@@ -331,9 +329,13 @@ impl RenderOnce for PickedSample {
             .font_family(theme.fonts.code.clone())
             .typeset(cx.density().code)
             .text_color(theme.colors.text)
-            .child(row(24, "let id = field(\"id\")?;", None))
-            .child(row(25, "let pier = field(\"pier\")?;", picked(true)))
-            .child(row(26, "let leaves = field(\"leaves\")?;", picked(false)))
+            .child(row(24, "let id = field(\"id\")?;", Some(Picked::Next)))
+            .child(row(25, "let pier = field(\"pier\")?;", Some(Picked::Lines)))
+            .child(row(
+                26,
+                "let leaves = field(\"leaves\")?;",
+                Some(Picked::Lines),
+            ))
     }
 }
 
@@ -389,7 +391,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "On a page that takes comments",
                     [(
-                        "Three lines of a change being read, two of them picked",
+                        "The line a comment would go on, and two that are picked",
                         PickedSample.into_any_element(),
                     )],
                 )

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{TestAppContext, VisualTestContext, size};
+use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, size};
 use model::{DiffLine, ReviewComment, ReviewPlace, UNDO_FOR, fixtures::reading};
 
 use super::*;
@@ -299,8 +299,8 @@ fn a_step_goes_to_a_change_that_opening_a_fold_pushed_down(cx: &mut TestAppConte
     view.update(cx, |view, cx| view.reveal(file, 0..400, cx));
     settle(cx);
     cx.simulate_event(gpui::ScrollEvent {
-        position: gpui::point(px(900.), px(400.)),
-        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10.))),
+        position: point(px(900.), px(400.)),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
         ..Default::default()
     });
     settle(cx);
@@ -548,14 +548,99 @@ fn each_dropped_comment_has_its_own_time(cx: &mut TestAppContext) {
 
     // The pointer on it keeps it from running out.
     let toast = cx.debug_bounds("toast").unwrap();
-    cx.simulate_mouse_move(toast.center(), None, gpui::Modifiers::default());
+    cx.simulate_mouse_move(toast.center(), None, Modifiers::default());
     run_frames(cx, UNDO_FOR * 2);
     assert_eq!(left(cx), 1);
-    cx.simulate_mouse_move(
-        gpui::point(px(900.), px(300.)),
-        None,
-        gpui::Modifiers::default(),
-    );
+    cx.simulate_mouse_move(point(px(900.), px(300.)), None, Modifiers::default());
     run_frames(cx, UNDO_FOR);
     assert_eq!(left(cx), 0);
+}
+
+/// The middle of the number beside `line` of `file`.
+fn number(
+    file: usize,
+    line: DiffLine,
+    view: &Entity<ReadingView>,
+    cx: &mut VisualTestContext,
+) -> Point<Pixels> {
+    let row = view.read_with(cx, |view, _| view.lines.row_of(file, line).unwrap());
+    let bounds = cx.debug_bounds(&*format!("reading-row:{row}").leak());
+    bounds.expect("the line isn't on screen").origin + point(px(20.), px(8.))
+}
+
+/// The first and last of the lines that are picked.
+fn picked(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(DiffLine, DiffLine)> {
+    view.read_with(cx, |view, _| view.pick_lines(view.pick?))
+}
+
+#[gpui::test]
+fn shift_clicking_numbers_only_picks_lines(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = |from, to| Some((DiffLine::New(from), DiffLine::New(to)));
+    let click = |line, modifiers, cx: &mut VisualTestContext| {
+        let at = number(0, DiffLine::New(line), &view, cx);
+        cx.simulate_click(at, modifiers);
+        settle(cx);
+    };
+
+    // The first picks its own line, not everything from the one the page started on.
+    click(3, Modifiers::shift(), cx);
+    assert_eq!(picked(&view, cx), lines(3, 3));
+    assert_eq!(written(&view, cx), None);
+    click(5, Modifiers::shift(), cx);
+    assert_eq!(picked(&view, cx), lines(3, 5));
+    assert_eq!(written(&view, cx), None);
+    // Back over the first line, which it still goes from.
+    click(2, Modifiers::shift(), cx);
+    assert_eq!(picked(&view, cx), lines(2, 3));
+    assert_eq!(written(&view, cx), None);
+
+    // A plain click on one of them comments on them all.
+    click(2, Modifiers::default(), cx);
+    let written = written(&view, cx).map(|(_, lines)| lines);
+    assert_eq!(written, lines(2, 3));
+}
+
+#[gpui::test]
+fn a_drag_over_numbers_comments_unless_shift_is_held(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = (DiffLine::New(3), DiffLine::New(5));
+    let drag = |modifiers, cx: &mut VisualTestContext| {
+        let from = number(0, lines.0, &view, cx);
+        let to = number(0, lines.1, &view, cx);
+        cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        settle(cx);
+    };
+    drag(Modifiers::shift(), cx);
+    assert_eq!(picked(&view, cx), Some(lines));
+    assert_eq!(written(&view, cx), None);
+
+    let elsewhere = number(0, DiffLine::New(2), &view, cx) + point(px(200.), px(0.));
+    click(cx, elsewhere);
+    drag(Modifiers::default(), cx);
+    assert_eq!(written(&view, cx).map(|(_, lines)| lines), Some(lines));
+}
+
+#[gpui::test]
+fn a_shift_click_gives_a_draft_more_lines(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    draft(cx);
+    let text = "Which one is this?".to_string();
+    let last = number(0, DiffLine::New(5), &view, cx);
+    cx.simulate_click(last, Modifiers::shift());
+    settle(cx);
+    let grown = Some((text, (DiffLine::New(2), DiffLine::New(5))));
+    assert_eq!(written(&view, cx), grown);
+
+    // Not one in another file, away from the lines it's about.
+    let other = view.read_with(cx, |view, _| {
+        let mut rows = view.lines.rows_of(1);
+        rows.find_map(|row| view.lines.rows[row].line()).unwrap()
+    });
+    let other = number(1, other, &view, cx);
+    cx.simulate_click(other, Modifiers::shift());
+    settle(cx);
+    assert_eq!(written(&view, cx), grown);
 }

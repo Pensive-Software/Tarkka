@@ -44,7 +44,7 @@ use self::{
     lines::Lines,
     measure::Measured,
     page_file::PageFile,
-    picking::{Drag, Pick},
+    picking::{Drag, Pick, PickedBy},
     progress::Progress,
     writing::Writing,
 };
@@ -146,8 +146,7 @@ pub(crate) struct ReadingView {
     comment_list: CommentsList,
     /// The lines a comment would go on.
     pick: Option<Pick>,
-    /// Whether a key picked them, rather than a step or the pointer.
-    picked_by_key: bool,
+    picked_by: PickedBy,
     drag: Option<Drag>,
     writing: Option<Writing>,
     dropped: Dropped,
@@ -226,7 +225,7 @@ impl ReadingView {
             comments,
             comment_list: CommentsList::default(),
             pick: None,
-            picked_by_key: false,
+            picked_by: PickedBy::default(),
             drag: None,
             writing: None,
             dropped: Dropped::default(),
