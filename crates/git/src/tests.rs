@@ -456,6 +456,7 @@ fn conflict_sides_read_a_nested_spaced_path_and_fail_for_a_clean_file() {
 
     let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new(file));
     let sides = sides.unwrap();
+    assert_eq!(sides.base, Version::Text("a\n".into()));
     assert_eq!(sides.ours, Version::Text("main\n".into()));
     assert_eq!(sides.theirs, Version::Missing);
     let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));

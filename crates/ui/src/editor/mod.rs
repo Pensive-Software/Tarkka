@@ -19,9 +19,11 @@ mod mouse;
 mod pane_render;
 mod pane_view;
 mod panes;
+mod read_only;
 mod render;
 mod rows;
 mod saving;
+mod side_lines;
 mod syntax;
 #[cfg(test)]
 mod tests;
@@ -325,6 +327,7 @@ impl Editor {
             (Some(rows), _) => rows,
             (None, Some(document)) => {
                 let document = document.read(cx);
+                let conflicts = self.panes.sided(document, self.conflicts.all(), cx);
                 let cursor = document.text().byte_to_line(self.selection.cursor());
                 // A file one side deleted shows whole, so its header says why there's no change
                 // to fold around.
@@ -336,7 +339,7 @@ impl Editor {
                     self.mode,
                     &revealed,
                     Some(cursor),
-                    self.conflicts.all(),
+                    &conflicts,
                 )
             }
             (None, None) => Vec::new(),

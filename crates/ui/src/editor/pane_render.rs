@@ -2,27 +2,17 @@
 //! show, and what each of the result's rows draws beside it.
 
 use components::{
-    Answer, AnswerButtons, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads, PaneRow,
-    SideLine, Unresolved,
+    Answer, AnswerButtons, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads, PaneLine,
+    PaneRow, Unresolved,
 };
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, SharedString, WeakEntity, Window, div, prelude::*,
+    AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, prelude::*,
 };
-use model::{ConflictSide, Document, DocumentSide};
+use model::{ConflictDocuments, ConflictSide};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
-use theme::ActiveTheme;
 
-use super::{
-    CATEGORY, Editor,
-    display_line::{DisplayLine, Underlines, runs},
-    line::LineElement,
-    pane_view::Landing,
-    panes::SideCell,
-    rows::Row,
-    syntax::foregrounds,
-};
-use crate::text_editing::movement;
+use super::{CATEGORY, Editor, pane_view::Landing, panes::SideCell, rows::Row};
 
 /// How a conflicted file's conflicts are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,13 +53,21 @@ fn pane(side: ConflictSide) -> Pane {
 }
 
 impl Editor {
-    /// Gives the editor a conflicted file's two sides, as `Projects::open_conflict_sides` reads
-    /// them, which the three panes need. None takes them away.
-    pub fn set_conflict_sides(&mut self, sides: Option<Entity<Document>>, cx: &mut Context<Self>) {
-        let colored = sides
-            .as_ref()
-            .map(|sides| cx.observe(sides, |_, _, cx| cx.notify()));
-        self.panes.set_sides(sides, colored);
+    /// Gives the editor a conflicted file's sides, as `Projects::open_conflict_sides` reads
+    /// them, which the three panes and the marks on each side's lines need. None takes them away.
+    pub fn set_conflict_sides(
+        &mut self,
+        opened: Option<ConflictDocuments>,
+        cx: &mut Context<Self>,
+    ) {
+        let documents = opened
+            .iter()
+            .flat_map(|it| [Some(&it.sides), it.base.as_ref()]);
+        let colored = documents
+            .flatten()
+            .map(|document| cx.observe(document, |_, _, cx| cx.notify()))
+            .collect();
+        self.panes.set_sides(opened, colored);
         self.update_rows(cx);
     }
 
@@ -189,16 +187,19 @@ impl Editor {
         };
         // A line crossing from a side is drawn over the row, and the result's own shows once
         // it lands.
-        let crossing = self.panes.crossing(row, self.conflicts.all());
-        let crossing = crossing.and_then(|(from, line, nth)| {
-            let line = self.merged_line(line, false, window, cx)?;
-            let id = ElementId::Name(format!("slide-{nth}-{index}").into());
-            Some((id, pane(from), line))
+        let awaits = self.panes.awaits(row, self.conflicts.all());
+        let crossing = self.panes.crossing(index, self.conflicts.all());
+        let crossing = crossing.and_then(|crossing| {
+            let line = self.merged_line(crossing.line, window, cx)?;
+            let id = ElementId::Name(format!("slide-{}-{index}", crossing.slide).into());
+            Some((id, pane(crossing.from), crossing.rise, line))
         });
-        match crossing {
-            Some((id, from, line)) => panes_row.crossing(id, from, line).into_any_element(),
-            None => panes_row.into_any_element(),
-        }
+        panes_row
+            .awaits(awaits)
+            .when_some(crossing, |row, (id, from, rise, line)| {
+                row.crossing(id, from, rise, line)
+            })
+            .into_any_element()
     }
 
     /// What ours or theirs shows on a row: its line there if it has one, and beside the first
@@ -215,30 +216,25 @@ impl Editor {
         let ours = side == ConflictSide::Ours;
         let answer = band.and_then(|(conflict, _)| self.conflicts.answer(conflict, side));
         let line = match cell {
-            SideCell::Gap => return PaneGap::new().in_band(band.is_some()).into_any_element(),
+            SideCell::Gap => return PaneGap.into_any_element(),
             SideCell::Line(line) => {
-                let read = self
-                    .panes
-                    .side_line(side, line, cx)
-                    .map(|(spans, start, text)| {
-                        self.read_only_line(spans, start, text, false, window, cx)
-                    });
-                SideLine::new(
-                    pane(side),
-                    LineKind::Context,
-                    Some(line + 1),
-                    div().children(read),
-                )
-                .marks(self.marks_rows())
+                let read = self.side_line(side, line, window, cx);
+                let read = div().children(read);
+                PaneLine::new(pane(side), LineKind::Context, Some(line + 1), read)
             }
             SideCell::Conflict { line, number } => {
-                let dimmed = answer == Some(Answer::Dismissed);
-                let read = self.merged_line(line, dimmed, window, cx);
+                let dismissed = answer == Some(Answer::Dismissed);
+                let read = self.conflict_line(line, dismissed, window, cx);
                 let number = number.map(|number| number + 1);
-                SideLine::new(pane(side), LineKind::Conflict, number, div().children(read))
-                    .marks(self.marks_rows())
+                PaneLine::new(
+                    pane(side),
+                    line.kind(dismissed),
+                    number,
+                    div().children(read),
+                )
             }
         };
+        let line = line.marks(self.marks_rows());
         // Beside the conflict's first row, where the side's lines start.
         let answers =
             band.filter(|(_, nth)| *nth == 0 && matches!(cell, SideCell::Conflict { .. }));
@@ -259,7 +255,7 @@ impl Editor {
                         .ok();
                 })
         });
-        line.when_some(answers, SideLine::answers)
+        line.when_some(answers, PaneLine::answers)
             .into_any_element()
     }
 
@@ -279,7 +275,7 @@ impl Editor {
         let line = accepted
             .zip(found)
             .and_then(|(side, found)| found.side(side).nth(nth))
-            .and_then(|line| self.merged_line(line, false, window, cx));
+            .and_then(|line| self.merged_line(line, window, cx));
         let content = match line {
             Some(line) => line.into_any_element(),
             None if nth == 0 && accepted.is_none() => Unresolved.into_any_element(),
@@ -289,52 +285,5 @@ impl Editor {
             .narrow(true)
             .grow(true)
             .into_any_element()
-    }
-
-    /// Line `line` of the merged text, to read and not to edit.
-    fn merged_line(
-        &self,
-        line: usize,
-        dimmed: bool,
-        window: &Window,
-        cx: &App,
-    ) -> Option<LineElement> {
-        let document = self.document.as_ref()?.read(cx);
-        let (start, text) = movement::line(document.text(), line);
-        let spans = document.syntax_spans(&self.syntax_viewport, DocumentSide::New);
-        Some(self.read_only_line(spans, start, text, dimmed, window, cx))
-    }
-
-    /// A line that's there to read: `text`, which starts at byte `start` of what `spans` color.
-    fn read_only_line(
-        &self,
-        spans: &[model::TokenSpan],
-        start: usize,
-        text: String,
-        dimmed: bool,
-        window: &Window,
-        cx: &App,
-    ) -> LineElement {
-        let colors = &cx.theme().colors;
-        let mut base = window.text_style().to_run(text.len());
-        let foregrounds = if dimmed {
-            base.color = colors.text_disabled;
-            Vec::new()
-        } else {
-            foregrounds(spans, start, &text, &colors.syntax)
-        };
-        let underlines = Underlines {
-            problems: &[],
-            marked: None,
-            link: None,
-        };
-        let styles = runs(&text, base, &foregrounds, &[], underlines);
-        LineElement {
-            display: DisplayLine::compose(start, text, styles, &[]).into(),
-            fills: Vec::new(),
-            scroll_x: self.scroll_x,
-            wrap: self.wrap_indent(),
-            interaction: None,
-        }
     }
 }

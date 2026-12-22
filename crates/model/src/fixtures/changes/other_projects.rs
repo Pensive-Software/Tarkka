@@ -24,6 +24,11 @@ pub(super) fn harbor() -> WorktreeSamples {
                 ('+', "    metrics.row_height"),
                 ('+', ">>>>>>> master"),
                 (' ', "}"),
+            ])
+            .merge_base(&[
+                "pub fn row_height(metrics: &Metrics) -> f32 {",
+                "    metrics.height as f32",
+                "}",
             ]),
             file(
                 CONFLICTED_SAMPLE,
@@ -56,6 +61,16 @@ pub(super) fn harbor() -> WorktreeSamples {
                 ('+', "    size.round()"),
                 ('+', ">>>>>>> master"),
                 (' ', "}"),
+            ])
+            .merge_base(&[
+                "pub fn ui_scale(window: &Window, settings: &Settings) -> f32 {",
+                "    window.scale_factor()",
+                "}",
+                "",
+                "pub fn font_size(base: f32, scale: f32) -> f32 {",
+                "    let size = base * scale;",
+                "    size",
+                "}",
             ]),
             file(
                 "src/gui/theme/metrics.rs",

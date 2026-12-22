@@ -60,7 +60,7 @@ impl Editor {
         });
     }
 
-    /// What the editor's document and the three panes' sides should be asked for.
+    /// What the editor's document and those of a conflict's sides should be asked for.
     fn syntax_wanted(&self, cx: &App) -> Vec<SyntaxRequest> {
         let own = self.document.clone().map(|document| SyntaxRequest {
             document,
@@ -68,13 +68,27 @@ impl Editor {
             syntax: self.syntax_requests(cx),
             analysis: self.language_server_request(cx),
         });
+        let base = self.rows_in_view(self.rows.len()).and_then(|in_view| {
+            self.panes
+                .base_syntax_request(|rows| self.removed_on_sides(rows), in_view, cx)
+        });
         own.into_iter()
+            .chain(base)
             .chain(
                 self.panes
                     .syntax_request(|rows| self.rows_in_view(rows), cx),
             )
             .filter(SyntaxRequest::asks)
             .collect()
+    }
+
+    /// The lines of what a conflict's sides started from that `rows` show as removed.
+    fn removed_on_sides(&self, rows: Range<usize>) -> Vec<usize> {
+        let inline = self.rows[rows.clone()].iter().filter_map(|row| match row {
+            Row::SideRemoved { line, .. } => Some(*line),
+            _ => None,
+        });
+        inline.chain(self.panes.removed_beside(rows)).collect()
     }
 
     /// The rows in view among the first `rows`, and those with [`PREFETCH_ROWS`] more each way.

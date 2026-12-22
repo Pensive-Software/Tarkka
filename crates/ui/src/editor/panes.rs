@@ -3,9 +3,12 @@
 
 use std::ops::Range;
 
-use model::{Conflict, ConflictSide, LineDiff, Rope, taking};
+use model::{ConflictSide, LineDiff, Rope, taking};
 
-use super::rows::Row;
+use super::{
+    rows::Row,
+    side_lines::{SIDES, SideLine, SidedConflict},
+};
 
 /// What one side's pane shows on a row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,9 +17,12 @@ pub(crate) enum SideCell {
     Gap,
     /// A line of the side's own file.
     Line(usize),
-    /// A line of a conflict's side in the merged text, which is what accepting the side takes.
-    /// Numbered as the side's file has it, when that's known.
-    Conflict { line: usize, number: Option<usize> },
+    /// A line of a conflict's side. Its own come from the merged text, which is what accepting
+    /// the side takes, numbered as the side's file has them when that's known.
+    Conflict {
+        line: SideLine,
+        number: Option<usize>,
+    },
 }
 
 /// The rows of the three panes: the result's in `rows`, and beside each one what ours and theirs
@@ -33,7 +39,7 @@ impl Panes {
     /// from its top. `added` says which of the merged lines to mark as added.
     pub(crate) fn new(
         merged: &Rope,
-        conflicts: &[Conflict],
+        conflicts: &[SidedConflict],
         [ours, theirs]: [&str; 2],
         added: impl Fn(usize) -> bool,
     ) -> Self {
@@ -55,17 +61,25 @@ impl Panes {
         while line < lines {
             panes.push_alone(&sides, at);
             let cell = |side: usize, nth: usize| sides[side].paired(at[side] + nth);
-            match conflicts.next_if(|(_, conflict)| conflict.lines().start == line) {
-                Some((index, conflict)) => {
-                    let parts =
-                        [ConflictSide::Ours, ConflictSide::Theirs].map(|it| conflict.side(it));
-                    for nth in 0..parts[0].len().max(parts[1].len()).max(1) {
-                        let side = |side: usize| match parts[side].clone().nth(nth) {
-                            Some(line) => SideCell::Conflict {
-                                line,
-                                number: cell(side, nth),
-                            },
-                            None => SideCell::Gap,
+            match conflicts.next_if(|(_, it)| it.conflict.lines().start == line) {
+                Some((
+                    index,
+                    SidedConflict {
+                        conflict,
+                        sides: shown,
+                    },
+                )) => {
+                    let parts = SIDES.map(|it| conflict.side(it));
+                    for nth in 0..shown[0].len().max(shown[1].len()).max(1) {
+                        let side = |side: usize| {
+                            let Some(&line) = shown[side].get(nth) else {
+                                return SideCell::Gap;
+                            };
+                            let number = match line {
+                                SideLine::Own { line, .. } => cell(side, line - parts[side].start),
+                                SideLine::Removed { .. } => None,
+                            };
+                            SideCell::Conflict { line, number }
                         };
                         let band = Row::Band {
                             conflict: index,

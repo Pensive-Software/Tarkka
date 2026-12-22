@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use components::{
-    Answer, AnswerButtons, Button, ButtonGroup, ButtonStyle, ConflictEdge, DiffRow, IconName,
-    LineKind, PaneGap, SideLabel,
+    AnswerButtons, Button, ButtonGroup, ButtonStyle, ConflictEdge, DiffRow, IconName, LineKind,
+    PaneGap, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -24,6 +24,7 @@ use super::{
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
     rows::{Mode, Row, STEP},
+    side_lines::SideLine,
     syntax::foregrounds,
 };
 use crate::text_editing::{self, movement};
@@ -78,20 +79,10 @@ impl Editor {
                 let styles = runs(&text, base, &foregrounds, highlights, underlines);
                 DisplayLine::compose(start, text, styles, &hints).into()
             };
-        // A line of the text, which the cursor can sit on. `replaced` is the committed line it
-        // took the place of and the fill for the words that differ from it.
-        let text_line = |line: usize, kind, dimmed, replaced: Option<(usize, Hsla)>| {
+        // A line of the text, which the cursor can sit on, with a fill behind some of its words.
+        let text_line = |line: usize, kind, dimmed, words: &[(Range<usize>, Hsla)]| {
             let (start, text) = movement::line(document.text(), line);
             let end = start + text.len();
-            let highlights: Vec<_> = replaced
-                .map(|(pair, color)| {
-                    changed_words(document.base_line(pair), &text)
-                        .1
-                        .into_iter()
-                        .map(|range| (range, color))
-                        .collect()
-                })
-                .unwrap_or_default();
             let selected = &self.selection.range;
             let selection = (selected.start <= end
                 && selected.end >= start
@@ -114,7 +105,7 @@ impl Editor {
                     DocumentSide::New,
                     start,
                     text,
-                    &highlights,
+                    words,
                     marked.as_ref(),
                     dimmed,
                 ),
@@ -177,21 +168,44 @@ impl Editor {
                 } else {
                     LineKind::Context
                 };
-                text_line(line, kind, false, pair.zip(word(kind)).filter(|_| marks))
+                let words = pair.zip(word(kind)).filter(|_| marks).map(|(pair, color)| {
+                    let (_, text) = movement::line(document.text(), line);
+                    let (_, added) = changed_words(document.base_line(pair), &text);
+                    added
+                        .into_iter()
+                        .map(|range| (range, color))
+                        .collect::<Vec<_>>()
+                });
+                text_line(line, kind, false, &words.unwrap_or_default())
             }
             Row::Sided {
                 line,
                 conflict,
                 side,
+                added,
+                pair,
             } => {
                 // What won't go into the result reads as set aside.
-                let dimmed = side == ConflictSide::Base
-                    || self.conflicts.answer(conflict, side) == Some(Answer::Dismissed);
-                text_line(line, LineKind::Conflict, dimmed, None)
+                let dimmed = side == ConflictSide::Base || self.conflicts.dismissed(conflict, side);
+                let shown = SideLine::Own { line, added, pair };
+                let words = self.changed_in(shown, cx).filter(|_| !dimmed);
+                text_line(line, shown.kind(dimmed), dimmed, &words.unwrap_or_default())
+            }
+            Row::SideRemoved {
+                line,
+                conflict,
+                side,
+                pair,
+            } => {
+                let dismissed = self.conflicts.dismissed(conflict, side);
+                let shown = SideLine::Removed { line, pair };
+                let content = self.conflict_line(shown, dismissed, window, cx);
+                let row = DiffRow::new(shown.kind(dismissed), None, div().children(content));
+                read_only(row.marks(self.marks_rows()))
             }
             Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
             Row::ConflictEnd => ConflictEdge.into_any_element(),
-            Row::Gap => PaneGap::new().into_any_element(),
+            Row::Gap => PaneGap.into_any_element(),
             Row::Band { conflict, nth } => self.render_band(conflict, nth, window, cx),
             Row::Removed { line, pair } => {
                 let text = document.base_line(line);
@@ -221,11 +235,7 @@ impl Editor {
                     wrap: self.wrap_indent(),
                     interaction: None,
                 };
-                div()
-                    .cursor(CursorStyle::Arrow)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
-                    .into_any_element()
+                read_only(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
             }
             Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this, cx),
         };
@@ -264,12 +274,7 @@ impl Editor {
             }
             None => label,
         };
-        div()
-            .cursor(CursorStyle::Arrow)
-            // A click on a label is for its buttons, not for placing the cursor.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(label)
-            .into_any_element()
+        read_only(label)
     }
 
     /// Buttons that show hidden lines from the top, from the bottom, or all of them, then how
@@ -337,6 +342,15 @@ impl Editor {
             }))
             .into_any_element()
     }
+}
+
+/// A `row` that a click doesn't place the cursor on.
+fn read_only(row: impl IntoElement) -> AnyElement {
+    div()
+        .cursor(CursorStyle::Arrow)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(row)
+        .into_any_element()
 }
 
 /// Wavy underlines under the problems on a line, as disjoint ranges of its text. Where problems

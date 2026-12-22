@@ -76,6 +76,10 @@ result is the file's own document and stays editable. The editor lines the three
 row, by diffing each side against the merged text as taking that side everywhere leaves it,
 and shows a conflict as a band the cursor steps over.
 
+In both layouts a side's lines in a conflict are marked against what both sides started from,
+which `open_conflict_sides` reads as a second document. Git has none when both sides added the
+file, and then nothing is marked.
+
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
 the first time a document there selects it, if its repository is trusted. `trusted.toml` in the

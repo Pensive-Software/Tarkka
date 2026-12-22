@@ -31,9 +31,8 @@ pub(crate) struct FakeWorktree {
     pub base: Option<Base>,
     pub upstream: Option<Upstream>,
     pub in_progress: Option<InProgress>,
-    /// Files with a conflict left to resolve, until they're staged or unstaged, each as the
-    /// branch coming in has it. HEAD has ours.
-    pub conflicts: Tree,
+    /// Files with a conflict left to resolve, until they're staged or unstaged.
+    pub conflicts: BTreeMap<PathBuf, ConflictStages>,
     /// The files as the branch had them before the rebase left to finish, which aborting it
     /// brings back.
     pub before_rebase: Option<Tree>,
@@ -43,6 +42,14 @@ pub(crate) struct FakeWorktree {
     pub ignored_folders: Vec<PathBuf>,
     /// Line counts and symbols for files whose versions are the ones they describe.
     pub described: Vec<Described>,
+}
+
+/// What the index keeps of a conflicted file besides ours, which HEAD has.
+#[derive(Debug)]
+pub(crate) struct ConflictStages {
+    /// What both sides started from.
+    pub base: Version,
+    pub theirs: Version,
 }
 
 /// A commit, with each of its files' old and new versions in the order it lists them.
@@ -234,8 +241,8 @@ impl FakeWorktree {
 
     /// Deletes the file at `path` from the disk and the index, which resolves its conflict.
     pub fn delete(&mut self, path: &Path) -> Result<()> {
-        let known = [&self.disk, &self.index, &self.conflicts];
-        if known.iter().all(|tree| !tree.contains_key(path)) {
+        let known = [&self.disk, &self.index];
+        if known.iter().all(|tree| !tree.contains_key(path)) && !self.conflicts.contains_key(path) {
             bail!("pathspec '{}' did not match any files", path.display());
         }
         self.disk.remove(path);
