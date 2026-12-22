@@ -177,7 +177,7 @@ impl RenderOnce for AnswerButtons {
             .border_color(outline)
             .rounded(density.radius_sm)
             .overflow_hidden()
-            .bg(colors.button_secondary)
+            .bg(colors.surface_raised)
             .child(left)
             .child(right.border_l_1().border_color(outline));
         let word = self.answer.map(|answer| {

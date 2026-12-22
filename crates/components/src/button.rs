@@ -47,7 +47,7 @@ impl ButtonStyle {
                 hint: colors.text_disabled,
             },
             ButtonStyle::Secondary => Tone {
-                fill: colors.button_secondary,
+                fill: colors.surface_raised,
                 hover: colors.surface_selected,
                 border: colors.border_subtle,
                 label: colors.text,
@@ -55,7 +55,7 @@ impl ButtonStyle {
                 hint: colors.text_faint,
             },
             ButtonStyle::Outline => Tone {
-                fill: colors.button_secondary,
+                fill: colors.surface_raised,
                 hover: colors.surface_selected,
                 border: colors.text_muted,
                 label: colors.text_strong,
@@ -68,7 +68,7 @@ impl ButtonStyle {
                 border: colors.accent_solid,
                 label: colors.accent_label,
                 divider: colors.accent_border,
-                hint: colors.accent_hint,
+                hint: colors.accent_label,
             },
             ButtonStyle::Tinted => Tone {
                 fill: colors.accent_tint,
@@ -87,7 +87,7 @@ impl ButtonStyle {
                 hint: colors.text_faint,
             },
             ButtonStyle::Danger => Tone {
-                fill: colors.button_secondary,
+                fill: colors.surface_raised,
                 hover: colors.surface_selected,
                 border: colors.error_outline,
                 label: colors.diff_removed,

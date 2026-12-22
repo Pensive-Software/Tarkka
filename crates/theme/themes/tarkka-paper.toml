@@ -25,9 +25,7 @@ purple = "#77357f"
 
 [colors]
 shadow = "#3b2a1448"
-comment_stripe = "#e5d5b3"
 border_focus = "#3b2a14"
-diff_line_number = "#ab976f"
 button_primary = "gray_11"
 diff_added = "#3f6a1c"
 diff_removed = "#a3361f"

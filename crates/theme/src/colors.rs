@@ -15,14 +15,10 @@ pub struct ThemeColors {
     pub surface_app: Hsla,
     /// Sidebar, headers and status bar.
     pub surface_panel: Hsla,
-    /// Menus, inputs and row hover.
+    /// Menus, inputs, row hover and the fill of most buttons.
     pub surface_raised: Hsla,
     /// The selected file or commit.
     pub surface_selected: Hsla,
-    /// Every other row of a list whose rows are hard to tell apart.
-    pub row_stripe: Hsla,
-    /// Every other comment, whose rows are taller and less alike than a table's, so it's stronger.
-    pub comment_stripe: Hsla,
     /// The drop shadow under floating surfaces. Each `Shadow` size scales its alpha.
     pub shadow: Hsla,
     /// The shadow around the window, where Tarkka draws the window's frame.
@@ -38,8 +34,6 @@ pub struct ThemeColors {
     pub border_subtle: Hsla,
     /// Panel edges and inputs.
     pub border: Hsla,
-    /// The edges of what stands out from the page around it, such as its bars and titles.
-    pub border_strong: Hsla,
     /// The keyboard focus ring.
     pub border_focus: Hsla,
 
@@ -51,16 +45,12 @@ pub struct ThemeColors {
     pub text_muted: Hsla,
     /// SHAs, hunk headers and hints.
     pub text_faint: Hsla,
-    /// Disabled text only. Below the 4.5:1 contrast minimum, which disabled text is exempt from.
+    /// Disabled text, which is exempt from the 4.5:1 contrast minimum, and the line numbers of
+    /// unchanged lines, which stay below it so the colored ones of changed lines stand out.
     pub text_disabled: Hsla,
-    /// Line numbers of unchanged lines. Below 4.5:1 on purpose, so the colored numbers of changed
-    /// lines stand out.
-    pub diff_line_number: Hsla,
 
     /// The default action's fill. Its label uses `surface_app`.
     pub button_primary: Hsla,
-    /// Every other button's fill. Its label uses `text`.
-    pub button_secondary: Hsla,
     /// The outline a switch keeps on and off, between `border` and `text_disabled`.
     pub control_outline: Hsla,
     /// The edges of a success toast or tooltip, drawn over its fill.
@@ -84,8 +74,6 @@ pub struct ThemeColors {
     pub diff_added_word: Hsla,
     /// The fill behind the words that changed in a removed line.
     pub diff_removed_word: Hsla,
-    /// The fold between changes, which hides the unchanged lines.
-    pub fold_fill: Hsla,
     /// The label over each side of a conflict.
     pub conflict_fill: Hsla,
 
@@ -100,11 +88,9 @@ pub struct ThemeColors {
     pub accent_solid: Hsla,
     /// The accent button when hovered or pressed.
     pub accent_solid_hover: Hsla,
-    /// The accent button's label.
+    /// The accent button's label and shortcut hint.
     pub accent_label: Hsla,
-    /// The accent button's shortcut hint, beside its label.
-    pub accent_hint: Hsla,
-    /// The tinted button's fill.
+    /// The tinted button's fill, and the fold between changes.
     pub accent_tint: Hsla,
     /// The tinted button when hovered or pressed.
     pub accent_tint_hover: Hsla,
@@ -182,8 +168,6 @@ impl ThemeColors {
             role("Surfaces", "surface_panel", self.surface_panel),
             role("Surfaces", "surface_raised", self.surface_raised),
             role("Surfaces", "surface_selected", self.surface_selected),
-            role("Surfaces", "row_stripe", self.row_stripe),
-            role("Surfaces", "comment_stripe", self.comment_stripe),
             role("Surfaces", "shadow", self.shadow),
             role("Surfaces", "window_shadow", self.window_shadow),
             role("Surfaces", "scrim", self.scrim),
@@ -191,16 +175,13 @@ impl ThemeColors {
             role("Surfaces", "find_match", self.find_match),
             role("Borders", "border_subtle", self.border_subtle),
             role("Borders", "border", self.border),
-            role("Borders", "border_strong", self.border_strong),
             role("Borders", "border_focus", self.border_focus),
             role("Text", "text_strong", self.text_strong),
             role("Text", "text", self.text),
             role("Text", "text_muted", self.text_muted),
             role("Text", "text_faint", self.text_faint),
             role("Text", "text_disabled", self.text_disabled),
-            role("Text", "diff_line_number", self.diff_line_number),
             role("Controls", "button_primary", self.button_primary),
-            role("Controls", "button_secondary", self.button_secondary),
             role("Controls", "control_outline", self.control_outline),
             role("Controls", "success_outline", self.success_outline),
             role("Controls", "warning_outline", self.warning_outline),
@@ -212,7 +193,6 @@ impl ThemeColors {
             role("Diff", "diff_removed_line", self.diff_removed_line),
             role("Diff", "diff_added_word", self.diff_added_word),
             role("Diff", "diff_removed_word", self.diff_removed_word),
-            role("Diff", "fold_fill", self.fold_fill),
             role("Diff", "conflict_fill", self.conflict_fill),
         ];
         roles.extend(self.syntax.roles());
@@ -222,7 +202,6 @@ impl ThemeColors {
             role("Accent", "accent_solid", self.accent_solid),
             role("Accent", "accent_solid_hover", self.accent_solid_hover),
             role("Accent", "accent_label", self.accent_label),
-            role("Accent", "accent_hint", self.accent_hint),
             role("Accent", "accent_tint", self.accent_tint),
             role("Accent", "accent_tint_hover", self.accent_tint_hover),
             role("Accent", "accent_fg", self.accent_fg),
@@ -339,7 +318,7 @@ impl SyntaxColors {
 }
 
 /// `color` at `opacity` of its own alpha, for a strength a setting decides or `0.` for the clear end
-/// of a fade. Any other color worked out from a role belongs in a theme file, as a role of its own.
+/// of a fade. Any other color worked out from a role belongs in a theme file.
 #[expect(
     clippy::disallowed_methods,
     reason = "this is the one way around the rule, for strengths themes don't decide"

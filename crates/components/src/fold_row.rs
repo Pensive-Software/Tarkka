@@ -95,7 +95,7 @@ impl RenderOnce for FoldRow {
             .h(density.row_height + dp(4.))
             .my(MARGIN)
             .px_2()
-            .bg(colors.fold_fill)
+            .bg(colors.accent_tint)
             .map(|band| match self.quiet {
                 true => band.text_color(colors.text_muted),
                 false => band

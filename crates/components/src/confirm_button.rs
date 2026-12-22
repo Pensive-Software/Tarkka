@@ -153,11 +153,11 @@ impl RenderOnce for ConfirmButton {
         let colors = &cx.theme().colors;
         let icon_rest = (self.icon_color)(colors);
         let fill_rest = match self.bordered {
-            true => colors.button_secondary,
-            false => faded(colors.button_secondary, 0.),
+            true => colors.surface_raised,
+            false => faded(colors.surface_raised, 0.),
         };
         let paint = move |red: bool| match red {
-            true => (colors.diff_removed, colors.button_secondary),
+            true => (colors.diff_removed, colors.surface_raised),
             false => (icon_rest, fill_rest),
         };
         let ((icon_from, fill_from), (icon_to, fill_to)) = (paint(turn.from), paint(turn.to));

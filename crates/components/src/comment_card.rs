@@ -194,7 +194,7 @@ impl RenderOnce for CommentCard {
                 .gap(GAP)
                 .px(PADDING_X)
                 .py(PADDING_Y)
-                .when(stripe, |row| row.bg(colors.comment_stripe))
+                .when(stripe, |row| row.bg(colors.surface_raised))
                 .child(author(said.author, stripe, cx))
                 .child(div().flex_1().min_w_0().child(text))
                 .children(changes.take())
@@ -243,7 +243,7 @@ impl RenderOnce for CommentCard {
 /// The name before what someone said.
 pub(crate) fn author(name: SharedString, stripe: bool, cx: &App) -> impl IntoElement + use<> {
     let background: ColorRole = match stripe {
-        true => |colors| colors.comment_stripe,
+        true => |colors| colors.surface_raised,
         false => |colors| colors.surface_app,
     };
     div()
