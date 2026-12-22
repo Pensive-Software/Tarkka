@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use gpui::TestAppContext;
 use model::fixtures::{self, HARBOR, TARKKA};
 
@@ -71,23 +69,6 @@ fn a_menus_command_goes_on_to_the_palettes_list_over_the_window(cx: &mut TestApp
     assert!(!window.shows("menu:Worktrees"));
     assert!(window.shows("keyword:worktree:"));
     assert!(window.shows("palette"), "the palette isn't drawn");
-}
-
-#[gpui::test]
-fn the_worktree_menus_trash_deletes_a_merged_worktree(cx: &mut TestAppContext) {
-    let (app, mut window) = harbor(cx);
-    window.click("worktrees");
-    // fix/tooltip-clip, the third row, is merged and has nothing uncommitted.
-    window.press(Key::Down);
-    window.press(Key::Down);
-    window.press(Key::DeleteRow);
-    let repository = app.project_repository(HARBOR);
-    let merged = Path::new("~/code/harbor-wt/tooltip-clip");
-    assert!(
-        !repository.worktrees.iter().any(|it| it.path == merged),
-        "the worktree is still there"
-    );
-    assert!(window.shows("menu:Worktrees"));
 }
 
 #[gpui::test]

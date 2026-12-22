@@ -355,6 +355,16 @@ impl Projects {
         self.read_files(worktree, cx).detach();
     }
 
+    /// Reads the project's worktrees and branches again, and what the base lacks of each branch.
+    /// Each failure is reported.
+    pub fn read_worktrees(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        // Reading the repository counts them again once they've been counted.
+        if self.unmerged(project).is_none() {
+            self.read_unmerged(project, cx).detach();
+        }
+        self.read_repository(project, cx).detach();
+    }
+
     /// Reads the project's worktrees, branches and identity again, so a repository put where it
     /// was stops being trusted. Unlike [`Self::open`], this leaves when it was last opened alone.
     fn read_repository(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Task<Result<()>> {

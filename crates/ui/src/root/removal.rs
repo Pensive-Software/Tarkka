@@ -26,7 +26,8 @@ impl Tarkka {
     }
 
     /// Deletes the worktree or branch, losing work only as `loss` accepts. An untrusted
-    /// repository asks for trust first, since Tarkka only reads it.
+    /// repository asks for trust first, since Tarkka only reads it, and then opens the list again
+    /// to show it going.
     pub(super) fn delete(
         &mut self,
         deletion: Deletion,
@@ -37,7 +38,10 @@ impl Tarkka {
         let project = deletion.project;
         if self.projects.read(cx).trusts(project) != Some(true) {
             self.close_palette(window, cx);
-            self.ask_trust(window, cx);
+            self.ask_trust_to(project, window, cx, move |this, window, cx| {
+                this.show_palette(window, cx);
+                this.delete(deletion, loss, window, cx)
+            });
             return;
         }
         let Some(from) = self.worktree_for_git(project, cx) else {

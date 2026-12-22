@@ -21,7 +21,8 @@ pub enum Target {
 pub struct Deletion {
     pub project: ProjectId,
     pub target: Target,
-    /// What deleting it discards, which its trash asks about first. `None` discards nothing.
+    /// The uncommitted files and unmerged commits deleting it discards, which its trash's tooltip
+    /// says while it asks. `None` when there are none.
     pub loses: Option<SharedString>,
 }
 
