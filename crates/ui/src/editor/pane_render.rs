@@ -2,8 +2,8 @@
 //! show, and what each of the result's rows draws beside it.
 
 use components::{
-    AnswerBar, AnswerButtons, ConflictEdge, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads,
-    PaneRow, ResultBar,
+    AnswerBar, AnswerButtons, ClosedConflict, ClosedPanes, ConflictEdge, CrossingLine, DiffRow,
+    IconName, LineKind, Opening, Pane, PaneGap, PaneHeads, PaneRow, ResultBar,
 };
 use gpui::{
     AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, prelude::*,
@@ -14,7 +14,8 @@ use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
 
 use super::{
     CATEGORY, Editor,
-    pane_view::{Crossing, Landing},
+    line::LineElement,
+    pane_view::Landing,
     panes::{InBand, SideCell},
     read_only::Look,
     render::read_only,
@@ -47,8 +48,32 @@ pub(crate) static CONFLICT_LAYOUT: Setting<ConflictLayout> = Setting {
     }),
 };
 
+/// How the three panes show a result that nothing has gone into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmptyResult {
+    /// As a line, which opens as lines go in. Each pane is as tall as its own lines.
+    Closed,
+    /// As room as tall as the sides, so lines stay level across the panes.
+    Open,
+}
+
+pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
+    key: "editor.empty_result",
+    name: "Empty result",
+    description: "In the panes, Closed shuts a conflict's result to a line until a side goes in. \
+                  Open keeps it as tall as the sides, so lines stay level across the panes",
+    default: EmptyResult::Closed,
+    control: Control::Segmented(|_, _| {
+        vec![
+            Choice::new(EmptyResult::Closed, "Closed"),
+            Choice::new(EmptyResult::Open, "Open"),
+        ]
+    }),
+};
+
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 1] = [&CONFLICT_LAYOUT];
+    let settings: [&'static dyn AnySetting; 2] = [&CONFLICT_LAYOUT, &EMPTY_RESULT];
     Settings::declare(Page::new(&CATEGORY, "Conflicts"), settings, cx);
 }
 
@@ -58,6 +83,11 @@ fn pane(side: ConflictSide) -> Pane {
         ConflictSide::Theirs => Pane::Theirs,
         _ => Pane::Ours,
     }
+}
+
+/// A line of the result that isn't in the text yet, or is on its way there.
+fn result_line(line: LineElement) -> DiffRow {
+    DiffRow::new(LineKind::Context, None, line).narrow(true)
 }
 
 impl Editor {
@@ -127,6 +157,109 @@ impl Editor {
         }
     }
 
+    /// Follows whether the panes close over an empty result, which changes how tall rows are.
+    pub(super) fn follow_empty_result(&mut self, cx: &App) {
+        let closes =
+            self.shows_panes() && EMPTY_RESULT.get_in(self.scope, cx) == EmptyResult::Closed;
+        if self.panes.closes != closes {
+            self.panes.closes = closes;
+            self.list.remeasure();
+        }
+    }
+
+    /// The panes over the list's rows, when they close over an empty result.
+    pub(super) fn render_closed_panes(&self, this: &WeakEntity<Self>) -> Option<ClosedPanes> {
+        if !self.panes.closes {
+            return None;
+        }
+        let conflicts = self.panes.bands().iter().enumerate().map(|(nth, rows)| {
+            let [ours, theirs] = SIDES.map(|side| self.conflicts.answer(nth, side));
+            let [our_lines, their_lines] = self.panes.shown_lines(nth);
+            ClosedConflict {
+                rows: rows.clone(),
+                lines: [our_lines, self.result_lines(nth), their_lines],
+                answers: [ours, self.conflicts.outcome(nth), theirs],
+            }
+        });
+        let opening = self.panes.opening().map(|(nth, from, landing)| {
+            let first = self.panes.bands()[landing.conflict].start + 1;
+            let lines = self.panes.crossings().into_iter().map(|crossing| {
+                let this = this.clone();
+                CrossingLine {
+                    from: first + crossing.starts,
+                    to: first + crossing.lands,
+                    line: Box::new(move |window, cx| {
+                        let line = this.upgrade().and_then(|editor| {
+                            let (editor, cx) = (editor.read(cx), &*cx);
+                            let text = editor.conflicts.unsettled();
+                            let look = Look::Plain;
+                            editor.conflict_line(text, crossing.line, from, look, window, cx)
+                        });
+                        div().children(line.map(result_line)).into_any_element()
+                    }),
+                }
+            });
+            Opening {
+                nth,
+                conflict: landing.conflict,
+                from: pane(from),
+                lines: lines.collect(),
+            }
+        });
+        let this = this.clone();
+        let cell = move |row, pane, window: &mut Window, cx: &mut App| {
+            let editor = this.upgrade()?;
+            editor.read(cx).closed_cell(row, pane, &this, window, cx)
+        };
+        let state = self.panes.closed.clone();
+        let panes = ClosedPanes::new(self.list.clone(), state, conflicts.collect(), cell);
+        Some(panes.opening(opening))
+    }
+
+    /// What the `index`th row has in a pane, by where the pane is from the left. None where it has
+    /// nothing in a conflict, which the pane then closes over.
+    pub(super) fn closed_cell(
+        &self,
+        index: usize,
+        pane: usize,
+        this: &WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (row, [ours, theirs]) = self.panes.row(index)?;
+        let (cell, side) = match pane {
+            0 => (ours, ConflictSide::Ours),
+            2 => (theirs, ConflictSide::Theirs),
+            _ => {
+                let empty = match row {
+                    Row::Bar { .. } => true,
+                    Row::Band { conflict, nth } => *nth >= self.result_lines(*conflict),
+                    _ => false,
+                };
+                return (!empty).then(|| self.render_center(index, this, window, cx));
+            }
+        };
+        let empty = matches!(row, Row::Band { .. } | Row::Line { .. })
+            && cell == SideCell::Gap
+            && self.panes.in_band(index).is_some();
+        (!empty).then(|| self.render_side(index, cell, side, this, window, cx))
+    }
+
+    /// How many lines the result shows in the `conflict`th that shows: what it left once it's
+    /// settled, and until then those of the side accepted first.
+    fn result_lines(&self, conflict: usize) -> usize {
+        let Some(framed) = self.conflicts.framed().get(conflict) else {
+            return 0;
+        };
+        match framed.landed {
+            Some(_) => framed.lines.len(),
+            None => {
+                let first = self.conflicts.accepted(conflict).next();
+                first.map_or(0, |side| framed.conflict.side(side).len())
+            }
+        }
+    }
+
     /// Shows the lines `from` a side crossing into the result, where they land at `to`. Nothing
     /// moves outside the three panes, where a side's lines are already in the file.
     pub(super) fn slide(&mut self, from: ConflictSide, to: Landing, cx: &mut Context<Self>) {
@@ -168,19 +301,10 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let Some((row, [ours, theirs])) = self.panes.row(index) else {
+        let Some((_, [ours, theirs])) = self.panes.row(index) else {
             return center;
         };
-        let deleted = self.deleted_side(cx);
-        let side = |cell, side| match row {
-            _ if deleted == Some(side) && index == 0 => self.render_deleted_note(side, cx),
-            Row::Bar { conflict } => {
-                let answer = self.conflicts.answer(*conflict, side);
-                let buttons = self.answer_buttons(*conflict, side, this);
-                read_only(AnswerBar::new(pane(side), answer, buttons))
-            }
-            _ => self.render_side_cell(index, cell, side, window, cx),
-        };
+        let side = |cell, side| self.render_side(index, cell, side, this, window, cx);
         let panes_row = PaneRow::new(
             side(ours, ConflictSide::Ours),
             center,
@@ -194,10 +318,10 @@ impl Editor {
         // it lands.
         let crossing = self.panes.crossing(index).and_then(|crossing| {
             let text = self.conflicts.unsettled();
-            let Crossing { from, line, up, .. } = crossing;
-            let line = self.conflict_line(text, line, from, Look::Plain, window, cx)?;
-            let id = ElementId::Name(format!("slide-{}-{index}", crossing.slide).into());
-            Some((id, pane(from), up, line))
+            let (nth, from, _) = self.panes.opening()?;
+            let line = self.conflict_line(text, crossing.line, from, Look::Plain, window, cx)?;
+            let id = ElementId::Name(format!("slide-{nth}-{index}").into());
+            Some((id, pane(from), crossing.up(), line))
         });
         panes_row
             .awaits(self.panes.awaits(index))
@@ -229,13 +353,10 @@ impl Editor {
             });
             std::array::from_fn(|_| panes.next().flatten())
         };
-        let taken = self.conflicts.accepted(conflict).next().map(|side| {
-            let framed = self.conflicts.framed().get(conflict);
-            framed.map_or(0, |framed| framed.conflict.side(side).len())
-        });
+        let taken = self.conflicts.accepted(conflict).next().is_some();
         let result = match outcome {
             Some(_) => last,
-            None => taken == Some(down),
+            None => taken && down == self.result_lines(conflict),
         };
         row.edges(
             edges("top", [down == 0; 3]),
@@ -262,6 +383,27 @@ impl Editor {
                 this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
                     .ok();
             })
+    }
+
+    /// What ours or theirs shows on the `index`th row, whose line there is `cell`.
+    fn render_side(
+        &self,
+        index: usize,
+        cell: SideCell,
+        side: ConflictSide,
+        this: &WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        if index == 0 && self.deleted_side(cx) == Some(side) {
+            return self.render_deleted_note(side, cx);
+        }
+        let Some((Row::Bar { conflict }, _)) = self.panes.row(index) else {
+            return self.render_side_cell(index, cell, side, window, cx);
+        };
+        let answer = self.conflicts.answer(*conflict, side);
+        let buttons = self.answer_buttons(*conflict, side, this);
+        read_only(AnswerBar::new(pane(side), answer, buttons))
     }
 
     /// What ours or theirs shows on the `index`th row: its line there, if it has one.
@@ -325,7 +467,7 @@ impl Editor {
             self.conflict_line(text, line, side, Look::Plain, window, cx)
         });
         match line {
-            Some(line) => read_only(DiffRow::new(LineKind::Context, None, line).narrow(true)),
+            Some(line) => read_only(result_line(line)),
             None => PaneGap.into_any_element(),
         }
     }

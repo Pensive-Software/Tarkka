@@ -97,6 +97,9 @@ impl Editor {
 
     /// The rows in the viewport.
     fn visible_rows(&self) -> Range<usize> {
+        if self.panes.closes {
+            return self.panes.closed.rows();
+        }
         let start = self.list.logical_scroll_top().item_ix.min(self.rows.len());
         let bottom = self.list.viewport_bounds().bottom();
         let end = (start..self.rows.len())

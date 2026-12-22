@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use components::{
-    Button, ButtonGroup, ButtonStyle, ConflictEdge, ConflictEnd, DiffRow, IconName, LineKind,
-    PaneGap, SideLabel,
+    Button, ButtonGroup, ButtonStyle, ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, IconName,
+    LineKind, PaneGap, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -43,6 +43,22 @@ struct TextStyle {
 
 impl Editor {
     fn render_row(
+        &self,
+        index: usize,
+        this: &WeakEntity<Self>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        if self.panes.closes {
+            let cells = [0, 1, 2].map(|pane| self.closed_cell(index, pane, this, window, cx));
+            return ClosedPanes::measured_row(cells).into_any_element();
+        }
+        let center = self.render_center(index, this, window, cx);
+        self.beside_sides(index, center, this, window, cx)
+    }
+
+    /// The `index`th row by itself, which the three panes put the sides beside.
+    pub(super) fn render_center(
         &self,
         index: usize,
         this: &WeakEntity<Self>,
@@ -168,7 +184,7 @@ impl Editor {
                 )
                 .into_any_element()
         };
-        let center = match row.clone() {
+        match row.clone() {
             Row::Line { line, added, pair } => {
                 let kind = if added && marks {
                     LineKind::Added
@@ -264,8 +280,7 @@ impl Editor {
                 read_only(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
             }
             Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this, cx),
-        };
-        self.beside_sides(index, center, this, window, cx)
+        }
     }
 
     /// Whose side of a conflict the lines under it are and what Git calls it, then the buttons
@@ -484,6 +499,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_width(window, cx);
         self.follow_wrap(cx);
+        self.follow_empty_result(cx);
         let heads = self.render_pane_heads(cx);
         // Lines record where they're painted this frame.
         self.layouts.borrow_mut().clear();
@@ -491,6 +507,7 @@ impl Render for Editor {
         let code = cx.density().code;
         let rows = cx.entity().downgrade();
         let syntax = rows.clone();
+        let closed_panes = self.render_closed_panes(&rows);
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
         let editor = div()
@@ -550,15 +567,20 @@ impl Render for Editor {
             .whitespace_nowrap()
             .children(heads)
             .child(
-                div().flex_1().min_h_0().child(
-                    list(self.list.clone(), move |index, window, cx| {
-                        let Some(editor) = rows.upgrade() else {
-                            return div().into_any_element();
-                        };
-                        editor.read(cx).render_row(index, &rows, window, cx)
-                    })
-                    .size_full(),
-                ),
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(self.list.clone(), move |index, window, cx| {
+                            let Some(editor) = rows.upgrade() else {
+                                return div().into_any_element();
+                            };
+                            editor.read(cx).render_row(index, &rows, window, cx)
+                        })
+                        .size_full(),
+                    )
+                    .children(closed_panes),
             )
             .child(
                 self.scroll

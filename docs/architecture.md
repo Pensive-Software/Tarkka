@@ -83,6 +83,12 @@ result is the file's own document and stays editable. The editor lines the three
 row, by diffing each side against the merged text as taking that side everywhere leaves it,
 and shows a conflict as a bar over a band, which the cursor steps over until it's settled.
 
+The panes share one list of rows. Where the empty result closes to a line, the panes stop being
+level, so `components::ClosedPanes` draws them over that list, which then only scrolls and
+measures. They're level at a row a third of the way down the view, and each pane goes its own
+way from there. A row never takes more room in a pane than in the list, so a row the list
+scrolls into view is in view in every pane.
+
 In both layouts a side's lines in a conflict are marked against what both sides started from,
 which `open_conflict_sides` reads as a second document. Git has none when both sides added the
 file, and then nothing is marked.
