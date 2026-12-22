@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use components::{CommentRow, CommentTitle, Said, draw_again};
+use components::{CommentRow, CommentTitle, Said, SmoothScroll, draw_again};
 use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*};
 use theme::{Density, dp};
 
@@ -17,7 +17,7 @@ use super::{
     },
     CommentsList,
 };
-use crate::{smooth_scroll::SmoothScroll, view_callback};
+use crate::view_callback;
 
 const REVEAL: Duration = Duration::from_millis(150);
 

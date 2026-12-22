@@ -8,7 +8,8 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 |---|---|---|
 | `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
 | `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `model`, `settings`, `theme` |
-| `components` | Stateless building blocks that render from props and the theme. | `theme` |
+| `components` | Stateless building blocks that render from props and the theme. | `markdown`, `settings`, `theme` |
+| `markdown` | Reads markdown into blocks of styled text for `components` to draw: comments and descriptions as GitHub reads them, and documentation. | |
 | `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
 | `text` | Immutable Rope snapshots, source stamps, validated byte coordinates and ordered edit records. No I/O or mutable document owner. | |
 | `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and the Tree-sitter engine runs grammars supplied by `grammars` on desktop builds. | `text` |
@@ -23,7 +24,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
 | `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text`, `language` and `grammars` also depends on `gpui`.
+Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text`, `language`, `grammars` and `markdown` also depends on `gpui`.
 
 `language` offers Tree-sitter syntax for its languages, but the grammars come from whoever calls `language::install_grammars`. `tarkka` installs every bundled grammar with `grammars::install()` at startup, and so does `render_mocks`. Other test binaries install only the few they use, with `language::grammar_lookup!`. Where none is installed, those languages show as plain text.
 

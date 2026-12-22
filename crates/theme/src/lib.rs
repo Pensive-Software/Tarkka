@@ -16,7 +16,7 @@ pub use appearance::{
     APPEARANCE, THEME, ThemeCopy, WindowTheme, apply, copy_of_theme, install, rem_size, reset_zoom,
     set_size, step_zoom, theme_name, use_theme,
 };
-pub use colors::{ColorRole, Role, SyntaxColors, ThemeColors, faded, program_color};
+pub use colors::{ColorRole, Role, SyntaxColors, SyntaxRole, ThemeColors, faded, program_color};
 pub use density::{Density, DensityPreset, IconSize, TextRole, TextSize, Typeset};
 pub use dp::{CARET, Dp, HAIRLINE, dp};
 pub use fonts::{ThemeFonts, ThemeFontsRefinement};

@@ -27,7 +27,7 @@ mod writing;
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
-use components::{Button, FadeText, draw_again};
+use components::{Button, FadeText, SmoothScroll, draw_again};
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Subscription, Task,
     Window, actions, canvas, div, prelude::*, relative,
@@ -51,7 +51,6 @@ use self::{
 pub(crate) use self::{page_file::ReadFile, subject::Subject};
 use crate::{
     PANEL, key_binding,
-    smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
 };

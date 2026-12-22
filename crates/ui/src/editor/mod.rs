@@ -35,6 +35,7 @@ mod wrap;
 
 use std::ops::Range;
 
+use components::SmoothScroll;
 use conflicts::Conflicts;
 use given::Given;
 use gpui::{
@@ -62,7 +63,6 @@ pub(crate) use wrap::{Wrap, code_style, declare_settings as declare_wrap_setting
 
 use crate::{
     list_splice::splice_changed,
-    smooth_scroll::SmoothScroll,
     text_editing::{Selection, TextEditing, movement},
 };
 

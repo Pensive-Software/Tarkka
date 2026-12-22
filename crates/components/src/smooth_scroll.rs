@@ -6,22 +6,24 @@
 
 use std::{cell::Cell, rc::Rc, time::Duration};
 
-use components::each_frame;
 use gpui::{
-    App, Context, DispatchPhase, Div, EntityId, HitboxBehavior, ListState, Pixels, ScrollEvent,
-    ScrollHandle, Stateful, UniformListScrollHandle, Window, canvas, point, prelude::*,
+    App, Context, DispatchPhase, Div, EntityId, HitboxBehavior, ListState, Modifiers, Pixels,
+    Point, ScrollEvent, ScrollHandle, Stateful, UniformListScrollHandle, Window, canvas, point,
+    prelude::*,
 };
 use settings::{AnySetting, Control, Page, Setting, Settings};
 use theme::{Dp, dp};
 use web_time::Instant;
 
+use crate::each_frame;
+
 /// How long a wheel notch takes to glide.
-pub(crate) const WHEEL_GLIDE: Duration = Duration::from_millis(150);
+pub const WHEEL_GLIDE: Duration = Duration::from_millis(150);
 /// How far a line of wheel scrolling goes, as in Chrome: a notch reports three lines, by the
 /// system's default, and moves the page 100 pixels at 100% zoom.
-pub(crate) const WHEEL_LINE: Dp = dp(100. / 3.);
+pub const WHEEL_LINE: Dp = dp(100. / 3.);
 
-pub(crate) static SMOOTH: Setting<bool> = Setting {
+pub static SMOOTH: Setting<bool> = Setting {
     key: "scrolling.smooth",
     name: "Smooth scrolling",
     description: "Each wheel notch glides the page instead of jumping it",
@@ -29,22 +31,27 @@ pub(crate) static SMOOTH: Setting<bool> = Setting {
     control: Control::Toggle,
 };
 
-pub(crate) fn declare_settings(cx: &mut App) {
+pub fn declare_scroll_settings(cx: &mut App) {
     let page = Page::new(&theme::APPEARANCE, "Scrolling");
     Settings::declare(page, [&SMOOTH as &dyn AnySetting], cx);
 }
 
-/// Something that scrolls up and down, whose offset runs from zero at the top down to minus the
+/// Something that scrolls one way, whose position runs from zero at its start down to minus the
 /// most it can scroll.
-pub(crate) trait Scrollable: Clone + 'static {
-    fn top(&self) -> Pixels;
+pub trait Scrollable: Clone + 'static {
+    fn position(&self) -> Pixels;
     /// How far the content can scroll, as a positive distance.
     fn most(&self) -> Pixels;
-    fn set_top(&self, top: Pixels);
+    fn set_position(&self, position: Pixels);
+    /// How far a wheel event that moved by `delta` moves it.
+    fn wheeled(&self, delta: Point<Pixels>, _: Modifiers) -> Pixels {
+        delta.y
+    }
 }
 
+/// Up and down.
 impl Scrollable for ScrollHandle {
-    fn top(&self) -> Pixels {
+    fn position(&self) -> Pixels {
         self.offset().y
     }
 
@@ -52,14 +59,14 @@ impl Scrollable for ScrollHandle {
         self.max_offset().y
     }
 
-    fn set_top(&self, top: Pixels) {
+    fn set_position(&self, top: Pixels) {
         self.set_offset(point(self.offset().x, top));
     }
 }
 
 /// A list measures its rows as it draws them, so how far it can scroll grows as it does.
 impl Scrollable for ListState {
-    fn top(&self) -> Pixels {
+    fn position(&self) -> Pixels {
         self.scroll_px_offset_for_scrollbar().y
     }
 
@@ -67,8 +74,37 @@ impl Scrollable for ListState {
         self.max_offset_for_scrollbar().y
     }
 
-    fn set_top(&self, top: Pixels) {
+    fn set_position(&self, top: Pixels) {
         self.set_offset_from_scrollbar(point(Pixels::ZERO, top));
+    }
+}
+
+/// Scrolls a handle left and right, by a wheel that goes that way or one with Shift held.
+#[derive(Clone)]
+pub(crate) struct Sideways(pub ScrollHandle);
+
+impl Scrollable for Sideways {
+    fn position(&self) -> Pixels {
+        self.0.offset().x
+    }
+
+    fn most(&self) -> Pixels {
+        self.0.max_offset().x
+    }
+
+    fn set_position(&self, left: Pixels) {
+        self.0.set_offset(point(left, self.0.offset().y));
+    }
+
+    fn wheeled(&self, delta: Point<Pixels>, modifiers: Modifiers) -> Pixels {
+        // Some systems turn a wheel sideways themselves while Shift is held.
+        if modifiers.shift && delta.x == Pixels::ZERO {
+            delta.y
+        } else if delta.x.abs() > delta.y.abs() {
+            delta.x
+        } else {
+            Pixels::ZERO
+        }
     }
 }
 
@@ -95,7 +131,13 @@ struct Inner<T> {
 
 /// Moves `T` smoothly. Clones share the scroll, so a listener can hold one.
 #[derive(Clone)]
-pub(crate) struct SmoothScroll<T: Scrollable = ScrollHandle>(Rc<Inner<T>>);
+pub struct SmoothScroll<T: Scrollable = ScrollHandle>(Rc<Inner<T>>);
+
+impl Default for SmoothScroll {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SmoothScroll {
     pub fn new() -> Self {
@@ -131,12 +173,27 @@ impl<T: Scrollable> SmoothScroll<T> {
         }))
     }
 
+    pub(crate) fn target(&self) -> &T {
+        &self.0.target
+    }
+
+    /// Whether a wheel event would move it, if it isn't at its end.
+    pub(crate) fn takes(&self, event: &ScrollEvent, window: &Window) -> bool {
+        self.0.target.most() > Pixels::ZERO && self.wheeled(event, window) != Pixels::ZERO
+    }
+
+    fn wheeled(&self, event: &ScrollEvent, window: &Window) -> Pixels {
+        let line = WHEEL_LINE.to_pixels(window.rem_size());
+        let delta = event.delta.pixel_delta(line);
+        self.0.target.wheeled(delta, event.modifiers)
+    }
+
     /// Whether a glide is still moving the page.
     pub fn is_gliding(&self) -> bool {
         self.glide().is_some()
     }
 
-    /// Glides to vertical offset `to`, kept within the content, over `duration`.
+    /// Glides to position `to`, kept within the content, over `duration`.
     pub fn glide_to<V: 'static>(
         &self,
         to: Pixels,
@@ -147,10 +204,10 @@ impl<T: Scrollable> SmoothScroll<T> {
         self.start(to, duration, cx.entity_id(), window, cx);
     }
 
-    /// Moves straight to vertical offset `to`, kept within the content, ending any glide.
+    /// Moves straight to position `to`, kept within the content, ending any glide.
     pub fn jump_to(&self, to: Pixels) {
         self.stop();
-        self.0.target.set_top(self.clamp(to));
+        self.0.target.set_position(self.clamp(to));
     }
 
     /// Ends any glide where the page is, as before moving the page some other way.
@@ -161,13 +218,12 @@ impl<T: Scrollable> SmoothScroll<T> {
     /// Scrolls for a wheel event over the page, and redraws `view`, which draws it. A wheel
     /// notch glides, unless the settings turn that off, and a trackpad moves the page at once.
     pub fn wheel(&self, event: &ScrollEvent, view: EntityId, window: &Window, cx: &mut App) {
-        let line = WHEEL_LINE.to_pixels(window.rem_size());
-        let delta = event.delta.pixel_delta(line).y;
+        let delta = self.wheeled(event, window);
         if delta == Pixels::ZERO {
             return;
         }
         if event.delta.precise() || !SMOOTH.get(window, cx) {
-            self.jump_to(self.0.target.top() + delta);
+            self.jump_to(self.0.target.position() + delta);
         } else {
             self.start(self.headed() + delta, WHEEL_GLIDE, view, window, cx);
         }
@@ -222,7 +278,7 @@ impl<T: Scrollable> SmoothScroll<T> {
             .0
             .glide
             .get()
-            .filter(|glide| !moved(self.0.target.top(), glide.at));
+            .filter(|glide| !moved(self.0.target.position(), glide.at));
         self.0.glide.set(glide);
         glide
     }
@@ -232,14 +288,16 @@ impl<T: Scrollable> SmoothScroll<T> {
     /// as far as it can, where a notch back should turn at once.
     pub fn headed(&self) -> Pixels {
         match self.glide() {
-            Some(glide) if self.0.target.top() <= -self.0.target.most() => self.clamp(glide.to),
+            Some(glide) if self.0.target.position() <= -self.0.target.most() => {
+                self.clamp(glide.to)
+            }
             Some(glide) => glide.to,
-            None => self.0.target.top(),
+            None => self.0.target.position(),
         }
     }
 
     fn start(&self, to: Pixels, duration: Duration, view: EntityId, window: &Window, cx: &App) {
-        let from = self.0.target.top();
+        let from = self.0.target.position();
         let id = self.0.glides.get() + 1;
         self.0.glides.set(id);
         self.0.glide.set(Some(Glide {
@@ -271,9 +329,9 @@ impl<T: Scrollable> SmoothScroll<T> {
         let to = self.clamp(glide.to);
         self.0
             .target
-            .set_top(glide.from + (to - glide.from) * eased);
+            .set_position(glide.from + (to - glide.from) * eased);
         // Read back what the scroll took, which a list keeps within what it can scroll.
-        let at = self.0.target.top();
+        let at = self.0.target.position();
         self.0
             .glide
             .set((done < 1.).then_some(Glide { at, ..glide }));

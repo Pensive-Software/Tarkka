@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use components::{Animate, NextCard, draw_again};
+use components::{Animate, NextCard, SmoothScroll, draw_again};
 use gpui::{
     Animation, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Point, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div,
@@ -38,7 +38,6 @@ use crate::{
     popover::{self, Popover, PopoverHost},
     rail_gear::GearClicked,
     run_configs::{AskTrust, Moved, RunConfigsView},
-    smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     view_callback,
 };

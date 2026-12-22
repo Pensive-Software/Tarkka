@@ -40,23 +40,27 @@ mod kbd;
 mod key_list;
 mod label_pill;
 mod list_row;
+mod markdown_text;
 mod menu;
 mod nav_list;
 mod next_card;
 mod notice_list;
 mod outcome;
 mod panel_message;
+mod prose;
 mod rail;
 mod range_slider;
 mod resize_handle;
 mod reviews_card;
 mod run_button;
 mod run_table;
+mod scroll_box;
 mod scroll_to_change;
 mod segmented_control;
 mod select;
 mod setting_row;
 mod settings_heading;
+mod smooth_scroll;
 mod spinner;
 mod status_mark;
 mod status_ring;
@@ -68,6 +72,8 @@ mod tab_bar;
 mod tab_strip;
 mod tag;
 mod terminal_button;
+#[cfg(test)]
+mod test_support;
 #[cfg(feature = "mocks")]
 mod theme_gallery;
 mod timeline_row;
@@ -125,6 +131,7 @@ pub use kbd::Kbd;
 pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
 pub use list_row::ListRow;
+pub use markdown_text::{CodeLook, Colored, MarkdownText, SuggestedLine};
 pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
@@ -141,6 +148,7 @@ pub use segmented_control::SegmentedControl;
 pub use select::Select;
 pub use setting_row::SettingRow;
 pub use settings_heading::{CardLabel, CategoryHeading, PageHeading};
+pub use smooth_scroll::{Scrollable, SmoothScroll, WHEEL_GLIDE, declare_scroll_settings};
 pub use spinner::Spinner;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
@@ -222,6 +230,8 @@ pub fn mocks() -> Vec<mock::Mock> {
         run_button::mocks(),
         run_table::mocks(),
         terminal_button::mocks(),
+        scroll_box::mocks(),
+        markdown_text::mocks(),
         scroll_to_change::mocks(),
         tab_strip::mocks(),
         tab_bar::mocks(),

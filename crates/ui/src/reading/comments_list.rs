@@ -14,7 +14,7 @@ use super::{
     comments::{Comment, CommentId},
     picking::{Pick, PickedBy},
 };
-use crate::smooth_scroll::SmoothScroll;
+use components::SmoothScroll;
 
 /// What a copy button copies.
 #[derive(Clone, Copy, PartialEq, Eq)]

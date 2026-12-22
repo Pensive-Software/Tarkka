@@ -16,6 +16,7 @@ git = { path = "crates/git" }
 grammars = { path = "crates/grammars" }
 language = { path = "crates/language" }
 lsp = { path = "crates/lsp" }
+markdown = { path = "crates/markdown" }
 mock = { path = "crates/mock" }
 model = { path = "crates/model" }
 pty = { path = "crates/pty" }
@@ -30,9 +31,11 @@ etcetera = "0.11"
 futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 imara-diff = "0.2"
+linkify = "0.12"
 log = "0.4"
 notify = "8"
 nucleo-matcher = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false }
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 serde = { version = "1", features = ["derive"] }
 serde_ignored = "0.1"

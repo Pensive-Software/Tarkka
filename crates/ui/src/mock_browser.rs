@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use components::{Breadcrumb, Icon, IconName, Kbd, ListRow, TitleBar};
+use components::{Breadcrumb, Icon, IconName, Kbd, ListRow, SmoothScroll, TitleBar};
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
     ObjectFit, RenderImage, SharedString, Subscription, Window, actions, div, img, prelude::*,
@@ -14,8 +14,8 @@ use settings::Settings;
 use theme::{ActiveTheme, Density, IconSize, Theme, Typeset, WindowTheme, dp};
 
 use crate::{
-    key_binding, shortcut::shortcut, smooth_scroll::SmoothScroll, text_editing,
-    text_input::TextInput, view_callback_with, window_frame::draws_window_controls,
+    key_binding, shortcut::shortcut, text_editing, text_input::TextInput, view_callback_with,
+    window_frame::draws_window_controls,
 };
 
 actions!(

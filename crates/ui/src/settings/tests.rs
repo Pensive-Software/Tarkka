@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
 use crate::test_support::px;
+use components::WHEEL_GLIDE;
 use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point};
 use model::fixtures::{self, FakeConfig, TARKKA};
 
 use super::*;
-use crate::{
-    smooth_scroll::WHEEL_GLIDE,
-    test_support::{self, init, run_frames},
-};
+use crate::test_support::{self, init, run_frames};
 
 fn settings_window(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualTestContext) {
     init(cx);

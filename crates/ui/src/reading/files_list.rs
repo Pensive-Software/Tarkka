@@ -5,7 +5,7 @@ mod find;
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
-use components::{FileNavHighlight, FileNavRow, NavPlace};
+use components::{FileNavHighlight, FileNavRow, NavPlace, SmoothScroll};
 use gpui::{AnyElement, Bounds, Context, Div, ElementId, Pixels, Task, Window, div, prelude::*};
 use model::FileStatus;
 use theme::{ActiveTheme, Typeset};
@@ -14,10 +14,7 @@ use super::{
     FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
     outline::{self, Entry, Folder, Toggled},
 };
-use crate::{
-    clear_after, search_field::search_field, shortcut::shortcut, smooth_scroll::SmoothScroll,
-    view_callback,
-};
+use crate::{clear_after, search_field::search_field, shortcut::shortcut, view_callback};
 
 /// How long the highlight and the list's own scroll take to follow, with a frame to spare.
 const SLIDE: Duration = Duration::from_millis(170);

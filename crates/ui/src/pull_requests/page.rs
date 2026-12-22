@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, ops::Range, time::SystemTime};
 
-use components::PanelMessage;
+use components::{PanelMessage, SmoothScroll};
 use gpui::{
     App, Context, Div, Entity, FocusHandle, Focusable, Pixels, ScrollEvent, SharedString,
     UniformListScrollHandle, Window, div, prelude::*, uniform_list,
@@ -19,7 +19,6 @@ use super::{
 };
 use crate::{
     popover::{self, Popover, PopoverHost},
-    smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
 };
 
