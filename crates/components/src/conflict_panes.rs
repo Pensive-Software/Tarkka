@@ -114,8 +114,8 @@ impl PaneRow {
         }
     }
 
-    /// Marks the row as part of a conflict's band, which fills the result, edged above when it's the band's `top` row
-    /// and under when it's the `bottom` one. The result's [`DiffRow`] should
+    /// Marks the row as part of a conflict's band, which fills the result, edged above when it's
+    /// the band's `top` row and under when it's the `bottom` one. The result's [`DiffRow`] should
     /// [`grow`](DiffRow::grow), so its bar runs down a row a side's longer line makes taller.
     pub fn band(mut self, top: bool, bottom: bool) -> Self {
         self.band = Some((top, bottom));

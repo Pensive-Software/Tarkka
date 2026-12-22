@@ -1,20 +1,30 @@
 use super::*;
 
 /// What each side shows in the only conflict of `merged`: a line after ` `, `+` or `-`, as a
-/// diff writes it, and the line it pairs with after `~`.
+/// diff writes it, and the line it pairs with after `~`. The sides' files are what taking each
+/// side leaves.
 fn shown(base: Option<&str>, merged: &str) -> [Vec<String>; 2] {
+    let files = SIDES.map(|side| taking(&Rope::from_str(merged), side));
+    shown_from(base, files.each_ref().map(String::as_str), merged)
+}
+
+/// [`shown`], with the sides' files given.
+fn shown_from(base: Option<&str>, files: [&str; 2], merged: &str) -> [Vec<String>; 2] {
     let text = Rope::from_str(merged);
+    let started = base.map(|base| Base::new(Rope::from_str(base), files));
     let conflicts = model::conflicts(&text);
     let ours: Vec<_> = merged.lines().collect();
     let base_lines: Vec<_> = base.unwrap_or_default().lines().collect();
     let paired = |lines: &[&str], pair: Option<usize>| {
         pair.map_or(String::new(), |pair| format!("~{}", lines[pair]))
     };
-    let mut found = side_lines(base, &text, &conflicts);
+    let mut found = Sided::new(&text, &conflicts, Some(files), started.as_ref()).conflicts;
     assert_eq!(found.len(), 1);
     found.remove(0).sides.map(|lines| {
         let line = |line: &SideLine| match *line {
-            SideLine::Own { line, added, pair } => {
+            SideLine::Own {
+                line, added, pair, ..
+            } => {
                 let mark = if added { '+' } else { ' ' };
                 format!("{mark}{}{}", ours[line], paired(&base_lines, pair))
             }
@@ -45,7 +55,8 @@ fn a_side_that_only_removed_lines_shows_them() {
 #[test]
 fn lines_merged_in_above_a_conflict_dont_shift_its_marks() {
     let merged = "new\ntop\n<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> side\nend\n";
-    let [ours, theirs] = shown(Some("top\na\nend\n"), merged);
+    let files = ["top\nA\nend\n", "new\ntop\nB\nend\n"];
+    let [ours, theirs] = shown_from(Some("top\na\nend\n"), files, merged);
     assert_eq!(ours, ["-a~A", "+A~a"]);
     assert_eq!(theirs, ["-a~B", "+B~a"]);
 }
@@ -64,4 +75,13 @@ fn nothing_is_marked_without_a_base() {
     let merged = "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> side\n";
     let [ours, theirs] = shown(None, merged);
     assert_eq!((ours, theirs), (vec![" A".into()], vec![" B".into()]));
+}
+
+#[test]
+fn a_side_edited_in_the_merged_text_is_marked_as_it_reads_now() {
+    let merged = "top\n<<<<<<< HEAD\nb\nmore\n=======\nB\n>>>>>>> side\nend\n";
+    let files = ["top\nA\nend\n", "top\nB\nend\n"];
+    let [ours, theirs] = shown_from(Some("top\na\nend\n"), files, merged);
+    assert_eq!(ours, ["-a~b", "+b~a", "+more"]);
+    assert_eq!(theirs, ["-a~B", "+B~a"]);
 }

@@ -62,21 +62,11 @@ pub(crate) enum Row {
         down: bool,
         up: bool,
     },
-    /// A line of the text on one side of a conflict, the `conflict`th in the text. An added one
-    /// can pair with the line it replaced in what both sides started from.
+    /// A line one side of a conflict shows, the `conflict`th in the text.
     Sided {
-        line: usize,
+        line: SideLine,
         conflict: usize,
         side: ConflictSide,
-        added: bool,
-        pair: Option<usize>,
-    },
-    /// A line a side of a conflict removed from what both sides started from, by its index there.
-    SideRemoved {
-        line: usize,
-        conflict: usize,
-        side: ConflictSide,
-        pair: Option<usize>,
     },
     /// The label over a side of a conflict, where the marker line that starts the side is.
     SideLabel { conflict: usize, side: ConflictSide },
@@ -90,28 +80,14 @@ pub(crate) enum Row {
 }
 
 impl Row {
-    fn on_side(line: SideLine, conflict: usize, side: ConflictSide) -> Self {
-        match line {
-            SideLine::Own { line, added, pair } => Row::Sided {
-                line,
-                conflict,
-                side,
-                added,
-                pair,
-            },
-            SideLine::Removed { line, pair } => Row::SideRemoved {
-                line,
-                conflict,
-                side,
-                pair,
-            },
-        }
-    }
-
     /// The text line a cursor can sit on, if the row is one.
     pub(crate) fn text_line(&self) -> Option<usize> {
         match self {
-            Row::Line { line, .. } | Row::Sided { line, .. } => Some(*line),
+            Row::Line { line, .. }
+            | Row::Sided {
+                line: SideLine::Own { line, .. },
+                ..
+            } => Some(*line),
             _ => None,
         }
     }
@@ -125,7 +101,6 @@ impl Row {
                 Row::Line { .. }
                     | Row::Removed { .. }
                     | Row::Sided { .. }
-                    | Row::SideRemoved { .. }
                     | Row::Gap
                     | Row::Band { .. }
             )
@@ -239,11 +214,14 @@ fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
         inside = line != conflict.end();
         match (conflict.side_of(line), conflict.marker_of(line)) {
             (Some(side @ ConflictSide::Base), _) => framed.push(Row::Sided {
-                line,
+                line: SideLine::Own {
+                    line,
+                    in_file: None,
+                    added: false,
+                    pair: None,
+                },
                 conflict: index,
                 side,
-                added: false,
-                pair: None,
             }),
             // Its lines are pushed with its label, among the ones it removed.
             (Some(_), _) => {}
@@ -254,7 +232,11 @@ fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
                 });
                 if let Some(nth) = SIDES.iter().position(|it| *it == side) {
                     let lines = sides[nth].iter();
-                    framed.extend(lines.map(|line| Row::on_side(*line, index, side)));
+                    framed.extend(lines.map(|&line| Row::Sided {
+                        line,
+                        conflict: index,
+                        side,
+                    }));
                 }
             }
             (None, None) => framed.push(Row::ConflictEnd),

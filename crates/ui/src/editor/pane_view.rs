@@ -14,7 +14,7 @@ use theme::{Dp, dp};
 use super::{
     panes::{Panes, SideCell},
     rows::Row,
-    side_lines::{SideLine, SidedConflict, side_lines},
+    side_lines::{self, Base, SideLine, Sided},
     syntax::{SyntaxRequest, coalesced},
 };
 use crate::text_editing::movement;
@@ -49,18 +49,10 @@ struct Sliding {
     _landed: Task<()>,
 }
 
-/// What each side of each conflict shows, and the lines and how many conflicts it was worked out
-/// from.
-struct Sided {
-    from: (LinesStamp, usize),
-    conflicts: Rc<Vec<SidedConflict>>,
-}
-
 /// A line on its way from a side into the result.
 pub(super) struct Crossing {
     pub(super) from: ConflictSide,
-    /// Its index in the merged text.
-    pub(super) line: usize,
+    pub(super) line: SideLine,
     /// How many rows up it lands, past the lines its side removed above it.
     pub(super) rise: usize,
     /// The number of the slide it's part of.
@@ -73,10 +65,14 @@ pub(super) struct PaneView {
     sides: Option<Entity<Document>>,
     /// What both sides started from, as its text.
     base: Option<Entity<Document>>,
+    /// What each side changed in it, which stays the same while the merged text is edited.
+    changes: Option<Base>,
     /// Where each side comes from, ours then theirs, while Git is partway through something.
     places: Option<[SharedString; 2]>,
     viewport: SyntaxViewport,
-    sided: Option<Sided>,
+    /// What each side shows in the conflicts, and the lines and how many conflicts it was worked
+    /// out from.
+    sided: Option<((LinesStamp, usize), Rc<Sided>)>,
     /// The rows, and the lines they were lined up from, while the panes show.
     aligned: Option<(LinesStamp, Panes)>,
     /// What Git calls ours and theirs, kept once the last conflict that says so is settled.
@@ -96,11 +92,18 @@ impl PaneView {
         &mut self,
         opened: Option<ConflictDocuments>,
         colored: Vec<Subscription>,
+        cx: &App,
     ) {
         (self.sides, self.base) = match opened {
             Some(opened) => (Some(opened.sides), opened.base),
             None => (None, None),
         };
+        self.changes = (self.sides.as_ref().zip(self.base.as_ref())).map(|(sides, base)| {
+            let sides = sides.read(cx);
+            let files = SIDES.map(|side| sides.side_text(side).to_string());
+            let files = files.each_ref().map(String::as_str);
+            Base::new(base.read(cx).text().clone(), files)
+        });
         self._colored = colored;
         self.aligned = None;
         self.sided = None;
@@ -164,28 +167,47 @@ impl PaneView {
         self.aligned.is_some()
     }
 
-    /// What each side of each of the `conflicts` in `document` shows, worked out again only when
-    /// its lines or which conflicts show changed.
+    /// What each side shows in the `conflicts` in `document`, worked out again only when its lines
+    /// or which conflicts show changed.
     pub(super) fn sided(
         &mut self,
         document: &Document,
         conflicts: &[Conflict],
         cx: &App,
-    ) -> Rc<Vec<SidedConflict>> {
-        if conflicts.is_empty() {
-            return Rc::default();
-        }
+    ) -> Rc<Sided> {
         let from = (document.lines_stamp(), conflicts.len());
-        if let Some(sided) = self.sided.as_ref().filter(|it| it.from == from) {
-            return sided.conflicts.clone();
+        if let Some((_, sided)) = self.sided.as_ref().filter(|(at, _)| *at == from) {
+            return sided.clone();
         }
-        let base = (self.base.as_ref()).map(|base| base.read(cx).text().to_string());
-        let conflicts = Rc::new(side_lines(base.as_deref(), document.text(), conflicts));
-        self.sided = Some(Sided {
-            from,
-            conflicts: conflicts.clone(),
+        let files = self.sides.as_ref().map(|sides| {
+            let sides = sides.read(cx);
+            SIDES.map(|side| sides.side_text(side).to_string())
         });
-        conflicts
+        let sided = Rc::new(Sided::new(
+            document.text(),
+            conflicts,
+            files
+                .as_ref()
+                .map(|files| files.each_ref().map(String::as_str)),
+            self.changes.as_ref(),
+        ));
+        self.sided = Some((from, sided.clone()));
+        sided
+    }
+
+    /// The `nth` line of its own that `side` shows in the `conflict`th.
+    pub(super) fn own_line(
+        &self,
+        conflict: usize,
+        side: ConflictSide,
+        nth: usize,
+    ) -> Option<SideLine> {
+        let (_, sided) = self.sided.as_ref()?;
+        let lines = &sided.conflicts.get(conflict)?.sides[nth_side(side)];
+        let mut own = lines
+            .iter()
+            .filter(|line| matches!(line, SideLine::Own { .. }));
+        own.nth(nth).copied()
     }
 
     /// The panes' rows for `document` and its `conflicts` as they are now, lined up again only
@@ -196,11 +218,9 @@ impl PaneView {
         conflicts: &[Conflict],
         cx: &App,
     ) -> Option<Vec<Row>> {
-        let conflicts = self.sided(document, conflicts, cx);
-        let sides = self.sides.as_ref()?.read(cx);
         let stamp = document.lines_stamp();
         if self.aligned.as_ref().map(|(from, _)| *from) != Some(stamp) {
-            let [ours, theirs] = SIDES.map(|side| sides.side_text(side).to_string());
+            let sided = self.sided(document, conflicts, cx);
             let changes = &document.diff().changes;
             let added = |line: usize| {
                 let after = changes.partition_point(|change| change.new.end <= line);
@@ -208,7 +228,12 @@ impl PaneView {
                     .get(after)
                     .is_some_and(|change| change.new.contains(&line))
             };
-            let panes = Panes::new(document.text(), &conflicts, [&ours, &theirs], added);
+            let panes = Panes::new(
+                document.text(),
+                &sided.conflicts,
+                sided.files.as_ref()?,
+                added,
+            );
             self.aligned = Some((stamp, panes));
         }
         Some(self.aligned.as_ref()?.1.rows.clone())
@@ -335,17 +360,27 @@ impl PaneView {
         let (row, cells) = self.row(index)?;
         let (line, rise) = match (row, &sliding.to) {
             (Row::Band { conflict, nth }, Landing::Band(landing)) if conflict == landing => {
-                let SideCell::Conflict {
-                    line: SideLine::Own { line, .. },
-                    ..
-                } = cells[nth_side(sliding.from)]
-                else {
+                let cell = cells[nth_side(sliding.from)];
+                let SideCell::Conflict(shown @ SideLine::Own { line, .. }) = cell else {
                     return None;
                 };
                 let own = line - conflicts.get(*conflict)?.side(sliding.from).start;
-                (line, nth - own)
+                (shown, nth - own)
             }
-            (Row::Line { line, .. }, Landing::Lines(lines)) if lines.contains(line) => (*line, 0),
+            (Row::Line { line, .. }, Landing::Lines(lines)) if lines.contains(line) => {
+                let cell = cells[nth_side(sliding.from)];
+                let in_file = match cell {
+                    SideCell::Line(line) => Some(line),
+                    _ => None,
+                };
+                let shown = SideLine::Own {
+                    line: *line,
+                    in_file,
+                    added: false,
+                    pair: None,
+                };
+                (shown, 0)
+            }
             _ => return None,
         };
         Some(Crossing {
@@ -371,107 +406,65 @@ impl PaneView {
         }
     }
 
-    /// The base's lines that the sides' cells of `rows` show as removed.
-    pub(super) fn removed_beside(&self, rows: Range<usize>) -> Vec<usize> {
-        self.conflict_lines(rows)
-            .filter_map(|line| match line {
-                SideLine::Removed { line, .. } => Some(line),
-                SideLine::Own { .. } => None,
+    /// The lines of `file`, which is a side's or what both started from, that the sides' cells of
+    /// `rows` show.
+    pub(super) fn lines_beside(&self, file: ConflictSide, rows: Range<usize>) -> Vec<usize> {
+        let Some((_, panes)) = &self.aligned else {
+            return Vec::new();
+        };
+        let cells = panes.sides[rows]
+            .iter()
+            .flat_map(|cells| side_lines::SIDES.iter().zip(cells));
+        cells
+            .filter_map(|(&side, cell)| match cell {
+                SideCell::Line(line) => (side == file).then_some(*line),
+                SideCell::Conflict(line) => line.of(file, side),
+                SideCell::Gap => None,
             })
             .collect()
     }
 
-    /// The lines of the merged text that the sides' cells of `rows` show, which need its colors
-    /// as the result's own lines do.
-    pub(super) fn merged_lines_beside(&self, rows: Range<usize>) -> Vec<usize> {
-        self.conflict_lines(rows)
-            .filter_map(|line| match line {
-                SideLine::Own { line, .. } => Some(line),
-                SideLine::Removed { .. } => None,
-            })
-            .collect()
-    }
-
-    fn conflict_lines(&self, rows: Range<usize>) -> impl Iterator<Item = SideLine> {
-        let shown = self.aligned.as_ref().map(|(_, panes)| &panes.sides[rows]);
-        let cells = shown.into_iter().flatten().flatten();
-        cells.filter_map(|cell| match cell {
-            SideCell::Conflict { line, .. } => Some(*line),
-            _ => None,
-        })
-    }
-
-    /// What to ask the sides' document for: the colors of their lines in view and a few rows
-    /// around them, when the ones in view aren't colored yet. `in_view` gives the rows in view,
-    /// and those around them, among the first rows it's given.
-    pub(super) fn syntax_request(
+    /// What to ask the documents of the sides and of what they started from for: the colors of
+    /// the rows `in_view` and those around them, when the ones in view aren't colored yet.
+    /// `lines` gives the lines of a file that some rows show.
+    pub(super) fn syntax_requests(
         &self,
-        in_view: impl FnOnce(usize) -> Option<(Range<usize>, Range<usize>)>,
+        lines: impl Fn(ConflictSide, Range<usize>) -> Vec<usize>,
+        in_view: Option<(Range<usize>, Range<usize>)>,
         cx: &App,
-    ) -> Option<SyntaxRequest> {
-        let (Some((_, panes)), Some(sides)) = (&self.aligned, &self.sides) else {
-            return None;
+    ) -> Vec<SyntaxRequest> {
+        let Some((visible, around)) = in_view else {
+            return Vec::new();
         };
-        let (visible, around) = in_view(panes.sides.len())?;
-        let document = sides.read(cx);
-        let ranges = |pane: usize, side: DocumentSide, rows: Range<usize>| {
-            let lines = panes.sides[rows]
-                .iter()
-                .filter_map(|cells| match cells[pane] {
-                    SideCell::Line(line) => Some(line),
-                    _ => None,
-                });
-            let text = document.side_text(side);
-            coalesced(
-                lines
-                    .filter_map(|line| movement::line_bytes(text, line))
-                    .collect(),
-            )
-        };
-        let syntax = SIDES
-            .into_iter()
-            .enumerate()
-            .filter_map(|(pane, side)| {
-                let shown = ranges(pane, side, visible.clone());
+        let request = |held: &Entity<Document>, files: &[(ConflictSide, DocumentSide)]| {
+            let document = held.read(cx);
+            let needed = files.iter().filter_map(|&(file, side)| {
+                let text = document.side_text(side);
+                let ranges = |rows| {
+                    let lines = lines(file, rows).into_iter();
+                    coalesced(
+                        lines
+                            .filter_map(|line| movement::line_bytes(text, line))
+                            .collect(),
+                    )
+                };
+                let shown = ranges(visible.clone());
                 let needed = !shown.is_empty()
                     && document.syntax_viewport_needs(&self.viewport, side, &shown);
-                needed.then(|| (side, ranges(pane, side, around.clone())))
-            })
-            .collect();
-        Some(SyntaxRequest {
-            document: sides.clone(),
-            viewport: self.viewport.clone(),
-            syntax,
-            analysis: None,
-        })
-    }
-
-    /// What to ask the base's document for: the colors of the lines of it `removed` gives for
-    /// some rows, as [`Self::syntax_request`] asks for the sides'.
-    pub(super) fn base_syntax_request(
-        &self,
-        removed: impl Fn(Range<usize>) -> Vec<usize>,
-        (visible, around): (Range<usize>, Range<usize>),
-        cx: &App,
-    ) -> Option<SyntaxRequest> {
-        let base = self.base.as_ref()?;
-        let document = base.read(cx);
-        let ranges = |rows| {
-            let lines = removed(rows).into_iter();
-            coalesced(
-                lines
-                    .filter_map(|line| movement::line_bytes(document.text(), line))
-                    .collect(),
-            )
+                needed.then(|| (side, ranges(around.clone())))
+            });
+            SyntaxRequest {
+                document: held.clone(),
+                viewport: self.viewport.clone(),
+                syntax: needed.collect(),
+                analysis: None,
+            }
         };
-        let shown = ranges(visible);
-        let needed = !shown.is_empty()
-            && document.syntax_viewport_needs(&self.viewport, DocumentSide::New, &shown);
-        needed.then(|| SyntaxRequest {
-            document: base.clone(),
-            viewport: self.viewport.clone(),
-            syntax: vec![(DocumentSide::New, ranges(around))],
-            analysis: None,
-        })
+        let (ours, theirs) = (ConflictSide::Ours, ConflictSide::Theirs);
+        let sides = [(ours, SIDES[0]), (theirs, SIDES[1])];
+        let base = [(ConflictSide::Base, DocumentSide::New)];
+        let sides = self.sides.iter().map(|held| request(held, &sides));
+        let base = self.base.iter().map(|held| request(held, &base));
+        sides.chain(base).collect()
     }
 }

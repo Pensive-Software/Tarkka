@@ -1,7 +1,7 @@
 use model::ChangedLines;
 
 use super::*;
-use crate::editor::side_lines::side_lines;
+use crate::editor::side_lines::Sided;
 
 /// Line 10 of 100 replaced by one line.
 fn one_change() -> LineDiff {
@@ -129,7 +129,7 @@ fn conflicted() -> (LineDiff, Vec<SidedConflict>) {
     lines[42] = "=======";
     lines[45] = ">>>>>>> side";
     let text = model::Rope::from_str(&lines.join("\n"));
-    let conflicts = side_lines(None, &text, &model::conflicts(&text));
+    let conflicts = Sided::new(&text, &model::conflicts(&text), None, None).conflicts;
     let changed = |old: Range<usize>, new: Range<usize>| ChangedLines { old, new };
     let changes = vec![
         changed(2..3, 2..3),
@@ -145,11 +145,14 @@ fn a_conflict_shows_as_its_sides_between_labels() {
     let (diff, conflicts) = conflicted();
     let rows = rows(&diff, 60, Mode::File, &[], None, &conflicts);
     let sided = |line, side| Row::Sided {
-        line,
+        line: SideLine::Own {
+            line,
+            in_file: None,
+            added: false,
+            pair: None,
+        },
         conflict: 0,
         side,
-        added: false,
-        pair: None,
     };
     let label = |side| Row::SideLabel { conflict: 0, side };
     // The removed line above line 2 shifts every row after it down one, and the one the diff

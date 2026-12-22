@@ -12,7 +12,10 @@ use model::{ConflictDocuments, ConflictSide};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
 
-use super::{CATEGORY, Editor, pane_view::Landing, panes::SideCell, rows::Row};
+use super::{
+    CATEGORY, Editor, pane_view::Landing, panes::SideCell, read_only::Look, rows::Row,
+    side_lines::SIDES,
+};
 
 /// How a conflicted file's conflicts are laid out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +70,7 @@ impl Editor {
             .flatten()
             .map(|document| cx.observe(document, |_, _, cx| cx.notify()))
             .collect();
-        self.panes.set_sides(opened, colored);
+        self.panes.set_sides(opened, colored, cx);
         self.update_rows(cx);
     }
 
@@ -190,7 +193,7 @@ impl Editor {
         let awaits = self.panes.awaits(row, self.conflicts.all());
         let crossing = self.panes.crossing(index, self.conflicts.all());
         let crossing = crossing.and_then(|crossing| {
-            let line = self.merged_line(crossing.line, window, cx)?;
+            let line = self.conflict_line(crossing.line, crossing.from, Look::Plain, window, cx)?;
             let id = ElementId::Name(format!("slide-{}-{index}", crossing.slide).into());
             Some((id, pane(crossing.from), crossing.rise, line))
         });
@@ -222,10 +225,15 @@ impl Editor {
                 let read = div().children(read);
                 PaneLine::new(pane(side), LineKind::Context, Some(line + 1), read)
             }
-            SideCell::Conflict { line, number } => {
+            SideCell::Conflict(line) => {
                 let dismissed = answer == Some(Answer::Dismissed);
-                let read = self.conflict_line(line, dismissed, window, cx);
-                let number = number.map(|number| number + 1);
+                let look = if dismissed {
+                    Look::Dismissed
+                } else {
+                    Look::Marked
+                };
+                let read = self.conflict_line(line, side, look, window, cx);
+                let number = line.of(side, side).map(|line| line + 1);
                 PaneLine::new(
                     pane(side),
                     line.kind(dismissed),
@@ -268,14 +276,13 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        let accepted = [ConflictSide::Ours, ConflictSide::Theirs]
+        let accepted = SIDES
             .into_iter()
             .find(|side| self.conflicts.answer(conflict, *side) == Some(Answer::Accepted));
-        let found = self.conflicts.all().get(conflict);
-        let line = accepted
-            .zip(found)
-            .and_then(|(side, found)| found.side(side).nth(nth))
-            .and_then(|line| self.merged_line(line, window, cx));
+        let line = accepted.and_then(|side| {
+            let line = self.panes.own_line(conflict, side, nth)?;
+            self.conflict_line(line, side, Look::Plain, window, cx)
+        });
         let content = match line {
             Some(line) => line.into_any_element(),
             None if nth == 0 && accepted.is_none() => Unresolved.into_any_element(),

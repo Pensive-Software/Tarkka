@@ -23,11 +23,23 @@ use super::{
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
+    read_only::Look,
     rows::{Mode, Row, STEP},
     side_lines::SideLine,
     syntax::foregrounds,
 };
 use crate::text_editing::{self, movement};
+
+/// How a line's text is drawn.
+#[derive(Default)]
+struct TextStyle {
+    /// Faint, without colors.
+    dimmed: bool,
+    /// The words with a fill behind them.
+    words: Vec<(Range<usize>, Hsla)>,
+    /// Its syntax colors, when they aren't the document's.
+    foregrounds: Option<Vec<(Range<usize>, Hsla)>>,
+}
 
 impl Editor {
     fn render_row(
@@ -47,18 +59,20 @@ impl Editor {
         let marks = panes || self.mode != Mode::Plain;
         let word = |kind: LineKind| kind.word_fill(colors);
         let display_line =
-            |side, start, text: String, highlights: &[_], marked: Option<&Range<usize>>, dimmed| {
+            |side, start, text: String, style: &TextStyle, marked: Option<&Range<usize>>| {
                 let mut base = window.text_style().to_run(text.len());
-                let foregrounds = if dimmed {
+                let foregrounds = if style.dimmed {
                     base.color = colors.text_disabled;
                     Vec::new()
                 } else {
-                    foregrounds(
-                        document.syntax_spans(&self.syntax_viewport, side),
-                        start,
-                        &text,
-                        &colors.syntax,
-                    )
+                    style.foregrounds.clone().unwrap_or_else(|| {
+                        foregrounds(
+                            document.syntax_spans(&self.syntax_viewport, side),
+                            start,
+                            &text,
+                            &colors.syntax,
+                        )
+                    })
                 };
                 // Only the file in the worktree is analyzed.
                 let (problems, hints, link) = match side {
@@ -76,11 +90,11 @@ impl Editor {
                     marked,
                     link: link.as_ref(),
                 };
-                let styles = runs(&text, base, &foregrounds, highlights, underlines);
+                let styles = runs(&text, base, &foregrounds, &style.words, underlines);
                 DisplayLine::compose(start, text, styles, &hints).into()
             };
-        // A line of the text, which the cursor can sit on, with a fill behind some of its words.
-        let text_line = |line: usize, kind, dimmed, words: &[(Range<usize>, Hsla)]| {
+        // A line of the text, which the cursor can sit on.
+        let text_line = |line: usize, kind, style: TextStyle| {
             let (start, text) = movement::line(document.text(), line);
             let end = start + text.len();
             let selected = &self.selection.range;
@@ -101,14 +115,7 @@ impl Editor {
                 .and_then(|range| local_range(&text, start, range));
             let cursor = (focused && (start..=end).contains(&cursor)).then_some(cursor);
             let element = LineElement {
-                display: display_line(
-                    DocumentSide::New,
-                    start,
-                    text,
-                    words,
-                    marked.as_ref(),
-                    dimmed,
-                ),
+                display: display_line(DocumentSide::New, start, text, &style, marked.as_ref()),
                 fills: self.find_fills(DocumentSide::New, &(start..end), colors),
                 interaction: Some(LineInteraction {
                     line,
@@ -176,32 +183,42 @@ impl Editor {
                         .map(|range| (range, color))
                         .collect::<Vec<_>>()
                 });
-                text_line(line, kind, false, &words.unwrap_or_default())
+                let style = TextStyle {
+                    words: words.unwrap_or_default(),
+                    ..TextStyle::default()
+                };
+                text_line(line, kind, style)
             }
             Row::Sided {
-                line,
+                line: shown,
                 conflict,
                 side,
-                added,
-                pair,
             } => {
                 // What won't go into the result reads as set aside.
                 let dimmed = side == ConflictSide::Base || self.conflicts.dismissed(conflict, side);
-                let shown = SideLine::Own { line, added, pair };
-                let words = self.changed_in(shown, cx).filter(|_| !dimmed);
-                text_line(line, shown.kind(dimmed), dimmed, &words.unwrap_or_default())
-            }
-            Row::SideRemoved {
-                line,
-                conflict,
-                side,
-                pair,
-            } => {
-                let dismissed = self.conflicts.dismissed(conflict, side);
-                let shown = SideLine::Removed { line, pair };
-                let content = self.conflict_line(shown, dismissed, window, cx);
-                let row = DiffRow::new(shown.kind(dismissed), None, div().children(content));
-                read_only(row.marks(self.marks_rows()))
+                let kind = shown.kind(dimmed);
+                match shown {
+                    SideLine::Own { line, in_file, .. } => {
+                        let words = self.changed_in(shown, cx).filter(|_| !dimmed);
+                        let (_, text) = movement::line(document.text(), line);
+                        let style = TextStyle {
+                            dimmed,
+                            words: words.unwrap_or_default(),
+                            foregrounds: self.side_foregrounds(side, in_file, &text, cx),
+                        };
+                        text_line(line, kind, style)
+                    }
+                    SideLine::Removed { .. } => {
+                        let look = if dimmed {
+                            Look::Dismissed
+                        } else {
+                            Look::Marked
+                        };
+                        let content = self.conflict_line(shown, side, look, window, cx);
+                        let row = DiffRow::new(kind, None, div().children(content));
+                        read_only(row.marks(self.marks_rows()))
+                    }
+                }
             }
             Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
             Row::ConflictEnd => ConflictEdge.into_any_element(),
@@ -210,7 +227,7 @@ impl Editor {
             Row::Removed { line, pair } => {
                 let text = document.base_line(line);
                 let bytes = document.base_line_range(line).unwrap_or_default();
-                let highlights: Vec<_> = pair
+                let words: Vec<_> = pair
                     .zip(word(LineKind::Removed))
                     .filter(|(pair, _)| marks && *pair < document.text().len_lines())
                     .map(|(pair, color)| {
@@ -226,9 +243,11 @@ impl Editor {
                         DocumentSide::Base,
                         bytes.start,
                         text.to_owned(),
-                        &highlights,
+                        &TextStyle {
+                            words,
+                            ..TextStyle::default()
+                        },
                         None,
-                        false,
                     ),
                     fills: self.find_fills(DocumentSide::Base, &bytes, colors),
                     scroll_x: self.scroll_x,
