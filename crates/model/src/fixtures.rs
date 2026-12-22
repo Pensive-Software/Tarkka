@@ -8,6 +8,7 @@ mod fake_git;
 mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
+pub mod pull_requests;
 pub mod reading;
 pub mod states;
 

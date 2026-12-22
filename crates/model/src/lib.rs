@@ -23,6 +23,7 @@ mod notices;
 mod project_file;
 mod projects;
 mod pty;
+mod pull_request;
 mod queue;
 mod recent;
 mod review;
@@ -73,6 +74,7 @@ pub use projects::{
     stash_conflicted, stopped_on_conflicts,
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
+pub use pull_request::{Checks, Label, PullRequest, PullRequests, Review, Verdict};
 pub use recent::{RecentBackend, RecentProject};
 pub use review::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 pub use runs::{Run, RunStatus, Runs};
