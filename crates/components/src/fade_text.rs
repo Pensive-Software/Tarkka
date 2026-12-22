@@ -82,6 +82,23 @@ impl RenderOnce for FadeText {
     }
 }
 
+/// Fades a line of elements out into `background` where what it's in cuts it off. It's the last
+/// child of the line, which has to be positioned and as wide as everything in it.
+pub fn fade_cut(background: ColorRole, cx: &App) -> impl IntoElement + use<> {
+    let background = background(&cx.theme().colors);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let shown = window.content_mask().bounds.intersect(&bounds);
+            if shown.right() < bounds.right() {
+                paint_fade(shown, Edge::End, background, window);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Which edge of a box text runs past.
 pub(crate) enum Edge {
     Start,
