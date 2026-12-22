@@ -18,6 +18,8 @@ mod palette;
 mod popover;
 mod project;
 mod projects_folder;
+#[allow(dead_code, reason = "the views that show it come next")]
+mod pull_requests;
 mod rail_gear;
 #[cfg_attr(
     not(feature = "mocks"),
