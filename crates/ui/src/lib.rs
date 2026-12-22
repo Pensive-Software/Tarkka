@@ -18,7 +18,7 @@ mod palette;
 mod popover;
 mod project;
 mod projects_folder;
-#[allow(dead_code, reason = "the views that change a filter come next")]
+#[allow(dead_code, reason = "For you comes next")]
 mod pull_requests;
 mod rail_gear;
 #[cfg_attr(
@@ -86,6 +86,7 @@ fn bind_keys(cx: &mut App) {
     palette::bind_keys(cx);
     popover::bind_keys(cx);
     project::bind_keys(cx);
+    pull_requests::bind_keys(cx);
     reading::bind_keys(cx);
     root::bind_keys(cx);
     run_configs::bind_keys(cx);

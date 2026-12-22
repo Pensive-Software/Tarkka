@@ -22,7 +22,7 @@ use model::Projects;
 pub(crate) use mocks::mocks;
 
 use self::panel::FiltersPanel;
-pub(crate) use self::{finder::Finder, page::Page};
+pub(crate) use self::{filter_bar::bind_keys, finder::Finder, page::Page};
 
 /// The two views that show what `finder` finds: the panel beside the rail, then the page.
 pub(crate) fn views(

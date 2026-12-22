@@ -13,14 +13,14 @@ use model::{
 use theme::{DensityPreset, Theme};
 
 use super::{
-    filter::{Filter, State, Value},
+    filter::{By, Filter, Size, State, Value},
     finder::{Finder, Kind, Place},
     hover::Spot,
     look::{GREEN, Look, PURPLE},
-    page::Page,
+    page::{Menu, Page},
     row::RowId,
 };
-use crate::mock_window;
+use crate::{mock_window, popover::PopoverHost};
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
@@ -30,12 +30,56 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "own_filter", |window, cx| {
             busy(|page, _, cx| show_own(page, cx), window, cx)
         }),
+        mock_window::mock("pull_requests", "own_filter_changed", |window, cx| {
+            busy(
+                |page, _, cx| {
+                    show_own(page, cx);
+                    set(page, Value::State(State::Ready), cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("pull_requests", "picking_an_icon", |window, cx| {
+            busy(
+                |page, window, cx| {
+                    show_own(page, cx);
+                    page.open_popover(Menu::Icon, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("pull_requests", "new_filter", |window, cx| {
+            busy(
+                |page, _, cx| page.finder.update(cx, |finder, cx| finder.start_new(cx)),
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("pull_requests", "suggested_filter", |window, cx| {
             busy(
                 |page, _, cx| {
                     let quick = page.finder.read(cx).entries(Kind::Suggested);
                     let place = Place::Filter(quick.map(|entry| entry.id).next().unwrap());
                     go(page, place, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("pull_requests", "picking_an_author", |window, cx| {
+            busy(
+                |page, window, cx| page.open_filter(By::Author, window, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("pull_requests", "picking_a_size", |window, cx| {
+            busy(
+                |page, window, cx| {
+                    set(page, Value::Size(Size { from: 3, to: 6 }), cx);
+                    page.open_filter(By::Size, window, cx);
                 },
                 window,
                 cx,

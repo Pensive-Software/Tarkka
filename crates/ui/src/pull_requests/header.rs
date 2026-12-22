@@ -1,18 +1,36 @@
-//! The line over the list: the icon and name of what shows, and how much it finds.
+//! The line over the list: the icon and name of what shows, how much it finds, and what can be done
+//! with it.
 
-use components::{Button, Icon, IconName};
-use gpui::{Context, Div, div, prelude::*};
+use components::{Button, ButtonStyle, Icon, IconName, IconPicker};
+use gpui::{AnyElement, App, Context, Div, div, prelude::*};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{finder::Kind, page::Page};
-use crate::age::age;
+use super::{
+    finder::{Finder, Kind},
+    look::{COLORS, ICONS, Look},
+    page::{Menu, Page},
+};
+use crate::{
+    age::age,
+    popover::{self, PopoverHost},
+    view_callback, view_callback_with,
+};
 
 impl Page {
+    /// The icon and name of what shows, how much it finds, and what can be done with it.
     pub(super) fn header(&self, cx: &Context<Self>) -> Div {
         let finder = self.finder.read(cx);
         let colors = &cx.theme().colors;
         let density = cx.density();
         let (name, look) = finder.title(finder.place());
+        let editable = (finder.entry()).is_some_and(|entry| entry.kind != Kind::Suggested);
+        let (icon, name) = match editable {
+            true => (self.icon_button(look, cx), self.name_field(cx)),
+            false => (
+                title_icon(look, cx).into_any_element(),
+                name.into_any_element(),
+            ),
+        };
         let narrowed = match finder.entry() {
             Some(entry) if entry.kind != Kind::New => entry.changed(),
             _ => finder.filter().is_some_and(|filter| !filter.is_empty()),
@@ -31,7 +49,7 @@ impl Page {
             .gap_y_2()
             .min_h(density.row_height)
             .mt_6()
-            .child(look.icon(colors).size(IconSize::XLarge))
+            .child(icon)
             .child(
                 div()
                     .flex_none()
@@ -47,6 +65,82 @@ impl Page {
                     .child(count)
             }))
             .children(self.stale(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .ml_auto()
+                    .children(self.actions(cx)),
+            )
+    }
+
+    /// The filter's icon, on a button that opens the ones to pick from.
+    fn icon_button(&self, look: Look, cx: &Context<Self>) -> AnyElement {
+        let colors = &cx.theme().colors;
+        let opened = self.menu.opened(&Menu::Icon);
+        let picker = opened.as_ref().map(|opened| {
+            let icon = ICONS.iter().position(|&icon| icon == look.icon);
+            IconPicker::new(ICONS, COLORS, icon, look.color)
+                .focus(opened.focus.clone())
+                .on_icon(view_callback_with(
+                    cx,
+                    |page: &mut Self, icon: usize, _, cx| {
+                        (page.finder).update(cx, |finder, cx| finder.set_icon(ICONS[icon], cx))
+                    },
+                ))
+                .on_color(view_callback_with(cx, |page: &mut Self, color, _, cx| {
+                    (page.finder).update(cx, |finder, cx| finder.set_color(color, cx))
+                }))
+                .on_close(popover::dismiss::<Menu, _>(cx))
+        });
+        div()
+            .id("filter-icon")
+            .debug_selector(|| "filter-icon".into())
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(dp(28.))
+            .rounded(cx.density().radius_md)
+            .border_1()
+            .border_color(colors.border)
+            .when(picker.is_some(), |button| {
+                button.bg(colors.surface_selected)
+            })
+            .hover(|button| button.bg(colors.surface_raised))
+            .child(title_icon(look, cx))
+            // While it's open, a click here is outside the menu, which closes it.
+            .when(picker.is_none(), |button| {
+                button.on_click(
+                    cx.listener(|page, _, window, cx| page.open_popover(Menu::Icon, window, cx)),
+                )
+            })
+            .children(picker)
+            .into_any_element()
+    }
+
+    /// The name of one of the person's own filters, to type over. It's as wide as what it says.
+    fn name_field(&self, cx: &Context<Self>) -> AnyElement {
+        let name = self.name.read(cx).text().clone();
+        let says = match name.is_empty() {
+            true => "Name this filter".into(),
+            false => name,
+        };
+        div()
+            .relative()
+            .max_w(dp(360.))
+            .child(
+                div()
+                    .invisible()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .pr_1()
+                    .child(says),
+            )
+            .child(div().absolute().inset_0().child(self.name.clone()))
+            .into_any_element()
     }
 
     /// Says the list is an old one, while GitHub can't be reached.
@@ -79,4 +173,31 @@ impl Page {
                 ),
         )
     }
+
+    fn actions(&self, cx: &Context<Self>) -> Vec<Button> {
+        let finder = self.finder.read(cx);
+        let act = |label: &'static str, act: fn(&mut Finder, &mut Context<Finder>)| {
+            Button::new(label, label).on_click(view_callback(cx, move |page: &mut Self, _, cx| {
+                page.finder.update(cx, act)
+            }))
+        };
+        let save = |label| act(label, Finder::save).style(ButtonStyle::Outline);
+        let set = finder.filter().is_some_and(|filter| !filter.is_empty());
+        match finder.entry() {
+            None if set => vec![save("Save as filter")],
+            None => Vec::new(),
+            Some(entry) => match entry.kind {
+                Kind::Suggested => vec![act("Hide", Finder::remove), save("Keep this filter")],
+                Kind::New if set => vec![act("Cancel", Finder::remove), save("Save")],
+                Kind::New => vec![act("Cancel", Finder::remove)],
+                Kind::Own if entry.changed() => vec![act("Undo", Finder::undo), save("Save")],
+                Kind::Own => vec![act("Delete", Finder::remove)],
+            },
+        }
+    }
+}
+
+/// `look`, at the size it has beside a page's title.
+fn title_icon(look: Look, cx: &App) -> Icon {
+    look.icon(&cx.theme().colors).size(IconSize::XLarge)
 }

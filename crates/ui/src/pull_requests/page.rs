@@ -12,16 +12,19 @@ use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{
     columns::{Columns, Fit},
-    filter::Filter,
+    filter::{By, Filter},
     finder::{Finder, Place},
     hover::Hovered,
     row::RowId,
 };
 use crate::{
+    popover::{self, Popover, PopoverHost},
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
 };
 
+/// The page's key context.
+pub(super) const CONTEXT: &str = "PullRequests";
 const WIDEST: Dp = dp(1120.);
 
 /// What the list is sorted by.
@@ -31,6 +34,14 @@ pub(super) enum Sort {
     Updated,
     /// The smallest first.
     Lines,
+}
+
+/// The menus the page opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Menu {
+    Filter(By),
+    /// The icon beside a filter's name.
+    Icon,
 }
 
 /// Where a list is scrolled to, which each place keeps while it lists the same.
@@ -59,6 +70,10 @@ pub(crate) struct Page {
     projects: Entity<Projects>,
     focus_handle: FocusHandle,
     pub(super) search: Entity<TextInput>,
+    pub(super) name: Entity<TextInput>,
+    /// Narrows the choices in the open filter's menu.
+    pub(super) find: Entity<TextInput>,
+    pub(super) menu: Popover<Menu>,
     pub(super) columns: Columns,
     pub(super) sort: Sort,
     pub(super) hovered: Option<Hovered>,
@@ -76,13 +91,24 @@ impl Focusable for Page {
     }
 }
 
+impl PopoverHost<Menu> for Page {
+    fn popover(&mut self) -> &mut Popover<Menu> {
+        &mut self.menu
+    }
+}
+
 impl Page {
     pub fn new(finder: Entity<Finder>, projects: Entity<Projects>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new(cx);
-            input.set_placeholder("Search", cx);
-            input
-        });
+        let input = |placeholder: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut input = TextInput::new(cx);
+                input.set_placeholder(placeholder, cx);
+                input
+            })
+        };
+        let search = input("Search", cx);
+        let name = input("Name this filter", cx);
+        let find = input("Find", cx);
         cx.observe(&finder, |page, _, cx| page.follow_finder(cx))
             .detach();
         cx.subscribe(&search, |page, search, _: &Changed, cx| {
@@ -90,11 +116,21 @@ impl Page {
             page.narrow(|filter| filter.text = text, cx);
         })
         .detach();
+        cx.subscribe(&name, |page, name, _: &Changed, cx| {
+            let name = name.read(cx).text().clone();
+            page.finder.update(cx, |finder, cx| finder.rename(name, cx));
+        })
+        .detach();
+        cx.subscribe(&find, |_, _, _: &Changed, cx| cx.notify())
+            .detach();
         let mut page = Self {
             finder,
             projects,
             focus_handle: cx.focus_handle(),
             search,
+            name,
+            find,
+            menu: Popover::default(),
             columns: Columns::default(),
             sort: Sort::Updated,
             hovered: None,
@@ -107,13 +143,15 @@ impl Page {
         page
     }
 
-    /// Puts what the finder searches for in the field, where it isn't what that says already.
+    /// Puts what the finder shows in the fields, where it isn't what they say already.
     fn follow_finder(&mut self, cx: &mut Context<Self>) {
-        let filter = self.finder.read(cx).filter();
-        let text = filter.map(|filter| filter.text.clone());
-        if let Some(text) = text.filter(|text| text != self.search.read(cx).text()) {
-            self.search
-                .update(cx, |search, cx| search.set_text(text, cx));
+        let finder = self.finder.read(cx);
+        let text = finder.filter().map(|filter| filter.text.clone());
+        let name = finder.entry().map(|entry| entry.name.clone());
+        for (field, text) in [(&self.search, text), (&self.name, name)] {
+            if let Some(text) = text.filter(|text| text != field.read(cx).text()) {
+                field.update(cx, |field, cx| field.set_text(text, cx));
+            }
         }
         self.update_listed(cx);
     }
@@ -254,7 +292,10 @@ impl Render for Page {
         let none = read && self.finder.read(cx).open().is_empty();
         let page = div()
             .id("pull-requests")
+            .key_context(CONTEXT)
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::pick_found))
+            .on_action(popover::close_on_escape::<Menu, _>(cx))
             .flex()
             .flex_1()
             .flex_col()
