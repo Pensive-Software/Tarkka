@@ -1,7 +1,10 @@
 //! Reads a set of changed files from top to bottom, such as a pull request's or a commit's: every
 //! file's changes in one scroll that Space steps through, beside a list of the files that
-//! follows along.
+//! follows along. Comments go on its lines, and a list has all of them.
 
+mod cards;
+mod comments;
+mod comments_list;
 mod files_list;
 mod geometry;
 mod lines;
@@ -12,29 +15,43 @@ mod moving;
 mod outline;
 mod page;
 mod page_file;
+mod picking;
 mod progress;
+mod prompt;
+mod snippet;
 mod step_bar;
 mod steps;
+mod subject;
+mod writing;
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc};
 
-use components::{FadeText, draw_again};
+use components::{Button, FadeText, draw_again};
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, Focusable, Pixels, SharedString, Subscription, Task,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Subscription, Task,
     Window, actions, canvas, div, prelude::*, relative,
 };
-use model::SyntaxViewport;
+use model::{ReviewThread, SyntaxViewport};
 use theme::{ActiveTheme, Typeset, dp};
 
-pub(crate) use self::page_file::ReadFile;
 use self::{
-    files_list::FilesList, geometry::Geometry, lines::Lines, measure::Measured,
-    page_file::PageFile, progress::Progress,
+    comments::{CommentId, Comments},
+    comments_list::CommentsList,
+    files_list::FilesList,
+    geometry::Geometry,
+    lines::Lines,
+    measure::Measured,
+    page_file::PageFile,
+    picking::{Drag, Pick},
+    progress::Progress,
+    writing::Writing,
 };
+pub(crate) use self::{page_file::ReadFile, subject::Subject};
 use crate::{
     PANEL, key_binding,
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
+    view_callback,
 };
 
 actions!(
@@ -47,13 +64,26 @@ actions!(
         Dismiss,
         PreviousMatch,
         NextMatch,
-        OpenMatch
+        OpenMatch,
+        PickUp,
+        PickDown,
+        PickMoreUp,
+        PickMoreDown,
+        WriteComment,
+        AddComment,
+        TakeLineAbove,
+        TakeLineBelow,
+        ToggleIncluded,
+        GoToLines
     ]
 );
 
 const CONTEXT: &str = "Reading";
 /// While a file is being looked for, whose field takes the keys that type.
 const FINDING: &str = "ReadingFind";
+/// While a comment is being written, whose field takes the keys that type.
+const WRITING: &str = "ReadingWriting";
+
 pub(crate) fn bind_keys(cx: &mut App) {
     let page = Some("Reading && !TextInput");
     cx.bind_keys([
@@ -65,12 +95,24 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("up", PreviousMatch, Some(FINDING), cx),
         key_binding("down", NextMatch, Some(FINDING), cx),
         key_binding("enter", OpenMatch, Some(FINDING), cx),
+        key_binding("up", PickUp, page, cx),
+        key_binding("down", PickDown, page, cx),
+        key_binding("shift-up", PickMoreUp, page, cx),
+        key_binding("shift-down", PickMoreDown, page, cx),
+        key_binding("c", WriteComment, page, cx),
+        key_binding("x", ToggleIncluded, page, cx),
+        key_binding("enter", GoToLines, page, cx),
+        key_binding("secondary-enter", AddComment, Some(WRITING), cx),
+        key_binding("alt-up", TakeLineAbove, Some(WRITING), cx),
+        key_binding("alt-down", TakeLineBelow, Some(WRITING), cx),
     ]);
 }
 
+/// Asks for these comments to be sent to the pull request.
+pub(crate) struct SendComments(pub Vec<CommentId>);
+
 pub(crate) struct ReadingView {
-    /// What's being read, such as a pull request's number and name.
-    title: SharedString,
+    subject: Subject,
     files: Vec<PageFile>,
     list: FilesList,
     lines: Lines,
@@ -96,6 +138,14 @@ pub(crate) struct ReadingView {
     colored: Range<usize>,
     find: Entity<TextInput>,
     keys_open: bool,
+    comments: Comments,
+    comment_list: CommentsList,
+    /// The lines a comment would go on.
+    pick: Option<Pick>,
+    /// Whether a key picked them, rather than a step or the pointer.
+    picked_by_key: bool,
+    drag: Option<Drag>,
+    writing: Option<Writing>,
     focus_handle: FocusHandle,
     /// What a mock does once the page is laid out.
     #[cfg(feature = "mocks")]
@@ -104,10 +154,13 @@ pub(crate) struct ReadingView {
     _find: Subscription,
 }
 
+impl EventEmitter<SendComments> for ReadingView {}
+
 impl ReadingView {
     pub fn new(
-        title: impl Into<SharedString>,
+        subject: Subject,
         mut files: Vec<ReadFile>,
+        threads: Vec<ReviewThread>,
         cx: &mut Context<Self>,
     ) -> Self {
         outline::sort(&mut files, |file| &file.change.path);
@@ -123,11 +176,20 @@ impl ReadingView {
             }))
         });
         let documents = documents.collect();
-        let files: Vec<_> = files
+        let mut files: Vec<_> = files
             .into_iter()
             .map(|file| PageFile::new(file, cx))
             .collect();
-        let lines = Lines::new(files.iter().map(|file| &file.body));
+        let mut comments = Comments::default();
+        for thread in threads {
+            let file = paths.iter().position(|path| *path == thread.path);
+            if let Some(file) = file.filter(|_| !thread.resolved) {
+                files[file].reveal_thread(&thread, cx);
+            }
+            comments.add_thread(file, thread);
+        }
+        let lines = Lines::new(files.iter().map(|file| &file.body), comments.rows());
+        comments.put_in_order(&lines);
         let find = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Find a file", cx);
@@ -137,8 +199,8 @@ impl ReadingView {
             this.list.find_again();
             cx.notify();
         });
-        Self {
-            title: title.into(),
+        let mut view = Self {
+            subject,
             list: FilesList::new(&paths),
             progress: Progress::new(&lines, files.len()),
             files,
@@ -156,19 +218,34 @@ impl ReadingView {
             colored: 0..0,
             find,
             keys_open: false,
+            comments,
+            comment_list: CommentsList::default(),
+            pick: None,
+            picked_by_key: false,
+            drag: None,
+            writing: None,
             focus_handle: cx.focus_handle(),
             #[cfg(feature = "mocks")]
             then: None,
             _documents: documents,
             _find: typed,
-        }
+        };
+        view.pick_change(0);
+        view
     }
 
     /// Lays `file`'s lines out again and measures the page. The change being read stays, unless
     /// there are fewer than there were.
     fn update_file(&mut self, file: usize, cx: &App) {
         self.files[file].update_body(cx);
-        self.lines = Lines::new(self.files.iter().map(|file| &file.body));
+        self.lay_out();
+    }
+
+    /// Puts the page together again, as when what goes under its lines changed.
+    fn lay_out(&mut self) {
+        let under = self.comments.rows().chain(self.writing_row());
+        self.lines = Lines::new(self.files.iter().map(|file| &file.body), under);
+        self.comments.put_in_order(&self.lines);
         self.current = (self.current).min(self.lines.changes.len().saturating_sub(1));
         self.measured = None;
     }
@@ -201,14 +278,21 @@ impl ReadingView {
         window.focus(&self.find.focus_handle(cx), cx);
     }
 
-    /// Closes the keys, then the search.
+    /// Closes the keys, then the search while its field has focus, then the comments, then what's
+    /// being written, then what a search left in the list.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         let finding = self.find.focus_handle(cx).is_focused(window);
         if self.keys_open {
             self.keys_open = false;
-        } else if finding || self.is_finding(cx) {
+        } else if finding {
             self.stop_finding(cx);
             window.focus(&self.focus_handle, cx);
+        } else if self.comment_list.is_open() {
+            self.close_comments(true, window, cx);
+        } else if self.writing.is_some() {
+            self.cancel_writing(window, cx);
+        } else if self.is_finding(cx) {
+            self.stop_finding(cx);
         } else {
             cx.propagate();
         }
@@ -236,6 +320,8 @@ impl Render for ReadingView {
             then(self, window, cx);
         }
         self.track(window, cx);
+        self.follow_writing(window, cx);
+        self.keep_pick_in_view(window, cx);
         self.settle(window, cx);
         let page = self.page(window, cx);
         let list = self.files_panel(window, cx);
@@ -256,6 +342,13 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::show_keys))
             .on_action(cx.listener(Self::find_file))
             .on_action(cx.listener(Self::dismiss))
+            .on_action(cx.listener(Self::pick_up))
+            .on_action(cx.listener(Self::pick_down))
+            .on_action(cx.listener(Self::pick_more_up))
+            .on_action(cx.listener(Self::pick_more_down))
+            .on_action(cx.listener(Self::write_comment))
+            .on_action(cx.listener(Self::toggle_included))
+            .on_action(cx.listener(Self::go_to_lines))
             .flex()
             .flex_col()
             .size_full()
@@ -273,9 +366,13 @@ impl Render for ReadingView {
                     .pr_2()
                     .typeset(density.body)
                     .text_color(colors.text_muted)
-                    .child(
-                        FadeText::new(self.title.clone()).background(|colors| colors.surface_app),
-                    ),
+                    .child(div().flex_1().min_w_0().child(
+                        FadeText::new(self.subject.title()).background(|colors| colors.surface_app),
+                    ))
+                    .children((!self.files.is_empty()).then(|| {
+                        Button::new("comments", format!("Comments {}", self.waiting()))
+                            .on_click(view_callback(cx, Self::toggle_comments))
+                    })),
             )
             .map(|view| match self.files.is_empty() {
                 true => view.child(nothing_changed(cx)),

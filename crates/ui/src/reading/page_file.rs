@@ -3,10 +3,13 @@
 use std::ops::Range;
 
 use gpui::{App, Entity};
-use model::{Document, FileChange, FileStatus, LinesStamp};
+use model::{DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, ReviewThread};
 
 use super::lines::{Body, NoLines};
 use crate::editor;
+
+/// How many unchanged lines show on each side of ones with a comment.
+const AROUND_COMMENT: usize = 3;
 
 /// A changed file to read.
 pub(crate) struct ReadFile {
@@ -63,5 +66,18 @@ impl PageFile {
             None,
             &[],
         ));
+    }
+
+    /// Opens the folds that hide the lines `thread` is on.
+    pub fn reveal_thread(&mut self, thread: &ReviewThread, cx: &App) {
+        let ReviewPlace::Lines { first, last } = thread.place else {
+            return;
+        };
+        let (DiffLine::New(first), DiffLine::New(last)) = (first, last) else {
+            return;
+        };
+        self.revealed
+            .push(first.saturating_sub(AROUND_COMMENT)..last + 1 + AROUND_COMMENT);
+        self.update_body(cx);
     }
 }

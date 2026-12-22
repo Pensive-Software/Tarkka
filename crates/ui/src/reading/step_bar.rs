@@ -5,7 +5,10 @@ use components::{KeyList, Step, StepBar};
 use gpui::{Action, App, Context, Pixels, SharedString, Window, div, prelude::*};
 use theme::{Density, Dp, dp};
 
-use super::{Dismiss, FindFile, ReadingView, ShowKeys, StepBack, StepForward, steps::Next};
+use super::{
+    Dismiss, FindFile, GoToLines, PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView,
+    ShowKeys, StepBack, StepForward, ToggleIncluded, WriteComment, steps::Next,
+};
 use crate::{shortcut::shortcut, view_callback};
 
 /// Between the step bar and the bottom of the page.
@@ -35,20 +38,27 @@ impl ReadingView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let next = self.next_step(window, cx);
-        let label: SharedString = match next {
-            Next::More { lines: 1, .. } => "1 more line".into(),
-            Next::More { lines, .. } => format!("{} more lines", grouped(lines)).into(),
-            Next::Change(_) => "Next change".into(),
-            Next::Unread(_) => "First unread file".into(),
-            Next::Done => "Last change".into(),
+        let (label, count, back, more) = match self.comment_steps() {
+            Some(steps) => steps,
+            None => {
+                let next = self.next_step(window, cx);
+                let unsent = self.comments.unsent().next().is_some();
+                let label: SharedString = match next {
+                    Next::More { lines: 1, .. } => "1 more line".into(),
+                    Next::More { lines, .. } => format!("{} more lines", grouped(lines)).into(),
+                    Next::Change(_) => "Next change".into(),
+                    Next::Unread(_) => "First unread file".into(),
+                    Next::Done if unsent => "Your comments".into(),
+                    Next::Done => "Last change".into(),
+                };
+                let count = match self.lines.changes.len() {
+                    0 => "No changes".to_string(),
+                    changes => format!("{} of {}", grouped(self.current + 1), grouped(changes)),
+                };
+                let back = self.current > 0 || self.scroll_top() > Pixels::ZERO;
+                (label, count, back, next != Next::Done || unsent)
+            }
         };
-        let count = match self.lines.changes.len() {
-            0 => "No changes".to_string(),
-            changes => format!("{} of {}", grouped(self.current + 1), grouped(changes)),
-        };
-        let back = self.current > 0 || self.scroll_top() > Pixels::ZERO;
-        let more = next != Next::Done;
         let keys = |action: &dyn Action| shortcut(action, cx);
         let bar = StepBar::new(
             "step-bar",
@@ -76,22 +86,37 @@ impl ReadingView {
             .flex_col()
             .items_center()
             .gap_2()
-            .children(self.keys_open.then(|| key_list(cx)))
+            .children(
+                self.keys_open
+                    .then(|| key_list(self.comment_list.is_open(), cx)),
+            )
             .child(bar)
     }
 }
 
-/// Every key of the page, as the keymap has them.
-fn key_list(cx: &App) -> KeyList {
-    let rows: [(&str, &dyn Action); 5] = [
-        ("Next change, or the rest of a long one", &StepForward),
-        ("Back", &StepBack),
-        ("Find a file", &FindFile),
-        ("Close what's open", &Dismiss),
-        ("This list", &ShowKeys),
-    ];
-    KeyList::new(rows.map(|(label, action)| {
-        let keys = shortcut(action, cx);
-        (label.into(), keys.into_iter().collect())
+/// Every key of the page, or of the list of `comments` over it, as the keymap has them.
+fn key_list(comments: bool, cx: &App) -> KeyList {
+    let rows: &[(&str, &[&dyn Action])] = match comments {
+        true => &[
+            ("Next comment", &[&StepForward]),
+            ("Back", &[&StepBack]),
+            ("Tick it or clear it", &[&ToggleIncluded]),
+            ("Go to its lines", &[&GoToLines]),
+            ("Close the comments", &[&Dismiss]),
+        ],
+        false => &[
+            ("Next change, or the rest of a long one", &[&StepForward]),
+            ("Back", &[&StepBack]),
+            ("Pick a line", &[&PickUp, &PickDown]),
+            ("Pick several lines", &[&PickMoreUp, &PickMoreDown]),
+            ("Comment on them", &[&WriteComment]),
+            ("Find a file", &[&FindFile]),
+            ("Close what's open", &[&Dismiss]),
+            ("This list", &[&ShowKeys]),
+        ],
+    };
+    KeyList::new(rows.iter().map(|(label, actions)| {
+        let keys = actions.iter().filter_map(|action| shortcut(*action, cx));
+        ((*label).into(), keys.collect())
     }))
 }

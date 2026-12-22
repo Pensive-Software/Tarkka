@@ -1,12 +1,18 @@
 //! The reading view's mocks, on invented pull requests: one of everyday size and one that
-//! changes 657 files.
+//! changes 657 files. Sending a comment only shows it as sent.
 
 use gpui::{AnyView, App, AppContext, Context, Focusable, Window};
 use mock::Mock;
-use model::fixtures::reading::{self, ChangedFile};
+use model::{
+    ReviewThread,
+    fixtures::reading::{self, ChangedFile},
+};
 use theme::DensityPreset;
 
-use super::{FindFile, ReadFile, ReadingView, ShowKeys, StepBack, StepForward};
+use super::{
+    AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendComments, ShowKeys, StepBack,
+    StepForward, Subject, WriteComment,
+};
 use crate::mock_window;
 
 fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
@@ -23,29 +29,61 @@ fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
 type Then = fn(&mut ReadingView, &mut Window, &mut Context<ReadingView>);
 
 fn open(
-    title: &'static str,
+    subject: Subject,
     read: Vec<ReadFile>,
+    threads: Vec<ReviewThread>,
     then: Then,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
     crate::declare_settings(cx);
-    let view = cx.new(|cx| ReadingView::new(title, read, cx));
+    let view = cx.new(|cx| ReadingView::new(subject, read, threads, cx));
+    let sending = view.downgrade();
+    cx.subscribe(&view, move |_, SendComments(ids), cx| {
+        sending
+            .update(cx, |view, cx| view.comments_sent(ids, cx))
+            .ok();
+    })
+    .detach();
     window.focus(&view.focus_handle(cx), cx);
     view.update(cx, |view, _| view.then = Some(then));
     view.into()
 }
 
+fn pull_request(number: usize, title: &str) -> Subject {
+    Subject::PullRequest {
+        number,
+        title: title.into(),
+    }
+}
+
 fn everyday(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     let read = reading::everyday(cx);
-    let title = "#418 Hold boats for late trains";
-    open(title, files(read), then, window, cx)
+    let threads = reading::everyday_threads(&read, cx);
+    let subject = pull_request(418, "Hold boats for late trains");
+    open(subject, files(read), threads, then, window, cx)
 }
 
 fn sweeping(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     let read = reading::sweeping(cx);
-    let title = "#431 Give every pier its own type";
-    open(title, files(read), then, window, cx)
+    let threads = reading::sweeping_threads(&read, cx);
+    let subject = pull_request(431, "Give every pier its own type");
+    open(subject, files(read), threads, then, window, cx)
+}
+
+/// Writes `text` on the picked line and as many after it as `more` says.
+fn comment(
+    view: &mut ReadingView,
+    more: usize,
+    text: &'static str,
+    window: &mut Window,
+    cx: &mut Context<ReadingView>,
+) {
+    for _ in 0..more {
+        view.pick_more_down(&PickMoreDown, window, cx);
+    }
+    view.write_comment(&WriteComment, window, cx);
+    view.type_comment(text, cx);
 }
 
 fn step(view: &mut ReadingView, times: usize, window: &mut Window, cx: &mut Context<ReadingView>) {
@@ -113,7 +151,108 @@ pub(crate) fn mocks() -> Vec<Mock> {
             everyday(|view, window, cx| step(view, 16, window, cx), window, cx)
         }),
         mock_window::fixed("reading", "empty", |window, cx| {
-            open("#420 Tidy up", Vec::new(), |_, _, _| {}, window, cx)
+            open(
+                pull_request(420, "Tidy up"),
+                Vec::new(),
+                Vec::new(),
+                |_, _, _| {},
+                window,
+                cx,
+            )
+        }),
+        mock_window::fixed("reading", "writing", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    step(view, 5, window, cx);
+                    let text =
+                        "Could the pier be named here too?\nIt's the first thing people ask.";
+                    comment(view, 2, text, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        // Your own comment among others', one of them open.
+        mock_window::fixed("reading", "threads", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    view.toggle_thread(0, cx);
+                    step(view, 5, window, cx);
+                    comment(view, 1, "Say which train here.", window, cx);
+                    view.add_comment(&AddComment, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("reading", "comments", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    view.open_comments(true, cx);
+                    step(view, 1, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::fixed("reading", "comments_resolved", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    view.open_comments(true, cx);
+                    view.show_resolved(cx);
+                    step(view, 10, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::fixed("reading", "comments_by", |window, cx| {
+            everyday(|view, _, cx| view.open_comments_by("jonas", cx), window, cx)
+        }),
+        mock_window::fixed("reading", "comments_unsent", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    step(view, 1, window, cx);
+                    comment(view, 0, "This one can wait.", window, cx);
+                    view.add_comment(&AddComment, window, cx);
+                    step(view, 4, window, cx);
+                    comment(view, 7, "Could the pier be named here too?", window, cx);
+                    view.add_comment(&AddComment, window, cx);
+                    view.open_comments(false, cx);
+                    step(view, 2, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::fixed("reading", "comments_prompt", |window, cx| {
+            everyday(
+                |view, _, cx| {
+                    view.open_comments(true, cx);
+                    view.show_prompt(cx);
+                },
+                window,
+                cx,
+            )
+        }),
+        mock_window::fixed("reading", "comments_none", |window, cx| {
+            let subject = Subject::Commit {
+                sha: "a81be07".into(),
+                title: "Hold boats for late trains".into(),
+            };
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, _, cx| view.open_comments(false, cx);
+            open(subject, read, Vec::new(), then, window, cx)
+        }),
+        mock_window::fixed("reading", "comments_uncommitted", |window, cx| {
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, window, cx| {
+                step(view, 3, window, cx);
+                comment(view, 2, "Keep these in one place.", window, cx);
+                view.add_comment(&AddComment, window, cx);
+                view.open_comments(false, cx);
+            };
+            open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),
     ]
 }

@@ -19,7 +19,7 @@ fn page(lines: usize) -> (Lines, Geometry) {
         rows.push(line(count + 1, false));
         Body::Code(rows)
     };
-    let lines = Lines::new(&[body(lines), body(2)]);
+    let lines = Lines::new(&[body(lines), body(2)], []);
     let geometry = Geometry::new(lines.rows.iter().map(|_| px(20.)));
     (lines, geometry)
 }
@@ -122,7 +122,7 @@ fn a_page_shorter_than_where_changes_land_still_goes_by() {
         pair: None,
     };
     let body = || Body::Code((0..8).map(line).collect());
-    let lines = Lines::new(&[body(), body()]);
+    let lines = Lines::new(&[body(), body()], []);
     let geometry = Geometry::new(lines.rows.iter().map(|_| px(20.)));
     let page = (lines, geometry);
     let steps = steps(&page);

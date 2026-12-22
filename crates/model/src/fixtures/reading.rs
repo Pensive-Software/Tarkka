@@ -2,12 +2,14 @@
 //! with invented code.
 
 mod blocks;
+mod threads;
 
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, AppContext, Entity};
 
 use self::blocks::{BLOCKS, Block, GUIDE, HEAD, MANIFEST};
+pub use self::threads::{everyday_threads, sweeping_threads};
 use super::FakeGit;
 use crate::{
     Backend, Document, FileChange, FileKey, FileOrigin, FileSource, FileStatus, FileVersions,
