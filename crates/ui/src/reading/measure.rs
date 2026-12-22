@@ -1,7 +1,7 @@
 //! Measures the page: how tall each row is, wrapped as the editor wraps it, and so where each one
 //! is.
 
-use components::{DiffRow, FoldRow};
+use components::{CommentBox, DiffRow, FoldRow};
 use gpui::{App, Context, Pixels, TextStyle, Window};
 use theme::{ActiveTheme, Density, Dp, dp};
 
@@ -131,6 +131,10 @@ impl ReadingView {
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
             RowKind::Note(_) => line,
+            RowKind::Comment(id) => self.comment_card(*id, cx).map_or(Pixels::ZERO, |card| {
+                card.height(bounds.size.width, window, cx)
+            }),
+            RowKind::Writing => CommentBox::height(density).to_pixels(rem),
             RowKind::Code(editor::Row::Fold { .. }) => fold,
             RowKind::Code(code) => {
                 let rows = wrapping

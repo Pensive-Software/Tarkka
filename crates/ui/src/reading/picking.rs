@@ -1,0 +1,312 @@
+//! The lines a comment would go on, picked with the arrow keys or by dragging over the code.
+
+use std::ops::RangeInclusive;
+
+use components::{Button, ButtonStyle, DiffRow, Kbd, Picked};
+use gpui::{
+    AnyElement, Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window, div, prelude::*,
+};
+use model::DiffLine;
+use theme::{ActiveTheme, Typeset, dp};
+
+use super::{PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView, WriteComment, lines::Change};
+use crate::{shortcut::shortcut, view_callback};
+
+/// Lines of `file`, from one to the other, whichever comes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pick {
+    pub file: usize,
+    pub from: DiffLine,
+    pub to: DiffLine,
+}
+
+/// What the pointer went down on, whose lines it picks until it's let go.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Drag {
+    Code,
+    /// Starts a comment on the lines when it's let go.
+    Numbers,
+}
+
+/// The rows drawn as picked: the ones that are, and the ones a comment is being written on.
+pub(super) struct Marked {
+    pub picked: Option<RangeInclusive<usize>>,
+    pub written: Option<RangeInclusive<usize>>,
+}
+
+impl Marked {
+    /// Whether `row` is among them, and at which end.
+    pub fn at(&self, row: usize) -> Option<Picked> {
+        let within = |rows: &Option<RangeInclusive<usize>>, edges: bool| {
+            let rows = rows.as_ref().filter(|rows| rows.contains(&row))?;
+            let edges = edges || rows.start() != rows.end();
+            Some(Picked {
+                first: edges && row == *rows.start(),
+                last: edges && row == *rows.end(),
+            })
+        };
+        within(&self.written, true).or_else(|| within(&self.picked, false))
+    }
+}
+
+impl ReadingView {
+    pub(super) fn pick_change(&mut self, change: usize) {
+        let Some(Change { file, rows }) = self.lines.changes.get(change) else {
+            return;
+        };
+        self.pick_row(*file, rows.start, false);
+    }
+
+    /// Picks the line in `row`, or with `extend` every one from the first picked to it.
+    fn pick_row(&mut self, file: usize, row: usize, extend: bool) {
+        let Some(to) = self.lines.rows[row].line() else {
+            return;
+        };
+        let from = self.pick.filter(|pick| extend && pick.file == file);
+        self.pick = Some(Pick {
+            file,
+            from: from.map_or(to, |pick| pick.from),
+            to,
+        });
+        self.picked_by_key = false;
+    }
+
+    /// The rows of the lines that are picked.
+    pub(super) fn picked_rows(&self) -> Option<RangeInclusive<usize>> {
+        self.pick_rows(self.pick?)
+    }
+
+    /// The rows of the lines in `pick`.
+    pub(super) fn pick_rows(&self, pick: Pick) -> Option<RangeInclusive<usize>> {
+        let row = |line| self.lines.row_of(pick.file, line);
+        let (from, to) = (row(pick.from)?, row(pick.to)?);
+        Some(from.min(to)..=from.max(to))
+    }
+
+    /// The first and last of the lines in `pick`, in the order the page has them.
+    pub(super) fn pick_lines(&self, pick: Pick) -> Option<(DiffLine, DiffLine)> {
+        let rows = self.pick_rows(pick)?;
+        let line = |row: usize| self.lines.rows[row].line();
+        Some((line(*rows.start())?, line(*rows.end())?))
+    }
+
+    /// Picks as many lines on as `by` says, or takes them in too.
+    fn pick_by_key(&mut self, by: isize, extend: bool, window: &Window, cx: &mut Context<Self>) {
+        if self.comment_list.is_open() {
+            return self.step_comment(by, window, cx);
+        }
+        let here = self
+            .pick
+            .and_then(|pick| Some((pick.file, self.lines.row_of(pick.file, pick.to)?)));
+        let Some((file, mut row)) = here else {
+            return;
+        };
+        loop {
+            let next = row.checked_add_signed(by.signum());
+            let Some(next) = next.filter(|&next| next < self.lines.rows.len()) else {
+                return;
+            };
+            row = next;
+            if self.lines.rows[row].line().is_some() {
+                break;
+            }
+        }
+        let to = self.lines.rows[row].file;
+        if extend && to != file {
+            return;
+        }
+        self.pick_row(to, row, extend);
+        self.picked_by_key = true;
+        let changes = &self.lines.changes;
+        if let Some(change) = changes.iter().position(|change| change.rows.contains(&row)) {
+            self.set_current(change, cx);
+        }
+        self.pinned = true;
+        self.scroll_to_row(row, window, cx);
+        cx.notify();
+    }
+
+    /// Scrolls just enough for `row` to show with a line to spare.
+    pub(super) fn scroll_to_row(&mut self, row: usize, window: &Window, cx: &mut Context<Self>) {
+        self.measure(window, cx);
+        let Some(band) = self.band(window, cx) else {
+            return;
+        };
+        let lengths = self.steps(window, cx).lengths;
+        let (top, bottom) = (self.geometry.top(row), self.geometry.bottom(row));
+        if top < band.top + lengths.line {
+            self.glide(top - lengths.header - lengths.line, window, cx);
+        } else if bottom > band.bottom - lengths.line {
+            self.glide(
+                band.scroll + bottom - band.bottom + lengths.line,
+                window,
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn pick_up(&mut self, _: &PickUp, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_by_key(-1, false, window, cx);
+    }
+
+    pub(super) fn pick_down(&mut self, _: &PickDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_by_key(1, false, window, cx);
+    }
+
+    pub(super) fn pick_more_up(
+        &mut self,
+        _: &PickMoreUp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pick_by_key(-1, true, window, cx);
+    }
+
+    pub(super) fn pick_more_down(
+        &mut self,
+        _: &PickMoreDown,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pick_by_key(1, true, window, cx);
+    }
+
+    /// Moves the picked line to the first one in view, once the page has scrolled away from it.
+    pub(super) fn keep_pick_in_view(&mut self, window: &Window, cx: &Context<Self>) {
+        let still = !self.scroll.is_gliding() && self.pending.is_none();
+        let busy = self.writing.is_some() || self.drag.is_some() || self.comment_list.is_open();
+        let Some(band) = self.band(window, cx).filter(|_| still && !busy) else {
+            return;
+        };
+        let rows = self.picked_rows();
+        let shows = rows.is_some_and(|rows| {
+            self.geometry.bottom(*rows.end()) > band.top
+                && self.geometry.top(*rows.start()) < band.bottom
+        });
+        if shows || self.lines.rows.is_empty() {
+            return;
+        }
+        let first = self.geometry.row_at(band.top);
+        let row = (first..self.lines.rows.len())
+            .take_while(|&row| self.geometry.top(row) < band.bottom)
+            .find(|&row| {
+                self.geometry.top(row) >= band.top && self.lines.rows[row].line().is_some()
+            });
+        if let Some(row) = row {
+            self.pick_row(self.lines.rows[row].file, row, false);
+        }
+    }
+
+    fn press_line(
+        &mut self,
+        row: usize,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bounds) = self.bounds.get() else {
+            return;
+        };
+        self.close_comments(false, window, cx);
+        let numbers = DiffRow::CONTENT_START.to_pixels(window.rem_size());
+        let on_number = event.position.x < bounds.left() + numbers;
+        self.drag = Some(match on_number {
+            true => Drag::Numbers,
+            false => Drag::Code,
+        });
+        // The number of a line that's already picked with others comments on them all.
+        let picked = self.picked_rows().filter(|rows| rows.contains(&row));
+        let several = picked.is_some_and(|rows| rows.start() != rows.end());
+        if !(on_number && several) {
+            self.pick_row(self.lines.rows[row].file, row, event.modifiers.shift);
+        }
+        cx.notify();
+    }
+
+    fn drag_over(&mut self, row: usize, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(pick) = self
+            .pick
+            .filter(|_| self.drag.is_some() && event.dragging())
+        else {
+            return;
+        };
+        let over = &self.lines.rows[row];
+        if over.file == pick.file && over.line() != Some(pick.to) {
+            self.pick_row(pick.file, row, true);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn let_go(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if let Some(pick) = self.pick.filter(|_| self.writing.is_some()) {
+            self.move_writing(pick, window, cx);
+        } else if drag == Drag::Numbers {
+            self.write_comment(&WriteComment, window, cx);
+        }
+    }
+
+    /// `line`, drawn in `row`, taking the pointer that picks it.
+    pub(super) fn pickable(
+        &self,
+        row: usize,
+        line: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .debug_selector(|| format!("reading-row:{row}"))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, event, window, cx| this.press_line(row, event, window, cx)),
+            )
+            .on_mouse_move(cx.listener(move |this, event, _, cx| this.drag_over(row, event, cx)))
+            .child(line)
+            .into_any_element()
+    }
+
+    /// The button at the end of the last picked line that comments on them, with how to pick
+    /// more once a key has picked one.
+    pub(super) fn comment_button(&self, picked: usize, cx: &Context<Self>) -> impl IntoElement {
+        let key = shortcut(&WriteComment, cx);
+        let button = match picked {
+            1 => Button::new("comment", "Comment"),
+            count => Button::new("comment", format!("Comment on {count} lines"))
+                .style(ButtonStyle::Accent),
+        };
+        let more = shortcut(&PickMoreDown, cx).filter(|_| self.picked_by_key && picked == 1);
+        let theme = cx.theme();
+        div()
+            .absolute()
+            .right_3()
+            .top(-dp(1.))
+            .flex()
+            .items_center()
+            .gap_2()
+            // Pressing it doesn't pick the line under it.
+            .occlude()
+            .font_family(theme.fonts.ui.clone())
+            .typeset(cx.density().small)
+            .text_color(theme.colors.text_muted)
+            .children(more.map(|keys| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .bg(theme.colors.surface_app)
+                    .rounded(cx.density().radius_sm)
+                    .child(Kbd::new(keys))
+                    .child("picks more lines")
+            }))
+            .child(
+                button
+                    .small()
+                    .when_some(key, Button::shortcut)
+                    .on_click(view_callback(cx, |this: &mut Self, window, cx| {
+                        this.write_comment(&WriteComment, window, cx)
+                    })),
+            )
+    }
+}

@@ -4,7 +4,7 @@
 use std::{ops::Range, path::Path};
 
 use components::{DiffRow, DiffStat, FadeText, FileIcon, FoldRow, LineKind};
-use gpui::{AnyElement, App, Context, Pixels, TextStyle, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, MouseButton, Pixels, TextStyle, Window, div, prelude::*};
 use theme::{ActiveTheme, HAIRLINE, Typeset};
 
 use super::{
@@ -12,6 +12,7 @@ use super::{
     lines::{Body, PageRow, RowKind},
     measure::header_height,
     noted_bounds,
+    picking::Marked,
 };
 use crate::{
     editor::{self, LineStyle, STEP, Wrap, code_style, request_colors},
@@ -31,9 +32,29 @@ impl ReadingView {
                 let last = self.geometry.row_at(top + bounds.size.height);
                 self.color(first, last, cx);
                 let style = code_style(window, cx);
-                let rows = (first..=last)
-                    .map(|row| self.placed_row(row, &style, cx))
+                let marked = Marked {
+                    picked: self.picked_rows(),
+                    written: self.written_rows(),
+                };
+                let rows: Vec<_> = (first..=last)
+                    .map(|row| self.placed_row(row, &marked, &style, window, cx))
                     .collect();
+                // Over the rows, so the one under it doesn't cover it.
+                let ready = self.writing.is_none() && !self.comment_list.is_open();
+                let comment = marked.picked.filter(|_| ready).map(|picked| {
+                    let count = picked
+                        .clone()
+                        .filter(|&row| self.lines.rows[row].line().is_some())
+                        .count();
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(self.geometry.top(*picked.end()))
+                        .child(self.comment_button(count, cx))
+                        .into_any_element()
+                });
+                let rows = rows.into_iter().chain(comment).collect();
                 // A header that just reached the top is the one over it.
                 let over = self.geometry.row_at(top + HAIRLINE);
                 let header = self.file_header(self.lines.rows[over].file, cx);
@@ -78,6 +99,9 @@ impl ReadingView {
             .child(noted_bounds(&self.bounds))
             .children(header)
             .child(self.step_bar(window, cx))
+            .children(self.comments_panel(window, cx))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::let_go))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::let_go))
             .into_any_element()
     }
 
@@ -120,24 +144,44 @@ impl ReadingView {
         self.colored = files;
     }
 
-    fn placed_row(&self, row: usize, style: &TextStyle, cx: &mut Context<Self>) -> AnyElement {
+    fn placed_row(
+        &self,
+        row: usize,
+        marked: &Marked,
+        style: &TextStyle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .absolute()
             .left_0()
             .right_0()
             .top(self.geometry.top(row))
             .h(self.geometry.bottom(row) - self.geometry.top(row))
-            .child(self.row(row, style, cx))
+            .child(self.row(row, marked, style, window, cx))
             .into_any_element()
     }
 
-    fn row(&self, row: usize, style: &TextStyle, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        row: usize,
+        marked: &Marked,
+        style: &TextStyle,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let PageRow { file, kind, .. } = &self.lines.rows[row];
         let file = *file;
         let change = self.lines.changes.get(self.current);
         let current = change.is_some_and(|change| change.rows.contains(&row));
         match kind {
             RowKind::Header => self.file_header(file, cx),
+            RowKind::Comment(id) => self
+                .comment_card(*id, cx)
+                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+            RowKind::Writing => self
+                .writing_box(window, cx)
+                .unwrap_or_else(|| div().into_any_element()),
             RowKind::Note(note) => {
                 let theme = cx.theme();
                 let note = div()
@@ -176,7 +220,10 @@ impl ReadingView {
                     .and_then(|document| style.draw(document.read(cx), code, cx))
                     .map_or_else(
                         || div().into_any_element(),
-                        |line| line.current(current).into_any_element(),
+                        |line| {
+                            let line = line.current(current).picked(marked.at(row)).commentable();
+                            self.pickable(row, line.into_any_element(), cx)
+                        },
                     )
             }
         }

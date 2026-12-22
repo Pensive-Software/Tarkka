@@ -84,10 +84,6 @@ impl TextInput {
     }
 
     /// A field `rows` rows tall that wraps and takes line breaks.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "comments are written in one, later in the stack")
-    )]
     pub fn area(rows: usize, cx: &mut Context<Self>) -> Self {
         Self {
             area: Some(Area {

@@ -1,7 +1,9 @@
 //! Every changed file as one run of rows, header then code, and the changes among them that a
 //! step goes to.
 
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
+
+use model::DiffLine;
 
 use crate::editor;
 
@@ -21,6 +23,35 @@ pub(super) enum RowKind {
     Code(editor::Row),
     /// Stands in for the code of a file with none to show. Reading it reads the file.
     Note(NoLines),
+    /// The comment with this id.
+    Comment(usize),
+    /// Where a comment is being written.
+    Writing,
+}
+
+/// A row that goes under a line of `file`.
+pub(super) struct Under {
+    pub file: usize,
+    pub line: DiffLine,
+    pub kind: RowKind,
+}
+
+/// The line `row` shows, if it's one to comment on.
+pub(super) fn diff_line(row: &editor::Row) -> Option<DiffLine> {
+    match row {
+        editor::Row::Line { line, .. } => Some(DiffLine::New(*line)),
+        editor::Row::Removed { line, .. } => Some(DiffLine::Old(*line)),
+        _ => None,
+    }
+}
+
+impl PageRow {
+    pub fn line(&self) -> Option<DiffLine> {
+        match &self.kind {
+            RowKind::Code(row) => diff_line(row),
+            _ => None,
+        }
+    }
 }
 
 /// A run of changed lines with nothing unchanged between them.
@@ -92,8 +123,15 @@ struct FileLines {
 }
 
 impl Lines {
-    /// The rows of files with these `bodies`, in order.
-    pub fn new<'a>(bodies: impl IntoIterator<Item = &'a Body>) -> Self {
+    /// The rows of files with these `bodies`, with what goes `under` their lines, in order.
+    pub fn new<'a>(
+        bodies: impl IntoIterator<Item = &'a Body>,
+        under: impl IntoIterator<Item = Under>,
+    ) -> Self {
+        let mut below: HashMap<_, Vec<_>> = HashMap::new();
+        for Under { file, line, kind } in under {
+            below.entry((file, line)).or_default().push(kind);
+        }
         let mut lines = Self::default();
         let mut changed = 0;
         for (file, body) in bodies.into_iter().enumerate() {
@@ -113,6 +151,14 @@ impl Lines {
                             editor::Row::Removed { .. } | editor::Row::Line { added: true, .. }
                         );
                         lines.push(file, RowKind::Code(row.clone()), counts, &mut changed);
+                        let below = diff_line(row).and_then(|line| below.remove(&(file, line)));
+                        lines
+                            .rows
+                            .extend(below.into_iter().flatten().map(|kind| PageRow {
+                                file,
+                                kind,
+                                changed: None,
+                            }));
                     }
                 }
             }
@@ -127,7 +173,13 @@ impl Lines {
 
     fn push(&mut self, file: usize, kind: RowKind, counts: bool, changed: &mut usize) {
         let row = self.rows.len();
-        let follows = self.rows.last().is_some_and(|row| row.changed.is_some());
+        // What's under a line doesn't come between it and the next.
+        let before = self
+            .rows
+            .iter()
+            .rev()
+            .find(|row| !matches!(row.kind, RowKind::Comment(_) | RowKind::Writing));
+        let follows = before.is_some_and(|row| row.changed.is_some());
         self.rows.push(PageRow {
             file,
             kind,
@@ -158,6 +210,12 @@ impl Lines {
             None => self.rows.len(),
         };
         self.header(file)..end
+    }
+
+    /// The row that shows `line` of `file`, unless a fold hides it.
+    pub fn row_of(&self, file: usize, line: DiffLine) -> Option<usize> {
+        self.rows_of(file)
+            .find(|&row| self.rows[row].line() == Some(line))
     }
 
     /// `file`'s changes, among all of them.

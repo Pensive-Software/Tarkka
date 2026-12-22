@@ -1,0 +1,272 @@
+//! Draws the rows of the list of comments that are on screen, and scrolls it to show the open
+//! one.
+
+use std::time::Duration;
+
+use components::{CommentRow, CommentTitle, Said, draw_again};
+use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*};
+use theme::{Density, dp};
+
+use super::{
+    super::{
+        ReadingView,
+        comments::{Comment, CommentId},
+        geometry::Geometry,
+        noted_bounds,
+        snippet::numbers,
+    },
+    CommentsList,
+};
+use crate::{smooth_scroll::SmoothScroll, view_callback};
+
+const REVEAL: Duration = Duration::from_millis(150);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Item {
+    /// Over the comments on the same file as the one with this id, this many.
+    Title(CommentId, usize),
+    Comment {
+        id: CommentId,
+        stripe: bool,
+    },
+    Resolved(usize),
+}
+
+impl CommentsList {
+    fn scroll(&mut self) -> SmoothScroll {
+        self.scroll.get_or_insert_with(SmoothScroll::new).clone()
+    }
+
+    pub(super) fn heights(&self, items: &[Item], density: &Density, rem: Pixels) -> Geometry {
+        let row = (density.body.line_height + dp(16.)).to_pixels(rem);
+        let title = (density.row_height + dp(14.)).to_pixels(rem);
+        Geometry::new(items.iter().map(|item| match item {
+            Item::Title(..) | Item::Resolved(_) => title,
+            Item::Comment { id, .. } => match self.open_height.get() {
+                Some((open, height)) if open == *id && self.chosen == Some(open) => height,
+                _ => row,
+            },
+        }))
+    }
+}
+
+impl ReadingView {
+    pub(super) fn items(&self) -> Vec<Item> {
+        let listed = self.listed();
+        let (resolved, waiting): (Vec<_>, Vec<_>) = listed
+            .into_iter()
+            .partition(|comment| comment.thread.resolved);
+        let rows = |comments: &[&Comment]| -> Vec<Item> {
+            let rows = comments.iter().enumerate().map(|(index, comment)| {
+                let (id, stripe) = (comment.id, index % 2 == 1);
+                Item::Comment { id, stripe }
+            });
+            rows.collect()
+        };
+        let mut items = Vec::new();
+        for file in waiting.chunk_by(|a, b| a.thread.path == b.thread.path) {
+            items.push(Item::Title(file[0].id, file.len()));
+            items.extend(rows(file));
+        }
+        if self.lists_sent() {
+            let count = self
+                .comments
+                .resolved()
+                .filter(|comment| self.is_by_person(comment))
+                .count();
+            items.extend((count > 0).then_some(Item::Resolved(count)));
+        }
+        items.extend(rows(&resolved));
+        items
+    }
+
+    /// The rows on screen, between room for the ones before and after them.
+    pub(super) fn comment_rows_list(
+        &mut self,
+        items: &[Item],
+        geometry: &Geometry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.reveal_comment(items, geometry, window, cx);
+        let scroll = self.comment_list.scroll();
+        let top = (-scroll.handle().offset().y).max(Pixels::ZERO);
+        let page = self.comment_list.bounds.get();
+        let page = page.map_or(Pixels::ZERO, |bounds| bounds.size.height);
+        let shown = geometry.row_at(top)..geometry.row_at(top + page) + 1;
+        let rows: Vec<_> = shown
+            .clone()
+            .map(|row| self.item(items[row], window, cx))
+            .collect();
+        // The title of the comments at the top stays over them, until the next one pushes it out.
+        let is_title = |item: &Item| !matches!(item, Item::Comment { .. });
+        let over = items[..=shown.start]
+            .iter()
+            .rposition(is_title)
+            .filter(|&row| top > geometry.top(row))
+            .map(|row| {
+                let height = geometry.bottom(row) - geometry.top(row);
+                let next = items[row + 1..].iter().position(is_title);
+                let pushed = next.map_or(Pixels::ZERO, |next| {
+                    (geometry.top(row + 1 + next) - top - height).min(Pixels::ZERO)
+                });
+                div()
+                    .absolute()
+                    .top(pushed)
+                    .left_0()
+                    .right_0()
+                    .occlude()
+                    .child(self.item(items[row], window, cx))
+            });
+        div()
+            .relative()
+            .overflow_hidden()
+            .flex_1()
+            .min_h_0()
+            .child(
+                scroll
+                    .scrolls(div().id("comment-list"), cx)
+                    .size_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .child(div().flex_none().h(geometry.top(shown.start)))
+                            .children(rows)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(geometry.height() - geometry.top(shown.end)),
+                            ),
+                    ),
+            )
+            .child(noted_bounds(&self.comment_list.bounds))
+            .children(over)
+    }
+
+    /// Scrolls the list so the open comment shows under its title, once it's been drawn and its
+    /// height is known.
+    fn reveal_comment(
+        &mut self,
+        items: &[Item],
+        geometry: &Geometry,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = &mut self.comment_list;
+        let Some(open) = list.chosen.filter(|_| list.reveal) else {
+            return;
+        };
+        let row = items
+            .iter()
+            .position(|item| matches!(item, Item::Comment { id, .. } if *id == open));
+        let (Some(row), Some(page)) = (row, list.bounds.get()) else {
+            return;
+        };
+        let page = page.size.height;
+        let scroll = list.scroll();
+        let scrolled = -scroll.handle().offset().y;
+        let title = geometry.bottom(0);
+        let (top, bottom) = (geometry.top(row) - title, geometry.bottom(row));
+        let known = list.open_height.get().is_some_and(|(id, _)| id == open);
+        if !known {
+            // It's drawn, and so measured, only when some of it shows.
+            if top < scrolled || geometry.top(row) >= scrolled + page {
+                scroll.handle().set_offset(gpui::point(Pixels::ZERO, -top));
+            }
+            return;
+        }
+        list.reveal = false;
+        // The top wins when all of it doesn't fit.
+        let to = scrolled.max(bottom - page).min(top);
+        if to == scrolled {
+            return;
+        }
+        if cx.reduce_motion() {
+            scroll.stop();
+            scroll.handle().set_offset(gpui::point(Pixels::ZERO, -to));
+        } else {
+            scroll.glide_to(-to, REVEAL, window, cx);
+        }
+    }
+
+    fn item(&self, item: Item, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        match item {
+            Item::Title(id, count) => {
+                let path = self.comments.get(id).map(|comment| &comment.thread.path);
+                let part = |part: Option<&std::ffi::OsStr>| {
+                    part.unwrap_or_default().to_string_lossy().into_owned()
+                };
+                let name = part(path.and_then(|path| path.file_name()));
+                let folder = part(path.and_then(|path| Some(path.parent()?.as_os_str())));
+                CommentTitle::file(name, folder, count).into_any_element()
+            }
+            Item::Resolved(count) => {
+                let open = self.comment_list.resolved_open;
+                let toggle = view_callback(cx, |this: &mut Self, _, cx| this.show_resolved(cx));
+                CommentTitle::resolved(count, open, toggle).into_any_element()
+            }
+            Item::Comment { id, stripe } => self
+                .comment_row(id, stripe, window, cx)
+                .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
+        }
+    }
+
+    fn comment_row(
+        &self,
+        id: CommentId,
+        stripe: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let comment = self.comments.get(id)?;
+        let open = self.comment_list.chosen == Some(id);
+        let place = match comment.lines() {
+            None => "Old code".to_string(),
+            Some(_) => self
+                .comment_rows(comment)
+                .and_then(|rows| numbers(&self.lines, rows))
+                .unwrap_or_else(|| "Removed".into()),
+        };
+        let said: Vec<Said> = comment.said().collect();
+        let row = CommentRow::new(("listed-comment", id), said, place)
+            .named(!comment.unsent)
+            .included(comment.included)
+            .stripe(stripe)
+            .on_include(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.include(id, cx)
+            }))
+            .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
+                this.choose_comment((!open).then_some(id), window, cx);
+                window.focus(&this.focus_handle, cx);
+            }));
+        let row = match open {
+            true => row.open(self.comment_detail(comment, window, cx)),
+            false => row,
+        };
+        Some(
+            div()
+                .relative()
+                .flex_none()
+                .child(row)
+                .children(open.then(|| self.noted_height(id))),
+        )
+    }
+
+    /// Notes how tall the open comment is, and draws the list again when that changed.
+    fn noted_height(&self, id: CommentId) -> impl IntoElement + use<> {
+        let height = self.comment_list.open_height.clone();
+        canvas(
+            move |bounds, window, _| {
+                let drawn = Some((id, bounds.size.height));
+                if height.replace(drawn) != drawn {
+                    draw_again(window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+}

@@ -43,7 +43,7 @@ impl ReadingView {
 
     /// Glides to `scroll`. From far away it starts two screens off, so the glide still shows which
     /// way it went.
-    fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
         self.pinned = true;
         let Some(bounds) = self.bounds.get() else {
             self.pending = Some(scroll);
@@ -63,12 +63,13 @@ impl ReadingView {
         self.scroll.glide_to(-scroll, GLIDE, window, cx);
     }
 
-    fn go_to_change(&mut self, change: usize, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_change(&mut self, change: usize, window: &Window, cx: &mut Context<Self>) {
         if !self.is_measured(window, cx) {
             return;
         }
         let landing = self.steps(window, cx).landing(change);
         self.set_current(change, cx);
+        self.pick_change(change);
         self.glide(landing, window, cx);
         cx.notify();
     }
@@ -82,7 +83,7 @@ impl ReadingView {
         window.focus(&self.focus_handle, cx);
     }
 
-    fn set_current(&mut self, change: usize, cx: &mut Context<Self>) {
+    pub(super) fn set_current(&mut self, change: usize, cx: &mut Context<Self>) {
         let from = self.current_file();
         self.current = change;
         let to = self.current_file();
@@ -108,6 +109,9 @@ impl ReadingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.comment_list.is_open() {
+            return self.step_comment(1, window, cx);
+        }
         if !self.is_measured(window, cx) {
             return;
         }
@@ -120,12 +124,16 @@ impl ReadingView {
                 let change = self.lines.changes_in(file).start;
                 self.go_to_change(change, window, cx);
             }
-            Next::Done => {}
+            Next::Done if self.comments.unsent().next().is_none() => {}
+            Next::Done => self.open_comments(false, cx),
         }
         cx.notify();
     }
 
     pub(super) fn step_back(&mut self, _: &StepBack, window: &mut Window, cx: &mut Context<Self>) {
+        if self.comment_list.is_open() {
+            return self.step_comment(-1, window, cx);
+        }
         self.measure(window, cx);
         let Some(band) = self.band_ahead(window, cx) else {
             return;
@@ -160,6 +168,9 @@ impl ReadingView {
 
     /// Starts the wait before what's on screen counts as read, when the page has moved.
     pub(super) fn settle(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.comment_list.is_open() {
+            return;
+        }
         let scrolled = self.scroll_top();
         if self.reading.is_some() && scrolled == self.scrolled {
             return;

@@ -81,8 +81,13 @@ impl Steps<'_> {
     /// How far to scroll for `change` to land with its file's header or what's above it in view.
     pub fn landing(&self, change: usize) -> Pixels {
         let change = &self.lines.changes[change];
-        let header = self.geometry.top(self.lines.header(change.file));
-        header.max(self.geometry.top(change.rows.start) - self.lengths.landing)
+        self.landing_at(change.file, change.rows.start)
+    }
+
+    /// The same, for `row` of `file`.
+    pub fn landing_at(&self, file: usize, row: usize) -> Pixels {
+        let header = self.geometry.top(self.lines.header(file));
+        header.max(self.geometry.top(row) - self.lengths.landing)
     }
 
     fn rows(&self, change: usize) -> Range<usize> {

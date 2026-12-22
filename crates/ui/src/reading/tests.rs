@@ -1,25 +1,42 @@
 use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext, size};
-use model::fixtures::reading;
+use model::{DiffLine, ReviewComment, ReviewPlace, fixtures::reading};
 
 use super::*;
-use crate::test_support::{init, px, run_frames};
+use crate::test_support::{init, px, run_frames, secondary};
 
 type Page<'a> = (Entity<ReadingView>, &'a mut VisualTestContext);
-type Sample = fn(&mut App) -> Vec<reading::ChangedFile>;
+type Sample = fn(&mut App) -> (Vec<reading::ChangedFile>, Vec<ReviewThread>);
 
-/// `sample` as a pull request.
-fn page(sample: Sample, cx: &mut TestAppContext) -> Page<'_> {
+/// The everyday sample as a pull request, with every thread on it, in a window `width` wide.
+fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
+    page_of(
+        |cx| {
+            let files = reading::everyday(cx);
+            let threads = reading::everyday_threads(&files, cx);
+            (files, threads)
+        },
+        width,
+        cx,
+    )
+}
+
+fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
     init(cx);
     let (view, cx) = cx.add_window_view(|_, cx| {
-        let files = sample(cx).into_iter().map(|file| ReadFile {
+        let (files, threads) = sample(cx);
+        let files = files.into_iter().map(|file| ReadFile {
             change: file.change,
             document: Some(file.document),
         });
-        ReadingView::new("#418 Hold boats for late trains", files.collect(), cx)
+        let subject = Subject::PullRequest {
+            number: 418,
+            title: "Hold boats for late trains".into(),
+        };
+        ReadingView::new(subject, files.collect(), threads, cx)
     });
-    cx.simulate_resize(size(px(1400.), px(900.)));
+    cx.simulate_resize(size(px(width), px(900.)));
     view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
     settle(cx);
     (view, cx)
@@ -38,9 +55,26 @@ fn current(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, _| view.current)
 }
 
+fn chosen(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<CommentId> {
+    view.read_with(cx, |view, _| view.comment_list.chosen())
+}
+
+/// What each comment that isn't sent says, and the lines it's on.
+fn unsent(
+    view: &Entity<ReadingView>,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, Option<(DiffLine, DiffLine)>)> {
+    view.read_with(cx, |view, _| {
+        view.comments
+            .unsent()
+            .map(|comment| (comment.thread.comments[0].text.clone(), comment.lines()))
+            .collect()
+    })
+}
+
 #[gpui::test]
 fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
-    let (view, cx) = page(reading::everyday, cx);
+    let (view, cx) = page(1400., cx);
     let mut there = vec![current(&view, cx)];
     for _ in 0..12 {
         press(cx, "space");
@@ -63,9 +97,137 @@ fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn steps_before_the_next_frame_go_by_where_the_rows_are_now(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    view.update_in(cx, |view, window, cx| {
+        view.write_comment(&WriteComment, window, cx);
+        view.type_comment("One\nTwo\nThree", cx);
+        view.add_comment(&AddComment, window, cx);
+        for _ in 0..3 {
+            view.step_forward(&StepForward, window, cx);
+        }
+        assert_eq!(view.current, 3);
+        let last = view.lines.changes.len() - 1;
+        view.delete_comment(0, cx);
+        view.go_to_change(last, window, cx);
+        assert_eq!(view.current, last);
+    });
+    settle(cx);
+}
+
+/// The row a comment is in and the card drawn in it, as tall as each is.
+fn row_and_card(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    let card = cx.debug_bounds("comment-card").unwrap().size.height;
+    let row = view.read_with(cx, |view, _| {
+        let is_card = |row: &lines::PageRow| matches!(row.kind, lines::RowKind::Comment(_));
+        let row = view.lines.rows.iter().position(is_card).unwrap();
+        view.geometry.bottom(row) - view.geometry.top(row)
+    });
+    (row, card)
+}
+
+#[gpui::test]
+fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
+    for width in [720., 1000., 1400.] {
+        let (view, cx) = page(width, cx);
+        let id = view.update(cx, |view, cx| {
+            // Only one, on the first line, so the card that's drawn is its card.
+            view.comments = Comments::default();
+            let said = |words: usize| ReviewComment {
+                author: "mira".into(),
+                text: "One of them moving would be easy to miss. ".repeat(words),
+            };
+            let thread = ReviewThread {
+                path: view.files[0].file.change.path.clone(),
+                place: ReviewPlace::Lines {
+                    first: DiffLine::New(2),
+                    last: DiffLine::New(2),
+                },
+                comments: vec![said(9), said(1), said(4)],
+                resolved: false,
+            };
+            view.comments.add_thread(Some(0), thread);
+            view.lay_out();
+            cx.notify();
+            view.comments.unresolved().next().unwrap().id
+        });
+        settle(cx);
+        let (closed_row, closed_card) = row_and_card(&view, cx);
+        view.update(cx, |view, cx| view.toggle_thread(id, cx));
+        settle(cx);
+        let (row, card) = row_and_card(&view, cx);
+        assert!(card > closed_card * 3., "it opened");
+        let around = closed_row - closed_card;
+        assert!(
+            (row - card - around).abs() < px(1.),
+            "{width} wide: a row {row:?} tall for a card {card:?} tall, with {around:?} around it"
+        );
+    }
+}
+
+#[gpui::test]
+fn picking_lines_and_commenting_on_them_with_the_keys(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    press(cx, "down shift-down shift-down c");
+    cx.simulate_input("Say which c this is? x");
+    press(cx, "enter");
+    cx.simulate_input("Please");
+    press(cx, &secondary("enter"));
+    let lines = (DiffLine::New(2), DiffLine::New(4));
+    let written = "Say which c this is? x\nPlease".to_string();
+    assert_eq!(unsent(&view, cx), [(written, Some(lines))]);
+
+    // One that's given up on isn't kept, and the keys are the page's again.
+    press(cx, "c");
+    cx.simulate_input("Never mind");
+    press(cx, "escape");
+    assert_eq!(unsent(&view, cx).len(), 1);
+    let before = current(&view, cx);
+    press(cx, "space");
+    assert_eq!(current(&view, cx), before + 1);
+}
+
+#[gpui::test]
+fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    press(cx, "space space");
+    let before = view.read_with(cx, |view, _| (view.current, view.scroll_top()));
+    view.update_in(cx, ReadingView::toggle_comments);
+    settle(cx);
+
+    press(cx, "space");
+    let first = chosen(&view, cx).unwrap();
+    press(cx, "space");
+    assert_ne!(chosen(&view, cx), Some(first));
+    press(cx, "shift-space");
+    assert_eq!(chosen(&view, cx), Some(first));
+
+    let included = |view: &ReadingView, _: &App| view.comments.get(first).unwrap().included;
+    press(cx, "x");
+    assert!(!view.read_with(cx, included));
+    press(cx, "x");
+    assert!(view.read_with(cx, included));
+
+    press(cx, "escape");
+    let after = view.read_with(cx, |view, _| (view.current, view.scroll_top()));
+    assert_eq!(after, before);
+
+    view.update_in(cx, ReadingView::toggle_comments);
+    press(cx, "space enter");
+    view.read_with(cx, |view, _| {
+        assert!(!view.comment_list.is_open());
+        let comment = view.comments.get(first).unwrap();
+        let picked = view
+            .pick
+            .and_then(|pick| Some((pick.file, view.pick_lines(pick)?)));
+        assert_eq!(picked, comment.file.zip(comment.lines()));
+    });
+}
+
+#[gpui::test]
 fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppContext) {
     for reduced in [false, true] {
-        let (view, cx) = page(reading::sweeping, cx);
+        let (view, cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
         cx.update(|_, cx| cx.set_reduce_motion(reduced));
         for file in [214, 500, 30] {
             view.update_in(cx, |view, window, cx| view.go_to_file(file, window, cx));
@@ -84,11 +246,10 @@ fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppCo
 
 #[gpui::test]
 fn the_highlight_slides_straight_from_where_it_was(cx: &mut TestAppContext) {
-    for (sample, files) in [
-        (reading::everyday as Sample, 1..12),
-        (reading::sweeping, 38..48),
-    ] {
-        let (view, cx) = page(sample, cx);
+    let everyday: Sample = |cx| (reading::everyday(cx), Vec::new());
+    let sweeping: Sample = |cx| (reading::sweeping(cx), Vec::new());
+    for (sample, files) in [(everyday, 1..12), (sweeping, 38..48)] {
+        let (view, cx) = page_of(sample, 1400., cx);
         let guide = |cx: &mut VisualTestContext| cx.debug_bounds("nav-guide").unwrap().origin;
         for file in files.chain([3]) {
             let from = guide(cx);
@@ -126,7 +287,7 @@ fn current_change(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (Pi
 
 #[gpui::test]
 fn a_step_goes_to_a_change_that_opening_a_fold_pushed_down(cx: &mut TestAppContext) {
-    let (view, cx) = page(reading::everyday, cx);
+    let (view, cx) = page(1400., cx);
     // One whose first change is a page of unchanged lines down.
     let file = view.read_with(cx, |view, _| {
         let is_it = |file: &PageFile| file.file.change.name() == "crossing.rs";
@@ -161,7 +322,7 @@ fn a_step_goes_to_a_change_that_opening_a_fold_pushed_down(cx: &mut TestAppConte
 
 #[gpui::test]
 fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
-    let (view, cx) = page(reading::everyday, cx);
+    let (view, cx) = page(1400., cx);
     let slowly: Vec<_> = (0..8)
         .map(|_| {
             press(cx, "space");
@@ -171,7 +332,7 @@ fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
             )
         })
         .collect();
-    let (view, cx) = page(reading::everyday, cx);
+    let (view, cx) = page(1400., cx);
     for _ in 0..8 {
         cx.simulate_keystrokes("space");
         run_frames(cx, Duration::from_millis(20));
@@ -188,7 +349,7 @@ fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
 fn a_line_taller_than_the_page_counts_as_read_once_its_end_shows(cx: &mut TestAppContext) {
     // Just too tall to show whole under a line already read, and far taller than the page.
     for tall in [800., 5000.] {
-        let (view, cx) = page(reading::everyday, cx);
+        let (view, cx) = page(1400., cx);
         view.update(cx, |view, cx| {
             let changed = view.lines.changes[0].rows.start;
             let heights = (0..view.geometry.rows()).map(|row| match row == changed {
@@ -211,4 +372,67 @@ fn a_line_taller_than_the_page_counts_as_read_once_its_end_shows(cx: &mut TestAp
             "a line {tall} tall wasn't read"
         );
     }
+}
+
+/// Starts a comment on lines 3 to 5 of the first file, and says which those are.
+fn draft(cx: &mut VisualTestContext) -> (DiffLine, DiffLine) {
+    press(cx, "down shift-down shift-down c");
+    cx.simulate_input("Which one is this?");
+    (DiffLine::New(2), DiffLine::New(4))
+}
+
+fn add_draft(view: &Entity<ReadingView>, cx: &mut VisualTestContext) {
+    view.update_in(cx, |view, window, cx| {
+        view.add_comment(&AddComment, window, cx)
+    });
+    settle(cx);
+}
+
+#[gpui::test]
+fn a_draft_stays_on_its_lines_while_the_list_goes_to_others(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = draft(cx);
+    view.update_in(cx, ReadingView::toggle_comments);
+    press(cx, "space space enter");
+    assert!(!view.read_with(cx, |view, _| view.comment_list.is_open()));
+    add_draft(&view, cx);
+    let written = ("Which one is this?".to_string(), Some(lines));
+    assert_eq!(unsent(&view, cx), [written]);
+}
+
+#[gpui::test]
+fn escape_closes_the_list_before_the_draft_under_it(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    draft(cx);
+    view.update_in(cx, ReadingView::toggle_comments);
+    press(cx, "space escape");
+    assert!(!view.read_with(cx, |view, _| view.comment_list.is_open()));
+    // The key that starts a comment goes back to the one that's started.
+    press(cx, "c");
+    cx.simulate_input(" Say so");
+    add_draft(&view, cx);
+    assert_eq!(unsent(&view, cx)[0].0, "Which one is this? Say so");
+}
+
+#[gpui::test]
+fn escape_leaves_the_search_before_the_draft_on_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    draft(cx);
+    press(cx, &secondary("p"));
+    cx.simulate_input("hold");
+    press(cx, "escape");
+    assert!(!view.read_with(cx, |view, cx| view.is_finding(cx)));
+    add_draft(&view, cx);
+    assert_eq!(unsent(&view, cx)[0].0, "Which one is this?");
+}
+
+#[gpui::test]
+fn a_draft_stays_on_its_lines_while_the_keys_move_on_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = draft(cx);
+    view.update_in(cx, |view, window, cx| view.go_to_file(3, window, cx));
+    press(cx, "down down shift-down");
+    add_draft(&view, cx);
+    let written = ("Which one is this?".to_string(), Some(lines));
+    assert_eq!(unsent(&view, cx), [written]);
 }

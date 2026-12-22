@@ -317,6 +317,7 @@ impl ReadingView {
             Entry::Folder(folder) => {
                 let open = self.is_open(folder);
                 let files = folder.files.clone();
+                let comments = files.clone().map(|file| self.comments.waiting_on(file));
                 let toggled = folder.clone();
                 FileNavRow::folder(
                     ElementId::Name(format!("folder-{}", folder.path.display()).into()),
@@ -326,6 +327,7 @@ impl ReadingView {
                     files.len(),
                 )
                 .depth(folder.depth)
+                .comments(if open { 0 } else { comments.sum() })
                 .current(files.contains(&reading))
                 .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                     this.toggle_folder(&toggled, cx)
@@ -344,6 +346,7 @@ impl ReadingView {
             })
             .deleted(change.status() == FileStatus::Deleted)
             .read(self.progress.is_read(index, &self.lines))
+            .comments(self.comments.waiting_on(index))
             .current(index == self.current_file())
             .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
                 this.open_file(index, window, cx)
