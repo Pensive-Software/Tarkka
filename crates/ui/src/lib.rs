@@ -21,6 +21,7 @@ mod projects_folder;
 mod rail_gear;
 mod root;
 mod run_configs;
+mod search_field;
 mod setting_control;
 mod settings;
 mod shortcut;

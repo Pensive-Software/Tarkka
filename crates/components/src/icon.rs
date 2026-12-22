@@ -68,6 +68,7 @@ pub enum IconName {
     ListTree,
     LoaderCircle,
     LocateFixed,
+    MessageSquare,
     Minus,
     Palette,
     PanelLeft,
