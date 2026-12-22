@@ -40,6 +40,14 @@ impl Comment {
         })
     }
 
+    /// All that's said in it, for changing it.
+    pub fn text(&self) -> String {
+        let texts: Vec<_> = (self.thread.comments.iter())
+            .map(|comment| comment.text.as_str())
+            .collect();
+        texts.join("\n")
+    }
+
     /// Whether `person` said any of it.
     pub fn is_by(&self, person: &str) -> bool {
         let mut comments = self.thread.comments.iter();

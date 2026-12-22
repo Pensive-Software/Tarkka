@@ -1,10 +1,10 @@
 use std::time::Duration;
 
 use gpui::{TestAppContext, VisualTestContext, size};
-use model::{DiffLine, ReviewComment, ReviewPlace, fixtures::reading};
+use model::{DiffLine, ReviewComment, ReviewPlace, UNDO_FOR, fixtures::reading};
 
 use super::*;
-use crate::test_support::{init, px, run_frames, secondary};
+use crate::test_support::{click, init, px, run_frames, secondary};
 
 type Page<'a> = (Entity<ReadingView>, &'a mut VisualTestContext);
 type Sample = fn(&mut App) -> (Vec<reading::ChangedFile>, Vec<ReviewThread>);
@@ -435,4 +435,127 @@ fn a_draft_stays_on_its_lines_while_the_keys_move_on_the_page(cx: &mut TestAppCo
     add_draft(&view, cx);
     let written = ("Which one is this?".to_string(), Some(lines));
     assert_eq!(unsent(&view, cx), [written]);
+}
+
+/// What's typed where a comment is being written, and the lines that's on.
+fn written(
+    view: &Entity<ReadingView>,
+    cx: &mut VisualTestContext,
+) -> Option<(String, (DiffLine, DiffLine))> {
+    view.read_with(cx, |view, cx| view.written(cx))
+}
+
+fn click_undo(cx: &mut VisualTestContext) {
+    let undo = cx.debug_bounds("toast-undo").expect("nothing to undo");
+    click(cx, undo.center());
+    settle(cx);
+}
+
+#[gpui::test]
+fn undo_opens_a_discarded_draft_on_its_lines(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = draft(cx);
+    let typed = Some(("Which one is this?".to_string(), lines));
+    press(cx, "escape");
+    assert_eq!(written(&view, cx), None);
+    press(cx, "space space space");
+    click_undo(cx);
+    assert_eq!(written(&view, cx), typed);
+    assert_eq!(cx.debug_bounds("toast-undo"), None);
+
+    // The keys do the same, and it's ready to type in.
+    press(cx, "escape");
+    press(cx, &secondary("z"));
+    cx.simulate_input(" The second?");
+    add_draft(&view, cx);
+    let text = "Which one is this? The second?".to_string();
+    assert_eq!(unsent(&view, cx), [(text, Some(lines))]);
+}
+
+#[gpui::test]
+fn undo_brings_back_a_changed_comment_and_a_deleted_one(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let lines = draft(cx);
+    add_draft(&view, cx);
+    let before = unsent(&view, cx);
+    let id = view.read_with(cx, |view, _| view.comments.unsent().next().unwrap().id);
+    view.update_in(cx, |view, window, cx| view.edit_comment(id, window, cx));
+    cx.simulate_input(" Or that?");
+    press(cx, "escape");
+    assert_eq!(unsent(&view, cx), before, "the comment lost what it said");
+    press(cx, &secondary("z"));
+    let changed = "Which one is this? Or that?".to_string();
+    assert_eq!(written(&view, cx), Some((changed.clone(), lines)));
+    assert_eq!(unsent(&view, cx), [], "it's there twice");
+    add_draft(&view, cx);
+    let changed = [(changed, Some(lines))];
+    assert_eq!(unsent(&view, cx), changed);
+
+    let id = view.read_with(cx, |view, _| view.comments.unsent().next().unwrap().id);
+    view.update(cx, |view, cx| {
+        view.comments.get_mut(id).unwrap().included = false;
+        view.delete_comment(id, cx);
+    });
+    settle(cx);
+    assert_eq!(unsent(&view, cx), []);
+    press(cx, &secondary("z"));
+    assert_eq!(unsent(&view, cx), changed);
+    let included = view.read_with(cx, |view, _| view.comments.get(id).unwrap().included);
+    assert!(!included, "it was ticked again");
+}
+
+#[gpui::test]
+fn giving_up_on_nothing_offers_nothing_back(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    press(cx, "c escape");
+    assert_eq!(cx.debug_bounds("toast"), None);
+    press(cx, "c space escape");
+    assert_eq!(cx.debug_bounds("toast"), None);
+
+    draft(cx);
+    add_draft(&view, cx);
+    let id = view.read_with(cx, |view, _| view.comments.unsent().next().unwrap().id);
+    view.update_in(cx, |view, window, cx| view.edit_comment(id, window, cx));
+    press(cx, "escape");
+    assert_eq!(cx.debug_bounds("toast"), None);
+    assert_eq!(unsent(&view, cx).len(), 1);
+}
+
+#[gpui::test]
+fn each_dropped_comment_has_its_own_time(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let left = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.dropped.len());
+    let drop = |text: &str, cx: &mut VisualTestContext| {
+        press(cx, "c");
+        cx.simulate_input(text);
+        press(cx, "escape");
+    };
+    drop("First", cx);
+    run_frames(cx, UNDO_FOR / 2);
+    drop("Second", cx);
+    assert_eq!(left(cx), 2);
+    run_frames(cx, UNDO_FOR / 2);
+    assert_eq!(left(cx), 1);
+
+    // One that's being written makes way for the one brought back, and is offered back itself.
+    press(cx, "c");
+    cx.simulate_input("Third");
+    click_undo(cx);
+    let text = |cx: &mut VisualTestContext| written(&view, cx).unwrap().0;
+    assert_eq!(text(cx), "Second");
+    click_undo(cx);
+    assert_eq!(text(cx), "Third");
+
+    // The pointer on it keeps it from running out.
+    let toast = cx.debug_bounds("toast").unwrap();
+    cx.simulate_mouse_move(toast.center(), None, gpui::Modifiers::default());
+    run_frames(cx, UNDO_FOR * 2);
+    assert_eq!(left(cx), 1);
+    cx.simulate_mouse_move(
+        gpui::point(px(900.), px(300.)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    run_frames(cx, UNDO_FOR);
+    assert_eq!(left(cx), 0);
 }

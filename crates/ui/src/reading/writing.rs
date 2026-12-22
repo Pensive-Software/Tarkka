@@ -8,6 +8,7 @@ use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
 use super::{
     AddComment, Dismiss, ReadingView, TakeLineAbove, TakeLineBelow, WRITING, WriteComment,
     comments::{Comment, CommentId},
+    dropped::What,
     lines::{RowKind, Under},
     picking::Pick,
     snippet::numbers,
@@ -43,7 +44,7 @@ impl ReadingView {
         }
     }
 
-    fn start_writing(
+    pub(super) fn start_writing(
         &mut self,
         pick: Pick,
         text: String,
@@ -72,6 +73,17 @@ impl ReadingView {
                 .input
                 .update(cx, |input, cx| input.set_text(text, cx));
         }
+    }
+
+    /// What's typed in the box, and the lines it's on.
+    #[cfg(test)]
+    pub(super) fn written(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(String, (model::DiffLine, model::DiffLine))> {
+        let writing = self.writing.as_ref()?;
+        let text = writing.input.read(cx).text().to_string();
+        Some((text, self.pick_lines(writing.pick)?))
     }
 
     /// Puts the box under the lines of `pick`, ready to type in.
@@ -135,10 +147,20 @@ impl ReadingView {
         let Some(writing) = self.writing.take() else {
             return;
         };
+        let pick = writing.pick;
+        let text = writing.input.read(cx).text().to_string();
+        let edits = writing.was.as_ref().map(|was| was.id);
+        let same = writing
+            .was
+            .as_ref()
+            .is_some_and(|was| was.text() == text.trim() && was.lines() == self.pick_lines(pick));
+        if !text.trim().is_empty() && !same {
+            self.offer_back(What::Draft { pick, text, edits }, pick, cx);
+        }
         if let Some(was) = writing.was {
             self.comments.restore(was);
         }
-        self.leave_writing(writing.pick, window, cx);
+        self.leave_writing(pick, window, cx);
     }
 
     /// Goes back to the page, on the last of the lines that were written on.
@@ -174,8 +196,7 @@ impl ReadingView {
         let Some(comment) = self.comments.remove(id) else {
             return;
         };
-        let said = comment.said().map(|said| said.text.to_string());
-        let text = said.collect::<Vec<_>>().join("\n");
+        let text = comment.text();
         let pick = Pick { file, from, to };
         self.start_writing(pick, text, Some(comment), window, cx);
     }

@@ -172,6 +172,22 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // One given up on, over one deleted.
+        mock_window::mock("reading", "dropped", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    step(view, 5, window, cx);
+                    comment(view, 1, "Say which train here.", window, cx);
+                    view.cancel_writing(window, cx);
+                    comment(view, 0, "This one can wait.", window, cx);
+                    view.add_comment(&AddComment, window, cx);
+                    let id = view.comments.unsent().next().unwrap().id;
+                    view.delete_comment(id, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         // Your own comment among others', one of them open.
         mock_window::fixed("reading", "threads", |window, cx| {
             everyday(
