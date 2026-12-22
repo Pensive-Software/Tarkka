@@ -84,7 +84,16 @@ impl Base {
             let (start, end) = (rope.line_to_byte(lines.start), rope.line_to_byte(lines.end));
             rope.byte_slice(start..end).to_string()
         };
-        let diff = LineDiff::new(&text(&self.text, old.clone()), &text(merged, lines.clone()));
+        let (mut before, after) = (text(&self.text, old.clone()), text(merged, lines.clone()));
+        // Git ends every line in a conflict with a line break, even when the base's last has none.
+        if !before.is_empty() && !before.ends_with('\n') {
+            before.push_str(if after.ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            });
+        }
+        let diff = LineDiff::new(&before, &after);
         let mut shown = Vec::with_capacity(lines.len());
         let mut next = 0;
         for ChangedLines { old: gone, new } in diff.changes {

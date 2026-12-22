@@ -28,8 +28,9 @@ pub(crate) struct Panes {
 }
 
 impl Panes {
-    /// Lines up each side's file with the `merged` text and the `conflicts` in it. A conflict is a band as tall as its longer side, with each side's lines
-    /// from its top. `added` says which of the merged lines to mark as added.
+    /// Lines up each side's file with the `merged` text and the `conflicts` in it. A conflict is a
+    /// band as tall as its longer side, with each side's lines from its top. `added` says which of
+    /// the merged lines to mark as added.
     pub(crate) fn new(
         merged: &Rope,
         conflicts: &[SidedConflict],

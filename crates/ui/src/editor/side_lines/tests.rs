@@ -85,3 +85,18 @@ fn a_side_edited_in_the_merged_text_is_marked_as_it_reads_now() {
     assert_eq!(ours, ["-a~b", "+b~a", "+more"]);
     assert_eq!(theirs, ["-a~B", "+B~a"]);
 }
+
+#[test]
+fn a_last_line_without_a_line_break_is_the_same_line_inside_a_conflict() {
+    // Git ends every line in a conflict with a line break, whether or not the file's has one.
+    let files = ["top\nA\nb", "top\nB\nc"];
+    for ending in ["\n", "\r\n"] {
+        let merged = "top\n<<<<<<< HEAD\nA\nb\n=======\nB\nc\n>>>>>>> side\n";
+        let [merged, base] = [merged, "top\na\nb"].map(|text| text.replace('\n', ending));
+        let files = files.map(|text| text.replace('\n', ending));
+        let files = files.each_ref().map(String::as_str);
+        let [ours, theirs] = shown_from(Some(&base), files, &merged);
+        assert_eq!(ours, ["-a~A", "+A~a", " b"]);
+        assert_eq!(theirs, ["-a~B", "-b~c", "+B~a", "+c~b"]);
+    }
+}
