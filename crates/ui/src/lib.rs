@@ -18,7 +18,7 @@ mod palette;
 mod popover;
 mod project;
 mod projects_folder;
-#[allow(dead_code, reason = "the views that show it come next")]
+#[allow(dead_code, reason = "the views that change a filter come next")]
 mod pull_requests;
 mod rail_gear;
 #[cfg_attr(
@@ -166,6 +166,7 @@ pub fn mocks() -> Vec<mock::Mock> {
     [
         root::mocks(),
         project::mocks(),
+        pull_requests::mocks(),
         editor::mocks::mocks(),
         reading::mocks::mocks(),
         settings::mocks(),
