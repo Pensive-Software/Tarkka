@@ -1,5 +1,5 @@
 use super::*;
-use crate::project::tree::RowKind;
+use crate::tree::RowKind;
 
 fn files(paths: &[&str]) -> WorktreeFiles {
     WorktreeFiles {

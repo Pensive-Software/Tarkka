@@ -6,10 +6,6 @@ mod closed_panes;
 mod conflicts;
 mod definition;
 mod deleted_side;
-#[expect(
-    dead_code,
-    reason = "the reading view draws lines with it, next in the stack"
-)]
 mod diff_line;
 mod display_line;
 mod editing;
@@ -51,18 +47,18 @@ use settings::Scope;
 
 pub use conflicts::{ConflictStep, ConflictsPassed, NextConflict, PreviousConflict};
 pub use definition::OpenDefinition;
+pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use keys::bind_keys;
 use line::Layouts;
 pub use pane_render::ConflictLayout;
 pub(crate) use pane_render::{CONFLICT_LAYOUT, declare_settings as declare_conflict_settings};
 use pane_view::PaneView;
 pub use rows::Mode;
-use rows::{Row, rows};
+pub(crate) use rows::{Row, STEP, rows};
 pub(crate) use saving::{CATEGORY, declare_settings};
 pub(crate) use saving::{SAVE, SaveMode};
 use vertical::Goal;
-use wrap::Wrap;
-pub(crate) use wrap::declare_settings as declare_wrap_settings;
+pub(crate) use wrap::{Wrap, code_style, declare_settings as declare_wrap_settings};
 
 use crate::{
     list_splice::splice_changed,

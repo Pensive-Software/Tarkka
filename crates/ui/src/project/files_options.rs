@@ -5,6 +5,8 @@ use gpui::App;
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Category, Choice, Control, Page, Setting, Settings};
 
+use crate::tree::Sort;
+
 pub(crate) static CATEGORY: Category = Category::new("Files", "The project's tree");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,13 +35,6 @@ pub enum IgnoredFiles {
     Dimmed,
     Hidden,
     Normal,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Sort {
-    FoldersFirst,
-    Mixed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

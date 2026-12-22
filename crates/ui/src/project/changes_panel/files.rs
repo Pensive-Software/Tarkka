@@ -14,11 +14,9 @@ use theme::{ActiveTheme, ColorRole, IconSize};
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
     clear_after,
-    project::{
-        CopyPath, FileKey, FileLayout, Source,
-        tree::{Entry, Open, RowKind, Shape, rows},
-    },
+    project::{CopyPath, FileKey, FileLayout, Source},
     shortcut::shortcut,
+    tree::{Entry, Open, RowKind, Shape, rows},
     view_callback, view_callback_with,
 };
 

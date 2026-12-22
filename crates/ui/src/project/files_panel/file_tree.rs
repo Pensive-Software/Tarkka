@@ -8,9 +8,9 @@ use std::{
 
 use model::WorktreeFiles;
 
-use crate::project::{
-    files_options::{IgnoredFiles, Sort},
-    tree::{Entry, Open, Row, Shape},
+use crate::{
+    project::files_options::IgnoredFiles,
+    tree::{Entry, Open, Row, Shape, Sort},
 };
 
 /// What decides which rows show, read from the panel's settings.
@@ -73,7 +73,7 @@ pub(crate) fn rows<'a>(
         fold: options.fold,
         sort: Some(options.sort),
     };
-    crate::project::tree::rows(entries, &shape)
+    crate::tree::rows(entries, &shape)
 }
 
 /// Every folder that holds one of `files`, so opening them all shows the whole tree.
