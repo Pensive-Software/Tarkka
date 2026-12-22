@@ -20,6 +20,8 @@ mod diff;
 mod diff_stat;
 mod fade_text;
 mod file_icon;
+mod file_nav;
+mod fold_row;
 mod folder_field;
 #[cfg(feature = "mocks")]
 mod gallery;
@@ -27,6 +29,7 @@ mod hover_card;
 mod icon;
 mod icon_button;
 mod kbd;
+mod key_list;
 mod list_row;
 mod menu;
 mod nav_list;
@@ -46,6 +49,7 @@ mod settings_heading;
 mod spinner;
 mod status_mark;
 mod status_ring;
+mod step_bar;
 mod stepper;
 #[cfg(all(test, feature = "mocks"))]
 mod subpixel;
@@ -90,6 +94,8 @@ pub use diff::{DiffRow, LineKind};
 pub use diff_stat::DiffStat;
 pub use fade_text::FadeText;
 pub use file_icon::FileIcon;
+pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
+pub use fold_row::FoldRow;
 pub use folder_field::FolderField;
 #[cfg(feature = "mocks")]
 pub use gallery::Gallery;
@@ -97,6 +103,7 @@ pub use hover_card::{HoverBlock, HoverCard};
 pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use kbd::Kbd;
+pub use key_list::KeyList;
 pub use list_row::ListRow;
 pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
@@ -115,6 +122,7 @@ pub use settings_heading::{CardLabel, CategoryHeading, PageHeading};
 pub use spinner::Spinner;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
+pub use step_bar::{Step, StepBar};
 pub use stepper::Stepper;
 pub use tab_bar::{DraggedTab, Tab, TabBar};
 pub use tab_strip::TabStrip;
@@ -170,7 +178,10 @@ pub fn mocks() -> Vec<mock::Mock> {
         action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
+        file_nav::mocks(),
         kbd::mocks(),
+        key_list::mocks(),
+        step_bar::mocks(),
         tag::mocks(),
         toast::mocks(),
         notice_list::mocks(),
@@ -201,6 +212,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         timeline_row::mocks(),
         title_bar::mocks(),
         diff::mocks(),
+        fold_row::mocks(),
         conflict_panes::mocks(),
         closed_panes::mocks(),
         conflict_row::mocks(),

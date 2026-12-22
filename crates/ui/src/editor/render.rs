@@ -4,8 +4,7 @@
 use std::ops::Range;
 
 use components::{
-    Button, ButtonGroup, ButtonStyle, ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, IconName,
-    LineKind, PaneGap, SideLabel,
+    ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, FoldRow, LineKind, PaneGap, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -267,7 +266,7 @@ impl Editor {
                 };
                 read_only(DiffRow::new(LineKind::Removed, None, element).marks(self.marks_rows()))
             }
-            Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this, cx),
+            Row::Fold { lines, down, up } => self.render_fold(lines, down, up, this),
         }
     }
 
@@ -296,18 +295,14 @@ impl Editor {
         })
     }
 
-    /// Buttons that show hidden lines from the top, from the bottom, or all of them, then how
-    /// many are hidden.
+    /// The band over hidden lines, whose buttons show them.
     fn render_fold(
         &self,
         lines: Range<usize>,
         down: bool,
         up: bool,
         this: &WeakEntity<Self>,
-        cx: &App,
     ) -> AnyElement {
-        let theme = cx.theme();
-        let density = cx.density();
         let reveal = |range: Range<usize>| {
             let this = this.clone();
             move |_: &mut Window, cx: &mut App| {
@@ -315,50 +310,12 @@ impl Editor {
                     .ok();
             }
         };
-        let step = STEP.min(lines.len());
-        let id = |name: &str| ElementId::Name(format!("fold-{name}-{}", lines.start).into());
-        div()
-            // A click on a fold is for its buttons, not for placing the cursor.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .flex()
-            .w_full()
-            .items_center()
-            .gap_1()
-            .h(density.row_height + dp(4.))
-            .my_0p5()
-            .px_2()
-            .border_y_1()
-            .border_color(theme.colors.accent_border)
-            .bg(theme.colors.fold_fill)
-            .font_family(theme.fonts.ui.clone())
-            .typeset(density.small)
-            .text_color(theme.colors.accent_fg)
-            .child(ButtonGroup::new(
-                [
-                    down.then(|| {
-                        Button::new(id("down"), step.to_string())
-                            .icon(IconName::ArrowDown)
-                            .on_click(reveal(lines.start..lines.start + step))
-                    }),
-                    up.then(|| {
-                        Button::new(id("up"), step.to_string())
-                            .icon(IconName::ArrowUp)
-                            .on_click(reveal(lines.end - step..lines.end))
-                    }),
-                    Some(
-                        Button::new(id("all"), "All")
-                            .icon(IconName::ChevronsUpDown)
-                            .on_click(reveal(lines.clone())),
-                    ),
-                ]
-                .into_iter()
-                .flatten()
-                .map(|button| button.style(ButtonStyle::Tinted).small()),
-            ))
-            .child(div().pl_2().child(match lines.len() {
-                1 => "1 unchanged line".to_string(),
-                count => format!("{count} unchanged lines"),
-            }))
+        FoldRow::new(("fold", lines.start), lines.len(), STEP)
+            .when(down, |fold| {
+                fold.on_down(reveal(lines.start..lines.start + STEP))
+            })
+            .when(up, |fold| fold.on_up(reveal(lines.end - STEP..lines.end)))
+            .on_all(reveal(lines))
             .into_any_element()
     }
 }

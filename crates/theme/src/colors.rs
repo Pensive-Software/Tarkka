@@ -36,6 +36,8 @@ pub struct ThemeColors {
     pub border_subtle: Hsla,
     /// Panel edges and inputs.
     pub border: Hsla,
+    /// The edges of what stands out from the page around it, such as its bars and titles.
+    pub border_strong: Hsla,
     /// The keyboard focus ring.
     pub border_focus: Hsla,
 
@@ -186,6 +188,7 @@ impl ThemeColors {
             role("Surfaces", "find_match", self.find_match),
             role("Borders", "border_subtle", self.border_subtle),
             role("Borders", "border", self.border),
+            role("Borders", "border_strong", self.border_strong),
             role("Borders", "border_focus", self.border_focus),
             role("Text", "text_strong", self.text_strong),
             role("Text", "text", self.text),
