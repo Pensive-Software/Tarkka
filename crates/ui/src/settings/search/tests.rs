@@ -61,6 +61,25 @@ fn the_category_being_read_ranks_first() {
 }
 
 #[test]
+fn an_all_caps_query_finds_what_the_lowercase_one_does_in_the_same_order() {
+    let outline = outline();
+    let found = |query: &str| {
+        let hits = search(&outline, query, 2);
+        let hits = hits.here.into_iter().chain(hits.elsewhere);
+        hits.map(|hit| (hit.setting.name(), hit.matches))
+            .collect::<Vec<_>>()
+    };
+    let lowercase = found("t");
+    assert_eq!(lowercase.len(), 3);
+    assert_eq!(found("T"), lowercase);
+    // One a name matches, and one only a description does.
+    for query in ["theme", "search field"] {
+        assert_eq!(found(query).len(), 1, "{query}");
+        assert_eq!(found(&query.to_uppercase()), found(query));
+    }
+}
+
+#[test]
 fn each_other_category_stays_together() {
     let mut outline = outline();
     outline[2].pages[0].settings.push(&THEME);

@@ -125,14 +125,13 @@ impl MockBrowser {
         }
     }
 
-    /// The mocks of `subject` whose `<subject>/<name>` contains the filter, as `cargo mocks`
-    /// matches them.
+    /// The mocks of `subject` whose `<subject>/<name>` contains the filter, in any case.
     fn matching<'a>(&self, subject: &'a Subject, cx: &App) -> Vec<&'a Mock> {
-        let filter = self.input.read(cx).text();
+        let filter = self.input.read(cx).text().to_lowercase();
         subject
             .mocks
             .iter()
-            .filter(|mock| mock.id().contains(filter.as_ref()))
+            .filter(|mock| mock.id().contains(&filter))
             .collect()
     }
 

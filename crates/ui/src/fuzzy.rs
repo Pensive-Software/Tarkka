@@ -1,4 +1,4 @@
-//! Fuzzy matching for a search, returning the matched letters as byte ranges.
+//! Fuzzy matching for a search, whatever its case, returning the matched letters as byte ranges.
 
 use std::ops::Range;
 
@@ -16,7 +16,7 @@ impl Fuzzy {
     pub fn new(query: &str) -> Self {
         Self {
             matcher: Matcher::new(Config::DEFAULT),
-            pattern: Pattern::parse(query, CaseMatching::Smart, Normalization::Smart),
+            pattern: Pattern::parse(query, CaseMatching::Ignore, Normalization::Smart),
         }
     }
 

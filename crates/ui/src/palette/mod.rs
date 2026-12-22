@@ -116,7 +116,7 @@ enum Typed {
 }
 
 impl Typed {
-    /// The keyword `text` starts with, and the query after it.
+    /// The keyword `text` starts with, in any case, and the query after it.
     fn parse(text: &str) -> Option<(Typed, &str)> {
         let keywords = Keyword::TYPED
             .into_iter()
@@ -127,9 +127,11 @@ impl Typed {
             // As editors take `:128`.
             (":", Typed::Keyword(Keyword::Line)),
         ];
-        keywords
-            .chain(short)
-            .find_map(|(prefix, typed)| Some((typed, text.strip_prefix(prefix)?.trim_start())))
+        keywords.chain(short).find_map(|(prefix, typed)| {
+            let (start, rest) = text.split_at_checked(prefix.len())?;
+            let starts = start.eq_ignore_ascii_case(prefix);
+            starts.then(|| (typed, rest.trim_start()))
+        })
     }
 }
 
