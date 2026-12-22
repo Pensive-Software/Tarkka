@@ -150,11 +150,15 @@ fn rust(
         "CARGO_RESOLVER_LOCKFILE_PATH".into(),
         Some(lockfile.copy.clone().into()),
     ));
-    // A wrapper, such as a compiler cache, would share what's built with the user's own builds.
+    // A wrapper, such as a compiler cache, would share what's built with the user's own builds,
+    // and couldn't reach its cache from the sandbox anyway. Empty, these turn off one that Cargo
+    // settings above the worktree, such as the user's own, set too.
+    for wrapper in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"] {
+        env.push((wrapper.into(), Some(OsString::new())));
+    }
     for wrapper in [
-        "RUSTC_WRAPPER",
-        "RUSTC_WORKSPACE_WRAPPER",
         "CARGO_BUILD_RUSTC_WRAPPER",
+        "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
     ] {
         env.push((wrapper.into(), None));
     }
