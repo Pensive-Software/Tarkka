@@ -12,7 +12,7 @@ use super::{
     lines::{Body, PageRow, RowKind},
     measure::header_height,
     noted_bounds,
-    picking::Marked,
+    picking::{Marked, PickedBy},
 };
 use crate::{
     editor::{self, LineStyle, STEP, Wrap, code_style, request_colors},
@@ -34,6 +34,7 @@ impl ReadingView {
                 let style = code_style(window, cx);
                 let marked = Marked {
                     picked: self.picked_rows(),
+                    chosen: self.picked_by != PickedBy::Page,
                     written: self.written_rows(),
                 };
                 let rows: Vec<_> = (first..=last)

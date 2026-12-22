@@ -92,7 +92,7 @@ pub struct ThemeColors {
     pub accent_label: Hsla,
     /// The tinted button's fill, and the fold between changes.
     pub accent_tint: Hsla,
-    /// The tinted button when hovered or pressed.
+    /// The tinted button when hovered or pressed, and lines picked to comment on.
     pub accent_tint_hover: Hsla,
     /// Links and the info icon.
     pub accent_fg: Hsla,

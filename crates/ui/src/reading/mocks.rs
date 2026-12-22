@@ -160,6 +160,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // Removed, added and unchanged lines picked together, down to a fold.
+        mock_window::fixed("reading", "picked", |window, cx| {
+            everyday(
+                |view, window, cx| {
+                    step(view, 2, window, cx);
+                    for _ in 0..6 {
+                        view.pick_more_down(&PickMoreDown, window, cx);
+                    }
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::fixed("reading", "writing", |window, cx| {
             everyday(
                 |view, window, cx| {

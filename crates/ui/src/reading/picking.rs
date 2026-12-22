@@ -20,32 +20,47 @@ pub(super) struct Pick {
     pub to: DiffLine,
 }
 
-/// What the pointer went down on, whose lines it picks until it's let go.
+/// What put the pick where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PickedBy {
+    /// Stepping or scrolling, which leaves it on a line nobody chose.
+    #[default]
+    Page,
+    Keys,
+    Pointer,
+    /// The comment on those lines, as the list goes to it.
+    List,
+}
+
+/// What the lines picked with the pointer are for, once it's let go.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Drag {
-    Code,
-    /// Starts a comment on the lines when it's let go.
-    Numbers,
+    Pick,
+    Comment,
 }
 
 /// The rows drawn as picked: the ones that are, and the ones a comment is being written on.
 pub(super) struct Marked {
     pub picked: Option<RangeInclusive<usize>>,
+    /// Whether someone chose those, rather than the page.
+    pub chosen: bool,
     pub written: Option<RangeInclusive<usize>>,
 }
 
 impl Marked {
-    /// Whether `row` is among them, and at which end.
+    /// How `row` is marked, if it is.
     pub fn at(&self, row: usize) -> Option<Picked> {
-        let within = |rows: &Option<RangeInclusive<usize>>, edges: bool| {
-            let rows = rows.as_ref().filter(|rows| rows.contains(&row))?;
-            let edges = edges || rows.start() != rows.end();
-            Some(Picked {
-                first: edges && row == *rows.start(),
-                last: edges && row == *rows.end(),
-            })
+        let within = |rows: &Option<RangeInclusive<usize>>| {
+            rows.as_ref().is_some_and(|rows| rows.contains(&row))
         };
-        within(&self.written, true).or_else(|| within(&self.picked, false))
+        // While a comment is being written, only its lines stand out.
+        let chosen = self.chosen && self.written.is_none();
+        match (within(&self.written), within(&self.picked)) {
+            (true, _) => Some(Picked::Lines),
+            (false, true) if chosen => Some(Picked::Lines),
+            (false, true) => Some(Picked::Next),
+            (false, false) => None,
+        }
     }
 }
 
@@ -54,21 +69,21 @@ impl ReadingView {
         let Some(Change { file, rows }) = self.lines.changes.get(change) else {
             return;
         };
-        self.pick_row(*file, rows.start, false);
+        self.pick_row(*file, rows.start, None, PickedBy::Page);
     }
 
-    /// Picks the line in `row`, or with `extend` every one from the first picked to it.
-    fn pick_row(&mut self, file: usize, row: usize, extend: bool) {
+    /// Picks the line in `row`, or every one from the first of `more` to it when that's in `file`.
+    fn pick_row(&mut self, file: usize, row: usize, more: Option<Pick>, by: PickedBy) {
         let Some(to) = self.lines.rows[row].line() else {
             return;
         };
-        let from = self.pick.filter(|pick| extend && pick.file == file);
+        let more = more.filter(|pick| pick.file == file);
         self.pick = Some(Pick {
             file,
-            from: from.map_or(to, |pick| pick.from),
+            from: more.map_or(to, |pick| pick.from),
             to,
         });
-        self.picked_by_key = false;
+        self.picked_by = by;
     }
 
     /// The rows of the lines that are picked.
@@ -115,8 +130,7 @@ impl ReadingView {
         if extend && to != file {
             return;
         }
-        self.pick_row(to, row, extend);
-        self.picked_by_key = true;
+        self.pick_row(to, row, self.pick.filter(|_| extend), PickedBy::Keys);
         let changes = &self.lines.changes;
         if let Some(change) = changes.iter().position(|change| change.rows.contains(&row)) {
             self.set_current(change, cx);
@@ -193,7 +207,7 @@ impl ReadingView {
                 self.geometry.top(row) >= band.top && self.lines.rows[row].line().is_some()
             });
         if let Some(row) = row {
-            self.pick_row(self.lines.rows[row].file, row, false);
+            self.pick_row(self.lines.rows[row].file, row, None, PickedBy::Page);
         }
     }
 
@@ -208,17 +222,29 @@ impl ReadingView {
             return;
         };
         self.close_comments(false, window, cx);
+        let file = self.lines.rows[row].file;
+        if event.modifiers.shift {
+            let more = match &self.writing {
+                // A comment takes more lines, but doesn't move to another file.
+                Some(writing) if writing.pick().file != file => return,
+                Some(writing) => Some(writing.pick()),
+                None => self.pick.filter(|_| self.picked_by != PickedBy::Page),
+            };
+            self.drag = Some(Drag::Pick);
+            self.pick_row(file, row, more, PickedBy::Pointer);
+            return cx.notify();
+        }
         let numbers = DiffRow::CONTENT_START.to_pixels(window.rem_size());
         let on_number = event.position.x < bounds.left() + numbers;
         self.drag = Some(match on_number {
-            true => Drag::Numbers,
-            false => Drag::Code,
+            true => Drag::Comment,
+            false => Drag::Pick,
         });
         // The number of a line that's already picked with others comments on them all.
         let picked = self.picked_rows().filter(|rows| rows.contains(&row));
         let several = picked.is_some_and(|rows| rows.start() != rows.end());
         if !(on_number && several) {
-            self.pick_row(self.lines.rows[row].file, row, event.modifiers.shift);
+            self.pick_row(file, row, None, PickedBy::Pointer);
         }
         cx.notify();
     }
@@ -232,7 +258,7 @@ impl ReadingView {
         };
         let over = &self.lines.rows[row];
         if over.file == pick.file && over.line() != Some(pick.to) {
-            self.pick_row(pick.file, row, true);
+            self.pick_row(pick.file, row, Some(pick), PickedBy::Pointer);
             cx.notify();
         }
     }
@@ -243,7 +269,7 @@ impl ReadingView {
         };
         if let Some(pick) = self.pick.filter(|_| self.writing.is_some()) {
             self.move_writing(pick, window, cx);
-        } else if drag == Drag::Numbers {
+        } else if drag == Drag::Comment {
             self.write_comment(&WriteComment, window, cx);
         }
     }
@@ -275,7 +301,8 @@ impl ReadingView {
             count => Button::new("comment", format!("Comment on {count} lines"))
                 .style(ButtonStyle::Accent),
         };
-        let more = shortcut(&PickMoreDown, cx).filter(|_| self.picked_by_key && picked == 1);
+        let more =
+            shortcut(&PickMoreDown, cx).filter(|_| self.picked_by == PickedBy::Keys && picked == 1);
         let theme = cx.theme();
         div()
             .absolute()
