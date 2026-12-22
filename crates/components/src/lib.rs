@@ -5,6 +5,7 @@ mod activity;
 mod after_layout;
 mod animate;
 mod answer_buttons;
+mod avatar;
 mod breadcrumb;
 mod button;
 mod button_group;
@@ -35,6 +36,7 @@ mod icon;
 mod icon_button;
 mod kbd;
 mod key_list;
+mod label_pill;
 mod list_row;
 mod menu;
 mod nav_list;
@@ -44,6 +46,7 @@ mod outcome;
 mod panel_message;
 mod rail;
 mod resize_handle;
+mod reviews_card;
 mod run_button;
 mod run_table;
 mod scroll_to_change;
@@ -83,6 +86,7 @@ pub use activity::Activity;
 pub use after_layout::{after_layout, draw_again};
 pub use animate::{Animate, Animated, each_frame};
 pub use answer_buttons::{Answer, AnswerButtons};
+pub use avatar::Avatar;
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
@@ -102,7 +106,7 @@ pub use conflict_row::{ConflictEdge, ConflictEnd, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
-pub use fade_text::FadeText;
+pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
 pub use fold_row::FoldRow;
@@ -114,6 +118,7 @@ pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use kbd::Kbd;
 pub use key_list::KeyList;
+pub use label_pill::{LabelPill, label_color};
 pub use list_row::ListRow;
 pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
@@ -122,6 +127,7 @@ pub use notice_list::{NoticeList, NoticeRow};
 pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use resize_handle::ResizeHandle;
+pub use reviews_card::{ReviewMark, Reviewer, ReviewsCard};
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
 pub use run_table::{Arrival, RowBounds, RunField, RunRow, RunTable};
 pub use scroll_to_change::ScrollToChange;
@@ -189,14 +195,17 @@ pub fn mocks() -> Vec<mock::Mock> {
         icon::mocks(),
         file_icon::mocks(),
         file_nav::mocks(),
+        avatar::mocks(),
         kbd::mocks(),
         key_list::mocks(),
         step_bar::mocks(),
         tag::mocks(),
+        label_pill::mocks(),
         toast::mocks(),
         notice_list::mocks(),
         toggle::mocks(),
         select::mocks(),
+        reviews_card::mocks(),
         folder_field::mocks(),
         segmented_control::mocks(),
         stepper::mocks(),

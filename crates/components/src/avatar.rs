@@ -1,0 +1,124 @@
+//! A person's picture: a round pattern worked out from their name, the same every time.
+
+use gpui::{
+    App, Bounds, Hsla, Pixels, SharedString, Window, canvas, div, fill, point, prelude::*, size,
+};
+use theme::{ActiveTheme, Dp, ThemeColors, dp};
+
+/// How many cells the pattern has on each side.
+const CELLS: usize = 5;
+
+#[derive(IntoElement)]
+pub struct Avatar {
+    name: SharedString,
+    size: Dp,
+}
+
+impl Avatar {
+    /// 20 px across, in every density.
+    pub fn new(name: impl Into<SharedString>) -> Self {
+        Self {
+            name: name.into(),
+            size: dp(20.),
+        }
+    }
+
+    /// 16 px across, for a menu's rows.
+    pub fn small(mut self) -> Self {
+        self.size = dp(16.);
+        self
+    }
+}
+
+/// A hash of `name` that's the same on every machine and run (FNV-1a).
+fn hash(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
+fn color(hash: u32, colors: &ThemeColors) -> Hsla {
+    let hues = [
+        colors.ansi_red,
+        colors.ansi_green,
+        colors.ansi_yellow,
+        colors.ansi_blue,
+        colors.ansi_magenta,
+        colors.ansi_cyan,
+        colors.syntax.number,
+    ];
+    hues[hash as usize % hues.len()]
+}
+
+/// Whether the pattern fills the cell at `row` and `column`. Its right half mirrors its left.
+fn filled(hash: u32, row: usize, column: usize) -> bool {
+    let column = column.min(CELLS - 1 - column);
+    hash >> (8 + row * CELLS.div_ceil(2) + column) & 1 == 1
+}
+
+impl RenderOnce for Avatar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = &cx.theme().colors;
+        let hash = hash(&self.name);
+        let color = color(hash, colors);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(self.size)
+            .rounded_full()
+            .bg(colors.control_outline)
+            .child(pattern(hash, color).size(self.size / 8. * CELLS as f32))
+    }
+}
+
+/// Paints the cells in one element, since a long list draws a picture on every row.
+fn pattern(hash: u32, color: Hsla) -> impl Styled + IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            // A cell runs to the next one's edge on the screen's own pixels, which leaves no
+            // seams between them.
+            let scale = window.scale_factor();
+            let edge = |start: Pixels, index: usize| {
+                let along = bounds.size.width * (index as f32 / CELLS as f32);
+                ((start + along) * scale).round() / scale
+            };
+            for row in 0..CELLS {
+                for column in (0..CELLS).filter(|&column| filled(hash, row, column)) {
+                    let (left, top) = (edge(bounds.left(), column), edge(bounds.top(), row));
+                    let right = edge(bounds.left(), column + 1);
+                    let bottom = edge(bounds.top(), row + 1);
+                    let cell = Bounds::new(point(left, top), size(right - left, bottom - top));
+                    window.paint_quad(fill(cell, color));
+                }
+            }
+        },
+    )
+}
+
+#[cfg(feature = "mocks")]
+pub(crate) fn mocks() -> Vec<mock::Mock> {
+    const NAMES: [&str; 8] = [
+        "leif", "ragna", "maren", "kaito", "amal", "wanda", "vera", "piotr",
+    ];
+    vec![
+        mock::Mock::component("avatar", "gallery", || {
+            crate::Gallery::new("Avatar")
+                .section(
+                    "20 px",
+                    NAMES.map(|name| (name, Avatar::new(name).into_any_element())),
+                )
+                .section(
+                    "16 px",
+                    NAMES.map(|name| (name, Avatar::new(name).small().into_any_element())),
+                )
+                .into_any_element()
+        })
+        .size(640., 290.),
+    ]
+}
+
+#[cfg(test)]
+mod tests;
