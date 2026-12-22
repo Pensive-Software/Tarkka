@@ -230,7 +230,7 @@ impl<T: Scrollable> SmoothScroll<T> {
     /// Where the page is headed: the running glide's end, or where it is. A list may go further
     /// than it has measured, so the end is only kept within the content once the page has gone
     /// as far as it can, where a notch back should turn at once.
-    fn headed(&self) -> Pixels {
+    pub fn headed(&self) -> Pixels {
         match self.glide() {
             Some(glide) if self.0.target.top() <= -self.0.target.most() => self.clamp(glide.to),
             Some(glide) => glide.to,

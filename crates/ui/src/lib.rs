@@ -19,6 +19,14 @@ mod popover;
 mod project;
 mod projects_folder;
 mod rail_gear;
+#[cfg_attr(
+    not(feature = "mocks"),
+    expect(
+        dead_code,
+        reason = "only its mocks show it until pull requests open in the app"
+    )
+)]
+mod reading;
 mod root;
 mod run_configs;
 mod search_field;
@@ -32,6 +40,7 @@ mod test_support;
 mod text_editing;
 mod text_input;
 mod ticking;
+mod tree;
 mod window_frame;
 
 use std::{rc::Rc, time::Duration};
@@ -74,6 +83,7 @@ fn bind_keys(cx: &mut App) {
     palette::bind_keys(cx);
     popover::bind_keys(cx);
     project::bind_keys(cx);
+    reading::bind_keys(cx);
     root::bind_keys(cx);
     run_configs::bind_keys(cx);
     settings::bind_keys(cx);
@@ -154,6 +164,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         root::mocks(),
         project::mocks(),
         editor::mocks::mocks(),
+        reading::mocks::mocks(),
         settings::mocks(),
         terminal::mocks::mocks(),
         notices::mocks(),

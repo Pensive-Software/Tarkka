@@ -35,7 +35,6 @@ use super::{
         OPEN_WITH, OpenWith, SORT,
     },
     shown_worktree::ShownWorktree,
-    tree::{Row, RowKind},
 };
 use crate::{
     control_notice::ControlNotice,
@@ -44,6 +43,7 @@ use crate::{
     shortcut::shortcut,
     smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
+    tree::{Row, RowKind},
     view_callback, view_callback_with,
 };
 

@@ -1,0 +1,67 @@
+//! A changed file on the page: its lines as they show, with the unchanged ones that were opened.
+
+use std::ops::Range;
+
+use gpui::{App, Entity};
+use model::{Document, FileChange, FileStatus, LinesStamp};
+
+use super::lines::{Body, NoLines};
+use crate::editor;
+
+/// A changed file to read.
+pub(crate) struct ReadFile {
+    pub change: FileChange,
+    /// Both of its versions, or `None` for a file with no lines, such as an image.
+    pub document: Option<Entity<Document>>,
+}
+
+/// A file and what the page shows of it.
+pub(super) struct PageFile {
+    pub file: ReadFile,
+    pub body: Body,
+    /// Unchanged lines opened from its folds.
+    pub revealed: Vec<Range<usize>>,
+    pub lines_from: Option<LinesStamp>,
+}
+
+impl PageFile {
+    pub fn new(file: ReadFile, cx: &App) -> Self {
+        let mut file = Self {
+            file,
+            body: Body::Note(NoLines::Same),
+            revealed: Vec::new(),
+            lines_from: None,
+        };
+        file.update_body(cx);
+        file
+    }
+
+    /// Lays the file's lines out again, with what's revealed.
+    pub fn update_body(&mut self, cx: &App) {
+        let Some(document) = &self.file.document else {
+            self.body = Body::Note(NoLines::Binary);
+            return;
+        };
+        let document = document.read(cx);
+        self.lines_from = Some(document.lines_stamp());
+        if document.diff().changes.is_empty() {
+            self.body = Body::Note(match self.file.change.status() {
+                FileStatus::Renamed => NoLines::Moved,
+                FileStatus::Added | FileStatus::Untracked => NoLines::Empty,
+                _ => NoLines::Same,
+            });
+            return;
+        }
+        // The rope's last line is empty when the text ends its lines, and isn't one to read.
+        let text = document.text();
+        let ends_empty = text.len_bytes() > 0 && text.line(text.len_lines() - 1).len_bytes() == 0;
+        self.body = Body::Code(editor::rows(
+            document.diff(),
+            document.line_count() - usize::from(ends_empty),
+            editor::Mode::Changes,
+            &self.revealed,
+            None,
+            &[],
+        ));
+    }
+}

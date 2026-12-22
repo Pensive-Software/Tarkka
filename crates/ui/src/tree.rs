@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::files_options::Sort;
+use serde::{Deserialize, Serialize};
 
 /// One path to place in the tree.
 pub(crate) struct Entry<'a> {
@@ -30,6 +30,13 @@ impl<'a> Entry<'a> {
 pub(crate) enum Open<'a> {
     All,
     Only(&'a HashSet<PathBuf>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sort {
+    FoldersFirst,
+    Mixed,
 }
 
 /// How the entries become rows.

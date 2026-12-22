@@ -14,7 +14,6 @@ mod mocks;
 mod rail;
 mod shown_worktree;
 pub(crate) mod tab_options;
-mod tree;
 mod trust_wanted;
 pub(crate) mod worktree_folder;
 

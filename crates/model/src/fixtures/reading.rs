@@ -1,0 +1,301 @@
+//! Changed files to read from top to bottom: a pull request of everyday size and a sweeping one,
+//! with invented code.
+
+mod blocks;
+
+use std::{path::PathBuf, sync::Arc};
+
+use gpui::{App, AppContext, Entity};
+
+use self::blocks::{BLOCKS, Block, GUIDE, HEAD, MANIFEST};
+use super::FakeGit;
+use crate::{
+    Backend, Document, FileChange, FileKey, FileOrigin, FileSource, FileStatus, FileVersions,
+    GitBackend, Origin, Source, Version, document::Contents,
+};
+
+/// A changed file with both of its versions open.
+pub struct ChangedFile {
+    pub change: FileChange,
+    pub document: Entity<Document>,
+}
+
+/// How a sample file changes. The numbers count its blocks.
+#[derive(Clone, Copy)]
+enum Edit {
+    Added(usize),
+    Deleted(usize),
+    /// Every `every`th of `blocks` edited, starting with the `first`.
+    Edited {
+        blocks: usize,
+        first: usize,
+        every: usize,
+    },
+    /// A new run of blocks after the first `after` of `blocks`.
+    Grown {
+        blocks: usize,
+        after: usize,
+        by: usize,
+    },
+    /// Moved here from another file, with nothing edited.
+    Moved(&'static str),
+    Manifest,
+    Guide,
+}
+
+const FEW: Edit = Edit::Edited {
+    blocks: 9,
+    first: 1,
+    every: 9,
+};
+
+/// 18 files, two of them long, where boats learn to wait for late trains.
+pub fn everyday(cx: &mut App) -> Vec<ChangedFile> {
+    let half = Edit::Edited {
+        blocks: 16,
+        first: 0,
+        every: 2,
+    };
+    let two = Edit::Edited {
+        blocks: 22,
+        first: 5,
+        every: 13,
+    };
+    [
+        ("Cargo.toml", Edit::Manifest),
+        ("docs/holds.md", Edit::Guide),
+        ("crates/ferry/src/board/departure_row.rs", FEW),
+        ("crates/ferry/src/events/arrival.rs", FEW),
+        ("crates/ferry/src/events/hold_event.rs", Edit::Added(2)),
+        ("crates/ferry/src/holds/hold.rs", Edit::Added(16)),
+        ("crates/ferry/src/holds/hold_reason.rs", Edit::Added(3)),
+        ("crates/ferry/src/holds/keeper.rs", Edit::Added(12)),
+        ("crates/ferry/src/notices/banner.rs", two),
+        ("crates/ferry/src/notices/late_train.rs", Edit::Deleted(6)),
+        ("crates/ferry/src/sailing/crossing.rs", two),
+        ("crates/ferry/src/sailing/plan.rs", FEW),
+        (
+            "crates/ferry/src/sailing/timetable.rs",
+            Edit::Grown {
+                blocks: 14,
+                after: 6,
+                by: 9,
+            },
+        ),
+        ("crates/ferry/src/trains/connection.rs", half),
+        (
+            "crates/ferry/src/trains/feed.rs",
+            Edit::Moved("crates/ferry/src/trains/live_feed.rs"),
+        ),
+        ("crates/ferry/src/util/clock.rs", FEW),
+        ("crates/ferry/src/util/collections.rs", FEW),
+        ("crates/ferry/tests/holds.rs", Edit::Added(9)),
+    ]
+    .into_iter()
+    .map(|(path, edit)| changed_file(path.to_string(), edit, cx))
+    .collect()
+}
+
+/// 657 files, most of them changed in a line or two, a few in hundreds.
+pub fn sweeping(cx: &mut App) -> Vec<ChangedFile> {
+    const FOLDERS: &[&str] = &[
+        "board",
+        "board/screens",
+        "board/sounds",
+        "config",
+        "config/display",
+        "config/piers/north/signs",
+        "crew",
+        "crew/rota",
+        "data",
+        "data/harbors",
+        "data/import",
+        "data/import/legacy",
+        "events",
+        "events/boarding",
+        "events/crew",
+        "events/trains",
+        "events/weather",
+        "holds",
+        "holds/rules",
+        "notices",
+        "notices/banner",
+        "sailing",
+        "sailing/crossing",
+        "sailing/plan",
+        "sailing/plan/tides",
+        "tickets",
+        "tickets/fares",
+        "tickets/refunds",
+        "trains",
+        "trains/feeds",
+        "util",
+        "util/text",
+    ];
+    const FIRST: &[&str] = &[
+        "berth", "buoy", "cabin", "deck", "gangway", "harbor", "mooring", "pilot", "ramp", "tide",
+    ];
+    const LAST: &[&str] = &["alert", "card", "index", "list", "panel", "record", "state"];
+    let mut files = vec![
+        changed_file("Cargo.toml".into(), Edit::Manifest, cx),
+        changed_file("docs/holds.md".into(), Edit::Guide, cx),
+    ];
+    // Spread over the folders unevenly but the same way on every run.
+    let mut paths = Vec::new();
+    for (place, folder) in FOLDERS.iter().enumerate() {
+        for (index, first) in FIRST.iter().enumerate() {
+            for (nth, last) in LAST.iter().enumerate() {
+                let spread = place * 31 + index * 17 + nth * 7;
+                if spread % 10 < 3 {
+                    paths.push(format!("crates/ferry/src/{folder}/{first}_{last}.rs"));
+                }
+            }
+        }
+    }
+    paths.truncate(600);
+    let checks = FIRST.iter().flat_map(|first| {
+        LAST.iter()
+            .map(move |last| format!("tools/checks/src/{first}/{last}.rs"))
+    });
+    let rest = 657 - files.len() - paths.len();
+    paths.extend(checks.take(rest));
+    for (index, path) in paths.into_iter().enumerate() {
+        let edit = match index {
+            40 => Edit::Added(60),
+            200 => Edit::Grown {
+                blocks: 30,
+                after: 12,
+                by: 40,
+            },
+            _ if index % 29 == 7 => Edit::Deleted(1 + index % 5),
+            _ if index % 17 == 3 => Edit::Added(1 + index % 9),
+            _ if index % 11 == 5 => Edit::Edited {
+                blocks: 24,
+                first: index % 8,
+                every: 9,
+            },
+            _ => Edit::Edited {
+                blocks: 7,
+                first: index % 7,
+                every: 7,
+            },
+        };
+        files.push(changed_file(path, edit, cx));
+    }
+    files
+}
+
+/// The file at `path` before and after `edit`.
+fn versions(path: &str, edit: Edit) -> (Version, Version) {
+    let stem = path.rsplit('/').next().unwrap_or(path);
+    let name = stem.split('.').next().unwrap_or(stem);
+    // Each file starts at a block of its own, so neighbors don't read the same.
+    let shift = path.bytes().map(usize::from).sum::<usize>();
+    let block = |index: usize| &BLOCKS[(index + shift) % BLOCKS.len()];
+    let text = |blocks: Vec<&'static str>| Version::Text(filled(&blocks.join("\n"), name));
+    let old = |block: &Block| block.old;
+    let new = |block: &Block| block.new;
+    let whole = |count: usize, side: fn(&Block) -> &'static str| {
+        text(
+            [side(&HEAD)]
+                .into_iter()
+                .chain((0..count).map(|index| side(block(index))))
+                .collect(),
+        )
+    };
+    match edit {
+        Edit::Added(count) => (Version::Missing, whole(count, new)),
+        Edit::Deleted(count) => (whole(count, old), Version::Missing),
+        Edit::Edited {
+            blocks,
+            first,
+            every,
+        } => {
+            let edited = (0..blocks).map(|index| {
+                if index % every == first {
+                    block(index).new
+                } else {
+                    block(index).old
+                }
+            });
+            let edited = [HEAD.old].into_iter().chain(edited).collect();
+            (whole(blocks, old), text(edited))
+        }
+        Edit::Grown { blocks, after, by } => {
+            let kept = |index: usize| block(index).old;
+            let grown = (0..after)
+                .map(kept)
+                .chain((0..by).map(|index| block(index + after).new))
+                .chain((after..blocks).map(kept));
+            let grown = [HEAD.new].into_iter().chain(grown).collect();
+            (whole(blocks, old), text(grown))
+        }
+        Edit::Moved(_) => (whole(8, old), whole(8, old)),
+        Edit::Manifest => (text(vec![MANIFEST.old]), text(vec![MANIFEST.new])),
+        Edit::Guide => (Version::Missing, text(vec![GUIDE])),
+    }
+}
+
+/// `text` about `name`, a file's name in snake case.
+fn filled(text: &str, name: &str) -> String {
+    let pascal: String = name
+        .split('_')
+        .map(|word| {
+            let (first, rest) = word.split_at(word.len().min(1));
+            first.to_uppercase() + rest
+        })
+        .collect();
+    text.replace("~name~", name).replace("~Name~", &pascal)
+}
+
+fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
+    let (old, new) = versions(&path, edit);
+    let renamed_from = match edit {
+        Edit::Moved(from) => Some(PathBuf::from(from)),
+        _ => None,
+    };
+    let status = match edit {
+        Edit::Added(_) | Edit::Guide => FileStatus::Added,
+        Edit::Deleted(_) => FileStatus::Deleted,
+        Edit::Moved(_) => FileStatus::Renamed,
+        Edit::Edited { .. } | Edit::Grown { .. } | Edit::Manifest => FileStatus::Modified,
+    };
+    let path = PathBuf::from(path);
+    let source = |path: &PathBuf, commit: &str| FileSource {
+        path: path.clone(),
+        origin: FileOrigin::Commit(Some(commit.to_string())),
+    };
+    let contents = Contents::new(FileVersions {
+        old_source: source(renamed_from.as_ref().unwrap_or(&path), "3f1c9d2"),
+        new_source: source(&path, "a81be07"),
+        old,
+        new,
+    })
+    .expect("the samples are text");
+    let key = FileKey {
+        source: Source::Commit("a81be07".into()),
+        path: path.clone(),
+    };
+    let git: Arc<dyn GitBackend> = Arc::new(FakeGit::default());
+    let git = Backend::new(git, Origin::Fixture);
+    let document = Document::new("~/Projects/ferry".into(), key, contents, git);
+    let (added, removed) = document
+        .diff()
+        .changes
+        .iter()
+        .fold((0, 0), |(added, removed), change| {
+            (added + change.new.len(), removed + change.old.len())
+        });
+    ChangedFile {
+        change: FileChange {
+            path,
+            renamed_from,
+            index: Some(status),
+            worktree: None,
+            added,
+            removed,
+            symbols: Vec::new(),
+        },
+        document: cx.new(|_| document),
+    }
+}

@@ -1,0 +1,198 @@
+//! Measures the page: how tall each row is, wrapped as the editor wraps it, and so where each one
+//! is.
+
+use components::{DiffRow, FoldRow};
+use gpui::{App, Context, Pixels, TextStyle, Window};
+use theme::{ActiveTheme, Density, Dp, dp};
+
+use super::{
+    ReadingView,
+    geometry::Geometry,
+    lines::RowKind,
+    step_bar,
+    steps::{Band, Lengths, Steps},
+};
+use crate::editor::{self, Wrap, code_style, line_rows};
+
+/// What the height of every row follows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Measured {
+    width: Pixels,
+    rem: Pixels,
+    line_height: Dp,
+    text_size: Dp,
+    row_height: Dp,
+    wrap: Option<Wrap>,
+}
+
+/// Works out how many rows a line takes, shaping only the ones that may not fit on one.
+struct Wrapping<'a> {
+    wrap: Wrap,
+    /// How wide the code is.
+    width: Pixels,
+    /// How wide every plain character is, in the code font.
+    column: Pixels,
+    /// How wide a tab is at its widest, which is at the start of a line.
+    tab: Pixels,
+    style: TextStyle,
+    window: &'a Window,
+}
+
+impl Wrapping<'_> {
+    fn rows(&self, view: &ReadingView, file: usize, row: &editor::Row, cx: &App) -> usize {
+        let Some(document) = &view.files[file].file.document else {
+            return 1;
+        };
+        let document = document.read(cx);
+        let widest = match row {
+            editor::Row::Line { line, .. } => self.widest(document.text().line(*line).bytes()),
+            editor::Row::Removed { line, .. } => self.widest(document.base_line(*line).bytes()),
+            _ => return 1,
+        };
+        // The wrap keeps one column free at the edge.
+        if widest.is_some_and(|widest| widest + self.column <= self.width) {
+            return 1;
+        }
+        let wrap = (self.wrap, self.width);
+        line_rows(document, row, wrap, &self.style, self.window)
+    }
+
+    /// The most room a line of these `bytes` can take, unless only shaping it can tell.
+    fn widest(&self, bytes: impl Iterator<Item = u8>) -> Option<Pixels> {
+        let (mut columns, mut tabs) = (0, 0);
+        for byte in bytes {
+            match byte {
+                b'\t' => tabs += 1,
+                _ if is_plain(byte) => columns += 1,
+                _ => return None,
+            }
+        }
+        Some(self.column * columns as f32 + self.tab * tabs as f32)
+    }
+}
+
+/// Whether a byte is a character as wide as every other in a code font.
+fn is_plain(byte: u8) -> bool {
+    byte.is_ascii_graphic() || matches!(byte, b' ' | b'\n' | b'\r')
+}
+
+/// How tall the bar over each file is.
+pub(super) fn header_height(density: &Density) -> Dp {
+    density.row_height + dp(8.)
+}
+
+impl ReadingView {
+    /// Works out where every row is, when something that changes their heights has.
+    pub(super) fn measure(&mut self, window: &Window, cx: &Context<Self>) {
+        let Some(bounds) = self.bounds.get() else {
+            return;
+        };
+        let density = cx.density();
+        let rem = window.rem_size();
+        let measured = Measured {
+            width: bounds.size.width,
+            rem,
+            line_height: density.code.line_height,
+            text_size: density.code.size,
+            row_height: density.row_height,
+            wrap: Wrap::of(settings::Scope::Everywhere, cx),
+        };
+        if self.measured == Some(measured) {
+            return;
+        }
+        // The row at the top stays there when lines wrap differently, unless rows were added.
+        let rows = self.geometry.rows();
+        let same_rows = rows > 0 && rows == self.lines.rows.len();
+        let at_top = same_rows.then(|| {
+            let row = self.geometry.row_at(self.scroll_top());
+            (row, self.scroll_top() - self.geometry.top(row))
+        });
+        let style = code_style(window, cx);
+        let text_system = window.text_system();
+        let size = density.code.size.to_pixels(rem);
+        let font = text_system.resolve_font(&style.font());
+        let column = text_system
+            .advance(font, size, ' ')
+            .map_or(Pixels::ZERO, |advance| advance.width);
+        let tab = text_system
+            .layout_line("\t", size, &[style.to_run(1)], None)
+            .width;
+        let wrapping = measured.wrap.map(|wrap| Wrapping {
+            wrap,
+            width: bounds.size.width - DiffRow::CONTENT_START.to_pixels(rem),
+            column,
+            tab,
+            style,
+            window,
+        });
+        let header = header_height(density).to_pixels(rem);
+        let fold = FoldRow::height(density).to_pixels(rem);
+        let line = density.code.line_height.to_pixels(rem);
+        let heights = self.lines.rows.iter().map(|row| match &row.kind {
+            RowKind::Header => header,
+            RowKind::Note(_) => line,
+            RowKind::Code(editor::Row::Fold { .. }) => fold,
+            RowKind::Code(code) => {
+                let rows = wrapping
+                    .as_ref()
+                    .map_or(1, |wrapping| wrapping.rows(self, row.file, code, cx));
+                line * rows as f32
+            }
+        });
+        self.geometry = Geometry::new(heights);
+        self.measured = Some(measured);
+        if let Some((row, past)) = at_top
+            && self.pending.is_none()
+        {
+            let scroll = self.geometry.top(row) + past;
+            if scroll != self.scroll_top() {
+                self.scroll.stop();
+                let handle = self.scroll.handle();
+                handle.set_offset(gpui::point(Pixels::ZERO, -scroll));
+            }
+        }
+    }
+
+    /// Measures the page again if it changed since the last frame, so a key pressed before the next
+    /// one goes by where the rows are now. False before the page was first laid out.
+    pub(super) fn is_measured(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+        self.measure(window, cx);
+        self.measured.is_some()
+    }
+
+    /// Whether the page has been laid out with every row, so it can scroll to any of them.
+    pub(super) fn scroll_ready(&self) -> bool {
+        self.measured.is_some() && self.scroll.handle().max_offset().y > Pixels::ZERO
+    }
+
+    pub(super) fn steps(&self, window: &Window, cx: &App) -> Steps<'_> {
+        Steps {
+            lines: &self.lines,
+            geometry: &self.geometry,
+            lengths: Lengths::new(header_height(cx.density()), cx.density(), window),
+        }
+    }
+
+    /// The part of the page to read in, once it's laid out.
+    pub(super) fn band(&self, window: &Window, cx: &App) -> Option<Band> {
+        self.band_at(self.scroll_top(), window, cx)
+    }
+
+    /// The same, for where a glide is taking the page, so steps in a row each go on from the last.
+    pub(super) fn band_ahead(&self, window: &Window, cx: &App) -> Option<Band> {
+        self.band_at(-self.scroll.headed(), window, cx)
+    }
+
+    fn band_at(&self, scroll: Pixels, window: &Window, cx: &App) -> Option<Band> {
+        let height = self.bounds.get()?.size.height;
+        self.measured?;
+        let rem = window.rem_size();
+        let density = cx.density();
+        let bar = step_bar::room(density);
+        Some(Band {
+            scroll,
+            top: scroll + header_height(density).to_pixels(rem),
+            bottom: scroll + height - bar.to_pixels(rem),
+        })
+    }
+}
