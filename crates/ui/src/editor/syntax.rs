@@ -13,6 +13,13 @@ use crate::text_editing::movement::line_bytes;
 // Keep nearby rows colored while scrolling a few lines at a time.
 const PREFETCH_ROWS: usize = 8;
 
+/// The rows each of the three panes shows, from the left: ours, the result, theirs. They're the
+/// same unless the panes close over an empty result, and without the panes.
+pub(super) type PaneRows = [Range<usize>; 3];
+
+/// Where the editor's own text is among [`PaneRows`].
+const RESULT: usize = 1;
+
 /// What to ask one document for, for the rows in view.
 pub(super) struct SyntaxRequest {
     pub(super) document: Entity<Document>,
@@ -68,8 +75,8 @@ impl Editor {
             syntax: self.syntax_requests(cx),
             analysis: self.language_server_request(cx),
         });
-        let in_view = self.rows_in_view(self.rows.len());
-        let lines = |file, rows| self.conflict_lines_of(file, rows);
+        let in_view = self.rows_in_view();
+        let lines = |file, rows: &PaneRows| self.conflict_lines_of(file, rows);
         own.into_iter()
             .chain(self.panes.syntax_requests(lines, in_view, cx))
             .filter(SyntaxRequest::asks)
@@ -77,26 +84,35 @@ impl Editor {
     }
 
     /// The lines of `file`, a side's or what both sides started from, that `rows` show.
-    fn conflict_lines_of(&self, file: ConflictSide, rows: Range<usize>) -> Vec<usize> {
-        let inline = self.rows[rows.clone()].iter().filter_map(|row| match row {
+    fn conflict_lines_of(&self, file: ConflictSide, rows: &PaneRows) -> Vec<usize> {
+        let [ours, result, theirs] = rows.clone();
+        let inline = self.rows[result].iter().filter_map(|row| match row {
             Row::Sided { line, side, .. } => line.of(file, *side),
             _ => None,
         });
-        inline.chain(self.panes.lines_beside(file, rows)).collect()
+        inline
+            .chain(self.panes.lines_beside(file, [ours, theirs]))
+            .collect()
     }
 
-    /// The rows in view among the first `rows`, and those with [`PREFETCH_ROWS`] more each way.
-    /// None when no row is in view.
-    fn rows_in_view(&self, rows: usize) -> Option<(Range<usize>, Range<usize>)> {
-        let visible = self.visible_rows();
-        let visible = visible.start.min(rows)..visible.end.min(rows);
-        let around =
-            visible.start.saturating_sub(PREFETCH_ROWS)..(visible.end + PREFETCH_ROWS).min(rows);
-        (!visible.is_empty()).then_some((visible, around))
+    /// The rows in view, and those with [`PREFETCH_ROWS`] more each way. None when no row is in
+    /// view.
+    fn rows_in_view(&self) -> Option<[PaneRows; 2]> {
+        let count = self.rows.len();
+        let visible = self
+            .visible_rows()
+            .map(|rows| rows.start.min(count)..rows.end.min(count));
+        let around = visible.clone().map(|rows| {
+            rows.start.saturating_sub(PREFETCH_ROWS)..(rows.end + PREFETCH_ROWS).min(count)
+        });
+        (!visible[RESULT].is_empty()).then_some([visible, around])
     }
 
     /// The rows in the viewport.
-    fn visible_rows(&self) -> Range<usize> {
+    fn visible_rows(&self) -> PaneRows {
+        if self.panes.closes {
+            return self.panes.closed.rows();
+        }
         let start = self.list.logical_scroll_top().item_ix.min(self.rows.len());
         let bottom = self.list.viewport_bounds().bottom();
         let end = (start..self.rows.len())
@@ -107,14 +123,14 @@ impl Editor {
             })
             .last()
             .map_or(start, |index| index + 1);
-        start..end
+        std::array::from_fn(|_| start..end)
     }
 
     /// The bytes to ask the language server's hints and colors for, when the visible text's are
     /// missing or out of date: from the first visible line to the last, with a few more each side.
     fn language_server_request(&self, cx: &App) -> Option<Range<usize>> {
         let document = self.document.as_ref()?.read(cx);
-        let (visible, around) = self.rows_in_view(self.rows.len())?;
+        let [visible, around] = self.rows_in_view()?.map(|rows| rows[RESULT].clone());
         let covering = |rows: Range<usize>| {
             let ranges = source_ranges(document, DocumentSide::New, &self.rows[rows]);
             Some(ranges.first()?.start..ranges.last()?.end)
@@ -127,11 +143,10 @@ impl Editor {
     }
 
     fn syntax_requests(&self, cx: &App) -> Vec<(DocumentSide, Vec<Range<usize>>)> {
-        let (Some(document), Some((visible, around))) =
-            (&self.document, self.rows_in_view(self.rows.len()))
-        else {
+        let (Some(document), Some(in_view)) = (&self.document, self.rows_in_view()) else {
             return Vec::new();
         };
+        let [visible, around] = in_view.map(|rows| rows[RESULT].clone());
         let document = document.read(cx);
         [DocumentSide::Base, DocumentSide::New]
             .into_iter()

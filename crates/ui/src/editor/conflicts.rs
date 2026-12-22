@@ -518,16 +518,17 @@ impl Editor {
         // An accepted side's lines land after the other's, when those were accepted first.
         let first = self.conflicts.accepted(conflict).find(|it| *it != side);
         let framed = self.conflicts.framed().get(conflict);
-        let landing = framed
-            .filter(|_| answer == Some(Answer::Accepted))
-            .map(|framed| {
-                let count = |side| framed.conflict.side(side).len();
-                let above = first.map_or(0, count);
-                Landing {
-                    conflict,
-                    rows: above..above + count(side),
-                }
-            });
+        let rows = framed.and_then(|framed| {
+            let count = |side| framed.conflict.side(side).len();
+            let above = first.map_or(0, count);
+            match answer {
+                Some(Answer::Accepted) => Some(above..above + count(side)),
+                Some(Answer::Dismissed) => None,
+                // Nothing crosses, but the result closes over what leaves it.
+                None => self.panes.closes.then_some(0..0),
+            }
+        });
+        let landing = rows.map(|rows| Landing { conflict, rows });
         let text = document.read(cx).text();
         match self.conflicts.give(conflict, side, answer, text) {
             Some((range, with)) => {

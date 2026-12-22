@@ -1,22 +1,27 @@
 //! What the editor keeps of a conflicted file's sides: the sides, what they started from and
 //! where they come from, and for the three panes, the rows lined up with them, the names over
-//! them, whether there's room for them, and an accepted side's lines crossing into the result.
+//! them and whether there's room for them.
+
+mod slide;
 
 use std::{ops::Range, rc::Rc};
 
-use gpui::{App, Entity, Pixels, SharedString, Subscription, Task};
+use components::ClosedPanesState;
+use gpui::{App, Entity, Pixels, SharedString, Subscription};
 use model::{
     ConflictDocuments, ConflictSide, Document, DocumentSide, LinesStamp, Rope, SyntaxViewport,
     TokenSpan,
 };
 use theme::{Dp, dp};
 
+pub(super) use self::slide::Landing;
+use self::slide::Sliding;
 use super::{
     conflicts::{Conflicts, Framed},
     panes::{InBand, Panes, SideCell},
     rows::Row,
     side_lines::{self, Base, SideLine, Sided},
-    syntax::{SyntaxRequest, coalesced},
+    syntax::{PaneRows, SyntaxRequest, coalesced},
 };
 use crate::text_editing::movement;
 
@@ -36,34 +41,6 @@ const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
 /// Where `side` is in the panes' order, ours then theirs.
 fn nth_side(side: ConflictSide) -> usize {
     usize::from(side != ConflictSide::Ours)
-}
-
-/// Where the lines crossing from a side into the result land.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Landing {
-    /// The conflict they're in.
-    pub(super) conflict: usize,
-    /// Which rows under its bar they land on.
-    pub(super) rows: Range<usize>,
-}
-
-/// An accepted side's lines on their way into the result.
-struct Sliding {
-    from: ConflictSide,
-    to: Landing,
-    /// Names the animation, so the next slide starts from its beginning.
-    nth: usize,
-    _landed: Task<()>,
-}
-
-/// A line on its way from a side into the result.
-pub(super) struct Crossing {
-    pub(super) from: ConflictSide,
-    pub(super) line: SideLine,
-    /// How many rows above the one that draws it it starts, and lands.
-    pub(super) up: [usize; 2],
-    /// The number of the slide it's part of.
-    pub(super) slide: usize,
 }
 
 #[derive(Default)]
@@ -88,6 +65,9 @@ pub(super) struct PaneView {
     narrow: bool,
     sliding: Option<Sliding>,
     slides: usize,
+    /// Whether each pane is as tall as its own lines, and what they then last drew.
+    pub(super) closes: bool,
+    pub(super) closed: ClosedPanesState,
     /// Repaints when the documents' colors arrive, after their lines.
     _colored: Vec<Subscription>,
 }
@@ -285,6 +265,19 @@ impl PaneView {
         Some((panes.rows.get(index)?, *panes.sides.get(index)?))
     }
 
+    /// The rows each conflict takes in the panes, its bar first.
+    pub(super) fn bands(&self) -> &[Range<usize>] {
+        let panes = self.aligned.as_ref().map(|(_, panes)| panes);
+        panes.map_or(&[], |panes| &panes.bands)
+    }
+
+    /// How many lines ours and theirs show in the `conflict`th.
+    pub(super) fn shown_lines(&self, conflict: usize) -> [usize; 2] {
+        let sided = self.sided.as_ref().map(|(_, sided)| sided);
+        let conflict = sided.and_then(|sided| sided.conflicts.get(conflict));
+        conflict.map_or([0; 2], |it| it.sides.each_ref().map(Vec::len))
+    }
+
     /// Where the `index`th row is in a conflict, if it's in one.
     pub(super) fn in_band(&self, index: usize) -> Option<InBand> {
         self.aligned.as_ref()?.1.in_band(index)
@@ -315,84 +308,21 @@ impl PaneView {
         Some((spans, start, text))
     }
 
-    /// Starts the lines `from` a side crossing into the result, where they land at `to`. `land`
-    /// makes what lands them, given the slide's number to pass to [`Self::land`].
-    pub(super) fn slide(
-        &mut self,
-        from: ConflictSide,
-        to: Landing,
-        land: impl FnOnce(usize) -> Task<()>,
-    ) {
-        self.slides += 1;
-        let nth = self.slides;
-        self.sliding = Some(Sliding {
-            from,
-            to,
-            nth,
-            _landed: land(nth),
-        });
-    }
-
-    /// Lands the `nth` slide, if it's still the one under way. Whether it was.
-    pub(super) fn land(&mut self, nth: usize) -> bool {
-        let landing = self.sliding.as_ref().is_some_and(|it| it.nth == nth);
-        if landing {
-            self.sliding = None;
-        }
-        landing
-    }
-
-    /// Drops a slide under way, as an edit does, since its lines may have moved.
-    pub(super) fn stop_sliding(&mut self) {
-        self.sliding = None;
-    }
-
-    /// Where lines are crossing into the result, and from which side.
-    #[cfg(test)]
-    pub(super) fn sliding(&self) -> Option<(ConflictSide, Landing)> {
-        let sliding = self.sliding.as_ref()?;
-        Some((sliding.from, sliding.to.clone()))
-    }
-
-    /// The line crossing into the result that the `index`th row draws. That's the lower of the
-    /// rows it starts and lands on, so no later row is drawn over it.
-    pub(super) fn crossing(&self, index: usize) -> Option<Crossing> {
-        let Sliding { from, to, nth, .. } = self.sliding.as_ref()?;
-        let band = self.in_band(index)?;
-        let row = band.down.checked_sub(1)?;
-        let (_, sided) = self.sided.as_ref()?;
-        let sides = &sided.conflicts.get(to.conflict)?.sides;
-        let mut lines = own_lines(&sides[nth_side(*from)]).zip(to.rows.clone());
-        let ((starts, line), lands) =
-            lines.find(|((starts, _), lands)| *starts.max(lands) == row)?;
-        (band.conflict == to.conflict).then_some(Crossing {
-            from: *from,
-            line,
-            up: [row - starts, row - lands],
-            slide: *nth,
-        })
-    }
-
-    /// Whether a line crossing into the result has yet to land on the `index`th row.
-    pub(super) fn awaits(&self, index: usize) -> bool {
-        let landing = self.sliding.as_ref().map(|sliding| &sliding.to);
-        landing.zip(self.in_band(index)).is_some_and(|(to, band)| {
-            band.conflict == to.conflict && to.rows.contains(&band.down.wrapping_sub(1))
-        })
-    }
-
     /// The lines of `file`, which is a side's or what both started from, that the sides' cells of
-    /// `rows` show.
-    pub(super) fn lines_beside(&self, file: ConflictSide, rows: Range<usize>) -> Vec<usize> {
+    /// ours' `rows` and theirs show.
+    pub(super) fn lines_beside(&self, file: ConflictSide, rows: [Range<usize>; 2]) -> Vec<usize> {
         let Some((_, panes)) = &self.aligned else {
             return Vec::new();
         };
-        let cells = panes.sides[rows]
-            .iter()
-            .flat_map(|cells| side_lines::SIDES.iter().zip(cells));
+        let cells = side_lines::SIDES.into_iter().zip(rows).enumerate();
         cells
-            .filter_map(|(&side, cell)| match cell {
-                SideCell::Line(line) => (side == file).then_some(*line),
+            .flat_map(|(nth, (side, rows))| {
+                panes.sides[rows]
+                    .iter()
+                    .map(move |cells| (side, cells[nth]))
+            })
+            .filter_map(|(side, cell)| match cell {
+                SideCell::Line(line) => (side == file).then_some(line),
                 SideCell::Conflict(line) => line.of(file, side),
                 SideCell::Gap => None,
             })
@@ -404,18 +334,18 @@ impl PaneView {
     /// `lines` gives the lines of a file that some rows show.
     pub(super) fn syntax_requests(
         &self,
-        lines: impl Fn(ConflictSide, Range<usize>) -> Vec<usize>,
-        in_view: Option<(Range<usize>, Range<usize>)>,
+        lines: impl Fn(ConflictSide, &PaneRows) -> Vec<usize>,
+        in_view: Option<[PaneRows; 2]>,
         cx: &App,
     ) -> Vec<SyntaxRequest> {
-        let Some((visible, around)) = in_view else {
+        let Some([visible, around]) = in_view else {
             return Vec::new();
         };
         let request = |held: &Entity<Document>, files: &[(ConflictSide, DocumentSide)]| {
             let document = held.read(cx);
             let needed = files.iter().filter_map(|&(file, side)| {
                 let text = document.side_text(side);
-                let ranges = |rows| {
+                let ranges = |rows: &PaneRows| {
                     let lines = lines(file, rows).into_iter();
                     coalesced(
                         lines
@@ -423,10 +353,10 @@ impl PaneView {
                             .collect(),
                     )
                 };
-                let shown = ranges(visible.clone());
+                let shown = ranges(&visible);
                 let needed = !shown.is_empty()
                     && document.syntax_viewport_needs(&self.viewport, side, &shown);
-                needed.then(|| (side, ranges(around.clone())))
+                needed.then(|| (side, ranges(&around)))
             });
             SyntaxRequest {
                 document: held.clone(),

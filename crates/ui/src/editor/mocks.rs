@@ -19,6 +19,7 @@ use theme::{ActiveTheme, DensityPreset, Theme, dp};
 use super::{
     CONFLICT_LAYOUT, ConflictLayout, Editor, Mode,
     keys::FindPrevious,
+    pane_render::{EMPTY_RESULT, EmptyResult},
     wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
 };
 
@@ -172,9 +173,30 @@ pub(crate) fn mocks() -> Vec<Mock> {
         .size(940., 480.),
         // Then ours clicked in too, so the first conflict is both sides, theirs first.
         Mock::new("editor", "panes_settled", |window, cx| {
+            panes(THEIRS_THEN_OURS, window, cx)
+        })
+        .size(940., 480.),
+        // The result as tall as the sides, which the setting can keep it at.
+        Mock::new("editor", "panes_open", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(&[], window, cx)
+        })
+        .size(940., 480.),
+        Mock::new("editor", "panes_open_theirs_accepted", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(&[(ConflictSide::Theirs, Answer::Accepted)], window, cx)
+        })
+        .size(940., 480.),
+        Mock::new("editor", "panes_open_settled", |window, cx| {
+            EMPTY_RESULT.set(EmptyResult::Open, cx);
+            panes(THEIRS_THEN_OURS, window, cx)
+        })
+        .size(940., 480.),
+        // Neither side went in, so the result stays closed.
+        Mock::new("editor", "panes_neither", |window, cx| {
             const ANSWERS: &[(ConflictSide, Answer)] = &[
-                (ConflictSide::Theirs, Answer::Accepted),
-                (ConflictSide::Ours, Answer::Accepted),
+                (ConflictSide::Ours, Answer::Dismissed),
+                (ConflictSide::Theirs, Answer::Dismissed),
             ];
             panes(ANSWERS, window, cx)
         })
@@ -193,6 +215,11 @@ fn editor(mode: Mode, source: Source, window: &mut Window, cx: &mut App) -> AnyV
         cx,
     )
 }
+
+const THEIRS_THEN_OURS: &[(ConflictSide, Answer)] = &[
+    (ConflictSide::Theirs, Answer::Accepted),
+    (ConflictSide::Ours, Answer::Accepted),
+];
 
 /// The sample file a merge left two conflicts in, inline, after the first one's sides got
 /// `answers`.

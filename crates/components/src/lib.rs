@@ -9,6 +9,7 @@ mod breadcrumb;
 mod button;
 mod button_group;
 mod card;
+mod closed_panes;
 mod command_palette;
 mod confirm_button;
 mod conflict_panes;
@@ -77,6 +78,7 @@ pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
 pub use card::Card;
+pub use closed_panes::{ClosedConflict, ClosedPanes, ClosedPanesState, CrossingLine, Opening};
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
@@ -200,6 +202,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         title_bar::mocks(),
         diff::mocks(),
         conflict_panes::mocks(),
+        closed_panes::mocks(),
         conflict_row::mocks(),
         answer_buttons::mocks(),
         fade_text::mocks(),

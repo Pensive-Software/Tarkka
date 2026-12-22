@@ -28,7 +28,7 @@ pub(crate) struct Panes {
     pub(crate) rows: Vec<Row>,
     pub(crate) sides: Vec<[SideCell; 2]>,
     /// The rows each conflict takes, its bar first.
-    bands: Vec<Range<usize>>,
+    pub(crate) bands: Vec<Range<usize>>,
 }
 
 /// A row of a conflict in the three panes.

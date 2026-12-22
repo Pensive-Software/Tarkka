@@ -2,7 +2,7 @@
 //! around them. The name a side goes by is its own part, for wherever else a side is named.
 
 use gpui::{
-    Animation, AnyElement, App, Div, ElementId, FontWeight, SharedString, Window, div,
+    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, SharedString, Window, div,
     ease_out_quint, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
@@ -160,7 +160,8 @@ pub(crate) fn answer_bar(answer: Option<Answer>, cx: &App) -> Div {
         .text_color(theme.colors.text_muted)
 }
 
-const EDGE: Dp = dp(2.);
+/// How thick the frame around a conflict is.
+pub(crate) const EDGE: Dp = dp(2.);
 
 /// A line of the frame around a conflict, in the hue of the answer it frames.
 #[derive(IntoElement)]
@@ -181,20 +182,32 @@ impl ConflictEdge {
 
 impl RenderOnce for ConflictEdge {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hue = answer_hue(self.answer, &cx.theme().colors);
-        let change = transition(&self.id, hue, window, cx);
-        let edge = div().flex_1().h(EDGE);
-        if !change.moved() {
-            return edge.bg(hue).into_any_element();
-        }
-        let turn = Animation::new(TURN).with_easing(ease_out_quint());
-        edge.animate(
-            change.animation_id(&self.id, "hue"),
-            turn,
-            move |edge, delta| edge.bg(mix(change.from, change.to, delta)),
-        )
-        .into_any_element()
+        let edge = |edge: Div, hue| edge.flex_1().h(EDGE).bg(hue);
+        in_hue(self.id, self.answer, edge, window, cx)
     }
+}
+
+/// What `draw` makes of an element in the hue for `answer`, which eases over from the last one
+/// under `id`.
+pub(crate) fn in_hue(
+    id: ElementId,
+    answer: Option<Answer>,
+    draw: impl Fn(Div, Hsla) -> Div + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let hue = answer_hue(answer, &cx.theme().colors);
+    let change = transition(&id, hue, window, cx);
+    if !change.moved() {
+        return draw(div(), hue).into_any_element();
+    }
+    let turn = Animation::new(TURN).with_easing(ease_out_quint());
+    let hue = move |delta| mix(change.from, change.to, delta);
+    div()
+        .animate(change.animation_id(&id, "hue"), turn, move |it, delta| {
+            draw(it, hue(delta))
+        })
+        .into_any_element()
 }
 
 /// The edge under a conflict's last side, where Git's closing marker is.
