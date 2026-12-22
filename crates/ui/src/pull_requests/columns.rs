@@ -14,6 +14,9 @@ use super::{
 };
 use crate::view_callback_with;
 
+/// How wide the column is that takes the place of Checks and Review where a file is why a pull
+/// request is recommended.
+pub(super) const FILE: Dp = dp(190.);
 /// The widest a column drags to.
 const WIDEST: Dp = dp(240.);
 
@@ -136,14 +139,20 @@ impl Columns {
 }
 
 impl Page {
-    /// The headings after `first`, which fills the title's.
+    /// The headings after `first`, which fills the title's. With `shares_files`, one for the file
+    /// stands where Checks and Review do.
     pub(super) fn headings(
         &self,
         group: usize,
         first: impl IntoElement,
+        shares_files: bool,
         cx: &Context<Self>,
     ) -> Div {
         let colors = &cx.theme().colors;
+        let columns = match shares_files {
+            true => &[Column::Lines, Column::Updated],
+            false => Column::VARIANTS,
+        };
         // Widening a column narrows the title. Once that can't get narrower the edge would stay put
         // under the pointer, and each move would widen the column again.
         let spare = Rc::new(Cell::new(Dp::default()));
@@ -159,7 +168,7 @@ impl Page {
         };
         // Each handle is on the edge before its column, so dragging it left widens the column.
         let handle = |index: usize| {
-            let column = *Column::VARIANTS.get(index)?;
+            let column = *columns.get(index)?;
             let shown = self.columns.width(column);
             let id = SharedString::from(format!("{}-{group}", column.name()));
             let spare = spare.clone();
@@ -187,7 +196,13 @@ impl Page {
             .items_center()
             .child(first)
             .child(measure.absolute().size_full())
-            .children(handle(0));
+            .when(!shares_files, |title| title.children(handle(0)));
+        let file = shares_files.then(|| {
+            cell(FILE, cx)
+                .relative()
+                .child("File you both changed")
+                .children(handle(0))
+        });
         div()
             .flex()
             .flex_none()
@@ -197,7 +212,8 @@ impl Page {
             .typeset(heading_text(cx.density()))
             .text_color(colors.text_muted)
             .child(title)
-            .children(Column::VARIANTS.iter().enumerate().map(|(index, &column)| {
+            .children(file)
+            .children(columns.iter().enumerate().map(|(index, &column)| {
                 self.heading(group, column, cx).children(handle(index + 1))
             }))
     }
@@ -206,7 +222,7 @@ impl Page {
         let colors = &cx.theme().colors;
         let width = self.columns.width(column);
         let named = width >= column.named_from();
-        let sorted = column.sort();
+        let sorted = column.sort().filter(|_| !self.lists_groups(cx));
         let color = if sorted == Some(self.sort) {
             colors.text_strong
         } else {

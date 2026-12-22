@@ -1,4 +1,4 @@
-//! The panel beside the rail: All open, the person's own filters and the suggested ones,
+//! The panel beside the rail: All open, For you, the person's own filters and the suggested ones,
 //! each with how many it finds.
 
 use components::{Icon, IconName, ListRow};
@@ -111,6 +111,7 @@ impl Render for FiltersPanel {
             (finder.entries(kind).map(|entry| self.entry(entry, cx))).collect()
         };
         let everything = finder.count(&Filter::default());
+        let wanted = finder.pulls().map_or(0, |pulls| pulls.wanted.len());
         let suggested = entries(Kind::Suggested);
         div()
             .id("pull-requests-panel")
@@ -125,6 +126,11 @@ impl Render for FiltersPanel {
             .child(section().child(self.row(
                 Place::All,
                 Some((everything, |colors| colors.text_faint)),
+                cx,
+            )))
+            .child(section().child(self.row(
+                Place::ForYou,
+                (wanted > 0).then_some((wanted, |colors| colors.diff_modified)),
                 cx,
             )))
             .child(

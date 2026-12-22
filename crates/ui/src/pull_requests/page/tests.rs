@@ -1,4 +1,4 @@
-use gpui::{Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, ScrollDelta, TestAppContext, VisualTestContext, point};
 use model::fixtures::{self, pull_requests::busy};
 
 use super::*;
@@ -103,7 +103,7 @@ fn picking_again_or_clearing_unsets_a_filter(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn dragging_across_the_sizes_sets_a_range_and_leaves_the_menu_open(cx: &mut TestAppContext) {
-    use gpui::{MouseButton, point};
+    use gpui::MouseButton;
     let (page, cx) = page(cx);
     press(cx, "filter:Size");
     let slider = cx.debug_bounds("slider:size").unwrap();
@@ -133,6 +133,28 @@ fn the_reviews_stay_while_the_pointer_crosses_onto_them(cx: &mut TestAppContext)
     cx.simulate_mouse_move(title.center(), None, Modifiers::none());
     run_frames(cx, std::time::Duration::from_millis(400));
     assert!(cx.debug_bounds("reviewer:noor").is_none(), "they stayed");
+}
+
+#[gpui::test]
+fn scrolling_either_list_closes_the_reviews(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    for place in [Place::All, Place::ForYou] {
+        page.update(cx, |page, cx| {
+            page.finder.update(cx, |finder, cx| finder.show(place, cx))
+        });
+        cx.run_until_parked();
+        let cell = cx.debug_bounds("reviews:902").unwrap().center();
+        cx.simulate_mouse_move(cell, None, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("reviewer:noor").is_some(), "{place:?}");
+        cx.simulate_event(ScrollEvent {
+            position: cell,
+            delta: ScrollDelta::Lines(point(0., -1.)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("reviewer:noor").is_none(), "{place:?}");
+    }
 }
 
 #[gpui::test]
@@ -201,7 +223,7 @@ fn a_list_starts_at_its_top_once_it_lists_something_else(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_column_stops_widening_once_the_title_is_at_its_narrowest(cx: &mut TestAppContext) {
-    use gpui::{MouseButton, point, size};
+    use gpui::{MouseButton, size};
     let (page, cx) = page(cx);
     let rem = cx.update(|window, _| window.rem_size());
     cx.simulate_resize(size(dp(700.), dp(600.)).map(|side| side.to_pixels(rem)));

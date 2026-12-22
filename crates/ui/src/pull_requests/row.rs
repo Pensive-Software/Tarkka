@@ -7,8 +7,8 @@ use components::{
     StatusMark, Tooltip, fade_cut,
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, HighlightStyle, Stateful, StyledText, combine_highlights,
-    div, prelude::*,
+    Context, Div, ElementId, FontWeight, HighlightStyle, SharedString, Stateful, StyledText,
+    combine_highlights, div, prelude::*,
 };
 use model::{PullRequest, Verdict};
 use theme::{
@@ -17,7 +17,7 @@ use theme::{
 };
 
 use super::{
-    columns::Column,
+    columns::{Column, FILE},
     hover::{Spot, placed},
     page::Page,
 };
@@ -118,6 +118,7 @@ impl Page {
         id: RowId,
         striped: bool,
         pull: &PullRequest,
+        file: Option<SharedString>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let theme = cx.theme();
@@ -161,14 +162,22 @@ impl Page {
             }))
             .children(self.unread(id, cx))
             .child(first);
-        row.child(self.checks(pull, cx))
-            .child(self.reviews(id, pull, cx))
-            .child(self.lines(id, pull, cx))
-            .child(
-                self.number_cell(Column::Updated, cx)
+        let row = match file {
+            None => row
+                .child(self.checks(pull, cx))
+                .child(self.reviews(id, pull, cx)),
+            Some(file) => row.child(
+                numbers(cell(FILE, cx), cx)
                     .text_color(colors.text_muted)
-                    .child(updated),
-            )
+                    .overflow_hidden()
+                    .child(file),
+            ),
+        };
+        row.child(self.lines(id, pull, cx)).child(
+            self.number_cell(Column::Updated, cx)
+                .text_color(colors.text_muted)
+                .child(updated),
+        )
     }
 
     fn number_cell(&self, column: Column, cx: &Context<Self>) -> Div {
