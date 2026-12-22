@@ -1,4 +1,5 @@
 use super::*;
+use crate::editor::conflicts::tests::found;
 
 /// What each side shows in the only conflict of `merged`: a line after ` `, `+` or `-`, as a
 /// diff writes it, and the line it pairs with after `~`. The sides' files are what taking each
@@ -12,13 +13,20 @@ fn shown(base: Option<&str>, merged: &str) -> [Vec<String>; 2] {
 fn shown_from(base: Option<&str>, files: [&str; 2], merged: &str) -> [Vec<String>; 2] {
     let text = Rope::from_str(merged);
     let started = base.map(|base| Base::new(Rope::from_str(base), files));
-    let conflicts = model::conflicts(&text);
+    let conflicts = found(merged).0;
     let ours: Vec<_> = merged.lines().collect();
     let base_lines: Vec<_> = base.unwrap_or_default().lines().collect();
     let paired = |lines: &[&str], pair: Option<usize>| {
         pair.map_or(String::new(), |pair| format!("~{}", lines[pair]))
     };
-    let mut found = Sided::new(&text, &conflicts, Some(files), started.as_ref()).conflicts;
+    let mut found = Sided::new(
+        &text,
+        &text,
+        conflicts.framed(),
+        Some(files),
+        started.as_ref(),
+    )
+    .conflicts;
     assert_eq!(found.len(), 1);
     found.remove(0).sides.map(|lines| {
         let line = |line: &SideLine| match *line {

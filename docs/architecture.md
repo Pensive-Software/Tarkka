@@ -69,12 +69,19 @@ it, so marker lines in any other file stay text. Each side takes one answer. The
 in the editor and follows its conflict through edits elsewhere. The second replaces the
 conflict with the sides that were accepted, in the order they were answered, as one undo step.
 
+A settled conflict stays framed, with its sides and a button that takes each answer back, until
+the file is marked resolved. The editor keeps the text it replaced and follows the lines it
+left through edits. Putting every such text back gives the file as if no conflict were settled,
+which is what the sides are read from and lined up with, so they stay put as conflicts settle.
+A tab keeps its file's answers while another shows. An edit across a settled conflict's edge
+forgets it, as undoing does.
+
 In an editor wide enough for it, a conflicted file opens in three panes: ours, the result and
 theirs. `Projects::open_conflict_sides` reads both sides from Git's index as one read-only
 document, ours as its base and theirs as its text, so each side has its lines and colors. The
 result is the file's own document and stays editable. The editor lines the three up row by
 row, by diffing each side against the merged text as taking that side everywhere leaves it,
-and shows a conflict as a band the cursor steps over.
+and shows a conflict as a bar over a band, which the cursor steps over until it's settled.
 
 In both layouts a side's lines in a conflict are marked against what both sides started from,
 which `open_conflict_sides` reads as a second document. Git has none when both sides added the

@@ -13,6 +13,11 @@ use super::{
 };
 use crate::text_editing::{Selection, TextEditing, movement};
 
+/// How many times `document`'s text has changed, undoing and redoing included.
+pub(super) fn revision(document: &Document) -> usize {
+    document.snapshot().stamp().revision
+}
+
 impl Editor {
     /// Types `text` at `offset`, as clicking there and typing would.
     #[cfg(feature = "mocks")]
@@ -54,7 +59,11 @@ impl Editor {
                 document.save_after(AUTO_SAVE_DELAY, cx);
             }
         });
-        self.selection = Selection::at(range.start + text.len());
+        let end = range.start + text.len();
+        let revision = revision(document.read(cx));
+        self.conflicts
+            .follow(&[(range.clone(), range.start..end)], revision);
+        self.selection = Selection::at(end);
         self.goal = None;
         self.reveal_cursor(cx);
     }

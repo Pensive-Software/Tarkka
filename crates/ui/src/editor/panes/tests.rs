@@ -1,16 +1,27 @@
 use SideCell::{Conflict as InConflict, Gap, Line};
 
 use super::*;
-use crate::editor::side_lines::Sided;
+use crate::editor::{
+    conflicts::{
+        Conflicts,
+        tests::{found, settle},
+    },
+    side_lines::Sided,
+};
 
 /// The rows for `merged`, as what each pane shows: ours, the result, theirs. A line is its
 /// number there, a gap `-`, and a conflict's rows are bracketed.
 fn aligned(ours: &str, merged: &str, theirs: &str) -> Vec<String> {
-    let merged = Rope::from_str(merged);
-    let conflicts = model::conflicts(&merged);
-    let sided = Sided::new(&merged, &conflicts, Some([ours, theirs]), None);
+    let (conflicts, text) = found(merged);
+    shown(ours, &conflicts, &text, theirs)
+}
+
+/// [`aligned`], for a text whose `conflicts` can have been settled.
+fn shown(ours: &str, conflicts: &Conflicts, text: &Rope, theirs: &str) -> Vec<String> {
+    let files = Some([ours, theirs]);
+    let sided = Sided::new(text, conflicts.unsettled(), conflicts.framed(), files, None);
     let files = sided.files.as_ref().unwrap();
-    let panes = Panes::new(&merged, &sided.conflicts, files, |_| false);
+    let panes = Panes::new(text, &sided.conflicts, files, |_| false);
     let side = |cell: &SideCell| match cell {
         Gap => "-".to_owned(),
         Line(line) => (line + 1).to_string(),
@@ -20,9 +31,14 @@ fn aligned(ours: &str, merged: &str, theirs: &str) -> Vec<String> {
         }
         InConflict(_) => unreachable!("nothing is removed without a base"),
     };
-    let rows = panes.rows.iter().zip(&panes.sides);
-    rows.map(|(row, [ours, theirs])| {
+    let rows = panes.rows.iter().zip(&panes.sides).enumerate();
+    rows.map(|(index, (row, [ours, theirs]))| {
         let result = match row {
+            Row::Bar { conflict } => {
+                let band = panes.in_band(index).unwrap();
+                assert_eq!((band.conflict, band.down), (*conflict, 0));
+                return format!("bar {conflict}");
+            }
             Row::Line { line, .. } => (line + 1).to_string(),
             Row::Band { .. } => "[]".to_owned(),
             _ => "-".to_owned(),
@@ -51,20 +67,58 @@ fn what_merged_in_cleanly_from_one_side_leaves_a_gap_on_the_other() {
 fn a_conflict_is_a_band_with_each_side_from_its_top() {
     let merged = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\nmore\n>>>>>>> side\nb";
     let rows = aligned("a\nours\nb", merged, "a\ntheirs\nmore\nb");
-    assert_eq!(rows, ["1 1 1", "[2=3] [] [2=5]", "- [] [3=6]", "3 8 4"]);
+    assert_eq!(
+        rows,
+        ["1 1 1", "bar 0", "[2=3] [] [2=5]", "- [] [3=6]", "3 8 4"]
+    );
 }
 
 #[test]
 fn a_conflict_with_an_empty_side_still_has_a_row() {
     let merged = "<<<<<<< HEAD\n=======\ntheirs\n>>>>>>> side\nb";
-    assert_eq!(aligned("b", merged, "theirs\nb"), ["- [] [1=3]", "1 5 2"]);
+    assert_eq!(
+        aligned("b", merged, "theirs\nb"),
+        ["bar 0", "- [] [1=3]", "1 5 2"]
+    );
     let neither = "<<<<<<< HEAD\n=======\n>>>>>>> side\nb";
-    assert_eq!(aligned("b", neither, "b"), ["- [] -", "1 4 1"]);
+    assert_eq!(aligned("b", neither, "b"), ["bar 0", "- [] -", "1 4 1"]);
 }
 
 #[test]
-fn a_settled_conflict_lines_up_by_what_was_kept() {
-    // Theirs first, then ours, as accepting both in that order leaves it.
-    let rows = aligned("a\nours\nb", "a\ntheirs\nours\nb", "a\ntheirs\nb");
-    assert_eq!(rows, ["1 1 1", "- 2 2", "2 3 -", "3 4 3"]);
+fn a_settled_conflict_keeps_its_sides_beside_what_it_left() {
+    use components::Answer::{Accepted, Dismissed};
+    use model::ConflictSide::{Ours, Theirs};
+
+    let conflict = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
+    let merged = format!("a\n{conflict}b\n{conflict}");
+    let (ours, theirs) = ("a\nours\nb\nours\n", "a\ntheirs\nb\ntheirs\n");
+    let (mut conflicts, mut text) = found(&merged);
+    let theirs_first = [(Theirs, Accepted), (Ours, Accepted)];
+    settle(&mut conflicts, &mut text, 0, theirs_first);
+    // The last conflict leaves nothing, at the end of the text.
+    let neither = [(Ours, Dismissed), (Theirs, Dismissed)];
+    settle(&mut conflicts, &mut text, 1, neither);
+    assert_eq!(
+        shown(ours, &conflicts, &text, theirs),
+        [
+            "1 1 1",
+            "bar 0",
+            "[2=3] 2 [2=5]",
+            "- 3 -",
+            "3 4 3",
+            "bar 1",
+            "[4=9] [] [4=11]",
+            "- 5 -"
+        ]
+    );
+}
+
+#[test]
+fn a_side_with_nothing_in_a_conflict_keeps_its_place_around_it() {
+    // Ours lost its line above the conflict to a clean merge and has none in it.
+    let merged = "<<<<<<< HEAD\n=======\ntheirs\n>>>>>>> side\nb";
+    assert_eq!(
+        aligned("gone\nb", merged, "theirs\nb"),
+        ["1 - -", "bar 0", "- [] [1=3]", "2 5 2"]
+    );
 }

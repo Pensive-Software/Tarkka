@@ -227,7 +227,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
                 editor.update(cx, |editor, cx| {
                     editor.set_conflict_sides(sides, cx);
                     for &(side, answer) in answers {
-                        editor.answer(0, side, answer, cx);
+                        editor.answer(0, side, Some(answer), cx);
                     }
                     // A mock is the state at rest, after an accepted side's lines have landed.
                     editor.panes.stop_sliding();

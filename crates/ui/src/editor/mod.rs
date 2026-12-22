@@ -8,6 +8,7 @@ mod deleted_side;
 mod display_line;
 mod editing;
 mod find;
+mod given;
 mod hover;
 mod input;
 mod keys;
@@ -33,6 +34,7 @@ mod wrap;
 use std::ops::Range;
 
 use conflicts::Conflicts;
+use given::Given;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, Window, px,
@@ -79,6 +81,8 @@ pub(crate) struct Place {
     mode: Mode,
     scroll_top: ListOffset,
     scroll_x: Pixels,
+    /// The answers its conflicts got, and the revision of the text they're for.
+    given: (usize, Vec<Given>),
 }
 
 pub struct Editor {
@@ -199,9 +203,11 @@ impl Editor {
             });
             let edited = cx.subscribe(document, |this, _, event, cx| {
                 if let DocumentEvent::Changed(change) = event {
-                    for edit in &change.edits {
-                        this.conflicts.follow(&edit.old, &edit.new);
-                    }
+                    let edits = change.edits.iter();
+                    let edits: Vec<_> = edits
+                        .map(|edit| (edit.old.clone(), edit.new.clone()))
+                        .collect();
+                    this.conflicts.follow(&edits, change.after.revision);
                     // A search leaves out what a conflict hides, as the text now has it.
                     this.find_conflicts(cx);
                     this.search(cx);
@@ -230,7 +236,9 @@ impl Editor {
         self.definition = None;
         self.goal = None;
         self.revealed.clear();
-        self.conflicts = Conflicts::default();
+        let revision = (self.document.as_ref()).map_or(0, |it| editing::revision(it.read(cx)));
+        let given = place.as_ref().map(|place| place.given.clone());
+        self.conflicts = Conflicts::with_given(given.unwrap_or_default(), revision);
         self.panes.forget_sides();
         self.scroll_x = Pixels::ZERO;
         self.rows.clear();
@@ -255,6 +263,7 @@ impl Editor {
             mode: self.mode,
             scroll_top: self.list.logical_scroll_top(),
             scroll_x: self.scroll_x,
+            given: self.conflicts.given(),
         }
     }
 
@@ -315,7 +324,7 @@ impl Editor {
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_from = self.lines_stamp(cx);
         self.find_conflicts(cx);
-        self.panes.remember_names(self.conflicts.all());
+        self.panes.remember_names(self.conflicts.framed());
         self.leave_markers(cx);
         let panes = if self.wants_panes(cx) {
             self.pane_rows(cx)
@@ -327,9 +336,8 @@ impl Editor {
             (Some(rows), _) => rows,
             (None, Some(document)) => {
                 let document = document.read(cx);
-                let conflicts = self.conflicts.all();
-                let sided =
-                    (!conflicts.is_empty()).then(|| self.panes.sided(document, conflicts, cx));
+                let sided = (!self.conflicts.framed().is_empty())
+                    .then(|| self.panes.sided(document, &self.conflicts, cx));
                 let cursor = document.text().byte_to_line(self.selection.cursor());
                 // A file one side deleted shows whole, so its header says why there's no change
                 // to fold around.

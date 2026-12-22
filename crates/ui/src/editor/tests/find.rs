@@ -168,8 +168,8 @@ async fn find_in_the_three_panes_reaches_a_conflict_once_it_settles_into_the_res
     assert_eq!(count(cx), "No matches");
 
     editor.update(cx, |editor, cx| {
-        editor.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
-        editor.answer(0, ConflictSide::Theirs, Answer::Dismissed, cx);
+        editor.answer(0, ConflictSide::Ours, Some(Answer::Accepted), cx);
+        editor.answer(0, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
     });
     cx.run_until_parked();
     assert_eq!(count(cx), "1 match");
