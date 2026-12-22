@@ -79,6 +79,7 @@ pub fn init(cx: &mut App) {
 /// Binds every view's keys, which the shortcut labels are read from.
 fn bind_keys(cx: &mut App) {
     text_editing::bind_keys(cx);
+    text_input::bind_keys(cx);
     editor::bind_keys(cx);
     palette::bind_keys(cx);
     popover::bind_keys(cx);
