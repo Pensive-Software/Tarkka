@@ -25,6 +25,22 @@ fn probe() {
             )
             .is_ok(),
             "env" => std::env::var_os(target).is_some(),
+            #[cfg(unix)]
+            "socketpair" => {
+                let kind = match target {
+                    "stream" => libc::SOCK_STREAM,
+                    "datagram" => libc::SOCK_DGRAM,
+                    _ => panic!("no socket kind called {target}"),
+                };
+                let mut fds = [0; 2];
+                // SAFETY: it writes two descriptors, which are closed here.
+                let made = unsafe { libc::socketpair(libc::AF_UNIX, kind, 0, fds.as_mut_ptr()) };
+                for fd in fds.into_iter().filter(|_| made == 0) {
+                    // SAFETY: the call made it, and nothing else holds it.
+                    unsafe { libc::close(fd) };
+                }
+                made == 0
+            }
             // Waits until Tarkka closes its input, or kills it.
             "wait" => std::io::stdin().read_to_end(&mut Vec::new()).is_ok(),
             _ => panic!("no step called {what}"),
@@ -300,6 +316,29 @@ fn a_program_that_isnt_there_fails_to_start() {
     assert!(command.spawn().is_err());
 }
 
+/// One end of a datagram pair can be connected to another program's socket, such as journald's,
+/// which a stream pair's can't.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sandboxed_program_makes_stream_socket_pairs_but_not_datagram_ones() {
+    let steps = [
+        "socketpair stream".to_owned(),
+        "socketpair datagram".to_owned(),
+    ];
+    for network in [false, true] {
+        let policy = Policy {
+            name: "tarkka-sandbox-test".into(),
+            network,
+            ..Policy::default()
+        };
+        assert_eq!(
+            run_probe(policy, &steps),
+            ["socketpair worked", "socketpair refused"],
+            "with network {network}"
+        );
+    }
+}
+
 /// Windows keeps a sandbox off the machine's own ports even with the internet, so only the other
 /// systems can reach a listener here.
 #[cfg(not(windows))]
@@ -340,4 +379,65 @@ fn a_folder_every_app_container_may_read_is_lent_without_setting_it_up() {
         ["read worked"]
     );
     assert_eq!(reports.into_inner().unwrap(), []);
+}
+
+/// A folder with no list of who may open it lets anyone in but a sandbox. Giving it a list would
+/// shut everyone else out, so it isn't lent to read, and writing to it is refused.
+#[cfg(windows)]
+#[test]
+fn a_folder_anyone_may_open_is_left_as_it_is() {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        Security::{
+            Authorization::{SE_FILE_OBJECT, SetNamedSecurityInfoW},
+            DACL_SECURITY_INFORMATION,
+        },
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let open = root.path().join("open");
+    fs::create_dir(&open).unwrap();
+    let name: Vec<u16> = open.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the name ends in nul, and no list is a null DACL.
+    let set = unsafe {
+        SetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(set, ERROR_SUCCESS);
+    let read = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: vec![open.clone()],
+        write: Vec::new(),
+        state: Some(root.path().join("state")),
+        network: false,
+    };
+    let mut command = Command::new(std::env::current_exe().unwrap(), read);
+    command.args(["tests::probe", "--exact"]);
+    let mut child = command.spawn().unwrap();
+    assert_eq!(child.unreadable(), std::slice::from_ref(&open));
+    child.kill().unwrap();
+    let write = Policy {
+        name: "tarkka-sandbox-test".into(),
+        read: Vec::new(),
+        write: vec![open.clone()],
+        state: Some(root.path().join("state")),
+        network: false,
+    };
+    assert!(
+        Command::new(std::env::current_exe().unwrap(), write)
+            .spawn()
+            .is_err()
+    );
+    // Neither shut anyone out.
+    fs::write(open.join("mine.txt"), "mine").unwrap();
+    assert_eq!(fs::read_dir(&open).unwrap().count(), 1);
 }

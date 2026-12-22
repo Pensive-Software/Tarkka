@@ -372,6 +372,23 @@ fn grant(path: &Path, access: Access, sid: &Sid, done: Option<&Path>) -> Result<
             return Err(io::Error::from_raw_os_error(error as i32))
                 .with_context(|| format!("Couldn't read who may open {}", path.display()));
         }
+        // No list at all lets anyone open it, but not a sandbox, which only an entry naming it
+        // lets in. A list made from none would hold only the sandbox's entry, and shut out
+        // everyone else, its owner too, so it's left as it is: not lent to read, as a folder only
+        // an administrator may change isn't, and refused to write to.
+        if old.is_null() {
+            LocalFree(descriptor as HLOCAL);
+            if access == Access::Read {
+                return Ok(false);
+            }
+            bail!(
+                "{} has no list of who may open it, so a sandbox can't write to it, and giving it \
+                 one would shut everyone else out. `icacls \"{}\" /reset` gives it the list of \
+                 the folder it's in.",
+                path.display(),
+                path.display()
+            );
+        }
         let mut new: *mut ACL = null_mut();
         let mut error = SetEntriesInAclW(1, &entry, old, &mut new);
         if error == ERROR_SUCCESS {
@@ -509,9 +526,11 @@ fn allows(path: &Path, sid: &Sid, mask: u32, inherited: bool) -> Result<bool> {
                 if header.AceType != 0 || !(inherited || set_here) {
                     continue;
                 }
-                let allowed = &*(ace as *const ACCESS_ALLOWED_ACE);
-                let ace_sid = (&raw const allowed.SidStart).cast_mut().cast();
-                if allowed.Mask & mask == mask && EqualSid(ace_sid, sid.as_psid()) != 0 {
+                // The SID runs on past the struct, so its address comes from the ACE's own
+                // pointer, not a reference to the struct.
+                let allowed = ace as *const ACCESS_ALLOWED_ACE;
+                let ace_sid = (&raw const (*allowed).SidStart).cast_mut().cast();
+                if (*allowed).Mask & mask == mask && EqualSid(ace_sid, sid.as_psid()) != 0 {
                     found = true;
                     break;
                 }
@@ -765,11 +784,14 @@ impl AttributeList {
         // that large, aligned for pointers.
         unsafe {
             InitializeProcThreadAttributeList(null_mut(), count, 0, &mut size);
-            let mut list = Self(vec![0; size.div_ceil(size_of::<usize>())]);
-            if InitializeProcThreadAttributeList(list.as_ptr(), count, 0, &mut size) == 0 {
+            let mut buffer = vec![0_usize; size.div_ceil(size_of::<usize>())];
+            if InitializeProcThreadAttributeList(buffer.as_mut_ptr().cast(), count, 0, &mut size)
+                == 0
+            {
                 return Err(io::Error::last_os_error().into());
             }
-            Ok(list)
+            // Only now, as dropping it deletes the list.
+            Ok(Self(buffer))
         }
     }
 
