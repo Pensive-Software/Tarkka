@@ -35,6 +35,7 @@ Sets up a design session whose boards use the app's own values. Boards are scree
 1. Build the page to send: the board with its `tokens.css` link replaced by a `<style>` holding the file. Both tools take one self-contained page.
 2. Check it with `html_preview`. Read the PNG and the console, and fix overlaps, clipping and wrapping before the user sees it.
 3. Show it with `html_render`, at the `contentHeight` the preview returned. Leave the page itself without a background. The board's window draws its own surface.
+4. Keep the message with it concise. The user is looking at the board and may not read the text, so anything they need to decide goes on the board as chips, with your pick selected. Use the text for what the board can't show, such as an alternative you considered and why you dropped it, or a choice that isn't obvious from looking.
 
 Without these tools, render each board to a PNG with a headless browser, give the paths, and say which boards animate, because a PNG can't show it.
 
