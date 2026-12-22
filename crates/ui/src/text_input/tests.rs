@@ -112,3 +112,54 @@ fn a_composition_can_select_inside_a_combining_character(cx: &mut TestAppContext
     });
     assert_eq!(text(&input, cx), "ab\u{e9}");
 }
+
+fn area_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+    crate::test_support::init(cx);
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::area(3, cx));
+    input.update_in(cx, |input, window, cx| {
+        window.focus(&input.focus_handle(cx), cx)
+    });
+    (input, cx)
+}
+
+#[gpui::test]
+fn an_area_keeps_line_breaks_and_moves_between_its_rows(cx: &mut TestAppContext) {
+    let (input, cx) = area_window(cx);
+    cx.write_to_clipboard(ClipboardItem::new_string("three\r\nup".into()));
+    cx.simulate_input("one");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes(&secondary("v"));
+    assert_eq!(text(&input, cx), "one\nthree\nup");
+
+    cx.simulate_keystrokes("up up");
+    cx.simulate_input("!");
+    assert_eq!(text(&input, cx), "on!e\nthree\nup");
+    cx.simulate_keystrokes("shift-down backspace");
+    assert_eq!(text(&input, cx), "on!ee\nup");
+}
+
+#[gpui::test]
+fn up_and_down_keep_their_place_over_a_shorter_row(cx: &mut TestAppContext) {
+    let (input, cx) = area_window(cx);
+    input.update(cx, |input, cx| input.set_text("above\n\nbelow", cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("up up");
+    cx.simulate_input("!");
+    assert_eq!(text(&input, cx), "above!\n\nbelow");
+}
+
+#[gpui::test]
+fn an_area_scrolls_to_its_cursor(cx: &mut TestAppContext) {
+    let (input, cx) = area_window(cx);
+    input.update(cx, |input, cx| input.set_text("a\nb\nc\nd\ne", cx));
+    cx.run_until_parked();
+    let scrolled = |cx: &mut VisualTestContext| {
+        input.read_with(cx, |input, _| {
+            let area = input.area.as_ref().expect("an area");
+            -area.scroll.handle().offset().y
+        })
+    };
+    assert!(scrolled(cx) > Pixels::ZERO);
+    cx.simulate_keystrokes("up up up up");
+    assert_eq!(scrolled(cx), Pixels::ZERO);
+}
