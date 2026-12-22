@@ -17,8 +17,6 @@ pub enum LineKind {
     Context,
     Added,
     Removed,
-    /// On one side of a conflict.
-    Conflict,
 }
 
 impl LineKind {
@@ -27,7 +25,6 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added),
             LineKind::Removed => Some(colors.diff_removed),
-            LineKind::Conflict => Some(colors.diff_modified),
             LineKind::Context => None,
         }
     }
@@ -37,7 +34,7 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added_line),
             LineKind::Removed => Some(colors.diff_removed_line),
-            LineKind::Context | LineKind::Conflict => None,
+            LineKind::Context => None,
         }
     }
 
@@ -46,7 +43,7 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added_word),
             LineKind::Removed => Some(colors.diff_removed_word),
-            LineKind::Context | LineKind::Conflict => None,
+            LineKind::Context => None,
         }
     }
 }
@@ -78,7 +75,6 @@ pub struct DiffRow {
     kind: LineKind,
     number: Option<usize>,
     narrow: bool,
-    grow: bool,
     marks: bool,
     caret: bool,
     content: AnyElement,
@@ -90,7 +86,6 @@ impl DiffRow {
             kind,
             number,
             narrow: false,
-            grow: false,
             marks: false,
             caret: false,
             content: content.into_any_element(),
@@ -101,12 +96,6 @@ impl DiffRow {
     /// several panes side by side.
     pub fn narrow(mut self, narrow: bool) -> Self {
         self.narrow = narrow;
-        self
-    }
-
-    /// Takes the height left in the column it's in, with its bar and fill running down it.
-    pub fn grow(mut self, grow: bool) -> Self {
-        self.grow = grow;
         self
     }
 
@@ -172,7 +161,6 @@ impl RenderOnce for DiffRow {
             .when(self.caret, |row| {
                 row.debug_selector(move || format!("caret-line:{}", number.unwrap_or_default()))
             })
-            .when(self.grow, |row| row.flex_1())
             .child(
                 number_column(self.narrow)
                     .flex()

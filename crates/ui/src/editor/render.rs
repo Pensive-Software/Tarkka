@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use components::{
-    AnswerButtons, Button, ButtonGroup, ButtonStyle, ConflictEdge, DiffRow, IconName, LineKind,
+    Button, ButtonGroup, ButtonStyle, ConflictEdge, ConflictEnd, DiffRow, IconName, LineKind,
     PaneGap, SideLabel,
 };
 use gpui::{
@@ -191,16 +191,22 @@ impl Editor {
             }
             Row::Sided {
                 line: shown,
+                live,
                 conflict,
                 side,
             } => {
                 // What won't go into the result reads as set aside.
                 let dimmed = side == ConflictSide::Base || self.conflicts.dismissed(conflict, side);
                 let kind = shown.kind(dimmed);
+                let held = if live {
+                    document.text()
+                } else {
+                    self.conflicts.unsettled()
+                };
                 match shown {
-                    SideLine::Own { line, in_file, .. } => {
-                        let words = self.changed_in(shown, cx).filter(|_| !dimmed);
-                        let (_, text) = movement::line(document.text(), line);
+                    SideLine::Own { line, in_file, .. } if live => {
+                        let words = self.changed_in(held, shown, cx).filter(|_| !dimmed);
+                        let (_, text) = movement::line(held, line);
                         let style = TextStyle {
                             dimmed,
                             words: words.unwrap_or_default(),
@@ -208,20 +214,21 @@ impl Editor {
                         };
                         text_line(line, kind, style)
                     }
-                    SideLine::Removed { .. } => {
-                        let look = if dimmed {
-                            Look::Dismissed
-                        } else {
-                            Look::Marked
-                        };
-                        let content = self.conflict_line(shown, side, look, window, cx);
+                    _ => {
+                        let look = Look::of(dimmed);
+                        let content = self.conflict_line(held, shown, side, look, window, cx);
                         let row = DiffRow::new(kind, None, div().children(content));
                         read_only(row.marks(self.marks_rows()))
                     }
                 }
             }
             Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
-            Row::ConflictEnd => ConflictEdge.into_any_element(),
+            Row::ConflictEnd { conflict, side } => {
+                let id = ElementId::Name(format!("edge-{conflict}-end").into());
+                let answer = self.conflicts.answer(conflict, side);
+                read_only(ConflictEnd::new(ConflictEdge::new(id, answer)))
+            }
+            Row::Bar { conflict } => self.render_result_bar(conflict),
             Row::Gap => PaneGap.into_any_element(),
             Row::Band { conflict, nth } => self.render_band(conflict, nth, window, cx),
             Row::Removed { line, pair } => {
@@ -269,31 +276,21 @@ impl Editor {
         side: ConflictSide,
         this: &WeakEntity<Self>,
     ) -> AnyElement {
-        let Some(conflict) = self.conflicts.all().get(index) else {
+        let Some(framed) = self.conflicts.framed().get(index) else {
             return div().into_any_element();
         };
-        let (name, arrow) = match side {
-            ConflictSide::Ours => ("Ours", Some(IconName::ChevronsRight)),
-            ConflictSide::Base => ("Base", None),
-            ConflictSide::Theirs => ("Theirs", Some(IconName::ChevronsLeft)),
+        let name = match side {
+            ConflictSide::Ours => "Ours",
+            ConflictSide::Base => "Base",
+            ConflictSide::Theirs => "Theirs",
         };
-        let label = SideLabel::new(name, conflict.label(side).to_owned()).muted(arrow.is_none());
-        let label = match arrow {
-            Some(arrow) => {
-                let this = this.clone();
-                let id = ElementId::Name(format!("answer-{index}-{name}").into());
-                label.trailing(
-                    AnswerButtons::new(id, arrow)
-                        .answer(self.conflicts.answer(index, side))
-                        .on_answer(move |answer, _, cx| {
-                            this.update(cx, |this, cx| this.answer(index, side, answer, cx))
-                                .ok();
-                        }),
-                )
-            }
-            None => label,
-        };
-        read_only(label)
+        let id = ElementId::Name(format!("edge-{index}-{name}").into());
+        let edge = ConflictEdge::new(id, self.conflicts.answer(index, side));
+        let label = SideLabel::new(name, framed.conflict.label(side).to_owned(), edge);
+        read_only(match side {
+            ConflictSide::Base => label.muted(true),
+            _ => label.trailing(self.answer_buttons(index, side, this)),
+        })
     }
 
     /// Buttons that show hidden lines from the top, from the bottom, or all of them, then how
@@ -364,7 +361,7 @@ impl Editor {
 }
 
 /// A `row` that a click doesn't place the cursor on.
-fn read_only(row: impl IntoElement) -> AnyElement {
+pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
     div()
         .cursor(CursorStyle::Arrow)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use components::LineKind;
 use gpui::{App, Hsla, Window};
-use model::{ConflictSide, DocumentSide, TokenSpan, changed_words};
+use model::{ConflictSide, Rope, TokenSpan, changed_words};
 use theme::ActiveTheme;
 
 use super::{
@@ -35,22 +35,40 @@ pub(super) enum Look {
     Dismissed,
 }
 
+impl Look {
+    /// How a side's lines are drawn in the conflict.
+    pub(super) fn of(dismissed: bool) -> Self {
+        if dismissed {
+            Look::Dismissed
+        } else {
+            Look::Marked
+        }
+    }
+}
+
 impl Editor {
-    /// What `side` of a conflict shows on `line`.
+    /// What `side` of a conflict shows on `line`, which counts the lines of `text`.
     pub(super) fn conflict_line(
         &self,
+        text: &Rope,
         line: SideLine,
         side: ConflictSide,
         look: Look,
         window: &Window,
         cx: &App,
     ) -> Option<LineElement> {
-        let words = (look == Look::Marked).then(|| self.changed_in(line, cx));
+        let words = (look == Look::Marked).then(|| self.changed_in(text, line, cx));
         let source = match line {
             SideLine::Own { line, in_file, .. } => {
-                let merged = self.merged_source(line, cx)?;
-                self.in_side_file(side, in_file, &merged.text, cx)
-                    .unwrap_or(merged)
+                let (start, text) = movement::line(text, line);
+                // One edited since is no line of the side's file, whose colors it would have.
+                let edited = Source {
+                    spans: &[],
+                    start,
+                    text,
+                };
+                self.in_side_file(side, in_file, &edited.text, cx)
+                    .unwrap_or(edited)
             }
             SideLine::Removed { line, .. } => {
                 let (spans, start, text) = self.panes.base_line(line, cx)?;
@@ -61,14 +79,20 @@ impl Editor {
         Some(self.read_only(source, &words, look == Look::Dismissed, window, cx))
     }
 
-    /// The words of `line` that differ from the line it pairs with, and the fill behind them.
-    pub(super) fn changed_in(&self, line: SideLine, cx: &App) -> Option<Vec<(Range<usize>, Hsla)>> {
-        let (kind, base, merged) = match line {
+    /// The words of `line` of `text` that differ from the line it pairs with, and the fill behind
+    /// them.
+    pub(super) fn changed_in(
+        &self,
+        text: &Rope,
+        line: SideLine,
+        cx: &App,
+    ) -> Option<Vec<(Range<usize>, Hsla)>> {
+        let (kind, base, own) = match line {
             SideLine::Own { line, pair, .. } => (LineKind::Added, pair?, line),
             SideLine::Removed { line, pair } => (LineKind::Removed, line, pair?),
         };
         let (.., base) = self.panes.base_line(base, cx)?;
-        let (removed, added) = changed_words(&base, &self.merged_source(merged, cx)?.text);
+        let (removed, added) = changed_words(&base, &movement::line(text, own).1);
         let words = match line {
             SideLine::Own { .. } => added,
             SideLine::Removed { .. } => removed,
@@ -117,16 +141,6 @@ impl Editor {
     ) -> Option<LineElement> {
         let (spans, start, text) = self.panes.side_line(side, line, cx)?;
         Some(self.read_only(Source { spans, start, text }, &[], false, window, cx))
-    }
-
-    fn merged_source<'a>(&self, line: usize, cx: &'a App) -> Option<Source<'a>> {
-        let document = self.document.as_ref()?.read(cx);
-        let (start, text) = movement::line(document.text(), line);
-        Some(Source {
-            spans: document.syntax_spans(&self.syntax_viewport, DocumentSide::New),
-            start,
-            text,
-        })
     }
 
     fn read_only(

@@ -4,12 +4,15 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, App, CursorStyle, ElementId, MouseButton, SharedString, Window, div,
-    ease_out_quint, prelude::*, relative,
+    Animation, AnyElement, App, ElementId, SharedString, Window, div, ease_out_quint, prelude::*,
+    relative,
 };
-use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
+use theme::{ActiveTheme, HAIRLINE, dp};
 
-use crate::{Animate, DiffRow, LineKind, SideName};
+use crate::{
+    Animate, Answer, AnswerButtons, ConflictEdge, DiffRow, LineKind, SideName,
+    conflict_row::answer_bar,
+};
 
 /// Which of the side panes something is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,11 +21,6 @@ pub enum Pane {
     Ours,
     /// On the right.
     Theirs,
-}
-
-/// The width of the slot between a side's lines and the result, where its answer buttons sit.
-fn answer_slot(cx: &App) -> Dp {
-    cx.density().code.line_height * 2. + dp(8.)
 }
 
 /// The names over the three panes: whose text each holds, and what Git calls a side or which
@@ -82,19 +80,17 @@ impl RenderOnce for PaneHeads {
 struct Crossing {
     id: ElementId,
     from: Pane,
-    rise: usize,
+    /// How many rows up it starts, and lands.
+    up: [usize; 2],
     line: AnyElement,
 }
 
 /// One row of the three panes: ours, the result and theirs side by side.
 #[derive(IntoElement)]
 pub struct PaneRow {
-    ours: AnyElement,
-    result: AnyElement,
-    theirs: AnyElement,
-    /// The row is in a conflict's band, with its edge above when the first is true and under it
-    /// when the second is.
-    band: Option<(bool, bool)>,
+    panes: [AnyElement; 3],
+    top: [Option<ConflictEdge>; 3],
+    bottom: [Option<ConflictEdge>; 3],
     crossing: Option<Crossing>,
     awaits: bool,
 }
@@ -105,36 +101,43 @@ impl PaneRow {
 
     pub fn new(ours: impl IntoElement, result: impl IntoElement, theirs: impl IntoElement) -> Self {
         Self {
-            ours: ours.into_any_element(),
-            result: result.into_any_element(),
-            theirs: theirs.into_any_element(),
-            band: None,
+            panes: [
+                ours.into_any_element(),
+                result.into_any_element(),
+                theirs.into_any_element(),
+            ],
+            top: [None, None, None],
+            bottom: [None, None, None],
             crossing: None,
             awaits: false,
         }
     }
 
-    /// Marks the row as part of a conflict's band, which fills the result, edged above when it's
-    /// the band's `top` row and under when it's the `bottom` one. The result's [`DiffRow`] should
-    /// [`grow`](DiffRow::grow), so its bar runs down a row a side's longer line makes taller.
-    pub fn band(mut self, top: bool, bottom: bool) -> Self {
-        self.band = Some((top, bottom));
+    /// The edges of a conflict's frame along the `top` and `bottom` of each pane's part of the
+    /// row: ours, the result, theirs.
+    pub fn edges(
+        mut self,
+        top: [Option<ConflictEdge>; 3],
+        bottom: [Option<ConflictEdge>; 3],
+    ) -> Self {
+        (self.top, self.bottom) = (top, bottom);
         self
     }
 
-    /// Draws `line` crossing from the `from` pane into the result, where it lands `rise` lines
-    /// up. `id` names the animation, so each crossing starts from its beginning.
+    /// Draws `line` crossing from the `from` pane, starting `up[0]` rows up, into the result,
+    /// where it lands `up[1]` rows up. `id` names the animation, so each crossing starts from
+    /// its beginning.
     pub fn crossing(
         mut self,
         id: impl Into<ElementId>,
         from: Pane,
-        rise: usize,
+        up: [usize; 2],
         line: impl IntoElement,
     ) -> Self {
         self.crossing = Some(Crossing {
             id: id.into(),
             from,
-            rise,
+            up,
             line: line.into_any_element(),
         });
         self
@@ -150,141 +153,112 @@ impl PaneRow {
 impl RenderOnce for PaneRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
-        let (top, bottom) = self.band.unwrap_or_default();
-        let in_band = self.band.is_some();
-        // Under a line shorter than the row, shaded like a gap.
-        let gap = || div().flex_1().w_full().bg(colors.surface_panel);
-        let edge = || {
+        let height = cx.density().code.line_height;
+        let crossing = self.crossing.map(|crossing| {
+            let Crossing { id, from, up, line } = crossing;
+            let start = match from {
+                Pane::Ours => 0.,
+                Pane::Theirs => 2. / 3.,
+            };
+            let copy = div()
+                .absolute()
+                .w(relative(1. / 3.))
+                .min_h(height)
+                .bg(colors.surface_app)
+                .child(DiffRow::new(LineKind::Context, None, line).narrow(true));
+            let slide = Animation::new(Self::SLIDE).with_easing(ease_out_quint());
+            let [from_up, to_up] = up.map(|rows| rows as f32);
+            copy.animate(id, slide, move |copy, delta| {
+                copy.left(relative(start + (1. / 3. - start) * delta))
+                    .top(height * -(from_up + (to_up - from_up) * delta))
+            })
+        });
+        let edge = |edge| {
             div()
                 .absolute()
-                .left_0()
+                .left(-HAIRLINE)
                 .right_0()
-                .h(HAIRLINE)
-                .bg(colors.warning_outline)
+                .flex()
+                .child(edge)
         };
-        let pane = || {
+        let awaits = self.awaits;
+        let panes = self.panes.into_iter().zip(self.top).zip(self.bottom);
+        let panes = panes.enumerate().map(|(nth, ((content, top), bottom))| {
             div()
+                .relative()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .border_color(colors.border_subtle)
-        };
-        let crossing = self.crossing.map(
-            |Crossing {
-                 id,
-                 from,
-                 rise,
-                 line,
-             }| {
-                let height = cx.density().code.line_height;
-                // Theirs starts past the slot its buttons are in.
-                let (start, slot) = match from {
-                    Pane::Theirs => (2. / 3., answer_slot(cx)),
-                    Pane::Ours => (0., dp(0.)),
-                };
-                let copy = div()
-                    .absolute()
-                    .w(relative(1. / 3.))
-                    .min_h(height)
-                    .bg(colors.surface_app)
-                    .child(
-                        div()
-                            .size_full()
-                            .bg(colors.conflict_fill)
-                            .child(DiffRow::new(LineKind::Conflict, None, line).narrow(true)),
-                    );
-                let slide = Animation::new(Self::SLIDE).with_easing(ease_out_quint());
-                copy.animate(id, slide, move |copy, delta| {
-                    copy.left(relative(start + (1. / 3. - start) * delta))
-                        .top(height * (-(rise as f32) * delta))
-                        .ml(slot * (1. - delta))
-                })
-            },
-        );
-        let result = pane()
-            .border_l_1()
-            .when(in_band, |result| result.bg(colors.conflict_fill))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .when(self.awaits, |result| result.invisible())
-                    .child(self.result)
-                    .when(!in_band, |result| result.child(gap())),
-            );
+                .when(nth > 0, |pane| pane.border_l_1())
+                .child(
+                    div()
+                        .when(awaits && nth == 1, |content| content.invisible())
+                        .child(content),
+                )
+                // Under a line shorter than the row, shaded like a gap.
+                .child(div().flex_1().w_full().bg(colors.surface_panel))
+                .children(top.map(|top| edge(top).top_0()))
+                .children(bottom.map(|bottom| edge(bottom).bottom_0()))
+        });
         div()
             .relative()
             .flex()
             .w_full()
-            .child(pane().child(self.ours).child(gap()))
-            .child(result)
-            .child(pane().border_l_1().child(self.theirs).child(gap()))
-            .when(top, |row| row.child(edge().top_0()))
-            .when(bottom, |row| row.child(edge().bottom_0()))
+            .children(panes)
             .children(crossing)
     }
 }
 
-/// A side's line in its pane, with the slot for the side's answer buttons on the result's side
-/// of it. It's only there to read, so a click on it never reaches the editor.
+/// The bar over one side of a conflict in its pane, which holds the `buttons` that answer for it
+/// next to the result.
 #[derive(IntoElement)]
-pub struct PaneLine {
+pub struct AnswerBar {
     pane: Pane,
-    line: DiffRow,
-    answers: Option<AnyElement>,
+    answer: Option<Answer>,
+    buttons: AnswerButtons,
 }
 
-impl PaneLine {
-    /// The line in `pane`, drawn as a diff row of `kind` with its `number` and `content`.
-    pub fn new(
-        pane: Pane,
-        kind: LineKind,
-        number: Option<usize>,
-        content: impl IntoElement,
-    ) -> Self {
+impl AnswerBar {
+    pub fn new(pane: Pane, answer: Option<Answer>, buttons: AnswerButtons) -> Self {
         Self {
             pane,
-            line: DiffRow::new(kind, number, content).narrow(true),
-            answers: None,
+            answer,
+            buttons: buttons.answer(answer).mirrored(pane == Pane::Ours),
         }
-    }
-
-    /// Marks each row after the first in the number column, for a line that wraps.
-    pub fn marks(mut self, marks: bool) -> Self {
-        self.line = self.line.marks(marks);
-        self
-    }
-
-    /// Fills the slot, as the first line of a conflict does with the side's answer buttons.
-    pub fn answers(mut self, answers: impl IntoElement) -> Self {
-        self.answers = Some(answers.into_any_element());
-        self
     }
 }
 
-impl RenderOnce for PaneLine {
+impl RenderOnce for AnswerBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let slot = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(answer_slot(cx))
-            .h(cx.density().code.line_height)
-            .children(self.answers);
-        let line = div().flex_1().min_w_0().child(self.line);
-        div()
-            .flex()
-            .w_full()
-            .min_h(cx.density().code.line_height)
-            .cursor(CursorStyle::Arrow)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .map(|row| match self.pane {
-                Pane::Ours => row.child(line).child(slot),
-                Pane::Theirs => row.child(slot).child(line),
-            })
+        answer_bar(self.answer, cx)
+            .px(dp(6.))
+            .when(self.pane == Pane::Ours, |bar| bar.justify_end())
+            .child(self.buttons)
+    }
+}
+
+/// The bar over what a conflict leaves in the result, which says what went in.
+#[derive(IntoElement)]
+pub struct ResultBar {
+    outcome: Option<Answer>,
+    taken: SharedString,
+}
+
+impl ResultBar {
+    /// `outcome` is dismissed when neither side went in, and None until the conflict is settled.
+    pub fn new(outcome: Option<Answer>, taken: impl Into<SharedString>) -> Self {
+        Self {
+            outcome,
+            taken: taken.into(),
+        }
+    }
+}
+
+impl RenderOnce for ResultBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        answer_bar(self.outcome, cx).px_3().child(self.taken)
     }
 }
 
@@ -301,33 +275,17 @@ impl RenderOnce for PaneGap {
     }
 }
 
-/// What the result shows in a conflict's band before either side is accepted.
-#[derive(IntoElement)]
-pub struct Unresolved;
-
-impl RenderOnce for Unresolved {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .flex()
-            .items_center()
-            .h(cx.density().code.line_height)
-            .font_family(theme.fonts.ui.clone())
-            .typeset(cx.density().small)
-            .text_color(theme.colors.text_faint)
-            .child("Unresolved")
-    }
-}
-
 #[cfg(feature = "mocks")]
 pub(crate) fn mocks() -> Vec<mock::Mock> {
-    use crate::{Answer, AnswerButtons, IconName};
+    use theme::Typeset;
 
-    /// A conflict in the three panes, with ours `answered` and theirs waiting, or theirs `crossing`
-    /// into the result. Panes too slim for their lines `wrap` them.
+    use crate::IconName;
+
+    /// A conflict in the three panes once ours and theirs have `answers`, or with theirs
+    /// `crossing` into the result. Panes too slim for their lines `wrap` them.
     #[derive(IntoElement)]
     struct Sample {
-        answered: Option<Answer>,
+        answers: [Option<Answer>; 2],
         crossing: bool,
         wrap: bool,
     }
@@ -335,55 +293,55 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     impl RenderOnce for Sample {
         fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
             let theme = cx.theme();
-            let side =
-                |pane, kind, number, text: &'static str| PaneLine::new(pane, kind, number, text);
-            let result =
-                |kind, number, text: &'static str| DiffRow::new(kind, number, text).narrow(true);
-            let answers = |id: &'static str, pane| {
-                let (arrow, mirrored) = match pane {
-                    Pane::Ours => (IconName::ChevronsRight, true),
-                    Pane::Theirs => (IconName::ChevronsLeft, false),
-                };
-                AnswerButtons::new(id, arrow)
-                    .compact(true)
-                    .mirrored(mirrored)
-            };
-            let accepted = self.answered == Some(Answer::Accepted);
-            let first_band = if accepted {
-                result(LineKind::Conflict, None, "    size.round()")
-                    .grow(true)
-                    .into_any_element()
-            } else {
-                DiffRow::new(LineKind::Conflict, None, Unresolved)
+            let line = |kind, number, text: &'static str| {
+                DiffRow::new(kind, number, text)
                     .narrow(true)
-                    .grow(true)
                     .into_any_element()
             };
-            let first = PaneRow::new(
-                side(Pane::Ours, LineKind::Removed, None, "    size")
-                    .answers(answers("ours", Pane::Ours).answer(self.answered)),
-                first_band,
-                side(Pane::Theirs, LineKind::Removed, None, "    size")
-                    .answers(answers("theirs", Pane::Theirs)),
-            )
-            .band(true, false)
-            .awaits(self.crossing);
-            let second = PaneRow::new(
-                side(Pane::Ours, LineKind::Added, Some(3), "    size.round()"),
-                DiffRow::new(LineKind::Conflict, None, div())
-                    .narrow(true)
-                    .grow(true),
-                side(
-                    Pane::Theirs,
-                    LineKind::Added,
-                    Some(3),
-                    "    let size = size.max(MIN);",
-                ),
-            )
-            .band(false, false)
-            .when(self.crossing, |second| {
-                second.crossing("crossing", Pane::Theirs, 1, "    let size = size.max(MIN);")
+            let plain = |number, text| line(LineKind::Context, Some(number), text);
+            let gap = || PaneGap.into_any_element();
+            let [ours, theirs] = self.answers;
+            let settled = ours.and(theirs);
+            let taken = ours == Some(Answer::Accepted);
+            let side = |answer, kind, number, text| {
+                let dismissed = answer == Some(Answer::Dismissed);
+                let kind = if dismissed { LineKind::Context } else { kind };
+                div()
+                    .when(dismissed, |line| {
+                        line.text_color(theme.colors.text_disabled)
+                    })
+                    .child(line(kind, number, text))
+            };
+            let bar = |id: &'static str, pane, answer, arrow| {
+                AnswerBar::new(pane, answer, AnswerButtons::new(id, arrow))
+            };
+            let outcome = settled.map(|_| match taken {
+                true => Answer::Accepted,
+                false => Answer::Dismissed,
             });
+            let edges = |at: &'static str, result: bool| {
+                let edge = |pane, answer| {
+                    ConflictEdge::new(ElementId::Name(format!("{at}-{pane}").into()), answer)
+                };
+                let result = result.then(|| edge("result", outcome));
+                [
+                    Some(edge("ours", ours)),
+                    result,
+                    Some(edge("theirs", theirs)),
+                ]
+            };
+            let none = || [None, None, None];
+            let under_taken = || [None, Some(ConflictEdge::new("taken", None)), None];
+            let went_in = match (taken, settled) {
+                (true, _) => "Ours",
+                (false, Some(_)) => "Neither side",
+                (false, None) => "",
+            };
+            let landed = match (taken, settled) {
+                (false, _) => gap(),
+                (true, None) => line(LineKind::Context, None, "    size.round()"),
+                (true, Some(_)) => plain(2, "    size.round()"),
+            };
             div()
                 .w(if self.wrap { dp(720.) } else { dp(900.) })
                 .py_1()
@@ -393,53 +351,65 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .text_color(theme.colors.text)
                 .child(PaneHeads::new("HEAD", "scale.rs", "feat/min-size"))
                 .child(PaneRow::new(
-                    side(
-                        Pane::Ours,
-                        LineKind::Context,
-                        Some(1),
-                        "fn scale(base: f32) -> f32 {",
-                    ),
-                    result(LineKind::Context, Some(1), "fn scale(base: f32) -> f32 {"),
-                    side(
-                        Pane::Theirs,
-                        LineKind::Context,
-                        Some(1),
-                        "fn scale(base: f32) -> f32 {",
-                    ),
+                    plain(1, "fn scale(base: f32) -> f32 {"),
+                    plain(1, "fn scale(base: f32) -> f32 {"),
+                    plain(1, "fn scale(base: f32) -> f32 {"),
                 ))
                 .child(PaneRow::new(
-                    PaneGap,
-                    PaneGap,
-                    side(
-                        Pane::Theirs,
-                        LineKind::Context,
-                        Some(2),
-                        "    // Never below MIN.",
-                    ),
+                    gap(),
+                    gap(),
+                    plain(2, "    // Never below MIN."),
                 ))
-                .child(first)
-                .child(second)
                 .child(
                     PaneRow::new(
-                        PaneGap,
-                        DiffRow::new(LineKind::Conflict, None, div())
-                            .narrow(true)
-                            .grow(true),
-                        side(Pane::Theirs, LineKind::Added, Some(4), "    size.round()"),
+                        bar("ours", Pane::Ours, ours, IconName::ChevronsRight),
+                        ResultBar::new(outcome, went_in),
+                        bar("theirs", Pane::Theirs, theirs, IconName::ChevronsLeft),
                     )
-                    .band(false, true),
+                    .edges(edges("top", true), none()),
                 )
-                .child(PaneRow::new(
-                    side(Pane::Ours, LineKind::Context, Some(4), "}"),
-                    result(LineKind::Added, Some(4), "}"),
-                    side(Pane::Theirs, LineKind::Context, Some(5), "}"),
-                ))
+                .child(
+                    PaneRow::new(
+                        side(ours, LineKind::Removed, None, "    size"),
+                        landed,
+                        side(theirs, LineKind::Removed, None, "    size"),
+                    )
+                    .when(taken && settled.is_none(), |row| {
+                        row.edges(none(), under_taken())
+                    })
+                    .awaits(self.crossing),
+                )
+                .child(
+                    PaneRow::new(
+                        side(ours, LineKind::Added, Some(3), "    size.round()"),
+                        gap(),
+                        side(
+                            theirs,
+                            LineKind::Added,
+                            Some(3),
+                            "    let size = size.max(MIN);",
+                        ),
+                    )
+                    .when(self.crossing, |row| {
+                        let line = "    let size = size.max(MIN);";
+                        row.crossing("crossing", Pane::Theirs, [0, 1], line)
+                    }),
+                )
+                .child(
+                    PaneRow::new(
+                        gap(),
+                        gap(),
+                        side(theirs, LineKind::Added, Some(4), "    size.round()"),
+                    )
+                    .edges(none(), edges("bottom", settled.is_some())),
+                )
+                .child(PaneRow::new(plain(4, "}"), plain(4, "}"), plain(5, "}")))
         }
     }
 
-    fn sample(answered: Option<Answer>, crossing: bool, wrap: bool) -> AnyElement {
+    fn sample(answers: [Option<Answer>; 2], crossing: bool, wrap: bool) -> AnyElement {
         Sample {
-            answered,
+            answers,
             crossing,
             wrap,
         }
@@ -448,30 +418,41 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
 
     vec![
         mock::Mock::component("conflict_panes", "gallery", || {
+            let (accepted, dismissed) = (Some(Answer::Accepted), Some(Answer::Dismissed));
             crate::Gallery::new("Conflict panes")
                 .section(
                     "A conflict lined up with each side",
-                    [("Both sides waiting", sample(None, false, false))],
+                    [("Both sides waiting", sample([None, None], false, false))],
                 )
                 .section(
                     "Once a side has its answer",
                     [
+                        ("Ours accepted", sample([accepted, None], false, false)),
                         (
-                            "Ours accepted",
-                            sample(Some(Answer::Accepted), false, false),
+                            "Theirs crossing into the result",
+                            sample([None, None], true, false),
                         ),
-                        ("Theirs crossing into the result", sample(None, true, false)),
+                    ],
+                )
+                .section(
+                    "Once both have",
+                    [
+                        (
+                            "Ours accepted, theirs dismissed",
+                            sample([accepted, dismissed], false, false),
+                        ),
+                        ("Neither", sample([dismissed, dismissed], false, false)),
                     ],
                 )
                 .section(
                     "Lines that wrap",
                     [(
                         "A row is as tall as its tallest line, shaded under the shorter ones",
-                        sample(None, false, true),
+                        sample([None, None], false, true),
                     )],
                 )
                 .into_any_element()
         })
-        .size(1000., 1200.),
+        .size(1000., 1800.),
     ]
 }

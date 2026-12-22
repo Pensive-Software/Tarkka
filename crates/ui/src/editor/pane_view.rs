@@ -6,13 +6,14 @@ use std::{ops::Range, rc::Rc};
 
 use gpui::{App, Entity, Pixels, SharedString, Subscription, Task};
 use model::{
-    Conflict, ConflictDocuments, ConflictSide, Document, DocumentSide, LinesStamp, Rope,
-    SyntaxViewport, TokenSpan,
+    ConflictDocuments, ConflictSide, Document, DocumentSide, LinesStamp, Rope, SyntaxViewport,
+    TokenSpan,
 };
 use theme::{Dp, dp};
 
 use super::{
-    panes::{Panes, SideCell},
+    conflicts::{Conflicts, Framed},
+    panes::{InBand, Panes, SideCell},
     rows::Row,
     side_lines::{self, Base, SideLine, Sided},
     syntax::{SyntaxRequest, coalesced},
@@ -22,6 +23,12 @@ use crate::text_editing::movement;
 /// An editor slimmer than this shows conflicts inline, since three panes of it would each be
 /// too slim to read code in.
 const NARROW: Dp = dp(900.);
+
+/// The lines of its own among those a side shows in a conflict, and where each is there.
+fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
+    let own = |(_, line): &(usize, SideLine)| matches!(line, SideLine::Own { .. });
+    lines.iter().copied().enumerate().filter(own)
+}
 
 /// Where the sides' document holds ours and theirs, in the panes' order.
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
@@ -33,11 +40,11 @@ fn nth_side(side: ConflictSide) -> usize {
 
 /// Where the lines crossing from a side into the result land.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Landing {
-    /// In the band of the conflict, which waits for its other side's answer.
-    Band(usize),
-    /// On these lines of the result, which settling the conflict just wrote.
-    Lines(Range<usize>),
+pub(super) struct Landing {
+    /// The conflict they're in.
+    pub(super) conflict: usize,
+    /// Which rows under its bar they land on.
+    pub(super) rows: Range<usize>,
 }
 
 /// An accepted side's lines on their way into the result.
@@ -53,8 +60,8 @@ struct Sliding {
 pub(super) struct Crossing {
     pub(super) from: ConflictSide,
     pub(super) line: SideLine,
-    /// How many rows up it lands, past the lines its side removed above it.
-    pub(super) rise: usize,
+    /// How many rows above the one that draws it it starts, and lands.
+    pub(super) up: [usize; 2],
     /// The number of the slide it's part of.
     pub(super) slide: usize,
 }
@@ -167,15 +174,15 @@ impl PaneView {
         self.aligned.is_some()
     }
 
-    /// What each side shows in the `conflicts` in `document`, worked out again only when its lines
+    /// What each side shows in the `conflicts` of `document`, worked out again only when its lines
     /// or which conflicts show changed.
     pub(super) fn sided(
         &mut self,
         document: &Document,
-        conflicts: &[Conflict],
+        conflicts: &Conflicts,
         cx: &App,
     ) -> Rc<Sided> {
-        let from = (document.lines_stamp(), conflicts.len());
+        let from = (document.lines_stamp(), conflicts.framed().len());
         if let Some((_, sided)) = self.sided.as_ref().filter(|(at, _)| *at == from) {
             return sided.clone();
         }
@@ -185,7 +192,8 @@ impl PaneView {
         });
         let sided = Rc::new(Sided::new(
             document.text(),
-            conflicts,
+            conflicts.unsettled(),
+            conflicts.framed(),
             files
                 .as_ref()
                 .map(|files| files.each_ref().map(String::as_str)),
@@ -204,10 +212,7 @@ impl PaneView {
     ) -> Option<SideLine> {
         let (_, sided) = self.sided.as_ref()?;
         let lines = &sided.conflicts.get(conflict)?.sides[nth_side(side)];
-        let mut own = lines
-            .iter()
-            .filter(|line| matches!(line, SideLine::Own { .. }));
-        own.nth(nth).copied()
+        own_lines(lines).nth(nth).map(|(_, line)| line)
     }
 
     /// The panes' rows for `document` and its `conflicts` as they are now, lined up again only
@@ -215,7 +220,7 @@ impl PaneView {
     pub(super) fn rows(
         &mut self,
         document: &Document,
-        conflicts: &[Conflict],
+        conflicts: &Conflicts,
         cx: &App,
     ) -> Option<Vec<Row>> {
         let stamp = document.lines_stamp();
@@ -246,9 +251,9 @@ impl PaneView {
 
     /// Keeps what Git calls each side, which the `conflicts`' marker lines say while there are
     /// any.
-    pub(super) fn remember_names(&mut self, conflicts: &[Conflict]) {
+    pub(super) fn remember_names(&mut self, conflicts: &[Framed]) {
         if let Some(first) = conflicts.first() {
-            let name = |side| first.label(side).to_owned();
+            let name = |side| first.conflict.label(side).to_owned();
             self.names = [name(ConflictSide::Ours), name(ConflictSide::Theirs)];
         }
     }
@@ -280,13 +285,9 @@ impl PaneView {
         Some((panes.rows.get(index)?, *panes.sides.get(index)?))
     }
 
-    /// Whether the `index`th row is the last of its conflict's band.
-    pub(super) fn ends_band(&self, index: usize) -> bool {
-        let next = self
-            .aligned
-            .as_ref()
-            .and_then(|(_, panes)| panes.rows.get(index + 1));
-        !matches!(next, Some(Row::Band { nth, .. }) if *nth > 0)
+    /// Where the `index`th row is in a conflict, if it's in one.
+    pub(super) fn in_band(&self, index: usize) -> Option<InBand> {
+        self.aligned.as_ref()?.1.in_band(index)
     }
 
     /// Line `line` of `side`'s file, from the byte it starts at, and the spans that color it.
@@ -353,57 +354,31 @@ impl PaneView {
         Some((sliding.from, sliding.to.clone()))
     }
 
-    /// The line of the merged text that starts crossing into the result from the `index`th row.
-    /// `conflicts` are the merged text's.
-    pub(super) fn crossing(&self, index: usize, conflicts: &[Conflict]) -> Option<Crossing> {
-        let sliding = self.sliding.as_ref()?;
-        let (row, cells) = self.row(index)?;
-        let (line, rise) = match (row, &sliding.to) {
-            (Row::Band { conflict, nth }, Landing::Band(landing)) if conflict == landing => {
-                let cell = cells[nth_side(sliding.from)];
-                let SideCell::Conflict(shown @ SideLine::Own { line, .. }) = cell else {
-                    return None;
-                };
-                let own = line - conflicts.get(*conflict)?.side(sliding.from).start;
-                (shown, nth - own)
-            }
-            (Row::Line { line, .. }, Landing::Lines(lines)) if lines.contains(line) => {
-                let cell = cells[nth_side(sliding.from)];
-                let in_file = match cell {
-                    SideCell::Line(line) => Some(line),
-                    _ => None,
-                };
-                let shown = SideLine::Own {
-                    line: *line,
-                    in_file,
-                    added: false,
-                    pair: None,
-                };
-                (shown, 0)
-            }
-            _ => return None,
-        };
-        Some(Crossing {
-            from: sliding.from,
+    /// The line crossing into the result that the `index`th row draws. That's the lower of the
+    /// rows it starts and lands on, so no later row is drawn over it.
+    pub(super) fn crossing(&self, index: usize) -> Option<Crossing> {
+        let Sliding { from, to, nth, .. } = self.sliding.as_ref()?;
+        let band = self.in_band(index)?;
+        let row = band.down.checked_sub(1)?;
+        let (_, sided) = self.sided.as_ref()?;
+        let sides = &sided.conflicts.get(to.conflict)?.sides;
+        let mut lines = own_lines(&sides[nth_side(*from)]).zip(to.rows.clone());
+        let ((starts, line), lands) =
+            lines.find(|((starts, _), lands)| *starts.max(lands) == row)?;
+        (band.conflict == to.conflict).then_some(Crossing {
+            from: *from,
             line,
-            rise,
-            slide: sliding.nth,
+            up: [row - starts, row - lands],
+            slide: *nth,
         })
     }
 
-    /// Whether a line crossing into the result has yet to land on `row`.
-    pub(super) fn awaits(&self, row: &Row, conflicts: &[Conflict]) -> bool {
-        let Some(sliding) = &self.sliding else {
-            return false;
-        };
-        match (row, &sliding.to) {
-            (Row::Band { conflict, nth }, Landing::Band(landing)) if conflict == landing => {
-                let found = conflicts.get(*conflict);
-                found.is_some_and(|found| *nth < found.side(sliding.from).len())
-            }
-            (Row::Line { line, .. }, Landing::Lines(lines)) => lines.contains(line),
-            _ => false,
-        }
+    /// Whether a line crossing into the result has yet to land on the `index`th row.
+    pub(super) fn awaits(&self, index: usize) -> bool {
+        let landing = self.sliding.as_ref().map(|sliding| &sliding.to);
+        landing.zip(self.in_band(index)).is_some_and(|(to, band)| {
+            band.conflict == to.conflict && to.rows.contains(&band.down.wrapping_sub(1))
+        })
     }
 
     /// The lines of `file`, which is a side's or what both started from, that the sides' cells of
