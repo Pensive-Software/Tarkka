@@ -7,7 +7,7 @@ use theme::{Density, Dp, dp};
 
 use super::{
     Dismiss, FindFile, GoToLines, PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView,
-    ShowKeys, StepBack, StepForward, ToggleIncluded, WriteComment, steps::Next,
+    ShowKeys, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment, steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -102,6 +102,7 @@ fn key_list(comments: bool, cx: &App) -> KeyList {
             ("Back", &[&StepBack]),
             ("Tick it or clear it", &[&ToggleIncluded]),
             ("Go to its lines", &[&GoToLines]),
+            ("Undo deleting one", &[&UndoDrop]),
             ("Close the comments", &[&Dismiss]),
         ],
         false => &[
@@ -110,6 +111,7 @@ fn key_list(comments: bool, cx: &App) -> KeyList {
             ("Pick a line", &[&PickUp, &PickDown]),
             ("Pick several lines", &[&PickMoreUp, &PickMoreDown]),
             ("Comment on them", &[&WriteComment]),
+            ("Undo discarding a comment", &[&UndoDrop]),
             ("Find a file", &[&FindFile]),
             ("Close what's open", &[&Dismiss]),
             ("This list", &[&ShowKeys]),

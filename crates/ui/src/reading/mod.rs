@@ -5,6 +5,7 @@
 mod cards;
 mod comments;
 mod comments_list;
+mod dropped;
 mod files_list;
 mod geometry;
 mod lines;
@@ -37,6 +38,7 @@ use theme::{ActiveTheme, Typeset, dp};
 use self::{
     comments::{CommentId, Comments},
     comments_list::CommentsList,
+    dropped::Dropped,
     files_list::FilesList,
     geometry::Geometry,
     lines::Lines,
@@ -74,7 +76,8 @@ actions!(
         TakeLineAbove,
         TakeLineBelow,
         ToggleIncluded,
-        GoToLines
+        GoToLines,
+        UndoDrop
     ]
 );
 
@@ -102,6 +105,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("c", WriteComment, page, cx),
         key_binding("x", ToggleIncluded, page, cx),
         key_binding("enter", GoToLines, page, cx),
+        key_binding("secondary-z", UndoDrop, page, cx),
         key_binding("secondary-enter", AddComment, Some(WRITING), cx),
         key_binding("alt-up", TakeLineAbove, Some(WRITING), cx),
         key_binding("alt-down", TakeLineBelow, Some(WRITING), cx),
@@ -146,6 +150,7 @@ pub(crate) struct ReadingView {
     picked_by_key: bool,
     drag: Option<Drag>,
     writing: Option<Writing>,
+    dropped: Dropped,
     focus_handle: FocusHandle,
     /// What a mock does once the page is laid out.
     #[cfg(feature = "mocks")]
@@ -224,6 +229,7 @@ impl ReadingView {
             picked_by_key: false,
             drag: None,
             writing: None,
+            dropped: Dropped::default(),
             focus_handle: cx.focus_handle(),
             #[cfg(feature = "mocks")]
             then: None,
@@ -349,6 +355,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::write_comment))
             .on_action(cx.listener(Self::toggle_included))
             .on_action(cx.listener(Self::go_to_lines))
+            .on_action(cx.listener(Self::undo_drop))
             .flex()
             .flex_col()
             .size_full()

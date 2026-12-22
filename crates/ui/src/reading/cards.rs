@@ -3,7 +3,7 @@
 use components::{CommentCard, Said};
 use gpui::Context;
 
-use super::{ReadingView, comments::CommentId};
+use super::{ReadingView, comments::CommentId, dropped::What, picking::Pick};
 use crate::view_callback;
 
 impl ReadingView {
@@ -17,7 +17,12 @@ impl ReadingView {
     }
 
     pub(super) fn delete_comment(&mut self, id: CommentId, cx: &mut Context<Self>) {
-        self.comments.remove(id);
+        let Some(comment) = self.comments.remove(id) else {
+            return;
+        };
+        if let Some((file, (from, to))) = comment.file.zip(comment.lines()) {
+            self.offer_back(What::Comment(comment), Pick { file, from, to }, cx);
+        }
         self.lay_out();
         cx.notify();
     }
