@@ -1,7 +1,10 @@
 use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
-use model::fixtures::{self, HARBOR};
+use model::{
+    GitBackend as _,
+    fixtures::{self, FakeGit, HARBOR},
+};
 
 use crate::driver::{App, Key, Window};
 
@@ -11,6 +14,9 @@ const ROOT_CRUMB: &str = "branch:morgan/ui-scaling";
 const MERGED: &str = "~/code/harbor-wt/tooltip-clip";
 /// On `agent/settings-search`, with uncommitted files and commits master lacks. The second.
 const SEARCH: &str = "~/code/harbor-wt/settings-search";
+
+/// On `agent/keymap-export`, which is merged and has an uncommitted file. The list's fourth row.
+const KEYMAP: &str = "~/code/harbor-wt/keymap-export";
 
 /// How long a deleted worktree's row takes to fold shut.
 const FOLDS_IN: Duration = Duration::from_millis(400);
@@ -27,6 +33,21 @@ fn list_worktrees(window: &mut Window) {
     window.type_text("worktree:");
 }
 
+type Open = fn(&mut Window);
+
+/// The two places that list worktrees to delete, the palette and the title bar's menu: how each
+/// opens, and what it's drawn as.
+const PLACES: [(Open, &str); 2] = [
+    (list_worktrees, "palette"),
+    (|window| window.click("worktrees"), "menu:Worktrees"),
+];
+
+/// Clicks the trash of the row numbered `row`, which shows while the pointer is over it.
+fn click_trash(window: &mut Window, row: usize) {
+    window.hover(&format!("palette-entry-{row}"));
+    window.click("confirm:Delete worktree");
+}
+
 /// Whether harbor still has a worktree at `folder`, and a branch named `branch`.
 fn has(app: &App, folder: &str, branch: &str) -> (bool, bool) {
     let repository = app.project_repository(HARBOR);
@@ -36,12 +57,16 @@ fn has(app: &App, folder: &str, branch: &str) -> (bool, bool) {
 }
 
 #[gpui::test]
-fn a_merged_worktree_goes_at_once_with_its_branch_and_the_list_stays_open(cx: &mut TestAppContext) {
+fn a_merged_worktree_asks_and_goes_with_its_branch_and_the_list_stays_open(
+    cx: &mut TestAppContext,
+) {
     let (app, mut window) = harbor(cx);
     list_worktrees(&mut window);
     window.press(Key::Down);
     window.press(Key::Down);
     window.press(Key::DeleteRow);
+    assert_eq!(has(&app, MERGED, "fix/tooltip-clip"), (true, true));
+    window.press(Key::Confirm);
     assert_eq!(has(&app, MERGED, "fix/tooltip-clip"), (false, false));
     // The list shows it going, so nothing toasts.
     assert!(!window.shows("toast"));
@@ -117,6 +142,100 @@ fn a_click_off_the_question_only_takes_it_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_trash_asks_and_a_second_click_deletes_without_opening_the_row(cx: &mut TestAppContext) {
+    // One with uncommitted files, and one with nothing to lose.
+    let rows = [(1, SEARCH), (2, MERGED)];
+    for ((list, shown), (row, folder)) in
+        PLACES.into_iter().flat_map(|it| rows.map(|row| (it, row)))
+    {
+        let (app, mut window) = harbor(cx);
+        list(&mut window);
+        click_trash(&mut window, row);
+        assert!(window.shows(ROOT_CRUMB), "the first click opened {folder}");
+        assert!(has(&app, folder, "").0, "{folder} went without asking");
+        window.click("confirm:Delete?");
+        assert!(window.shows(ROOT_CRUMB), "the second click opened {folder}");
+        assert!(!has(&app, folder, "").0);
+        assert!(window.shows(shown), "the list closed");
+    }
+}
+
+#[gpui::test]
+fn a_merged_branch_asks_before_it_goes(cx: &mut TestAppContext) {
+    let (app, mut window) = harbor(cx);
+    list_worktrees(&mut window);
+    window.type_text("crash-on-resize");
+    window.press(Key::DeleteRow);
+    assert!(has(&app, "", "fix/crash-on-resize").1);
+    window.press(Key::Confirm);
+    assert!(!has(&app, "", "fix/crash-on-resize").1);
+}
+
+#[gpui::test]
+fn a_question_follows_its_row_when_the_list_moves(cx: &mut TestAppContext) {
+    let answers: [fn(&mut Window); 2] = [
+        |window| window.click("confirm:Delete?"),
+        |window| window.press(Key::Confirm),
+    ];
+    for ((list, _), answer) in PLACES.into_iter().flat_map(|it| answers.map(|by| (it, by))) {
+        let (mut app, mut window) = harbor(cx);
+        list(&mut window);
+        click_trash(&mut window, 3);
+
+        // Another window deletes a worktree listed above it.
+        let mut other = app.open(HARBOR);
+        list_worktrees(&mut other);
+        for key in [Key::Down, Key::DeleteRow, Key::Confirm] {
+            other.press(key);
+        }
+        assert!(!has(&app, SEARCH, "agent/settings-search").0);
+        window.wait(FOLDS_IN);
+
+        answer(&mut window);
+        assert!(!has(&app, KEYMAP, "agent/keymap-export").0);
+        assert!(window.shows(ROOT_CRUMB), "it opened a row instead");
+    }
+}
+
+#[gpui::test]
+fn a_question_stays_when_its_worktree_changes(cx: &mut TestAppContext) {
+    for (list, _) in PLACES {
+        let mut app = App::on_git(FakeGit::with_leftovers(), cx);
+        let mut window = app.open(HARBOR);
+        window.activate();
+        list(&mut window);
+        click_trash(&mut window, 1);
+
+        app.outside_tarkka(|git| {
+            git.create_file(Path::new(SEARCH), Path::new("more.md"))
+                .unwrap()
+        });
+        // Tarkka reads the worktrees again when the user comes back to it.
+        window.deactivate();
+        window.activate();
+        window.click("confirm:Delete?");
+        assert!(!has(&app, SEARCH, "agent/settings-search").0);
+    }
+}
+
+#[gpui::test]
+fn the_list_knows_of_files_made_since_the_worktrees_were_read(cx: &mut TestAppContext) {
+    for (list, _) in PLACES {
+        let mut app = App::on_git(FakeGit::with_leftovers(), cx);
+        let mut window = app.open(HARBOR);
+        app.outside_tarkka(|git| {
+            git.create_file(Path::new(MERGED), Path::new("new.md"))
+                .unwrap()
+        });
+        list(&mut window);
+        click_trash(&mut window, 2);
+        window.click("confirm:Delete?");
+        assert!(!has(&app, MERGED, "fix/tooltip-clip").0);
+        assert!(!window.shows("toast"), "Git refused to delete it");
+    }
+}
+
+#[gpui::test]
 fn enter_is_no_answer_once_the_row_that_asked_is_gone(cx: &mut TestAppContext) {
     let (mut app, mut window) = harbor(cx);
     list_worktrees(&mut window);
@@ -140,17 +259,38 @@ fn enter_is_no_answer_once_the_row_that_asked_is_gone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn deleting_in_an_untrusted_repository_asks_for_trust(cx: &mut TestAppContext) {
+fn a_delete_in_an_untrusted_repository_goes_ahead_once_its_trusted(cx: &mut TestAppContext) {
+    for (list, shown) in PLACES {
+        let (mut app, mut window) = harbor(cx);
+        app.trust_none();
+        // Not now, so the list opens.
+        window.press(Key::Dismiss);
+        list(&mut window);
+        click_trash(&mut window, 1);
+        window.click("confirm:Delete?");
+        assert!(window.shows("trust-repository"));
+        assert!(has(&app, SEARCH, "agent/settings-search").0);
+
+        window.click("trust-repository");
+        assert!(!has(&app, SEARCH, "agent/settings-search").0);
+        assert!(window.shows(shown), "the list doesn't show it going");
+    }
+}
+
+#[gpui::test]
+fn not_now_drops_the_delete_that_asked_for_trust(cx: &mut TestAppContext) {
     let (mut app, mut window) = harbor(cx);
     app.trust_none();
-    // Not now, so the palette opens.
     window.press(Key::Dismiss);
     list_worktrees(&mut window);
-    window.press(Key::Down);
-    window.press(Key::Down);
-    window.press(Key::DeleteRow);
-    assert!(window.shows("trust-repository"));
-    assert_eq!(has(&app, MERGED, "fix/tooltip-clip"), (true, true));
+    for key in [Key::Down, Key::DeleteRow, Key::Confirm] {
+        window.press(key);
+    }
+    window.press(Key::Dismiss);
+    window.click("restricted");
+    window.click("trust-repository");
+    assert!(!window.shows("restricted"));
+    assert!(has(&app, SEARCH, "agent/settings-search").0);
 }
 
 #[gpui::test]
@@ -165,9 +305,9 @@ fn a_window_on_a_worktree_that_is_deleted_moves_to_the_main_one(cx: &mut TestApp
     // As another window's list deletes it.
     let mut other = app.open(HARBOR);
     list_worktrees(&mut other);
-    other.press(Key::Down);
-    other.press(Key::Down);
-    other.press(Key::DeleteRow);
+    for key in [Key::Down, Key::Down, Key::DeleteRow, Key::Confirm] {
+        other.press(key);
+    }
     assert!(window.shows(ROOT_CRUMB));
     assert!(window.shows("toast:Worktree deleted"));
 }

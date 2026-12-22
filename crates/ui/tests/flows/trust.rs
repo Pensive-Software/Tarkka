@@ -138,7 +138,7 @@ fn not_now_lasts_across_worktrees_until_another_project_shows(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
+fn adding_a_worktree_asks_for_trust_and_goes_ahead_once_its_given(cx: &mut TestAppContext) {
     let (app, mut window) = untrusted(cx);
     let worktrees = |app: &App| app.repository(TARKKA_ROOT).worktrees.len();
     let before = worktrees(&app);
@@ -148,4 +148,7 @@ fn adding_a_worktree_asks_for_trust_after_not_now(cx: &mut TestAppContext) {
     window.press(Key::CreateBranch);
     assert!(window.shows("trust-repository"));
     assert_eq!(worktrees(&app), before);
+    window.click("trust-repository");
+    assert_eq!(worktrees(&app), before + 1);
+    assert!(window.shows("branch:fix/new-thing"));
 }
