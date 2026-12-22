@@ -79,6 +79,7 @@ pub(crate) struct Page {
     pub(super) hovered: Option<Hovered>,
     pub(super) hovered_row: Option<RowId>,
     lists: HashMap<Place, List>,
+    pub(super) groups_glide: SmoothScroll,
     /// The place `listed` is for.
     place: Place,
     /// The pull requests listed, by their index among the open ones.
@@ -136,6 +137,7 @@ impl Page {
             hovered: None,
             hovered_row: None,
             lists: HashMap::new(),
+            groups_glide: SmoothScroll::new(),
             place: Place::All,
             listed: Vec::new(),
         };
@@ -169,6 +171,11 @@ impl Page {
 
     pub fn now(&self, cx: &App) -> SystemTime {
         self.projects.read(cx).now()
+    }
+
+    /// Whether the page shows For you's groups instead of one list.
+    pub fn lists_groups(&self, cx: &App) -> bool {
+        self.finder.read(cx).place() == Place::ForYou
     }
 
     /// Works out which pull requests the list shows, in its order.
@@ -221,14 +228,7 @@ impl Page {
             .size_full()
             .track_scroll(&list.scroll),
         )
-        // The row under the pointer moves out from under what it shows.
-        .child(list.glide.wheel_layer_then(
-            cx,
-            cx.listener(|page, _: &ScrollEvent, _, cx| {
-                page.hovered = None;
-                cx.notify();
-            }),
-        ))
+        .child(wheel_layer(&list.glide, cx))
     }
 
     fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<Div> {
@@ -241,7 +241,7 @@ impl Page {
                     number: pull.number,
                 };
                 let row = self
-                    .row(id, at % 2 == 1, pull, cx)
+                    .row(id, at % 2 == 1, pull, None, cx)
                     .border_x_1()
                     .border_color(cx.theme().colors.border)
                     .when(at + 1 == self.listed.len(), |row| {
@@ -258,6 +258,18 @@ impl Page {
             })
             .collect()
     }
+}
+
+/// Goes over rows that `glide` scrolls. The one under the pointer moves out from under what it
+/// shows, so that closes.
+pub(super) fn wheel_layer(glide: &SmoothScroll, cx: &Context<Page>) -> impl IntoElement {
+    glide.wheel_layer_then(
+        cx,
+        cx.listener(|page, _: &ScrollEvent, _, cx| {
+            page.hovered = None;
+            cx.notify();
+        }),
+    )
 }
 
 /// Holds a part of the page at a width that keeps a row's ends close enough to read across, with
@@ -290,6 +302,7 @@ impl Render for Page {
         self.columns.fit(Fit::of(width, cx.density()));
         let read = self.finder.read(cx).pulls().is_some();
         let none = read && self.finder.read(cx).open().is_empty();
+        let groups = self.lists_groups(cx);
         let page = div()
             .id("pull-requests")
             .key_context(CONTEXT)
@@ -302,13 +315,13 @@ impl Render for Page {
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
             .child(centered().child(self.header(cx)));
-        let page = match none {
+        let page = match groups || none {
             true => page,
             false => page
                 .child(centered().child(self.filter_bar(window, cx)))
                 .child(
                     centered().child(
-                        self.headings(0, "Title", cx)
+                        self.headings(0, "Title", false, cx)
                             .h(cx.density().row_height + dp(4.))
                             .pl_6()
                             .rounded_t(cx.density().radius_lg)
@@ -317,13 +330,14 @@ impl Render for Page {
                     ),
                 ),
         };
-        match read {
-            false => page.child(div().flex_1().min_h_0().child(PanelMessage::loading(
+        match (read, groups) {
+            (false, _) => page.child(div().flex_1().min_h_0().child(PanelMessage::loading(
                 "reading-pull-requests",
                 "Reading pull requests",
             ))),
-            true if none => page.child(nothing("No open pull requests", cx)),
-            true => page.child(self.list(cx)),
+            (true, true) => page.child(self.groups(cx)),
+            (true, false) if none => page.child(nothing("No open pull requests", cx)),
+            (true, false) => page.child(self.list(cx)),
         }
     }
 }

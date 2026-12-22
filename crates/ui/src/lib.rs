@@ -18,7 +18,13 @@ mod palette;
 mod popover;
 mod project;
 mod projects_folder;
-#[allow(dead_code, reason = "For you comes next")]
+#[cfg_attr(
+    not(feature = "mocks"),
+    allow(
+        dead_code,
+        reason = "nothing reads a repository's pull requests yet, and tests build only parts"
+    )
+)]
 mod pull_requests;
 mod rail_gear;
 #[cfg_attr(

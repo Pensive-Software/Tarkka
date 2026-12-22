@@ -5,6 +5,7 @@ mod columns;
 mod filter;
 mod filter_bar;
 mod finder;
+mod for_you;
 mod header;
 mod hover;
 mod look;

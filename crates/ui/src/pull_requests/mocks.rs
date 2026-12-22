@@ -27,6 +27,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "all_open", |window, cx| {
             busy(|_, _, _| {}, window, cx)
         }),
+        mock_window::mock("pull_requests", "for_you", |window, cx| {
+            busy(|page, _, cx| go(page, Place::ForYou, cx), window, cx)
+        }),
         mock_window::mock("pull_requests", "own_filter", |window, cx| {
             busy(|page, _, cx| show_own(page, cx), window, cx)
         }),
