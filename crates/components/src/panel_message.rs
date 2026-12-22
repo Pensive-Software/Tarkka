@@ -4,7 +4,7 @@
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
-use crate::{Button, ButtonStyle, Callback, Spinner, Tone, callback, child_id};
+use crate::{Button, ButtonStyle, Callback, IconName, Spinner, Tone, callback, child_id};
 
 /// The widest a failure's text runs, so it stays readable in a wide panel.
 const MAX_WIDTH: Dp = dp(480.);
@@ -108,6 +108,7 @@ impl RenderOnce for PanelMessage {
                         .children(on_retry.map(|retry| {
                             div().mt_1().child(
                                 Button::new(child_id(&self.id, "retry"), "Try again")
+                                    .icon(IconName::RefreshCw)
                                     .style(ButtonStyle::Outline)
                                     .small()
                                     .on_click(move |window, cx| retry((), window, cx)),
