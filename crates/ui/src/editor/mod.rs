@@ -6,6 +6,11 @@ mod closed_panes;
 mod conflicts;
 mod definition;
 mod deleted_side;
+#[expect(
+    dead_code,
+    reason = "the reading view draws lines with it, next in the stack"
+)]
+mod diff_line;
 mod display_line;
 mod editing;
 mod find;

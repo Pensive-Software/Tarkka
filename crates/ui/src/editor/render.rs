@@ -12,14 +12,12 @@ use gpui::{
     Hsla, MouseButton, TextRun, UnderlineStyle, WeakEntity, Window, anchored, canvas, deferred,
     div, list, point, prelude::*,
 };
-use model::{
-    ConflictSide, Diagnostic, DiagnosticSeverity, Document, DocumentSide, SyntaxViewport,
-    changed_words,
-};
+use model::{ConflictSide, Diagnostic, DiagnosticSeverity, Document, DocumentSide, SyntaxViewport};
 use theme::{ActiveTheme, ThemeColors, Typeset, dp};
 
 use super::{
     Editor,
+    diff_line::{added_words, removed_words},
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
@@ -191,13 +189,9 @@ impl Editor {
                 } else {
                     LineKind::Context
                 };
-                let words = pair.zip(word(kind)).filter(|_| marks).map(|(pair, color)| {
+                let words = pair.zip(word(kind)).filter(|_| marks).map(|(pair, fill)| {
                     let (_, text) = movement::line(document.text(), line);
-                    let (_, added) = changed_words(document.base_line(pair), &text);
-                    added
-                        .into_iter()
-                        .map(|range| (range, color))
-                        .collect::<Vec<_>>()
+                    added_words(document, &text, pair, fill)
                 });
                 let style = TextStyle {
                     words: words.unwrap_or_default(),
@@ -250,16 +244,10 @@ impl Editor {
             Row::Removed { line, pair } => {
                 let text = document.base_line(line);
                 let bytes = document.base_line_range(line).unwrap_or_default();
-                let words: Vec<_> = pair
+                let words = pair
                     .zip(word(LineKind::Removed))
-                    .filter(|(pair, _)| marks && *pair < document.text().len_lines())
-                    .map(|(pair, color)| {
-                        changed_words(text, &movement::line(document.text(), pair).1)
-                            .0
-                            .into_iter()
-                            .map(|range| (range, color))
-                            .collect()
-                    })
+                    .filter(|_| marks)
+                    .map(|(pair, fill)| removed_words(document, line, pair, fill))
                     .unwrap_or_default();
                 let element = LineElement {
                     display: display_line(

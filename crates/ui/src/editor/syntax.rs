@@ -168,7 +168,11 @@ impl Editor {
 }
 
 /// The bytes of `side` that `rows` show, in order.
-fn source_ranges(document: &Document, side: DocumentSide, rows: &[Row]) -> Vec<Range<usize>> {
+pub(super) fn source_ranges(
+    document: &Document,
+    side: DocumentSide,
+    rows: &[Row],
+) -> Vec<Range<usize>> {
     let text = document.side_text(side);
     let lines = rows.iter().filter_map(|row| match (side, row) {
         (DocumentSide::Base, Row::Removed { line, .. }) => Some(*line),
