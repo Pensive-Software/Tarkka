@@ -1,18 +1,19 @@
 //! A changed file on the page: its lines as they show, with the unchanged ones that were opened,
 //! and which of them have been read.
 
-use std::ops::Range;
+use std::{cell::OnceCell, ops::Range, path::PathBuf};
 
 use gpui::{App, Context, Entity, SharedString, Subscription};
 use model::{
-    DiffLine, Document, FileChange, FileStatus, LinesStamp, Load, Opened, ReviewPlace, conflicts,
+    DiffLine, Document, FileChange, FileStatus, LinesStamp, Load, Opened, ReviewPlace, SavedFile,
+    Texts, conflicts,
 };
 
 use super::{
     ReadingView,
     lines::{Body, NoLines, diff_line},
+    moves::Moves,
     progress::Progress,
-    texts::{Moves, Texts},
 };
 use crate::editor;
 
@@ -54,6 +55,8 @@ pub(super) struct PageFile {
     /// What `body` was laid out from. Kept while something blocks the file, to find its lines
     /// again after.
     pub texts: Option<Texts>,
+    /// The [`Texts::id`] of those, once something asks.
+    texts_id: OnceCell<String>,
     pub progress: Progress,
     /// Lays the file out again when its document's lines change.
     _follows: Option<Subscription>,
@@ -68,12 +71,62 @@ impl PageFile {
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             texts: None,
+            texts_id: OnceCell::new(),
             progress: Progress::default(),
         };
         file.texts = file.read_texts(cx);
         file.update_body(cx);
         file.progress = Progress::new(file.body.changed());
         file
+    }
+
+    /// The file at `path` as it was when it was kept, with those `texts`, for the file it is now
+    /// to take the place of.
+    pub fn kept(path: PathBuf, texts: Option<Texts>) -> Self {
+        Self {
+            file: ReadFile {
+                change: FileChange {
+                    path,
+                    renamed_from: None,
+                    index: None,
+                    worktree: None,
+                    added: 0,
+                    removed: 0,
+                    symbols: Vec::new(),
+                },
+                document: None,
+                failed: None,
+            },
+            body: Body::Note(NoLines::Same),
+            revealed: Vec::new(),
+            lines_from: None,
+            texts,
+            texts_id: OnceCell::new(),
+            progress: Progress::default(),
+            _follows: None,
+        }
+    }
+
+    /// What to keep of it: which of its lines were read, and its texts if it's `commented` on.
+    pub fn to_keep(&self, commented: bool) -> Option<SavedFile> {
+        let texts = self.texts.as_ref()?;
+        let read = self.progress.read_lines();
+        (commented || !read.is_empty()).then(|| SavedFile {
+            path: self.file.change.path.clone(),
+            id: self.texts_id.get_or_init(|| texts.id()).clone(),
+            changed: self.progress.count().1,
+            read,
+            texts: commented.then(|| texts.clone()),
+        })
+    }
+
+    /// Goes on from `was`, which had the texts that the lines at `at` have. They're others once
+    /// those aren't the lines on the page.
+    pub fn read_before(&mut self, was: &SavedFile, at: LinesStamp) {
+        if self.lines_from == Some(at) {
+            self.texts_id = OnceCell::from(was.id.clone());
+            self.progress.read_runs(&was.read, was.changed);
+        }
     }
 
     /// Takes `file` in place of the one it had and lays its lines out again if they're others,
@@ -98,7 +151,10 @@ impl PageFile {
             (Some(from), Some(to)) if !same_texts => Moves::new(from, to.clone()),
             _ => Moves::default(),
         };
-        self.texts = texts.or(self.texts.take());
+        if texts.is_some() && !same_texts {
+            self.texts = texts;
+            self.texts_id = OnceCell::new();
+        }
         for lines in &mut self.revealed {
             let near = |line| match moves.follow(DiffLine::New(line)) {
                 Ok(DiffLine::New(line)) | Err(DiffLine::New(line)) => line,
@@ -118,7 +174,7 @@ impl PageFile {
     fn read_texts(&self, cx: &App) -> Option<Texts> {
         let document = self.file.document.as_ref()?;
         let blocked = self.file.failed.is_some() || self.file.change.is_conflicted();
-        (!blocked).then(|| Texts::of(document.read(cx)))
+        (!blocked).then(|| document.read(cx).texts())
     }
 
     /// Whether what shows is all there is to it: nothing blocks it, and its diff isn't still being

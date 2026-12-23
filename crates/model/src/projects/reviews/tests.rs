@@ -35,10 +35,24 @@ async fn a_review_is_read_after_the_writes_before_it(cx: &mut TestAppContext) {
         let first = review("first");
         let was = first.comments.clone();
         projects
-            .keep_review(worktree.clone(), source.clone(), first, Vec::new(), cx)
+            .keep_review(
+                worktree.clone(),
+                source.clone(),
+                first,
+                Vec::new(),
+                false,
+                cx,
+            )
             .detach();
         projects
-            .keep_review(worktree.clone(), source.clone(), review("second"), was, cx)
+            .keep_review(
+                worktree.clone(),
+                source.clone(),
+                review("second"),
+                was,
+                false,
+                cx,
+            )
             .detach();
         projects.kept_review(worktree, source, cx)
     });
@@ -52,7 +66,14 @@ fn quitting_waits_for_the_last_write(cx: &mut TestAppContext) {
     projects.update(cx, |projects, cx| {
         let was = Vec::new();
         projects
-            .keep_review("/a".into(), Source::Uncommitted, review("last"), was, cx)
+            .keep_review(
+                "/a".into(),
+                Source::Uncommitted,
+                review("last"),
+                was,
+                false,
+                cx,
+            )
             .detach();
     });
     cx.update(|cx| cx.shutdown());

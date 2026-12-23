@@ -1,33 +1,8 @@
-//! Both texts of a file as the page last laid it out, and where their lines went once it changes.
+//! Where the lines of a file went once its texts change.
 
 use std::cell::OnceCell;
 
-use model::{DiffLine, Document, LineDiff, Rope};
-
-#[derive(Clone, Default, PartialEq)]
-pub(super) struct Texts {
-    old: Rope,
-    new: Rope,
-}
-
-impl Texts {
-    pub fn of(document: &Document) -> Self {
-        Self {
-            old: document.base_snapshot().rope().clone(),
-            new: document.text().clone(),
-        }
-    }
-
-    /// A line without its line ending.
-    pub fn line(&self, line: DiffLine) -> String {
-        let line = match line {
-            DiffLine::Old(line) => self.old.get_line(line),
-            DiffLine::New(line) => self.new.get_line(line),
-        };
-        let line = line.map(|line| line.to_string()).unwrap_or_default();
-        line.trim_end_matches(['\r', '\n']).to_string()
-    }
-}
+use model::{DiffLine, LineDiff, Rope, Texts};
 
 /// Where the lines of a file went when its texts changed. Compares them once something asks.
 #[derive(Default)]

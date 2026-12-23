@@ -10,11 +10,11 @@ use super::{
     ReadFile, ReadingView,
     comments::Code,
     dropped::What,
+    moves::Moves,
     outline,
     page_file::PageFile,
     picking::{Pick, PickedBy},
     snippet::{diff_text, snippet},
-    texts::Moves,
 };
 
 /// Where each file that was on the page went.

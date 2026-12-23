@@ -1,12 +1,12 @@
 //! Every comment on the page: the threads others started and the ones you haven't sent, where
 //! each is, and whether it goes in what's sent or copied.
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
 
 use components::{CodeLook, Part, Said};
 use gpui::{App, Task};
 use markdown::Document;
-use model::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
+use model::{DiffLine, ReviewComment, ReviewPlace, ReviewThread, SavedComment, SavedPlace};
 
 use super::{
     follow::Followed,
@@ -59,6 +59,23 @@ impl Comment {
         match self.thread.place {
             ReviewPlace::Lines { first, last } => Some((first, last)),
             ReviewPlace::Outdated(_) => None,
+        }
+    }
+
+    /// What to keep of it.
+    pub fn to_keep(&self) -> SavedComment {
+        SavedComment {
+            path: self.thread.path.clone(),
+            place: match (&self.code, &self.thread.place) {
+                (Some(Code { lines, diff }), _) => SavedPlace::Lines {
+                    lines: lines.clone(),
+                    diff: diff.clone(),
+                },
+                (None, ReviewPlace::Outdated(diff)) => SavedPlace::Outdated(diff.clone()),
+                (None, ReviewPlace::Lines { .. }) => SavedPlace::Outdated(String::new()),
+            },
+            text: self.text(),
+            included: self.included,
         }
     }
 
@@ -137,6 +154,19 @@ impl Comment {
     }
 }
 
+/// A thread of one comment of yours.
+fn by_you(path: PathBuf, place: ReviewPlace, text: String) -> ReviewThread {
+    ReviewThread {
+        path,
+        place,
+        comments: vec![ReviewComment {
+            author: YOU.into(),
+            text,
+        }],
+        resolved: false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Comments {
     /// By id.
@@ -177,23 +207,35 @@ impl Comments {
     pub fn write(
         &mut self,
         file: usize,
-        path: std::path::PathBuf,
+        path: PathBuf,
         (first, last): (DiffLine, DiffLine),
         code: Option<Code>,
         text: String,
     ) -> CommentId {
-        let thread = ReviewThread {
-            path,
-            place: ReviewPlace::Lines { first, last },
-            comments: vec![ReviewComment {
-                author: YOU.into(),
-                text,
-            }],
-            resolved: false,
-        };
-        let id = self.add(Some(file), thread, true, true);
+        let place = ReviewPlace::Lines { first, last };
+        let id = self.add(Some(file), by_you(path, place, text), true, true);
         self.all.last_mut().expect("it was just added").code = code;
         id
+    }
+
+    /// Puts `kept` back on `file`.
+    pub fn put_back(&mut self, file: usize, kept: &SavedComment) {
+        let (place, code) = match &kept.place {
+            SavedPlace::Lines { lines, diff } => match (lines.first(), lines.last()) {
+                (Some(&first), Some(&last)) => {
+                    let (lines, diff) = (lines.clone(), diff.clone());
+                    (
+                        ReviewPlace::Lines { first, last },
+                        Some(Code { lines, diff }),
+                    )
+                }
+                _ => (ReviewPlace::Outdated(diff.clone()), None),
+            },
+            SavedPlace::Outdated(diff) => (ReviewPlace::Outdated(diff.clone()), None),
+        };
+        let thread = by_you(kept.path.clone(), place, kept.text.clone());
+        let id = self.add(Some(file), thread, true, kept.included);
+        self.get_mut(id).expect("it was just added").code = code;
     }
 
     fn add(

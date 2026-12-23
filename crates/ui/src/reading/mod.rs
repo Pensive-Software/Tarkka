@@ -11,11 +11,13 @@ mod file_title;
 mod files_list;
 mod follow;
 mod geometry;
+mod keeping;
 mod lines;
 mod loading;
 mod measure;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
+mod moves;
 mod moving;
 mod outline;
 mod page;
@@ -28,7 +30,6 @@ mod step_bar;
 mod steps;
 mod subject;
 mod tab;
-mod texts;
 mod title_row;
 mod writing;
 
@@ -54,6 +55,7 @@ use self::{
     dropped::Dropped,
     files_list::FilesList,
     geometry::Geometry,
+    keeping::{Keeper, Kept},
     lines::Lines,
     loading::Loading,
     measure::Measured,
@@ -149,6 +151,10 @@ pub(crate) struct ReadingView {
     loading: Loading,
     /// Waits for the files that take the place of the ones on the page.
     incoming: Option<Task<()>>,
+    /// Where the review is kept while the page is closed.
+    keeper: Option<Keeper>,
+    /// What was kept of it before, until the files show.
+    kept: Option<Kept>,
     /// Whether what it's in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
@@ -252,6 +258,8 @@ impl ReadingView {
                 after_spinner: false,
             },
             incoming: None,
+            keeper: None,
+            kept: None,
             listed_beside: false,
             list: FilesList::new(&paths),
             files,
@@ -298,6 +306,10 @@ impl ReadingView {
     /// Where its files are from, unless that's a pull request.
     pub fn source(&self) -> Option<Source> {
         self.subject.source()
+    }
+
+    pub fn title(&self) -> String {
+        self.subject.title()
     }
 
     /// Whether it has comments that weren't sent, counting one that's still being written.
@@ -405,6 +417,7 @@ impl Render for ReadingView {
         self.follow_writing(window, cx);
         self.keep_pick_in_view(window, cx);
         self.settle(window, cx);
+        self.keep_soon(cx);
         let title = self.title_row(window, cx);
         let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
         let content = match self.instead_of_files(window, cx) {

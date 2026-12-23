@@ -36,6 +36,17 @@ impl ReadingView {
         self.loading = Loading::Slow;
         cx.notify();
     }
+
+    /// Adds `text` on the picked line.
+    pub(crate) fn comment(
+        &mut self,
+        text: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        comment(self, 0, text, window, cx);
+        self.add_comment(&AddComment, window, cx);
+    }
 }
 
 fn open(
@@ -60,7 +71,11 @@ fn open(
     view.into()
 }
 
-fn once_laid_out(view: Entity<ReadingView>, then: Then, window: &Window) {
+pub(crate) fn once_laid_out(
+    view: Entity<ReadingView>,
+    then: impl FnOnce(&mut ReadingView, &mut Window, &mut Context<ReadingView>) + 'static,
+    window: &Window,
+) {
     after_layout(window, move |window, cx| {
         if view.read(cx).scroll_ready() {
             view.update(cx, |view, cx| then(view, window, cx));

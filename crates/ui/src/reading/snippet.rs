@@ -3,12 +3,9 @@
 
 use std::ops::RangeInclusive;
 
-use model::DiffLine;
+use model::{DiffLine, Texts};
 
-use super::{
-    lines::{Lines, RowKind, diff_line},
-    texts::Texts,
-};
+use super::lines::{Lines, RowKind, diff_line};
 use crate::editor;
 
 /// How many lines above the comment's show too.

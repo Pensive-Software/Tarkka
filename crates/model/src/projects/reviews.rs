@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use gpui::{Context, Subscription, Task};
 
 use super::Projects;
@@ -33,7 +33,7 @@ impl Projects {
         });
         let then = clock::now() - KEPT_FOR;
         let forget = move |backend: &(dyn ReviewBackend + 'static)| backend.forget_read(then);
-        self.call_reviews("Couldn't forget old reviews", forget, cx)
+        self.call_reviews(Failure::quiet("Couldn't forget old reviews"), forget, cx)
             .detach();
     }
 
@@ -45,26 +45,35 @@ impl Projects {
         cx: &mut Context<Self>,
     ) -> Task<Result<Option<SavedReview>>> {
         self.call_reviews(
-            "Couldn't read the comments and read marks kept before",
-            move |backend| backend.read(&worktree, &source),
+            "Couldn't read your saved comments".into(),
+            move |backend| {
+                let read = backend.read(&worktree, &source);
+                read.context("New ones won't be saved either")
+            },
             cx,
         )
     }
 
     /// Keeps `review` of what `source` changes in `worktree`, in place of the one there. `was` has
-    /// the comments the caller last kept or was given, so any others there are another window's,
-    /// which stay.
+    /// every comment the caller kept or was given, so any others there are another window's, which
+    /// stay. A failure toasts unless the user was `told` of one already.
     pub fn keep_review(
         &mut self,
         worktree: PathBuf,
         source: Source,
         mut review: SavedReview,
         was: Vec<SavedComment>,
+        told: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let now = clock::now();
+        let failure = "Couldn't save your comments";
+        let failure = match told {
+            true => Failure::quiet(failure),
+            false => failure.into(),
+        };
         self.call_reviews(
-            "Couldn't keep your comments and read marks",
+            failure,
             move |backend| {
                 if let Some(kept) = backend.read(&worktree, &source)? {
                     review.take_others(kept, &was);
@@ -78,15 +87,12 @@ impl Projects {
     /// Runs `call` once the calls before it are done. Resolves to its default without a backend.
     fn call_reviews<T: Default + Send + 'static>(
         &mut self,
-        failure: &'static str,
+        failure: Failure,
         call: impl FnOnce(&(dyn ReviewBackend + 'static)) -> Result<T> + Send + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Result<T>> {
         match &self.reviews {
-            Some(reviews) => {
-                let failure = Failure::quiet(failure);
-                (reviews.backend).call_in_turn(failure, &reviews.turns, call, cx)
-            }
+            Some(reviews) => (reviews.backend).call_in_turn(failure, &reviews.turns, call, cx),
             None => Task::ready(Ok(T::default())),
         }
     }

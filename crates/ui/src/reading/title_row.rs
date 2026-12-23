@@ -27,6 +27,7 @@ impl ReadingView {
             div()
                 .typeset(density.small)
                 .text_color(colors.text_faint)
+                .debug_selector(|| format!("files-read:{read}"))
                 .child(text)
         });
         let about = (has_files || self.waiting() > 0).then(|| {

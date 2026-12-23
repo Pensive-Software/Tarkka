@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, Window, div, 
 use model::{FileChange, Load, Opened};
 use theme::{ActiveTheme, Typeset};
 
-use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
+use super::{ReadFile, ReadingEvent, ReadingView, Subject, keeping::Kept, noted_bounds};
 use crate::{
     slow_load::{SLOW, fade_in, spinner},
     view_callback,
@@ -60,13 +60,24 @@ impl ReadingView {
         if matches!(self.loading, Loading::Failed(_)) {
             self.wait(cx);
         }
+        let kept = self.read_kept(cx);
         self.incoming = Some(cx.spawn(async move |this, cx| {
             let mut read = Vec::with_capacity(files.len());
             for (change, opening) in files {
                 read.push(ReadFile::new(change, opening.await));
             }
+            // Nothing is kept when that fails, which leaves what's there alone.
+            let kept = match kept {
+                Some(kept) => kept.await.map(Option::unwrap_or_default).ok(),
+                None => None,
+            };
+            let kept = match kept {
+                Some(kept) => Some(Kept::new(kept, &read, cx).await),
+                None => None,
+            };
             this.update(cx, |this, cx| {
                 this.incoming = None;
+                this.kept = kept;
                 this.arrived(read, cx)
             })
             .ok();
@@ -85,7 +96,10 @@ impl ReadingView {
             let after_spinner = self.loading == Loading::Slow;
             self.loading = Loading::Done { after_spinner };
         }
-        self.set_files(files, cx);
+        match self.kept.take() {
+            Some(kept) => self.go_on_from(kept, files, cx),
+            None => self.set_files(files, cx),
+        }
     }
 
     /// Whether they were read and there are none.

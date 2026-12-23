@@ -5,14 +5,14 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Earlier, FileKey, GitBackend as _, ProjectId, Projects, Repository, Runs,
-    Source, Terminals, Trust, TrustedRepositories, Version,
-    fixtures::{self, FakeGit, FakeLanguageServers, FakePty},
+    Changes, Desktop, Earlier, FileKey, GitBackend as _, ProjectId, Projects, Repository,
+    ReviewBackend as _, Runs, Source, Terminals, Trust, TrustedRepositories, Version,
+    fixtures::{self, FakeGit, FakeLanguageServers, FakePty, FakeReviews},
 };
 use ui::Tarkka;
 
@@ -23,6 +23,8 @@ pub struct App {
     /// The Git the projects read, unless they came from a fixture that keeps its own.
     git: Option<Arc<FakeGit>>,
     projects: Entity<Projects>,
+    /// Where comments and read marks are kept, which [`Self::restart`] leaves as it is.
+    reviews: Arc<FakeReviews>,
     /// Whether the windows' input waits for what it starts, which [`Self::before_git_answers`]
     /// turns off.
     waits: Rc<Cell<bool>>,
@@ -64,13 +66,49 @@ impl App {
     }
 
     fn of(projects: Entity<Projects>, git: Option<Arc<FakeGit>>, cx: &mut TestAppContext) -> Self {
+        let reviews = Arc::new(FakeReviews::default());
+        projects.update(cx, |projects, cx| {
+            projects.keep_reviews(reviews.clone(), cx)
+        });
         Self {
             cx: cx.clone(),
             git,
             projects,
+            reviews,
             waits: Rc::new(Cell::new(true)),
             shells: None,
         }
+    }
+
+    /// Quits, which closes every window, and starts again on what's on disk.
+    pub fn restart(&mut self) {
+        self.cx.update(|cx| cx.shutdown());
+        let git = self.git.clone().expect("a fixture keeps its Git to itself");
+        let reviews = self.reviews.clone();
+        self.projects = self.cx.new(|cx| {
+            let mut projects = fixtures::trusting(git);
+            projects.keep_reviews(reviews, cx);
+            projects
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Has saving and reading comments and read marks fail from now on, or work again.
+    pub fn fail_reviews(&mut self, fails: bool) {
+        self.reviews.fail(fails);
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reviews are kept by the real clock"
+    )]
+    pub fn now(&self) -> SystemTime {
+        SystemTime::now()
+    }
+
+    /// Forgets what was read on each page not opened since `then`, as Tarkka does when it starts.
+    pub fn forget_reviews(&mut self, then: SystemTime) {
+        self.reviews.forget_read(then).unwrap();
     }
 
     /// Forgets which repositories the user trusts, as when the list arrives after the projects.

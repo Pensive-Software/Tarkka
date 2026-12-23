@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{AnyView, App, Context, Task, Window};
 use mock::Mock;
 use model::{
-    FileChange, Load, Opened, Opening, Source,
+    FileChange, Load, Notices, Opened, Opening, Source,
     fixtures::{self, TARKKA},
 };
 
@@ -59,6 +59,18 @@ pub(super) fn mocks() -> Vec<Mock> {
         // One that couldn't be read, between a binary file and ones that could.
         mock_window::mock("reading_tab", "file_failed", |window, cx| {
             framed_on(fixtures::image_projects(cx), TARKKA, on_failed, window, cx)
+        }),
+        // Closed with a comment that couldn't be saved.
+        mock_window::mock("reading_tab", "close_unkept", |window, cx| {
+            Notices::global(cx).update(cx, |notices, _| notices.as_of = Some(fixtures::as_of()));
+            uncommitted(
+                |view, window, cx| {
+                    (view.main_view)
+                        .update(cx, |main_view, cx| main_view.close_page_unkept(window, cx))
+                },
+                window,
+                cx,
+            )
         }),
         mock_window::fixed("reading_tab", "narrow", |window, cx| {
             uncommitted(|_, _, _| {}, window, cx)

@@ -11,6 +11,7 @@ mod driver;
 mod files_panel;
 mod focus;
 mod halves;
+mod kept_reviews;
 mod making;
 mod menus;
 #[cfg(feature = "mocks")]

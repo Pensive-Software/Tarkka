@@ -1,10 +1,15 @@
 //! What mocks do to the main view, as if a person had.
 
+use std::sync::Arc;
+
 use gpui::{Context, Focusable, Pixels, Point, Task, Window};
-use model::{FileChange, Load, Opened, Source};
+use model::{FileChange, Load, Opened, Source, fixtures::FakeReviews};
 
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
-use crate::popover::PopoverHost;
+use crate::{
+    popover::PopoverHost,
+    reading::{ReadingView, mocks::once_laid_out},
+};
 
 impl MainView {
     /// Closes the shown tab, as its x does.
@@ -37,6 +42,25 @@ impl MainView {
     pub(crate) fn show_page_spinner(&mut self, cx: &mut Context<Self>) {
         if let Some(page) = self.shown_page() {
             page.update(cx, |page, cx| page.show_spinner(cx));
+        }
+    }
+
+    /// Closes the page that shows, with a comment on it that can't be saved.
+    pub(crate) fn close_page_unkept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let reviews = FakeReviews::default();
+        reviews.fail(true);
+        (self.worktree.projects).update(cx, |projects, cx| {
+            projects.keep_reviews(Arc::new(reviews), cx)
+        });
+        let this = cx.entity();
+        let close = move |page: &mut ReadingView, window: &mut Window, cx: &mut Context<_>| {
+            page.comment("Is this ever empty?", window, cx);
+            window.defer(cx, move |window, cx| {
+                this.update(cx, |this, cx| this.close_shown_tab(window, cx))
+            });
+        };
+        if let Some(page) = self.shown_page() {
+            once_laid_out(page, close, window);
         }
     }
 
