@@ -532,14 +532,8 @@ impl PaletteView {
     fn reveal_selected(&mut self, cx: &mut Context<Self>) {
         let results = self.results(cx);
         let sizes = results.sections.iter().map(|s| s.items.len());
-        let shown = CommandPalette::reveal(
-            self.scroll.handle(),
-            results.empty.is_some(),
-            sizes,
-            self.selected,
-        );
-        if let Some(to) = shown {
-            self.scroll.jump_to(to);
+        let entry = CommandPalette::child_of_entry(results.empty.is_some(), sizes, self.selected);
+        if entry.is_some_and(|entry| self.scroll.show_child(entry)) {
             cx.notify();
         }
     }

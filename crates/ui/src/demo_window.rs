@@ -31,8 +31,7 @@ pub fn open_demo_window(
         cx.new(|cx| {
             let mut tarkka = Tarkka::new(projects, None, window, cx);
             if let Some((mock, component)) = mock {
-                tarkka.view_mocks(window, cx);
-                tarkka.open_mock(mock, component, window, cx);
+                tarkka.start_on_mock(mock, component, window, cx);
             }
             tarkka
         })
