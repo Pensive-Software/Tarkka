@@ -305,7 +305,7 @@ impl ChangesPanel {
                     .ml_1()
                     .px_1()
                     .rounded(density.radius_md)
-                    .hover(|label| label.bg(colors.surface_raised))
+                    .hover(|label| label.bg(colors.surface_hover))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.set_uncommitted_open(!open, cx)),
                     )
@@ -410,8 +410,8 @@ impl ChangesPanel {
             .ml_1()
             .px_1()
             .rounded(density.radius_md)
-            .hover(|title| title.bg(colors.surface_raised))
-            .when(menu_open, |title| title.bg(colors.surface_raised))
+            .hover(|title| title.bg(colors.surface_hover))
+            .when(menu_open, |title| title.bg(colors.surface_hover))
             .when(newest, |title| {
                 title.on_mouse_down(
                     MouseButton::Right,
@@ -453,7 +453,7 @@ impl ChangesPanel {
                         .child(FadeText::new(
                             commit.title.clone(),
                             match hovered {
-                                true => |colors| colors.surface_raised,
+                                true => |colors| colors.surface_hover,
                                 false => |colors| colors.surface_panel,
                             },
                         ))

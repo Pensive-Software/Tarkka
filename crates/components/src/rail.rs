@@ -154,7 +154,7 @@ impl RenderOnce for RailButton {
             .rounded(density.radius_md)
             .when(self.filled, |button| button.bg(colors.surface_selected))
             .when(self.hovered && !self.selected && !self.filled, |button| {
-                button.bg(colors.surface_raised)
+                button.bg(colors.surface_hover)
             })
             .child(
                 div()

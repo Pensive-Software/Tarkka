@@ -191,7 +191,7 @@ impl RenderOnce for ConfirmButton {
         };
         let hover = match self.bordered {
             true => colors.surface_selected,
-            false => colors.surface_raised,
+            false => colors.surface_hover,
         };
         let armed = self.state == ConfirmState::Armed;
         let click = match self.state {

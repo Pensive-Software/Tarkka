@@ -726,7 +726,7 @@ fn render_tab(
         (|colors| colors.surface_app, colors.text, colors.text_muted)
     } else if hovered {
         (
-            |colors| colors.surface_raised,
+            |colors| colors.surface_hover,
             colors.text,
             colors.text_faint,
         )

@@ -108,7 +108,7 @@ impl RenderOnce for CommentRow {
         // Known here, and not only to the row's style, since the text fades into it.
         let background: ColorRole = match (open, *hovered.read(cx), self.stripe) {
             (true, ..) => |colors| colors.surface_app,
-            (_, true, _) => |colors| colors.surface_raised,
+            (_, true, _) => |colors| colors.surface_hover,
             (.., true) => |colors| colors.surface_panel,
             _ => |colors| colors.surface_app,
         };

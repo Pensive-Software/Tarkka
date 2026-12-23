@@ -141,7 +141,7 @@ impl RenderOnce for FilterMenu {
         let set = self.value.is_some();
         let hover: ColorRole = match set {
             true => |colors| colors.surface_selected,
-            false => |colors| colors.surface_raised,
+            false => |colors| colors.surface_hover,
         };
         let name = self.name.clone();
         div()

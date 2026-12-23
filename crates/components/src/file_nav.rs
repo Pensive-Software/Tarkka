@@ -4,8 +4,8 @@
 mod highlight;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, SharedString, StrikethroughStyle,
-    Window, div, prelude::*,
+    AnyElement, App, Div, ElementId, FontWeight, HighlightStyle, Hsla, SharedString,
+    StrikethroughStyle, Window, div, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, ThemeColors, Typeset, dp};
 
@@ -189,13 +189,13 @@ impl FileNavRow {
     }
 }
 
-/// The name, crossed out for a deleted file, with its folder after it.
+/// The name, crossed out for a deleted file, with its folder after it in `faint`.
 fn label(
     name: SharedString,
     folder: Option<SharedString>,
     deleted: bool,
+    faint: Hsla,
     background: ColorRole,
-    colors: &ThemeColors,
 ) -> FadeText {
     let name_end = name.len();
     let text: SharedString = match folder {
@@ -210,7 +210,7 @@ fn label(
         ..HighlightStyle::default()
     };
     let faint = HighlightStyle {
-        color: Some(colors.text_faint),
+        color: Some(faint),
         ..HighlightStyle::default()
     };
     let end = text.len();
@@ -243,7 +243,7 @@ impl RenderOnce for FileNavRow {
             self.filled || (self.current && !matches!(self.kind, Kind::Folder { open: true, .. }));
         let background: ColorRole = match (highlighted, over) {
             (true, _) => |colors| colors.surface_selected,
-            (_, true) => |colors| colors.surface_raised,
+            (_, true) => |colors| colors.surface_hover,
             _ => |colors| colors.surface_panel,
         };
         let (leading, deleted, color): (AnyElement, _, _) = match &self.kind {
@@ -333,7 +333,7 @@ impl RenderOnce for FileNavRow {
                 row_fill(density)
                     .h_full()
                     .when(self.filled, |fill| fill.bg(colors.surface_selected))
-                    .when(over && !highlighted, |fill| fill.bg(colors.surface_raised)),
+                    .when(over && !highlighted, |fill| fill.bg(colors.surface_hover)),
             )
             .children(
                 self.folder
@@ -347,8 +347,8 @@ impl RenderOnce for FileNavRow {
                 self.name,
                 self.folder,
                 deleted,
+                colors.faint_text(highlighted),
                 background,
-                colors,
             )))
             .children(comments)
             .child(trailing)

@@ -23,7 +23,7 @@ pub enum Leading {
 /// Text on the right of a row, before the time. Gray unless a scope has a reason for color.
 pub struct TrailingText {
     text: SharedString,
-    color: ColorRole,
+    color: Option<ColorRole>,
     code: bool,
     icon: Option<IconName>,
 }
@@ -32,7 +32,7 @@ impl TrailingText {
     pub fn new(text: impl Into<SharedString>) -> Self {
         Self {
             text: text.into(),
-            color: |colors| colors.text_faint,
+            color: None,
             code: false,
             icon: None,
         }
@@ -46,7 +46,7 @@ impl TrailingText {
 
     /// Picks the color role, such as `|colors| colors.diff_added`.
     pub fn color(mut self, color: ColorRole) -> Self {
-        self.color = color;
+        self.color = Some(color);
         self
     }
 
@@ -260,6 +260,7 @@ impl PaletteEntry {
             }
         };
 
+        let faint = colors.faint_text(selected);
         let group = SharedString::from(format!("palette-entry-{index}"));
         let row = div()
             .id(index)
@@ -333,7 +334,7 @@ impl PaletteEntry {
                                     .font_family(font(self.code_detail))
                                     .typeset(density.small)
                                     .line_height(density.body.line_height)
-                                    .text_color(colors.text_faint)
+                                    .text_color(faint)
                                     .child(detail)
                             })),
                     )
@@ -343,7 +344,7 @@ impl PaletteEntry {
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .typeset(density.small)
-                            .text_color(colors.text_faint)
+                            .text_color(faint)
                             .child(description)
                     })),
             )
@@ -357,7 +358,7 @@ impl PaletteEntry {
                     .child(control)
             }))
             .children(self.trailing.into_iter().map(|text| {
-                let color = (text.color)(colors);
+                let color = text.color.map_or(faint, |color| color(colors));
                 div()
                     .flex()
                     .flex_none()
@@ -379,7 +380,7 @@ impl PaletteEntry {
                     .text_right()
                     .whitespace_nowrap()
                     .typeset(density.small)
-                    .text_color(colors.text_faint)
+                    .text_color(faint)
                     .child(when)
             }))
             .children(self.kbd.map(Kbd::new))
