@@ -6,13 +6,6 @@ use model::{FileKey, Source};
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
 use crate::popover::PopoverHost;
 
-/// What a mock does with a file one side deleted, once it's open.
-#[derive(Clone, Copy)]
-pub enum Settle {
-    Keep,
-    PressDelete,
-}
-
 impl MainView {
     /// Closes the shown tab, as its x does.
     pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -114,21 +107,6 @@ impl MainView {
                 editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
                 if mark {
                     this.resolve(false, cx);
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Keeps the selected file, or presses Delete once, as soon as its sides are read.
-    pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {
-        let mut settled = false;
-        cx.observe(&self.half.editor, move |this, editor, cx| {
-            if !settled && editor.read(cx).deleted_side(cx).is_some() {
-                settled = true;
-                match settle {
-                    Settle::Keep => this.resolve(true, cx),
-                    Settle::PressDelete => this.press_delete(cx),
                 }
             }
         })

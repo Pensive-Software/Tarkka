@@ -48,6 +48,9 @@ pub use menu::TitleMenu;
 pub(crate) use options::{CATEGORY, OPEN_ON, declare as declare_settings, scrim};
 use results::{Item, Query, Results, SettingRow, results};
 
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;
+
 actions!(
     command_palette,
     [
