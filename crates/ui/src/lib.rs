@@ -174,6 +174,7 @@ fn clear_after<V: 'static>(duration: Duration, clear: fn(&mut V), cx: &mut Conte
 pub fn mocks() -> Vec<mock::Mock> {
     [
         root::mocks(),
+        palette::mocks(),
         project::mocks(),
         pull_requests::mocks(),
         editor::mocks::mocks(),

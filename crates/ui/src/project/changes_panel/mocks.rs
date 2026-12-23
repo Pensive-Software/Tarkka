@@ -1,12 +1,45 @@
-//! What mocks do to the Changes panel, as if a person had.
+//! The Changes panel's mocks, drawn without the window around it, and what they do to it.
 
-use gpui::{Context, Pixels, Point, Window};
-use model::{FileKey, Notice, Source};
+use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
+use mock::Mock;
+use model::{
+    FileKey, Notice, Operation, Origin, ProjectId, Projects, Source,
+    fixtures::{self, HARBOR, TARKKA},
+};
+use theme::{Dp, dp};
 
-use super::{ChangesPanel, Rewrite};
-use crate::{popover::PopoverHost, project::Control};
+use super::ChangesPanel;
+use crate::{
+    PANEL, mock_window,
+    project::{Control, FileLayout, StashVerb, mocks::at, rail::NARROWEST},
+};
+
+/// Git's refusal of a push the remote is ahead of.
+const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
+    ! [rejected] feat/command-palette -> feat/command-palette (fetch first)";
 
 impl ChangesPanel {
+    /// Shows that `control` failed with Git's `error`, as if it had just been used.
+    fn show_failure(&mut self, control: Control, error: &str, cx: &mut Context<Self>) {
+        let error = anyhow::anyhow!(error.to_owned());
+        let failed = control.work().expect("the control runs Git").failed();
+        self.show_lasting(control, Notice::failed(failed, Origin::Git, &error), cx);
+    }
+
+    /// Shows that Git did what `control` asked, as if it had just answered.
+    fn show_done(&mut self, control: Control, cx: &mut Context<Self>) {
+        let done = control.work().expect("the control runs Git").done();
+        self.show_lasting(control, Notice::done(done, Origin::Git), cx);
+    }
+
+    /// Shows the Git command `control` starts running, as if it had just been used.
+    fn show_running(&mut self, control: Control, cx: &mut Context<Self>) {
+        let work = control.work().expect("the control runs Git");
+        let operation = Operation::git(&self.worktree.path, work);
+        (self.worktree.projects).update(cx, |projects, _| projects.show_running(operation));
+        cx.notify();
+    }
+
     /// Shows `notice` on `control`, as if it had just been used.
     pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
         self.notice.update(cx, |notices, cx| {
@@ -43,49 +76,184 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Shows the path of the `index`th uncommitted file as just copied.
-    pub fn show_copied(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.show_path(index, cx);
-        self.copied = Some(gpui::Task::ready(()));
-    }
-
-    /// Opens the newest commit's menu with `highlighted` filled, as if its row had been
-    /// right-clicked at `position` in the window.
-    pub fn show_commit_menu(
+    /// Opens the menu on the row of the uncommitted file at `path` with `highlighted` filled, as if
+    /// it had been right-clicked at `position` in the window.
+    pub fn show_file_menu(
         &mut self,
+        path: &str,
         position: Point<Pixels>,
         highlighted: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_commit_menu(position, window, cx);
+        self.open_file_menu(path.into(), position, window, cx);
         self.menu.highlight(highlighted);
     }
+}
 
-    /// Opens the menu on the row of the uncommitted file at `path`, or the More button's with
-    /// none, with `highlighted` filled, as if it had been opened at `position` in the window.
-    pub fn show_changes_menu(
-        &mut self,
-        path: Option<&str>,
-        position: Point<Pixels>,
-        highlighted: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match path {
-            Some(path) => self.open_file_menu(path.into(), position, window, cx),
-            None => self.open_more_menu(position, window, cx),
-        }
-        self.menu.highlight(highlighted);
-    }
+pub(in crate::project) fn mocks() -> Vec<Mock> {
+    vec![
+        mock("nothing_staged", |window, cx| {
+            sample(|panel, _, cx| panel.set_all_staged(false, cx), window, cx)
+        }),
+        mock("uncommitted_folded_narrowest", |window, cx| {
+            let fold = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.set_uncommitted_open(false, cx)
+            };
+            panel(fixtures::projects(cx), TARKKA, NARROWEST, fold, window, cx)
+        }),
+        mock("commit_open", |window, cx| {
+            sample(
+                |panel, _, cx| panel.toggle_commit("5e35ea9".into(), cx),
+                window,
+                cx,
+            )
+        }),
+        mock("earlier_expanded", |window, cx| {
+            sample(
+                |panel, _, cx| panel.set_earlier_expanded(true, cx),
+                window,
+                cx,
+            )
+        }),
+        mock("tree_layout", |window, cx| {
+            sample(
+                |panel, _, cx| panel.set_layout(FileLayout::Tree, cx),
+                window,
+                cx,
+            )
+        }),
+        mock("hovering_a_file", |window, cx| {
+            sample(|panel, _, cx| panel.show_path(1, cx), window, cx)
+        }),
+        mock("file_menu", |window, cx| {
+            let open = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                let path = "crates/components/src/palette.rs";
+                panel.show_file_menu(path, at(window, 150., 106.), Some(0), window, cx)
+            };
+            sample(open, window, cx)
+        }),
+        mock("syncing", |window, cx| {
+            let sync = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.show_running(Control::Fetch, cx);
+                panel.show_running(Control::Push, cx);
+            };
+            sample(sync, window, cx)
+        }),
+        mock("pushed", |window, cx| {
+            sample(
+                |panel, _, cx| panel.show_done(Control::Push, cx),
+                window,
+                cx,
+            )
+        }),
+        mock("pull_and_push_failed", |window, cx| {
+            let fail = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let error = "`git pull --ff-only --quiet` failed in ~/Projects/tarkka: \
+                    fatal: Not possible to fast-forward, aborting.";
+                panel.show_failure(Control::Pull, error, cx);
+                panel.show_failure(Control::Push, PUSH_REJECTED, cx);
+            };
+            sample(fail, window, cx)
+        }),
+        // Pull pressed on a branch that has diverged. Rebase can't start over uncommitted files.
+        mock("pull_menu", |window, cx| {
+            sample(|panel, _, cx| panel.show_pull_menu(Some(0), cx), window, cx)
+        }),
+        mock("commit_failed", |window, cx| {
+            let fail = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let error = "`git commit -q --file=-` failed in ~/Projects/tarkka: \
+                    Author identity unknown";
+                panel.show_failure(Control::Commit, error, cx)
+            };
+            sample(fail, window, cx)
+        }),
+        mock("amending", |window, cx| {
+            let amend = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.start_amend(window, cx);
+            };
+            sample(amend, window, cx)
+        }),
+        mock("amended", |window, cx| {
+            let amended = fixtures::amended_projects(cx);
+            panel(amended, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        mock("nothing_to_stash", |window, cx| {
+            let stash = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.show_lasting(Control::Stash, Notice::hint("Nothing to stash"), cx)
+            };
+            panel(fixtures::clean_projects(), TARKKA, PANEL, stash, window, cx)
+        }),
+        mock("stash_pop_refused", |window, cx| {
+            let refuse = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let error = "`git stash apply --quiet 57a5c0de1` failed in ~/Projects/tarkka: \
+                    error: Your local changes to the following files would be overwritten by \
+                    merge: crates/components/src/palette.rs";
+                panel.show_failure(Control::Stashed(StashVerb::Pop), error, cx)
+            };
+            let stashed = fixtures::stashed_projects(|_| {}, cx);
+            panel(stashed, TARKKA, PANEL, refuse, window, cx)
+        }),
+        mock("merge_settled", |window, cx| {
+            let settled = fixtures::merge_settled_projects(cx);
+            panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        mock("rebase_stopped_narrowest", |window, cx| {
+            let rebasing = fixtures::rebasing_projects(cx);
+            panel(rebasing, HARBOR, NARROWEST, |_, _, _| {}, window, cx)
+        }),
+        // Abort pressed once, which asks before it aborts.
+        mock("abort_armed", |window, cx| {
+            let rebasing = fixtures::rebasing_projects(cx);
+            panel(
+                rebasing,
+                HARBOR,
+                PANEL,
+                |panel, _, cx| panel.arm_abort(cx),
+                window,
+                cx,
+            )
+        }),
+    ]
+}
 
-    /// Opens the warning about `rewrite`, as picking it on a pushed commit does.
-    pub fn show_rewrite_warning(
-        &mut self,
-        rewrite: Rewrite,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_popover(rewrite, window, cx);
-    }
+/// A mock of the panel, with room on each side for the tooltips and menus that run past it.
+fn mock(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) -> Mock {
+    Mock::new("changes_panel", name, build).size(560., 800.)
+}
+
+/// The panel on the tarkka project's sample changes, set up by `setup`.
+fn sample(
+    setup: fn(&mut ChangesPanel, &mut Window, &mut Context<ChangesPanel>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    panel(fixtures::projects(cx), TARKKA, PANEL, setup, window, cx)
+}
+
+/// The panel as `project`'s window on `projects` shows it, at `width`, set up by `setup`.
+fn panel(
+    projects: Projects,
+    project: ProjectId,
+    width: Dp,
+    setup: fn(&mut ChangesPanel, &mut Window, &mut Context<ChangesPanel>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let tarkka = mock_window::tarkka_on(projects, Some(project), window, cx);
+    let view = (tarkka.read(cx).project_view()).expect("the window opens on a project");
+    let panel = view.read(cx).changes_panel.clone();
+    panel.update(cx, |panel, cx| setup(panel, window, cx));
+    let draw = move |_: &App| {
+        // The window tells the panel which file is open, so it stays for as long.
+        let _ = &tarkka;
+        div()
+            .flex()
+            .h_full()
+            .ml(dp(48.))
+            .w(width)
+            .child(panel.clone())
+            .into_any_element()
+    };
+    mock_window::alone(draw, cx)
 }

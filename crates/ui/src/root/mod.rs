@@ -1060,7 +1060,7 @@ impl Tarkka {
 }
 
 /// The palette's height. A shorter window shrinks it.
-const PALETTE_HEIGHT: Dp = dp(480.);
+pub(crate) const PALETTE_HEIGHT: Dp = dp(480.);
 
 impl Render for Tarkka {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

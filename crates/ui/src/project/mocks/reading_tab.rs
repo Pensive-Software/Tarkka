@@ -7,7 +7,7 @@ use std::{path::Path, time::Duration};
 use gpui::{AnyView, App, AppContext, Context, Entity, Task, Window};
 use mock::Mock;
 use model::{
-    FileChange, FileKey, FileStatus, Load, Opened, Projects, Source,
+    FileChange, FileKey, Load, Opened, Projects, Source,
     fixtures::{self, TARKKA},
 };
 use theme::DensityPreset;
@@ -105,7 +105,7 @@ pub(super) fn mocks() -> Vec<Mock> {
         }),
         // One that couldn't be read, between a binary file and ones that could.
         mock_window::mock("reading_tab", "file_failed", |window, cx| {
-            let projects = with_binary(cx);
+            let projects = fixtures::image_projects(cx);
             uncommitted_on(
                 projects,
                 Reading::Without(&["row.rs"]),
@@ -137,25 +137,6 @@ pub(super) fn mocks() -> Vec<Mock> {
         })
         .size(720., 690.),
     ]
-}
-
-/// The sample projects with an image among tarkka's uncommitted files.
-fn with_binary(cx: &mut App) -> Projects {
-    fixtures::changed_projects(
-        |changes| {
-            let image = FileChange {
-                path: "assets/icon.png".into(),
-                index: None,
-                worktree: Some(FileStatus::Modified),
-                added: 0,
-                removed: 0,
-                symbols: Vec::new(),
-                ..changes.uncommitted[0].clone()
-            };
-            changes.uncommitted.insert(0, image);
-        },
-        cx,
-    )
 }
 
 fn uncommitted(reading: Reading, then: Then, window: &mut Window, cx: &mut App) -> AnyView {
