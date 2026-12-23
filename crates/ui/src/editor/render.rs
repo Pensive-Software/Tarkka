@@ -441,8 +441,7 @@ pub(super) fn hints(
 }
 
 impl Render for Editor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_width(window, cx);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_wrap(cx);
         self.follow_empty_result(cx);
         let heads = self.render_pane_heads(cx);
@@ -451,7 +450,7 @@ impl Render for Editor {
         let theme = cx.theme();
         let code = cx.density().code;
         let rows = cx.entity().downgrade();
-        let syntax = rows.clone();
+        let laid_out = rows.clone();
         let closed_panes = self.render_closed_panes(&rows);
         let entity = cx.entity();
         let focus_handle = self.focus_handle.clone();
@@ -533,7 +532,10 @@ impl Render for Editor {
             )
             .child(
                 canvas(
-                    move |_, _, cx| Self::schedule_syntax(&syntax, cx),
+                    move |_, window, cx| {
+                        Self::follow_width(&laid_out, window, cx);
+                        Self::schedule_syntax(&laid_out, cx);
+                    },
                     move |bounds, _, window, cx| {
                         window.handle_input(
                             &focus_handle,
