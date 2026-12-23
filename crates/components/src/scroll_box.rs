@@ -86,20 +86,6 @@ impl ScrollBox {
         self.fits = true;
         self
     }
-
-    /// Draws it as if the pointer were on it.
-    #[cfg(feature = "mocks")]
-    pub fn hovered(mut self, hovered: bool) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
-    /// How far along it starts.
-    #[cfg(feature = "mocks")]
-    pub fn scrolled(mut self, scrolled: Dp) -> Self {
-        self.scrolled = scrolled;
-        self
-    }
 }
 
 impl RenderOnce for ScrollBox {

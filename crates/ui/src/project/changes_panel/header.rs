@@ -212,21 +212,6 @@ impl ChangesPanel {
         true
     }
 
-    /// Opens the Pull menu with the action at `highlighted` filled, as the pointer on it does.
-    #[cfg(feature = "mocks")]
-    pub fn show_pull_menu(&mut self, highlighted: Option<usize>, cx: &mut Context<Self>) {
-        self.pull_menu = true;
-        self.pull_menu_highlighted = highlighted;
-        cx.notify();
-    }
-
-    /// Presses Abort once, which asks before it aborts.
-    #[cfg(feature = "mocks")]
-    pub fn arm_abort(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed = true;
-        cx.notify();
-    }
-
     /// Brings the upstream in by `how`. A merge that stops on conflicts offers Git's message to
     /// commit it with.
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {

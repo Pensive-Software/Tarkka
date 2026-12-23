@@ -38,7 +38,7 @@ pub(in crate::project) fn bind_keys(cx: &mut App) {
 pub(super) struct NewFileRow {
     /// Relative to the worktree's root, and empty for the root.
     pub folder: PathBuf,
-    input: Entity<TextInput>,
+    pub(super) input: Entity<TextInput>,
     /// How the name went when it was refused, until it's edited.
     refused: Tone,
     _subscriptions: [Subscription; 2],
@@ -80,7 +80,7 @@ impl FilesPanel {
 
     /// Creates the file named in the row, for the view to open. A name that can't be used, or a
     /// file that couldn't be created, keeps the row open and says why.
-    fn create_file(&mut self, _: &CreateFile, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn create_file(&mut self, _: &CreateFile, _: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = &self.new_file else {
             return;
         };
@@ -188,30 +188,6 @@ impl FilesPanel {
             .on_action(cx.listener(Self::on_cancel_new_file))
             .child(field)
             .into_any_element()
-    }
-
-    /// Types `name` in the row a new file is being named in, as if it had just been typed.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn name_new_file(&mut self, name: &str, cx: &mut Context<Self>) {
-        if let Some(row) = &self.new_file {
-            row.input
-                .update(cx, |input, cx| input.set_text(name.to_string(), cx));
-        }
-    }
-
-    /// Names the new file `name` and presses Enter once the name has been typed, as a person
-    /// would.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn create_new_file(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.name_new_file(name, cx);
-        cx.defer_in(window, |this, window, cx| {
-            this.create_file(&CreateFile, window, cx)
-        });
     }
 }
 

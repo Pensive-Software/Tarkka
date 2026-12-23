@@ -25,8 +25,6 @@ use gpui::{
     Subscription, Window, actions, div, prelude::*,
 };
 use model::{Checkout, FileKey, Load, Notice, ProjectId, Projects, Source};
-#[cfg(feature = "mocks")]
-use model::{Operation, Origin};
 use strum::VariantArray;
 use theme::Dp;
 
@@ -38,8 +36,6 @@ use self::{
     rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
 };
-#[cfg(feature = "mocks")]
-use crate::pull_requests::{self, Finder};
 use crate::{control_notice::ControlNotice, editor::Mode, key_binding, rail_gear::GearClicked};
 
 #[cfg(feature = "mocks")]
@@ -47,8 +43,6 @@ pub(crate) use mocks::mocks;
 
 actions!(project, [CopyPath, CommitStaged, FilterFiles, Disarm]);
 
-#[cfg(feature = "mocks")]
-pub(crate) use changes_panel::Rewrite;
 pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits};
 pub(crate) use trust_wanted::TrustWanted;
 
@@ -166,10 +160,6 @@ pub struct ProjectView {
     changes_panel: Entity<ChangesPanel>,
     files_panel: Entity<FilesPanel>,
     main_view: Entity<MainView>,
-    /// The notices the rail and the panels share, one tooltip at a time between them, which mocks
-    /// show as if a control had just been used.
-    #[cfg(feature = "mocks")]
-    notice: Entity<ControlNotice<Control>>,
     rail: Entity<PanelRail>,
     /// The page in place of the main view while Pull requests shows, once there are any.
     pull_requests: Option<AnyView>,
@@ -218,7 +208,7 @@ impl ProjectView {
         });
         let rail = cx.new(|cx| {
             let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
-            PanelRail::new(notice.clone(), changes, files, cx)
+            PanelRail::new(notice, changes, files, cx)
         });
         let rail_picked = cx.subscribe(&rail, |this, _, RailEvent::PanelPicked(panel), cx| {
             this.press_rail(*panel, cx)
@@ -250,8 +240,6 @@ impl ProjectView {
             changes_panel,
             files_panel,
             main_view,
-            #[cfg(feature = "mocks")]
-            notice,
             rail,
             pull_requests: None,
             focus_handle,
@@ -279,63 +267,6 @@ impl ProjectView {
         &self.main_view
     }
 
-    /// Shows the pull requests `finder` has, and returns their page.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn set_pull_requests(
-        &mut self,
-        finder: Entity<Finder>,
-        cx: &mut Context<Self>,
-    ) -> Entity<pull_requests::Page> {
-        let projects = self.worktree.projects.clone();
-        let (panel, page) = pull_requests::views(finder, projects, cx);
-        (self.rail).update(cx, |rail, _| rail.set_pull_requests(panel.into()));
-        self.pull_requests = Some(page.clone().into());
-        self.show_panel(Panel::PullRequests, cx);
-        page
-    }
-
-    /// Shows that `control` isn't wired up yet, as if it had just been used.
-    #[cfg(feature = "mocks")]
-    pub fn show_not_wired(&mut self, control: Control, cx: &mut Context<Self>) {
-        self.show_lasting(control, Notice::not_wired(control.name()), cx);
-    }
-
-    /// Shows that `control` failed with Git's `error`, as if it had just been used.
-    #[cfg(feature = "mocks")]
-    pub fn show_failure(&mut self, control: Control, error: &str, cx: &mut Context<Self>) {
-        let error = anyhow::anyhow!(error.to_owned());
-        let failed = control.work().expect("the control runs Git").failed();
-        let notice = Notice::failed(failed, Origin::Git, &error);
-        self.show_lasting(control, notice, cx);
-    }
-
-    /// Shows that Git did what `control` asked, as if it had just answered.
-    #[cfg(feature = "mocks")]
-    pub fn show_done(&mut self, control: Control, cx: &mut Context<Self>) {
-        let done = control.work().expect("the control runs Git").done();
-        self.show_lasting(control, Notice::done(done, Origin::Git), cx);
-    }
-
-    /// Shows `notice` on `control`, as if it had just been used.
-    #[cfg(feature = "mocks")]
-    pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
-        self.notice.update(cx, |notices, cx| {
-            notices.show_lasting(control, notice);
-            cx.notify();
-        });
-    }
-
-    /// Shows the Git command `control` starts running, as if it had just been used.
-    #[cfg(feature = "mocks")]
-    pub fn show_running(&mut self, control: Control, cx: &mut Context<Self>) {
-        let work = control.work().expect("the control runs Git");
-        let operation = Operation::git(&self.worktree.path, work);
-        self.worktree
-            .projects
-            .update(cx, |projects, _| projects.show_running(operation));
-        cx.notify();
-    }
-
     /// Copies the path of the file row the pointer rests on in the Changes panel.
     fn copy_path(&mut self, _: &CopyPath, _window: &mut Window, cx: &mut Context<Self>) {
         if !(self.changes_panel).update(cx, |panel, cx| panel.copy_path(cx)) {
@@ -356,12 +287,6 @@ impl ProjectView {
     /// Merges `branch` into the worktree's, as the palette does.
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
         (self.changes_panel).update(cx, |panel, cx| panel.merge(branch, cx));
-    }
-
-    /// Says the merge stopped on conflicts, as if it just had.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
-        (self.changes_panel).update(cx, |panel, cx| panel.merge_stopped(cx));
     }
 
     /// Aborts the merge or the rebase left to finish, as the palette does.
@@ -492,16 +417,6 @@ impl ProjectView {
                 (self.changes_panel).update(cx, |panel, _| panel.set_editor_mode(mode))
             }
         }
-    }
-
-    /// Picks how the shown panel shows files, as the mode switcher does.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.keep_editor_mode(mode, cx);
-        let changes_shown = self.panel(cx) == Panel::Changes;
-        (self.main_view).update(cx, |main_view, cx| {
-            main_view.follow_panel(changes_shown, mode, cx)
-        });
     }
 
     /// Follows what happened in the Changes panel in the main view.

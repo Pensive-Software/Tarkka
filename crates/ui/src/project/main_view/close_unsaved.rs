@@ -18,7 +18,7 @@ use crate::{
 
 /// The tabs picked to close, while the dialog asks about the unsaved edits in some of them.
 pub(crate) struct UnsavedClose {
-    tabs: Vec<TabId>,
+    pub(super) tabs: Vec<TabId>,
 }
 
 impl PopoverHost<UnsavedClose> for MainView {
@@ -115,55 +115,6 @@ impl MainView {
             });
         }
         self.close_now(&tabs, window, cx);
-    }
-
-    /// Types in the files of the tabs at `typed` once they're open, then asks about closing the
-    /// tabs at `closing`, as closing them under Manual saving does.
-    #[cfg(feature = "mocks")]
-    pub fn ask_to_close(
-        &mut self,
-        typed: &'static [usize],
-        closing: &'static [usize],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.ask_once_open(typed, closing, window, cx) {
-            return;
-        }
-        let mut asked = false;
-        let this = cx.entity();
-        cx.observe_in(&this, window, move |this, _, window, cx| {
-            asked = asked || this.ask_once_open(typed, closing, window, cx);
-        })
-        .detach();
-    }
-
-    /// [`Self::ask_to_close`], if the files are open yet.
-    #[cfg(feature = "mocks")]
-    fn ask_once_open(
-        &mut self,
-        typed: &[usize],
-        closing: &[usize],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let documents: Option<Vec<_>> = (typed.iter())
-            .map(|&index| match self.half.tabs.get(index)? {
-                Tab::File(file) => file.opened.document().cloned(),
-                Tab::Item(_) => None,
-            })
-            .collect();
-        let Some(documents) = documents else {
-            return false;
-        };
-        for document in documents {
-            document.update(cx, |document, cx| document.edit(0..0, "// TODO: ", cx));
-        }
-        let tabs = (closing.iter())
-            .filter_map(|&index| self.half.tabs.get(index).map(Tab::id))
-            .collect();
-        self.open_popover(UnsavedClose { tabs }, window, cx);
-        true
     }
 
     /// The dialog over the window while it asks. Cancel, Escape or a click beside it keeps every

@@ -170,29 +170,6 @@ impl ChangesPanel {
         true
     }
 
-    /// Shows the path of the `index`th uncommitted file at once, as if the pointer had rested
-    /// on it.
-    #[cfg(feature = "mocks")]
-    pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(file) = self.worktree.changes(cx).uncommitted.get(index).cloned() else {
-            return;
-        };
-        let key = FileKey {
-            source: Source::Uncommitted,
-            path: file.path,
-        };
-        self.hovered = Some(key.clone());
-        self.tooltip = Some(key);
-        cx.notify();
-    }
-
-    /// Shows the path of the `index`th uncommitted file as just copied.
-    #[cfg(feature = "mocks")]
-    pub fn show_copied(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.show_path(index, cx);
-        self.copied = Some(gpui::Task::ready(()));
-    }
-
     /// Draws `row` of the list `files` from `source`.
     pub(super) fn render_file_row(
         &self,

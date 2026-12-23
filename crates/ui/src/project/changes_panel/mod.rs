@@ -10,6 +10,8 @@ mod files;
 mod header;
 mod menu;
 pub(crate) mod merge_commits;
+#[cfg(feature = "mocks")]
+mod mocks;
 mod stash;
 mod timeline;
 mod undo_line;

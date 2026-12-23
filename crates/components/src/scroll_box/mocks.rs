@@ -1,7 +1,21 @@
 use gpui::{App, Window, div, prelude::*};
-use theme::{ActiveTheme, Typeset as _, dp};
+use theme::{ActiveTheme, Dp, Typeset as _, dp};
 
 use super::ScrollBox;
+
+impl ScrollBox {
+    /// Draws it as if the pointer were on it.
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    /// How far along it starts.
+    pub fn scrolled(mut self, scrolled: Dp) -> Self {
+        self.scrolled = scrolled;
+        self
+    }
+}
 
 #[derive(IntoElement)]
 struct Sample(&'static str);

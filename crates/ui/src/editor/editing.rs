@@ -19,12 +19,6 @@ pub(super) fn revision(document: &Document) -> usize {
 }
 
 impl Editor {
-    /// Types `text` at `offset`, as clicking there and typing would.
-    #[cfg(feature = "mocks")]
-    pub fn type_at(&mut self, offset: usize, text: &str, cx: &mut Context<Self>) {
-        self.insert(Some(offset..offset), text, cx);
-    }
-
     /// Replaces the selection, or the bytes in `range`, with `text`, and puts the cursor after
     /// it. Does nothing in a read-only document, or where it would reach into a conflict's
     /// marker line.

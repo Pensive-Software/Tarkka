@@ -209,7 +209,7 @@ impl Conflicts {
     }
 
     /// Which of those that show is the `nth` left to settle.
-    fn framed_at(&self, nth: usize) -> Option<usize> {
+    pub(super) fn framed_at(&self, nth: usize) -> Option<usize> {
         let mut waiting = (0..self.framed.len()).filter(|&at| self.framed[at].landed.is_none());
         waiting.nth(nth)
     }
@@ -362,16 +362,6 @@ impl Editor {
     /// How many conflicts the conflicted file has left to settle.
     pub fn conflict_count(&self) -> usize {
         self.conflicts.all().len()
-    }
-
-    /// Settles every conflict by accepting ours and dismissing theirs, as clicking through them
-    /// does.
-    #[cfg(feature = "mocks")]
-    pub fn settle_conflicts(&mut self, cx: &mut Context<Self>) {
-        while let Some(conflict) = self.conflicts.framed_at(0) {
-            self.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
-            self.answer(conflict, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
-        }
     }
 
     /// Moves the cursor into the conflict after it, or the one before it. With none that way in

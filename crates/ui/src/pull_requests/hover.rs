@@ -122,20 +122,6 @@ impl Page {
             ));
         }
     }
-
-    /// Shows what the pointer on `spot` would.
-    #[cfg(feature = "mocks")]
-    pub(super) fn show_hovered(&mut self, spot: Spot) {
-        if let Spot::Title(row) | Spot::Reviews(row) | Spot::Stack(row) = spot {
-            self.hovered_row = Some(row);
-        }
-        self.hovered = Some(Hovered {
-            spot,
-            above: false,
-            on_card: false,
-            leaving: None,
-        });
-    }
 }
 
 /// `card` under what it's drawn in, or above it, over everything around.
@@ -150,3 +136,6 @@ pub(super) fn placed(card: impl IntoElement, above: bool, cx: &Context<Page>) ->
         })
         .child(deferred(card).priority(1))
 }
+
+#[cfg(feature = "mocks")]
+mod mocks;

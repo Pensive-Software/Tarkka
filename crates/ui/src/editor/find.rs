@@ -24,7 +24,7 @@ use crate::{
 
 /// The open find field and what its query matches.
 pub(super) struct Find {
-    input: Entity<TextInput>,
+    pub(super) input: Entity<TextInput>,
     /// Where the query is in the text, in order.
     text: Vec<Range<usize>>,
     /// Where it is in the removed lines that show, in the order they show.
@@ -218,7 +218,7 @@ impl Editor {
 
     /// Searches for the query as it's typed, and selects its first match from where the search
     /// started.
-    fn find_typed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn find_typed(&mut self, cx: &mut Context<Self>) {
         self.search(cx);
         let Some(find) = &self.find else {
             return;
@@ -361,18 +361,6 @@ impl Editor {
                     .collect()
             }
         }
-    }
-
-    /// Opens the find field on `query`, as typing it there does.
-    #[cfg(feature = "mocks")]
-    pub(super) fn find_text(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_find(&OpenFind, window, cx);
-        if let Some(find) = &self.find {
-            let input = find.input.clone();
-            input.update(cx, |input, cx| input.set_text(query.to_string(), cx));
-        }
-        // At once, so a mock can step on from there.
-        self.find_typed(cx);
     }
 
     /// Which match is selected and how many there are, as the field says it.

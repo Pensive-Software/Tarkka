@@ -45,13 +45,6 @@ impl Editor {
         }
     }
 
-    /// Underlines the word at `offset`, as holding Ctrl with the pointer on it does.
-    #[cfg(feature = "mocks")]
-    pub fn show_link(&mut self, offset: usize, cx: &mut Context<Self>) {
-        self.link = self.text(cx).map(|text| word_at(text, offset));
-        cx.notify();
-    }
-
     pub(super) fn on_modifiers_changed(
         &mut self,
         event: &ModifiersChangedEvent,

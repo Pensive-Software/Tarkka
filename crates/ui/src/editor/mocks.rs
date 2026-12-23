@@ -18,10 +18,44 @@ use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
     CONFLICT_LAYOUT, ConflictLayout, Editor, Mode,
-    keys::FindPrevious,
+    hover::word_at,
+    keys::{FindPrevious, OpenFind},
     pane_render::{EMPTY_RESULT, EmptyResult},
     wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
 };
+
+impl Editor {
+    /// Types `text` at `offset`, as clicking there and typing would.
+    pub fn type_at(&mut self, offset: usize, text: &str, cx: &mut Context<Self>) {
+        self.insert(Some(offset..offset), text, cx);
+    }
+
+    /// Opens the find field on `query`, as typing it there does.
+    fn find_text(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_find(&OpenFind, window, cx);
+        if let Some(find) = &self.find {
+            let input = find.input.clone();
+            input.update(cx, |input, cx| input.set_text(query.to_string(), cx));
+        }
+        // At once, so a mock can step on from there.
+        self.find_typed(cx);
+    }
+
+    /// Underlines the word at `offset`, as holding Ctrl with the pointer on it does.
+    pub fn show_link(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.link = self.text(cx).map(|text| word_at(text, offset));
+        cx.notify();
+    }
+
+    /// Settles every conflict by accepting ours and dismissing theirs, as clicking through them
+    /// does.
+    pub fn settle_conflicts(&mut self, cx: &mut Context<Self>) {
+        while let Some(conflict) = self.conflicts.framed_at(0) {
+            self.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
+            self.answer(conflict, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
+        }
+    }
+}
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![

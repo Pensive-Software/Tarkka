@@ -10,31 +10,7 @@ use theme::ActiveTheme;
 use super::MainView;
 use crate::{editor::ConflictStep, view_callback};
 
-/// What a mock does with a file one side deleted, once it's open.
-#[cfg(feature = "mocks")]
-#[derive(Clone, Copy)]
-pub enum Settle {
-    Keep,
-    PressDelete,
-}
-
 impl MainView {
-    /// Keeps the selected file, or presses Delete once, as soon as its sides are read.
-    #[cfg(feature = "mocks")]
-    pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {
-        let mut settled = false;
-        cx.observe(&self.half.editor, move |this, editor, cx| {
-            if !settled && editor.read(cx).deleted_side(cx).is_some() {
-                settled = true;
-                match settle {
-                    Settle::Keep => this.resolve(true, cx),
-                    Settle::PressDelete => this.press_delete(cx),
-                }
-            }
-        })
-        .detach();
-    }
-
     /// Where `side` deleted the selected file, with Keep and Delete.
     pub(in crate::project) fn render_deleted_side(
         &self,

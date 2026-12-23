@@ -4,9 +4,11 @@
 
 pub(super) mod close_unsaved;
 mod conflicts;
-pub(super) mod deleted_side;
+mod deleted_side;
 mod half;
 mod half_view;
+#[cfg(feature = "mocks")]
+pub(super) mod mocks;
 mod run_logs;
 pub(super) mod split;
 mod tab_drag;
@@ -209,14 +211,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// Closes the shown tab, as its x does.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.half.tabs.selected_index() {
-            self.close_tab(index, window, cx);
-        }
-    }
-
     /// Redraws the main view as `editor` changes, for whether its file has unsaved edits, and answers
     /// what it asks of the half it's in.
     fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
@@ -249,45 +243,6 @@ impl MainView {
             });
         if let Some(key) = first {
             self.select(key, None, cx);
-        }
-    }
-
-    /// Selects the `index`th uncommitted file, as clicking it does.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
-            let key = FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            };
-            self.select(key, None, cx);
-        }
-    }
-
-    /// Focuses the editor and types `text` at the start of the selected file once it's open.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn type_when_open(
-        &mut self,
-        text: &'static str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.half.editor.focus_handle(cx), cx);
-        let mut typed = false;
-        cx.observe(&self.half.editor, move |_, editor, cx| {
-            if !typed && editor.read(cx).document().is_some() {
-                typed = true;
-                editor.update(cx, |editor, cx| editor.type_at(0, text, cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Picks the `index`th symbol of the selected file, as clicking it in the symbol layout does.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(key) = self.selected().cloned() {
-            self.select(key, Some(index), cx);
         }
     }
 
