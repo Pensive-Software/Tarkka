@@ -28,7 +28,7 @@ fn ages_count_from_now_not_from_when_a_project_opened() {
         root: "~/code/old".into(),
         worktrees: vec![Worktree {
             path: "~/code/old".into(),
-            branch: Some("main".into()),
+            head: Head::Branch("main".into()),
             last_change: opened,
             uncommitted: 0,
             commits_only_here: 0,

@@ -16,7 +16,7 @@ pub(super) fn a_new_branch_is_checked_out_and_switched_back_from(
 ) {
     let branch = || {
         let repository = backend.repository(worktree, Trusted).unwrap();
-        repository.worktrees[0].branch.clone()
+        repository.worktrees[0].head.branch().cloned()
     };
     let first = branch().expect("the worktree is on a branch");
     let allowed = changes(backend, worktree);
@@ -31,7 +31,7 @@ pub(super) fn a_new_branch_is_checked_out_and_switched_back_from(
         "created a branch whose name is taken"
     );
     let repository = backend.repository(worktree, Trusted).unwrap();
-    let linked = repository.worktrees[1].branch.clone();
+    let linked = repository.worktrees[1].head.branch().cloned();
     let linked = linked.expect("the linked worktree is on a branch");
     assert!(
         backend
@@ -88,7 +88,7 @@ pub(super) fn a_clone_and_a_new_repository_open_where_they_were_made(
     let branch = |path: &Path| {
         let repository = backend.repository(path, Trusted).unwrap();
         assert_eq!(resolved(&repository.root), resolved(path));
-        repository.worktrees[0].branch.clone()
+        repository.worktrees[0].head.branch().cloned()
     };
 
     let clone = beside.join("contract-clones").join("clone");

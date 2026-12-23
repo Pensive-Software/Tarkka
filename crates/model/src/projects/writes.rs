@@ -512,15 +512,31 @@ impl Projects {
                     return;
                 };
                 let result = write.await;
-                if let Ok(read) = this.update(cx, |this, cx| this.read_changes(worktree, cx)) {
+                let read = this.update(cx, |this, cx| this.read_changes(worktree.clone(), cx));
+                if let Ok(read) = read {
                     read.await.ok();
                 }
+                this.update(cx, |this, cx| this.follow_head(&worktree, cx))
+                    .ok();
                 done.send(result).ok();
             },
             cx,
         );
         cx.background_executor()
             .spawn(async move { written.await? })
+    }
+
+    /// Reads the project's worktrees again after a write in `worktree`, if that may have changed
+    /// what its head is called: a detached head goes by its commit, and a rebase takes the branch
+    /// away until it ends.
+    fn follow_head(&mut self, worktree: &Path, cx: &mut Context<Self>) {
+        let Some(project) = self.project_at(worktree) else {
+            return;
+        };
+        let rebasing = (self.changes(worktree, cx)).is_some_and(|it| it.rebasing().is_some());
+        if rebasing || self.branch(project, worktree).is_none() {
+            self.read_repository(project, cx).detach();
+        }
     }
 }
 
