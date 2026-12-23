@@ -38,6 +38,12 @@ jobs:
       - uses: actions/checkout@v5
       - run: script/inline-tests
 
+  inline-mocks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: script/inline-mocks
+
   web:
     runs-on: ubuntu-24.04
     steps:
