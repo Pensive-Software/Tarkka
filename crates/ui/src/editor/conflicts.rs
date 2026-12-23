@@ -49,9 +49,9 @@ pub(crate) struct Framed {
 pub(crate) struct Conflicts {
     /// Whether Git has the file as conflicted. Marker lines in any other file are text of its own.
     conflicted: bool,
-    /// The ones left to settle.
+    /// The ones left to settle, whether or not they show as their sides.
     found: Vec<Conflict>,
-    /// Those and the settled ones, from the top.
+    /// Those and the settled ones, from the top, while they show as their sides.
     framed: Vec<Framed>,
     /// The text as it would be with none of them settled.
     unsettled: Rope,
@@ -105,10 +105,11 @@ impl Conflicts {
     }
 
     /// Finds the conflicts in `text` again, or forgets them without one, though not their answers.
-    pub(crate) fn find(&mut self, text: Option<&Rope>) {
+    /// Only ones `shown` as their sides are framed.
+    pub(crate) fn find(&mut self, text: Option<&Rope>, shown: bool) {
         self.found = text.map(conflicts).unwrap_or_default();
         self.framed = Vec::new();
-        let Some(text) = text else {
+        let Some(text) = text.filter(|_| shown) else {
             return;
         };
         let found: Vec<_> = (self.found.iter())
@@ -352,12 +353,14 @@ impl Editor {
         }
     }
 
-    /// Finds the conflicts that show as their sides in the text as it is now: a conflicted
-    /// file's, in the three panes whatever the mode, and inline outside Plain mode.
+    /// Finds a conflicted file's conflicts in the text as it is now. They show as their sides in
+    /// the three panes whatever the mode, and inline outside Plain mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
-        let inline = self.conflicts.conflicted() && self.mode != Mode::Plain && self.editable(cx);
+        let inline = self.mode != Mode::Plain && self.editable(cx);
         let shown = inline || self.wants_panes(cx);
-        self.conflicts.find(self.text(cx).filter(|_| shown));
+        let conflicted = self.conflicts.conflicted();
+        self.conflicts
+            .find(self.text(cx).filter(|_| conflicted), shown);
     }
 
     /// How many conflicts the conflicted file has left to settle.

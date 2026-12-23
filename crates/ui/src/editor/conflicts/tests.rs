@@ -9,7 +9,7 @@ const ONE: &str = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
 pub(crate) fn found(text: &str) -> (Conflicts, Rope) {
     let text = Rope::from_str(text);
     let mut conflicts = Conflicts::default();
-    conflicts.find(Some(&text));
+    conflicts.find(Some(&text), true);
     (conflicts, text)
 }
 
@@ -19,7 +19,7 @@ fn edit(conflicts: &mut Conflicts, text: &mut Rope, old: Range<usize>, with: &st
     text.insert(text.byte_to_char(old.start), with);
     let new = old.start..old.start + with.len();
     conflicts.follow(&[(old, new)], conflicts.followed + 1);
-    conflicts.find(Some(text));
+    conflicts.find(Some(text), true);
 }
 
 /// Gives a side of the `conflict`th that shows its `answer`, with the edit that takes.

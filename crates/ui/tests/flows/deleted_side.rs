@@ -195,6 +195,8 @@ fn keep_is_dropped_when_the_file_has_conflicts_by_then(cx: &mut TestAppContext) 
         git.write_file(root, file, conflicted).unwrap()
     });
     window.click("trust-repository");
+    assert!(window.shows("conflicts-left:1"));
+    assert!(!window.shows("button:Keep"));
     let changes = app.changes(HARBOR_ROOT);
     let file = changes.file(Path::new(DELETED_ON_OURS));
     assert!(file.is_some_and(FileChange::is_conflicted));

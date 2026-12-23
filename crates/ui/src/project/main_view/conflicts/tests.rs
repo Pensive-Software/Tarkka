@@ -1,8 +1,9 @@
 use gpui::TestAppContext;
 use model::fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR_ROOT};
+use strum::VariantArray as _;
 
 use super::*;
-use crate::{test_support::allow_whole_window, text_editing::TextEditing as _};
+use crate::{editor::Mode, test_support::allow_whole_window, text_editing::TextEditing as _};
 
 /// The other file the sample merge left a conflict in, which sorts first.
 const OTHER: &str = "src/gui/layout.rs";
@@ -47,4 +48,31 @@ async fn picking_another_file_before_a_step_arrives_drops_the_step(cx: &mut Test
         Path::new(CONFLICTED_SAMPLE)
     );
     assert_eq!((left, line), (2, 2));
+}
+
+/// Stays inline: with conflicts left the header offers no way to resolve the file, so no flow can
+/// ask for it.
+#[gpui::test]
+async fn a_file_with_conflicts_left_cant_be_resolved(cx: &mut TestAppContext) {
+    allow_whole_window();
+    let (view, _, _, cx) =
+        crate::test_support::project_window_on(FakeGit::default(), HARBOR_ROOT, cx).await;
+    let main_view = view.read_with(cx, |view, _| view.main_view().clone());
+    main_view.update(cx, |main_view, cx| {
+        main_view.select_uncommitted_path(Path::new(OTHER), cx)
+    });
+    cx.run_until_parked();
+    for mode in Mode::VARIANTS {
+        main_view.update(cx, |main_view, cx| {
+            let editor = main_view.half.editor.clone();
+            editor.update(cx, |editor, cx| editor.set_mode(*mode, cx));
+            main_view.resolve(false, cx);
+        });
+        cx.run_until_parked();
+        let conflicted = main_view.read_with(cx, |main_view, cx| {
+            let changes = main_view.worktree.changes(cx);
+            changes.file(Path::new(OTHER)).unwrap().is_conflicted()
+        });
+        assert!(conflicted, "{mode:?}");
+    }
 }
