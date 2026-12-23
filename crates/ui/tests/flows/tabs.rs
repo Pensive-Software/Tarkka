@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     GitBackend as _,
-    fixtures::{TARKKA, TARKKA_ROOT},
+    fixtures::{FAKE_SERVER, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Key, Window};
@@ -37,6 +37,19 @@ fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
     open(&mut window, "palette.rs");
     assert_eq!(tabs(&mut window), ["palette.rs", "row.rs"]);
     assert!(window.shows_file("palette.rs"));
+}
+
+#[gpui::test]
+async fn a_file_a_page_has_open_joins_its_language_server_in_a_tab(cx: &mut TestAppContext) {
+    let mut app = App::new(cx).with_language_servers();
+    let mut window = app.open_changes(TARKKA);
+    let colors = "crates/theme/src/colors.rs";
+    let document = app.open_for_a_page(TARKKA_ROOT, colors).await;
+    assert_eq!(app.language_server(&document), None);
+
+    open(&mut window, "colors.rs");
+    assert!(window.shows_file("colors.rs"));
+    assert_eq!(app.language_server(&document).as_deref(), Some(FAKE_SERVER));
 }
 
 #[gpui::test]
