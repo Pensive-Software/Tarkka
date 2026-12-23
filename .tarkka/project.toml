@@ -1,0 +1,7 @@
+[[run]]
+name = "run"
+command = "cargo run"
+
+[[run]]
+name = "demo"
+command = "cargo demo"
