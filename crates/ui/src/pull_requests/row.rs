@@ -97,7 +97,7 @@ pub(super) fn has_two_lines(density: &Density) -> bool {
 /// A row's fill, which its title fades into.
 fn fill(striped: bool, hovered: bool) -> ColorRole {
     match (hovered, striped) {
-        (true, _) => |colors| colors.surface_selected,
+        (true, _) => |colors| colors.surface_raised,
         (false, true) => |colors| colors.surface_panel,
         (false, false) => |colors| colors.surface_app,
     }

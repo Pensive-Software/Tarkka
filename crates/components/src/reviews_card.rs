@@ -3,7 +3,7 @@
 use gpui::{AnyElement, App, Div, Hsla, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, IconSize, Shadow, ThemeColors, Typeset, dp};
 
-use crate::{Avatar, Icon, IconName, menu::menu_divider};
+use crate::{Avatar, Icon, IconName, StatusMark, menu::menu_divider};
 
 const VERDICT: Dp = dp(150.);
 const AGE: Dp = dp(28.);
@@ -125,7 +125,7 @@ impl RenderOnce for ReviewsCard {
                 .flex()
                 .justify_center()
                 .w(PICTURE)
-                .child(div().size_2().rounded_full().bg(colors.accent_fg));
+                .child(StatusMark::Dot(|colors| colors.accent_fg));
             line(dot.into_any_element(), "New commits".into(), None, age)
         });
         let divider = pushed.is_some().then(|| menu_divider(cx));

@@ -9,6 +9,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, ThemeColors, Typeset, dp};
 
+use self::highlight::row_fill;
 pub use self::highlight::{FileNavHighlight, NavPlace};
 use crate::{Callback, DiffStat, FadeText, FileIcon, Icon, IconName, callback};
 
@@ -18,6 +19,8 @@ const GUIDE: Dp = dp(10.);
 const LEVEL: Dp = dp(12.);
 /// From a level's guide to what's on it.
 const LEAD: Dp = dp(10.);
+/// Groups a row with its fill, which shows while the pointer is anywhere on the row.
+const ROW: &str = "file-nav-row";
 
 /// Where the guide of level `depth` runs. The first level is a folder's arrow in from the edge.
 fn guide(depth: usize) -> Dp {
@@ -231,8 +234,10 @@ impl RenderOnce for FileNavRow {
             Kind::File { .. } if self.folder.is_some() => GUIDE + dp(4.),
             Kind::File { .. } => guide(self.depth) + LEAD,
         };
-        let file = matches!(self.kind, Kind::File { .. });
-        let background: ColorRole = match self.filled || (self.current && file) {
+        // An open folder leaves the highlight to the row in it that's current.
+        let highlighted =
+            self.filled || (self.current && !matches!(self.kind, Kind::Folder { open: true, .. }));
+        let background: ColorRole = match highlighted {
             true => |colors| colors.surface_selected,
             false => |colors| colors.surface_panel,
         };
@@ -302,6 +307,7 @@ impl RenderOnce for FileNavRow {
         let current = self.current;
         div()
             .id(self.id)
+            .group(ROW)
             .debug_selector(move || match current {
                 true => format!("nav-current:{named}"),
                 false => format!("nav:{named}"),
@@ -318,11 +324,15 @@ impl RenderOnce for FileNavRow {
             .typeset(density.body)
             .text_color(color)
             .when(top, |row| row.font_weight(FontWeight::MEDIUM))
-            .when(self.filled, |row| row.bg(colors.surface_selected))
-            .when(self.hovered, |row| row.bg(colors.surface_raised))
-            .when(!self.current, |row| {
-                row.hover(|row| row.bg(colors.surface_raised))
-            })
+            .child(
+                row_fill(density)
+                    .h_full()
+                    .when(self.filled, |fill| fill.bg(colors.surface_selected))
+                    .when(!highlighted, |fill| {
+                        fill.when(self.hovered, |fill| fill.bg(colors.surface_raised))
+                            .group_hover(ROW, |fill| fill.bg(colors.surface_raised))
+                    }),
+            )
             .children(
                 self.folder
                     .is_none()
