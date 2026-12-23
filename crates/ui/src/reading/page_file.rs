@@ -4,7 +4,9 @@
 use std::ops::Range;
 
 use gpui::{App, Context, Entity, SharedString, Subscription};
-use model::{DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, conflicts};
+use model::{
+    DiffLine, Document, FileChange, FileStatus, LinesStamp, Load, Opened, ReviewPlace, conflicts,
+};
 
 use super::{
     ReadingView,
@@ -25,6 +27,20 @@ pub(crate) struct ReadFile {
     pub document: Option<Entity<Document>>,
     /// Why its versions couldn't be read, if they couldn't.
     pub failed: Option<SharedString>,
+}
+
+impl ReadFile {
+    /// `change`, with how opening it went.
+    pub fn new(change: FileChange, opened: Load<Opened>) -> Self {
+        Self {
+            change,
+            document: opened.document().cloned(),
+            failed: match opened {
+                Load::Failed(why) => Some(why),
+                Load::Ready(_) | Load::Loading => None,
+            },
+        }
+    }
 }
 
 /// A file and what the page shows of it.

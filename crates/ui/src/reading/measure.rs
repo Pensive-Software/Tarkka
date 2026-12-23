@@ -2,7 +2,7 @@
 //! is.
 
 use components::{CommentBox, DiffRow, FoldRow};
-use gpui::{App, Context, Pixels, TextStyle, Window};
+use gpui::{App, Bounds, Context, Pixels, TextStyle, Window};
 use theme::{ActiveTheme, Density, Dp, dp};
 
 use super::{
@@ -180,7 +180,15 @@ impl ReadingView {
 
     /// Whether the page has been laid out with every row, so it can scroll to any of them.
     pub(super) fn scroll_ready(&self) -> bool {
-        self.measured.is_some() && self.scroll.handle().max_offset().y > Pixels::ZERO
+        let fits = |bounds: Bounds<Pixels>| self.page_height(bounds) <= bounds.size.height;
+        let scrolls = self.scroll.handle().max_offset().y > Pixels::ZERO;
+        self.measured.is_some() && (scrolls || self.bounds.get().is_some_and(fits))
+    }
+
+    /// How tall all of the page is where `bounds` of it show, with room under the last file for
+    /// its first change to land where the others do.
+    pub(super) fn page_height(&self, bounds: Bounds<Pixels>) -> Pixels {
+        self.geometry.height() + bounds.size.height * 0.75
     }
 
     pub(super) fn steps(&self, window: &Window, cx: &App) -> Steps<'_> {

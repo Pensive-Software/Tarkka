@@ -2,7 +2,7 @@
 
 use components::PanelMessage;
 use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, Window, div, prelude::*};
-use model::ReviewThread;
+use model::{FileChange, Load, Opened};
 use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
@@ -26,11 +26,16 @@ pub(super) enum Loading {
 }
 
 impl ReadingView {
-    /// A page whose files are still being read. [`Self::loaded`] or [`Self::failed`] ends the
-    /// wait.
+    /// A page whose files [`Self::read`] is about to be told.
     pub fn still_reading(subject: Subject, cx: &mut Context<Self>) -> Self {
         let mut view = Self::new(subject, Vec::new(), Vec::new(), cx);
-        view.loading = Loading::Waiting;
+        view.wait(cx);
+        view
+    }
+
+    /// Leaves the page blank, and shows a spinner once that has lasted.
+    fn wait(&mut self, cx: &mut Context<Self>) {
+        self.loading = Loading::Waiting;
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SLOW).await;
             this.update(cx, |this, cx| {
@@ -42,38 +47,45 @@ impl ReadingView {
             .ok();
         })
         .detach();
-        view
+        cx.notify();
     }
 
-    /// Shows the files, now that they're read. Later on, [`Self::replace_file`] takes one that was
-    /// read again and keeps what's been done on the page.
-    pub fn loaded(
+    /// Shows `files` once all of them are read, unless it's told to read others before then. The
+    /// ones on the page stay until they are.
+    pub fn read(
         &mut self,
-        files: Vec<ReadFile>,
-        threads: Vec<ReviewThread>,
+        files: Vec<(FileChange, impl Future<Output = Load<Opened>> + 'static)>,
         cx: &mut Context<Self>,
     ) {
-        let after_spinner = self.loading == Loading::Slow;
-        // Files listed beside the view keep the order they have there.
-        let build = match self.listed_beside {
-            true => Self::in_order,
-            false => Self::new,
-        };
-        *self = Self {
-            loading: Loading::Done { after_spinner },
-            listed_beside: self.listed_beside,
-            focus_handle: self.focus_handle.clone(),
-            #[cfg(feature = "mocks")]
-            then: self.then.take(),
-            ..build(self.subject.clone(), files, threads, cx)
-        };
-        cx.notify();
+        if matches!(self.loading, Loading::Failed(_)) {
+            self.wait(cx);
+        }
+        self.incoming = Some(cx.spawn(async move |this, cx| {
+            let mut read = Vec::with_capacity(files.len());
+            for (change, opening) in files {
+                read.push(ReadFile::new(change, opening.await));
+            }
+            this.update(cx, |this, cx| {
+                this.incoming = None;
+                this.arrived(read, cx)
+            })
+            .ok();
+        }));
     }
 
-    /// Shows why none of the files could be read.
-    pub fn failed(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.loading = Loading::Failed(why.into());
-        cx.notify();
+    /// Shows the files, or why none of the first ones could be read.
+    pub(super) fn arrived(&mut self, files: Vec<ReadFile>, cx: &mut Context<Self>) {
+        if !matches!(self.loading, Loading::Done { .. }) {
+            let all_failed = files.iter().all(|file| file.failed.is_some());
+            let why = files.first().and_then(|file| file.failed.clone());
+            if let Some(why) = why.filter(|_| all_failed) {
+                self.loading = Loading::Failed(why);
+                return cx.notify();
+            }
+            let after_spinner = self.loading == Loading::Slow;
+            self.loading = Loading::Done { after_spinner };
+        }
+        self.set_files(files, cx);
     }
 
     /// Whether they were read and there are none.
@@ -94,7 +106,7 @@ impl ReadingView {
             Loading::Failed(why) => instead.child(
                 PanelMessage::failed("reading-failed", "Couldn't read these changes", why.clone())
                     .on_retry(view_callback(cx, |_: &mut Self, _, cx| {
-                        cx.emit(ReadingEvent::ReadAllAgain)
+                        cx.emit(ReadingEvent::ReadAgain)
                     })),
             ),
             Loading::Done { .. } if self.files.is_empty() => instead

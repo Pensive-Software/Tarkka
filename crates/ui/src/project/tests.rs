@@ -73,6 +73,7 @@ async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) 
     let main_view = view.read_with(cx, |view, _| view.main_view.clone());
     let editor = main_view.read_with(cx, |main_view, _| main_view.editor().clone());
     let place = |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.place());
+    select(&view, &first, cx);
     editor.update_in(cx, |editor, window, cx| {
         window.focus(&editor.focus_handle(cx), cx)
     });

@@ -94,8 +94,7 @@ fn a_question_goes_with_its_stash(cx: &mut TestAppContext) {
     let root = Path::new(TARKKA_ROOT);
     let (mut app, mut window) = listed(cx);
     app.outside_tarkka(|git| git.create_file(root, Path::new("typed.md")).unwrap());
-    let mut other = app.open_changes(TARKKA);
-    other.activate();
+    let mut other = app.open_editor(TARKKA, "typed.md");
     other.click("content");
     other.type_text("TYPED");
     window.press(Key::DeleteRow);

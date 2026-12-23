@@ -3,7 +3,7 @@
 
 mod reading_tab;
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use gpui::{AnyView, App, Context, Entity, Window, prelude::*};
 use mock::Mock;
@@ -389,6 +389,7 @@ fn window_mocks() -> Vec<Mock> {
                 |view, _, cx| {
                     let panel = view.changes_panel.clone();
                     panel.update(cx, |panel, cx| panel.set_layout(FileLayout::Symbols, cx));
+                    open_tabs(view, 1, 0, cx);
                     // Once the view hears of the layout, which takes back any symbol picked.
                     let main_view = view.main_view.clone();
                     cx.defer(move |cx| {
@@ -439,7 +440,10 @@ fn window_mocks() -> Vec<Mock> {
         }),
         mock_window::mock("project", "plain_mode", |window, cx| {
             framed(
-                |view, _, cx| view.set_editor_mode(Mode::Plain, cx),
+                |view, _, cx| {
+                    open_tabs(view, 1, 0, cx);
+                    view.set_editor_mode(Mode::Plain, cx);
+                },
                 window,
                 cx,
             )
@@ -447,7 +451,10 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("project", "unsaved", |window, cx| {
             SAVE.set(SaveMode::Manual, cx);
             framed_main(
-                |main_view, window, cx| main_view.type_when_open("// TODO: ", window, cx),
+                |main_view, window, cx| {
+                    main_view.select_uncommitted(0, cx);
+                    main_view.type_when_open("// TODO: ", window, cx);
+                },
                 window,
                 cx,
             )
@@ -589,13 +596,25 @@ fn window_mocks() -> Vec<Mock> {
         // A lone tab has nothing to split from.
         mock_window::mock("project", "tab_menu_alone", |window, cx| {
             framed(
-                |view, window, cx| show_tab_menu(view, 0, at(window, 440., 56.), None, window, cx),
+                |view, window, cx| {
+                    open_tabs(view, 1, 0, cx);
+                    show_tab_menu(view, 0, at(window, 440., 56.), None, window, cx);
+                },
                 window,
                 cx,
             )
         }),
         mock_window::mock("project", "renamed_and_conflicted", |window, cx| {
-            mock_window::tarkka(Some(HARBOR), window, cx).into()
+            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
+                main_view.select_uncommitted(0, cx)
+            };
+            framed_on(
+                fixtures::projects(cx),
+                HARBOR,
+                in_main_view(setup),
+                window,
+                cx,
+            )
         }),
         // Pull pressed on a branch that has diverged. Rebase can't start over uncommitted files.
         mock_window::mock("project", "pull_menu", |window, cx| {
@@ -652,7 +671,8 @@ fn window_mocks() -> Vec<Mock> {
         // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.settle_when_open(false, cx)
+                main_view.select_uncommitted(0, cx);
+                main_view.settle_when_open(false, cx);
             };
             framed_on(
                 fixtures::projects(cx),
@@ -674,7 +694,8 @@ fn window_mocks() -> Vec<Mock> {
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.settle_when_open(true, cx)
+                main_view.select_uncommitted(0, cx);
+                main_view.settle_when_open(true, cx);
             };
             framed_on(
                 fixtures::projects(cx),
@@ -772,9 +793,8 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("files_panel", "new_file_taken", |window, cx| {
             framed(
                 |view, window, cx| {
-                    let open = (view.main_view.read(cx))
-                        .selected_uncommitted()
-                        .and_then(|path| path.file_name());
+                    let open = view.main_view.read(cx).shown_uncommitted(cx);
+                    let open = open.as_deref().and_then(Path::file_name);
                     let name = open.map(|name| name.to_string_lossy().into_owned());
                     new_file_named(view, &name.unwrap_or_default(), true, window, cx)
                 },

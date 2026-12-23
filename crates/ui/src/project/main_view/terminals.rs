@@ -12,7 +12,7 @@ const STARTING_SIZE: GridSize = GridSize { rows: 24, cols: 80 };
 impl MainView {
     /// The terminal the main view shows, if it shows one.
     pub(crate) fn shown_terminal(&self, cx: &App) -> Option<Entity<Terminal>> {
-        let view = terminal_view(self.half.tabs.selected()?)?;
+        let view = self.half.tabs.selected()?.item_view::<TerminalView>()?;
         Some(view.read(cx).terminal().clone())
     }
 
@@ -61,7 +61,8 @@ impl MainView {
     pub(crate) fn end_terminal(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
         Terminals::global(cx).update(cx, |terminals, cx| terminals.end(terminal, cx));
         let shows = |tab: &Tab, cx: &App| {
-            terminal_view(tab).is_some_and(|view| view.read(cx).terminal() == terminal)
+            tab.item_view::<TerminalView>()
+                .is_some_and(|view| view.read(cx).terminal() == terminal)
         };
         self.close_tabs(shows, cx);
     }
@@ -69,15 +70,7 @@ impl MainView {
     /// The view in the tab that shows `terminal`, if one does.
     fn terminal_tab(&self, terminal: &Entity<Terminal>, cx: &App) -> Option<Entity<TerminalView>> {
         (self.tabs_of_both_halves())
-            .filter_map(terminal_view)
+            .filter_map(Tab::item_view::<TerminalView>)
             .find(|view| view.read(cx).terminal() == terminal)
-    }
-}
-
-/// The terminal `tab` holds, if it holds one.
-fn terminal_view(tab: &Tab) -> Option<Entity<TerminalView>> {
-    match tab {
-        Tab::Item(item) => item.view().downcast().ok(),
-        Tab::File(_) => None,
     }
 }

@@ -9,6 +9,7 @@ mod half;
 mod half_view;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
+mod pages;
 mod run_logs;
 pub(super) mod split;
 mod tab_drag;
@@ -16,14 +17,14 @@ mod tab_menu;
 pub(super) mod tabs;
 mod terminals;
 
-use std::path::Path;
+use std::{path::PathBuf, sync::Arc};
 
 use components::ConfirmState;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
     prelude::*,
 };
-use model::{Document, FileKey, Load, Opened, Source};
+use model::{Changes, Document, FileKey, Load, Opened, Source};
 
 use self::{
     close_unsaved::UnsavedClose,
@@ -48,13 +49,16 @@ pub(crate) enum MainViewEvent {
     /// A file was picked to show: in a panel, by its tab, at a definition, or a step between
     /// conflicts.
     Picked(FileKey),
-    /// The file the half used last shows, or the symbol picked in it, changed.
+    /// The file the half used last shows, or that's read on its page, or the symbol picked in it
+    /// changed.
     SelectionChanged {
         file: Option<FileKey>,
         symbol: Option<usize>,
     },
     /// How files show was picked for the panel beside the main view, which keeps it.
     ModePicked(Mode),
+    /// Stage all of this uncommitted file, or unstage it once it's fully staged.
+    ToggleStaged(PathBuf),
 }
 
 pub(crate) struct MainView {
@@ -71,13 +75,15 @@ pub(crate) struct MainView {
     tab_menu: Popover<TabMenu>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
-    /// file, rather than showing the first change.
+    /// file, rather than showing the uncommitted changes.
     emptied: bool,
-    /// Whether the Changes panel shows beside it, which shows the first change once no tab is
-    /// left.
+    /// Whether the Changes panel shows beside it, which shows the uncommitted changes once no tab
+    /// is left.
     changes_shown: bool,
     /// How files show, as the panel beside the main view picked.
     mode: Mode,
+    /// The changes whose uncommitted files their page shows, or is reading.
+    followed: Arc<Changes>,
     /// The file and symbol last reported as selected.
     reported: (Option<FileKey>, Option<usize>),
     _subscriptions: [Subscription; 5],
@@ -121,14 +127,14 @@ impl MainView {
             emptied: false,
             changes_shown: false,
             mode: Mode::Plain,
+            followed: Arc::default(),
             reported: (None, None),
             _subscriptions,
         }
     }
 
     /// Follows what's read of the worktree and its project. Changes read after the view opened
-    /// select their first file while the Changes panel shows, as if they'd been there from the
-    /// start.
+    /// show while the Changes panel does, as if they'd been there from the start.
     fn follow_worktree(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         self.in_each_half(|this| {
@@ -137,14 +143,16 @@ impl MainView {
             }
             this.show_selected(cx);
         });
-        self.show_first_if_none(cx);
+        self.follow_uncommitted(cx);
+        self.show_changes_if_none(cx);
         cx.notify()
     }
 
-    /// Reports the file and symbol the half used last shows, whenever they're not what was last
-    /// reported.
+    /// Reports the file the half used last shows and the symbol picked in it, whenever they're not
+    /// what was last reported.
     fn report_selection(&mut self, cx: &mut Context<Self>) {
-        let shown = (self.selected().cloned(), self.half.selected_symbol);
+        let symbol = self.selected().and(self.half.selected_symbol);
+        let shown = (self.shown_file(cx), symbol);
         if shown != self.reported {
             self.reported = shown.clone();
             let (file, symbol) = shown;
@@ -153,12 +161,12 @@ impl MainView {
     }
 
     /// Follows the panel shown beside the main view: files show the way it picked, and the
-    /// Changes panel shows its first change once no tab is left.
+    /// Changes panel shows the uncommitted changes once no tab is left.
     pub(super) fn follow_panel(&mut self, changes_shown: bool, mode: Mode, cx: &mut Context<Self>) {
         self.changes_shown = changes_shown;
         self.mode = mode;
         self.show_mode(cx);
-        self.show_first_if_none(cx);
+        self.show_changes_if_none(cx);
         cx.notify();
     }
 
@@ -181,8 +189,8 @@ impl MainView {
         });
     }
 
-    /// Lets the first change show again after the user closed every tab, as picking the Changes
-    /// panel on the rail does.
+    /// Lets the uncommitted changes show again after the user closed every tab, as picking the
+    /// Changes panel on the rail does.
     pub(super) fn stop_being_emptied(&mut self) {
         self.emptied = false;
     }
@@ -194,20 +202,20 @@ impl MainView {
         cx.notify();
     }
 
-    /// Selects the first uncommitted file when no file is selected, as once a stash comes back.
-    pub(super) fn select_first_unless_selected(&mut self, cx: &mut Context<Self>) {
-        if self.selected().is_none() {
-            self.select_first(cx);
-            self.show_selected(cx);
+    /// Shows the uncommitted changes when no file shows, as once a stash comes back.
+    pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
+        if self.shown_file(cx).is_none() {
+            self.open_page(&Source::Uncommitted, cx);
         }
     }
 
-    /// Closes the tabs of the files from `commit`, which came off the branch.
+    /// Closes the page and the files from `commit`, which came off the branch.
     pub(super) fn close_commit_files(&mut self, commit: &Source, cx: &mut Context<Self>) {
         let undone =
             |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if &tab.key.source == commit);
         self.close_tabs(undone, cx);
-        self.show_first_if_none(cx);
+        self.close_page(commit, cx);
+        self.show_changes_if_none(cx);
         cx.notify();
     }
 
@@ -231,31 +239,16 @@ impl MainView {
         &self.half.editor
     }
 
-    fn select_first(&mut self, cx: &mut Context<Self>) {
-        let first = self
-            .worktree
-            .changes(cx)
-            .uncommitted
-            .first()
-            .map(|file| FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            });
-        if let Some(key) = first {
-            self.select(key, None, cx);
-        }
-    }
-
     /// The selected file, unless what's selected is a tab of another kind or nothing.
     pub(super) fn selected(&self) -> Option<&FileKey> {
         self.half.tabs.selected_file().map(|tab| &tab.key)
     }
 
-    /// The selected file's path, unless it's a commit's.
-    pub(crate) fn selected_uncommitted(&self) -> Option<&Path> {
-        self.selected()
+    /// The path of the file that shows, unless it's a commit's.
+    pub(crate) fn shown_uncommitted(&self, cx: &App) -> Option<PathBuf> {
+        self.shown_file(cx)
             .filter(|key| key.source == Source::Uncommitted)
-            .map(|key| key.path.as_path())
+            .map(|key| key.path)
     }
 
     /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end of the
@@ -440,11 +433,11 @@ impl MainView {
         cx.notify();
     }
 
-    /// Shows the first change once no tab is left, as after a commit took every open file,
+    /// Shows the uncommitted changes once no tab is left, as after a commit took every open file,
     /// unless the user closed them all or the panel isn't Changes.
-    fn show_first_if_none(&mut self, cx: &mut Context<Self>) {
+    fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         if self.changes_shown && self.half.tabs.selected().is_none() && !self.emptied {
-            self.select_first(cx);
+            self.open_page(&Source::Uncommitted, cx);
         }
     }
 
@@ -538,27 +531,7 @@ impl MainView {
             },
             cx,
         );
-        self.show_first_if_none(cx);
-    }
-
-    /// Shows `next`, the file picked to follow the discarded ones, then closes the discarded one
-    /// that showed. The outer none is for a selection the discard left alone.
-    pub(super) fn show_after_discard(
-        &mut self,
-        next: Option<Option<FileKey>>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(next) = next else {
-            return;
-        };
-        let discarded = self.selected().cloned();
-        // The next file shows first, so closing the discarded one doesn't go back to another.
-        if let Some(key) = next.filter(|key| self.worktree.changes(cx).find(key).is_some()) {
-            self.select(key, None, cx);
-        }
-        let shown = |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if Some(&tab.key) == discarded.as_ref());
-        self.close_tabs(shown, cx);
-        self.show_first_if_none(cx);
+        self.show_changes_if_none(cx);
     }
 
     /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
@@ -573,6 +546,7 @@ impl MainView {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.focus_page(window, cx);
         div()
             .flex()
             .flex_1()

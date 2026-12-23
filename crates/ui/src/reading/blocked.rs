@@ -25,7 +25,7 @@ impl ReadingView {
         let read = &self.files[file].file;
         let path = read.change.path.clone();
         let (tone, action, event) = match why {
-            NoLines::Failed => (Tone::Error, "Try again", ReadingEvent::ReadAgain(path)),
+            NoLines::Failed => (Tone::Error, "Try again", ReadingEvent::ReadAgain),
             NoLines::Conflicts(_) => (Tone::Warning, "Resolve", ReadingEvent::Open(path)),
             _ => return None,
         };

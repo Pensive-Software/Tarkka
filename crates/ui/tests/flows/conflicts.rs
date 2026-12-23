@@ -16,7 +16,8 @@ const OTHER: &str = "src/gui/layout.rs";
 fn merging(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::new(cx);
     app.user_settings(&format!("editor.conflict_layout = \"{layout}\"\n"));
-    let window = app.open_changes(HARBOR);
+    let mut window = app.open_changes(HARBOR);
+    window.click("row:layout.rs");
     (app, window)
 }
 

@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use model::{
-    Changes, Desktop, Document, Earlier, GitBackend as _, ProjectId, Projects, Repository, Runs,
+    Changes, Desktop, Earlier, FileKey, GitBackend as _, ProjectId, Projects, Repository, Runs,
     Source, Terminals, Trust, TrustedRepositories, Version,
     fixtures::{self, FakeGit, FakeLanguageServers, FakePty},
 };
@@ -104,21 +104,18 @@ impl App {
         self
     }
 
-    /// Opens the uncommitted file at `path` in `worktree` as a page of files does, which leaves
-    /// it out of its language server.
-    pub async fn open_for_a_page(&mut self, worktree: &str, path: &str) -> Entity<Document> {
-        let mut opening = self.projects.update(&mut self.cx, |projects, cx| {
-            let paths = [PathBuf::from(path)];
-            projects.open_files(Path::new(worktree), &Source::Uncommitted, paths, cx)
-        });
-        let opened = opening.remove(0).await;
-        opened.document().expect("the file has lines").clone()
-    }
-
-    /// The language server `document` is in.
-    pub fn language_server(&self, document: &Entity<Document>) -> Option<String> {
-        self.cx
-            .read(|cx| document.read(cx).language_server().map(str::to_owned))
+    /// The language server the uncommitted file at `path` in `worktree` is in, while something
+    /// has it open.
+    pub fn language_server(&mut self, worktree: &str, path: &str) -> Option<String> {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: path.into(),
+        };
+        self.projects.update(&mut self.cx, |projects, cx| {
+            let state = projects.worktree(Path::new(worktree), cx);
+            let document = state.read(cx).document(&key).expect("the file is open");
+            document.read(cx).language_server().map(str::to_owned)
+        })
     }
 
     /// Reads `source` as the user's settings file.
@@ -164,6 +161,15 @@ impl App {
         let mut window = self.open(project);
         window.activate();
         window.click("rail:Changes");
+        window
+    }
+
+    /// A window on `project` that the user is looking at, showing its Changes panel and the file
+    /// `name` in the editor, in the only tab.
+    pub fn open_editor(&mut self, project: ProjectId, name: &str) -> Window {
+        let mut window = self.open(project);
+        window.activate();
+        window.open_in_editor(name);
         window
     }
 

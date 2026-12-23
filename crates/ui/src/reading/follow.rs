@@ -71,17 +71,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Puts `read` in the place of the file with its path, as when that one was read again.
-    pub fn replace_file(&mut self, read: ReadFile, cx: &mut Context<Self>) {
-        let mut files = self.read_files();
-        let mut same = files.iter_mut();
-        if let Some(file) = same.find(|file| file.change.path == read.change.path) {
-            *file = read;
-            self.follow(files, cx);
-            cx.notify();
-        }
-    }
-
     /// Has the next frame follow the documents, all at once however many change before it.
     pub(super) fn document_changed(&mut self, _: Entity<Document>, cx: &mut Context<Self>) {
         self.following = true;
@@ -144,7 +133,7 @@ impl ReadingView {
                 if stays { past } else { Pixels::ZERO },
             ))
         };
-        let current_changed = current.as_ref().is_some_and(|spot| {
+        let current_changed = current.as_ref().is_none_or(|spot| {
             let file = followed.place(spot.file);
             file.is_none_or(|file| followed.moves(file).is_some())
         });

@@ -44,7 +44,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*, relative,
 };
-use model::{Document, ReviewThread, SyntaxViewport};
+use model::{Document, ReviewThread, Source, SyntaxViewport};
 use theme::{ActiveTheme, dp};
 
 use self::{
@@ -57,6 +57,7 @@ use self::{
     lines::Lines,
     loading::Loading,
     measure::Measured,
+    moving::Wanted,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
     writing::Writing,
@@ -128,22 +129,26 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Asks for these comments to be sent to the pull request.
 pub(crate) struct SendComments(pub Vec<CommentId>);
 
-/// What the page asks of what it's in.
+/// What the page asks of what it's in, or tells it.
 #[derive(Clone, Debug)]
 pub(crate) enum ReadingEvent {
     /// Stage all of a file, or unstage it once it's fully staged.
     ToggleStaged(PathBuf),
     /// Open a file on its own, to edit it or to resolve its conflicts.
     Open(PathBuf),
-    /// Read a file that failed again, for [`ReadingView::replace_file`].
-    ReadAgain(PathBuf),
-    /// Read all of them again, after none could be.
-    ReadAllAgain,
+    /// Read the files again, after some or all of them failed, for [`ReadingView::read`].
+    ReadAgain,
+    /// Another file is the one being read.
+    Moved,
+    /// A file's lines came on screen.
+    Shown(Entity<Document>),
 }
 
 pub(crate) struct ReadingView {
     subject: Subject,
     loading: Loading,
+    /// Waits for the files that take the place of the ones on the page.
+    incoming: Option<Task<()>>,
     /// Whether what it's in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
@@ -165,6 +170,8 @@ pub(crate) struct ReadingView {
     pinned: bool,
     /// Where to scroll once the page is laid out.
     pending: Option<Pixels>,
+    /// The file to go to once it's on the page and laid out.
+    wanted: Option<Wanted>,
     /// The row to keep at the top and how far past it the page is, once a file above it has other
     /// lines.
     held: Option<(usize, Pixels)>,
@@ -190,9 +197,6 @@ pub(crate) struct ReadingView {
     writing: Option<Writing>,
     dropped: Dropped,
     focus_handle: FocusHandle,
-    /// What a mock does once the page is laid out.
-    #[cfg(feature = "mocks")]
-    then: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     _find: Subscription,
 }
 
@@ -247,6 +251,7 @@ impl ReadingView {
             loading: Loading::Done {
                 after_spinner: false,
             },
+            incoming: None,
             listed_beside: false,
             list: FilesList::new(&paths),
             files,
@@ -259,6 +264,7 @@ impl ReadingView {
             put_away: None,
             pinned: true,
             pending: None,
+            wanted: None,
             held: None,
             scroll: SmoothScroll::new(),
             scrolled: Pixels::ZERO,
@@ -277,8 +283,6 @@ impl ReadingView {
             writing: None,
             dropped: Dropped::default(),
             focus_handle: cx.focus_handle(),
-            #[cfg(feature = "mocks")]
-            then: None,
             _find: typed,
         };
         view.pick_change(0);
@@ -289,6 +293,16 @@ impl ReadingView {
     pub fn listed_beside(mut self) -> Self {
         self.listed_beside = true;
         self
+    }
+
+    /// Where its files are from, unless that's a pull request.
+    pub fn source(&self) -> Option<Source> {
+        self.subject.source()
+    }
+
+    /// Whether it has comments that weren't sent.
+    pub fn has_unsent(&self) -> bool {
+        self.comments.unsent().next().is_some()
     }
 
     /// The path of the file being read.
@@ -378,15 +392,13 @@ impl Render for ReadingView {
         self.color_comments(cx);
         self.measure_cards(window, cx);
         self.measure(window, cx);
-        if let Some(scroll) = self.pending.filter(|_| self.scroll_ready()) {
-            self.pending = None;
-            self.scroll.jump_to(-scroll);
-        }
-        #[cfg(feature = "mocks")]
-        if self.scroll_ready()
-            && let Some(then) = self.then.take()
-        {
-            then(self, window, cx);
+        if self.scroll_ready() {
+            if let Some(scroll) = self.pending.take() {
+                self.scroll.jump_to(-scroll);
+            }
+            self.go_to_wanted(window, cx);
+        } else if self.measured.is_some() && (self.pending.is_some() || self.wanted.is_some()) {
+            draw_again(window);
         }
         self.track(window, cx);
         self.follow_writing(window, cx);

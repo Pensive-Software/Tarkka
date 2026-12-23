@@ -10,6 +10,9 @@ use theme::ActiveTheme as _;
 
 use super::{Key, px};
 
+/// How many frames an input gets to settle, for a view that asks for the next in every frame.
+const MOST_FRAMES: usize = 10;
+
 pub struct Window {
     cx: VisualTestContext,
     /// Whether input waits for what it starts, such as a Git call, before the next. The app's
@@ -96,9 +99,17 @@ impl Window {
         self.settle();
     }
 
-    /// Runs what the last input started, unless the app is acting before Git answers.
+    /// Runs what the last input started and draws the frames it asks for, unless the app is
+    /// acting before Git answers.
     fn settle(&mut self) {
-        if self.waits.get() {
+        if !self.waits.get() {
+            return;
+        }
+        self.cx.run_until_parked();
+        for _ in 0..MOST_FRAMES {
+            if (self.cx).update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+                break;
+            }
             self.cx.run_until_parked();
         }
     }
@@ -191,6 +202,24 @@ impl Window {
     /// has the file.
     pub fn shows_file(&mut self, name: &str) -> bool {
         self.shows(&format!("tab-shown:{name}")) && self.shows(&format!("editor:{name}"))
+    }
+
+    /// Whether the half used last shows the page of everything uncommitted, with the file `name`
+    /// the one being read.
+    pub fn shows_page_at(&mut self, name: &str) -> bool {
+        self.shows("tab-shown:Uncommitted") && self.shows(&format!("row-selected:{name}"))
+    }
+
+    /// Opens the file `name` in the editor from the Files panel, then goes back to the Changes
+    /// panel, where a click on a file shows its page instead.
+    pub fn open_in_editor(&mut self, name: &str) {
+        self.press(Key::FilterFiles);
+        self.type_text(name);
+        self.click(&format!("row:{name}"));
+        self.press(Key::FilterFiles);
+        self.press(Key::SelectAll);
+        self.press(Key::Backspace);
+        self.click("rail:Changes");
     }
 
     /// Clicks `selector` twice, quickly enough to be a double-click.
