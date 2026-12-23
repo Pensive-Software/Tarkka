@@ -56,6 +56,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                         .into_iter()
                         .find(|mock| mock.subject == "tooltip");
                     if let Some(tooltip) = tooltip {
+                        browser(tarkka, cx, |browser, cx| {
+                            browser.select_mock(&tooltip.id(), cx)
+                        });
                         tarkka.open_mock(tooltip, true, window, cx);
                     }
                 },

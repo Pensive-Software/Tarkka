@@ -1,9 +1,10 @@
 //! The window view mocks start from: Tarkka on the sample projects, set up as the app sets it up,
 //! at the size of a maximized window on a 1080p screen.
 
-use gpui::{AnyView, App, AppContext, Entity, Window};
+use gpui::{AnyElement, AnyView, App, AppContext, Context, Entity, Window, div, prelude::*};
 use mock::Mock;
 use model::{LanguageServerBackend, ProjectId, Projects, TrustedRepositories, fixtures};
+use theme::ActiveTheme;
 
 use crate::{project::Panel, root::Tarkka};
 
@@ -65,10 +66,34 @@ fn opened_with(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Tarkka> {
+    declare_settings(&projects, cx);
+    cx.new(|cx| Tarkka::new(projects, project, window, cx))
+}
+
+/// Declares every view's settings as the app does, with the branches of `projects` to pick from.
+pub(crate) fn declare_settings(projects: &Entity<Projects>, cx: &mut App) {
     crate::declare_settings(cx);
     crate::languages::declare_settings(&fixtures::FakeLanguageServers.providers(), cx);
     crate::project::base_branch::list_branches_unless_listed(projects.clone(), cx);
-    cx.new(|cx| Tarkka::new(projects, project, window, cx))
+}
+
+/// Draws one part of a window by itself, in the font and on the background a window gives it.
+pub(crate) fn alone(draw: impl Fn(&App) -> AnyElement + 'static, cx: &mut App) -> AnyView {
+    cx.new(|_| Alone(draw)).into()
+}
+
+struct Alone<F>(F);
+
+impl<F: Fn(&App) -> AnyElement + 'static> Render for Alone<F> {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div()
+            .size_full()
+            .bg(theme.colors.surface_app)
+            .text_color(theme.colors.text)
+            .font_family(theme.fonts.ui.clone())
+            .child((self.0)(cx))
+    }
 }
 
 fn on_changes(tarkka: Entity<Tarkka>, cx: &mut App) -> Entity<Tarkka> {
