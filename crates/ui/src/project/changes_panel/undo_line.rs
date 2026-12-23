@@ -82,7 +82,7 @@ impl ChangesPanel {
                             .flex_1()
                             .min_w_0()
                             .text_color(colors.text_muted)
-                            .child(FadeText::new(line.what)),
+                            .child(FadeText::new(line.what, |colors| colors.surface_panel)),
                     ),
             )
             .child(

@@ -101,9 +101,7 @@ impl ReadingView {
                     .min_w_0()
                     .text_color(colors.text_muted)
                     .children(
-                        (!narrow).then(|| {
-                            FadeText::new(place).background(|colors| colors.surface_raised)
-                        }),
+                        (!narrow).then(|| FadeText::new(place, |colors| colors.surface_raised)),
                     ),
             )
             .children(

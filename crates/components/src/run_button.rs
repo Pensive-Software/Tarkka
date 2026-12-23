@@ -10,6 +10,7 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{
     Callback, FadeText, Icon, IconName, Opened, Tone, callback,
+    hover::{TracksHover as _, hover_state},
     menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
 };
 
@@ -162,7 +163,9 @@ impl RenderOnce for RunButton {
                     let name = if choice.local { "Local" } else { "Project" };
                     rows.push(menu_section(name, cx));
                 }
-                let hovered = opened.highlighted == Some(index);
+                let id = ElementId::from(("run-choice", index));
+                let pointed = hover_state(&id, window, cx);
+                let hovered = opened.highlighted == Some(index) || *pointed.read(cx);
                 let leading = if self.selected == Some(index) {
                     Leading::Check
                 } else {
@@ -170,7 +173,8 @@ impl RenderOnce for RunButton {
                 };
                 let name = choice.name.clone();
                 rows.push(
-                    menu_row(index, leading, hovered, cx)
+                    menu_row(id, leading, hovered, cx)
+                        .track_hover(pointed)
                         .debug_selector(move || format!("run-config:{name}"))
                         .child(div().flex_none().child(choice.name))
                         .child(
@@ -180,11 +184,13 @@ impl RenderOnce for RunButton {
                                 .font_family(cx.theme().fonts.code.clone())
                                 .typeset(cx.density().small)
                                 .text_color(cx.theme().colors.text_faint)
-                                .child(FadeText::new(choice.command).background(if hovered {
-                                    |colors| colors.surface_selected
-                                } else {
-                                    |colors| colors.surface_raised
-                                })),
+                                .child(FadeText::new(
+                                    choice.command,
+                                    match hovered {
+                                        true => |colors| colors.surface_selected,
+                                        false => |colors| colors.surface_raised,
+                                    },
+                                )),
                         )
                         .on_click(pick(
                             RunAction::Choose(index),
@@ -211,7 +217,7 @@ impl RenderOnce for RunButton {
                 ))
                 .into_any_element(),
             );
-            menu(rows, opened.focus, self.on_close.clone(), cx)
+            menu(rows, opened.focus, self.on_close.clone(), cx).into_any_element()
         });
         let theme = cx.theme();
         let colors = &theme.colors;

@@ -55,7 +55,9 @@ impl ReadingView {
             .child(
                 div()
                     .min_w_0()
-                    .child(FadeText::new(self.subject.title()).background(|c| c.surface_app)),
+                    .child(FadeText::new(self.subject.title(), |colors| {
+                        colors.surface_app
+                    })),
             )
             .children(about)
     }

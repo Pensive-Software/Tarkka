@@ -11,7 +11,10 @@ use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, ThemeColors, Typeset
 
 use self::highlight::row_fill;
 pub use self::highlight::{FileNavHighlight, NavPlace};
-use crate::{Callback, DiffStat, FadeText, FileIcon, Icon, IconName, callback};
+use crate::{
+    Callback, DiffStat, FadeText, FileIcon, Icon, IconName, callback,
+    hover::{TracksHover as _, hover_state},
+};
 
 /// Where the outermost guide runs, from a row's left edge, as in the settings list.
 const GUIDE: Dp = dp(10.);
@@ -19,8 +22,6 @@ const GUIDE: Dp = dp(10.);
 const LEVEL: Dp = dp(12.);
 /// From a level's guide to what's on it.
 const LEAD: Dp = dp(10.);
-/// Groups a row with its fill, which shows while the pointer is anywhere on the row.
-const ROW: &str = "file-nav-row";
 
 /// Where the guide of level `depth` runs. The first level is a folder's arrow in from the edge.
 fn guide(depth: usize) -> Dp {
@@ -193,6 +194,7 @@ fn label(
     name: SharedString,
     folder: Option<SharedString>,
     deleted: bool,
+    background: ColorRole,
     colors: &ThemeColors,
 ) -> FadeText {
     let name_end = name.len();
@@ -216,11 +218,13 @@ fn label(
         deleted.then_some((0..name_end, crossed)),
         (end > name_end).then_some((name_end..end, faint)),
     ];
-    FadeText::new(text).highlights(highlights.into_iter().flatten())
+    FadeText::new(text, background).highlights(highlights.into_iter().flatten())
 }
 
 impl RenderOnce for FileNavRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hovered = hover_state(&self.id, window, cx);
+        let over = self.hovered || *hovered.read(cx);
         let colors = &cx.theme().colors;
         let density = cx.density();
         let small = |icon| {
@@ -237,9 +241,10 @@ impl RenderOnce for FileNavRow {
         // An open folder leaves the highlight to the row in it that's current.
         let highlighted =
             self.filled || (self.current && !matches!(self.kind, Kind::Folder { open: true, .. }));
-        let background: ColorRole = match highlighted {
-            true => |colors| colors.surface_selected,
-            false => |colors| colors.surface_panel,
+        let background: ColorRole = match (highlighted, over) {
+            (true, _) => |colors| colors.surface_selected,
+            (_, true) => |colors| colors.surface_raised,
+            _ => |colors| colors.surface_panel,
         };
         let (leading, deleted, color): (AnyElement, _, _) = match &self.kind {
             Kind::Folder { open, .. } => {
@@ -307,7 +312,7 @@ impl RenderOnce for FileNavRow {
         let current = self.current;
         div()
             .id(self.id)
-            .group(ROW)
+            .track_hover(hovered)
             .debug_selector(move || match current {
                 true => format!("nav-current:{named}"),
                 false => format!("nav:{named}"),
@@ -328,10 +333,7 @@ impl RenderOnce for FileNavRow {
                 row_fill(density)
                     .h_full()
                     .when(self.filled, |fill| fill.bg(colors.surface_selected))
-                    .when(!highlighted, |fill| {
-                        fill.when(self.hovered, |fill| fill.bg(colors.surface_raised))
-                            .group_hover(ROW, |fill| fill.bg(colors.surface_raised))
-                    }),
+                    .when(over && !highlighted, |fill| fill.bg(colors.surface_raised)),
             )
             .children(
                 self.folder
@@ -341,12 +343,13 @@ impl RenderOnce for FileNavRow {
                     .flatten(),
             )
             .child(leading)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(label(self.name, self.folder, deleted, colors).background(background)),
-            )
+            .child(div().flex_1().min_w_0().child(label(
+                self.name,
+                self.folder,
+                deleted,
+                background,
+                colors,
+            )))
             .children(comments)
             .child(trailing)
             .when_some(self.on_click, |row, handler| {
@@ -372,7 +375,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             folder("docs", 0, false, 1, 1),
             folder("holds", 0, true, 1, 5).current(true),
             file("mod.rs", 1).lines(4, 1).read(true),
-            file("keeper.rs", 1).lines(162, 0).hovered(true),
+            file("keeper.rs", 1).lines(162, 0),
             folder("rules", 1, true, 0, 3).current(true),
             file("late_train.rs", 2)
                 .lines(83, 263)
@@ -381,7 +384,8 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             file("old_rules.rs", 2).lines(0, 64).deleted(true),
             file("a_rule_with_a_long_name.rs", 2)
                 .lines(12, 3)
-                .comments(1),
+                .comments(1)
+                .hovered(true),
             folder("sailing", 0, false, 3, 12).comments(2),
         ];
         [FileNavHighlight::fill(at).into_any_element()]

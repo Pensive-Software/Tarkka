@@ -41,7 +41,7 @@ pub(super) fn named(
                 .size(IconSize::Medium)
                 .color(muted),
         )
-        .child(FadeText::new(alt).background(|colors| colors.surface_panel))
+        .child(FadeText::new(alt, |colors| colors.surface_panel))
 }
 
 /// What to call an image that says it shows `alt`.

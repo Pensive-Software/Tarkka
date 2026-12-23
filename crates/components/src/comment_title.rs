@@ -76,7 +76,12 @@ impl RenderOnce for CommentTitle {
                 .bg(colors.surface_panel)
                 .child(FileIcon::file(&name))
                 .child(div().flex_none().text_color(colors.text_strong).child(name))
-                .child(div().flex_1().min_w_0().child(FadeText::new(folder)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(FadeText::new(folder, |colors| colors.surface_panel)),
+                )
                 .child(self.count.to_string()),
             TitleKind::Resolved { open, on_click } => title
                 .debug_selector(|| "resolved-comments".into())

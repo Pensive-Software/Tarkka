@@ -47,11 +47,8 @@ impl ChangesPanel {
                     .typeset(density.small)
                     .text_color(colors.text_faint)
                     .children(changes.base.as_ref().map(|base| {
-                        FadeText::new(format!(
-                            "{} ahead of {}",
-                            changes.ahead_of_base(),
-                            base.branch
-                        ))
+                        let ahead = format!("{} ahead of {}", changes.ahead_of_base(), base.branch);
+                        FadeText::new(ahead, |colors| colors.surface_panel)
                     })),
             )
             .child(
@@ -349,7 +346,7 @@ pub(super) fn unfinished_strip(
         ),
     };
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
-    let faded = |text: SharedString| FadeText::new(text).background(|colors| colors.surface_raised);
+    let faded = |text: SharedString| FadeText::new(text, |colors| colors.surface_raised);
     div()
         .flex()
         .flex_col()

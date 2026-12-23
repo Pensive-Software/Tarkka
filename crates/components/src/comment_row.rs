@@ -9,6 +9,7 @@ use crate::{
     Callback, Checkbox, OnClick as _, Part, Said, callback, child_id,
     comment_card::{edge, turns},
     comment_text::{SaidInFull, replies},
+    hover::{TracksHover as _, hover_state},
 };
 
 /// Between the tick and what was said.
@@ -100,7 +101,7 @@ impl CommentRow {
 
 impl RenderOnce for CommentRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hovered = window.use_keyed_state(child_id(&self.id, "hovered"), cx, |_, _| false);
+        let hovered = hover_state(&self.id, window, cx);
         let colors = &cx.theme().colors;
         let density = cx.density();
         let open = self.detail.is_some();
@@ -190,12 +191,7 @@ impl RenderOnce for CommentRow {
             .typeset(density.body)
             .whitespace_nowrap()
             .bg(background(colors))
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                })
-            })
+            .track_hover(hovered)
             .when(open, |row| {
                 row.border_y_1().border_color(colors.border).pb_3()
             })

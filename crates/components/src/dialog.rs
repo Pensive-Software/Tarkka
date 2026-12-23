@@ -73,7 +73,7 @@ pub(crate) fn dialog(
                                 .font_family(theme.fonts.code.clone())
                                 .typeset(density.small)
                                 .text_color(colors.text_faint)
-                                .child(FadeText::new(subject)),
+                                .child(FadeText::new(subject, |colors| colors.surface_panel)),
                         ),
                 ),
         )
