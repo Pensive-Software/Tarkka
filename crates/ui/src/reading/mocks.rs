@@ -11,7 +11,7 @@ use theme::DensityPreset;
 
 use super::{
     AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendComments, ShowKeys, StepBack,
-    StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind,
+    StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind, loading::Loading,
 };
 use crate::mock_window;
 
@@ -21,12 +21,34 @@ fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
         .map(|file| ReadFile {
             change: file.change,
             document: Some(file.document),
+            failed: None,
         })
         .collect()
 }
 
 /// What happens once the page is laid out.
 type Then = fn(&mut ReadingView, &mut Window, &mut Context<ReadingView>);
+
+/// What mocks of the windows the view is in need of it.
+impl ReadingView {
+    pub(crate) fn once_laid_out(&mut self, then: Then) {
+        self.then = Some(then);
+    }
+
+    /// Goes to the file named `name`.
+    pub(crate) fn show_file(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut files = self.files.iter();
+        if let Some(file) = files.position(|file| file.file.change.name() == name) {
+            self.go_to_file(file, window, cx);
+        }
+    }
+
+    /// Shows the spinner without the wait before it.
+    pub(crate) fn show_spinner(&mut self, cx: &mut Context<Self>) {
+        self.loading = Loading::Slow;
+        cx.notify();
+    }
+}
 
 fn open(
     subject: Subject,

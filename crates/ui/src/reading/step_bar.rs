@@ -7,7 +7,8 @@ use theme::{Density, Dp, dp};
 
 use super::{
     Dismiss, FindFile, GoToLines, PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView,
-    ShowKeys, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment, steps::Next,
+    ShowKeys, StageFile, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment,
+    steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -60,9 +61,10 @@ impl ReadingView {
             }
         };
         let keys = |action: &dyn Action| shortcut(action, cx);
+        let narrow = self.is_narrow(window);
         let bar = StepBar::new(
             "step-bar",
-            Step::new("Back", keys(&StepBack)).enabled(back),
+            Step::new("Back", keys(&StepBack).filter(|_| !narrow)).enabled(back),
             Step::new(label, keys(&StepForward).filter(|_| more)).enabled(more),
             count,
         )
@@ -86,39 +88,47 @@ impl ReadingView {
             .flex_col()
             .items_center()
             .gap_2()
-            .children(
-                self.keys_open
-                    .then(|| key_list(self.comment_list.is_open(), cx)),
-            )
+            .children(self.keys_open.then(|| self.key_list(cx)))
             .child(bar)
     }
 }
 
-/// Every key of the page, or of the list of `comments` over it, as the keymap has them.
-fn key_list(comments: bool, cx: &App) -> KeyList {
-    let rows: &[(&str, &[&dyn Action])] = match comments {
-        true => &[
-            ("Next comment", &[&StepForward]),
-            ("Back", &[&StepBack]),
-            ("Tick it or clear it", &[&ToggleIncluded]),
-            ("Go to its lines", &[&GoToLines]),
-            ("Undo deleting one", &[&UndoDrop]),
-            ("Close the comments", &[&Dismiss]),
-        ],
-        false => &[
-            ("Next change, or the rest of a long one", &[&StepForward]),
-            ("Back", &[&StepBack]),
-            ("Pick a line", &[&PickUp, &PickDown]),
-            ("Pick several lines", &[&PickMoreUp, &PickMoreDown]),
-            ("Comment on them", &[&WriteComment]),
-            ("Undo discarding a comment", &[&UndoDrop]),
-            ("Find a file", &[&FindFile]),
-            ("Close what's open", &[&Dismiss]),
-            ("This list", &[&ShowKeys]),
-        ],
-    };
-    KeyList::new(rows.iter().map(|(label, actions)| {
-        let keys = actions.iter().filter_map(|action| shortcut(*action, cx));
-        ((*label).into(), keys.collect())
-    }))
+impl ReadingView {
+    /// Every key of the page, or of the list of comments while it's over it, as the keymap has them.
+    fn key_list(&self, cx: &App) -> KeyList {
+        let finds = !self.listed_beside;
+        let stages = self.subject.is_uncommitted();
+        // Whether each one does something here, what it does and the actions it runs.
+        let rows: &[(bool, &'static str, &[&dyn Action])] = match self.comment_list.is_open() {
+            true => &[
+                (true, "Next comment", &[&StepForward]),
+                (true, "Back", &[&StepBack]),
+                (true, "Tick it or clear it", &[&ToggleIncluded]),
+                (true, "Go to its lines", &[&GoToLines]),
+                (true, "Undo deleting one", &[&UndoDrop]),
+                (true, "Close the comments", &[&Dismiss]),
+            ],
+            false => &[
+                (
+                    true,
+                    "Next change, or the rest of a long one",
+                    &[&StepForward],
+                ),
+                (true, "Back", &[&StepBack]),
+                (stages, "Stage the file, or unstage it", &[&StageFile]),
+                (true, "Pick a line", &[&PickUp, &PickDown]),
+                (true, "Pick several lines", &[&PickMoreUp, &PickMoreDown]),
+                (true, "Comment on them", &[&WriteComment]),
+                (true, "Undo discarding a comment", &[&UndoDrop]),
+                (finds, "Find a file", &[&FindFile]),
+                (true, "Close what's open", &[&Dismiss]),
+                (true, "This list", &[&ShowKeys]),
+            ],
+        };
+        let rows = rows.iter().filter(|(shows, ..)| *shows);
+        KeyList::new(rows.map(|(_, label, actions)| {
+            let keys = actions.iter().filter_map(|action| shortcut(*action, cx));
+            ((*label).into(), keys.collect())
+        }))
+    }
 }

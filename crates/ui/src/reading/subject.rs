@@ -16,6 +16,10 @@ impl Subject {
         }
     }
 
+    pub fn is_uncommitted(&self) -> bool {
+        *self == Subject::Uncommitted
+    }
+
     /// Its number, if comments can be sent to it.
     pub fn number(&self) -> Option<usize> {
         match self {

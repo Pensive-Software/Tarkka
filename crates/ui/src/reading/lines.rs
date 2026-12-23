@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, ops::Range};
 
+use gpui::SharedString;
 use model::DiffLine;
 
 use crate::editor;
@@ -85,16 +86,29 @@ pub(super) enum NoLines {
     Empty,
     /// Something else about it changed, such as whether it can be run.
     Same,
+    /// Its versions couldn't be read.
+    Failed,
+    /// This many conflicts come before its changes, or none when a side deleted the file.
+    Conflicts(usize),
 }
 
 impl NoLines {
+    /// Whether it has lines to read once something is done about it.
+    pub fn blocks(self) -> bool {
+        matches!(self, Self::Failed | Self::Conflicts(_))
+    }
+
     /// For its place on the page.
-    pub fn sentence(self) -> &'static str {
+    pub fn sentence(self) -> SharedString {
         match self {
-            Self::Binary => "Binary file",
-            Self::Moved => "Moved, with no lines changed",
-            Self::Empty => "Empty file",
-            Self::Same => "No lines changed",
+            Self::Binary => "Binary file".into(),
+            Self::Moved => "Moved, with no lines changed".into(),
+            Self::Empty => "Empty file".into(),
+            Self::Same => "No lines changed".into(),
+            Self::Failed => "Couldn't read it".into(),
+            Self::Conflicts(0) => "A conflict to resolve first".into(),
+            Self::Conflicts(1) => "1 conflict to resolve first".into(),
+            Self::Conflicts(count) => format!("{count} conflicts to resolve first").into(),
         }
     }
 
@@ -105,6 +119,8 @@ impl NoLines {
             Self::Moved => "Moved",
             Self::Empty => "Empty",
             Self::Same => "No lines",
+            Self::Failed => "Not read",
+            Self::Conflicts(_) => "Conflicts",
         }
     }
 }

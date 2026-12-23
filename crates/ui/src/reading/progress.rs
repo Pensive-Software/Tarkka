@@ -1,5 +1,7 @@
 //! Which changed lines have been read, in each file and on the whole page.
 
+use std::ops::Range;
+
 use super::lines::Lines;
 
 #[derive(Default)]
@@ -26,6 +28,14 @@ impl Progress {
             self.files[file] += 1;
             self.done += 1;
         }
+    }
+
+    /// Forgets what was read of `file`, whose lines were `before` among all of them and are now
+    /// `count` others.
+    pub fn start_over(&mut self, file: usize, before: Range<usize>, count: usize) {
+        let forgotten = self.read.splice(before, std::iter::repeat_n(false, count));
+        self.done -= forgotten.filter(|read| *read).count();
+        self.files[file] = 0;
     }
 
     pub fn is_read(&self, file: usize, lines: &Lines) -> bool {

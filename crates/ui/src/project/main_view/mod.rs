@@ -492,7 +492,11 @@ impl MainView {
 
     /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
     /// it has one.
-    fn open_tab<T: TabItem>(&mut self, item: Entity<T>, cx: &mut Context<Self>) {
+    pub(in crate::project) fn open_tab<T: TabItem>(
+        &mut self,
+        item: Entity<T>,
+        cx: &mut Context<Self>,
+    ) {
         self.emptied = false;
         self.use_half_with(&TabId::Item(item.entity_id()));
         match self.half.tabs.position(&TabId::Item(item.entity_id())) {

@@ -112,7 +112,8 @@ impl MainView {
             }
             Tab::Item(item) => components::Tab::new(item.label(cx))
                 .leading(Icon::new(item.icon(cx)).size(IconSize::Medium))
-                .unsaved(item.unsaved(cx)),
+                .unsaved(item.unsaved(cx))
+                .when_some(item.sha(cx), components::Tab::sha),
         });
         let editor = self.half.editor.clone();
         let ids: Vec<TabId> = self.half.tabs.iter().map(Tab::id).collect();

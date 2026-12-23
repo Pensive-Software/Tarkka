@@ -92,7 +92,7 @@ pub(super) fn file_rows(
 
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged.
-    fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
+    pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(staging) = self
             .worktree
             .changes(cx)

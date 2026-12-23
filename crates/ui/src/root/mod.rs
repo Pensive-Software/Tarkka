@@ -15,15 +15,12 @@ mod terminal_button;
 mod tests;
 pub(crate) mod window;
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
-use components::{Animate, Spinner, TitleBar, TitleBarProject, TrustDialog};
+use components::{Spinner, TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
-    Animation, AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton,
-    PathPromptOptions, SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
+    SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -49,6 +46,7 @@ use crate::{
     rail_gear::GearClicked,
     settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
+    slow_load::{SLOW, SPINNER, fade_in},
     ticking::Ticking,
     view_callback,
     window_frame::{draws_window_controls, window_frame},
@@ -148,13 +146,6 @@ pub struct Tarkka {
     _subscription: Subscription,
 }
 
-/// How long the first window waits before it shows a spinner.
-const SLOW_LAUNCH: Duration = Duration::from_millis(300);
-/// Half the landing screen's logo.
-const LAUNCH_SPINNER: Dp = dp(32.);
-/// How long the first window's content and spinner take to fade in.
-const FADE_IN: Duration = Duration::from_millis(150);
-
 impl Tarkka {
     /// A window on `project`, or the landing screen when it's `None`.
     pub fn new(
@@ -183,7 +174,7 @@ impl Tarkka {
         tarkka.screen = Screen::Launching(Launch::Waiting);
         window.focus(&tarkka.focus_handle, cx);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLOW_LAUNCH).await;
+            cx.background_executor().timer(SLOW).await;
             this.update(cx, |this, cx| {
                 if let Screen::Launching(launch @ Launch::Waiting) = &mut this.screen {
                     *launch = Launch::Slow;
@@ -1049,7 +1040,7 @@ impl Tarkka {
             .items_center()
             .justify_center()
             .child(fade_in(
-                div().child(Spinner::new("launch-spinner").exact_size(LAUNCH_SPINNER)),
+                div().child(Spinner::new("launch-spinner").exact_size(SPINNER)),
                 "launch-spinner-fade",
             ))
     }
@@ -1084,13 +1075,6 @@ impl Tarkka {
                     })),
             )
     }
-}
-
-/// `element` fading in from clear the first time it draws.
-fn fade_in<E: Styled + IntoElement + 'static>(element: E, id: &'static str) -> impl IntoElement {
-    element.animate(id, Animation::new(FADE_IN), |element, delta| {
-        element.opacity(delta)
-    })
 }
 
 /// The palette's height. A shorter window shrinks it.

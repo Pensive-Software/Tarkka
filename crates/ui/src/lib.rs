@@ -41,6 +41,7 @@ mod search_field;
 mod setting_control;
 mod settings;
 mod shortcut;
+mod slow_load;
 mod syntax_role;
 mod terminal;
 #[cfg(test)]
