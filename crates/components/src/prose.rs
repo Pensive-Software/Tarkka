@@ -1,4 +1,4 @@
-//! Text with styles, code and links in it, which wraps.
+//! Text with styles, code and links in it, which wraps or stays on one line.
 
 use std::{cell::Cell, ops::Range, rc::Rc};
 
@@ -21,6 +21,7 @@ const CODE_Y: Dp = dp(2.);
 pub(crate) struct Prose {
     id: ElementId,
     text: Text,
+    on_one_line: bool,
 }
 
 impl Prose {
@@ -28,7 +29,14 @@ impl Prose {
         Self {
             id: id.into(),
             text: spaced(text),
+            on_one_line: false,
         }
+    }
+
+    /// Keeps it on one line, with links that only look like them.
+    pub fn on_one_line(mut self) -> Self {
+        self.on_one_line = true;
+        self
     }
 }
 
@@ -47,7 +55,7 @@ impl RenderOnce for Prose {
             .spans
             .into_iter()
             .filter_map(|span| match span.link {
-                Some(Link::Address(address)) => Some((span.range, address)),
+                Some(Link::Address(address)) if !self.on_one_line => Some((span.range, address)),
                 _ => None,
             });
         let addresses: Vec<_> = addresses.collect();
@@ -71,7 +79,11 @@ impl RenderOnce for Prose {
         div()
             .relative()
             .min_w_0()
-            .whitespace_normal()
+            .when_else(
+                self.on_one_line,
+                |line| line.whitespace_nowrap(),
+                |text| text.whitespace_normal(),
+            )
             .children(code)
             .child(styled)
             .children(links)

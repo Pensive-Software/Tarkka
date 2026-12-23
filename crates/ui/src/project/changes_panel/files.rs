@@ -6,7 +6,9 @@ use std::{
     time::Duration,
 };
 
-use components::{DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip};
+use components::{
+    COPIED_FOR, DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip,
+};
 use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Window, div, prelude::*};
 use model::{FileChange, FileStatus, Staging, SymbolKind};
 use theme::{ActiveTheme, ColorRole, IconSize};
@@ -22,8 +24,6 @@ use crate::{
 
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-/// How long the tooltip says the path was copied before showing the path again.
-const COPIED_FOR: Duration = Duration::from_secs(1);
 
 /// One row of a list of changed files in the current layout.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

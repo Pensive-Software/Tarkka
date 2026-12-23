@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use gpui::{
     App, Bounds, HighlightStyle, Hsla, Pixels, SharedString, StyledText, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, size,
+    linear_color_stop, linear_gradient, point, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, dp};
 
@@ -99,10 +99,12 @@ pub fn fade_cut(background: ColorRole, cx: &App) -> impl IntoElement + use<> {
     .inset_0()
 }
 
-/// Which edge of a box text runs past.
+/// Which edge of a box what's in it runs past.
+#[derive(Clone, Copy)]
 pub(crate) enum Edge {
     Start,
     End,
+    Bottom,
 }
 
 /// Paints `background` over the last stretch of `bounds` toward `edge`, from clear to solid.
@@ -112,13 +114,28 @@ pub(crate) fn paint_fade(
     background: Hsla,
     window: &mut Window,
 ) {
-    let width = FADE.to_pixels(window.rem_size()).min(bounds.size.width);
-    let (left, angle) = match edge {
-        Edge::Start => (bounds.left(), 270.),
-        Edge::End => (bounds.right() - width, 90.),
+    let fade = FADE.to_pixels(window.rem_size());
+    let Bounds { origin, size } = bounds;
+    let width = fade.min(size.width);
+    let (from, size, angle) = match edge {
+        Edge::Start => (origin, gpui::size(width, size.height), 270.),
+        Edge::End => (
+            point(bounds.right() - width, bounds.top()),
+            gpui::size(width, size.height),
+            90.,
+        ),
+        // Lines are taller than letters are wide, so they take longer to go.
+        Edge::Bottom => {
+            let height = (fade * 2.).min(size.height);
+            (
+                point(bounds.left(), bounds.bottom() - height),
+                gpui::size(size.width, height),
+                180.,
+            )
+        }
     };
     window.paint_quad(fill(
-        Bounds::new(point(left, bounds.top()), size(width, bounds.size.height)),
+        Bounds::new(from, size),
         linear_gradient(
             angle,
             linear_color_stop(theme::faded(background, 0.), 0.),

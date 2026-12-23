@@ -17,7 +17,7 @@ use crate::editor::{self, Wrap, code_style, line_rows};
 /// What the height of every row follows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Measured {
-    width: Pixels,
+    pub width: Pixels,
     rem: Pixels,
     line_height: Dp,
     text_size: Dp,
@@ -82,21 +82,26 @@ pub(super) fn header_height(density: &Density) -> Dp {
 }
 
 impl ReadingView {
-    /// Works out where every row is, when something that changes their heights has.
-    pub(super) fn measure(&mut self, window: &Window, cx: &Context<Self>) {
-        let Some(bounds) = self.bounds.get() else {
-            return;
-        };
+    /// What the page's rows are measured by, once it's been painted.
+    pub(super) fn measurements(&self, window: &Window, cx: &App) -> Option<Measured> {
         let density = cx.density();
-        let rem = window.rem_size();
-        let measured = Measured {
-            width: bounds.size.width,
-            rem,
+        Some(Measured {
+            width: self.bounds.get()?.size.width,
+            rem: window.rem_size(),
             line_height: density.code.line_height,
             text_size: density.code.size,
             row_height: density.row_height,
             wrap: Wrap::of(settings::Scope::Everywhere, cx),
+        })
+    }
+
+    /// Works out where every row is, when something that changes their heights has.
+    pub(super) fn measure(&mut self, window: &Window, cx: &Context<Self>) {
+        let Some(measured) = self.measurements(window, cx) else {
+            return;
         };
+        let Measured { width, rem, .. } = measured;
+        let density = cx.density();
         if self.measured == Some(measured) {
             return;
         }
@@ -119,7 +124,7 @@ impl ReadingView {
             .width;
         let wrapping = measured.wrap.map(|wrap| Wrapping {
             wrap,
-            width: bounds.size.width - DiffRow::CONTENT_START.to_pixels(rem),
+            width: width - DiffRow::CONTENT_START.to_pixels(rem),
             column,
             tab,
             style,
@@ -131,9 +136,7 @@ impl ReadingView {
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
             RowKind::Note(_) => line,
-            RowKind::Comment(id) => self.comment_card(*id, cx).map_or(Pixels::ZERO, |card| {
-                card.height(bounds.size.width, window, cx)
-            }),
+            RowKind::Comment(id) => self.card_heights.get(*id).unwrap_or_default(),
             RowKind::Writing => CommentBox::height(density).to_pixels(rem),
             RowKind::Code(editor::Row::Fold { .. }) => fold,
             RowKind::Code(code) => {

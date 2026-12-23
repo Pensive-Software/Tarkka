@@ -1,6 +1,6 @@
 //! A block of code in markdown, and a change someone suggests to the lines they're commenting on.
 
-use std::{ops::Range, time::Duration};
+use std::ops::Range;
 
 use gpui::{
     AnyElement, App, ClipboardItem, ElementId, HighlightStyle, SharedString, StyledText, Window,
@@ -9,10 +9,9 @@ use gpui::{
 use theme::{ActiveTheme, SyntaxRole, ThemeColors, Typeset, dp};
 
 use super::Drawing;
-use crate::{DiffRow, IconButton, IconName, LineKind, Tone, child_id, scroll_box::ScrollBox};
-
-/// How long a copy button says it copied.
-const COPIED: Duration = Duration::from_millis(1500);
+use crate::{
+    COPIED_FOR, DiffRow, IconButton, IconName, LineKind, Tone, child_id, scroll_box::ScrollBox,
+};
 
 /// The parts of some code that have a color, in order and apart.
 pub type Colored = Vec<(Range<usize>, SyntaxRole)>;
@@ -166,7 +165,7 @@ impl RenderOnce for CopyButton {
                         copied.update(cx, |copied, cx| {
                             // Replacing the last one keeps its end from cutting this one short.
                             *copied = Some(cx.spawn(async move |copied, cx| {
-                                cx.background_executor().timer(COPIED).await;
+                                cx.background_executor().timer(COPIED_FOR).await;
                                 copied
                                     .update(cx, |copied, cx| {
                                         *copied = None;

@@ -29,18 +29,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) -> Div {
         let id = comment.id;
-        let copied = self.has_copied(Copying::Open);
-        let copy = Button::new(
-            "copy-comment",
-            if copied {
-                "Copied"
-            } else {
-                "Copy this as prompt"
-            },
-        )
-        .on_click(view_callback(cx, |this: &mut Self, _, cx| {
-            this.copy(Copying::Open, cx)
-        }));
+        let copy = self.copy_button(Copying::Open, "Copy this as prompt", cx);
         let go = comment.lines().map(|_| {
             Button::new("go-to-lines", "Go to line")
                 .when_some(shortcut(&GoToLines, cx), Button::shortcut)

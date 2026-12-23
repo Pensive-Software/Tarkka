@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use components::{CommentRow, CommentTitle, Said, SmoothScroll, draw_again};
+use components::{CommentRow, CommentTitle, SmoothScroll, draw_again};
 use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*};
 use theme::{Density, dp};
 
@@ -17,7 +17,7 @@ use super::{
     },
     CommentsList,
 };
-use crate::view_callback;
+use crate::{view_callback, view_callback_with};
 
 const REVEAL: Duration = Duration::from_millis(150);
 
@@ -229,11 +229,15 @@ impl ReadingView {
                 .and_then(|rows| numbers(&self.lines, rows))
                 .unwrap_or_else(|| "Removed".into()),
         };
-        let said: Vec<Said> = comment.said().collect();
-        let row = CommentRow::new(("listed-comment", id), said, place)
+        let width = self.comments_width(window)?;
+        let row = CommentRow::new(("listed-comment", id), comment.said(), place, width)
             .named(!comment.unsent)
             .included(comment.included)
             .stripe(stripe)
+            .on_turn(view_callback_with(
+                cx,
+                move |this: &mut Self, part, _, cx| this.turn_part(id, part, cx),
+            ))
             .on_include(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.include(id, cx)
             }))

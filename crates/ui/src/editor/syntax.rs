@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use gpui::{App, Entity, Hsla, WeakEntity};
-use model::{ConflictSide, Document, DocumentSide, SyntaxViewport, TokenRole, TokenSpan};
+use model::{ConflictSide, Document, DocumentSide, SyntaxViewport, TokenSpan};
 use theme::SyntaxColors;
 
 use super::{Editor, Row, display_line::local_range};
-use crate::text_editing::movement::line_bytes;
+use crate::{syntax_role::syntax_role, text_editing::movement::line_bytes};
 
 // Keep nearby rows colored while scrolling a few lines at a time.
 const PREFETCH_ROWS: usize = 8;
@@ -209,34 +209,7 @@ pub(super) fn foregrounds(
         .filter_map(|span| {
             Some((
                 local_range(text, start, &span.bytes())?,
-                match span.role() {
-                    TokenRole::Keyword => syntax.keyword,
-                    TokenRole::String => syntax.string,
-                    TokenRole::Number => syntax.number,
-                    TokenRole::Comment => syntax.comment,
-                    TokenRole::Type => syntax.r#type,
-                    TokenRole::AbstractClass => syntax.abstract_class,
-                    TokenRole::Interface => syntax.interface,
-                    TokenRole::Enum => syntax.r#enum,
-                    TokenRole::TypeParameter => syntax.type_parameter,
-                    TokenRole::Function => syntax.function,
-                    TokenRole::Method => syntax.method,
-                    TokenRole::StaticMethod => syntax.static_method,
-                    TokenRole::AbstractMethod => syntax.abstract_method,
-                    TokenRole::FunctionCall => syntax.call,
-                    TokenRole::MethodCall => syntax.method_call,
-                    TokenRole::Variable => syntax.variable,
-                    TokenRole::Parameter => syntax.parameter,
-                    TokenRole::CapturedVariable => syntax.captured_variable,
-                    TokenRole::Property => syntax.property,
-                    TokenRole::Constant => syntax.constant,
-                    TokenRole::Annotation => syntax.annotation,
-                    TokenRole::Operator => syntax.operator,
-                    TokenRole::Tag => syntax.tag,
-                    TokenRole::TagAttribute => syntax.tag_attribute,
-                    TokenRole::TagValue => syntax.tag_value,
-                    TokenRole::Plain => return None,
-                },
+                syntax_role(span.role())?(syntax),
             ))
         })
         .collect()

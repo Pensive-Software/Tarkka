@@ -1,14 +1,18 @@
 //! Draws the list of comments over the page: the bar at its top, the prompt they'd be copied as,
 //! and the buttons under it.
 
-use components::{Button, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked};
-use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*};
-use theme::{ActiveTheme, Dp, Shadow, Typeset, dp};
+use components::{
+    Button, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked, Tone,
+};
+use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
+use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
 
 use super::{super::ReadingView, Copying};
 use crate::{view_callback, view_callback_with};
 
 const WIDTH: Dp = dp(560.);
+/// What's left of the page beside it at least.
+const MARGIN: Dp = dp(8.);
 const TALLEST: Dp = dp(440.);
 /// How much of the page's height it may cover.
 const MOST: f32 = 0.62;
@@ -16,6 +20,14 @@ const TOP_BAR: Dp = dp(46.);
 const FOOTER: Dp = dp(48.);
 
 impl ReadingView {
+    /// How wide the list is inside its border.
+    pub(super) fn comments_width(&self, window: &Window) -> Option<Pixels> {
+        let rem = window.rem_size();
+        let page = self.bounds.get()?.size.width - (MARGIN * 2.).to_pixels(rem);
+        let width = WIDTH.to_pixels(rem).min(page.max(Pixels::ZERO));
+        Some(width - HAIRLINE * 2.)
+    }
+
     pub(in crate::reading) fn comments_panel(
         &mut self,
         window: &mut Window,
@@ -50,7 +62,7 @@ impl ReadingView {
             .flex()
             .flex_col()
             .w(WIDTH)
-            .max_w((page.size.width - dp(16.).to_pixels(rem)).max(Pixels::ZERO))
+            .max_w((page.size.width - (MARGIN * 2.).to_pixels(rem)).max(Pixels::ZERO))
             .when(!empty, |panel| panel.h(height))
             .overflow_hidden()
             .rounded(density.radius_lg)
@@ -156,18 +168,8 @@ impl ReadingView {
     fn comments_footer(&self, cx: &Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let count = self.included().len();
-        let copied = self.has_copied(Copying::Included);
-        let copy = Button::new(
-            "copy-comments",
-            match copied {
-                true => "Copied".to_string(),
-                false => format!("Copy {count} as prompt"),
-            },
-        )
-        .disabled(count == 0)
-        .on_click(view_callback(cx, |this: &mut Self, _, cx| {
-            this.copy(Copying::Included, cx)
-        }));
+        let copy = format!("Copy {count} as prompt");
+        let copy = (self.copy_button(Copying::Included, copy, cx)).disabled(count == 0);
         let sends = self.subject.number().filter(|_| !self.lists_sent());
         let buttons = match sends {
             Some(number) => [
@@ -206,9 +208,27 @@ impl ReadingView {
             )
     }
 
-    pub(super) fn has_copied(&self, what: Copying) -> bool {
+    /// Copies comments for an agent, and says so for a moment.
+    pub(super) fn copy_button(
+        &self,
+        what: Copying,
+        label: impl Into<SharedString>,
+        cx: &Context<Self>,
+    ) -> Button {
         let copied = self.comment_list.copied.as_ref();
-        copied.is_some_and(|(copied, _)| *copied == what)
+        let (label, tone) = match copied.is_some_and(|(copied, _)| *copied == what) {
+            true => ("Copied".into(), Tone::Success),
+            false => (label.into(), Tone::Neutral),
+        };
+        let id = match what {
+            Copying::Included => "copy-comments",
+            Copying::Open => "copy-comment",
+        };
+        Button::new(id, label)
+            .outcome(tone)
+            .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.copy(what, cx)
+            }))
     }
 
     fn prompt_preview(&mut self, cx: &mut Context<Self>) -> Div {

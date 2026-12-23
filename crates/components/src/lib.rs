@@ -16,6 +16,7 @@ mod command_palette;
 mod comment_box;
 mod comment_card;
 mod comment_row;
+mod comment_text;
 mod comment_title;
 mod confirm_button;
 mod conflict_panes;
@@ -42,6 +43,7 @@ mod label_pill;
 mod list_row;
 mod markdown_text;
 mod menu;
+mod more_line;
 mod nav_list;
 mod next_card;
 mod notice_list;
@@ -106,8 +108,9 @@ pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
 pub use comment_box::CommentBox;
-pub use comment_card::{CommentCard, Said};
+pub use comment_card::CommentCard;
 pub use comment_row::CommentRow;
+pub use comment_text::{Part, Said};
 pub use comment_title::CommentTitle;
 pub use confirm_button::{ConfirmButton, ConfirmState};
 pub use conflict_panes::{AnswerBar, Pane, PaneGap, PaneHeads, PaneRow, ResultBar};
@@ -136,6 +139,7 @@ pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
+pub use outcome::COPIED_FOR;
 pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use range_slider::RangeSlider;
@@ -264,6 +268,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         comment_box::mocks(),
         comment_card::mocks(),
         comment_row::mocks(),
+        more_line::mocks(),
         setting_row::mocks(),
         settings_heading::mocks(),
         next_card::mocks(),

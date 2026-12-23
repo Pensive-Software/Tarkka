@@ -14,6 +14,7 @@ use markdown::{Alert, Block, Document, Item, Text};
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors, Typeset, dp};
 
 pub use self::code::{CodeLook, Colored, SuggestedLine};
+pub(crate) use self::image::image_name;
 use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
 
 /// Between blocks, and more above a heading.

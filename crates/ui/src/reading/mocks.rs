@@ -11,7 +11,7 @@ use theme::DensityPreset;
 
 use super::{
     AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendComments, ShowKeys, StepBack,
-    StepForward, Subject, WriteComment,
+    StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind,
 };
 use crate::mock_window;
 
@@ -90,6 +90,17 @@ fn step(view: &mut ReadingView, times: usize, window: &mut Window, cx: &mut Cont
     for _ in 0..times {
         view.step_forward(&StepForward, window, cx);
     }
+}
+
+/// Opens these comments, with the first of them near the top of the page.
+fn open_threads(view: &mut ReadingView, ids: &[CommentId], cx: &mut Context<ReadingView>) {
+    for &id in ids {
+        view.toggle_thread(id, cx);
+    }
+    let first = RowKind::Comment(ids[0]);
+    let row = view.lines.rows.iter().position(|row| row.kind == first);
+    view.pending = row.map(|row| view.geometry.top(row - 3));
+    view.pinned = false;
 }
 
 pub(crate) fn mocks() -> Vec<Mock> {
@@ -213,6 +224,17 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        // A suggested change, a block of code and a list, each in an open comment.
+        mock_window::fixed("reading", "formatted", |window, cx| {
+            everyday(|view, _, cx| open_threads(view, &[3, 1, 4], cx), window, cx)
+        }),
+        mock_window::fixed("reading", "formatted_dense", |window, cx| {
+            cx.set_global(DensityPreset::Dense.density());
+            everyday(|view, _, cx| open_threads(view, &[3, 1, 4], cx), window, cx)
+        }),
+        mock_window::fixed("reading", "long_comment", |window, cx| {
+            everyday(|view, _, cx| open_threads(view, &[6], cx), window, cx)
         }),
         mock_window::mock("reading", "comments", |window, cx| {
             everyday(
