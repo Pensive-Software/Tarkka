@@ -17,7 +17,7 @@ pub(super) enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Launch {
     Waiting,
-    /// Waiting for longer than [`super::SLOW_LAUNCH`], so a spinner shows.
+    /// Waiting for longer than [`super::SLOW`], so a spinner shows.
     Slow,
 }
 
