@@ -120,7 +120,7 @@ trusted.
 
 ## Mocks
 
-Each view declares named mocks next to its code: the view built from fixed data. They sit behind a `mocks` feature on `ui` and `components`, so they never ship in the app. `tarkka` has a `demo` feature that turns them on for the mock browser and opens the sample projects. `cargo demo` runs the app with it, and so does the browser build.
+Each view and component declares named mocks, which build it from fixed data, in a `mocks.rs` under the file they show, such as `button/mocks.rs` for `button.rs`. They sit behind a `mocks` feature on `ui` and `components`, so they never ship in the app. `tarkka` has a `demo` feature that turns them on for the mock browser and opens the sample projects. `cargo demo` runs the app with it, and so does the browser build.
 
 `cargo mocks` renders every mock to `target/mocks/<subject>/<mock>.png` without opening a window. `cargo mocks root` renders only the mocks whose `<subject>/<mock>` contains `root`. A subject with more than one mock also gets an atlas at `target/mocks/<subject>.png`, with all of its mocks in one numbered grid. One too large for the GPU to read back at once continues on `<subject>-2.png` and on. The atlas is only written when the filter matches every mock of the subject, so `cargo mocks root/landing` deletes `root.png` and its pages instead of leaving one that's out of date. Mocks of a whole window render at 1920 × 1080, the size of a maximized window on a 1080p screen. `cargo test` renders them too, so CI checks that every mock renders on Linux and macOS. A mock that fails or panics is reported by its id, and the others still render. `cargo test <name>` renders only the mocks whose id contains `<name>`, and passes if none do, as any other test binary would.
 

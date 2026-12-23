@@ -61,22 +61,6 @@ impl RenderOnce for MoreLine {
 }
 
 #[cfg(feature = "mocks")]
-pub(crate) fn mocks() -> Vec<mock::Mock> {
-    use theme::dp;
-
-    vec![
-        mock::Mock::component("more_line", "gallery", || {
-            let line = |line: MoreLine| div().w(dp(360.)).child(line).into_any_element();
-            crate::Gallery::new("MoreLine")
-                .section(
-                    "States",
-                    [
-                        ("At rest", line(MoreLine::new("rest", "Show 9 more lines"))),
-                        ("Opened", line(MoreLine::new("opened", "Show less"))),
-                    ],
-                )
-                .into_any_element()
-        })
-        .size(820., 240.),
-    ]
-}
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;
