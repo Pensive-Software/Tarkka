@@ -1,0 +1,405 @@
+//! Draws markdown that has been read: its headings, lists, quotes and the rest, one under
+//! another.
+
+mod code;
+mod image;
+mod table;
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div, prelude::*,
+};
+use markdown::{Alert, Block, Document, Item, Text};
+use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, TextSize, ThemeColors, Typeset, dp};
+
+pub use self::code::{CodeLook, Colored, SuggestedLine};
+use crate::{Callback, Icon, IconName, OnClick as _, child_id, prose::Prose};
+
+/// Between blocks, and more above a heading.
+const GAP: Dp = dp(8.);
+const ABOVE_HEADING: Dp = dp(10.);
+/// The bar down a quote's left, and the room between it and the text.
+const BAR: Dp = dp(2.);
+const QUOTE: Dp = dp(12.);
+/// A list's marks, and the room between one and its text.
+const MARK: Dp = dp(14.);
+const MARK_GAP: Dp = dp(8.);
+const ITEM_GAP: Dp = dp(2.);
+/// How far in a section's content is, which is under its title.
+const SECTION: Dp = dp(19.);
+
+#[derive(IntoElement)]
+pub struct MarkdownText {
+    id: ElementId,
+    document: Rc<Document>,
+    width: Pixels,
+    look: Rc<[CodeLook]>,
+    turned: Vec<usize>,
+    small: bool,
+    pointed: bool,
+    on_section: Option<Callback<usize>>,
+}
+
+impl MarkdownText {
+    /// `document` in a space `width` wide.
+    pub fn new(id: impl Into<ElementId>, document: Rc<Document>, width: Pixels) -> Self {
+        Self {
+            id: id.into(),
+            document,
+            width,
+            look: Rc::default(),
+            turned: Vec::new(),
+            small: false,
+            pointed: false,
+            on_section: None,
+        }
+    }
+
+    /// The colors and changed lines of each block of code, in the document's order.
+    pub fn look(mut self, look: Rc<[CodeLook]>) -> Self {
+        self.look = look;
+        self
+    }
+
+    /// The sections that aren't as they started: open rather than closed, or closed rather than
+    /// open.
+    pub fn turned(mut self, sections: impl IntoIterator<Item = usize>) -> Self {
+        self.turned = sections.into_iter().collect();
+        self
+    }
+
+    /// Called with the section whose title was clicked.
+    pub fn on_section(mut self, handler: Callback<usize>) -> Self {
+        self.on_section = Some(handler);
+        self
+    }
+
+    /// Sets it in small text, with nothing larger or in a box, for a card with little room.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    /// Draws its code and tables as if the pointer were on them.
+    pub fn pointed(mut self, pointed: bool) -> Self {
+        self.pointed = pointed;
+        self
+    }
+}
+
+impl RenderOnce for MarkdownText {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let text = match self.small {
+            true => cx.density().small,
+            false => cx.density().body,
+        };
+        // Takes its text's style from here, since tables are measured before anything's laid out.
+        let root = div()
+            .w_full()
+            .min_w_0()
+            .font_family(cx.theme().fonts.ui.clone())
+            .typeset(text)
+            .whitespace_normal();
+        let drawing = Drawing {
+            look: &self,
+            density: cx.density().clone(),
+            colors: cx.theme().colors.clone(),
+            text,
+        };
+        let id = self.id.clone();
+        root.child(drawing.column(&self.document.blocks, false, &id, self.width, window, cx))
+    }
+}
+
+/// What every block is drawn with.
+struct Drawing<'a> {
+    look: &'a MarkdownText,
+    density: Density,
+    colors: ThemeColors,
+    text: TextSize,
+}
+
+impl Drawing<'_> {
+    /// `blocks` one under another. In a list's item, a list goes right under the text it's with.
+    fn column(
+        &self,
+        blocks: &[Block],
+        in_item: bool,
+        id: &ElementId,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let blocks = blocks.iter().enumerate().map(|(index, block)| {
+            let id = child_id(id, index.to_string());
+            let above = match block {
+                _ if index == 0 => dp(0.),
+                Block::Heading(..) if !self.look.small => GAP + ABOVE_HEADING,
+                Block::List { .. } if in_item => ITEM_GAP,
+                _ => GAP,
+            };
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w_0()
+                .pt(above)
+                .child(self.block(block, id, width, window, cx))
+        });
+        let blocks: Vec<_> = blocks.collect();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .children(blocks)
+            .into_any_element()
+    }
+
+    fn block(
+        &self,
+        block: &Block,
+        id: ElementId,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        match block {
+            Block::Paragraph(text) => Prose::new(id, text.clone()).into_any_element(),
+            Block::Heading(level, text) => self.heading(*level, text, id),
+            Block::List { first, items } => self.list(*first, items, id, width, window, cx),
+            Block::Quote(blocks) => {
+                let inside = self.inside(width, BAR + QUOTE, window);
+                self.barred(self.colors.control_outline)
+                    .text_color(self.colors.text_muted)
+                    .child(self.column(blocks, false, &id, inside, window, cx))
+                    .into_any_element()
+            }
+            Block::Alert(alert, blocks) => {
+                let (title, icon, hue) = self.alert(*alert);
+                let inside = self.inside(width, BAR + QUOTE, window);
+                let title = div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hue)
+                    .children(icon.map(|icon| Icon::new(icon).size(IconSize::Small).color(hue)))
+                    .child(title);
+                self.barred(hue)
+                    .child(title)
+                    .child(self.column(blocks, false, &id, inside, window, cx))
+                    .into_any_element()
+            }
+            Block::Table(table) => self.table(table, id, width, window, cx),
+            Block::Code(index) => self.code(*index, id, cx),
+            Block::Section {
+                index,
+                summary,
+                open,
+                blocks,
+            } => {
+                // A small card has nowhere to keep which ones were opened.
+                let open = self.look.small || *open != self.look.turned.contains(index);
+                let inside = self.inside(width, SECTION, window);
+                let content = open.then(|| {
+                    div()
+                        .pt_1p5()
+                        .pl(SECTION)
+                        .child(self.column(blocks, false, &id, inside, window, cx))
+                });
+                div()
+                    .child(self.section_title(*index, summary, open, &id))
+                    .children(content)
+                    .into_any_element()
+            }
+            Block::Image { alt, address } => {
+                image::named(id, alt, address.clone(), cx).into_any_element()
+            }
+            Block::Rule => div()
+                .h(HAIRLINE)
+                .w_full()
+                .bg(self.colors.border)
+                .into_any_element(),
+        }
+    }
+
+    /// What's left of `width` beside something `taken` wide.
+    fn inside(&self, width: Pixels, taken: Dp, window: &Window) -> Pixels {
+        (width - taken.to_pixels(window.rem_size())).max(Pixels::ZERO)
+    }
+
+    fn heading(&self, level: u8, text: &Text, id: ElementId) -> AnyElement {
+        let body = TextSize {
+            weight: FontWeight::SEMIBOLD,
+            ..self.text
+        };
+        let size = match level {
+            1 if !self.look.small => self.density.heading,
+            2 if !self.look.small => self.density.title,
+            _ => body,
+        };
+        div()
+            .typeset(size)
+            .text_color(self.colors.text_strong)
+            .child(Prose::new(id, text.clone()))
+            .into_any_element()
+    }
+
+    fn barred(&self, color: Hsla) -> gpui::Div {
+        div()
+            .w_full()
+            .min_w_0()
+            .pl(QUOTE)
+            .border_l(BAR)
+            .border_color(color)
+    }
+
+    fn alert(&self, alert: Alert) -> (&'static str, Option<IconName>, Hsla) {
+        let colors = &self.colors;
+        let danger = Some(IconName::TriangleAlert);
+        match alert {
+            Alert::Note => ("Note", None, colors.accent_fg),
+            Alert::Tip => ("Tip", None, colors.diff_added),
+            Alert::Important => ("Important", None, colors.accent_fg),
+            Alert::Warning => ("Warning", danger, colors.diff_modified),
+            Alert::Caution => ("Caution", danger, colors.diff_removed),
+        }
+    }
+
+    fn list(
+        &self,
+        first: Option<u64>,
+        items: &[Item],
+        id: ElementId,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        // Wide enough for the longest number, so every item's text starts at the same place.
+        let after = items.len().saturating_sub(1) as u64;
+        let last = first.map(|first| first.saturating_add(after));
+        let digits = last.map_or(0, |last| last.to_string().len());
+        let mark = MARK.0.max(digits as f32 * 9. + 4.);
+        let inside = self.inside(width, dp(mark) + MARK_GAP, window);
+        let items = items.iter().enumerate().map(|(index, item)| {
+            let id = child_id(&id, index.to_string());
+            let line = self.text.line_height;
+            let sign = match (item.done, first) {
+                (Some(done), _) => self.tick(done).into_any_element(),
+                (None, Some(first)) => {
+                    format!("{}.", first.saturating_add(index as u64)).into_any_element()
+                }
+                (None, None) => "•".into_any_element(),
+            };
+            div()
+                .flex()
+                .w_full()
+                .gap(MARK_GAP)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_end()
+                        .w(dp(mark))
+                        .h(line)
+                        .text_color(self.colors.text_muted)
+                        .child(sign),
+                )
+                .child(div().flex_1().min_w_0().child(self.column(
+                    &item.blocks,
+                    true,
+                    &id,
+                    inside,
+                    window,
+                    cx,
+                )))
+        });
+        let items: Vec<_> = items.collect();
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(ITEM_GAP)
+            .children(items)
+            .into_any_element()
+    }
+
+    fn tick(&self, done: bool) -> impl IntoElement + use<> {
+        let colors = &self.colors;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(MARK)
+            .rounded(dp(3.))
+            .border_1()
+            .border_color(match done {
+                true => colors.text_muted,
+                false => colors.text_faint,
+            })
+            .children(done.then(|| {
+                Icon::new(IconName::Check)
+                    .size(IconSize::Small)
+                    .color(colors.text)
+            }))
+    }
+
+    fn section_title(
+        &self,
+        index: usize,
+        summary: &Text,
+        open: bool,
+        id: &ElementId,
+    ) -> AnyElement {
+        let icon = match open {
+            true => IconName::ChevronDown,
+            false => IconName::ChevronRight,
+        };
+        let text = match summary.is_empty() {
+            true => Text {
+                text: "Details".into(),
+                ..Text::default()
+            },
+            false => summary.clone(),
+        };
+        let handler = self.look.on_section.clone();
+        let label = SharedString::from(text.text.clone());
+        div()
+            .id(child_id(id, "title"))
+            .debug_selector(move || format!("section:{label}"))
+            .flex()
+            .gap_1p5()
+            .text_color(self.colors.text_strong)
+            .on_click_callback(handler.map(|handler| -> Callback<()> {
+                Rc::new(move |(), window, cx| handler(index, window, cx))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(self.text.line_height)
+                    .child(
+                        Icon::new(icon)
+                            .size(IconSize::Small)
+                            .color(self.colors.text_muted),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Prose::new(child_id(id, "summary"), text)),
+            )
+            .into_any_element()
+    }
+}
+
+#[cfg(feature = "mocks")]
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;

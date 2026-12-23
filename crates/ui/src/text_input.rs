@@ -7,7 +7,7 @@ mod laid;
 
 use std::ops::Range;
 
-use components::draw_again;
+use components::{SmoothScroll, draw_again};
 use gpui::{
     App, AvailableSpace, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, LayoutId,
@@ -21,7 +21,6 @@ use theme::{ActiveTheme, CARET, HAIRLINE};
 use self::laid::Laid;
 use crate::{
     key_binding,
-    smooth_scroll::SmoothScroll,
     text_editing::{self, Selection, TextEditing, utf16},
 };
 

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use components::{
-    Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, StatusRing,
-    TimelineLine, TimelineNode, TimelineRow,
+    Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
+    StatusRing, TimelineLine, TimelineNode, TimelineRow,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -21,8 +21,7 @@ use super::{
     menu::ChangesMenu,
 };
 use crate::{
-    list_splice::splice_keyed, popover, project::FileLayout, smooth_scroll::SmoothScroll,
-    view_callback, view_callback_with,
+    list_splice::splice_keyed, popover, project::FileLayout, view_callback, view_callback_with,
 };
 
 /// How far past the panel the timeline lays out rows, so scrolling doesn't show gaps.

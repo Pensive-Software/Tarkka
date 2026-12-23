@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 /// reads it when it renders.
 pub type ColorRole = fn(&ThemeColors) -> Hsla;
 
+/// The same for a color of code, such as `|syntax| syntax.keyword`.
+pub type SyntaxRole = fn(&SyntaxColors) -> Hsla;
+
 #[derive(Refineable, Clone, Debug, Deserialize)]
 #[refineable(Debug, Serialize, Deserialize)]
 pub struct ThemeColors {

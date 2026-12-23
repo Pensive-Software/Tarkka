@@ -1,10 +1,14 @@
-use crate::test_support::px;
 use gpui::{
     Entity, ListAlignment, Modifiers, ScrollDelta, TestAppContext, VisualTestContext, div, list,
 };
 
 use super::*;
-use crate::test_support::run_frames;
+use crate::test_support::{px, run_frames};
+
+fn init(cx: &mut App) {
+    theme::init(cx);
+    declare_scroll_settings(cx);
+}
 
 /// A list of a hundred rows, each 20 pixels tall, that glides for the wheel.
 struct Rows {
@@ -28,7 +32,7 @@ impl Render for Rows {
 }
 
 fn rows(cx: &mut TestAppContext) -> (Entity<Rows>, &mut VisualTestContext) {
-    crate::test_support::init(cx);
+    cx.update(init);
     let (rows, cx) = cx.add_window_view(|_, _| {
         let list = ListState::new(100, ListAlignment::Top, px(0.)).measure_all();
         Rows {
@@ -51,7 +55,7 @@ fn wheel(delta: ScrollDelta, cx: &mut VisualTestContext) {
 }
 
 fn top(rows: &Entity<Rows>, cx: &mut VisualTestContext) -> Pixels {
-    rows.read_with(cx, |rows, _| rows.list.top())
+    rows.read_with(cx, |rows, _| rows.list.position())
 }
 
 #[gpui::test]
@@ -85,7 +89,7 @@ fn a_wheel_notch_glides_a_list_and_notches_add_up(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn notches_past_the_rows_measured_so_far_go_the_whole_way(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
+    cx.update(init);
     // Without measuring every row, the list only knows the rows it has drawn, which reach
     // 200 pixels past the window, as the editor's do.
     let (rows, cx) = cx.add_window_view(|_, _| {
@@ -110,7 +114,7 @@ fn moving_the_list_some_other_way_ends_the_glide(cx: &mut TestAppContext) {
     let (rows, cx) = rows(cx);
     wheel(ScrollDelta::Lines(point(0., -5.)), cx);
     run_frames(cx, WHEEL_GLIDE / 3);
-    rows.update(cx, |rows, _| rows.list.set_top(px(-7.)));
+    rows.update(cx, |rows, _| rows.list.set_position(px(-7.)));
     run_frames(cx, WHEEL_GLIDE * 2);
     assert_eq!(top(&rows, cx), px(-7.));
     assert!(rows.read_with(cx, |rows, _| !rows.scroll.is_gliding()));

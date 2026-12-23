@@ -8,7 +8,9 @@ repository.workspace = true
 
 [dependencies]
 gpui.workspace = true
+markdown.workspace = true
 mock = { workspace = true, optional = true }
+settings.workspace = true
 strum.workspace = true
 theme.workspace = true
 web-time.workspace = true

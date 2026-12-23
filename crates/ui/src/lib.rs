@@ -41,7 +41,6 @@ mod search_field;
 mod setting_control;
 mod settings;
 mod shortcut;
-mod smooth_scroll;
 mod terminal;
 #[cfg(test)]
 mod test_support;
@@ -118,7 +117,7 @@ fn declare_settings(cx: &mut App) {
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);
     run_configs::declare_settings(cx);
-    smooth_scroll::declare_settings(cx);
+    components::declare_scroll_settings(cx);
 }
 
 /// Binds `keys` to `action` in `context`. Unlike `KeyBinding::new`, it reads `secondary-` as Cmd

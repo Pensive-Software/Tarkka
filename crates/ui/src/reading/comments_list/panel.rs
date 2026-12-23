@@ -1,12 +1,12 @@
 //! Draws the list of comments over the page: the bar at its top, the prompt they'd be copied as,
 //! and the buttons under it.
 
-use components::{Button, ButtonStyle, Checkbox, IconName, SegmentedControl, Ticked};
+use components::{Button, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked};
 use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Shadow, Typeset, dp};
 
 use super::{super::ReadingView, Copying};
-use crate::{smooth_scroll::SmoothScroll, view_callback, view_callback_with};
+use crate::{view_callback, view_callback_with};
 
 const WIDTH: Dp = dp(560.);
 const TALLEST: Dp = dp(440.);

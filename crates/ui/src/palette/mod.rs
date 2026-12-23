@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use components::{
     CommandPalette, ConfirmButton, ConfirmState, IconName, KeyHint, PaletteEntry, PaletteSection,
-    after_layout,
+    SmoothScroll, after_layout,
 };
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
@@ -35,7 +35,6 @@ use crate::{
     projects_folder::ProjectsFolder,
     setting_control::{SettingMenus, setting_control},
     settings::Place,
-    smooth_scroll::SmoothScroll,
     text_editing,
     text_input::{Changed, TextInput},
     view_callback, view_callback_with,

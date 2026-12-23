@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use components::{FileIcon, Icon, IconButton, IconName, Kbd, ListRow, StatusMark};
+use components::{FileIcon, Icon, IconButton, IconName, Kbd, ListRow, SmoothScroll, StatusMark};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     MouseDownEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
@@ -41,7 +41,6 @@ use crate::{
     editor::Mode,
     popover::{self, Popover},
     shortcut::shortcut,
-    smooth_scroll::SmoothScroll,
     text_input::{Changed, TextInput},
     tree::{Row, RowKind},
     view_callback, view_callback_with,
