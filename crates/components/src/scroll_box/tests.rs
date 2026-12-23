@@ -8,8 +8,11 @@ use crate::{
     test_support::{px, run_frames},
 };
 
-/// A page of 2000 pixels that scrolls, with a box 202 wide at its top around 800 pixels of content.
-struct Page;
+/// A page of 2000 pixels that scrolls and counts its clicks, with a box 202 wide at its top around
+/// 800 pixels of content.
+struct Page {
+    clicks: Rc<Cell<usize>>,
+}
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -17,23 +20,37 @@ impl Render for Page {
             .debug_selector(|| "content".into())
             .w(px(800.))
             .h(px(100.));
-        div().id("page").size_full().overflow_y_scroll().child(
-            div()
-                .h(px(2000.))
-                .child(div().w(px(202.)).child(ScrollBox::new("box", content))),
-        )
+        let clicks = self.clicks.clone();
+        div()
+            .id("page")
+            .size_full()
+            .overflow_y_scroll()
+            .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+            .child(
+                div()
+                    .h(px(2000.))
+                    .child(div().w(px(202.)).child(ScrollBox::new("box", content))),
+            )
     }
 }
 
 fn page(cx: &mut TestAppContext) -> &mut VisualTestContext {
+    page_and_clicks(cx).0
+}
+
+fn page_and_clicks(cx: &mut TestAppContext) -> (&mut VisualTestContext, Rc<Cell<usize>>) {
+    let clicks = Rc::<Cell<_>>::default();
+    let page = Page {
+        clicks: clicks.clone(),
+    };
     cx.update(|cx| {
         theme::init(cx);
         declare_scroll_settings(cx);
     });
-    let (_, cx) = cx.add_window_view(|_, _| Page);
+    let (_, cx) = cx.add_window_view(|_, _| page);
     cx.simulate_mouse_move(point(px(50.), px(50.)), None, Modifiers::none());
     run_frames(cx, WHEEL_GLIDE * 2);
-    cx
+    (cx, clicks)
 }
 
 /// How far the content is from where it was before anything scrolled.
@@ -74,17 +91,23 @@ fn a_trackpad_moves_it_sideways_up_to_its_end(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn dragging_the_bar_moves_the_content_with_it(cx: &mut TestAppContext) {
-    let cx = page(cx);
+    let (cx, clicks) = page_and_clicks(cx);
     // The bar is a quarter of its 194 pixel track, which the content's last 600 pixels are along.
     let along = |x: f32| point(px(x), px(97.));
+    let drag = |x, cx: &mut VisualTestContext| {
+        cx.simulate_mouse_move(along(x), MouseButton::Left, Modifiers::none());
+        run_frames(cx, WHEEL_GLIDE * 2);
+        moved(cx).0
+    };
     cx.simulate_mouse_down(along(20.), MouseButton::Left, Modifiers::none());
-    cx.simulate_mouse_move(along(20.), MouseButton::Left, Modifiers::none());
-    assert_eq!(moved(cx).0, px(0.), "it's held where it was grabbed");
-    cx.simulate_mouse_move(along(1000.), MouseButton::Left, Modifiers::none());
-    run_frames(cx, WHEEL_GLIDE * 2);
-    assert_eq!(moved(cx).0, px(-600.));
-    cx.simulate_mouse_up(along(1000.), MouseButton::Left, Modifiers::none());
+    assert_eq!(drag(30., cx), px(0.), "it's held where it was grabbed");
+    assert_eq!(drag(1000., cx), px(-600.));
+    assert!(drag(100., cx) > px(-600.), "it comes back");
+    cx.simulate_mouse_up(along(100.), MouseButton::Left, Modifiers::none());
+    let left = moved(cx).0;
     cx.simulate_mouse_move(along(20.), None, Modifiers::none());
     run_frames(cx, WHEEL_GLIDE * 2);
-    assert_eq!(moved(cx).0, px(-600.), "it was let go");
+    assert_eq!(moved(cx).0, left, "it was let go");
+    cx.simulate_click(along(20.), Modifiers::none());
+    assert_eq!(clicks.get(), 0, "the bar keeps its clicks from the page");
 }

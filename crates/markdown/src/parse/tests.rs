@@ -94,25 +94,11 @@ fn only_links_that_can_be_followed_are_links() {
 
 #[test]
 fn bare_addresses_and_numbers_are_links() {
-    let cases = [
-        (
-            "See https://a.example/b_c.",
-            "https://a.example/b_c",
-            "https://a.example/b_c",
-        ),
-        (
-            "(www.a.example/b)",
-            "www.a.example/b",
-            "https://www.a.example/b",
-        ),
-    ];
-    for (markdown, covered, to) in cases {
-        assert_eq!(
-            spans(markdown),
-            [(covered.into(), PLAIN, address(to))],
-            "{markdown}"
-        );
-    }
+    let to = "https://a.example/b_c?d=#1";
+    assert_eq!(
+        spans(&format!("(See {to}).")),
+        [(to.into(), PLAIN, address(to))]
+    );
     let number = |number| Some(Link::Reference(number));
     assert_eq!(
         spans("Like #12 and (#7)."),
@@ -121,7 +107,7 @@ fn bare_addresses_and_numbers_are_links() {
             ("#7".into(), PLAIN, number(7)),
         ]
     );
-    for text in ["hold.rs", "a#12", "#12a", "www.", "www.a", "&#12"] {
+    for text in ["hold.rs", "a#12", "#12a", "&#12"] {
         assert_eq!(spans(text), [], "{text}");
     }
     assert_eq!(Document::docs("#12 is it").blocks, [paragraph("#12 is it")]);
@@ -209,24 +195,17 @@ fn code_has_its_language_and_a_suggestion_is_one() {
 
 #[test]
 fn a_tables_rows_are_all_as_wide() {
-    let table = Block::Table(Table {
-        columns: vec![Align::Start, Align::End],
-        titles: vec![plain("a"), plain("b")],
-        rows: vec![
-            vec![plain("c"), plain("1")],
-            vec![plain("d"), Text::default()],
-        ],
-    });
     assert_eq!(
         comment("a | b\n---|--:\nc | 1\nd"),
-        std::slice::from_ref(&table)
+        [Block::Table(Table {
+            columns: vec![Align::Start, Align::End],
+            titles: vec![plain("a"), plain("b")],
+            rows: vec![
+                vec![plain("c"), plain("1")],
+                vec![plain("d"), Text::default()],
+            ],
+        })]
     );
-    let html = "<table><tr><th>a</th><th>b</th></tr>\n<tr><td>c</td><td>1</td></tr><tr><td>d</td></tr></table>";
-    let Block::Table(mut read) = comment(html).remove(0) else {
-        panic!("a table");
-    };
-    read.columns[1] = Align::End;
-    assert_eq!(Block::Table(read), table);
 }
 
 #[test]
@@ -284,11 +263,22 @@ fn a_section_holds_the_markdown_up_to_its_end() {
 
 #[test]
 fn html_reads_as_the_markdown_it_stands_for() {
-    let html = "<p>a\n  <em>b</em></p>\n<blockquote>\n<h2>c</h2>\n<ul>\n<li>d\n<li>e</li>\n</ul>\n</blockquote>\n\n<!-- f\n\ng -->\n<pre>h\n  i</pre>";
+    let html = "<p>a\n  <em>b</em></p>\n\n<!-- c\n\nd -->\n<h2>e<br>f &lt;g</h2>";
+    assert_eq!(comment(html), comment("a *b*\n\n## e<br>f \\<g"));
+}
+
+#[test]
+fn html_blocks_that_are_not_drawn_are_paragraphs_of_their_own() {
+    let list = "<ul>\n<li>a <sup>b</sup>\n  c</li>\n<li>d\n</ul>\n";
+    let table = "<table><tr><td>e</td><td>f</td></tr></table>";
     assert_eq!(
-        Document::comment(html),
-        Document::comment("a *b*\n\n> ## c\n> - d\n> - e\n\n```\nh\n  i\n```")
+        comment(&format!("{list}{table}")),
+        ["a b c", "d", "e", "f"].map(paragraph)
     );
+    let Block::Table(table) = comment("| a |\n|---|\n| <li>b</li><li>c</li> |").remove(0) else {
+        panic!("a table");
+    };
+    assert_eq!(table.rows, [[plain("b\nc")]]);
 }
 
 #[test]

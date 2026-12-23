@@ -1,29 +1,27 @@
 //! A bordered box around something that may be wider than there's room for, which scrolls
 //! sideways and shows a bar to drag while the pointer is on it.
 
-use std::{cell::Cell, rc::Rc, time::Duration};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Animation, AnyElement, App, Bounds, DispatchPhase, ElementId, Hitbox, HitboxBehavior,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, ScrollHandle,
-    Window, canvas, div, ease_in_out, fill, point, prelude::*, size,
+    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Empty, MouseButton, Pixels,
+    ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, dp};
 
 use crate::{
-    Animate, SmoothScroll, child_id, draw_again,
+    SmoothScroll, child_id, draw_again,
     fade_text::{Edge, paint_fade},
     smooth_scroll::{Scrollable, Sideways},
-    transition::{mix, transition},
 };
 
-/// How long the bar and the brighter edge take to come and go.
-pub(crate) const REVEAL: Duration = Duration::from_millis(120);
 /// How thick the bar is, how far it's in from the box, and how close the pointer has to be.
 const BAR: Dp = dp(4.);
 const INSET: Dp = dp(3.);
 const GRAB: Dp = dp(10.);
 const SHORTEST: Dp = dp(24.);
+const GROUP: &str = "scroll-box";
+const BAR_GROUP: &str = "scroll-bar";
 
 #[derive(IntoElement)]
 pub(crate) struct ScrollBox {
@@ -39,11 +37,17 @@ pub(crate) struct ScrollBox {
 
 struct Kept {
     scroll: SmoothScroll<Sideways>,
-    hovered: bool,
     /// How far into the bar it was grabbed, while it's dragged.
     grabbed: Rc<Cell<Option<Pixels>>>,
-    /// Whether the content was wider than the box when it was last drawn.
-    wide: Rc<Cell<bool>>,
+}
+
+/// What a drag of the bar carries. The box it's in knows that it's its own.
+struct Dragged;
+
+impl Render for Dragged {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 impl ScrollBox {
@@ -84,6 +88,7 @@ impl ScrollBox {
     }
 
     /// Draws it as if the pointer were on it.
+    #[cfg(feature = "mocks")]
     pub fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
         self
@@ -105,49 +110,30 @@ impl RenderOnce for ScrollBox {
             handle.set_offset(point(-start, Pixels::ZERO));
             Kept {
                 scroll: SmoothScroll::of(Sideways(handle)),
-                hovered: false,
                 grabbed: Rc::default(),
-                wide: Rc::default(),
             }
         });
-        let (scroll, grabbed, wide, hovered) = {
-            let kept = kept.read(cx);
-            let hovered = self.hovered || kept.hovered || kept.grabbed.get().is_some();
-            let (scroll, wide) = (kept.scroll.clone(), kept.wide.clone());
-            (scroll, kept.grabbed.clone(), wide, hovered)
-        };
-        let lit = hovered && wide.get();
-        let lights = transition(&child_id(&self.id, "lit"), lit, window, cx);
+        let Kept { scroll, grabbed } = kept.read(cx);
+        let (scroll, grabbed) = (scroll.clone(), grabbed.clone());
+        if !cx.has_active_drag() {
+            grabbed.set(None);
+        }
+        let shown = self.hovered || grabbed.get().is_some();
+        let wide = scroll.target().most() > HAIRLINE;
         let colors = &cx.theme().colors;
         let background = (self.background)(colors);
-        let radius = cx.density().radius_md;
-        let (rest, bright) = (colors.border, colors.control_outline);
+        let bright = colors.control_outline;
 
-        let bar = (lit || lights.moved()).then(|| {
-            let bar = div()
-                .absolute()
-                .left(INSET)
-                .right(INSET)
-                .bottom_0()
-                .h(GRAB)
-                .child(bar(scroll.clone(), grabbed, lit));
-            let (from, to) = (f32::from(lights.from), f32::from(lights.to));
-            match lights.moved() {
-                true => bar
-                    .animate(
-                        lights.animation_id(&self.id, "bar"),
-                        Animation::new(REVEAL).with_easing(ease_in_out),
-                        move |bar, delta| bar.opacity(from + (to - from) * delta),
-                    )
-                    .into_any_element(),
-                false => bar.into_any_element(),
-            }
+        let bar = wide.then(|| {
+            bar(scroll.clone(), grabbed, window, cx).when(!shown, |bar| {
+                bar.invisible().group_hover(GROUP, |bar| bar.visible())
+            })
         });
         let fades = canvas(|_, _, _| {}, {
             let scroll = scroll.clone();
             move |bounds, _, window, _| {
                 let (at, most) = (scroll.target().position(), scroll.target().most());
-                if wide.replace(most > HAIRLINE) != (most > HAIRLINE) {
+                if wide != (most > HAIRLINE) {
                     draw_again(window);
                 }
                 // Less than a pixel is a rounding error, and `-0.` is less than `0.` here.
@@ -171,25 +157,32 @@ impl RenderOnce for ScrollBox {
                 }
             }
         };
-        let corner = self
-            .corner
-            .filter(|_| hovered)
-            .map(|corner| div().absolute().top(dp(4.)).right(dp(4.)).child(corner));
-        let outside = div()
-            .id(self.id.clone())
+        let corner = self.corner.map(|corner| {
+            div()
+                .absolute()
+                .top(dp(4.))
+                .right(dp(4.))
+                .when(!shown, |corner| {
+                    corner
+                        .invisible()
+                        .group_hover(GROUP, |corner| corner.visible())
+                })
+                .child(corner)
+        });
+        div()
+            .id(self.id)
+            .group(GROUP)
             .relative()
             .max_w_full()
             .when_else(self.fits, |fits| fits.self_start(), |fills| fills.w_full())
             .overflow_hidden()
-            .rounded(radius)
+            .rounded(cx.density().radius_md)
             .border_1()
-            .bg(background)
-            .on_hover(move |hovered, _, cx| {
-                kept.update(cx, |kept, cx| {
-                    kept.hovered = *hovered;
-                    cx.notify();
-                })
+            .border_color(if wide && shown { bright } else { colors.border })
+            .when(wide, |outside| {
+                outside.hover(|outside| outside.border_color(bright))
             })
+            .bg(background)
             .children(self.title)
             .child(
                 div()
@@ -206,107 +199,71 @@ impl RenderOnce for ScrollBox {
                     .child(fades)
                     .children(bar)
                     .children(corner),
-            );
-        let color = move |lit| if lit { bright } else { rest };
-        let (from, to) = (color(lights.from), color(lights.to));
-        match lights.moved() {
-            true => outside
-                .animate(
-                    lights.animation_id(&self.id, "edge"),
-                    Animation::new(REVEAL).with_easing(ease_in_out),
-                    move |outside, delta| outside.border_color(mix(from, to, delta)),
-                )
-                .into_any_element(),
-            false => outside.border_color(to).into_any_element(),
-        }
+            )
     }
 }
 
-/// Where the bar is along `track`, as long to it as what shows is to all there is.
-fn thumb(track: Bounds<Pixels>, at: Pixels, most: Pixels, shortest: Pixels) -> (Pixels, Pixels) {
-    let width = track.size.width;
-    let length = (width * (width / (width + most))).max(shortest).min(width);
-    (track.left() + (width - length) * (-at / most), length)
-}
-
-/// The bar, which moves the content as it's dragged once it's `ready`.
+/// The bar, as long to its track as what shows is to all there is, which moves the content when
+/// it's dragged.
 fn bar(
     scroll: SmoothScroll<Sideways>,
     grabbed: Rc<Cell<Option<Pixels>>>,
-    ready: bool,
-) -> impl IntoElement {
-    canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-        move |track, hitbox: Hitbox, window, cx| {
-            let most = scroll.target().most();
-            if most <= Pixels::ZERO {
-                return;
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let rem = window.rem_size();
+    let room = scroll.target().0.bounds().size.width;
+    let (at, most) = (scroll.target().position(), scroll.target().most());
+    let track = room - (INSET * 2.).to_pixels(rem);
+    let shortest = SHORTEST.to_pixels(rem);
+    let length = (track * (room / (room + most))).max(shortest).min(track);
+    let colors = &cx.theme().colors;
+    let bright = colors.text_faint;
+    let color = match grabbed.get() {
+        Some(_) => bright,
+        None => colors.control_outline,
+    };
+    let view = window.current_view();
+    let taken = grabbed.clone();
+    div()
+        .id("bar")
+        .absolute()
+        .left(INSET)
+        .right(INSET)
+        .bottom_0()
+        .h(GRAB)
+        // A press that misses the bar isn't one on what the box is in.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_drag_move(move |event: &DragMoveEvent<Dragged>, _, cx| {
+            if let Some(grabbed) = grabbed.get() {
+                let left = event.event.position.x - grabbed - event.bounds.left();
+                scroll.jump_to(-most * (left / (event.bounds.size.width - length)));
+                cx.notify(view);
             }
-            let rem = window.rem_size();
-            let shortest = SHORTEST.to_pixels(rem);
-            let (left, length) = thumb(track, scroll.target().position(), most, shortest);
-            let near = hitbox.is_hovered(window) || grabbed.get().is_some();
-            let colors = &cx.theme().colors;
-            let color = match near {
-                true => colors.text_faint,
-                false => colors.control_outline,
-            };
-            let thick = BAR.to_pixels(rem);
-            let top = track.bottom() - thick - INSET.to_pixels(rem);
-            let bar = Bounds::new(point(left, top), size(length, thick));
-            window.paint_quad(fill(bar, color).corner_radii(thick / 2.));
-            if !ready {
-                return;
-            }
-            let view = window.current_view();
-            let drag = {
-                let scroll = scroll.clone();
-                move |x: Pixels, grabbed: Pixels, cx: &mut App| {
-                    let along = (x - grabbed - track.left()) / (track.size.width - length);
-                    scroll.jump_to(-most * along);
-                    cx.notify(view);
-                }
-            };
-            window.on_mouse_event({
-                let (grabbed, drag, hitbox) = (grabbed.clone(), drag.clone(), hitbox.clone());
-                move |event: &MouseDownEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble
-                        || event.button != MouseButton::Left
-                        || !hitbox.is_hovered(window)
-                    {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    let x = event.position.x;
-                    let on_bar = left <= x && x < left + length;
-                    // Anywhere else brings the bar's middle there.
-                    let grab = if on_bar { x - left } else { length / 2. };
-                    grabbed.set(Some(grab));
-                    drag(x, grab, cx);
-                }
-            });
-            window.on_mouse_event({
-                let grabbed = grabbed.clone();
-                move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble {
-                        return;
-                    }
-                    match grabbed.get() {
-                        Some(grab) => drag(event.position.x, grab, cx),
-                        None if hitbox.is_hovered(window) != near => cx.notify(view),
-                        None => {}
-                    }
-                }
-            });
-            window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && grabbed.take().is_some() {
-                    cx.stop_propagation();
-                    cx.notify(view);
-                }
-            });
-        },
-    )
-    .size_full()
+        })
+        .child(
+            div()
+                .id("thumb")
+                .group(BAR_GROUP)
+                .absolute()
+                .left((track - length) * (-at / most))
+                .w(length)
+                .h_full()
+                .on_drag(Dragged, move |_, at, _, cx| {
+                    taken.set(Some(at.x));
+                    cx.new(|_| Dragged)
+                })
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(INSET)
+                        .h(BAR)
+                        .w_full()
+                        .rounded_full()
+                        .bg(color)
+                        .group_hover(BAR_GROUP, |bar| bar.bg(bright)),
+                ),
+        )
 }
 
 #[cfg(test)]
