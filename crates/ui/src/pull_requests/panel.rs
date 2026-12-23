@@ -3,7 +3,7 @@
 
 use components::{Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, Window, div, prelude::*};
-use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
+use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
     filter::Filter,
@@ -21,12 +21,7 @@ impl FiltersPanel {
         Self { finder }
     }
 
-    fn row(
-        &self,
-        place: Place,
-        count: Option<(usize, ColorRole)>,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn row(&self, place: Place, count: Option<usize>, cx: &Context<Self>) -> AnyElement {
         let finder = self.finder.read(cx);
         let colors = &cx.theme().colors;
         let (name, look) = finder.title(place);
@@ -35,19 +30,23 @@ impl FiltersPanel {
             Place::ForYou => "for-you".into(),
             Place::Filter(id) => ("filter", id).into(),
         };
+        let selected = finder.place() == place;
         let row = ListRow::new(id, name)
             .large()
             .leading(look.icon(colors).size(IconSize::Large))
-            .selected(finder.place() == place)
+            .selected(selected)
             .on_click(view_callback_with(cx, move |panel: &mut Self, _, _, cx| {
                 panel.finder.update(cx, |finder, cx| finder.show(place, cx))
             }));
         // Nothing is counted until the list is read.
         match count.filter(|_| finder.pulls().is_some()) {
-            Some((count, color)) => row.trailing(
+            Some(count) => row.trailing(
                 div()
                     .typeset(cx.density().body)
-                    .text_color(color(colors))
+                    .text_color(match place {
+                        Place::ForYou => colors.diff_modified,
+                        _ => colors.faint_text(selected),
+                    })
                     .child(count.to_string()),
             ),
             None => row,
@@ -57,11 +56,7 @@ impl FiltersPanel {
 
     fn entry(&self, entry: &Entry, cx: &Context<Self>) -> AnyElement {
         let count = self.finder.read(cx).count(entry.saved());
-        self.row(
-            Place::Filter(entry.id),
-            Some((count, |colors| colors.text_faint)),
-            cx,
-        )
+        self.row(Place::Filter(entry.id), Some(count), cx)
     }
 
     fn new_filter(&self, cx: &Context<Self>) -> ListRow {
@@ -123,16 +118,8 @@ impl Render for FiltersPanel {
             .border_r_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
-            .child(section().child(self.row(
-                Place::All,
-                Some((everything, |colors| colors.text_faint)),
-                cx,
-            )))
-            .child(section().child(self.row(
-                Place::ForYou,
-                (wanted > 0).then_some((wanted, |colors| colors.diff_modified)),
-                cx,
-            )))
+            .child(section().child(self.row(Place::All, Some(everything), cx)))
+            .child(section().child(self.row(Place::ForYou, (wanted > 0).then_some(wanted), cx)))
             .child(
                 section()
                     .when(suggested.is_empty(), |section| section.border_b(dp(0.)))

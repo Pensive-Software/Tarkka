@@ -114,7 +114,7 @@ impl ChangesPanel {
                     .ml_1()
                     .px_1()
                     .rounded(density.radius_md)
-                    .hover(|label| label.bg(colors.surface_raised))
+                    .hover(|label| label.bg(colors.surface_hover))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowStashes), cx))
                     .child(
                         div()

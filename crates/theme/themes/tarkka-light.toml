@@ -1,5 +1,5 @@
 # Tarkka Light: an off-white window whose raised surfaces are white, so what's closer is
-# lighter, as in Tarkka Dark. One Light's hues for code.
+# lighter, as in Tarkka Dark. Only hover and selection are darker. One Light's hues for code.
 
 extends = "blank"
 
@@ -7,7 +7,7 @@ extends = "blank"
 gray_1 = "#fafafa"
 gray_2 = "#f1f1f1"
 gray_3 = "#ffffff"
-gray_4 = "#e3e3e3"
+gray_4 = "#dbdbdb"
 gray_5 = "#e2e2e2"
 gray_6 = "#d2d2d2"
 gray_7 = "#bababa"
@@ -25,6 +25,7 @@ blue = "#1a5def"
 purple = "#a626a4"
 
 [colors]
+surface_hover = "#e7e7e7"
 shadow = "#00000038"
 diff_added = "#197c4a"
 diff_removed = "#cd2f2b"

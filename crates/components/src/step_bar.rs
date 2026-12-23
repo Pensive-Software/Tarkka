@@ -106,7 +106,7 @@ impl RenderOnce for StepBar {
                 .px_3()
         };
         let clicks = |part: Stateful<Div>, handler: Option<Callback<()>>| {
-            part.hover(|part| part.bg(colors.surface_raised))
+            part.hover(|part| part.bg(colors.surface_hover))
                 .on_click_callback(handler)
         };
         let step = |id, step: Step, handler| {

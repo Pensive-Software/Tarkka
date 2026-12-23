@@ -61,9 +61,9 @@ impl RenderOnce for Card {
                 .when(index == last, |row| row.rounded_b(corner))
                 .map(|row| {
                     if self.hovered == Some(index) {
-                        row.bg(colors.surface_raised)
+                        row.bg(colors.surface_hover)
                     } else {
-                        row.hover(|row| row.bg(colors.surface_raised))
+                        row.hover(|row| row.bg(colors.surface_hover))
                     }
                 })
                 .child(row)

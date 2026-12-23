@@ -200,10 +200,10 @@ impl RenderOnce for SegmentedControl {
                 .h_full()
                 .rounded(density.radius_sm)
                 .when(selected, |segment| segment.group(group.clone()))
-                .when(hovered, |segment| segment.bg(colors.surface_raised))
+                .when(hovered, |segment| segment.bg(colors.surface_hover))
                 .when(!selected, |segment| {
                     segment
-                        .hover(|segment| segment.bg(colors.surface_raised).text_color(colors.text))
+                        .hover(|segment| segment.bg(colors.surface_hover).text_color(colors.text))
                 });
             match option {
                 Segment::Labeled(icon, text) => segment

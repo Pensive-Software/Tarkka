@@ -262,9 +262,9 @@ impl RenderOnce for ListRow {
                 if self.selected {
                     row.bg(colors.surface_selected)
                 } else if self.hovered {
-                    row.bg(colors.surface_raised)
+                    row.bg(colors.surface_hover)
                 } else {
-                    row.hover(|row| row.bg(colors.surface_raised))
+                    row.hover(|row| row.bg(colors.surface_hover))
                 }
             })
             .child(

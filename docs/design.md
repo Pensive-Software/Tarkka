@@ -32,7 +32,7 @@ Scrolling past a setting leaves it alone, because a control only takes the wheel
 
 The same thing works the same way everywhere. Ctrl K opens the palette from any screen, even before a project is open. The palette's tabs stay fixed, and plugins add keywords instead of more tabs. An icon switcher in a header is the segmented control from Settings at a smaller size.
 
-Hover fills a thing one step above what it sits on: `surface_raised` on the window and panels, `surface_selected` on a raised surface, and `border` on a selected row. `surface_selected` also marks what's selected or open.
+Hover fills a thing one step away from what it sits on: `surface_hover` on the window and panels, `surface_selected` on a raised surface, and `border` on a selected row. `surface_selected` also marks what's selected or open, and faint text on a selected row is `text_muted`. A dark theme's hover is lighter than what it's on, and a light theme's is darker, since white barely shows on an off-white window.
 
 ## Motion shows where things went
 

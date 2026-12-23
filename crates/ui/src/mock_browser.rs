@@ -236,7 +236,7 @@ impl MockBrowser {
                             .trailing(
                                 div()
                                     .typeset(density.small)
-                                    .text_color(colors.text_faint)
+                                    .text_color(colors.faint_text(index == self.selected))
                                     .child(self.matching(subject, cx).len().to_string()),
                             )
                             .selected(index == self.selected)

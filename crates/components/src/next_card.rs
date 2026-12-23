@@ -59,7 +59,7 @@ impl RenderOnce for NextCard {
         let density = cx.density();
         let tile = density.row_height + dp(4.);
         let fill = if self.hovered {
-            colors.surface_raised
+            colors.surface_hover
         } else {
             colors.surface_panel
         };
@@ -74,7 +74,7 @@ impl RenderOnce for NextCard {
             .border_1()
             .border_color(colors.border_subtle)
             .bg(fill)
-            .hover(|card| card.bg(colors.surface_raised))
+            .hover(|card| card.bg(colors.surface_hover))
             .child(
                 div()
                     .flex()

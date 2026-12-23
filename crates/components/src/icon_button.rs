@@ -28,7 +28,7 @@ impl IconButton {
             icon,
             size: dp(24.),
             color: |colors| colors.text_muted,
-            hover_fill: |colors| colors.surface_raised,
+            hover_fill: |colors| colors.surface_hover,
             tooltip: None,
             busy: false,
             outcome: Tone::Neutral,

@@ -155,9 +155,9 @@ impl RenderOnce for NavList {
                 .when(!selected, |row| {
                     row.child(guide(colors.border_subtle))
                         .when(self.hovered == Some(index), |row| {
-                            row.bg(colors.surface_raised)
+                            row.bg(colors.surface_hover)
                         })
-                        .hover(|row| row.bg(colors.surface_raised))
+                        .hover(|row| row.bg(colors.surface_hover))
                 })
                 .child(
                     div()

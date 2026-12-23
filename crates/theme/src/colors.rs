@@ -18,9 +18,11 @@ pub struct ThemeColors {
     pub surface_app: Hsla,
     /// Sidebar, headers and status bar.
     pub surface_panel: Hsla,
-    /// Menus, inputs, row hover and the fill of most buttons.
+    /// Menus, inputs and the fill of most buttons.
     pub surface_raised: Hsla,
-    /// The selected file or commit.
+    /// What's under the pointer on the window or a panel. `surface_raised` until a theme sets it.
+    pub surface_hover: Hsla,
+    /// What's selected or open, and what's under the pointer on a raised surface.
     pub surface_selected: Hsla,
     /// The drop shadow under floating surfaces. Each `Shadow` size scales its alpha.
     pub shadow: Hsla,
@@ -163,6 +165,14 @@ pub struct Role {
 }
 
 impl ThemeColors {
+    /// `text_faint`, or `text_muted` on a selected row, whose fill leaves faint text hard to read.
+    pub fn faint_text(&self, selected: bool) -> Hsla {
+        match selected {
+            true => self.text_muted,
+            false => self.text_faint,
+        }
+    }
+
     /// Every role in field order, with the group the theme gallery lists it under.
     pub fn roles(&self) -> Vec<Role> {
         let role = |group, name, color| Role { group, name, color };
@@ -170,6 +180,7 @@ impl ThemeColors {
             role("Surfaces", "surface_app", self.surface_app),
             role("Surfaces", "surface_panel", self.surface_panel),
             role("Surfaces", "surface_raised", self.surface_raised),
+            role("Surfaces", "surface_hover", self.surface_hover),
             role("Surfaces", "surface_selected", self.surface_selected),
             role("Surfaces", "shadow", self.shadow),
             role("Surfaces", "window_shadow", self.window_shadow),

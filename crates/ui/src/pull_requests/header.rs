@@ -108,7 +108,7 @@ impl Page {
             .border_color(colors.border)
             .opens_menu(
                 picker.is_some(),
-                |colors| colors.surface_raised,
+                |colors| colors.surface_hover,
                 Some(callback(view_callback(
                     cx,
                     |page: &mut Self, window, cx| page.open_popover(Menu::Icon, window, cx),

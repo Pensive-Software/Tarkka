@@ -223,7 +223,7 @@ impl RenderOnce for TitleBar {
             let menu = menu.take_if(|(open, _)| *open == opens);
             let menu = menu.map(|(_, menu)| menu_under(menu, opens, bar_height, window));
             crumb
-                .opens_menu(menu.is_some(), |colors| colors.surface_raised, on_click, cx)
+                .opens_menu(menu.is_some(), |colors| colors.surface_hover, on_click, cx)
                 .children(menu)
         };
 
@@ -383,7 +383,7 @@ impl RenderOnce for TitleBar {
                 .border_color(worst.outline(colors))
                 .map(|badge| match self.notices_open {
                     true => badge.bg(colors.surface_selected),
-                    false => badge.hover(|badge| badge.bg(colors.surface_raised)),
+                    false => badge.hover(|badge| badge.bg(colors.surface_hover)),
                 })
                 .typeset(density.small)
                 .text_color(colors.text_strong)
@@ -483,7 +483,7 @@ fn clicked(
     on_click: Option<Callback<()>>,
     colors: &theme::ThemeColors,
 ) -> Stateful<Div> {
-    let hovered = colors.surface_raised;
+    let hovered = colors.surface_hover;
     crumb
         .hover(move |crumb| crumb.bg(hovered))
         .when_some(on_click, |crumb, on_click| {
