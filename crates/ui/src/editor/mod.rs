@@ -93,7 +93,8 @@ pub struct Editor {
     mode: Mode,
     /// Unchanged lines opened from folds in Changes mode, by line.
     revealed: Vec<Range<usize>>,
-    /// A conflicted file's conflicts, which show as their sides outside Plain mode.
+    /// A conflicted file's conflicts, which show as their sides in the three panes, and inline
+    /// outside Plain mode.
     conflicts: Conflicts,
     panes: PaneView,
     rows: Vec<Row>,
