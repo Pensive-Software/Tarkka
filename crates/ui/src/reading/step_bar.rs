@@ -48,7 +48,6 @@ impl ReadingView {
                     Next::More { lines: 1, .. } => "1 more line".into(),
                     Next::More { lines, .. } => format!("{} more lines", grouped(lines)).into(),
                     Next::Change(_) => "Next change".into(),
-                    Next::Unread(_) => "First unread file".into(),
                     Next::Done if unsent => "Your comments".into(),
                     Next::Done => "Last change".into(),
                 };

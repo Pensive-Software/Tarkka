@@ -1,5 +1,5 @@
-//! Gives one file other lines and leaves the rest of the page as it was: where the reader is,
-//! what they've read and what they've written.
+//! Gives one file other lines and leaves the rest of the page as it was: where the reader is and
+//! what they've written.
 
 use gpui::{Context, Entity};
 use model::Document;
@@ -31,7 +31,7 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Lays `file` out again now that its lines are others, none of which are read yet.
+    /// Lays `file` out again now that its lines are others.
     fn lines_changed(&mut self, file: usize, cx: &mut Context<Self>) {
         let changes = &self.lines.changes;
         let reading = changes.get(self.current).map(|change| {
@@ -50,8 +50,6 @@ impl ReadingView {
         });
 
         self.update_file(file, cx);
-
-        self.files[file].start_over();
         self.held = top.map(|(above, row, past)| (self.lines.header(above) + row, past));
         if let Some((of, nth)) = reading {
             let changes = self.lines.changes_in(of);
@@ -60,8 +58,6 @@ impl ReadingView {
                 self.pick_change(self.current);
             }
         }
-        // The new lines on screen wait their turn to count as read.
-        self.reading = None;
         cx.notify();
     }
 }

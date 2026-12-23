@@ -10,7 +10,6 @@ use model::{
 use super::{
     ReadingView,
     lines::{Body, NoLines},
-    progress::Progress,
 };
 use crate::editor;
 
@@ -33,7 +32,6 @@ pub(super) struct PageFile {
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
     pub lines_from: Option<LinesStamp>,
-    pub progress: Progress,
     /// Lays the file out again when its document's lines change.
     _follows: Option<Subscription>,
 }
@@ -46,10 +44,8 @@ impl PageFile {
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             lines_from: None,
-            progress: Progress::default(),
         };
         file.update_body(cx);
-        file.start_over();
         file
     }
 
@@ -57,11 +53,6 @@ impl PageFile {
     pub fn replace(&mut self, file: ReadFile, cx: &mut Context<ReadingView>) {
         self._follows = follow(&file, cx);
         self.file = file;
-    }
-
-    /// Forgets what was read of it.
-    pub fn start_over(&mut self) {
-        self.progress = Progress::new(self.body.changed());
     }
 
     /// Lays the file's lines out again, with what's revealed.
