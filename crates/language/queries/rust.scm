@@ -6,6 +6,18 @@
 (primitive_type) @keyword
 (self) @keyword
 
+; Upstream's rule for constants ends in a stray quote, so it never matches and
+; they're colored as constructors.
+((identifier) @constant
+ (#match? @constant "^_*[A-Z][A-Z\\d_]*$")
+ (#not-has-parent? @constant
+  function_item function_signature_item parameter
+  macro_definition macro_invocation label lifetime))
+(const_parameter name: (identifier) @type.parameter)
+; A name before `::` is a type, even in capitals.
+(_ [(identifier) @type (scoped_identifier name: (identifier) @type)] . "::"
+ (#match? @type "^_*[A-Z][A-Z\\d_]*$"))
+
 ; Traits are interfaces, and an associated function without `self` is static,
 ; as rust-analyzer's semantic tokens classify them.
 (enum_item name: (type_identifier) @type.enum)
