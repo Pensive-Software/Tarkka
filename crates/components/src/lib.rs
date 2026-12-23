@@ -126,7 +126,7 @@ pub use fold_row::FoldRow;
 pub use folder_field::FolderField;
 #[cfg(feature = "mocks")]
 pub use gallery::Gallery;
-pub use hover_card::{HoverBlock, HoverCard};
+pub use hover_card::HoverCard;
 pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;
 pub use icon_picker::IconPicker;

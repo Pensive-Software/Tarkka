@@ -43,7 +43,9 @@ async fn resting_on_a_symbol_shows_what_the_server_says_until_the_pointer_leaves
         let hover = editor.hover.as_ref().unwrap();
         assert!(hover.shown);
         let info = hover.info.as_ref().unwrap();
-        assert!(info.markdown.contains("fn shorten(text: &str) -> String"));
+        let code = info.document.code.iter();
+        let mut code = code.map(|code| code.text.as_str());
+        assert!(code.any(|code| code.contains("fn shorten(text: &str) -> String")));
         assert!(editor.hover_card(line, cx).is_some());
     });
 

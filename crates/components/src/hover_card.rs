@@ -1,32 +1,26 @@
 //! A raised box under the pointer that says what's under it: the problems there, then what a
-//! language server says about the symbol, in blocks of code and text.
+//! language server says about the symbol.
+
+use std::rc::Rc;
 
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
+use markdown::Document;
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
-use crate::Tone;
+use crate::{CodeLook, MarkdownText, Tone, child_id};
 
 /// Wide enough for most signatures on one line.
 const MAX_WIDTH: Dp = dp(560.);
 /// Longer documentation scrolls.
 const MAX_HEIGHT: Dp = dp(360.);
 
-/// One block of what's said about a symbol.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HoverBlock {
-    /// Code, in the code font, one line per line.
-    Code(SharedString),
-    /// A paragraph, which wraps. A line break starts a new line, as in a list.
-    Text(SharedString),
-    /// A line between sections.
-    Rule,
-}
+const PADDING_X: Dp = dp(10.);
 
 #[derive(IntoElement)]
 pub struct HoverCard {
     id: ElementId,
     problems: Vec<(Tone, SharedString, Option<SharedString>)>,
-    blocks: Vec<HoverBlock>,
+    docs: Option<(Rc<Document>, Rc<[CodeLook]>)>,
 }
 
 impl HoverCard {
@@ -34,7 +28,7 @@ impl HoverCard {
         Self {
             id: id.into(),
             problems: Vec::new(),
-            blocks: Vec::new(),
+            docs: None,
         }
     }
 
@@ -49,23 +43,24 @@ impl HoverCard {
         self
     }
 
-    pub fn blocks(mut self, blocks: impl IntoIterator<Item = HoverBlock>) -> Self {
-        self.blocks.extend(blocks);
+    /// What's said about the symbol, with how its code looks.
+    pub fn docs(mut self, docs: Rc<Document>, look: Rc<[CodeLook]>) -> Self {
+        self.docs = (!docs.blocks.is_empty()).then_some((docs, look));
         self
     }
 
     /// Whether it has anything to show.
     pub fn is_empty(&self) -> bool {
-        self.problems.is_empty() && self.blocks.is_empty()
+        self.problems.is_empty() && self.docs.is_none()
     }
 }
 
 impl RenderOnce for HoverCard {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
-        let divider = !self.problems.is_empty() && !self.blocks.is_empty();
+        let divider = !self.problems.is_empty() && self.docs.is_some();
         let lines = |text: &SharedString| {
             text.split('\n')
                 .map(|line| div().child(SharedString::from(line.to_owned())))
@@ -93,21 +88,12 @@ impl RenderOnce for HoverCard {
                 )
                 .children(source.map(|source| div().text_color(colors.text_faint).child(source)))
         });
-        let blocks = self.blocks.into_iter().map(|block| match block {
-            HoverBlock::Code(code) => div()
-                .font_family(theme.fonts.code.clone())
-                .typeset(density.code)
-                .text_color(colors.text_strong)
-                .children(lines(&code))
-                .into_any_element(),
-            HoverBlock::Text(text) => div()
-                .text_color(colors.text)
-                .children(lines(&text))
-                .into_any_element(),
-            HoverBlock::Rule => div()
-                .h(HAIRLINE)
-                .bg(colors.border_subtle)
-                .into_any_element(),
+        let docs = self.docs.map(|(docs, look)| {
+            let around = (PADDING_X * 2.).to_pixels(window.rem_size()) + HAIRLINE * 2.;
+            let width = MAX_WIDTH.to_pixels(window.rem_size()) - around;
+            MarkdownText::new(child_id(&self.id, "docs"), docs, width)
+                .look(look)
+                .small()
         });
         div()
             .id(self.id)
@@ -117,7 +103,7 @@ impl RenderOnce for HoverCard {
             .max_w(MAX_WIDTH)
             .max_h(MAX_HEIGHT)
             .overflow_y_scroll()
-            .px_2p5()
+            .px(PADDING_X)
             .py_2()
             .rounded(density.radius_md)
             .border_1()
@@ -131,7 +117,7 @@ impl RenderOnce for HoverCard {
             .occlude()
             .children(problems)
             .children(divider.then(|| div().h(HAIRLINE).bg(colors.border_subtle)))
-            .children(blocks)
+            .children(docs)
     }
 }
 
@@ -139,8 +125,9 @@ impl RenderOnce for HoverCard {
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("hover_card", "gallery", || {
-            let signature = HoverBlock::Code("pub fn greet(name: &str) -> String".into());
-            let docs = HoverBlock::Text("Greets `name`, shortened to fit the limit.".into());
+            const GREET: &str = "```rust\npub fn greet(name: &str) -> String\n```\n\nGreets `name`, shortened to fit the **limit**. See [`Limits`](https://example.com).";
+            const LIMITS: &str = "```rust\nsmoke\n```\n\n---\n\n```rust\npub struct Limits {\n    pub chars: usize,\n}\n```\n\nHow long things may be.\n\n- `chars`: characters, not bytes";
+            let docs = |card: HoverCard, text| card.docs(Document::docs(text).into(), Rc::default());
             let card = |id: &'static str| HoverCard::new(id);
             crate::Gallery::new("Hover card")
                 .section(
@@ -174,29 +161,11 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     [
                         (
                             "Signature and docs",
-                            card("docs")
-                                .blocks([signature.clone(), docs.clone()])
-                                .into_any_element(),
+                            docs(card("docs"), GREET).into_any_element(),
                         ),
                         (
                             "Sections",
-                            card("sections")
-                                .blocks([
-                                    HoverBlock::Code("smoke".into()),
-                                    HoverBlock::Rule,
-                                    HoverBlock::Code(
-                                        "pub struct Limits {
-    pub chars: usize,
-}"
-                                        .into(),
-                                    ),
-                                    HoverBlock::Text(
-                                        "How long things may be.
-- chars: characters, not bytes"
-                                            .into(),
-                                    ),
-                                ])
-                                .into_any_element(),
+                            docs(card("sections"), LIMITS).into_any_element(),
                         ),
                     ],
                 )
@@ -204,14 +173,13 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     "Both",
                     [(
                         "A problem on a symbol",
-                        card("both")
+                        docs(card("both")
                             .problem(
                                 Tone::Error,
                                 "mismatched types
 expected `u8`, found `&str`",
                                 Some("rustc".into()),
-                            )
-                            .blocks([signature, docs])
+                            ), GREET)
                             .into_any_element(),
                     )],
                 )
