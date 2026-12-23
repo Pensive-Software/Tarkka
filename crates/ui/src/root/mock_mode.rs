@@ -1,15 +1,21 @@
 //! The root view's mock mode: the mock browser over the window, and the mocks it opens there.
 //! Without the `mocks` feature the window never enters it.
 
-use gpui::{AnyElement, App, Context, Div, Stateful, Window};
 #[cfg(feature = "mocks")]
-use gpui::{Entity, Focusable, prelude::*};
+use components::{Button, KeyList};
+#[cfg(feature = "mocks")]
+use gpui::{Action, App, Entity, Focusable, div, prelude::*};
+use gpui::{AnyElement, Context, Div, Stateful, Window};
+#[cfg(feature = "mocks")]
+use theme::{ActiveTheme, dp};
 
 use super::Tarkka;
 #[cfg(feature = "mocks")]
 use crate::{
-    mock_browser::{MockBrowser, MockBrowserEvent, MockMode, ViewMocks},
+    mock_browser::{MockBrowser, MockBrowserEvent, MockMode, NextMock, PreviousMock, ViewMocks},
     notices::NoticeOverlay,
+    shortcut::shortcut,
+    view_callback,
 };
 
 #[cfg(feature = "mocks")]
@@ -42,9 +48,38 @@ impl Tarkka {
     ) {
         match event {
             MockBrowserEvent::Open { mock, component } => {
+                if let Some(mode) = &mut self.mocks {
+                    mode.steps_shown = true;
+                }
                 self.open_mock(mock.clone(), *component, window, cx)
             }
             MockBrowserEvent::Back => self.back_from_mocks(window, cx),
+        }
+    }
+
+    /// Starts the window on `mock`, alone until the keys step to another.
+    pub(crate) fn start_on_mock(
+        &mut self,
+        mock: mock::Mock,
+        component: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.view_mocks(window, cx);
+        if let Some(mode) = &mut self.mocks {
+            mode.steps_shown = false;
+            let id = mock.id();
+            mode.browser
+                .update(cx, |browser, cx| browser.select_mock(&id, cx));
+        }
+        self.open_mock(mock, component, window, cx);
+    }
+
+    /// Opens the mock after the open one, or the one before it.
+    fn step_mock(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(mode) = self.mocks.as_ref().filter(|mode| mode.shown.is_some()) {
+            mode.browser
+                .update(cx, |browser, cx| browser.open_beside(forward, cx));
         }
     }
 
@@ -89,19 +124,108 @@ impl Tarkka {
     }
 
     /// What mock mode shows in place of the window's own screen.
-    pub(super) fn mock_screen(&self, window: &Window, cx: &App) -> Option<AnyElement> {
-        self.mocks.as_ref().map(|mode| mode.render(window, cx))
+    pub(super) fn mock_screen(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let mode = self.mocks.as_ref()?;
+        let screen = mode.render(window, cx);
+        if mode.shown.is_none() || !mode.steps_shown {
+            return Some(screen);
+        }
+        // The bar has room of its own, since some mocks have a bar in the same place.
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(screen))
+                .child(self.mock_steps(mode, cx))
+                .into_any_element(),
+        )
     }
 
-    /// `root` answering Ctrl Shift M, which a window shown inside a mock leaves to the real one.
-    pub(super) fn on_view_mocks(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
-        root.on_action(cx.listener(|tarkka, _: &ViewMocks, window, cx| {
-            if tarkka.is_window_root(window, cx) {
-                tarkka.view_mocks(window, cx)
+    fn mock_steps(&self, mode: &MockMode, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let bar = (mode.browser.read(cx).step_bar(cx))
+            .help_open(mode.keys_open)
+            .on_back(view_callback(cx, |this: &mut Self, _, cx| {
+                this.step_mock(false, cx)
+            }))
+            .on_next(view_callback(cx, |this: &mut Self, _, cx| {
+                this.step_mock(true, cx)
+            }))
+            .on_help(view_callback(cx, |this: &mut Self, _, cx| {
+                if let Some(mode) = &mut this.mocks {
+                    mode.keys_open = !mode.keys_open;
+                    cx.notify();
+                }
+            }));
+        let keys = mode.keys_open.then(|| {
+            let rows: [(_, &dyn Action); 3] = [
+                ("Next mock", &NextMock),
+                ("Previous mock", &PreviousMock),
+                ("All the mocks", &ViewMocks),
+            ];
+            let rows = rows.map(|(label, action)| {
+                let keys = shortcut(action, cx).into_iter().collect();
+                (label.into(), keys)
+            });
+            div()
+                .absolute()
+                .bottom_full()
+                .pb_2()
+                .child(KeyList::new(rows))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .justify_center()
+            .p(dp(8.))
+            .border_t_1()
+            .border_color(cx.theme().colors.border_subtle)
+            .child(bar)
+            .children(keys)
+    }
+
+    /// The landing screen's way to the mock browser, which a window shown inside a mock leaves
+    /// out, so its mocks show what the app does.
+    pub(super) fn mocks_button(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.is_window_root(window, cx) {
+            return None;
+        }
+        let button = Button::new("view-mocks", "Mock browser")
+            .when_some(shortcut(&ViewMocks, cx), Button::shortcut)
+            .on_click(view_callback(cx, |this: &mut Self, window, cx| {
+                this.view_mocks(window, cx)
+            }));
+        Some(button.into_any_element())
+    }
+
+    /// `root` answering the keys that work from anywhere.
+    pub(super) fn on_mock_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        root.on_action(Self::from_window_root(
+            cx,
+            |this, _: &ViewMocks, window, cx| this.view_mocks(window, cx),
+        ))
+        .on_action(Self::from_window_root(cx, |this, _: &NextMock, _, cx| {
+            this.step_mock(true, cx)
+        }))
+        .on_action(Self::from_window_root(
+            cx,
+            |this, _: &PreviousMock, _, cx| this.step_mock(false, cx),
+        ))
+    }
+
+    /// A listener that a window shown inside a mock leaves to the real one.
+    fn from_window_root<A: Action>(
+        cx: &Context<Self>,
+        act: fn(&mut Self, &A, &mut Window, &mut Context<Self>),
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, action, window, cx| {
+            if this.is_window_root(window, cx) {
+                act(this, action, window, cx)
             } else {
                 cx.propagate()
             }
-        }))
+        })
     }
 }
 
@@ -113,11 +237,15 @@ impl Tarkka {
         false
     }
 
-    pub(super) fn mock_screen(&self, _: &Window, _: &App) -> Option<AnyElement> {
+    pub(super) fn mock_screen(&self, _: &Window, _: &Context<Self>) -> Option<AnyElement> {
         None
     }
 
-    pub(super) fn on_view_mocks(root: Stateful<Div>, _: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn mocks_button(&self, _: &Window, _: &Context<Self>) -> Option<AnyElement> {
+        None
+    }
+
+    pub(super) fn on_mock_keys(root: Stateful<Div>, _: &mut Context<Self>) -> Stateful<Div> {
         root
     }
 }

@@ -37,6 +37,9 @@ use crate::{
     view_callback,
 };
 
+#[cfg(feature = "mocks")]
+pub(super) use mocks::mocks;
+
 /// What happened in the panel that the view it's in follows.
 pub(crate) enum ChangesEvent {
     /// A file was picked to show: a row clicked, at the symbol clicked under it, the first file

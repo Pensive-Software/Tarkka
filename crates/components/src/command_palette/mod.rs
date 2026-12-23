@@ -13,9 +13,7 @@ pub(crate) use mocks::{menu as menu_mock, mocks};
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Pixels, ScrollEvent, ScrollHandle, SharedString, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, ScrollEvent, ScrollHandle, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Shadow, Typeset, dp};
 
 use crate::{Callback, Icon, IconButton, IconName, Kbd, TabStrip, callback};
@@ -188,7 +186,7 @@ impl CommandPalette {
         self
     }
 
-    /// Tracks the results' scroll position, so [`CommandPalette::reveal`] can move it.
+    /// Tracks the results' scroll position, so its owner can move it.
     pub fn scroll(mut self, handle: ScrollHandle) -> Self {
         self.scroll = Some(handle);
         self
@@ -204,30 +202,19 @@ impl CommandPalette {
         self
     }
 
-    /// Where the results tracked by `handle` must scroll to show all of the entry at `selected`,
-    /// or `None` if it shows already. `section_sizes` are the entry counts of the sections, in
-    /// order. The results scroll through their owner, since they don't scroll themselves.
-    pub fn reveal(
-        handle: &ScrollHandle,
+    /// Which child of the results tracked by [`CommandPalette::scroll`] is the entry at `selected`.
+    /// `section_sizes` are the entry counts of the sections, in order.
+    pub fn child_of_entry(
         has_empty: bool,
         section_sizes: impl IntoIterator<Item = usize>,
         selected: usize,
-    ) -> Option<Pixels> {
+    ) -> Option<usize> {
         let mut child = usize::from(has_empty);
         let mut first = 0;
         for size in section_sizes {
             child += 1;
             if selected < first + size {
-                // Entries keep their unscrolled bounds, so add the offset to see where one shows.
-                let entry = handle.bounds_for_item(child + selected - first)?;
-                let (shown, scrolled) = (handle.bounds(), handle.offset().y);
-                return if entry.top() + scrolled < shown.top() {
-                    Some(shown.top() - entry.top())
-                } else if entry.bottom() + scrolled > shown.bottom() {
-                    Some(shown.bottom() - entry.bottom())
-                } else {
-                    None
-                };
+                return Some(child + selected - first);
             }
             child += size;
             first += size;

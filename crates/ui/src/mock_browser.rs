@@ -1,12 +1,13 @@
 //! The mock browser: every mock by subject with its thumbnail, and the mock opened from it in
 //! place of the window's content.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
-use components::{Breadcrumb, Kbd, ListRow, SmoothScroll, TitleBar};
+use components::{Breadcrumb, Kbd, ListRow, SmoothScroll, Step, StepBar, TitleBar, draw_again};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
-    ObjectFit, RenderImage, SharedString, Subscription, Window, actions, div, img, prelude::*,
+    Action, AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    Global, ObjectFit, RenderImage, SharedString, Stateful, Subscription, Window, actions, div,
+    img, prelude::*,
 };
 use mock::{Mock, grid};
 use model::Notices;
@@ -20,7 +21,17 @@ use crate::{
 
 actions!(
     mock_browser,
-    [ViewMocks, NextSubject, PreviousSubject, OpenMock, Back]
+    [
+        ViewMocks,
+        RowUp,
+        RowDown,
+        NextSubject,
+        PreviousSubject,
+        OpenMock,
+        Back,
+        NextMock,
+        PreviousMock
+    ]
 );
 
 const CONTEXT: &str = "MockBrowser";
@@ -28,8 +39,12 @@ const CONTEXT: &str = "MockBrowser";
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         key_binding("secondary-shift-m", ViewMocks, None, cx),
-        key_binding("down", NextSubject, Some(CONTEXT), cx),
-        key_binding("up", PreviousSubject, Some(CONTEXT), cx),
+        key_binding("secondary-shift-pagedown", NextMock, None, cx),
+        key_binding("secondary-shift-pageup", PreviousMock, None, cx),
+        key_binding("up", RowUp, Some(CONTEXT), cx),
+        key_binding("down", RowDown, Some(CONTEXT), cx),
+        key_binding("tab", NextSubject, Some(CONTEXT), cx),
+        key_binding("shift-tab", PreviousSubject, Some(CONTEXT), cx),
         key_binding("enter", OpenMock, Some(CONTEXT), cx),
         key_binding("escape", Back, Some(CONTEXT), cx),
     ]);
@@ -74,6 +89,9 @@ pub struct MockBrowser {
     focused: usize,
     subjects_scroll: SmoothScroll,
     mocks_scroll: SmoothScroll,
+    /// Set when the selection moves, until each list has scrolled to show it.
+    subject_moved: Rc<Cell<bool>>,
+    mock_moved: Rc<Cell<bool>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -121,6 +139,8 @@ impl MockBrowser {
             focused: 0,
             subjects_scroll: SmoothScroll::new(),
             mocks_scroll: SmoothScroll::new(),
+            subject_moved: Rc::default(),
+            mock_moved: Rc::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -149,8 +169,7 @@ impl MockBrowser {
         {
             self.selected = first;
         }
-        self.focused = 0;
-        cx.notify();
+        self.select(self.selected, cx);
     }
 
     /// Shows the subject called `name`, as clicking it in the list does.
@@ -170,9 +189,28 @@ impl MockBrowser {
         self.filter_changed(cx);
     }
 
+    /// Selects the mock whose id is `id`.
+    pub fn select_mock(&mut self, id: &str, cx: &mut Context<Self>) {
+        let place = self.visible(cx).into_iter().find_map(|index| {
+            let mocks = self.matching(&self.subjects[index], cx);
+            let mock = mocks.iter().position(|mock| mock.id() == id)?;
+            Some((index, mock))
+        });
+        if let Some((subject, mock)) = place {
+            self.select(subject, cx);
+            self.focus_mock(mock, cx);
+        }
+    }
+
     fn select(&mut self, subject: usize, cx: &mut Context<Self>) {
         self.selected = subject;
-        self.focused = 0;
+        self.subject_moved.set(true);
+        self.focus_mock(0, cx);
+    }
+
+    fn focus_mock(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.focused = index;
+        self.mock_moved.set(true);
         cx.notify();
     }
 
@@ -186,15 +224,58 @@ impl MockBrowser {
     }
 
     fn step_mock(&mut self, step: isize, cx: &mut Context<Self>) {
-        let count = self.matching(&self.subjects[self.selected], cx).len();
-        self.focused = self
-            .focused
-            .saturating_add_signed(step)
-            .min(count.saturating_sub(1));
-        cx.notify();
+        let last = self.count(self.selected, cx).saturating_sub(1);
+        let to = self.focused.saturating_add_signed(step).min(last);
+        self.focus_mock(to, cx);
     }
 
+    /// Moves a row up or down the grid. Down from above a gap in the last row goes to the last
+    /// mock.
+    fn step_row(&mut self, step: isize, cx: &mut Context<Self>) {
+        let count = self.count(self.selected, cx);
+        let columns = grid::columns(count);
+        let row = (self.focused / columns).checked_add_signed(step);
+        if let Some(row) = row.filter(|row| row * columns < count) {
+            let to = row * columns + self.focused % columns;
+            self.focus_mock(to.min(count - 1), cx);
+        }
+    }
+
+    /// How many of `subject`'s mocks match the filter.
+    fn count(&self, subject: usize, cx: &App) -> usize {
+        self.matching(&self.subjects[subject], cx).len()
+    }
+
+    /// The mock before or after the selected one, in the next subject over past the end of its
+    /// own.
+    fn beside(&self, forward: bool, cx: &App) -> Option<(usize, usize)> {
+        let visible = self.visible(cx);
+        let at = visible.iter().position(|&index| index == self.selected)?;
+        if forward {
+            if self.focused + 1 < self.count(self.selected, cx) {
+                return Some((self.selected, self.focused + 1));
+            }
+            Some((*visible.get(at + 1)?, 0))
+        } else {
+            if let Some(before) = self.focused.checked_sub(1) {
+                return Some((self.selected, before));
+            }
+            let before = visible[at.checked_sub(1)?];
+            Some((before, self.count(before, cx) - 1))
+        }
+    }
+
+    /// Opens the mock [`Self::beside`] the selected one.
+    pub(crate) fn open_beside(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some((subject, mock)) = self.beside(forward, cx) {
+            self.select(subject, cx);
+            self.open(mock, cx);
+        }
+    }
+
+    /// Selects and opens the selected subject's mock at `index`.
     fn open(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.focus_mock(index, cx);
         let subject = &self.subjects[self.selected];
         if let Some(mock) = self.matching(subject, cx).get(index) {
             cx.emit(MockBrowserEvent::Open {
@@ -204,12 +285,27 @@ impl MockBrowser {
         }
     }
 
+    /// The bar that steps through the mocks while one is open, from the selected one.
+    pub(crate) fn step_bar(&self, cx: &App) -> StepBar {
+        let step = |label, action: &dyn Action, forward| {
+            Step::new(label, shortcut(action, cx)).enabled(self.beside(forward, cx).is_some())
+        };
+        let count = self.count(self.selected, cx);
+        StepBar::new(
+            "mock-steps",
+            step("Previous", &PreviousMock, false),
+            step("Next", &NextMock, true),
+            format!("{} of {count}", self.focused + 1),
+        )
+    }
+
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut group = None;
+        let mut selected_row = 0;
         for index in self.visible(cx) {
             let subject = &self.subjects[index];
             if group != Some(subject.group) {
@@ -227,6 +323,9 @@ impl MockBrowser {
                         })
                         .into_any_element(),
                 );
+            }
+            if index == self.selected {
+                selected_row = rows.len();
             }
             rows.push(
                 div()
@@ -248,18 +347,27 @@ impl MockBrowser {
                     .into_any_element(),
             );
         }
-        self.subjects_scroll
-            .scrolls(div().id("subjects"), cx)
+        let rows = list(
+            "subjects",
+            &self.subjects_scroll,
+            selected_row,
+            &self.subject_moved,
+            cx,
+        )
+        .flex_1()
+        .min_h_0()
+        .pb_2()
+        .children(rows);
+        div()
             .flex()
             .flex_col()
             .flex_none()
             .w(dp(220.))
-            .pb_2()
             .border_r_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
             .child(search_field(&self.input, None, window, cx).m_2())
-            .children(rows)
+            .child(rows)
     }
 
     fn grid(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -274,6 +382,7 @@ impl MockBrowser {
             let thumbnail = thumbnails.and_then(|thumbnails| thumbnails.0.get(&mock.id()));
             div()
                 .id(("mock", index))
+                .debug_selector(|| format!("mock-card:{}", mock.id()))
                 .flex()
                 .flex_col()
                 .min_w_0()
@@ -333,13 +442,17 @@ impl MockBrowser {
                         }),
                 )
         });
-        self.mocks_scroll
-            .scrolls(div().id("mocks"), cx)
-            .flex_1()
-            .min_w_0()
-            .pt_5()
-            .px_6()
-            .pb_6()
+        let columns = grid::columns(mocks.len());
+        let mut cards = cards.collect::<Vec<_>>().into_iter();
+        let rows = (0..mocks.len().div_ceil(columns)).map(|_| {
+            div()
+                .grid()
+                .grid_cols(columns as u16)
+                .gap_4()
+                .pt_4()
+                .children(cards.by_ref().take(columns).collect::<Vec<_>>())
+        });
+        let heading = div()
             .child(
                 div()
                     .typeset(density.heading)
@@ -352,16 +465,39 @@ impl MockBrowser {
                     .typeset(density.small)
                     .text_color(colors.text_faint)
                     .child(grid::summary(subject.name, mocks.len(), largest)),
-            )
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(grid::columns(mocks.len()) as u16)
-                    .gap_4()
-                    .mt_4()
-                    .children(cards),
-            )
+            );
+        // The first row brings the heading above it into view too.
+        let shown = match self.focused / columns {
+            0 => 0,
+            row => row + 1,
+        };
+        list("mocks", &self.mocks_scroll, shown, &self.mock_moved, cx)
+            .flex_1()
+            .min_w_0()
+            .pt_5()
+            .px_6()
+            .pb_6()
+            .child(heading)
+            .children(rows)
     }
+}
+
+/// A list scrolled by `scroll`, which brings its child at `selected` into view once `moved` is
+/// set. The child's place is known only once it's laid out, so that takes another frame.
+fn list<V: 'static>(
+    id: &'static str,
+    scroll: &SmoothScroll,
+    selected: usize,
+    moved: &Rc<Cell<bool>>,
+    cx: &Context<V>,
+) -> Stateful<Div> {
+    let (moved, handle) = (moved.clone(), scroll.clone());
+    let list = div().on_children_prepainted(move |_, window, _| {
+        if moved.take() && handle.show_child(selected) {
+            draw_again(window);
+        }
+    });
+    scroll.scrolls(list.id(id), cx)
 }
 
 impl Render for MockBrowser {
@@ -376,10 +512,12 @@ impl Render for MockBrowser {
                 .children(keys.map(Kbd::new))
                 .child(label)
         };
-        // The arrows name a pair of bindings, so they stay as drawn.
+        // The arrows name several bindings, so they stay as drawn.
         let arrows = |keys: &'static str| Some(SharedString::from(keys));
         div()
             .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &RowUp, _, cx| this.step_row(-1, cx)))
+            .on_action(cx.listener(|this, _: &RowDown, _, cx| this.step_row(1, cx)))
             .on_action(cx.listener(|this, _: &NextSubject, _, cx| this.step_subject(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousSubject, _, cx| this.step_subject(-1, cx)))
             .on_action(cx.listener(|this, _: &OpenMock, _, cx| this.open(this.focused, cx)))
@@ -418,8 +556,8 @@ impl Render for MockBrowser {
                     .typeset(density.small)
                     .text_color(colors.text_faint)
                     .child(hint(shortcut(&OpenMock, cx), "Open"))
-                    .child(hint(arrows("↑↓"), "Subject"))
-                    .child(hint(arrows("←→"), "Mock"))
+                    .child(hint(arrows("↑↓←→"), "Mock"))
+                    .child(hint(shortcut(&NextSubject, cx), "Subject"))
                     .child(hint(shortcut(&Back, cx), "Back to where you were")),
             )
     }
@@ -460,6 +598,11 @@ pub(crate) struct ShownMock {
 pub(crate) struct MockMode {
     pub browser: Entity<MockBrowser>,
     pub shown: Option<ShownMock>,
+    /// Whether the bar that steps through the mocks shows under the open one. A demo that starts
+    /// on a mock shows it alone, as recordings do.
+    pub steps_shown: bool,
+    /// Whether the list of keys shows over the bar.
+    pub keys_open: bool,
     saved: SavedApp,
     _subscription: Subscription,
 }
@@ -503,6 +646,8 @@ impl MockMode {
         Self {
             browser,
             shown: None,
+            steps_shown: true,
+            keys_open: false,
             saved: SavedApp::new(window, cx),
             _subscription: subscription,
         }
