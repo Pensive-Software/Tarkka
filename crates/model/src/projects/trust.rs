@@ -16,10 +16,9 @@ use std::{
 use anyhow::{Result, bail};
 use gpui::{App, Context, Task};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 use super::{ProjectId, Projects, ProjectsEvent};
-use crate::{Failure, GitBackend, Repository};
+use crate::{Failure, GitBackend, Repository, sha256};
 
 /// What Tarkka may run from a repository, and whether it may change it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +62,7 @@ impl TrustedRepositories {
         Self {
             roots: roots
                 .into_iter()
-                .map(|(root, key)| (root.into(), Some(hash(key.as_ref()))))
+                .map(|(root, key)| (root.into(), Some(sha256([key.as_ref()]))))
                 .collect(),
         }
     }
@@ -122,16 +121,8 @@ impl TrustedRepositories {
             return false;
         };
         let key = repository.trust_key.as_deref();
-        key.is_some_and(|key| hash(key) == *trusted)
+        key.is_some_and(|key| sha256([key]) == *trusted)
     }
-}
-
-/// SHA-256 of `key`, in hex.
-fn hash(key: &str) -> String {
-    Sha256::digest(key)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 impl Projects {
@@ -197,7 +188,7 @@ impl Projects {
             let key = key.await?;
             this.update(cx, |this, cx| {
                 let mut list = this.trusted.clone().unwrap_or_default();
-                list.roots.insert(root, Some(hash(&key)));
+                list.roots.insert(root, Some(sha256([key.as_str()])));
                 let changed = this.trusted.as_ref() != Some(&list);
                 this.change_trust(
                     |this| {

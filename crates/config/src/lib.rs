@@ -1,7 +1,8 @@
-//! The backends for Tarkka's folders on disk: the config folder, and the list of projects
-//! opened in the state folder.
+//! The backends for Tarkka's folders on disk: the config folder, and the state folder with the
+//! list of projects opened and the reviews kept.
 
 mod recent;
+mod reviews;
 
 use std::{
     fs,
@@ -15,9 +16,18 @@ use etcetera::BaseStrategy;
 use model::{ConfigBackend, TomlFile};
 use notify::{RecursiveMode, Watcher};
 pub use recent::RecentFile;
+pub use reviews::ReviewsFolder;
 
 /// Tarkka's folder in each of the user's folders, such as `~/.config/tarkka`.
 const FOLDER: &str = if cfg!(windows) { "Tarkka" } else { "tarkka" };
+
+/// `~/.local/state/tarkka` on Linux and macOS, and `%APPDATA%\Tarkka` on Windows, which has no
+/// state folder. `None` when there's no home folder.
+fn state_folder() -> Option<PathBuf> {
+    let base = etcetera::choose_base_strategy().ok()?;
+    let folder = base.state_dir().unwrap_or_else(|| base.data_dir());
+    Some(folder.join(FOLDER))
+}
 
 #[derive(Debug)]
 pub struct ConfigFolder {

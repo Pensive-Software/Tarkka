@@ -5,7 +5,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::App;
 
-use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, RecentBackend};
+use model::{
+    ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, RecentBackend,
+    ReviewBackend,
+};
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
 use model::{GitProblem, Platform};
 
@@ -16,6 +19,9 @@ pub struct Startup {
     pub paths: Vec<PathBuf>,
     /// Remembers the projects opened between launches. Without one, launch opens only `paths`.
     pub recent: Option<Arc<dyn RecentBackend>>,
+    /// Keeps each review's unsent comments and what was read. Without one, closing a review loses
+    /// them.
+    pub reviews: Option<Arc<dyn ReviewBackend>>,
     /// Where settings and themes are read and saved. Without one, every setting keeps its default.
     pub config: Option<Arc<dyn ConfigBackend>>,
     /// Starts the servers that analyze open files.
@@ -41,7 +47,7 @@ pub fn startup() -> Startup {
     let paths = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let recent = config::RecentFile::find();
     if recent.is_none() {
-        eprintln!("Couldn't find a home folder, so Tarkka won't remember the projects opened");
+        eprintln!("Couldn't find a home folder, so Tarkka won't remember projects or reviews");
     }
     let git = Arc::new(git::GitCli::from_env());
     let language_servers = Arc::new(lsp::LanguageServers::default());
@@ -52,6 +58,8 @@ pub fn startup() -> Startup {
         }),
         paths,
         recent: recent.map(|file| Arc::new(file) as Arc<dyn RecentBackend>),
+        reviews: config::ReviewsFolder::find()
+            .map(|folder| Arc::new(folder) as Arc<dyn ReviewBackend>),
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
         language_servers: language_servers.clone(),
         pty: Some(Arc::new(pty::Shells::default())),
@@ -80,6 +88,7 @@ pub fn startup() -> Startup {
         projects: Box::new(model::fixtures::projects),
         paths: Vec::new(),
         recent: None,
+        reviews: Some(Arc::new(model::fixtures::FakeReviews::default())),
         config: Some(Arc::new(sample_config())),
         language_servers: Arc::new(model::fixtures::FakeLanguageServers),
         pty: None,

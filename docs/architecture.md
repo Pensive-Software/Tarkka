@@ -15,7 +15,7 @@ Tarkka is a Cargo workspace. A crate can only use the crates it lists as depende
 | `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and the Tree-sitter engine runs grammars supplied by `grammars` on desktop builds. | `text` |
 | `grammars` | Bundled Tree-sitter grammars and upstream highlight queries for desktop builds. Kept separate from `language` so test binaries outside `tarkka` and `grammars` don't link every grammar table. | `language` |
 | `git` | The Git backend, which runs the `git` command line. | `model`, `disk` |
-| `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
+| `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and the state folder, where `recent.toml` lists the projects opened and `reviews` has what's kept of each review: its unsent comments and which lines were read. | `model`, `disk` |
 | `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
 | `lsp` | The language server backend, which starts rust-analyzer and tsgo over the Language Server Protocol, from pinned releases it installs in a cache folder of its own. | `model`, `text` |
 | `pty` | The PTY backend, which runs the user's shell with a terminal of its own, through ConPTY on Windows. | `model` |

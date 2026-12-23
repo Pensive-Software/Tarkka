@@ -10,6 +10,7 @@ mod language_servers;
 mod operations;
 mod recent;
 mod removal;
+mod reviews;
 mod shared;
 mod trust;
 mod writes;
@@ -252,6 +253,8 @@ pub struct Projects {
     git_claims: Claims<(PathBuf, GitWork)>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
+    /// What's kept of the reviews, once [`Self::keep_reviews`] gives a backend.
+    reviews: Option<reviews::Reviews>,
 }
 
 impl WorktreeState {
@@ -280,6 +283,7 @@ impl Projects {
             made_claims: Claims::default(),
             git_claims: Claims::default(),
             recent: None,
+            reviews: None,
         }
     }
 

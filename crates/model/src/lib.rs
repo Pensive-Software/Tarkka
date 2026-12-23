@@ -9,6 +9,7 @@ mod conflict;
 mod countdown;
 mod desktop;
 mod diff;
+mod digest;
 mod document;
 mod emulator;
 #[cfg(any(test, feature = "fixtures"))]
@@ -28,6 +29,7 @@ mod queue;
 mod recent;
 mod review;
 mod runs;
+mod saved_review;
 mod terminal;
 mod terminals;
 mod toml_file;
@@ -47,6 +49,7 @@ pub use desktop::Desktop;
 pub use diff::{
     ChangedLines, FileOrigin, FileSource, FileVersions, LineDiff, Version, changed_words,
 };
+pub use digest::sha256;
 pub use document::{
     Document, DocumentEvent, DocumentSide, DocumentSnapshot, LinesStamp, SyntaxViewport,
 };
@@ -78,6 +81,7 @@ pub use pull_request::{Checks, Label, PullRequest, PullRequests, Review, Verdict
 pub use recent::{RecentBackend, RecentProject};
 pub use review::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 pub use runs::{Run, RunStatus, Runs};
+pub use saved_review::{ReviewBackend, SavedComment, SavedFile, SavedPlace, SavedReview, Texts};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};
 pub use text::Rope;
