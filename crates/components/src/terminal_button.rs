@@ -106,7 +106,7 @@ impl TerminalButton {
                 let on_action = self.on_action.clone();
                 IconButton::new(("end", index), IconName::X)
                     .size(dp(20.))
-                    .hover_fill(|colors| colors.surface_raised)
+                    .on_selected()
                     .tooltip("End")
                     .on_click(move |window, cx| {
                         if let Some(handler) = &on_action {

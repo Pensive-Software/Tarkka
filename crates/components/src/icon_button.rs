@@ -48,10 +48,16 @@ impl IconButton {
         self
     }
 
-    /// The fill under the pointer, `surface_raised` by default. A button on a raised surface
-    /// needs a step above it.
-    pub fn hover_fill(mut self, fill: ColorRole) -> Self {
-        self.hover_fill = fill;
+    /// For a button on a raised surface, where the usual hover fill wouldn't show.
+    pub fn on_raised(mut self) -> Self {
+        self.hover_fill = |colors| colors.surface_selected;
+        self
+    }
+
+    /// For a button on a row that's filled with `surface_selected` by the time the pointer
+    /// reaches it.
+    pub fn on_selected(mut self) -> Self {
+        self.hover_fill = |colors| colors.border;
         self
     }
 

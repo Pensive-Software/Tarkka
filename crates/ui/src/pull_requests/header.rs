@@ -106,10 +106,10 @@ impl Page {
             .rounded(cx.density().radius_md)
             .border_1()
             .border_color(colors.border)
-            .when(picker.is_some(), |button| {
-                button.bg(colors.surface_selected)
+            .map(|button| match picker.is_some() {
+                true => button.bg(colors.surface_selected),
+                false => button.hover(|button| button.bg(colors.surface_raised)),
             })
-            .hover(|button| button.bg(colors.surface_raised))
             .child(title_icon(look, cx))
             // While it's open, a click here is outside the menu, which closes it.
             .when(picker.is_none(), |button| {

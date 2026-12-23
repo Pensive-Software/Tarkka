@@ -124,7 +124,7 @@ impl ReadingView {
         let path = change.path.clone();
         let edit = (near && editable).then(|| {
             IconButton::new(("edit", file), IconName::Pencil)
-                .hover_fill(|colors| colors.surface_selected)
+                .on_raised()
                 .tooltip("Edit file")
                 .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
                     cx.emit(ReadingEvent::Open(path.clone()))

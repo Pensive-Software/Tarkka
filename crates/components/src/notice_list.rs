@@ -158,6 +158,7 @@ impl RenderOnce for NoticeList {
                                 .child(
                                     IconButton::new("dismiss", IconName::X)
                                         .size(dp(20.))
+                                        .on_selected()
                                         .color(|colors| colors.text_faint)
                                         .when_some(row.on_dismiss, |button, handler| {
                                             button

@@ -157,7 +157,7 @@ impl RenderOnce for CopyButton {
             .child(
                 IconButton::new(self.id, IconName::Copy)
                     .size(dp(22.))
-                    .hover_fill(|colors| colors.surface_selected)
+                    .on_raised()
                     .outcome(if done { Tone::Success } else { Tone::Neutral })
                     .tooltip(if done { "Copied" } else { "Copy" })
                     .on_click(move |_, cx| {

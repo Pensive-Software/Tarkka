@@ -178,6 +178,7 @@ impl RenderOnce for Toast {
                         div().debug_selector(|| "toast-close".into()).child(
                             IconButton::new("close", IconName::X)
                                 .size(dp(20.))
+                                .on_raised()
                                 .color(|colors| colors.text_faint)
                                 .when_some(self.on_close, |button, handler| {
                                     button.on_click(move |window, cx| handler((), window, cx))

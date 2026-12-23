@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use gpui::{Animation, App, Div, Window, div, ease_out_quint, prelude::*};
-use theme::{ActiveTheme, Dp, dp};
+use theme::{ActiveTheme, Density, Dp, dp};
 
 use super::guide;
 use crate::Animate;
@@ -33,6 +33,15 @@ pub struct FileNavHighlight {
 enum Part {
     Fill,
     Guide,
+}
+
+/// The shape of every fill behind a row, in from the list's edges.
+pub(super) fn row_fill(density: &Density) -> Div {
+    div()
+        .absolute()
+        .left_1()
+        .right_1p5()
+        .rounded(density.radius_md)
 }
 
 impl FileNavHighlight {
@@ -70,14 +79,9 @@ impl RenderOnce for FileNavHighlight {
         let top = move |place: NavPlace| height * place.row;
         let part = self.part;
         let element = match part {
-            Part::Fill => div()
-                .left_1()
-                .right_1p5()
-                .rounded(density.radius_md)
-                .bg(colors.surface_selected),
-            Part::Guide => div().w(dp(2.)).bg(colors.text_strong),
+            Part::Fill => row_fill(density).bg(colors.surface_selected),
+            Part::Guide => div().absolute().w(dp(2.)).bg(colors.text_strong),
         }
-        .absolute()
         .when(part == Part::Guide, |guide| {
             guide.debug_selector(|| "nav-guide".into())
         })

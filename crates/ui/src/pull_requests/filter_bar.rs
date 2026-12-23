@@ -2,7 +2,7 @@
 
 use components::{
     Avatar, FilterChoice, FilterMenu, Icon, IconName, MENU_CONTEXT, Opened, RangeSlider,
-    ReviewMark, label_color,
+    ReviewMark, StatusMark, label_color,
 };
 use gpui::{AnyElement, App, Context, Div, Focusable, Window, actions, div, prelude::*};
 use model::PullRequest;
@@ -232,13 +232,6 @@ fn choice_mark(value: &Value, open: &[PullRequest], cx: &App) -> Option<AnyEleme
             .color(color)
             .into_any_element()
     };
-    let dot = |color| {
-        div()
-            .size(dp(9.))
-            .rounded_full()
-            .bg(color)
-            .into_any_element()
-    };
     let mark = match value {
         Value::State(State::Ready) => icon(IconName::CircleCheck, colors.diff_added),
         Value::State(State::Draft) => icon(IconName::GitPullRequestDraft, colors.text_muted),
@@ -249,12 +242,18 @@ fn choice_mark(value: &Value, open: &[PullRequest], cx: &App) -> Option<AnyEleme
         Value::Review(Reviewed::ChangesRequested) => {
             ReviewMark::ChangesRequested.icon(colors).into_any_element()
         }
-        Value::Review(Reviewed::NewSince) => dot(colors.accent_fg),
+        Value::Review(Reviewed::NewSince) => {
+            StatusMark::Dot(|colors| colors.accent_fg).into_any_element()
+        }
         Value::Author(name) => Avatar::new(name.clone()).small().into_any_element(),
         Value::Label(name) => {
             let mut labels = open.iter().flat_map(|pull| &pull.labels);
             let [red, green, blue] = labels.find(|label| label.name == *name)?.color;
-            dot(label_color(program_color(red, green, blue), cx))
+            div()
+                .size(dp(9.))
+                .rounded_full()
+                .bg(label_color(program_color(red, green, blue), cx))
+                .into_any_element()
         }
         Value::Folder(_) | Value::Size(_) => return None,
     };

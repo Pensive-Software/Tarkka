@@ -397,7 +397,7 @@ impl Editor {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
-        let button = |id: &'static str, icon| IconButton::new(id, icon).size(dp(22.));
+        let button = |id: &'static str, icon| IconButton::new(id, icon).size(dp(22.)).on_raised();
         Some(
             div()
                 .id("find")

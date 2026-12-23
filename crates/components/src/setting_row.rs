@@ -112,7 +112,7 @@ impl RenderOnce for SettingRow {
         let reset = self.default.zip(self.on_reset).map(|(default, handler)| {
             IconButton::new("reset", IconName::RotateCcw)
                 .size(dp(20.))
-                .hover_fill(|colors| colors.surface_selected)
+                .on_raised()
                 .tooltip(format!("Reset to {default}"))
                 .on_click(move |window, cx| handler((), window, cx))
         });
