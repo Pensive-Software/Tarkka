@@ -9,8 +9,8 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Branch, Changes, FileKey, FileVersions, Loss, RemoteBranch, TomlFile, Trust, Unmerged, Version,
-    Worktree, WorktreeFiles,
+    Branch, Changes, FileChange, FileVersions, Loss, RemoteBranch, Source, TomlFile, Trust,
+    Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// Calls block, so models run them off the UI thread. Each call that runs Git takes the
@@ -39,17 +39,17 @@ pub trait GitBackend: Send + Sync + Debug {
         base: Option<&str>,
     ) -> Result<Changes>;
 
-    /// Reads both versions of the file `key` names. The old version is read at `renamed_from`
-    /// when that's given, and at `key.path` otherwise, where a renamed file has none.
-    /// Retains each original path and resolves committed origins once, before reading
+    /// Reads both versions of each of `files` in `source`, in their order, with one result each,
+    /// so a file that can't be read doesn't fail the others. Fails when nothing in `source` can be
+    /// read. Retains each original path and resolves committed origins once, before reading
     /// their bytes, so moving HEAD cannot relabel a snapshot from another revision.
     fn versions(
         &self,
         worktree: &Path,
         trust: Trust,
-        key: &FileKey,
-        renamed_from: Option<&Path>,
-    ) -> Result<FileVersions>;
+        source: &Source,
+        files: &[ChangedFile],
+    ) -> Result<Vec<Result<FileVersions>>>;
 
     /// Reads the two sides of the conflicted file at `path` as Git's index holds them. Fails when
     /// the file isn't conflicted.
@@ -233,6 +233,29 @@ pub trait GitBackend: Send + Sync + Debug {
         paths: &[PathBuf],
         message: &str,
     ) -> Result<String>;
+}
+
+/// A file to read both versions of.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedFile {
+    pub path: PathBuf,
+    /// Where its old version is, when that's another path. A renamed file has none at its own.
+    pub renamed_from: Option<PathBuf>,
+}
+
+impl ChangedFile {
+    pub fn old_path(&self) -> &Path {
+        self.renamed_from.as_deref().unwrap_or(&self.path)
+    }
+}
+
+impl From<&FileChange> for ChangedFile {
+    fn from(change: &FileChange) -> Self {
+        Self {
+            path: change.path.clone(),
+            renamed_from: change.renamed_from.clone(),
+        }
+    }
 }
 
 /// Which of the base's commits from where the branch started a read of the changes lists.

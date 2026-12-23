@@ -362,6 +362,22 @@ fn path_from(bytes: &[u8]) -> PathBuf {
     os_string(bytes).into()
 }
 
+/// Lists the files at some paths in a commit, for [`blobs`]. The paths are taken literally.
+pub(crate) const BLOBS: &[&str] = &["--literal-pathspecs", "ls-tree", "-z", "--full-tree"];
+
+/// Each file's path and the id of its contents. A submodule, whose object is a commit, and a
+/// folder are left out.
+pub(crate) fn blobs(output: &[u8]) -> impl Iterator<Item = (PathBuf, String)> + '_ {
+    // Each entry is `<mode> <type> <id>\t<path>`.
+    let entries = output.split(|&byte| byte == 0);
+    entries.filter_map(|entry| {
+        let tab = entry.iter().position(|&byte| byte == b'\t')?;
+        let object = str::from_utf8(&entry[..tab]).ok()?;
+        let (_, id) = object.split_once(" blob ")?;
+        Some((path_from(&entry[tab + 1..]), id.to_owned()))
+    })
+}
+
 /// Bytes Git printed, such as a path or a config key, as the OS takes them back. On Unix those
 /// need not be UTF-8.
 pub(crate) fn os_string(bytes: &[u8]) -> OsString {

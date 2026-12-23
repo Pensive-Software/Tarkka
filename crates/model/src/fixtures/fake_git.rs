@@ -21,7 +21,7 @@ use gpui::SharedString;
 use super::changes;
 use super::states::State;
 use crate::{
-    Base, Branch, Changes, Checkout, ConflictSides, Earlier, FileKey, FileSource, FileVersions,
+    Base, Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileSource, FileVersions,
     FixtureGap, GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch,
     Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream,
     Version, Worktree, WorktreeFiles, clock,
@@ -297,6 +297,52 @@ impl FakeGit {
             .lock()
             .expect("not poisoned")
             .insert(read, trust);
+    }
+
+    /// Both versions of one file.
+    fn file_versions(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        source: &Source,
+        file: &ChangedFile,
+    ) -> Result<FileVersions> {
+        self.note_read(worktree, Some(&file.path), trust);
+        let revision = match source {
+            Source::Commit(sha) => sha.as_ref(),
+            Source::Uncommitted => "HEAD",
+        };
+        let show = format!("show {revision}:{}", file.path.display());
+        self.refuse(FailingRead::Versions, worktree, &show)?;
+        let from = file.old_path();
+        let editor_sample = changes::editor_sample(worktree, &file.path);
+        let versions = self.in_worktree(worktree, |state| {
+            let Some((old, new)) = editor_sample else {
+                return Ok(state.versions(source, file));
+            };
+            let Some((old_origin, new_origin)) = state.origins(source) else {
+                return Ok(None);
+            };
+            let mut versions = FileVersions {
+                old,
+                new,
+                old_source: FileSource {
+                    path: from.to_path_buf(),
+                    origin: old_origin,
+                },
+                new_source: FileSource {
+                    path: file.path.clone(),
+                    origin: new_origin,
+                },
+            };
+            if let (Source::Uncommitted, Some(saved)) = (source, state.disk.get(&file.path)) {
+                versions.new = saved.clone();
+            }
+            Ok(Some(versions))
+        })?;
+        versions.ok_or_else(|| {
+            FixtureGap(format!("{} has no sample versions", file.path.display())).into()
+        })
     }
 
     /// Fails as Git does when `read` is the one failing.
@@ -605,45 +651,13 @@ impl GitBackend for FakeGit {
         &self,
         worktree: &Path,
         trust: Trust,
-        key: &FileKey,
-        renamed_from: Option<&Path>,
-    ) -> Result<FileVersions> {
-        self.note_read(worktree, Some(&key.path), trust);
-        let revision = match &key.source {
-            Source::Commit(sha) => sha.as_ref(),
-            Source::Uncommitted => "HEAD",
-        };
-        let show = format!("show {revision}:{}", key.path.display());
-        self.refuse(FailingRead::Versions, worktree, &show)?;
-        let from = renamed_from.unwrap_or(&key.path);
-        let editor_sample = changes::editor_sample(worktree, &key.path);
-        let versions = self.in_worktree(worktree, |state| {
-            let Some((old, new)) = editor_sample else {
-                return Ok(state.versions(key, from));
-            };
-            let Some((old_origin, new_origin)) = state.origins(&key.source) else {
-                return Ok(None);
-            };
-            let mut versions = FileVersions {
-                old,
-                new,
-                old_source: FileSource {
-                    path: from.to_path_buf(),
-                    origin: old_origin,
-                },
-                new_source: FileSource {
-                    path: key.path.clone(),
-                    origin: new_origin,
-                },
-            };
-            if let (Source::Uncommitted, Some(saved)) = (&key.source, state.disk.get(&key.path)) {
-                versions.new = saved.clone();
-            }
-            Ok(Some(versions))
-        })?;
-        versions.ok_or_else(|| {
-            FixtureGap(format!("{} has no sample versions", key.path.display())).into()
-        })
+        source: &Source,
+        files: &[ChangedFile],
+    ) -> Result<Vec<Result<FileVersions>>> {
+        let read = files.iter();
+        Ok(read
+            .map(|file| self.file_versions(worktree, trust, source, file))
+            .collect())
     }
 
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {

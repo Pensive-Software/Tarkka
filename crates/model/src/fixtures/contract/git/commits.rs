@@ -58,9 +58,8 @@ pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree
     assert!(!commit.pushed, "the upstream can't have a new commit");
     let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
     assert_eq!(files, [&first.path]);
-    for file in commit.files.iter() {
-        checked_versions(backend, worktree, Source::Commit(commit.sha.clone()), file);
-    }
+    let source = Source::Commit(commit.sha.clone());
+    checked_versions(backend, worktree, source, &commit.files);
     let path = first.path.display();
     assert!(
         after.file(&first.path).is_none(),
@@ -103,12 +102,8 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
     let files: Vec<_> = commit.files.iter().map(|file| &file.path).collect();
     assert_eq!(files, [path]);
     assert_eq!(commit.files[0].status(), FileStatus::Added);
-    checked_versions(
-        backend,
-        worktree,
-        Source::Commit(commit.sha.clone()),
-        &commit.files[0],
-    );
+    let source = Source::Commit(commit.sha.clone());
+    checked_versions(backend, worktree, source, &commit.files);
     assert!(
         after.file(path).is_none(),
         "the committed file is still uncommitted"

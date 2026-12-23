@@ -4,7 +4,7 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use model::{Commit, FileOrigin, FileStatus, Source, Staging, Tracking, Version};
+use model::{Commit, FileKey, FileOrigin, FileStatus, Source, Staging, Tracking, Version};
 use tempfile::TempDir;
 
 use super::*;
@@ -105,8 +105,35 @@ impl Repo {
     }
 
     fn versions(&self, key: &FileKey, renamed_from: Option<&Path>) -> FileVersions {
+        self.try_versions(Trust::Trusted, key, renamed_from)
+            .unwrap()
+    }
+
+    fn try_versions(
+        &self,
+        trust: Trust,
+        key: &FileKey,
+        renamed_from: Option<&Path>,
+    ) -> Result<FileVersions> {
+        let file = ChangedFile {
+            path: key.path.clone(),
+            renamed_from: renamed_from.map(Path::to_path_buf),
+        };
         GitCli::from_env()
-            .versions(&self.path(), Trust::Trusted, key, renamed_from)
+            .versions(&self.path(), trust, &key.source, &[file])?
+            .remove(0)
+    }
+
+    /// The versions of the uncommitted files at `paths`, read together.
+    fn versions_of(&self, paths: &[&str]) -> Vec<Result<FileVersions>> {
+        let files: Vec<_> = (paths.iter())
+            .map(|path| ChangedFile {
+                path: path.into(),
+                renamed_from: None,
+            })
+            .collect();
+        GitCli::from_env()
+            .versions(&self.path(), Trust::Trusted, &Source::Uncommitted, &files)
             .unwrap()
     }
 
@@ -130,18 +157,29 @@ impl Repo {
         String::from_utf8(sha.unwrap()).unwrap().trim().to_owned()
     }
 
+    /// Where Git keeps the object `rev` names, made writable. Git writes objects read-only, and
+    /// Windows won't delete a read-only file.
+    fn writable_object(&self, rev: &str) -> PathBuf {
+        let id = self.rev_parse(rev);
+        let object = self.path().join(".git/objects").join(&id[..2]);
+        let object = object.join(&id[2..]);
+        let mut permissions = fs::metadata(&object).unwrap().permissions();
+        #[expect(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(&object, permissions).unwrap();
+        object
+    }
+
     /// Every read the backend makes of the main worktree, returning the changes and the
     /// versions of `file`.
     fn read_all(&self, trust: Trust) -> (Changes, FileVersions) {
         let (cli, path) = (GitCli::from_env(), self.path());
         cli.repository(&path, trust).unwrap();
         cli.files(&path, trust).unwrap();
-        let versions = cli
-            .versions(&path, trust, &uncommitted("file"), None)
-            .unwrap();
+        let versions = self.try_versions(trust, &uncommitted("file"), None);
         (
             cli.changes(&path, trust, Earlier::up_to(0), None).unwrap(),
-            versions,
+            versions.unwrap(),
         )
     }
 
@@ -1064,11 +1102,105 @@ fn a_revision_git_cant_list_fails_instead_of_reading_as_missing() {
         source: Source::Commit(repo.rev_parse("HEAD:a.rs").into()),
         path: "a.rs".into(),
     };
-    assert!(
-        GitCli::from_env()
-            .versions(&repo.path(), Trust::Trusted, &key, None)
-            .is_err()
-    );
+    assert!(repo.try_versions(Trust::Trusted, &key, None).is_err());
+}
+
+#[test]
+fn files_read_together_each_keep_their_own_text() {
+    let repo = Repo::new();
+    repo.write(".gitattributes", "*.crlf text eol=crlf\n");
+    const LIKE_AN_ANSWER: &str = "0123abcd blob 3\nabc\n0123abcd missing\n";
+    let mut files = vec![
+        (
+            "converted.crlf",
+            "one\ntwo\nthree\n",
+            "one\r\ntwo\r\nthree\r\n",
+        ),
+        ("empty", "", ""),
+        ("no newline at the end", "one\ntwo", "one\ntwo"),
+        ("only newlines", "\n\n", "\n\n"),
+        ("like an answer", LIKE_AN_ANSWER, LIKE_AN_ANSWER),
+        ("café", "named\n", "named\n"),
+        ("last", "last\n", "last\n"),
+    ];
+    if cfg!(unix) {
+        files.insert(3, ("a newline\nin the name", "named\n", "named\n"));
+    }
+    for (path, text, _) in &files {
+        repo.write(path, text);
+    }
+    fs::write(repo.path().join("binary"), b"\0\n\xff").unwrap();
+    repo.commit_all("first");
+    repo.write("new", "not committed\n");
+
+    let paths: Vec<_> = files.iter().map(|(path, ..)| *path).collect();
+    let paths = [&["binary", "new"], &paths[..], &["nowhere"]].concat();
+    let read = repo.versions_of(&paths).into_iter();
+    let old: Vec<_> = read.map(|versions| versions.unwrap().old).collect();
+    let texts = files.iter().map(|(.., text)| Version::Text((*text).into()));
+    let expected: Vec<_> = [Version::Binary, Version::Missing]
+        .into_iter()
+        .chain(texts)
+        .chain([Version::Missing])
+        .collect();
+    assert_eq!(old, expected);
+}
+
+#[test]
+fn a_damaged_file_fails_alone() {
+    let repo = Repo::new();
+    let text = |path: &str| format!("{path}\n").repeat(1000);
+    let paths = ["a", "b", "cut short", "c", "gone", "d"];
+    for path in paths {
+        repo.write(path, &text(path));
+    }
+    repo.commit_all("first");
+    // Git stops at an object that's cut short, and goes on past one that's gone.
+    let cut_short = repo.writable_object("HEAD:cut short");
+    let object = fs::read(&cut_short).unwrap();
+    fs::write(cut_short, &object[..object.len() / 2]).unwrap();
+    fs::remove_file(repo.writable_object("HEAD:gone")).unwrap();
+    for (path, read) in paths.iter().zip(repo.versions_of(&paths)) {
+        match *path {
+            "cut short" | "gone" => assert!(read.is_err(), "{path} was read"),
+            _ => assert_eq!(read.unwrap().old, Version::Text(text(path))),
+        }
+    }
+}
+
+#[test]
+fn more_files_than_one_command_can_name_are_all_read() {
+    let repo = Repo::new();
+    let folder = "a/folder/with/a/name/long/enough/that/a/few/hundred/files/fill/a/command";
+    let paths: Vec<_> = (0..500).map(|file| format!("{folder}/{file}")).collect();
+    for path in &paths {
+        repo.write(path, path);
+    }
+    repo.commit_all("first");
+    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+    for (path, read) in paths.iter().zip(repo.versions_of(&paths)) {
+        assert_eq!(read.unwrap().old, Version::Text((*path).into()));
+    }
+}
+
+/// Git answers each line as it reads it, so both pipes fill unless the answers are read while
+/// the lines are written.
+#[test]
+fn git_answers_more_than_a_pipe_holds_while_it_still_has_input_to_read() {
+    let repo = Repo::new();
+    let input = "no-such-object\n".repeat(100_000);
+    let (path, asked) = (repo.path(), input.clone());
+    let (done, answered) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let cli = GitCli::from_env();
+        let git = cli.at(&path, Trust::Trusted).unwrap();
+        let args = ["cat-file", "--batch-check"];
+        done.send(git.git_with_input(&args, Some(asked.as_bytes())))
+    });
+    let answered = answered.recv_timeout(Duration::from_secs(60));
+    let answered = answered.expect("Git never finished").unwrap();
+    let answers = String::from_utf8(answered).unwrap();
+    assert_eq!(answers.lines().count(), input.lines().count());
 }
 
 #[test]
@@ -1547,15 +1679,7 @@ fn a_restricted_repository_fetches_no_missing_object() {
     let repo = Repo::new();
     repo.write("file", "one\n");
     repo.commit_all("first");
-    let blob = repo.rev_parse("HEAD:file");
-    let object = repo.path().join(".git/objects").join(&blob[..2]);
-    let object = object.join(&blob[2..]);
-    // Git writes objects read-only, and Windows won't delete a read-only file.
-    let mut permissions = fs::metadata(&object).unwrap().permissions();
-    #[expect(clippy::permissions_set_readonly_false)]
-    permissions.set_readonly(false);
-    fs::set_permissions(&object, permissions).unwrap();
-    fs::remove_file(object).unwrap();
+    fs::remove_file(repo.writable_object("HEAD:file")).unwrap();
     // A partial clone fetches what it's missing from this remote.
     repo.run(&["config", "core.repositoryformatversion", "1"]);
     repo.run(&["config", "extensions.partialClone", "origin"]);
@@ -1566,7 +1690,7 @@ fn a_restricted_repository_fetches_no_missing_object() {
         "remote.origin.uploadpack",
         "echo ran > ../fetch; false",
     ]);
-    let read = |trust| GitCli::from_env().versions(&repo.path(), trust, &uncommitted("file"), None);
+    let read = |trust| repo.try_versions(trust, &uncommitted("file"), None);
     assert!(read(Trust::Restricted).is_err());
     assert!(!repo.ran("fetch"));
     // Trusted, it runs, so the read above had the chance to.

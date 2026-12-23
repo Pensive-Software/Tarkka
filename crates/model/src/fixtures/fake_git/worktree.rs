@@ -10,7 +10,7 @@ use anyhow::{Result, bail};
 use gpui::SharedString;
 
 use crate::{
-    Base, Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileSource, FileStatus,
+    Base, ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileSource, FileStatus,
     FileVersions, InProgress, LineDiff, Source, Tracking, Upstream, Version,
 };
 
@@ -159,16 +159,16 @@ impl FakeWorktree {
         }
     }
 
-    /// Both versions of the file `key` names, with its old version read at `from`, unless it's
-    /// in a commit that doesn't have it.
-    pub fn versions(&self, key: &FileKey, from: &Path) -> Option<FileVersions> {
-        let (old_origin, new_origin) = self.origins(&key.source)?;
-        let (old, new) = match &key.source {
-            Source::Uncommitted => (read(&self.head, from), read(&self.disk, &key.path)),
+    /// Both versions of `file` in `source`, unless that's a commit that doesn't have it.
+    pub fn versions(&self, source: &Source, file: &ChangedFile) -> Option<FileVersions> {
+        let (path, from) = (&file.path, file.old_path());
+        let (old_origin, new_origin) = self.origins(source)?;
+        let (old, new) = match source {
+            Source::Uncommitted => (read(&self.head, from), read(&self.disk, path)),
             Source::Commit(sha) => {
                 let recorded = self.commits.iter().find(|it| it.commit.sha == *sha)?;
                 let files = || recorded.commit.files.iter().zip(&recorded.versions);
-                let (_, (_, new)) = files().find(|(file, _)| file.path == key.path)?;
+                let (_, (_, new)) = files().find(|(file, _)| file.path == *path)?;
                 let old = files().find(|(file, _)| old_path(file) == from);
                 let old = old.map_or(Version::Missing, |(_, (old, _))| old.clone());
                 (old, new.clone())
@@ -182,7 +182,7 @@ impl FakeWorktree {
                 origin: old_origin,
             },
             new_source: FileSource {
-                path: key.path.clone(),
+                path: path.clone(),
                 origin: new_origin,
             },
         })

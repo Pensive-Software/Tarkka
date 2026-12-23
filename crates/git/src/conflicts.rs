@@ -6,7 +6,10 @@ use std::{ffi::OsString, path::Path};
 use anyhow::{Result, bail};
 use model::{ConflictSide, ConflictSides, Version};
 
-use crate::{changes::object, command::Runner};
+use crate::{
+    command::Runner,
+    versions::{Blob, blobs},
+};
 
 /// Whether the index has a conflict left to resolve.
 pub(crate) fn any(cli: &Runner<'_>) -> Result<bool> {
@@ -39,7 +42,11 @@ pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
             "--verify".into(),
             entry,
         ]) {
-            Ok(id) => object(cli, String::from_utf8_lossy(&id).trim(), path),
+            Ok(id) => {
+                let id = String::from_utf8_lossy(&id);
+                let id = id.trim();
+                blobs(cli, &[Blob { id, path }]).remove(0)
+            }
             Err(_) => Ok(Version::Missing),
         }
     };

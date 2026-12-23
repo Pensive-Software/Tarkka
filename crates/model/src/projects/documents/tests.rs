@@ -43,6 +43,22 @@ async fn a_file_that_failed_to_open_opens_when_asked_again(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+async fn open_files_that_fail_to_refresh_share_one_notice(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::default());
+    let projects = cx.new(|_| Projects::new(git.clone()));
+    let first = open(&projects, &uncommitted(COLORS), cx).await;
+    let second = open(&projects, &uncommitted(LANGUAGE_SAMPLE), cx).await;
+    assert!(first.document().is_some() && second.document().is_some());
+    git.fail(Some(FailingRead::Versions));
+    let refresh = projects.update(cx, |projects, cx| {
+        projects.refresh_documents(Path::new(fixtures::TARKKA_ROOT), |_| true, cx)
+    });
+    refresh.await;
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| assert_eq!(notices.held().len(), 1));
+}
+
+#[gpui::test]
 async fn asking_again_while_a_file_opens_gives_the_same_document(cx: &mut TestAppContext) {
     let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
     let key = uncommitted(COLORS);

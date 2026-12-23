@@ -16,6 +16,7 @@ mod removal;
 mod repo_config;
 mod staging;
 mod stash;
+mod versions;
 
 use std::{
     collections::HashMap,
@@ -26,9 +27,9 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, Changes, Checkout, ConflictSides, Earlier, FileKey, FileVersions, GitBackend, Identity,
-    Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored, TomlFile, Trust,
-    Unmerged, Version, Worktree, WorktreeFiles,
+    Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileVersions, GitBackend,
+    Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored,
+    Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 pub use crate::find::Git;
@@ -78,7 +79,7 @@ fn local_config(git: &Runner<'_>, key: &str) -> Option<String> {
 }
 
 /// 128 bits from the system's random source, as hex.
-fn new_trust_key() -> Result<String> {
+fn random_hex() -> Result<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|error| anyhow::anyhow!("no random bytes: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -126,7 +127,7 @@ impl GitBackend for GitCli {
         if let Some(key) = local_config(&git, TRUST_KEY) {
             return Ok(key);
         }
-        let key = new_trust_key()?;
+        let key = random_hex()?;
         git.git(&["config", "--local", TRUST_KEY, &key])?;
         Ok(key)
     }
@@ -145,10 +146,10 @@ impl GitBackend for GitCli {
         &self,
         worktree: &Path,
         trust: Trust,
-        key: &FileKey,
-        renamed_from: Option<&Path>,
-    ) -> Result<FileVersions> {
-        changes::versions(&self.at(worktree, trust)?, key, renamed_from)
+        source: &Source,
+        files: &[ChangedFile],
+    ) -> Result<Vec<Result<FileVersions>>> {
+        versions::versions(&self.at(worktree, trust)?, source, files)
     }
 
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
@@ -160,7 +161,7 @@ impl GitBackend for GitCli {
     }
 
     fn read_file(&self, worktree: &Path, path: &Path) -> Result<Version> {
-        changes::read_file(worktree, path)
+        versions::read_file(worktree, path)
     }
 
     fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
