@@ -9,9 +9,10 @@ use std::{
     sync::Arc,
 };
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use futures::{
     FutureExt as _,
+    channel::oneshot,
     future::{self, Shared},
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task, WeakEntity};
@@ -129,80 +130,135 @@ impl Projects {
         })
     }
 
-    /// Reads both versions of the file `key` names, off the UI thread, as a document: editable
-    /// when it's uncommitted, read-only in a commit. A file that's open, or being opened, gives
-    /// the same document, and one that failed to open is read again. The document closes once
-    /// nothing holds what this gives, unless it has edits to save.
+    /// Opens the file `key` names as [`Self::open_files`] does, to be analyzed by its language
+    /// server.
     pub fn open_document(
         &mut self,
         worktree: PathBuf,
         key: FileKey,
         cx: &mut Context<Self>,
     ) -> Opening {
-        let state = self.read_worktree(&worktree, cx);
-        match state.and_then(|state| state.documents.get(&key)) {
-            Some(Entry::Reading(opening)) => return opening.clone(),
-            Some(Entry::Open { document, .. }) => {
-                if let Some(document) = document.upgrade() {
-                    return Task::ready(Load::Ready(Opened::Document(document))).shared();
-                }
+        let opening = self
+            .open_files(&worktree, &key.source, [key.path], cx)
+            .remove(0);
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            if let Some(document) = opened.document() {
+                this.update(cx, |this, cx| this.analyze(&worktree, document, cx))
+                    .ok();
             }
-            None => {}
+            opened
+        })
+        .shared()
+    }
+
+    /// Reads both versions of each file at `paths` in `source` together, off the UI thread, as
+    /// documents: editable when they're uncommitted, read-only in a commit. A file that's open, or
+    /// being opened, gives the same document, and one that failed to open is read again. A document
+    /// closes once nothing holds what this gives, unless it has edits to save. None joins its
+    /// language server before [`Self::analyze`].
+    pub fn open_files(
+        &mut self,
+        worktree: &Path,
+        source: &Source,
+        paths: impl IntoIterator<Item = PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Vec<Opening> {
+        let state = self.worktree(worktree, cx);
+        let (mut unread, mut finish) = (Vec::new(), Vec::new());
+        let openings = paths.into_iter().map(|path| {
+            let key = FileKey {
+                source: source.clone(),
+                path,
+            };
+            match state.read(cx).documents.get(&key) {
+                Some(Entry::Reading(opening)) => return opening.clone(),
+                Some(Entry::Open { document, .. }) => {
+                    if let Some(document) = document.upgrade() {
+                        return Task::ready(Load::Ready(Opened::Document(document))).shared();
+                    }
+                }
+                None => {}
+            }
+            let (opened, opening) = oneshot::channel();
+            let opening = cx.foreground_executor().spawn(async move {
+                let closing = |_| Load::Failed("Tarkka is closing".into());
+                opening.await.unwrap_or_else(closing)
+            });
+            let opening = opening.shared();
+            unread.push(key.path.clone());
+            finish.push((key.clone(), opened));
+            state.update(cx, |state, _| {
+                state.documents.insert(key, Entry::Reading(opening.clone()))
+            });
+            opening
+        });
+        let openings = openings.collect();
+        if unread.is_empty() {
+            return openings;
         }
-        let read = self.read_versions(&worktree, &key.source, vec![key.path.clone()], cx);
-        let opening = cx
-            .spawn({
-                let (worktree, key) = (worktree.clone(), key.clone());
-                async move |this, cx| {
-                    let versions = read.await.and_then(|mut versions| versions.remove(0));
-                    let contents = match versions {
-                        Ok(versions) => Ok(cx
-                            .background_executor()
-                            .spawn(async move { Contents::new(versions) })
-                            .await),
-                        Err(error) => Err(error),
-                    };
-                    this.update(cx, |this, cx| {
-                        this.finish_opening(worktree, key, contents, cx)
-                    })
-                    .unwrap_or_else(|_| Load::Failed("Tarkka is closing".into()))
+        let read = self.read_versions(worktree, source, unread, cx);
+        let worktree = worktree.to_path_buf();
+        cx.spawn(async move |this, cx| {
+            let versions = read.await.into_iter();
+            let contents = versions.map(|versions| versions.map(Contents::new));
+            let contents = cx.background_spawn(async move { contents.collect::<Vec<_>>() });
+            let contents = contents.await;
+            this.update(cx, |this, cx| {
+                for ((key, opened), contents) in finish.into_iter().zip(contents) {
+                    let file = this.finish_opening(&worktree, key, contents, cx);
+                    opened.send(file).ok();
                 }
             })
-            .shared();
-        self.update_worktree(&worktree, cx, |state, _| {
-            state.documents.insert(key, Entry::Reading(opening.clone()))
-        });
-        opening
+            .ok();
+        })
+        .detach();
+        openings
+    }
+
+    /// Lets `document` join its worktree's server for its language, now and whenever that server
+    /// changes.
+    pub fn analyze(
+        &mut self,
+        worktree: &Path,
+        document: &Entity<Document>,
+        cx: &mut Context<Self>,
+    ) {
+        document.update(cx, |document, _| document.want_language_server());
+        self.attach_language_server(worktree, document, cx);
     }
 
     /// Makes the document `contents` holds for the file `key` names, or says why it has none.
     fn finish_opening(
         &mut self,
-        worktree: PathBuf,
+        worktree: &Path,
         key: FileKey,
         contents: Result<Option<Contents>>,
         cx: &mut Context<Self>,
     ) -> Load<Opened> {
-        self.update_worktree(&worktree, cx, |state, _| state.documents.remove(&key));
+        self.update_worktree(worktree, cx, |state, _| state.documents.remove(&key));
         let contents = match contents {
             Ok(Some(contents)) => contents,
             Ok(None) => return Load::Ready(Opened::Binary),
             Err(error) => return Load::failed(&error),
         };
-        let git = self.git.clone();
-        let document = cx.new(|cx| {
-            let mut document = Document::new(worktree.clone(), key.clone(), contents, git);
-            document.set_languages(self.languages.clone(), cx);
-            document
+        let (git, languages) = (self.git.clone(), self.languages.clone());
+        let document = cx.new(|_| {
+            Document::new(
+                worktree.to_path_buf(),
+                key.clone(),
+                contents,
+                languages,
+                git,
+            )
         });
-        let changes_in = worktree.clone();
+        let changes_in = worktree.to_path_buf();
         cx.subscribe(&document, move |this, _, event, cx| match event {
             DocumentEvent::Saved => this.read_changes(changes_in.clone(), cx).detach(),
             DocumentEvent::Changed(_) => {}
         })
         .detach();
-        self.update_worktree(&worktree, cx, |state, cx| state.keep(key, &document, cx));
-        self.attach_language_server(&worktree, &document, cx);
+        self.update_worktree(worktree, cx, |state, cx| state.keep(key, &document, cx));
         Load::Ready(Opened::Document(document))
     }
 
@@ -222,28 +278,24 @@ impl Projects {
     }
 
     /// Both versions of each file at `paths` in `source`, following renames in the changes list.
-    /// Those that can't be read are reported together.
+    /// Those that can't be read are reported together, and each still has its own result.
     fn read_versions(
         &self,
         worktree: &Path,
         source: &Source,
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
-    ) -> Task<Result<Vec<Result<FileVersions>>>> {
+    ) -> Task<Vec<Result<FileVersions>>> {
         let changes = self.changes(worktree, cx);
+        let renames: HashMap<_, _> = changes
+            .map_or(&[][..], |changes| changes.files(source))
+            .iter()
+            .filter_map(|file| Some((&file.path, file.renamed_from.as_ref()?)))
+            .collect();
         let files: Vec<_> = (paths.iter())
-            .map(|path| {
-                let key = FileKey {
-                    source: source.clone(),
-                    path: path.clone(),
-                };
-                match changes.and_then(|changes| changes.find(&key)) {
-                    Some(change) => change.into(),
-                    None => ChangedFile {
-                        path: key.path,
-                        renamed_from: None,
-                    },
-                }
+            .map(|path| ChangedFile {
+                path: path.clone(),
+                renamed_from: renames.get(path).copied().cloned(),
             })
             .collect();
         let source = source.clone();
@@ -254,7 +306,12 @@ impl Projects {
             cx,
         );
         cx.spawn(async move |_, cx| {
-            let versions = read.await?;
+            let versions = match read.await {
+                Ok(versions) => versions,
+                Err(error) => {
+                    return paths.iter().map(|_| Err(anyhow!("{error:#}"))).collect();
+                }
+            };
             let failed = paths.iter().zip(&versions);
             let (failed, errors): (Vec<_>, Vec<_>) = failed
                 .filter_map(|(path, version)| Some((path, version.as_ref().err()?)))
@@ -263,7 +320,7 @@ impl Projects {
                 let notice = Notice::failed(couldnt_open(&failed), Origin::Git, error);
                 cx.update(|cx| Notices::post(notice, cx));
             }
-            Ok(versions)
+            versions
         })
     }
 
@@ -294,10 +351,7 @@ impl Projects {
             let read = self.read_versions(worktree, &source, paths, cx);
             let worktree = worktree.to_path_buf();
             cx.spawn(async move |this, cx| {
-                let Ok(versions) = read.await else {
-                    return;
-                };
-                for ((stamp, document), versions) in documents.into_iter().zip(versions) {
+                for ((stamp, document), versions) in documents.into_iter().zip(read.await) {
                     let (Some(document), Ok(versions)) = (document.upgrade(), versions) else {
                         continue;
                     };

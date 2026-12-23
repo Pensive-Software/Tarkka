@@ -303,8 +303,11 @@ impl MainView {
     /// Opens the file in `key`'s tab, or again after it failed to open. A failure shows in the
     /// main view, and Projects reports it.
     fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
-        // A file that's open already shows at once.
+        // A file that's open already shows at once. What opened it may not have had it analyzed.
         if let Some(document) = self.worktree.state.read(cx).document(&key) {
+            self.worktree.projects.update(cx, |projects, cx| {
+                projects.analyze(&self.worktree.path, &document, cx)
+            });
             return self.opened(key, Load::Ready(Opened::Document(document)), cx);
         }
         let worktree = self.worktree.path.clone();

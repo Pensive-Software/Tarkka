@@ -23,6 +23,18 @@ fn open(projects: &Entity<Projects>, key: &FileKey, cx: &mut TestAppContext) -> 
     })
 }
 
+fn open_files(
+    projects: &Entity<Projects>,
+    paths: &[&str],
+    cx: &mut TestAppContext,
+) -> Vec<Opening> {
+    projects.update(cx, |projects, cx| {
+        let paths = paths.iter().map(PathBuf::from);
+        let root = Path::new(fixtures::TARKKA_ROOT);
+        projects.open_files(root, &Source::Uncommitted, paths, cx)
+    })
+}
+
 fn is_open(projects: &Entity<Projects>, key: &FileKey, cx: &mut TestAppContext) -> bool {
     projects.read_with(cx, |projects, cx| {
         projects
@@ -69,6 +81,35 @@ async fn asking_again_while_a_file_opens_gives_the_same_document(cx: &mut TestAp
     let id = |opened: &Load<Opened>| opened.document().unwrap().entity_id();
     assert_eq!(id(&first), id(&second));
     assert_eq!(id(&first), id(&third));
+}
+
+#[gpui::test]
+async fn files_opened_together_share_the_documents_of_ones_opened_alone(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let row = "crates/components/src/palette/row.rs";
+    let already_open = open(&projects, &uncommitted(COLORS), cx).await;
+    let still_opening = open(&projects, &uncommitted(LANGUAGE_SAMPLE), cx);
+    let together = open_files(&projects, &[LANGUAGE_SAMPLE, row, COLORS], cx);
+    let afterwards = open(&projects, &uncommitted(row), cx);
+    let together = future::join_all(together).await;
+    let alone = [still_opening.await, afterwards.await, already_open];
+    for (together, alone) in together.iter().zip(&alone) {
+        assert_eq!(together.document().unwrap(), alone.document().unwrap());
+    }
+}
+
+#[gpui::test]
+async fn files_opened_together_each_get_their_own_text(cx: &mut TestAppContext) {
+    let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
+    let paths = [COLORS, LANGUAGE_SAMPLE];
+    let opened = future::join_all(open_files(&projects, &paths, cx)).await;
+    for (path, opened) in paths.iter().zip(&opened) {
+        opened.document().unwrap().read_with(cx, |document, _| {
+            let read = document.source_snapshot(crate::DocumentSide::New);
+            assert_eq!(document.path(), Path::new(path));
+            assert_eq!(read.source.path, Path::new(path));
+        });
+    }
 }
 
 #[gpui::test]
@@ -145,6 +186,35 @@ async fn a_closed_document_leaves_its_language_server(cx: &mut TestAppContext) {
     assert_ne!(opened.document().unwrap().entity_id(), closed);
     // The server refuses a file it has open already.
     assert_eq!(server(&opened, cx).as_deref(), Some(FAKE_SERVER));
+}
+
+#[gpui::test]
+async fn a_file_opened_with_others_joins_its_language_server_once_analyzed(
+    cx: &mut TestAppContext,
+) {
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    projects.update(cx, |projects, cx| {
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx)
+    });
+    let opened = future::join_all(open_files(&projects, &[LANGUAGE_SAMPLE], cx)).await;
+    let document = opened[0].document().unwrap();
+    let server = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        document.read_with(cx, |document, _| {
+            document.language_server().map(str::to_owned)
+        })
+    };
+    // Each of these looks again for documents a server should have.
+    projects.update(cx, |projects, cx| {
+        projects.set_languages(Arc::new(language::Registry::default()), cx);
+        let root = Path::new(fixtures::TARKKA_ROOT);
+        projects.refresh_documents(root, |_| true, cx).detach();
+    });
+    assert_eq!(server(cx), None);
+    projects.update(cx, |projects, cx| {
+        projects.analyze(Path::new(fixtures::TARKKA_ROOT), document, cx)
+    });
+    assert_eq!(server(cx).as_deref(), Some(FAKE_SERVER));
 }
 
 #[gpui::test]
