@@ -20,7 +20,6 @@ mod outline;
 mod page;
 mod page_file;
 mod picking;
-mod progress;
 mod prompt;
 mod reread;
 mod snippet;
@@ -41,10 +40,10 @@ use std::{
 use components::{SmoothScroll, draw_again};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
+    Subscription, Window, actions, canvas, div, prelude::*,
 };
 use model::{FileChange, ReviewThread, SyntaxViewport};
-use theme::{ActiveTheme, dp};
+use theme::ActiveTheme;
 
 use self::{
     cards::CardHeights,
@@ -163,10 +162,6 @@ pub(crate) struct ReadingView {
     /// lines.
     held: Option<(usize, Pixels)>,
     scroll: SmoothScroll,
-    /// Where the page was scrolled to in the last frame.
-    scrolled: Pixels,
-    /// Counts what's on screen as read once it's been there a while.
-    reading: Option<Task<()>>,
     viewport: SyntaxViewport,
     /// The files whose lines were colored for the last frame.
     colored: Range<usize>,
@@ -253,8 +248,6 @@ impl ReadingView {
             pending: None,
             held: None,
             scroll: SmoothScroll::new(),
-            scrolled: Pixels::ZERO,
-            reading: None,
             viewport: SyntaxViewport::default(),
             colored: 0..0,
             hovered_title: None,
@@ -392,9 +385,7 @@ impl Render for ReadingView {
         self.track(window, cx);
         self.follow_writing(window, cx);
         self.keep_pick_in_view(window, cx);
-        self.settle(window, cx);
-        let title = self.title_row(window, cx);
-        let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
+        let title = self.title_row(cx);
         let content = match self.instead_of_files(cx) {
             Some(instead) => instead,
             None => self.files_and_page(window, cx),
@@ -426,7 +417,6 @@ impl Render for ReadingView {
             .font_family(cx.theme().fonts.ui.clone())
             .text_color(colors.text)
             .child(title)
-            .children(progress)
             .child(content)
     }
 }
@@ -450,21 +440,6 @@ impl ReadingView {
         });
         let files = div().flex().flex_1().min_h_0().children(list).child(page);
         self.arriving(files, "files-arriving")
-    }
-
-    /// How much of the page is read.
-    fn progress_bar(&self, cx: &App) -> impl IntoElement + use<> {
-        let counts = self.files.iter().map(|file| file.progress.count());
-        let (read, lines) = counts.fold((0, 0), |(read, lines), (done, of)| {
-            (read + done, lines + of)
-        });
-        let share = read as f32 / lines.max(1) as f32;
-        let colors = &cx.theme().colors;
-        div()
-            .flex_none()
-            .h(dp(4.))
-            .bg(colors.border)
-            .child(div().h_full().w(relative(share)).bg(colors.text_strong))
     }
 }
 

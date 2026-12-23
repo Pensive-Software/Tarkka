@@ -118,7 +118,7 @@ fn s_does_nothing_in_a_commit_or_on_a_file_with_conflicts(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut TestAppContext) {
+fn files_that_cannot_be_read_yet_are_stepped_to(cx: &mut TestAppContext) {
     let (view, _, cx) = page(Subject::Uncommitted, cx);
     let block = |files: &mut Vec<ReadFile>| {
         files.truncate(3);
@@ -127,12 +127,10 @@ fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut
         files[1].change.worktree = Some(FileStatus::Conflicted);
     };
     load(&view, block, cx);
-    run_frames(cx, Duration::from_secs(2));
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 0);
     cx.simulate_keystrokes("space");
     run_frames(cx, Duration::from_millis(400));
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 1);
-    assert_eq!(view.read_with(cx, |view, _| view.read_in(0..2)), 0);
 }
 
 /// The file of the change being read, which of its changes that is, and the row at the top of the
@@ -167,17 +165,15 @@ fn reading_a_failed_file_again_keeps_the_rest_of_the_page(cx: &mut TestAppContex
     cx.simulate_keystrokes("c");
     cx.simulate_input("Never mind");
     cx.simulate_keystrokes("escape");
-    run_frames(cx, Duration::from_secs(2));
+    run_frames(cx, Duration::from_millis(400));
 
     let kept = |view: &ReadingView, _: &App| {
         let unsent = view.comments.unsent().map(|it| (it.file, it.lines()));
-        let read = view.read_in(1..view.files.len());
-        (unsent.collect::<Vec<_>>(), view.dropped.len(), read)
+        (unsent.collect::<Vec<_>>(), view.dropped.len())
     };
     let before = (place(&view, cx), view.read_with(cx, kept));
     assert!(before.0.0 > 0, "it went on to another file");
     assert_eq!((before.1.0.len(), before.1.1), (1, 1));
-    assert!(before.1.2 > 0);
     let scrolled = view.read_with(cx, |view, _| view.scroll_top());
 
     view.update(cx, |view, cx| {
@@ -194,7 +190,6 @@ fn reading_a_failed_file_again_keeps_the_rest_of_the_page(cx: &mut TestAppContex
     view.read_with(cx, |view, _| {
         assert!(view.scroll_top() > scrolled, "the file has its lines above");
         assert!(view.files[0].body.no_lines().is_none());
-        assert_eq!(view.read_in(0..1), 0);
     });
 }
 

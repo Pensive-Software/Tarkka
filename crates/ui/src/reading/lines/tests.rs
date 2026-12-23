@@ -34,9 +34,6 @@ fn a_change_ends_at_an_unchanged_line_and_at_its_file() {
     assert_eq!(changes, [(0, 2..4), (0, 5..6), (1, 7..8), (2, 9..10)]);
     assert_eq!(lines.changes_in(0), 0..2);
     assert_eq!(lines.header(2), 8);
-    let changed: Vec<_> = lines.rows.iter().filter_map(|row| row.changed).collect();
-    assert_eq!(changed, [0, 1, 2, 0, 0]);
-    assert_eq!(bodies.each_ref().map(Body::changed), [3, 1, 1]);
 }
 
 #[test]
@@ -58,6 +55,5 @@ fn a_comment_goes_under_its_line_without_splitting_the_change() {
     assert_eq!(lines.rows[2].kind, RowKind::Comment(7));
     assert_eq!(lines.changes.len(), 1);
     assert_eq!(lines.changes[0].rows, 1..4);
-    assert_eq!(lines.rows[3].changed, Some(1));
     assert_eq!(lines.row_of(0, DiffLine::New(1)), Some(3));
 }

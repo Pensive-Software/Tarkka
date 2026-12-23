@@ -14,15 +14,15 @@ pub(super) struct PageRow {
     /// The file it's in, by its place in the list.
     pub file: usize,
     pub kind: RowKind,
-    /// Which of its file's changed lines it is.
-    pub changed: Option<usize>,
+    /// Whether it's a changed line, or stands in for them.
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RowKind {
     Header,
     Code(editor::Row),
-    /// Stands in for the code of a file with none to show. Reading it reads the file.
+    /// Stands in for the code of a file with none to show.
     Note(NoLines),
     /// The comment with this id.
     Comment(usize),
@@ -81,14 +81,6 @@ impl Body {
         match self {
             Self::Code(_) => None,
             Self::Note(why) => Some(*why),
-        }
-    }
-
-    /// How many changed lines there are to read. A file with none has its note.
-    pub fn changed(&self) -> usize {
-        match self {
-            Self::Code(rows) => rows.iter().filter(|row| is_changed(row)).count(),
-            Self::Note(_) => 1,
         }
     }
 }
@@ -166,25 +158,23 @@ impl Lines {
         for (file, body) in bodies.into_iter().enumerate() {
             let header = lines.rows.len();
             let first_change = lines.changes.len();
-            let mut changed = 0;
             lines.rows.push(PageRow {
                 file,
                 kind: RowKind::Header,
-                changed: None,
+                changed: false,
             });
             match body {
-                Body::Note(note) => lines.push(file, RowKind::Note(*note), true, &mut changed),
+                Body::Note(note) => lines.push(file, RowKind::Note(*note), true),
                 Body::Code(rows) => {
                     for row in rows {
-                        let counts = is_changed(row);
-                        lines.push(file, RowKind::Code(row.clone()), counts, &mut changed);
+                        lines.push(file, RowKind::Code(row.clone()), is_changed(row));
                         let below = diff_line(row).and_then(|line| below.remove(&(file, line)));
                         lines
                             .rows
                             .extend(below.into_iter().flatten().map(|kind| PageRow {
                                 file,
                                 kind,
-                                changed: None,
+                                changed: false,
                             }));
                     }
                 }
@@ -197,7 +187,7 @@ impl Lines {
         lines
     }
 
-    fn push(&mut self, file: usize, kind: RowKind, counts: bool, changed: &mut usize) {
+    fn push(&mut self, file: usize, kind: RowKind, changed: bool) {
         let row = self.rows.len();
         // What's under a line doesn't come between it and the next.
         let before = self
@@ -205,16 +195,15 @@ impl Lines {
             .iter()
             .rev()
             .find(|row| !matches!(row.kind, RowKind::Comment(_) | RowKind::Writing));
-        let follows = before.is_some_and(|row| row.changed.is_some());
+        let follows = before.is_some_and(|row| row.changed);
         self.rows.push(PageRow {
             file,
             kind,
-            changed: counts.then_some(*changed),
+            changed,
         });
-        if !counts {
+        if !changed {
             return;
         }
-        *changed += 1;
         match self.changes.last_mut().filter(|_| follows) {
             Some(change) => change.rows.end = row + 1,
             None => self.changes.push(Change {
