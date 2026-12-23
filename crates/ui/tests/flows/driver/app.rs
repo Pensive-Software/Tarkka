@@ -23,7 +23,7 @@ pub struct App {
     /// The Git the projects read, unless they came from a fixture that keeps its own.
     git: Option<Arc<FakeGit>>,
     projects: Entity<Projects>,
-    /// Where comments and read marks are kept, which [`Self::restart`] leaves as it is.
+    /// Where comments and read marks are saved, which [`Self::restart`] leaves as it is.
     reviews: Arc<FakeReviews>,
     /// Whether the windows' input waits for what it starts, which [`Self::before_git_answers`]
     /// turns off.
@@ -68,7 +68,7 @@ impl App {
     fn of(projects: Entity<Projects>, git: Option<Arc<FakeGit>>, cx: &mut TestAppContext) -> Self {
         let reviews = Arc::new(FakeReviews::default());
         projects.update(cx, |projects, cx| {
-            projects.keep_reviews(reviews.clone(), cx)
+            projects.save_reviews_in(reviews.clone(), cx)
         });
         Self {
             cx: cx.clone(),
@@ -87,7 +87,7 @@ impl App {
         let reviews = self.reviews.clone();
         self.projects = self.cx.new(|cx| {
             let mut projects = fixtures::trusting(git);
-            projects.keep_reviews(reviews, cx);
+            projects.save_reviews_in(reviews, cx);
             projects
         });
         self.cx.run_until_parked();
@@ -100,7 +100,7 @@ impl App {
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "reviews are kept by the real clock"
+        reason = "reviews are saved by the real clock"
     )]
     pub fn now(&self) -> SystemTime {
         SystemTime::now()

@@ -35,7 +35,7 @@ fn texts_of(review: &SavedReview) -> Vec<&str> {
 
 #[test]
 fn a_comment_another_window_wrote_stays_and_one_deleted_here_doesn_t() {
-    let kept = SavedReview {
+    let saved = SavedReview {
         comments: vec![comment("deleted here"), comment("from the other window")],
         files: vec![file("two\n", true)],
     };
@@ -43,7 +43,7 @@ fn a_comment_another_window_wrote_stays_and_one_deleted_here_doesn_t() {
         comments: vec![comment("new here")],
         files: vec![file("two\n", true)],
     };
-    review.take_others(kept, &[comment("deleted here")]);
+    review.take_others(saved, &[comment("deleted here")]);
     assert_eq!(texts_of(&review), ["new here", "from the other window"]);
 }
 
@@ -62,7 +62,7 @@ fn a_comment_another_window_moved_the_same_way_isn_t_there_twice() {
 #[test]
 fn a_comment_another_window_wrote_brings_the_texts_of_its_file() {
     for here in [Vec::new(), vec![file("two\n", false)]] {
-        let kept = SavedReview {
+        let saved = SavedReview {
             comments: vec![comment("other")],
             files: vec![file("two\n", true)],
         };
@@ -70,7 +70,7 @@ fn a_comment_another_window_wrote_brings_the_texts_of_its_file() {
             comments: Vec::new(),
             files: here,
         };
-        review.take_others(kept, &[]);
+        review.take_others(saved, &[]);
         assert_eq!(review.comments, [comment("other")]);
         assert_eq!(review.files, [file("two\n", true)]);
     }
@@ -78,7 +78,7 @@ fn a_comment_another_window_wrote_brings_the_texts_of_its_file() {
 
 #[test]
 fn a_comment_another_window_wrote_on_other_texts_is_on_old_code() {
-    let kept = SavedReview {
+    let saved = SavedReview {
         comments: vec![comment("other")],
         files: vec![file("two\n", true)],
     };
@@ -86,7 +86,7 @@ fn a_comment_another_window_wrote_on_other_texts_is_on_old_code() {
         comments: Vec::new(),
         files: vec![file("three\n", true)],
     };
-    review.take_others(kept, &[]);
+    review.take_others(saved, &[]);
     let place = &review.comments[0].place;
     assert_eq!(*place, SavedPlace::Outdated("+two\n".into()));
     assert_eq!(review.files, [file("three\n", true)]);

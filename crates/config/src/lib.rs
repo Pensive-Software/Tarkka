@@ -1,5 +1,5 @@
 //! The backends for Tarkka's folders on disk: the config folder, and the state folder with the
-//! list of projects opened and the reviews kept.
+//! list of projects opened and the saved reviews.
 
 mod recent;
 mod reviews;

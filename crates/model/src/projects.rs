@@ -253,7 +253,7 @@ pub struct Projects {
     git_claims: Claims<(PathBuf, GitWork)>,
     /// The projects remembered for the next launch, once [`Self::launch`] gives a backend.
     recent: Option<recent::Recent>,
-    /// What's kept of the reviews, once [`Self::keep_reviews`] gives a backend.
+    /// The saved reviews, once [`Self::save_reviews_in`] gives a backend.
     reviews: Option<reviews::Reviews>,
 }
 

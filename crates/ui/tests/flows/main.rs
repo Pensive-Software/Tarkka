@@ -11,7 +11,6 @@ mod driver;
 mod files_panel;
 mod focus;
 mod halves;
-mod kept_reviews;
 mod making;
 mod menus;
 #[cfg(feature = "mocks")]
@@ -21,6 +20,7 @@ mod panels;
 mod reading;
 mod removal;
 mod runs;
+mod saved_reviews;
 mod settings;
 mod stashes;
 mod syncing;

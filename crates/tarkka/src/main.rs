@@ -91,7 +91,7 @@ fn main() {
                 projects.set_language_servers(language_servers, cx)
             });
             if let Some(reviews) = reviews {
-                projects.update(cx, |projects, cx| projects.keep_reviews(reviews, cx));
+                projects.update(cx, |projects, cx| projects.save_reviews_in(reviews, cx));
             }
             let opening = projects.update(cx, |projects, cx| projects.launch(recent, paths, cx));
             // The demo opens on its sample projects, which it already has.

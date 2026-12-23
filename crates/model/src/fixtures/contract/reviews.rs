@@ -1,4 +1,4 @@
-//! The reviews contract: what every `ReviewBackend` must do with the reviews it keeps.
+//! The reviews contract: what every `ReviewBackend` must do with the reviews it saves.
 
 use std::{
     path::Path,
@@ -131,16 +131,16 @@ fn old_reviews_are_forgotten_unless_they_have_comments(backend: &dyn ReviewBacke
     let harbor = Path::new(HARBOR);
     let commit = |sha: &'static str| Source::Commit(sha.into());
     backend.forget_read(at(100)).unwrap();
-    let kept = [
+    let saved = [
         (commit("a1"), read_only("a.rs"), 50, false),
         (commit("a2"), read_only("a.rs"), 100, true),
         (commit("a3"), commented("a.rs"), 50, true),
     ];
-    for (source, review, written, _) in &kept {
+    for (source, review, written, _) in &saved {
         backend.write(harbor, source, review, at(*written)).unwrap();
     }
     backend.forget_read(at(100)).unwrap();
-    for (source, _, _, stays) in kept {
+    for (source, _, _, stays) in saved {
         assert_eq!(
             backend.read(harbor, &source).unwrap().is_some(),
             stays,

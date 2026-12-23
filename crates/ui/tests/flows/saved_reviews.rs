@@ -9,7 +9,7 @@ use model::{
 use crate::driver::{App, Key, Window};
 
 const PALETTE: &str = "crates/components/src/palette.rs";
-/// Long enough for what's on screen to count as read, and then for the page to be kept.
+/// Long enough for what's on screen to count as read, and then for the page to be saved.
 const A_WHILE: Duration = Duration::from_millis(2500);
 
 /// Writes a comment on the line that's picked, which is line 4 of palette.rs on a page just opened.
@@ -144,7 +144,7 @@ fn a_comment_goes_where_its_line_went_while_the_page_was_closed(cx: &mut TestApp
     change_palette(&mut app, |text| format!("// A new first line.\n{text}"));
     let mut window = app.open_changes(TARKKA);
     assert!(copied(&mut window).contains("palette.rs:5\n"));
-    // Nothing changed on the page since, so it's kept as it was before the line moved.
+    // Nothing changed on the page since, so what's saved is from before the line moved.
     app.restart();
     change_palette(&mut app, |text| format!("// Another.\n{text}"));
     let mut window = app.open_changes(TARKKA);
@@ -204,7 +204,7 @@ fn what_s_read_of_a_file_after_it_changed_stays_read(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn opening_a_page_counts_as_using_what_s_kept_of_it(cx: &mut TestAppContext) {
+fn opening_a_page_counts_as_using_what_s_saved_of_it(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     app.open_changes(TARKKA).wait(A_WHILE);
     app.restart();
@@ -281,7 +281,7 @@ fn two_pages_that_can_t_be_saved_say_so_once(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_failed_read_leaves_what_was_kept_alone(cx: &mut TestAppContext) {
+fn a_failed_read_leaves_what_was_saved_alone(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     comment(&mut app.open_changes(TARKKA), "Why this one?");
     app.restart();

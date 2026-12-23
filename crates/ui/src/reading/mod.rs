@@ -2,6 +2,7 @@
 //! file's changes in one scroll that Space steps through, beside a list of the files that
 //! follows along. Comments go on its lines, and a list has all of them.
 
+mod autosave;
 mod blocked;
 mod cards;
 mod comments;
@@ -11,7 +12,6 @@ mod file_title;
 mod files_list;
 mod follow;
 mod geometry;
-mod keeping;
 mod lines;
 mod loading;
 mod measure;
@@ -49,13 +49,13 @@ use model::{Document, ReviewThread, Source, SyntaxViewport};
 use theme::{ActiveTheme, dp};
 
 use self::{
+    autosave::{Autosave, SavedPage},
     cards::CardHeights,
     comments::{CommentId, Comments},
     comments_list::CommentsList,
     dropped::Dropped,
     files_list::FilesList,
     geometry::Geometry,
-    keeping::{Keeper, Kept},
     lines::Lines,
     loading::Loading,
     measure::Measured,
@@ -151,10 +151,10 @@ pub(crate) struct ReadingView {
     loading: Loading,
     /// Waits for the files that take the place of the ones on the page.
     incoming: Option<Task<()>>,
-    /// Where the review is kept while the page is closed.
-    keeper: Option<Keeper>,
-    /// What was kept of it before, until the files show.
-    kept: Option<Kept>,
+    /// Saves the review, unless it has nowhere to.
+    autosave: Option<Autosave>,
+    /// What was saved of it before, until the files show.
+    saved: Option<SavedPage>,
     /// Whether what it's in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
@@ -258,8 +258,8 @@ impl ReadingView {
                 after_spinner: false,
             },
             incoming: None,
-            keeper: None,
-            kept: None,
+            autosave: None,
+            saved: None,
             listed_beside: false,
             list: FilesList::new(&paths),
             files,
@@ -417,7 +417,7 @@ impl Render for ReadingView {
         self.follow_writing(window, cx);
         self.keep_pick_in_view(window, cx);
         self.settle(window, cx);
-        self.keep_soon(cx);
+        self.save_soon(cx);
         let title = self.title_row(window, cx);
         let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
         let content = match self.instead_of_files(window, cx) {

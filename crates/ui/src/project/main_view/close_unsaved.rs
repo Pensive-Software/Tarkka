@@ -40,7 +40,7 @@ impl MainView {
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
-        self.keep_then_close(tabs, window, cx);
+        self.save_comments_then_close(tabs, window, cx);
     }
 
     /// Closes `tabs`, unless Manual saving asks first about the unsaved edits in their files.

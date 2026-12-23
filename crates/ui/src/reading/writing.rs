@@ -199,8 +199,8 @@ impl ReadingView {
         })
     }
 
-    /// What to keep of the one being written: what's typed, or else the comment being changed.
-    pub(super) fn draft_to_keep(&self, cx: &App) -> Option<SavedComment> {
+    /// What to save of the one being written: what's typed, or else the comment being changed.
+    pub(super) fn draft_to_save(&self, cx: &App) -> Option<SavedComment> {
         let was = self.writing.as_ref()?.was.as_ref();
         match self.draft(cx).filter(|draft| !draft.text.is_empty()) {
             Some(draft) => Some(SavedComment {
@@ -212,7 +212,7 @@ impl ReadingView {
                 text: draft.text,
                 included: was.is_none_or(|was| was.included),
             }),
-            None => was.map(Comment::to_keep),
+            None => was.map(Comment::to_save),
         }
     }
 

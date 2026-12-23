@@ -1,4 +1,4 @@
-//! How `Projects` keeps reviews between openings: one read or write at a time, off the UI thread.
+//! How `Projects` saves reviews between openings: one read or write at a time, off the UI thread.
 
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
@@ -11,8 +11,8 @@ use crate::{
     clock,
 };
 
-/// How long a review with no comments is kept without being opened.
-const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long a review with no comments stays saved without being opened.
+const FORGET_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub(super) struct Reviews {
     backend: Backend<dyn ReviewBackend>,
@@ -25,8 +25,8 @@ pub(super) struct Reviews {
 }
 
 impl Projects {
-    /// Keeps reviews in `backend` from now on, once it has forgotten the old ones.
-    pub fn keep_reviews(&mut self, backend: Arc<dyn ReviewBackend>, cx: &mut Context<Self>) {
+    /// Saves reviews in `backend` from now on, once it has forgotten the old ones.
+    pub fn save_reviews_in(&mut self, backend: Arc<dyn ReviewBackend>, cx: &mut Context<Self>) {
         let turns = Turns::default();
         self.reviews = Some(Reviews {
             backend: Backend::new(backend, Origin::Config),
@@ -34,15 +34,15 @@ impl Projects {
             told: Rc::default(),
             _quit: cx.on_app_quit(move |_, _| turns.clone().finish()),
         });
-        let then = clock::now() - KEPT_FOR;
+        let then = clock::now() - FORGET_AFTER;
         let forget = move |backend: &(dyn ReviewBackend + 'static)| backend.forget_read(then);
         self.call_reviews(Failure::quiet("Couldn't forget old reviews"), forget, cx)
             .detach();
     }
 
-    /// The review kept of what `source` changes in `worktree`, if there's one, which is then kept
-    /// for as long again.
-    pub fn kept_review(
+    /// The saved review of what `source` changes in `worktree`, if there's one, which then stays
+    /// saved for as long again.
+    pub fn saved_review(
         &mut self,
         worktree: PathBuf,
         source: Source,
@@ -64,16 +64,16 @@ impl Projects {
         )
     }
 
-    /// Keeps `review` of what `source` changes in `worktree`, in place of the one there. `was` has
-    /// every comment the caller kept or was given, so any others there are another window's, which
-    /// stay. The first failure that leaves a comment unsaved toasts, and no other until this works
-    /// again.
-    pub fn keep_review(
+    /// Saves `review` of what `source` changes in `worktree`, in place of the one there. `known`
+    /// has every comment the caller saved or was given, so any others there are another window's,
+    /// which stay. The first failure that leaves a comment unsaved toasts, and no other until this
+    /// works again.
+    pub fn save_review(
         &mut self,
         worktree: PathBuf,
         source: Source,
         mut review: SavedReview,
-        was: Vec<SavedComment>,
+        known: Vec<SavedComment>,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let Some(reviews) = &self.reviews else {
@@ -85,18 +85,18 @@ impl Projects {
         let failure = Failure::quiet_if("Couldn't save your comments", move || {
             !has_comments || tell.replace(true)
         });
-        let keeping = self.call_reviews(
+        let saving = self.call_reviews(
             failure,
             move |backend| {
-                if let Some(kept) = backend.read(&worktree, &source)? {
-                    review.take_others(kept, &was);
+                if let Some(saved) = backend.read(&worktree, &source)? {
+                    review.take_others(saved, &known);
                 }
                 backend.write(&worktree, &source, &review, now)
             },
             cx,
         );
         cx.spawn(async move |_, _| {
-            keeping.await?;
+            saving.await?;
             told.set(false);
             Ok(())
         })

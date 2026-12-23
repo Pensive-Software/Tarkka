@@ -2,12 +2,12 @@
 //! split. The project view holds it, calls it to show files, and follows what's picked and shown
 //! in it through [`MainViewEvent`].
 
-mod close_unkept;
 pub(super) mod close_unsaved;
 mod conflicts;
 mod deleted_side;
 mod half;
 mod half_view;
+mod lose_comments;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
@@ -28,9 +28,9 @@ use gpui::{
 use model::{Changes, Document, FileKey, Load, Opened, Source};
 
 use self::{
-    close_unkept::UnkeptClose,
     close_unsaved::UnsavedClose,
     half::Half,
+    lose_comments::LoseComments,
     split::Split,
     tab_drag::TabDrag,
     tab_menu::TabMenu,
@@ -75,7 +75,7 @@ pub(crate) struct MainView {
     joined: bool,
     tab_drag: TabDrag,
     tab_menu: Popover<TabMenu>,
-    unkept_close: Popover<UnkeptClose>,
+    lose_comments: Popover<LoseComments>,
     unsaved_close: Popover<UnsavedClose>,
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the uncommitted changes.
@@ -126,7 +126,7 @@ impl MainView {
             joined: false,
             tab_drag: TabDrag::default(),
             tab_menu: Popover::default(),
-            unkept_close: Popover::default(),
+            lose_comments: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
             changes_shown: false,
@@ -557,7 +557,7 @@ impl Render for MainView {
             .min_w_0()
             .min_h_0()
             .child(self.render_main_view(cx))
-            .children(self.unkept_close_dialog(window, cx))
+            .children(self.lose_comments_dialog(window, cx))
             .children(self.unsaved_close_dialog(window, cx))
     }
 }

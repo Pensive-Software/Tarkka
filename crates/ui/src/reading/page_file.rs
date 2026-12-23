@@ -47,7 +47,7 @@ impl ReadFile {
 /// A file and what the page shows of it.
 pub(super) struct PageFile {
     pub file: ReadFile,
-    /// Whether it's the file as it was kept, so any file it's given is another one.
+    /// Whether it's the file as it was saved, so any file it's given is another one.
     stands_in: bool,
     pub body: Body,
     /// Unchanged lines opened from its folds.
@@ -83,9 +83,9 @@ impl PageFile {
         file
     }
 
-    /// The file at `path` as it was when it was kept, with those `texts`, for the file it is now
+    /// The file at `path` as it was when it was saved, with those `texts`, for the file it is now
     /// to take the place of.
-    pub fn kept(path: PathBuf, texts: Option<Texts>) -> Self {
+    pub fn saved(path: PathBuf, texts: Option<Texts>) -> Self {
         Self {
             file: ReadFile {
                 change: FileChange {
@@ -111,8 +111,8 @@ impl PageFile {
         }
     }
 
-    /// What to keep of it: which of its lines were read, and its texts if it's `commented` on.
-    pub fn to_keep(&self, commented: bool) -> Option<SavedFile> {
+    /// What to save of it: which of its lines were read, and its texts if it's `commented` on.
+    pub fn to_save(&self, commented: bool) -> Option<SavedFile> {
         let texts = self.texts.as_ref()?;
         let read = self.progress.read_lines();
         (commented || !read.is_empty()).then(|| SavedFile {

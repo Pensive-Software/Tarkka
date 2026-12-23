@@ -78,7 +78,7 @@ impl MainView {
         let (projects, worktree) = (self.worktree.projects.clone(), self.worktree.path.clone());
         let page = cx.new(|cx| {
             let page = ReadingView::still_reading(subject, cx).listed_beside();
-            page.kept_in(projects, worktree, cx)
+            page.saved_in(projects, worktree, cx)
         });
         let of = source.clone();
         cx.subscribe(&page, move |this, page, event: &ReadingEvent, cx| {

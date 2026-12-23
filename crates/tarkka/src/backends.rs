@@ -19,7 +19,7 @@ pub struct Startup {
     pub paths: Vec<PathBuf>,
     /// Remembers the projects opened between launches. Without one, launch opens only `paths`.
     pub recent: Option<Arc<dyn RecentBackend>>,
-    /// Keeps each review's unsent comments and what was read. Without one, closing a review loses
+    /// Saves each review's unsent comments and what was read. Without one, closing a review loses
     /// them.
     pub reviews: Option<Arc<dyn ReviewBackend>>,
     /// Where settings and themes are read and saved. Without one, every setting keeps its default.

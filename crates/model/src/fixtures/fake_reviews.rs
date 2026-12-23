@@ -1,4 +1,4 @@
-//! A `ReviewBackend` that keeps the reviews in memory instead of in files.
+//! A `ReviewBackend` that saves the reviews in memory instead of in files.
 
 use std::{
     collections::HashMap,
@@ -38,8 +38,8 @@ impl ReviewBackend for FakeReviews {
     fn read(&self, worktree: &Path, source: &Source) -> Result<Option<SavedReview>> {
         self.check()?;
         let reviews = self.reviews.lock().unwrap();
-        let kept = reviews.get(&(worktree.to_path_buf(), source.clone()));
-        Ok(kept.map(|(_, review)| review.clone()))
+        let saved = reviews.get(&(worktree.to_path_buf(), source.clone()));
+        Ok(saved.map(|(_, review)| review.clone()))
     }
 
     fn write(

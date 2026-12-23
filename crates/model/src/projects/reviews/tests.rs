@@ -12,7 +12,7 @@ use crate::{
 fn projects(backend: Arc<dyn ReviewBackend>, cx: &mut TestAppContext) -> Entity<Projects> {
     cx.new(|cx| {
         let mut projects = Projects::new(Arc::new(FakeGit::default()));
-        projects.keep_reviews(backend, cx);
+        projects.save_reviews_in(backend, cx);
         projects
     })
 }
@@ -36,14 +36,20 @@ async fn a_review_is_read_after_the_writes_before_it(cx: &mut TestAppContext) {
     let read = projects.update(cx, |projects, cx| {
         let (worktree, source) = (PathBuf::from("/a"), Source::Uncommitted);
         let first = review("first");
-        let was = first.comments.clone();
+        let known = first.comments.clone();
         projects
-            .keep_review(worktree.clone(), source.clone(), first, Vec::new(), cx)
+            .save_review(worktree.clone(), source.clone(), first, Vec::new(), cx)
             .detach();
         projects
-            .keep_review(worktree.clone(), source.clone(), review("second"), was, cx)
+            .save_review(
+                worktree.clone(),
+                source.clone(),
+                review("second"),
+                known,
+                cx,
+            )
             .detach();
-        projects.kept_review(worktree, source, cx)
+        projects.saved_review(worktree, source, cx)
     });
     assert_eq!(read.await.unwrap(), Some(review("second")));
 }
@@ -53,14 +59,14 @@ fn quitting_waits_for_the_last_write(cx: &mut TestAppContext) {
     let backend = Arc::new(FakeReviews::default());
     let projects = projects(backend.clone(), cx);
     projects.update(cx, |projects, cx| {
-        let was = Vec::new();
+        let known = Vec::new();
         projects
-            .keep_review("/a".into(), Source::Uncommitted, review("last"), was, cx)
+            .save_review("/a".into(), Source::Uncommitted, review("last"), known, cx)
             .detach();
     });
     cx.update(|cx| cx.shutdown());
-    let kept = backend.read("/a".as_ref(), &Source::Uncommitted).unwrap();
-    assert_eq!(kept, Some(review("last")));
+    let saved = backend.read("/a".as_ref(), &Source::Uncommitted).unwrap();
+    assert_eq!(saved, Some(review("last")));
 }
 
 /// Reviews on a disk that can be read but not written.
@@ -82,15 +88,15 @@ impl ReviewBackend for ReadOnly {
 }
 
 #[gpui::test]
-async fn a_review_that_can_t_be_kept_longer_is_still_read(cx: &mut TestAppContext) {
+async fn a_review_whose_date_can_t_be_renewed_is_still_read(cx: &mut TestAppContext) {
     let (worktree, source) = (PathBuf::from("/a"), Source::Uncommitted);
     let backend = FakeReviews::default();
-    (backend.write(&worktree, &source, &review("kept"), clock::now())).unwrap();
+    (backend.write(&worktree, &source, &review("saved"), clock::now())).unwrap();
     let projects = projects(Arc::new(ReadOnly(backend)), cx);
     let read = projects.update(cx, |projects, cx| {
-        projects.kept_review(worktree, source, cx)
+        projects.saved_review(worktree, source, cx)
     });
-    assert_eq!(read.await.unwrap(), Some(review("kept")));
+    assert_eq!(read.await.unwrap(), Some(review("saved")));
     let held = cx.update(|cx| Notices::global(cx).read(cx).held().len());
     assert_eq!(held, 0);
 }

@@ -46,11 +46,15 @@ impl MainView {
     }
 
     /// Closes the page that shows, with a comment on it that can't be saved.
-    pub(crate) fn close_page_unkept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_page_losing_comment(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let reviews = FakeReviews::default();
         reviews.fail(true);
         (self.worktree.projects).update(cx, |projects, cx| {
-            projects.keep_reviews(Arc::new(reviews), cx)
+            projects.save_reviews_in(Arc::new(reviews), cx)
         });
         let this = cx.entity();
         let close = move |page: &mut ReadingView, window: &mut Window, cx: &mut Context<_>| {

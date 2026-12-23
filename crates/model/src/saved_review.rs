@@ -1,5 +1,5 @@
-//! What's kept of a review between openings: the comments that weren't sent and the lines read,
-//! and the backend that keeps it.
+//! What's saved of a review between openings: the comments that weren't sent and the lines read,
+//! and the backend that saves it.
 
 use std::{
     fmt::Debug,
@@ -36,7 +36,7 @@ pub enum SavedPlace {
     Outdated(String),
 }
 
-/// A file as it was when its review was kept.
+/// A file as it was when its review was saved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedFile {
     pub path: PathBuf,
@@ -46,7 +46,7 @@ pub struct SavedFile {
     pub changed: usize,
     /// Which of those were read, by their place among them.
     pub read: Vec<Range<usize>>,
-    /// Its texts, kept when it has a comment on its lines, to find those again after it changed.
+    /// Its texts, saved when it has a comment on its lines, to find those again after it changed.
     pub texts: Option<Texts>,
 }
 
@@ -78,22 +78,22 @@ impl Texts {
 }
 
 impl SavedReview {
-    /// Whether there's nothing in it to keep.
+    /// Whether there's nothing in it to save.
     pub fn is_empty(&self) -> bool {
         self.comments.is_empty() && self.files.iter().all(|file| file.read.is_empty())
     }
 
-    /// Takes the comments of `kept` that aren't in `was`, the ones this review had when it was
-    /// last kept. Another window with the same changes open wrote those.
-    pub(crate) fn take_others(&mut self, kept: Self, was: &[SavedComment]) {
-        let is_other = |comment: &SavedComment| !was.contains(comment);
-        for mut comment in kept.comments.into_iter().filter(is_other) {
+    /// Takes the comments of `saved` that aren't among the `known` ones, which this review has or
+    /// had. Another window with the same changes open saved those.
+    pub(crate) fn take_others(&mut self, saved: Self, known: &[SavedComment]) {
+        let is_other = |comment: &SavedComment| !known.contains(comment);
+        for mut comment in saved.comments.into_iter().filter(is_other) {
             if self.comments.contains(&comment) {
                 continue;
             }
             if let SavedPlace::Lines { diff, .. } = &comment.place {
                 let of = |file: &&SavedFile| file.path == comment.path;
-                let then = kept.files.iter().find(of);
+                let then = saved.files.iter().find(of);
                 let now = self.files.iter_mut().find(|file| file.path == comment.path);
                 match (then, now) {
                     (Some(then), Some(now)) if then.id == now.id => {
@@ -108,7 +108,7 @@ impl SavedReview {
     }
 }
 
-/// Keeps one review for each source of changes in each worktree.
+/// Saves one review for each source of changes in each worktree.
 pub trait ReviewBackend: Send + Sync + Debug {
     /// The review last written, or `None` when there's none.
     fn read(&self, worktree: &Path, source: &Source) -> Result<Option<SavedReview>>;

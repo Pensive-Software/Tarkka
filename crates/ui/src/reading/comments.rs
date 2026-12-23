@@ -62,8 +62,8 @@ impl Comment {
         }
     }
 
-    /// What to keep of it.
-    pub fn to_keep(&self) -> SavedComment {
+    /// What to save of it.
+    pub fn to_save(&self) -> SavedComment {
         SavedComment {
             path: self.thread.path.clone(),
             place: match (&self.code, &self.thread.place) {
@@ -218,9 +218,9 @@ impl Comments {
         id
     }
 
-    /// Puts `kept` back on `file`.
-    pub fn put_back(&mut self, file: usize, kept: &SavedComment) {
-        let (place, code) = match &kept.place {
+    /// Puts `saved` back on `file`.
+    pub fn put_back(&mut self, file: usize, saved: &SavedComment) {
+        let (place, code) = match &saved.place {
             SavedPlace::Lines { lines, diff } => match (lines.first(), lines.last()) {
                 (Some(&first), Some(&last)) => {
                     let (lines, diff) = (lines.clone(), diff.clone());
@@ -233,8 +233,8 @@ impl Comments {
             },
             SavedPlace::Outdated(diff) => (ReviewPlace::Outdated(diff.clone()), None),
         };
-        let thread = by_you(kept.path.clone(), place, kept.text.clone());
-        let id = self.add(Some(file), thread, true, kept.included);
+        let thread = by_you(saved.path.clone(), place, saved.text.clone());
+        let id = self.add(Some(file), thread, true, saved.included);
         self.get_mut(id).expect("it was just added").code = code;
     }
 
