@@ -76,6 +76,10 @@ fn is_plain(byte: u8) -> bool {
     byte.is_ascii_graphic() || matches!(byte, b' ' | b'\n' | b'\r')
 }
 
+/// Under this much of the page, words around it give way to its names and code, as in the smallest
+/// window with a panel open.
+const NARROW: Dp = dp(440.);
+
 /// How tall the bar over each file is.
 pub(super) fn header_height(density: &Density) -> Dp {
     density.row_height + dp(8.)
@@ -160,6 +164,11 @@ impl ReadingView {
                 handle.set_offset(gpui::point(Pixels::ZERO, -scroll));
             }
         }
+    }
+
+    pub(super) fn is_narrow(&self, window: &Window) -> bool {
+        let bounds = self.bounds.get();
+        bounds.is_some_and(|bounds| bounds.size.width < NARROW.to_pixels(window.rem_size()))
     }
 
     /// Measures the page again if it changed since the last frame, so a key pressed before the next

@@ -26,7 +26,7 @@ impl Tone {
         }
     }
 
-    pub(crate) fn icon(self, size: IconSize, colors: &ThemeColors) -> Option<Icon> {
+    pub fn icon(self, size: IconSize, colors: &ThemeColors) -> Option<Icon> {
         self.mark(colors)
             .map(|(name, hue)| Icon::new(name).size(size).color(hue))
     }

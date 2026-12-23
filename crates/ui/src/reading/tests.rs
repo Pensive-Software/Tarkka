@@ -248,11 +248,16 @@ fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
     let expected = Some((line + 1, text.trim_end().to_string()));
     assert_eq!(taken_out(&view, cx), expected);
 
-    let load = |document, cx: &mut VisualTestContext| {
+    let load = |document: Option<Entity<model::Document>>, cx: &mut VisualTestContext| {
         view.update(cx, |view, cx| {
-            view.files[file].file.document = document;
-            view.update_file(file, cx);
-            cx.notify();
+            let read = ReadFile {
+                change: view.files[file].file.change.clone(),
+                failed: document
+                    .is_none()
+                    .then(|| "fatal: unable to read 8c1f04e".into()),
+                document,
+            };
+            view.replace_file(read, cx);
         });
         settle(cx);
     };

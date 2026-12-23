@@ -1,8 +1,6 @@
 //! The bar over a file's lines: what it's called, where it is, how much of it changed, and for
 //! uncommitted work, how much of it is staged and the ways to stage it and edit it.
 
-use std::path::Path;
-
 use components::{
     Button, ButtonStyle, DiffStat, FadeText, FileIcon, Icon, IconButton, IconName, RingFill,
     StatusRing, text_tooltip,
@@ -11,9 +9,7 @@ use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, prelude::*
 use model::{FileStatus, Staging};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{
-    ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height, room::Room,
-};
+use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height};
 use crate::{shortcut::shortcut, view_callback};
 
 impl ReadingView {
@@ -42,7 +38,7 @@ impl ReadingView {
         &self,
         file: usize,
         sticky: bool,
-        room: Room,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -50,13 +46,9 @@ impl ReadingView {
         let density = cx.density();
         let page_file = &self.files[file];
         let change = &page_file.file.change;
-        let folder = |path: &Path| match path.parent() {
-            Some(folder) if folder != Path::new("") => folder.to_string_lossy().into_owned(),
-            _ => String::new(),
-        };
         let place = match &change.renamed_from {
-            Some(from) => format!("from {}", from.display()),
-            None => folder(&change.path),
+            Some(from) => format!("from {}", from.display()).into(),
+            None => change.folder(),
         };
         let name = change.name();
         let (added, removed) = match &page_file.body {
@@ -108,11 +100,15 @@ impl ReadingView {
                     .flex_1()
                     .min_w_0()
                     .text_color(colors.text_muted)
-                    .children((room > Room::Least).then(|| FadeText::new(place))),
+                    .children(
+                        (!narrow).then(|| {
+                            FadeText::new(place).background(|colors| colors.surface_raised)
+                        }),
+                    ),
             )
             .children(
                 self.can_stage(file)
-                    .then(|| self.file_actions(file, room, cx)),
+                    .then(|| self.file_actions(file, narrow, cx)),
             )
             .child(DiffStat::new(added, removed))
             .into_any_element()
@@ -120,7 +116,7 @@ impl ReadingView {
 
     /// How much of `file` is staged, then what can be done with it while it's being read or the
     /// pointer is on its title.
-    fn file_actions(&self, file: usize, room: Room, cx: &mut Context<Self>) -> AnyElement {
+    fn file_actions(&self, file: usize, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let change = &self.files[file].file.change;
         let near = file == self.current_file() || self.hovered_title == Some(file);
         let editable =
@@ -163,7 +159,7 @@ impl ReadingView {
                         .color(|colors| colors.text_faint)
                         .into_any_element(),
                 })
-                .children((room > Room::Least).then(|| SharedString::from(label)))
+                .children((!narrow).then(|| SharedString::from(label)))
                 .when(whole, |staged| {
                     staged
                         .cursor_pointer()
@@ -173,7 +169,7 @@ impl ReadingView {
                 })
         });
         let stage = (near && !whole).then(|| {
-            let keys = shortcut(&StageFile, cx).filter(|_| room > Room::Least);
+            let keys = shortcut(&StageFile, cx).filter(|_| !narrow);
             Button::new(("stage", file), "Stage")
                 .style(ButtonStyle::Quiet)
                 .small()

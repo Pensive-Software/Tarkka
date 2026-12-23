@@ -24,7 +24,7 @@ const COLORED_AROUND: usize = 30;
 impl ReadingView {
     pub(super) fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let shown = self.bounds.get().filter(|_| self.geometry.rows() > 0);
-        let room = self.room(window);
+        let narrow = self.is_narrow(window);
         let (rows, header) = match shown {
             Some(bounds) => {
                 let top = self.scroll_top().max(Pixels::ZERO);
@@ -58,7 +58,7 @@ impl ReadingView {
                 let rows = rows.into_iter().chain(comment).collect();
                 // A header that just reached the top is the one over it.
                 let over = self.geometry.row_at(top + HAIRLINE);
-                let header = self.file_title(self.lines.rows[over].file, true, room, cx);
+                let header = self.file_title(self.lines.rows[over].file, true, narrow, cx);
                 (
                     rows,
                     Some(div().absolute().top_0().left_0().right_0().child(header)),
@@ -177,7 +177,7 @@ impl ReadingView {
         let change = self.lines.changes.get(self.current);
         let current = change.is_some_and(|change| change.rows.contains(&row));
         match kind {
-            RowKind::Header => self.file_title(file, false, self.room(window), cx),
+            RowKind::Header => self.file_title(file, false, self.is_narrow(window), cx),
             RowKind::Comment(id) => self
                 .measurements(window, cx)
                 .and_then(|measured| self.comment_card(*id, measured.width, cx))

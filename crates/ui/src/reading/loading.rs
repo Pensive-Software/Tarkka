@@ -3,6 +3,7 @@
 use components::{PanelMessage, Spinner};
 use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, div, prelude::*};
 use model::ReviewThread;
+use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject};
 use crate::{
@@ -75,11 +76,12 @@ impl ReadingView {
         cx.notify();
     }
 
-    pub(super) fn is_loaded(&self) -> bool {
-        matches!(self.loading, Loading::Done { .. })
+    /// Whether they were read and there are none.
+    pub(super) fn has_no_files(&self) -> bool {
+        matches!(self.loading, Loading::Done { .. }) && self.files.is_empty()
     }
 
-    /// What shows in place of the files until they're here.
+    /// What shows in place of the files until they're here, or when there are none.
     pub(super) fn instead_of_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let instead = div().flex().flex_1().min_h_0();
         let instead = match &self.loading {
@@ -95,6 +97,12 @@ impl ReadingView {
                         cx.emit(ReadingEvent::ReadAllAgain)
                     })),
             ),
+            Loading::Done { .. } if self.files.is_empty() => instead
+                .items_center()
+                .justify_center()
+                .typeset(cx.density().body)
+                .text_color(cx.theme().colors.text_muted)
+                .child("No files changed"),
             Loading::Done { .. } => return None,
         };
         Some(instead.into_any_element())

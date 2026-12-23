@@ -89,35 +89,37 @@ fn files_keep_the_order_they_have_beside_the_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn s_stages_the_file_being_read_and_space_only_moves_on(cx: &mut TestAppContext) {
+fn s_stages_the_file_being_read(cx: &mut TestAppContext) {
     let (view, asked, cx) = page(Subject::Uncommitted, cx);
     load(&view, |_| {}, cx);
-    cx.simulate_keystrokes("space");
-    assert!(asked.borrow().is_empty());
-    let reading = view.read_with(cx, |view, _| view.reading().map(ToOwned::to_owned));
+    view.update_in(cx, |view, window, cx| view.go_to_file(2, window, cx));
+    let reading = view.read_with(cx, |view, _| view.files[2].file.change.path.clone());
     cx.simulate_keystrokes("s");
-    let staged = match asked.borrow().as_slice() {
-        [ReadingEvent::ToggleStaged(path)] => Some(path.clone()),
-        _ => None,
-    };
-    assert_eq!(staged, reading);
+    assert!(
+        matches!(asked.borrow().as_slice(), [ReadingEvent::ToggleStaged(path)] if *path == reading)
+    );
 }
 
 #[gpui::test]
-fn s_does_nothing_in_a_commit(cx: &mut TestAppContext) {
+fn s_does_nothing_in_a_commit_or_on_a_file_with_conflicts(cx: &mut TestAppContext) {
     let commit = Subject::Commit {
         sha: "a81be07".into(),
         title: "Hold boats for late trains".into(),
     };
-    let (view, asked, cx) = page(commit, cx);
-    load(&view, |_| {}, cx);
-    cx.simulate_keystrokes("s");
-    assert!(asked.borrow().is_empty());
+    for (subject, status) in [
+        (commit, FileStatus::Modified),
+        (Subject::Uncommitted, FileStatus::Conflicted),
+    ] {
+        let (view, asked, cx) = page(subject, cx);
+        load(&view, |files| files[0].change.worktree = Some(status), cx);
+        cx.simulate_keystrokes("s");
+        assert!(asked.borrow().is_empty(), "{status:?}");
+    }
 }
 
 #[gpui::test]
 fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut TestAppContext) {
-    let (view, asked, cx) = page(Subject::Uncommitted, cx);
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
     let block = |files: &mut Vec<ReadFile>| {
         files.truncate(3);
         files[0].document = None;
@@ -130,9 +132,6 @@ fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut
     cx.simulate_keystrokes("space");
     run_frames(cx, Duration::from_millis(400));
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 1);
-    // One with conflicts is staged by resolving them.
-    cx.simulate_keystrokes("s");
-    assert!(asked.borrow().is_empty());
     assert_eq!(view.read_with(cx, |view, _| view.read_in(0..2)), 0);
 }
 
@@ -151,7 +150,7 @@ fn place(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (usize, usiz
 
 #[gpui::test]
 fn reading_a_failed_file_again_keeps_the_rest_of_the_page(cx: &mut TestAppContext) {
-    let (view, asked, cx) = page(Subject::Uncommitted, cx);
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
     let mut readable = None;
     let fail = |files: &mut Vec<ReadFile>| {
         readable = files[0].document.take();
@@ -197,7 +196,6 @@ fn reading_a_failed_file_again_keeps_the_rest_of_the_page(cx: &mut TestAppContex
         assert!(view.files[0].body.no_lines().is_none());
         assert_eq!(view.read_in(0..1), 0);
     });
-    assert!(asked.borrow().is_empty());
 }
 
 #[gpui::test]

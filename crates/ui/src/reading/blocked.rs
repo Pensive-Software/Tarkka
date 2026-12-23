@@ -1,6 +1,6 @@
 //! What stands in for the lines of a file that can't be read yet: why not, and the way past it.
 
-use components::{Button, ButtonStyle, DiffRow, Icon, IconName, LineKind};
+use components::{Button, ButtonStyle, DiffRow, IconName, LineKind, Tone};
 use gpui::{AnyElement, Context, div, prelude::*};
 use theme::{ActiveTheme, Density, Dp, IconSize, Typeset, dp};
 
@@ -24,19 +24,9 @@ impl ReadingView {
     ) -> Option<AnyElement> {
         let read = &self.files[file].file;
         let path = read.change.path.clone();
-        let (icon, hue, action, event) = match why {
-            NoLines::Failed => (
-                IconName::CircleX,
-                cx.theme().colors.diff_removed,
-                "Try again",
-                ReadingEvent::ReadAgain(path),
-            ),
-            NoLines::Conflicts(_) => (
-                IconName::TriangleAlert,
-                cx.theme().colors.diff_modified,
-                "Resolve",
-                ReadingEvent::Open(path),
-            ),
+        let (tone, action, event) = match why {
+            NoLines::Failed => (Tone::Error, "Try again", ReadingEvent::ReadAgain(path)),
+            NoLines::Conflicts(_) => (Tone::Warning, "Resolve", ReadingEvent::Open(path)),
             _ => return None,
         };
         let theme = cx.theme();
@@ -66,7 +56,7 @@ impl ReadingView {
             .font_family(theme.fonts.ui.clone())
             .typeset(density.small)
             .text_color(theme.colors.text_strong)
-            .child(Icon::new(icon).size(IconSize::Medium).color(hue))
+            .children(tone.icon(IconSize::Medium, &theme.colors))
             .child(div().flex_none().child(why.sentence()))
             .children(detail)
             .child(button);

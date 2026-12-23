@@ -23,7 +23,6 @@ mod picking;
 mod progress;
 mod prompt;
 mod reread;
-mod room;
 mod snippet;
 mod step_bar;
 mod steps;
@@ -45,7 +44,7 @@ use gpui::{
     Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
 };
 use model::{FileChange, ReviewThread, SyntaxViewport};
-use theme::{ActiveTheme, Typeset, dp};
+use theme::{ActiveTheme, dp};
 
 use self::{
     cards::CardHeights,
@@ -405,15 +404,9 @@ impl Render for ReadingView {
         self.keep_pick_in_view(window, cx);
         self.settle(window, cx);
         let title = self.title_row(window, cx);
+        let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
         let content = match self.instead_of_files(cx) {
-            Some(instead) => div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .child(self.progress_bar(cx))
-                .child(instead)
-                .into_any_element(),
-            None if self.files.is_empty() => nothing_changed(cx).into_any_element(),
+            Some(instead) => instead,
             None => self.files_and_page(window, cx),
         };
         let colors = &cx.theme().colors;
@@ -443,12 +436,13 @@ impl Render for ReadingView {
             .font_family(cx.theme().fonts.ui.clone())
             .text_color(colors.text)
             .child(title)
+            .children(progress)
             .child(content)
     }
 }
 
 impl ReadingView {
-    /// The page with how much of it is read over it, beside its own list of files if it has one.
+    /// The page, beside its own list of files if it has one.
     fn files_and_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.page(window, cx);
         let list = (!self.listed_beside).then(|| self.files_panel(window, cx));
@@ -464,16 +458,11 @@ impl ReadingView {
                 .border_color(colors.border_subtle)
                 .child(list)
         });
-        let files = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(self.progress_bar(cx))
-            .child(div().flex().flex_1().min_h_0().children(list).child(page));
+        let files = div().flex().flex_1().min_h_0().children(list).child(page);
         self.arriving(files, "files-arriving")
     }
 
+    /// How much of the page is read.
     fn progress_bar(&self, cx: &App) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         div().flex_none().h(dp(4.)).bg(colors.border).child(
@@ -483,17 +472,6 @@ impl ReadingView {
                 .bg(colors.text_strong),
         )
     }
-}
-
-fn nothing_changed(cx: &App) -> impl IntoElement + use<> {
-    div()
-        .flex()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .typeset(cx.density().body)
-        .text_color(cx.theme().colors.text_muted)
-        .child("No files changed")
 }
 
 /// Notes where the element it fills is painted, and draws the view again when that changed.

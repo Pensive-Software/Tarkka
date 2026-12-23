@@ -5,7 +5,7 @@ use components::{Button, FadeText};
 use gpui::{Context, IntoElement, Window, div, prelude::*};
 use theme::{ActiveTheme, Typeset, dp};
 
-use super::{ReadingView, room::Room};
+use super::ReadingView;
 use crate::view_callback;
 
 impl ReadingView {
@@ -16,25 +16,31 @@ impl ReadingView {
     ) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let shown = self.is_loaded() && !self.files.is_empty();
         // A list of its own says it over the files.
-        let read = (shown && self.listed_beside).then(|| {
+        let read = self.listed_beside.then(|| {
             let (read, files) = (self.read_in(0..self.files.len()), self.files.len());
-            let text = match self.room(window) {
-                Room::Plenty => format!("{read} of {files} files read"),
-                _ => format!("{read} of {files} read"),
+            let text = match self.is_narrow(window) {
+                true => format!("{read} of {files} read"),
+                false => format!("{read} of {files} files read"),
             };
-            let text = div()
-                .flex_none()
+            div()
                 .typeset(density.small)
                 .text_color(colors.text_faint)
-                .child(text);
-            self.arriving(text, "read-arriving")
+                .child(text)
         });
-        let comments = shown.then(|| {
-            let button = Button::new("comments", format!("Comments {}", self.waiting()))
+        let about = (!self.files.is_empty()).then(|| {
+            let comments = Button::new("comments", format!("Comments {}", self.waiting()))
                 .on_click(view_callback(cx, Self::toggle_comments));
-            self.arriving(div().child(button), "comments-arriving")
+            let about = div()
+                .flex()
+                .flex_grow(1.)
+                .flex_shrink_0()
+                .items_center()
+                .gap_3()
+                .children(read)
+                .child(div().flex_1())
+                .child(comments);
+            self.arriving(about, "about-arriving")
         });
         div()
             .flex()
@@ -51,8 +57,6 @@ impl ReadingView {
                     .min_w_0()
                     .child(FadeText::new(self.subject.title()).background(|c| c.surface_app)),
             )
-            .children(read)
-            .child(div().flex_1())
-            .children(comments)
+            .children(about)
     }
 }

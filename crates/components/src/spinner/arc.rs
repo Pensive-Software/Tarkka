@@ -39,37 +39,32 @@ impl RenderOnce for Arc {
     }
 }
 
-/// The arc a `turn` of the way round.
+/// The arc a `turn` of the way round, with round ends. With no length yet it's a dot.
 pub(super) fn still(turn: f32, grown: f32, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| paint(bounds, turn * TAU, SWEEP * grown, color, window),
-    )
-    .size_full()
-}
-
-/// Paints an arc with round ends, `sweep` long from the angle `tail`. With no length it's a dot.
-fn paint(bounds: Bounds<Pixels>, tail: f32, sweep: f32, color: Hsla, window: &mut Window) {
-    let side = bounds.size.width;
-    let (radius, half) = (side * RADIUS, side * STROKE / 2.);
-    let (inner, outer) = (radius - half, radius + half);
-    let at = |angle: f32, radius: Pixels| -> Point<Pixels> {
-        bounds.center() + point(radius * angle.cos(), radius * angle.sin())
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut App| {
+        let side = bounds.size.width;
+        let (radius, half) = (side * RADIUS, side * STROKE / 2.);
+        let (inner, outer) = (radius - half, radius + half);
+        let at = |angle: f32, radius: Pixels| -> Point<Pixels> {
+            bounds.center() + point(radius * angle.cos(), radius * angle.sin())
+        };
+        let (tail, sweep) = (turn * TAU, SWEEP * grown);
+        let head = tail + sweep;
+        let long = sweep > PI;
+        let round = |radius: Pixels| point(radius, radius);
+        let smooth = FillOptions::default().with_tolerance(TOLERANCE);
+        let mut path = PathBuilder::fill().with_style(PathStyle::Fill(smooth));
+        path.move_to(at(tail, outer));
+        path.arc_to(round(outer), Pixels::ZERO, long, true, at(head, outer));
+        path.arc_to(round(half), Pixels::ZERO, false, true, at(head, inner));
+        path.arc_to(round(inner), Pixels::ZERO, long, false, at(tail, inner));
+        path.arc_to(round(half), Pixels::ZERO, false, true, at(tail, outer));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
     };
-    let head = tail + sweep;
-    let long = sweep > PI;
-    let round = |radius: Pixels| point(radius, radius);
-    let smooth = FillOptions::default().with_tolerance(TOLERANCE);
-    let mut path = PathBuilder::fill().with_style(PathStyle::Fill(smooth));
-    path.move_to(at(tail, outer));
-    path.arc_to(round(outer), Pixels::ZERO, long, true, at(head, outer));
-    path.arc_to(round(half), Pixels::ZERO, false, true, at(head, inner));
-    path.arc_to(round(inner), Pixels::ZERO, long, false, at(tail, inner));
-    path.arc_to(round(half), Pixels::ZERO, false, true, at(tail, outer));
-    path.close();
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
-    }
+    canvas(|_, _, _| {}, paint).size_full()
 }
 
 /// How quickly the arc grows: most of the way at once, then easing into its whole length.
