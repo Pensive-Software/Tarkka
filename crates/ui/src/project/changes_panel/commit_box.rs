@@ -1,16 +1,21 @@
 //! The commit box: the message and the Commit button, and what commits from it or fills the
 //! message, such as a merge that stopped on conflicts.
 
+use std::ops::RangeInclusive;
+
 use components::{Button, ButtonStyle};
 use gpui::{Context, Focusable as _, SharedString, Window, div, prelude::*};
 use model::{Changes, Merged, Notice, Notices, Origin, Severity};
-use theme::{ActiveTheme, Typeset, dp};
+use theme::{ActiveTheme, Typeset};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
     project::{CommitStaged, Control},
     shortcut::shortcut,
 };
+
+/// The fewest rows the message box is tall, and the most it grows to with the message.
+pub(super) const ROWS: RangeInclusive<usize> = 2..=6;
 
 impl ChangesPanel {
     /// Commits what's staged with the message typed, then clears the message. With nothing
@@ -56,7 +61,7 @@ impl ChangesPanel {
         }
         let message = match merging {
             Some(merging) if typed.trim().is_empty() => merging.message.to_string(),
-            _ => self.message_typed(typed),
+            _ => typed,
         };
         self.run_git(
             Control::Commit,
@@ -138,12 +143,13 @@ impl ChangesPanel {
         };
         self.message.update(cx, |message, cx| {
             if message.text().is_empty() {
-                message.set_text(merging.message.to_string(), cx);
+                message.set_text_from_top(merging.message.clone(), cx);
             }
         });
     }
 
-    /// The message box and the Commit button, which stays on screen however long the list gets.
+    /// The message box and the Commit button, which stays on screen however long the list and the
+    /// message get.
     pub(super) fn commit_box(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let amending = self.amending(cx);
         let amending_line = amending
@@ -172,7 +178,7 @@ impl ChangesPanel {
         div()
             .flex()
             .flex_col()
-            .flex_none()
+            .min_h_0()
             .gap_2()
             .p_2()
             .border_t_1()
@@ -181,19 +187,24 @@ impl ChangesPanel {
             .child(
                 div()
                     .debug_selector(|| format!("commit-message:{}", self.message.read(cx).text()))
-                    .h(density.row_height * 2. - dp(4.))
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
                     .px_2()
-                    .py_1p5()
+                    .pt_1p5()
+                    .pb_1()
                     .rounded(density.radius_md)
                     .border_1()
                     .border_color(colors.border_subtle)
                     .typeset(density.body)
                     // Continuing a rebase keeps the commit's own message, so there's none to type.
                     .map(|message| match rebasing {
-                        Some(rebasing) => message
-                            .overflow_hidden()
-                            .text_color(colors.text_muted)
-                            .child(rebasing.message.clone()),
+                        Some(rebasing) => message.text_color(colors.text_muted).child(
+                            div()
+                                .h(density.body.line_height * *ROWS.start() as f32)
+                                .overflow_hidden()
+                                .child(rebasing.message.clone()),
+                        ),
                         None => message
                             .bg(colors.surface_raised)
                             .text_color(colors.text_strong)

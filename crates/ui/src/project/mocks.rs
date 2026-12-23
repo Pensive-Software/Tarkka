@@ -97,6 +97,10 @@ impl ProjectView {
     }
 }
 
+/// A commit message with a title and a description, both longer than the commit box is wide.
+const LONG_MESSAGE: &str = "fix: keep the tooltip inside the window when its button sits against \
+                            the right edge\n\nIt was placed before its width was known.";
+
 pub(crate) fn mocks() -> Vec<Mock> {
     let mut mocks = window_mocks();
     mocks.extend(reading_tab::mocks());
@@ -348,6 +352,18 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::fixed("project", "amending_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             framed(ProjectView::start_amend, window, cx)
+        }),
+        mock_window::mock("project", "long_message_narrowest", |window, cx| {
+            framed(
+                |view, window, cx| {
+                    view.set_panel_width(NARROWEST, cx);
+                    view.changes_panel.update(cx, |panel, cx| {
+                        panel.write_message(LONG_MESSAGE, window, cx)
+                    });
+                },
+                window,
+                cx,
+            )
         }),
         mock_window::mock("project", "amended", |window, cx| {
             framed_on(

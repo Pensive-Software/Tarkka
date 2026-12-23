@@ -72,16 +72,16 @@ impl ChangesPanel {
         self.rewritable(cx).filter(|commit| commit.sha == *amending)
     }
 
-    /// Starts amending the newest commit, and says whether it could: its title goes in the
-    /// commit box, with the focus in it. The box holds one line, so the description stays with
-    /// the commit.
+    /// Starts amending the newest commit, and says whether it could: its message goes in
+    /// the commit box, with the focus in it.
     pub(crate) fn start_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(commit) = self.rewritable(cx) else {
             return false;
         };
         self.amending = Some(commit.sha.clone());
-        self.message
-            .update(cx, |input, cx| input.set_text(commit.title.clone(), cx));
+        self.message.update(cx, |input, cx| {
+            input.set_text_from_top(commit.message(), cx)
+        });
         self.focus_message(window, cx);
         cx.notify();
         true
@@ -106,12 +106,12 @@ impl ChangesPanel {
             self.open_popover(Rewrite::Amend, window, cx);
             return cx.emit(ChangesEvent::Answered);
         }
-        self.amend_now(commit, cx);
+        self.amend_now(cx);
     }
 
-    /// Amends `commit` under the title typed, with the description it has.
-    fn amend_now(&mut self, commit: &Commit, cx: &mut Context<Self>) {
-        let message = described(self.message.read(cx).text(), commit);
+    /// Amends the newest commit with the message typed.
+    fn amend_now(&mut self, cx: &mut Context<Self>) {
+        let message = self.message.read(cx).text().to_string();
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.amend(worktree, message, cx),
@@ -150,7 +150,7 @@ impl ChangesPanel {
         cx.emit(ChangesEvent::Answered);
     }
 
-    /// Undoes `commit`, and puts its title in the commit box unless something is typed there,
+    /// Undoes `commit`, and puts its message in the commit box unless something is typed there,
     /// so committing again makes it as it was. Its files show uncommitted.
     fn undo_commit_now(&mut self, commit: Commit, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
@@ -167,28 +167,15 @@ impl ChangesPanel {
                 this.set_uncommitted_open(true, cx);
                 this.message.update(cx, |input, cx| {
                     if input.text().is_empty() {
-                        input.set_text(commit.title.clone(), cx);
+                        input.set_text_from_top(commit.message(), cx);
                     }
                 });
-                this.undone = Some(commit.clone());
                 cx.emit(ChangesEvent::CommitUndone(commit.sha.clone()));
                 cx.notify();
             })
             .ok();
         })
         .detach();
-    }
-
-    /// The message to commit with when `typed` is in the commit box: with the description of the
-    /// commit last undone, while the box still holds that commit's title, since it can't show a
-    /// description to keep.
-    pub(super) fn message_typed(&mut self, typed: String) -> String {
-        match self.undone.take() {
-            Some(undone) if typed.trim() == undone.title.as_ref() => {
-                described(typed.trim(), &undone)
-            }
-            _ => typed,
-        }
     }
 
     /// Goes ahead with what the warning asked about.
@@ -198,7 +185,7 @@ impl ChangesPanel {
         };
         PopoverHost::<Rewrite>::close_popover(self, window, cx);
         match (rewrite, self.rewritable(cx)) {
-            (Rewrite::Amend, Some(commit)) => self.amend_now(&commit, cx),
+            (Rewrite::Amend, Some(_)) => self.amend_now(cx),
             (Rewrite::Undo, Some(commit)) => self.undo_commit_now(commit, cx),
             (_, None) => {}
         }
@@ -287,13 +274,5 @@ impl ChangesPanel {
             undo: Self::undo_amend,
         };
         self.undo_line(line, cx)
-    }
-}
-
-/// A message with `title` and the description `commit` has, under a blank line.
-fn described(title: &str, commit: &Commit) -> String {
-    match &commit.description {
-        Some(description) => format!("{title}\n\n{description}"),
-        None => title.to_owned(),
     }
 }

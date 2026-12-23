@@ -26,7 +26,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{Claim, Commit, FileKey, Load};
+use model::{Claim, FileKey, Load};
 use theme::ActiveTheme;
 
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
@@ -100,8 +100,6 @@ pub(crate) struct ChangesPanel {
     amending: Option<SharedString>,
     /// The warning about changing a pushed commit, while it waits for an answer.
     warning: Popover<Rewrite>,
-    /// The commit last undone, whose description the next commit takes if it keeps the title.
-    undone: Option<Commit>,
 
     /// Whether Abort was pressed once, so it asks before it aborts.
     abort_armed: bool,
@@ -135,7 +133,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let message = cx.new(|cx| {
-            let mut input = TextInput::new(cx);
+            let mut input = TextInput::area(commit_box::ROWS, cx);
             input.set_placeholder("Commit message", cx);
             input
         });
@@ -174,7 +172,6 @@ impl ChangesPanel {
             message,
             amending: None,
             warning: Popover::default(),
-            undone: None,
             abort_armed: false,
             pull_menu: false,
             pull_menu_highlighted: None,

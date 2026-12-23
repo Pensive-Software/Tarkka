@@ -28,6 +28,18 @@ impl ChangesPanel {
         cx.notify();
     }
 
+    /// Types `message` in the commit box.
+    pub fn write_message(
+        &mut self,
+        message: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message
+            .update(cx, |input, cx| input.set_text(message, cx));
+        self.focus_message(window, cx);
+    }
+
     /// Shows the path of the `index`th uncommitted file at once, as if the pointer had rested
     /// on it.
     pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {

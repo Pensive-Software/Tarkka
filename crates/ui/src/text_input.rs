@@ -5,13 +5,13 @@
 
 mod laid;
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use components::{SmoothScroll, draw_again};
 use gpui::{
-    App, AvailableSpace, Bounds, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
+    App, AvailableSpace, Bounds, ContentMask, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
+    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill,
     point, prelude::*, relative, size,
 };
@@ -43,8 +43,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
 
 /// What makes a field an area.
 struct Area {
-    /// How many rows it's tall. It scrolls past them.
-    rows: usize,
+    /// The fewest rows it's tall, and the most, which it scrolls past. It's as tall as its text
+    /// between them.
+    rows: RangeInclusive<usize>,
     scroll: SmoothScroll,
     /// How far across Up and Down aim for, kept over shorter rows.
     goal: Option<Pixels>,
@@ -62,6 +63,8 @@ pub(crate) struct TextInput {
     selection: Selection,
     last_layout: Option<Laid>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far a one-line field's text sits past its left edge, to show the cursor.
+    scrolled: Pixels,
     is_selecting: bool,
     area: Option<Area>,
 }
@@ -77,13 +80,14 @@ impl TextInput {
             selection: Selection::default(),
             last_layout: None,
             last_bounds: None,
+            scrolled: Pixels::ZERO,
             is_selecting: false,
             area: None,
         }
     }
 
-    /// A field `rows` rows tall that wraps and takes line breaks.
-    pub fn area(rows: usize, cx: &mut Context<Self>) -> Self {
+    /// A field that wraps and takes line breaks, as tall as its text within `rows`.
+    pub fn area(rows: RangeInclusive<usize>, cx: &mut Context<Self>) -> Self {
         Self {
             area: Some(Area {
                 rows,
@@ -110,6 +114,14 @@ impl TextInput {
         self.follow_cursor();
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Replaces the text and puts the cursor at the end of its first line, so a long text shows
+    /// from its top.
+    pub fn set_text_from_top(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.set_text(text, cx);
+        let first_line = self.content.lines().next().unwrap_or_default();
+        self.selection = Selection::at(first_line.len());
     }
 
     pub fn set_placeholder(
@@ -153,9 +165,28 @@ impl TextInput {
             return 0;
         }
         match (&self.last_bounds, &self.last_layout) {
-            (Some(bounds), Some(layout)) => layout.offset_at(position - bounds.origin),
+            (Some(bounds), Some(layout)) => {
+                layout.offset_at(position - self.text_origin(bounds.origin))
+            }
             _ => 0,
         }
+    }
+
+    /// The top left of the text in a field at `origin`.
+    fn text_origin(&self, origin: Point<Pixels>) -> Point<Pixels> {
+        origin - point(self.scrolled, Pixels::ZERO)
+    }
+
+    /// Scrolls a one-line field `width` wide just far enough to show its cursor, `left` along the
+    /// text, or back to the start of the text once it isn't `focused`.
+    fn scroll_line(&mut self, left: Pixels, text_width: Pixels, width: Pixels, focused: bool) {
+        self.scrolled = match focused && self.area.is_none() {
+            true => {
+                let most = (text_width + CARET - width).max(Pixels::ZERO);
+                self.scrolled.min(left).max(left + CARET - width).min(most)
+            }
+            false => Pixels::ZERO,
+        };
     }
 
     /// `text` with its line breaks as an area keeps them, or as spaces so the field stays one
@@ -181,7 +212,7 @@ impl TextInput {
             return;
         }
         let row = window.line_height();
-        let page = row * area.rows as f32;
+        let page = area.scroll.handle().bounds().size.height;
         let scrolled = -area.scroll.handle().offset().y;
         let scroll = scrolled.min(top).max(top + row - page);
         if scroll != scrolled {
@@ -394,7 +425,8 @@ impl EntityInputHandler for TextInput {
         };
         let range = self.bytes(&range_utf16);
         let rows = layout.rows(&range, bounds.size.width).into_iter();
-        rows.map(|row| row + bounds.origin).collect()
+        let origin = self.text_origin(bounds.origin);
+        rows.map(|row| row + origin).collect()
     }
 
     fn character_index_for_point(
@@ -403,12 +435,12 @@ impl EntityInputHandler for TextInput {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let line_point = self.last_bounds?.localize(&point)?;
+        let bounds = self.last_bounds.filter(|bounds| bounds.contains(&point))?;
         let last_layout = self.last_layout.as_ref()?;
         if last_layout.text != self.content {
             return None;
         }
-        let offset = last_layout.offset_at(line_point);
+        let offset = last_layout.offset_at(point - self.text_origin(bounds.origin));
         Some(utf16::to_utf16(&self.text_rope(), offset))
     }
 }
@@ -420,6 +452,7 @@ struct TextElement {
 
 struct PrepaintState {
     laid: Option<Laid>,
+    origin: Point<Pixels>,
     cursor: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
 }
@@ -464,6 +497,10 @@ impl TextElement {
     }
 }
 
+fn font_size(window: &Window) -> Pixels {
+    window.text_style().font_size.to_pixels(window.rem_size())
+}
+
 impl IntoElement for TextElement {
     type Element = Self;
 
@@ -499,14 +536,16 @@ impl Element for TextElement {
             return (window.request_layout(style, [], cx), ());
         };
         // An empty area takes the pointer over all of it.
-        style.min_size.height = (line_height * area.rows as f32).into();
+        style.min_size.height = (line_height * *area.rows.start() as f32).into();
         let (text, runs) = self.shown(window, cx);
+        // Measuring runs outside the field's text style, so its sizes are read here.
+        let font_size = font_size(window);
         let layout = window.request_measured_layout(style, move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(width) => Some(width),
                 _ => None,
             });
-            let laid = Laid::new(text.clone(), &runs, width, window).size();
+            let laid = Laid::new(text.clone(), &runs, font_size, line_height, width, window).size();
             size(width.unwrap_or(laid.width), laid.height)
         });
         (layout, ())
@@ -522,25 +561,32 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let (text, runs) = self.shown(window, cx);
-        let input = self.input.read(cx);
-        let width = input.area.as_ref().map(|_| bounds.size.width);
-        let laid = Laid::new(text, &runs, width, window);
-        let colors = &cx.theme().colors;
+        let width = bounds.size.width;
         let line_height = window.line_height();
+        let wraps = self.input.read(cx).area.is_some().then_some(width);
+        let laid = Laid::new(text, &runs, font_size(window), line_height, wraps, window);
+        self.input.update(cx, |input, _| {
+            let cursor = laid.position(input.selection.cursor());
+            input.show_cursor(cursor.y, window);
+            let focused = input.focus_handle.is_focused(window);
+            input.scroll_line(cursor.x, laid.size().width, width, focused);
+        });
+        let input = self.input.read(cx);
+        let origin = input.text_origin(bounds.origin);
+        let colors = &cx.theme().colors;
         let selected = input.selection.range.clone();
         let cursor = laid.position(input.selection.cursor());
         let (selection, caret) = if selected.is_empty() {
-            let caret = Bounds::new(bounds.origin + cursor, size(CARET, line_height));
+            let caret = Bounds::new(origin + cursor, size(CARET, line_height));
             (Vec::new(), Some(fill(caret, colors.text_strong)))
         } else {
-            let rows = laid.rows(&selected, bounds.size.width).into_iter();
-            let rows = rows.map(|row| fill(row + bounds.origin, colors.selection));
+            let rows = laid.rows(&selected, width).into_iter();
+            let rows = rows.map(|row| fill(row + origin, colors.selection));
             (rows.collect(), None)
         };
-        self.input
-            .update(cx, |input, _| input.show_cursor(cursor.y, window));
         PrepaintState {
             laid: Some(laid),
+            origin,
             cursor: caret,
             selection,
         }
@@ -562,19 +608,20 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        for selected in prepaint.selection.drain(..) {
-            window.paint_quad(selected)
-        }
         let laid = prepaint.laid.take();
-        if let Some(laid) = &laid {
-            laid.paint(bounds.origin, window, cx);
-        }
-
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for selected in prepaint.selection.drain(..) {
+                window.paint_quad(selected)
+            }
+            if let Some(laid) = &laid {
+                laid.paint(prepaint.origin, window, cx);
+            }
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
 
         self.input.update(cx, |input, _cx| {
             input.last_layout = laid;
@@ -600,6 +647,8 @@ impl Render for TextInput {
         let Some(area) = &self.area else {
             return input.into_any_element();
         };
+        let rows = |rows: &usize| window.line_height() * *rows as f32;
+        let (fewest, most) = (rows(area.rows.start()), rows(area.rows.end()));
         div()
             .key_context(AREA)
             .on_action(
@@ -617,12 +666,16 @@ impl Render for TextInput {
             .on_action(
                 cx.listener(|this, _: &Newline, window, cx| this.replace(None, "\n", window, cx)),
             )
+            .flex()
+            .flex_col()
+            .min_h_0()
             .w_full()
             .child(
                 area.scroll
                     .scrolls(div().id("text-area"), cx)
                     .w_full()
-                    .h(window.line_height() * area.rows as f32)
+                    .min_h(fewest)
+                    .max_h(most)
                     .child(input),
             )
             .into_any_element()
