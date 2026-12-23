@@ -39,6 +39,16 @@ fn replacing_keeps_permissions_and_symlinks() {
 }
 
 #[test]
+fn a_new_file_has_the_permissions_any_other_would() {
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
+    let (new, other) = (dir.path().join("new.toml"), dir.path().join("other.toml"));
+    replace_file(&new, "new\n").unwrap();
+    fs::write(&other, "other\n").unwrap();
+    assert_eq!(mode(&new), mode(&other));
+}
+
+#[test]
 fn creating_makes_folders_and_never_replaces_what_is_there() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -32,7 +32,7 @@ pub fn toml_files(folder: &Path) -> Result<Vec<TomlFile>> {
     Ok(files)
 }
 
-/// Replaces the file at `path` in one step, so a crash never leaves half of it. A symlink's
+/// Writes the file at `path` in one step, so a crash never leaves half of it. A symlink's
 /// target is replaced, even one that doesn't exist yet, so the link survives, and the file keeps
 /// its permissions. A new file is created with the default permissions, along with any folder it
 /// needs.
@@ -41,16 +41,18 @@ pub fn replace_file(path: &Path, text: &str) -> Result<()> {
     let folder = target
         .parent()
         .with_context(|| format!("{} has no folder", target.display()))?;
-    let Ok(metadata) = fs::metadata(&target) else {
-        fs::create_dir_all(folder)?;
-        fs::write(&target, text)?;
-        return Ok(());
-    };
-    let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
+    fs::create_dir_all(folder)?;
+    let mut temporary = tempfile::Builder::new();
+    // Any other new file asks for these too, and the system leaves out what it doesn't allow.
+    #[cfg(unix)]
+    temporary.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut temporary = temporary.tempfile_in(folder)?;
     temporary.write_all(text.as_bytes())?;
-    temporary
-        .as_file()
-        .set_permissions(metadata.permissions())?;
+    if let Ok(metadata) = fs::metadata(&target) {
+        temporary
+            .as_file()
+            .set_permissions(metadata.permissions())?;
+    }
     temporary.as_file().sync_all()?;
     temporary.persist(&target)?;
     Ok(())

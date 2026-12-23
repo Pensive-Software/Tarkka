@@ -189,20 +189,22 @@ impl ReviewBackend for ReviewsFolder {
         }
     }
 
-    /// Leaves files it can't read, which a newer Tarkka may have written.
+    /// Leaves files it can't read, which a newer Tarkka may have written, and passes over what it
+    /// can't list or remove.
     fn forget_read(&self, then: SystemTime) -> Result<()> {
         let folders = match fs::read_dir(&self.dir) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             folders => folders?,
         };
         for folder in folders.flatten().map(|folder| folder.path()) {
-            for path in fs::read_dir(&folder)?.flatten().map(|file| file.path()) {
+            let files = fs::read_dir(&folder).into_iter().flatten().flatten();
+            for path in files.map(|file| file.path()) {
                 let Ok(Some(file)) = File::read(&path) else {
                     continue;
                 };
                 let written = SystemTime::UNIX_EPOCH + Duration::from_secs(file.written);
                 if written < then && file.comments.is_empty() {
-                    fs::remove_file(&path)?;
+                    fs::remove_file(&path).ok();
                 }
             }
             // Only one with nothing left in it goes.
