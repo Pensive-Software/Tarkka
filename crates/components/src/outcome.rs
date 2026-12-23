@@ -14,6 +14,8 @@ use crate::{
     transition::{mix, transition},
 };
 
+/// How long something says that it copied.
+pub const COPIED_FOR: Duration = Duration::from_secs(1);
 /// How long the outline and the label take to change.
 const EASE: Duration = Duration::from_millis(250);
 

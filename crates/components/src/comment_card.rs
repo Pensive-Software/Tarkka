@@ -6,10 +6,11 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AvailableSpace, Div, ElementId, Pixels, Window, div, prelude::*, size,
 };
-use theme::{ActiveTheme, ColorRole, Density, Dp, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
-    Callback, DiffRow, OnClick as _, Part, Said, callback, child_id, comment_text::SaidInFull,
+    Button, ButtonStyle, Callback, DiffRow, OnClick as _, Part, Said, callback, child_id,
+    comment_text::SaidInFull,
 };
 
 /// The space around the card.
@@ -29,8 +30,8 @@ pub struct CommentCard {
     open: bool,
     current: bool,
     on_click: Option<Callback<()>>,
-    on_edit: Option<Callback<()>>,
-    on_delete: Option<Callback<()>>,
+    /// What changing and deleting it do, when it isn't sent.
+    unsent: Option<[Callback<()>; 2]>,
     on_turn: Option<Callback<(usize, Part)>>,
 }
 
@@ -48,8 +49,7 @@ impl CommentCard {
             open: false,
             current: false,
             on_click: None,
-            on_edit: None,
-            on_delete: None,
+            unsent: None,
             on_turn: None,
         }
     }
@@ -77,8 +77,7 @@ impl CommentCard {
         on_delete: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.open = true;
-        self.on_edit = Some(callback(on_edit));
-        self.on_delete = Some(callback(on_delete));
+        self.unsent = Some([callback(on_edit), callback(on_delete)]);
         self
     }
 
@@ -89,11 +88,6 @@ impl CommentCard {
     ) -> Self {
         self.on_turn = Some(Rc::new(handler));
         self
-    }
-
-    /// How tall one that's closed is with the space around it.
-    pub fn closed_height(density: &Density) -> Dp {
-        ABOVE + (BORDER + PADDING_Y) * 2. + density.body.line_height + BELOW
     }
 
     /// How tall it is with the space around it, so a page can place what's under it without
@@ -142,24 +136,22 @@ impl RenderOnce for CommentCard {
         let colors = &theme.colors;
         let density = cx.density();
         let id = self.id.clone();
-        let action = |label: &'static str, handler: Option<Callback<()>>| {
-            div()
-                .id(child_id(&id, label))
-                .debug_selector(move || format!("comment-action:{label}"))
-                .flex_none()
-                .hover(|action| action.text_color(colors.text_strong))
-                .on_click_callback(handler)
-                .child(label)
-        };
-        let mut changes = self.on_edit.is_some().then(|| {
+        let mut changes = self.unsent.map(|[edit, delete]| {
+            let action = |label, handler: Callback<()>| {
+                Button::new(child_id(&id, label), label)
+                    .style(ButtonStyle::Quiet)
+                    .small()
+                    .on_click(move |window, cx| handler((), window, cx))
+            };
             div()
                 .flex()
                 .flex_none()
-                .gap_3()
+                .items_center()
+                .gap_2()
                 .text_color(colors.text_muted)
                 .child("Not sent")
-                .child(action("Edit", self.on_edit.clone()))
-                .child(action("Delete", self.on_delete.clone()))
+                .child(action("Edit", edit))
+                .child(action("Delete", delete))
                 .into_any_element()
         });
         let rows: Vec<AnyElement> = match self.open {
@@ -222,23 +214,21 @@ impl RenderOnce for CommentCard {
                     .on_click_callback(self.on_click)
                     .children(rows)
                     .when(self.current, |card| {
-                        card.child(
-                            edge(|colors| colors.accent_solid, cx).rounded_l(density.radius_md),
-                        )
+                        card.child(edge(cx).rounded_l(density.radius_md))
                     }),
             )
     }
 }
 
 /// The bar down the left of the comment being read.
-pub(crate) fn edge(color: ColorRole, cx: &App) -> Div {
+pub(crate) fn edge(cx: &App) -> Div {
     div()
         .absolute()
         .left_0()
         .top_0()
         .bottom_0()
         .w(dp(4.))
-        .bg(color(&cx.theme().colors))
+        .bg(cx.theme().colors.accent_solid)
 }
 
 #[cfg(feature = "mocks")]

@@ -99,11 +99,18 @@ impl CommentRow {
 }
 
 impl RenderOnce for CommentRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let hovered = window.use_keyed_state(child_id(&self.id, "hovered"), cx, |_, _| false);
         let colors = &cx.theme().colors;
         let density = cx.density();
         let open = self.detail.is_some();
-        let stripe = self.stripe && !open;
+        // Known here, and not only to the row's style, since the text fades into it.
+        let background: ColorRole = match (open, *hovered.read(cx), self.stripe) {
+            (true, ..) => |colors| colors.surface_app,
+            (_, true, _) => |colors| colors.surface_raised,
+            (.., true) => |colors| colors.surface_panel,
+            _ => |colors| colors.surface_app,
+        };
         let mut tick = Some(
             Checkbox::new(child_id(&self.id, "include"), self.included)
                 .when_some(self.on_include, |tick, handler| {
@@ -135,10 +142,6 @@ impl RenderOnce for CommentRow {
                 .collect()
             }
             false => {
-                let background: ColorRole = match stripe {
-                    true => |colors| colors.surface_raised,
-                    false => |colors| colors.surface_app,
-                };
                 let replies = replies(&self.said);
                 let id = child_id(&self.id, "brief");
                 let brief = self
@@ -182,14 +185,16 @@ impl RenderOnce for CommentRow {
                 true => "comment-open".into(),
                 false => "comment-row".into(),
             })
-            .group("comment")
             .relative()
             .w_full()
             .typeset(density.body)
             .whitespace_nowrap()
-            .bg(match stripe {
-                true => colors.surface_raised,
-                false => colors.surface_app,
+            .bg(background(colors))
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                })
             })
             .when(open, |row| {
                 row.border_y_1().border_color(colors.border).pb_3()
@@ -202,17 +207,7 @@ impl RenderOnce for CommentRow {
                     .pr(PADDING)
                     .child(detail)
             }))
-            .map(|row| match open {
-                true => row.child(edge(|colors| colors.accent_solid, cx)),
-                false => row.child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .invisible()
-                        .group_hover("comment", |edge| edge.visible())
-                        .child(edge(|colors| colors.accent_border, cx)),
-                ),
-            })
+            .when(open, |row| row.child(edge(cx)))
     }
 }
 

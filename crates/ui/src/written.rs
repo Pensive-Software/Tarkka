@@ -130,22 +130,19 @@ fn suggested(replaced: &Replaced, new: &str) -> Vec<SuggestedLine> {
         let same = kept..new.start;
         lines.extend(same.map(|at| line(LineKind::Context, at, new_lines[at], Vec::new())));
         kept = new.end;
-        let pairs = old.len() == new.len();
-        let words: Vec<_> = old
-            .clone()
-            .zip(new.clone())
-            .filter(|_| pairs)
+        // Lines pair up only when there are as many as before.
+        let pairs = old.clone().zip(new.clone());
+        let words: Vec<_> = pairs
+            .filter(|_| old.len() == new.len())
             .map(|(old, new)| changed_words(old_lines[old], new_lines[new]))
             .collect();
-        let (mut before, mut after): (Vec<_>, Vec<_>) = words.into_iter().unzip();
-        before.resize_with(old.len(), Vec::new);
-        after.resize_with(new.len(), Vec::new);
-        let removed = old.zip(before);
-        lines.extend(
-            removed.map(|(at, changed)| line(LineKind::Removed, at, old_lines[at], changed)),
-        );
-        let added = new.zip(after);
-        lines.extend(added.map(|(at, changed)| line(LineKind::Added, at, new_lines[at], changed)));
+        let words = |nth: usize| words.get(nth).cloned().unwrap_or_default();
+        for (nth, at) in old.enumerate() {
+            lines.push(line(LineKind::Removed, at, old_lines[at], words(nth).0));
+        }
+        for (nth, at) in new.enumerate() {
+            lines.push(line(LineKind::Added, at, new_lines[at], words(nth).1));
+        }
     }
     lines
 }

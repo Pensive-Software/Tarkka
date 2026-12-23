@@ -1,7 +1,6 @@
 //! Sends the ticked comments to the pull request, or copies them for an agent.
 
-use std::time::Duration;
-
+use components::COPIED_FOR;
 use gpui::{App, ClipboardItem, Context};
 use model::ReviewPlace;
 
@@ -15,9 +14,6 @@ use super::{
     Copying,
 };
 use crate::clear_after;
-
-/// How long a button says it copied.
-const COPIED: Duration = Duration::from_millis(1500);
 
 impl ReadingView {
     pub(super) fn send(&mut self, cx: &mut Context<Self>) {
@@ -86,7 +82,7 @@ impl ReadingView {
         let text = self.prompt_for(&comments, cx);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let done = clear_after(
-            COPIED,
+            COPIED_FOR,
             |view: &mut Self| view.comment_list.copied = None,
             cx,
         );

@@ -12,7 +12,7 @@ use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use crate::{
     Callback, CodeLook, Icon, IconName, MarkdownText, child_id,
-    fade_text::{Edge, paint_fade},
+    fade_text::{Edge, fade_cut, paint_fade},
     markdown_text::image_name,
     more_line::MoreLine,
     prose::Prose,
@@ -109,10 +109,13 @@ impl Said {
             .children(name)
             .children(holds)
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Prose::new(id, brief.text).line(background)),
+                div().flex().flex_1().min_w_0().overflow_hidden().child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(Prose::new(id, brief.text).on_one_line())
+                        .child(fade_cut(background, cx)),
+                ),
             )
     }
 
@@ -160,7 +163,7 @@ impl SaidInFull {
 
     /// Fills it, for every other one.
     pub fn stripe(mut self) -> Self {
-        self.background = |colors| colors.surface_raised;
+        self.background = |colors| colors.surface_panel;
         self
     }
 
@@ -206,11 +209,15 @@ impl RenderOnce for SaidInFull {
         let line = cx.density().body.line_height.to_pixels(rem);
         let width = self.width - (self.left + self.right).to_pixels(rem);
         let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let whole = self.text(width).into_any_element();
-        let whole = { whole }.layout_as_root(space, window, cx).height;
-        let hidden = (whole / line - SHOWN).round();
+        let text = div()
+            .text_color(cx.theme().colors.text)
+            .child(self.text(width));
+        let mut text = text.into_any_element();
+        let height = text.layout_as_root(space, window, cx).height;
+        let hidden = (height / line - SHOWN).round();
         let long = hidden >= HIDDEN;
         let open = self.said.turned.contains(&Part::Rest);
+        let folded = long && !open;
         let more = long.then(|| {
             let label = match open {
                 true => "Show less".to_string(),
@@ -222,21 +229,25 @@ impl RenderOnce for SaidInFull {
                 None => line,
             }
         });
-        let text = div().w(width).child(self.text(width));
         let background = (self.background)(&cx.theme().colors);
-        let text = match long && !open {
-            true => text.relative().h(line * SHOWN).overflow_hidden().child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        paint_fade(bounds, Edge::Bottom, background, window)
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            ),
-            false => text,
-        };
+        // It's already laid out, to know how tall it is.
+        let text = canvas(
+            move |bounds, window, cx| {
+                text.prepaint_at(bounds.origin, window, cx);
+                text
+            },
+            move |bounds, mut text, window, cx| {
+                text.paint(window, cx);
+                if folded {
+                    paint_fade(bounds, Edge::Bottom, background, window);
+                }
+            },
+        );
+        let text = div().overflow_hidden().child(text.w(width).h(if folded {
+            line * SHOWN
+        } else {
+            height
+        }));
         let colors = &cx.theme().colors;
         let title = div()
             .flex()

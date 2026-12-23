@@ -139,6 +139,7 @@ pub use menu::{MENU_CONTEXT, MenuAction, Opened};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
+pub use outcome::COPIED_FOR;
 pub use panel_message::PanelMessage;
 pub use rail::{Rail, RailButton, RailItem};
 pub use range_slider::RangeSlider;
