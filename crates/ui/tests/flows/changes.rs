@@ -93,14 +93,14 @@ fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContex
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);
     let before = uncommitted(&app);
-    assert!(window.shows_file("palette.rs"), "the first file isn't open");
+    assert!(window.shows_page_at("palette.rs"), "the changes don't show");
 
     window.click("Stash");
     window.click("menu-item:Stash changes");
     assert_eq!(uncommitted(&app), Vec::<PathBuf>::new());
     assert!(
-        !window.shows("tab:palette.rs"),
-        "a stashed file stayed open"
+        !window.shows("tab:Uncommitted"),
+        "the page of them stayed open"
     );
     assert_eq!(app.changes(TARKKA_ROOT).stashes.len(), 1);
 
@@ -118,10 +118,7 @@ fn try_again_reads_the_changes_a_failed_read_left_out(cx: &mut TestAppContext) {
     app.outside_tarkka(|git| git.fail(None));
     window.click("button:Try again");
     assert!(window.shows("ring:stage-all"));
-    assert!(
-        window.shows_file("palette.rs"),
-        "the first file wasn't opened"
-    );
+    assert!(window.shows_page_at("palette.rs"), "the changes don't show");
 }
 
 /// A read already loading answers for the window too, so the window starts none of its own.

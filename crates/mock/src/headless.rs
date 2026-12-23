@@ -11,6 +11,9 @@ use gpui::{
 };
 use image::RgbaImage;
 
+/// How many frames a view gets to settle, for one that asks for the next in every frame.
+const MOST_FRAMES: usize = 10;
+
 /// Opens a window of `size` on the headless renderer and captures it at twice its size.
 pub(crate) fn render_headless<V: Render>(
     size: Size<Pixels>,
@@ -32,10 +35,19 @@ pub(crate) fn render_headless<V: Render>(
     });
     let window = cx.open_window(size, build_root)?;
     cx.run_until_parked();
-    // The app draws again on the next frame, and some views finish setting up there once their
-    // first layout is measured, such as scrolling to a heading. The mock draws that frame too.
-    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
-    cx.run_until_parked();
+    // Some views finish setting up on the next frames, once their layout is measured, such as
+    // scrolling to a heading. The mock draws those frames too.
+    for _ in 0..MOST_FRAMES {
+        let ran = cx.update_window(window.into(), |_, window, cx| {
+            let ran = window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+            ran
+        })?;
+        cx.run_until_parked();
+        if ran == 0 {
+            break;
+        }
+    }
     cx.capture_screenshot(window.into()).map(Some)
 }
 

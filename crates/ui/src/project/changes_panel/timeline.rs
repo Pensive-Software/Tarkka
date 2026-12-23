@@ -68,24 +68,13 @@ impl ChangesPanel {
     }
 
     /// Opens the commit with `sha`, or closes it when it's already open. Opening one folds the
-    /// uncommitted files and picks its first file.
+    /// uncommitted files.
     pub fn toggle_commit(&mut self, sha: SharedString, cx: &mut Context<Self>) {
         if self.is_open(&sha) {
             self.close_commit(cx);
         } else {
-            let first = self
-                .worktree
-                .changes(cx)
-                .commit(&sha)
-                .and_then(|commit| commit.files.first().map(|file| file.path.clone()));
             self.uncommitted_open = false;
-            if let Some(path) = first {
-                let key = FileKey {
-                    source: Source::Commit(sha.clone()),
-                    path,
-                };
-                cx.emit(ChangesEvent::Picked { key, symbol: None });
-            }
+            cx.emit(ChangesEvent::CommitOpened(sha.clone()));
             self.open_commit = Some(sha);
         }
         cx.notify();

@@ -17,6 +17,7 @@ mod menus;
 mod mocks;
 mod palette;
 mod panels;
+mod reading;
 mod removal;
 mod runs;
 mod settings;

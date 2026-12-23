@@ -1,12 +1,13 @@
 //! Moves through the page: steps, jumps and the wheel, and which change is the one being read.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use gpui::{App, Context, Pixels, ScrollEvent, Window};
 use theme::{Dp, dp};
 
 use super::{
-    ReadingView, StepBack, StepForward,
+    ReadingEvent, ReadingView, StepBack, StepForward,
+    loading::Loading,
     steps::{Back, Next},
 };
 
@@ -14,6 +15,13 @@ use super::{
 const GLIDE: Duration = Duration::from_millis(200);
 /// How far below the top of the page the file being read is looked for while it scrolls.
 const TRACKING_LINE: Dp = dp(60.);
+
+/// A file to go to once it's on the page and laid out.
+pub(super) struct Wanted {
+    path: PathBuf,
+    /// Whether no files showed yet when it was asked for, so the page opens there.
+    opens: bool,
+}
 
 impl ReadingView {
     /// Glides to `scroll`. From far away it starts two screens off, so the glide still shows which
@@ -49,6 +57,37 @@ impl ReadingView {
         cx.notify();
     }
 
+    /// Goes to the file at `path`, once it's there if it's still being read.
+    pub fn go_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let opens = !matches!(self.loading, Loading::Done { .. });
+        self.wanted = Some(Wanted { path, opens });
+        cx.notify();
+    }
+
+    /// Whether the page is about to open somewhere other than its top.
+    pub(super) fn opens_elsewhere(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|wanted| wanted.opens)
+    }
+
+    /// Goes to the file asked for, now that the page can scroll to it.
+    pub(super) fn go_to_wanted(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted.take() else {
+            return;
+        };
+        let mut files = self.files.iter();
+        let file = files.position(|file| file.file.change.path == wanted.path);
+        let Some(file) = file else {
+            let opens = false;
+            self.wanted = (self.incoming.is_some()).then_some(Wanted { opens, ..wanted });
+            return;
+        };
+        let change = self.lines.changes_in(file).start;
+        self.go_to_change(change, window, cx);
+        if wanted.opens {
+            self.scroll.jump_to(self.scroll.headed());
+        }
+    }
+
     pub(super) fn go_to_file(&mut self, file: usize, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.lines.changes_in(file);
         if !changes.is_empty() {
@@ -63,6 +102,7 @@ impl ReadingView {
         let to = self.current_file();
         if from != to {
             self.list.slide(from, to, cx);
+            cx.emit(ReadingEvent::Moved);
         }
     }
 

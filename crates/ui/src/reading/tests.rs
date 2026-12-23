@@ -74,6 +74,20 @@ fn unsent(
     })
 }
 
+/// Shows the files as if they were read again, and `file` came as `document` or else failed.
+pub(super) fn read_again(
+    view: &mut ReadingView,
+    file: usize,
+    document: Option<Entity<model::Document>>,
+    cx: &mut Context<ReadingView>,
+) {
+    let mut files: Vec<_> = view.files.iter().map(|it| it.file.clone()).collect();
+    let failed = document.is_none();
+    files[file].failed = failed.then(|| "fatal: unable to read 8c1f04e".into());
+    files[file].document = document;
+    view.arrived(files, cx);
+}
+
 #[gpui::test]
 fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
     let (view, cx) = page(1400., cx);
@@ -249,16 +263,7 @@ fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
     assert_eq!(taken_out(&view, cx), expected);
 
     let load = |document: Option<Entity<model::Document>>, cx: &mut VisualTestContext| {
-        view.update(cx, |view, cx| {
-            let read = ReadFile {
-                change: view.files[file].file.change.clone(),
-                failed: document
-                    .is_none()
-                    .then(|| "fatal: unable to read 8c1f04e".into()),
-                document,
-            };
-            view.replace_file(read, cx);
-        });
+        view.update(cx, |view, cx| read_again(view, file, document, cx));
         settle(cx);
     };
     load(None, cx);

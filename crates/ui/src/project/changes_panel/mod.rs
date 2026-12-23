@@ -42,9 +42,11 @@ pub(super) use mocks::mocks;
 
 /// What happened in the panel that the view it's in follows.
 pub(crate) enum ChangesEvent {
-    /// A file was picked to show: a row clicked, at the symbol clicked under it, the first file
-    /// of a commit opened, or the first file an undone discard brought back.
+    /// A file was picked to show: a row clicked, at the symbol clicked under it, or the first file
+    /// an undone discard brought back.
     Picked { key: FileKey, symbol: Option<usize> },
+    /// The commit with this sha was opened, so its files show under it.
+    CommitOpened(SharedString),
     /// The files were laid out another way, so no symbol is picked.
     LayoutChanged,
     /// Discard was picked for these uncommitted files.

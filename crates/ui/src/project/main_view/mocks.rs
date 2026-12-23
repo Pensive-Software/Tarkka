@@ -1,7 +1,7 @@
 //! What mocks do to the main view, as if a person had.
 
-use gpui::{Context, Focusable, Pixels, Point, Window};
-use model::{FileKey, Source};
+use gpui::{Context, Focusable, Pixels, Point, Task, Window};
+use model::{FileChange, Load, Opened, Source};
 
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
 use crate::popover::PopoverHost;
@@ -14,14 +14,29 @@ impl MainView {
         }
     }
 
-    /// Selects the `index`th uncommitted file, as clicking it does.
+    /// Shows the `index`th uncommitted file in the editor, with the page of them all closed.
     pub(crate) fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
-            let key = FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            };
-            self.select(key, None, cx);
+            self.select_uncommitted_path(&file.path, cx);
+            self.close_page(&Source::Uncommitted, cx);
+        }
+    }
+
+    /// Has the page that shows read `files`, in place of what it was told to read.
+    pub(crate) fn read_on_page(
+        &mut self,
+        files: Vec<(FileChange, Task<Load<Opened>>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.shown_page() {
+            page.update(cx, |page, cx| page.read(files, cx));
+        }
+    }
+
+    /// Shows the spinner of the page that shows, without the wait before it.
+    pub(crate) fn show_page_spinner(&mut self, cx: &mut Context<Self>) {
+        if let Some(page) = self.shown_page() {
+            page.update(cx, |page, cx| page.show_spinner(cx));
         }
     }
 

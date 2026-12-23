@@ -44,12 +44,15 @@ fn undo_brings_a_discarded_file_back_and_shows_it(cx: &mut TestAppContext) {
     let mut window = app.open_changes(TARKKA);
     discard(&mut window, "palette.rs");
     assert!(!uncommitted(&app, "palette.rs"));
-    assert!(window.shows_file("row.rs"), "the file under it isn't shown");
+    assert!(
+        window.shows_page_at("row.rs"),
+        "the file under it isn't shown"
+    );
     assert_eq!(discards(&app), ["Discarded palette.rs"]);
 
     window.click("undo-discard");
     assert!(uncommitted(&app, "palette.rs"));
-    assert!(window.shows_file("palette.rs"));
+    assert!(window.shows_page_at("palette.rs"));
     assert!(!window.shows("undo-discard"));
 }
 
@@ -58,21 +61,19 @@ fn the_file_under_a_discarded_one_is_shown_or_else_the_one_above(cx: &mut TestAp
     let mut window = App::new(cx).open_changes(TARKKA);
     show(&mut window, "colors.rs");
     discard(&mut window, "colors.rs");
-    assert!(window.shows_file("fuzzy.rs"));
+    assert!(window.shows_page_at("fuzzy.rs"));
 
     show(&mut window, "design.md");
     discard(&mut window, "design.md");
-    assert!(window.shows_file("root.rs"));
+    assert!(window.shows_page_at("root.rs"));
 }
 
 #[gpui::test]
-fn discarding_the_one_open_file_shows_the_next_in_its_tab(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
-    show(&mut window, "colors.rs");
-    window.click("close-tab:palette.rs");
+fn discarding_the_file_in_the_editor_closes_its_tab_and_shows_the_changes(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_editor(TARKKA, "colors.rs");
     discard(&mut window, "colors.rs");
-    let [tabs, _] = window.tab_rows(&FILES);
-    assert_eq!(tabs, ["fuzzy.rs"]);
+    assert!(!window.shows("tab:colors.rs"));
+    assert!(window.shows_page_at("palette.rs"));
 }
 
 #[gpui::test]
@@ -82,8 +83,7 @@ fn discarding_a_file_that_isnt_shown_leaves_the_selection(cx: &mut TestAppContex
     show(&mut window, "colors.rs");
     discard(&mut window, "fuzzy.rs");
     assert!(!uncommitted(&app, "fuzzy.rs"));
-    assert!(window.shows_file("colors.rs"));
-    assert!(window.shows("row-selected:colors.rs"));
+    assert!(window.shows_page_at("colors.rs"));
 }
 
 /// Discarding everything from the palette sets every file aside in one discard, which one Undo
