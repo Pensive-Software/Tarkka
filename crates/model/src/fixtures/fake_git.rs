@@ -183,6 +183,15 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Puts an image where the file at `path` is in the worktree at `root`.
+    pub fn make_binary(&self, root: &Path, path: &Path) {
+        self.in_worktree(root, |state| {
+            state.disk.insert(path.to_path_buf(), Version::Binary);
+            Ok(())
+        })
+        .expect("a sample repository");
+    }
+
     /// The sample repositories with nothing changed in any of them.
     pub fn clean() -> Self {
         Self::with_samples(false)

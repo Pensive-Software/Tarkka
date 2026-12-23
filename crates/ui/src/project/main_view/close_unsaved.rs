@@ -29,7 +29,7 @@ impl PopoverHost<UnsavedClose> for MainView {
 
 impl MainView {
     /// Closes the tabs `close` picks, as the user asked, leaving the main view empty once none is
-    /// left. Under Manual saving, asks first if any of their files has unsaved edits.
+    /// left. Asks first if that loses comments, and under Manual saving, unsaved edits.
     pub(in crate::project) fn close_tabs_by_hand(
         &mut self,
         close: impl Fn(&Tab, &App) -> bool,
@@ -40,6 +40,16 @@ impl MainView {
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
+        self.keep_then_close(tabs, window, cx);
+    }
+
+    /// Closes `tabs`, unless Manual saving asks first about the unsaved edits in their files.
+    pub(super) fn save_then_close(
+        &mut self,
+        tabs: Vec<TabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let manual = SAVE.get_in(self.worktree.scope(), cx) == SaveMode::Manual;
         if manual && !self.unsaved_in(&tabs, cx).is_empty() {
             self.open_popover(UnsavedClose { tabs }, window, cx);

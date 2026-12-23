@@ -4,7 +4,7 @@ use std::{ops::RangeInclusive, path::PathBuf};
 
 use components::CommentBox;
 use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*};
-use model::{DiffLine, ReviewPlace};
+use model::{DiffLine, ReviewPlace, SavedComment, SavedPlace};
 
 use super::{
     AddComment, Dismiss, ReadingView, TakeLineAbove, TakeLineBelow, WRITING, WriteComment,
@@ -197,6 +197,23 @@ impl ReadingView {
             lines,
             code: self.code(pick.file, lines),
         })
+    }
+
+    /// What to keep of the one being written: what's typed, or else the comment being changed.
+    pub(super) fn draft_to_keep(&self, cx: &App) -> Option<SavedComment> {
+        let was = self.writing.as_ref()?.was.as_ref();
+        match self.draft(cx).filter(|draft| !draft.text.is_empty()) {
+            Some(draft) => Some(SavedComment {
+                place: match draft.code {
+                    Some(Code { lines, diff }) => SavedPlace::Lines { lines, diff },
+                    None => SavedPlace::Outdated(String::new()),
+                },
+                path: draft.path,
+                text: draft.text,
+                included: was.is_none_or(|was| was.included),
+            }),
+            None => was.map(Comment::to_keep),
+        }
     }
 
     /// Moves the box with its lines. When its file went or has none to show, `draft` becomes a

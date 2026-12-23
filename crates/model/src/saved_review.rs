@@ -58,6 +58,16 @@ pub struct Texts {
 }
 
 impl Texts {
+    /// A line without its line ending.
+    pub fn line(&self, line: DiffLine) -> String {
+        let line = match line {
+            DiffLine::Old(line) => self.old.get_line(line),
+            DiffLine::New(line) => self.new.get_line(line),
+        };
+        let line = line.map(|line| line.to_string()).unwrap_or_default();
+        line.trim_end_matches(['\r', '\n']).to_string()
+    }
+
     /// Names these texts, the same between runs.
     pub fn id(&self) -> String {
         // Where one ends, so moving text from one to the other makes other texts.

@@ -22,7 +22,8 @@ use text::{Rope, SourceId, SourceStamp, TextChange, TextEdit, TextSnapshot};
 
 use crate::{
     Backend, FileKey, FileSource, FileVersions, GitBackend, LineDiff, Notice, Notices, Origin,
-    Severity, Source, Ticket, Version, diff::line_ranges, generation::Generation, queue::Queue,
+    Severity, Source, Texts, Ticket, Version, diff::line_ranges, generation::Generation,
+    queue::Queue,
 };
 use diff::DocumentDiff;
 use history::{Edit, History};
@@ -260,6 +261,14 @@ impl Document {
     /// The immutable committed/old side. Base refreshes advance only this source's revision.
     pub fn base_snapshot(&self) -> TextSnapshot {
         self.base.snapshot.clone()
+    }
+
+    /// Its committed text and the one that edits change.
+    pub fn texts(&self) -> Texts {
+        Texts {
+            old: self.base.snapshot.rope().clone(),
+            new: self.text.clone(),
+        }
     }
 
     /// The text of `side`: the committed text, or the one that edits change.
