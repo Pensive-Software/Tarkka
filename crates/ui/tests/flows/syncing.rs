@@ -76,6 +76,21 @@ fn a_diverged_branch_pulls_by_the_way_picked_from_the_menu(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_second_click_on_pull_closes_its_menu(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    let before = app.changes(TARKKA_ROOT);
+    let ahead = commits(before.ahead_of_upstream());
+    let remote = before.upstream.expect("the sample has an upstream").remote;
+    let rebase = format!("menu-unavailable:Rebase {ahead} onto {remote}");
+
+    window.click("Pull");
+    assert!(window.shows(&rebase));
+    window.click("Pull");
+    assert!(!window.shows(&rebase));
+}
+
+#[gpui::test]
 fn a_push_refused_while_its_button_shows_doesnt_toast(cx: &mut TestAppContext) {
     let (_, mut window) = refusing(RefusedWrite::Push, cx);
     window.click("Push");

@@ -4,11 +4,11 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*};
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
 use crate::{
     Callback, Icon, IconName, ListRow, OnClick as _, Opened, callback, child_id,
-    menu::{Leading, menu, menu_divider, menu_row, pick},
+    menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, pick},
 };
 
 /// A value the filter can take.
@@ -104,29 +104,8 @@ impl RenderOnce for FilterMenu {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.opened.is_some();
         let menu = self.opened.map(|opened| {
-            let colors = &cx.theme().colors;
             let density = cx.density();
-            let field = self.find.map(|field| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .h(density.row_height)
-                    .mb_1()
-                    .px_2()
-                    .rounded(density.radius_sm)
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.surface_app)
-                    .typeset(density.small)
-                    .child(
-                        Icon::new(IconName::Search)
-                            .size(IconSize::Small)
-                            .color(colors.text_faint),
-                    )
-                    .child(div().flex_1().min_w_0().child(field))
-                    .into_any_element()
-            });
+            let field = (self.find).map(|field| div().mb_1().child(field).into_any_element());
             let choices = self.choices.into_iter().enumerate().map(|(index, choice)| {
                 let leading = if choice.chosen {
                     Leading::Check
@@ -160,6 +139,10 @@ impl RenderOnce for FilterMenu {
         let density = cx.density();
         let clear = child_id(&self.id, "clear");
         let set = self.value.is_some();
+        let hover: ColorRole = match set {
+            true => |colors| colors.surface_selected,
+            false => |colors| colors.surface_raised,
+        };
         let name = self.name.clone();
         div()
             .debug_selector(|| format!("filter:{name}"))
@@ -174,10 +157,8 @@ impl RenderOnce for FilterMenu {
             .rounded(density.radius_md)
             .typeset(density.body)
             .whitespace_nowrap()
-            .map(|button| match set || open {
-                true => button.bg(colors.surface_selected),
-                false => button.hover(|button| button.bg(colors.surface_raised)),
-            })
+            .when(set, |button| button.bg(colors.surface_selected))
+            .opens_menu(open, hover, self.on_open, cx)
             .text_color(match set {
                 true => colors.text_strong,
                 false => colors.text_muted,
@@ -203,8 +184,6 @@ impl RenderOnce for FilterMenu {
                     .into_any_element(),
             })
             .children(menu)
-            // While it's open, a click here is outside the menu, which closes it.
-            .when(!open, |button| button.on_click_callback(self.on_open))
     }
 }
 
@@ -228,9 +207,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
 
     vec![
         mock::Mock::component("filter_menu", "gallery", || {
-            let open = author(Some("ragna"))
-                .opened(Opened::highlighting(Some(0)), choices())
-                .find(Some("Find"));
+            let open = author(Some("ragna")).opened(Opened::highlighting(Some(0)), choices());
             crate::Gallery::new("FilterMenu")
                 .section(
                     "States",

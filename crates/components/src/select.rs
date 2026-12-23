@@ -8,7 +8,7 @@ use theme::{ActiveTheme, IconSize, Typeset};
 
 use crate::{
     Callback, Icon, IconName, Opened, callback,
-    menu::{Leading, MIN_WIDTH, menu, menu_divider, menu_row, menu_section, pick},
+    menu::{Leading, MIN_WIDTH, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
 };
 
 #[derive(IntoElement)]
@@ -155,7 +155,7 @@ impl RenderOnce for Select {
                 colors.border
             })
             .bg(colors.surface_raised)
-            .hover(|select| select.bg(colors.surface_selected))
+            .opens_menu(open, |colors| colors.surface_selected, self.on_open, cx)
             .text_color(colors.text)
             .typeset(density.body)
             .whitespace_nowrap()
@@ -174,13 +174,6 @@ impl RenderOnce for Select {
                 }),
             )
             .children(menu)
-            // While it's open, a click here is outside the menu, which closes it.
-            .when_some(self.on_open.filter(|_| !open), |select, on_open| {
-                select.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_open((), window, cx)
-                })
-            })
     }
 }
 

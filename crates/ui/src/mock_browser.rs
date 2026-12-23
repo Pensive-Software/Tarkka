@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use components::{Breadcrumb, Icon, IconName, Kbd, ListRow, SmoothScroll, TitleBar};
+use components::{Breadcrumb, Kbd, ListRow, SmoothScroll, TitleBar};
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Global,
     ObjectFit, RenderImage, SharedString, Subscription, Window, actions, div, img, prelude::*,
@@ -14,8 +14,8 @@ use settings::Settings;
 use theme::{ActiveTheme, Density, IconSize, Theme, Typeset, WindowTheme, dp};
 
 use crate::{
-    key_binding, shortcut::shortcut, text_editing, text_input::TextInput, view_callback_with,
-    window_frame::draws_window_controls,
+    key_binding, search_field::search_field, shortcut::shortcut, text_editing,
+    text_input::TextInput, view_callback_with, window_frame::draws_window_controls,
 };
 
 actions!(
@@ -204,7 +204,7 @@ impl MockBrowser {
         }
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -258,26 +258,7 @@ impl MockBrowser {
             .border_r_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .m_2()
-                    .h(dp(28.))
-                    .px_2()
-                    .rounded(density.radius_md)
-                    .border_1()
-                    .border_color(colors.border_subtle)
-                    .bg(colors.surface_raised)
-                    .typeset(density.body)
-                    .child(
-                        Icon::new(IconName::Search)
-                            .size(IconSize::Medium)
-                            .color(colors.text_faint),
-                    )
-                    .child(div().flex_1().child(self.input.clone())),
-            )
+            .child(search_field(&self.input, None, window, cx).m_2())
             .children(rows)
     }
 
@@ -421,7 +402,7 @@ impl Render for MockBrowser {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(self.sidebar(cx))
+                    .child(self.sidebar(window, cx))
                     .child(self.grid(cx)),
             )
             .child(

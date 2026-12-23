@@ -13,7 +13,7 @@ use std::{
     sync::Arc,
 };
 
-use components::{FileIcon, Icon, IconButton, IconName, Kbd, ListRow, SmoothScroll, StatusMark};
+use components::{FileIcon, IconButton, IconName, ListRow, SmoothScroll, StatusMark};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     MouseDownEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
@@ -21,7 +21,7 @@ use gpui::{
 };
 use model::{Changes, FileStatus, WorktreeFiles};
 use settings::Scope;
-use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use self::{
     file_tree::{TreeOptions, ancestors, folders, rows},
@@ -40,6 +40,7 @@ use crate::{
     control_notice::ControlNotice,
     editor::Mode,
     popover::{self, Popover},
+    search_field::search_field,
     shortcut::shortcut,
     text_input::{Changed, TextInput},
     tree::{Row, RowKind},
@@ -431,36 +432,12 @@ impl FilesPanel {
 
     /// The filter, with its icon in the same column as the tree's top-level arrows.
     fn file_filter(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
-        let focused = self.filter.focus_handle(cx).is_focused(window);
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(density.row_height)
+        let keys = shortcut(&super::FilterFiles, cx);
+        search_field(&self.filter, keys, window, cx)
             .mx_2()
             .mt_2()
             .mb_1()
             .pl(dp(7.))
-            .pr_2()
-            .rounded(density.radius_md)
-            .border_1()
-            .border_color(if focused {
-                colors.border_focus
-            } else {
-                colors.border_subtle
-            })
-            .bg(colors.surface_app)
-            .typeset(density.small)
-            .child(
-                Icon::new(IconName::Search)
-                    .size(IconSize::Medium)
-                    .color(colors.text_faint),
-            )
-            .child(div().flex_1().min_w_0().child(self.filter.clone()))
-            .children(shortcut(&super::FilterFiles, cx).map(Kbd::new))
     }
 
     /// Draws the tree's rows in `range`, which the list asks for only while they're on screen.
