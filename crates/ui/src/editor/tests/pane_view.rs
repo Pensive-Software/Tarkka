@@ -178,3 +178,19 @@ async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
         assert!(editor.panes.bands().is_empty());
     });
 }
+
+#[gpui::test]
+async fn an_edit_in_plain_mode_keeps_the_sides_beside_their_lines(cx: &mut TestAppContext) {
+    let (editor, cx) = three_panes_editor(cx).await;
+    let sides = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let rows = 0..editor.rows.len();
+            rows.map(|row| editor.panes.row(row).unwrap().1)
+                .collect::<Vec<_>>()
+        })
+    };
+    let before = sides(cx);
+    editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
+    editor.update(cx, |editor, cx| editor.edit(0..0, "x", cx));
+    assert_eq!(sides(cx), before);
+}
