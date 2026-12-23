@@ -1,5 +1,5 @@
 use gpui::{AnyElement, App, Window, div, prelude::*};
-use theme::{ActiveTheme, DensityPreset, IconSize, dp};
+use theme::{ActiveTheme, IconSize, dp};
 
 use super::{LiftedTab, Tab, TabBar};
 use crate::{DiffStat, FileIcon, Icon, IconName, SegmentedControl};
@@ -214,12 +214,5 @@ fn gallery() -> AnyElement {
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
-    vec![
-        mock::Mock::component("tab_bar", "gallery", gallery).size(800., 1420.),
-        mock::Mock::new("tab_bar", "dense", |_, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            mock::element_view(cx, gallery)
-        })
-        .size(800., 1420.),
-    ]
+    vec![mock::Mock::component("tab_bar", "gallery", gallery).size(800., 1420.)]
 }

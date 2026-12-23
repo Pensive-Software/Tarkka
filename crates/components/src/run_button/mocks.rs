@@ -70,24 +70,23 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     "Nothing saved",
                     [("", bar("nothing-saved", RunButton::new(Vec::new(), None)))],
                 )
-                .into_any_element()
-        })
-        .size(800., 760.),
-        mock::Mock::component("run_button", "picker", || {
-            crate::Gallery::new("RunButton")
                 .section(
                     "Picker open, with demo hovered",
                     [(
                         "",
-                        bar(
-                            "picker",
-                            RunButton::new(choices(), Some(0))
-                                .opened(Some(Opened::highlighting(Some(1)))),
-                        ),
+                        // Room for the picker, which hangs under the button.
+                        div()
+                            .h(dp(264.))
+                            .child(bar(
+                                "picker",
+                                RunButton::new(choices(), Some(0))
+                                    .opened(Some(Opened::highlighting(Some(1)))),
+                            ))
+                            .into_any_element(),
                     )],
                 )
                 .into_any_element()
         })
-        .size(800., 480.),
+        .size(800., 1040.),
     ]
 }
