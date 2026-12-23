@@ -8,7 +8,7 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{
     Callback, Icon, IconButton, IconName, Opened, callback,
-    menu::{Leading, menu, menu_divider, menu_row, menu_section, pick},
+    menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
     tooltip::text_tooltip,
 };
 
@@ -203,20 +203,12 @@ impl RenderOnce for TerminalButton {
             .border_l_1()
             .border_color(edge)
             .rounded_r(density.radius_md)
-            .hover(|chevron| chevron.bg(colors.surface_selected))
-            .when(open, |chevron| chevron.bg(colors.surface_selected))
+            .opens_menu(open, |colors| colors.surface_selected, self.on_open, cx)
             .child(
                 Icon::new(IconName::ChevronDown)
                     .size(IconSize::Small)
                     .color(if open { colors.text } else { colors.text_faint }),
-            )
-            // While it's open, a click here is outside the menu, which closes it.
-            .when_some(self.on_open.filter(|_| !open), |chevron, on_open| {
-                chevron.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    on_open((), window, cx)
-                })
-            });
+            );
         div()
             .id("terminal")
             .relative()

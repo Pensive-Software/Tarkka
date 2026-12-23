@@ -1,7 +1,7 @@
 //! The line over the list: the icon and name of what shows, how much it finds, and what can be done
 //! with it.
 
-use components::{Button, ButtonStyle, Icon, IconName, IconPicker};
+use components::{Button, ButtonStyle, Icon, IconName, IconPicker, OpensMenu as _, callback};
 use gpui::{AnyElement, App, Context, Div, div, prelude::*};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
@@ -106,17 +106,16 @@ impl Page {
             .rounded(cx.density().radius_md)
             .border_1()
             .border_color(colors.border)
-            .map(|button| match picker.is_some() {
-                true => button.bg(colors.surface_selected),
-                false => button.hover(|button| button.bg(colors.surface_raised)),
-            })
+            .opens_menu(
+                picker.is_some(),
+                |colors| colors.surface_raised,
+                Some(callback(view_callback(
+                    cx,
+                    |page: &mut Self, window, cx| page.open_popover(Menu::Icon, window, cx),
+                ))),
+                cx,
+            )
             .child(title_icon(look, cx))
-            // While it's open, a click here is outside the menu, which closes it.
-            .when(picker.is_none(), |button| {
-                button.on_click(
-                    cx.listener(|page, _, window, cx| page.open_popover(Menu::Icon, window, cx)),
-                )
-            })
             .children(picker)
             .into_any_element()
     }

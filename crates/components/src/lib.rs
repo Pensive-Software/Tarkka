@@ -135,7 +135,7 @@ pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
 pub use list_row::ListRow;
 pub use markdown_text::{CodeLook, Colored, MarkdownText, SuggestedLine};
-pub use menu::{MENU_CONTEXT, MenuAction, Opened};
+pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};

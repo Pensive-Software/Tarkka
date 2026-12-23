@@ -63,7 +63,7 @@ impl Page {
             .children(
                 (By::VARIANTS.iter().copied())
                     .filter(|&by| useful(by))
-                    .map(|by| self.filter_menu(by, &filter, open, cx)),
+                    .map(|by| self.filter_menu(by, &filter, window, cx)),
             )
     }
 
@@ -71,7 +71,7 @@ impl Page {
         &self,
         by: By,
         filter: &Filter,
-        open: &[PullRequest],
+        window: &Window,
         cx: &Context<Self>,
     ) -> FilterMenu {
         let opened = self.menu.opened(&Menu::Filter(by));
@@ -87,7 +87,7 @@ impl Page {
                 page.narrow(|filter| filter.clear(by), cx)
             }));
         match opened {
-            Some(opened) => self.open_menu(menu, opened, by, filter, open, cx),
+            Some(opened) => self.open_menu(menu, opened, by, filter, window, cx),
             None => menu,
         }
     }
@@ -98,9 +98,10 @@ impl Page {
         mut opened: Opened,
         by: By,
         filter: &Filter,
-        open: &[PullRequest],
+        window: &Window,
         cx: &Context<Self>,
     ) -> FilterMenu {
+        let open = self.finder.read(cx).open();
         let chosen = filter.value(by).cloned();
         let long = has_long_list(by, open);
         let values = self.listed_choices(by, filter, open, cx);
@@ -114,7 +115,7 @@ impl Page {
         });
         let below = (by == By::Size).then(|| self.custom_size(filter.size(), open, cx));
         menu.opened(opened, choices.collect())
-            .find(long.then(|| self.find.clone()))
+            .find(long.then(|| search_field(&self.find, None, window, cx)))
             .below(below)
             .on_pick(view_callback_with(
                 cx,

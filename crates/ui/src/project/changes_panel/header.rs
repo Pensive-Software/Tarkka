@@ -112,20 +112,24 @@ impl ChangesPanel {
             return None;
         }
         let diverged = offered && ahead > 0;
+        let menu_open = diverged && self.pull_menu;
         let button = self
             .result_button("pull", Control::Pull, behind.to_string(), cx)
             .icon(IconName::ArrowDownToLine)
             .small()
             .busy(self.is_running(Control::Pull, cx))
-            .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                if diverged {
-                    this.pull_menu = !this.pull_menu;
-                    cx.notify();
-                } else {
-                    this.sync(Control::Pull, cx);
-                }
-            }));
-        let menu = (diverged && self.pull_menu).then(|| {
+            // While it's open, a click here is outside the menu, which closes it.
+            .when(!menu_open, |button| {
+                button.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                    if diverged {
+                        this.pull_menu = true;
+                        cx.notify();
+                    } else {
+                        this.sync(Control::Pull, cx);
+                    }
+                }))
+            });
+        let menu = menu_open.then(|| {
             let remote = upstream.map_or("the upstream".into(), |it| it.remote.clone());
             let commits = |count: usize| match count {
                 1 => "1 commit".to_owned(),

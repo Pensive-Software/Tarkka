@@ -6,9 +6,9 @@ use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful, Window,
     anchored, deferred, div, prelude::*,
 };
-use theme::{ActiveTheme, Dp, IconSize, Shadow, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
 
-use crate::{Callback, Icon, IconName};
+use crate::{Callback, Icon, IconName, OnClick as _};
 
 /// The key context of a menu, which has it while it's focused. Its owner binds the keys.
 pub const MENU_CONTEXT: &str = "Menu";
@@ -38,6 +38,29 @@ impl Opened {
         }
     }
 }
+
+/// A control that opens a menu.
+pub trait OpensMenu: StatefulInteractiveElement + Styled {
+    /// Closed, it fills with `hover` under the pointer, and a click calls `on_open`. Open, it
+    /// stays filled and takes no click: that's outside the menu, which closes it.
+    fn opens_menu(
+        self,
+        open: bool,
+        hover: ColorRole,
+        on_open: Option<Callback<()>>,
+        cx: &App,
+    ) -> Self {
+        let colors = &cx.theme().colors;
+        match open {
+            true => self.bg(colors.surface_selected),
+            false => self
+                .hover(|control| control.bg(hover(colors)))
+                .on_click_callback(on_open),
+        }
+    }
+}
+
+impl<E: StatefulInteractiveElement + Styled> OpensMenu for E {}
 
 /// The menu under its control, which must be `relative`. `on_close` runs on a click outside.
 pub(crate) fn menu(

@@ -10,7 +10,7 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{
     Callback, FadeText, Icon, IconName, Opened, Tone, callback,
-    menu::{Leading, menu, menu_divider, menu_row, menu_section, pick},
+    menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
 };
 
 /// Where the last run got to.
@@ -232,7 +232,6 @@ impl RenderOnce for RunButton {
                 .w(dp(24.))
                 .border_l_1()
                 .border_color(edge)
-                .hover(|segment| segment.bg(colors.surface_selected))
                 .when(id != "log", |segment| segment.rounded_r(density.radius_md))
         };
         let go = div()
@@ -292,27 +291,22 @@ impl RenderOnce for RunButton {
                             colors.text_muted
                         }),
                 )
+                .hover(|log| log.bg(colors.surface_selected))
                 .on_click(act(RunAction::OpenLog, &self.on_action))
         });
         let pick = if running {
             segment("restart")
                 .child(Icon::new(IconName::RotateCcw).size(IconSize::Small))
+                .hover(|restart| restart.bg(colors.surface_selected))
                 .on_click(act(RunAction::Restart, &self.on_action))
         } else {
             segment("pick")
-                .when(open, |pick| pick.bg(colors.surface_selected))
+                .opens_menu(open, |colors| colors.surface_selected, self.on_open, cx)
                 .child(
                     Icon::new(IconName::ChevronDown)
                         .size(IconSize::Small)
                         .color(if open { colors.text } else { colors.text_faint }),
                 )
-                // While it's open, a click here is outside the picker, which closes it.
-                .when_some(self.on_open.filter(|_| !open), |pick, on_open| {
-                    pick.on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        on_open((), window, cx)
-                    })
-                })
         };
         let button = div()
             .id("run")

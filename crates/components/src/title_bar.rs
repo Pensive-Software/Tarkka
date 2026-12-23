@@ -13,6 +13,7 @@ use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Typeset, dp, faded};
 
 use crate::{
     Animate, Breadcrumb, Callback, Icon, IconButton, IconName, Tone, callback,
+    menu::OpensMenu as _,
     tooltip::text_tooltip,
     transition::{mix, transition},
 };
@@ -220,12 +221,10 @@ impl RenderOnce for TitleBar {
         // `on_click` answers by opening it.
         let mut opening = |crumb: Stateful<Div>, opens, on_click: Option<Callback<()>>| {
             let menu = menu.take_if(|(open, _)| *open == opens);
-            match menu {
-                Some((_, menu)) => crumb
-                    .bg(colors.surface_selected)
-                    .child(menu_under(menu, opens, bar_height, window)),
-                None => clicked(crumb, on_click, colors),
-            }
+            let menu = menu.map(|(_, menu)| menu_under(menu, opens, bar_height, window));
+            crumb
+                .opens_menu(menu.is_some(), |colors| colors.surface_raised, on_click, cx)
+                .children(menu)
         };
 
         let mut settings = self.settings_open.then(|| {
@@ -382,8 +381,10 @@ impl RenderOnce for TitleBar {
                 .rounded(density.radius_md)
                 .border_1()
                 .border_color(worst.outline(colors))
-                .when(self.notices_open, |badge| badge.bg(colors.surface_raised))
-                .hover(|badge| badge.bg(colors.surface_raised))
+                .map(|badge| match self.notices_open {
+                    true => badge.bg(colors.surface_selected),
+                    false => badge.hover(|badge| badge.bg(colors.surface_raised)),
+                })
                 .typeset(density.small)
                 .text_color(colors.text_strong)
                 .children(part(Tone::Error, errors))
@@ -393,7 +394,7 @@ impl RenderOnce for TitleBar {
                 });
             let flash = faded(Tone::Error.outline(colors), PULSE_STRENGTH);
             let rest = match self.notices_open {
-                true => colors.surface_raised,
+                true => colors.surface_selected,
                 false => faded(flash, 0.),
             };
             match reported.moved() && reported.to > reported.from {
