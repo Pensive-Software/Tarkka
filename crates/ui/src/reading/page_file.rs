@@ -1,5 +1,4 @@
-//! A changed file on the page: its lines as they show, with the unchanged ones that were opened,
-//! and which of them have been read.
+//! A changed file on the page: its lines as they show, with the unchanged ones that were opened.
 
 use std::ops::Range;
 
