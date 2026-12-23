@@ -5,15 +5,15 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use super::{FakeGit, FakeWorktree, Recorded, sample_mut};
 use crate::{
-    Base, Branch, Commit, Upstream, Worktree,
-    fixtures::{DAY, HOUR, MINUTE, as_of},
+    Base, Branch, Commit, Head, InProgress, Upstream, Worktree,
+    fixtures::{DAY, HOUR, MINUTE, as_of, rebasing},
 };
 
 const HARBOR_ROOT: &str = "~/code/harbor";
 
 /// A linked worktree of harbor's: the folder it's in beside the repository, its branch unless
 /// its head is detached, how long ago it changed, its uncommitted files, how many commits its
-/// base lacks, and whether its branch has an upstream.
+/// base lacks, whether its branch has an upstream, and whether it's partway through a rebase.
 struct Leftover {
     folder: &'static str,
     branch: Option<&'static str>,
@@ -21,6 +21,7 @@ struct Leftover {
     uncommitted: &'static [&'static str],
     commits: usize,
     pushed: bool,
+    rebasing: bool,
 }
 
 const LEFTOVERS: [Leftover; 5] = [
@@ -35,6 +36,7 @@ const LEFTOVERS: [Leftover; 5] = [
         ],
         commits: 4,
         pushed: false,
+        rebasing: false,
     },
     Leftover {
         folder: "tooltip-clip",
@@ -43,6 +45,7 @@ const LEFTOVERS: [Leftover; 5] = [
         uncommitted: &[],
         commits: 0,
         pushed: true,
+        rebasing: false,
     },
     Leftover {
         folder: "keymap-export",
@@ -51,6 +54,7 @@ const LEFTOVERS: [Leftover; 5] = [
         uncommitted: &["keymap.json"],
         commits: 0,
         pushed: true,
+        rebasing: false,
     },
     Leftover {
         folder: "retry-backoff",
@@ -59,6 +63,7 @@ const LEFTOVERS: [Leftover; 5] = [
         uncommitted: &[],
         commits: 2,
         pushed: true,
+        rebasing: true,
     },
     Leftover {
         folder: "bisect-1.8",
@@ -67,6 +72,7 @@ const LEFTOVERS: [Leftover; 5] = [
         uncommitted: &[],
         commits: 0,
         pushed: false,
+        rebasing: false,
     },
 ];
 
@@ -74,7 +80,10 @@ impl Leftover {
     fn worktree(&self) -> Worktree {
         Worktree {
             path: Path::new("~/code/harbor-wt").join(self.folder),
-            branch: self.branch.map(Into::into),
+            head: match self.branch {
+                Some(branch) => Head::Branch(branch.into()),
+                None => Head::Detached("8c2d41e".into()),
+            },
             last_change: as_of() - Duration::from_secs(self.changed),
             // `FakeGit` counts both when it reads the repository.
             uncommitted: 0,
@@ -106,6 +115,7 @@ impl Leftover {
             branch: "master".into(),
             named: false,
         });
+        state.in_progress = (self.rebasing).then(|| InProgress::Rebase(rebasing()));
         state.upstream = self.pushed.then(|| Upstream {
             remote: "origin".into(),
             behind: 0,
@@ -128,7 +138,7 @@ impl FakeGit {
             // The samples list a linked worktree's branch only as its worktree.
             harbor
                 .branches
-                .extend(worktree.branch.iter().map(|name| Branch {
+                .extend(worktree.head.branch().map(|name| Branch {
                     name: name.clone(),
                     last_commit: worktree.last_change,
                     upstream: None,

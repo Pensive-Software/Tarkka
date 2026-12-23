@@ -69,7 +69,7 @@ impl Projects {
         let repository = self.project(project).map(|project| &project.repository);
         let mut worktrees = repository.into_iter().flat_map(|it| &it.worktrees);
         let removed = worktrees.find(|worktree| worktree.path == folder);
-        let branch = removed.and_then(|worktree| worktree.branch.clone());
+        let branch = removed.and_then(|worktree| worktree.head.branch().cloned());
         let chosen = self.chosen_base(project);
         let (from, cached) = (from.to_path_buf(), folder.clone());
         let operation = Operation::RemoveWorktree {

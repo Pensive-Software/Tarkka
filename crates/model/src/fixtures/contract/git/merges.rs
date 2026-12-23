@@ -40,7 +40,7 @@ pub(super) fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_do
 ) {
     let read = || changes(backend, worktree);
     let repository = backend.repository(worktree, Trusted).unwrap();
-    let own = repository.worktrees[0].branch.clone();
+    let own = repository.worktrees[0].head.branch().cloned();
     let own = own.expect("the worktree is on a branch");
     let allowed = read().can_merge();
     as_ruled(backend.merge(worktree, Trusted, &own), allowed, "merging");

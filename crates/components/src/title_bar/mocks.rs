@@ -1,7 +1,7 @@
 use gpui::{div, prelude::*};
 use theme::dp;
 
-use super::{TitleBar, TitleBarCrumb, TitleBarProject};
+use super::{TitleBar, TitleBarCrumb, TitleBarHead, TitleBarProject};
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
@@ -10,7 +10,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             let tarkka = TitleBarProject {
                 initial: "P".into(),
                 name: "tarkka".into(),
-                branch: Some("feat/command-palette".into()),
+                head: Some(TitleBarHead::Branch("feat/command-palette".into())),
                 worktrees: 1,
             };
             crate::Gallery::new("TitleBar")
@@ -29,7 +29,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             bar(TitleBar::new(Some(TitleBarProject {
                                 initial: "H".into(),
                                 name: "harbor".into(),
-                                branch: Some("morgan/ui-scaling".into()),
+                                head: Some(TitleBarHead::Branch("morgan/ui-scaling".into())),
                                 worktrees: 6,
                             }))
                             .controls(true)),
@@ -43,7 +43,9 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                     TitleBar::new(Some(TitleBarProject {
                                         initial: "H".into(),
                                         name: "harbor".into(),
-                                        branch: Some("morgan/ui-scaling".into()),
+                                        head: Some(TitleBarHead::Branch(
+                                            "morgan/ui-scaling".into(),
+                                        )),
                                         worktrees: 6,
                                     }))
                                     .controls(true)
@@ -57,13 +59,38 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ],
                 )
                 .section(
+                    "No branch checked out",
+                    [
+                        (
+                            "A detached head, by its commit",
+                            bar(TitleBar::new(Some(TitleBarProject {
+                                initial: "P".into(),
+                                name: "tarkka".into(),
+                                head: Some(TitleBarHead::Detached("5e35ea9".into())),
+                                worktrees: 5,
+                            }))
+                            .controls(true)),
+                        ),
+                        (
+                            "Partway through a rebase, which moves the branch once it ends",
+                            bar(TitleBar::new(Some(TitleBarProject {
+                                initial: "H".into(),
+                                name: "harbor".into(),
+                                head: Some(TitleBarHead::Rebasing("morgan/ui-scaling".into())),
+                                worktrees: 3,
+                            }))
+                            .controls(true)),
+                        ),
+                    ],
+                )
+                .section(
                     "Restricted",
                     [(
                         "The repository isn't trusted",
                         bar(TitleBar::new(Some(TitleBarProject {
                             initial: "P".into(),
                             name: "tarkka".into(),
-                            branch: Some("feat/command-palette".into()),
+                            head: Some(TitleBarHead::Branch("feat/command-palette".into())),
                             worktrees: 1,
                         }))
                         .controls(true)
@@ -77,7 +104,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         bar(TitleBar::new(Some(TitleBarProject {
                             initial: "P".into(),
                             name: "tarkka".into(),
-                            branch: Some("main".into()),
+                            head: Some(TitleBarHead::Branch("main".into())),
                             worktrees: 1,
                         }))
                         .controls(true)
@@ -98,7 +125,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         bar(TitleBar::new(Some(TitleBarProject {
                             initial: "P".into(),
                             name: "tarkka".into(),
-                            branch: Some("main".into()),
+                            head: Some(TitleBarHead::Branch("main".into())),
                             worktrees: 1,
                         }))
                         .controls(true)
@@ -129,6 +156,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(1088., 1340.),
+        .size(1088., 1660.),
     ]
 }

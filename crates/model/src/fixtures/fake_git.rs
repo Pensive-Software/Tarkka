@@ -22,9 +22,9 @@ use super::changes;
 use super::states::State;
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileSource, FileVersions,
-    FixtureGap, GitBackend, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile, RemoteBranch,
-    Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust, Unmerged, Upstream,
-    Version, Worktree, WorktreeFiles, clock,
+    FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile,
+    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
+    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
 };
 use worktree::git_order;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
@@ -420,6 +420,12 @@ impl FakeGit {
         if let Some(key) = self.trust_keys.lock().unwrap().get(&repository.root) {
             repository.trust_key = key.clone();
         }
+        let states = self.worktrees.lock().expect("not poisoned");
+        for worktree in &mut repository.worktrees {
+            if let Some(state) = states.get(&worktree.path) {
+                worktree.head = state.head_now(&worktree.head);
+            }
+        }
         Ok(repository)
     }
 
@@ -448,7 +454,7 @@ impl FakeGit {
             root: path.to_path_buf(),
             worktrees: vec![Worktree {
                 path: path.to_path_buf(),
-                branch: Some(branch),
+                head: Head::Branch(branch),
                 last_change: when,
                 uncommitted: 0,
                 commits_only_here: 0,
@@ -489,13 +495,10 @@ impl FakeGit {
         let when = SystemTime::UNIX_EPOCH;
         git.make(&root, "main".into(), when, branches, Vec::new())
             .expect("nothing is at the path");
-        if matches!(
-            state,
-            State::Detached | State::RebaseStopped | State::RebaseResolved
-        ) {
+        if state == State::Detached {
             let mut repositories = git.repositories.lock().expect("not poisoned");
             let made = repositories.last_mut().expect("the repository was made");
-            made.worktrees[0].branch = None;
+            made.worktrees[0].head = Head::Detached("0000000".into());
         }
         let (worktree, stashes) = state.seed();
         git.worktrees
@@ -543,7 +546,7 @@ impl FakeGit {
         let branch = repository.worktrees.iter().find(|it| it.path == worktree);
         let stash = Stash {
             sha: self.new_sha("57a5"),
-            branch: branch.and_then(|it| it.branch.clone()),
+            branch: branch.and_then(|it| it.head.branch().cloned()),
             message: message.to_owned().into(),
             made: crate::clock::now(),
         };
@@ -586,11 +589,11 @@ impl GitBackend for FakeGit {
                 continue;
             };
             worktree.uncommitted = state.changes(Earlier::up_to(0)).uncommitted.len();
-            if worktree.branch.is_none() {
+            if worktree.head.held().is_none() {
                 worktree.commits_only_here = state.commits.len();
             }
             let mut branches = repository.branches.iter_mut();
-            let name = worktree.branch.as_ref();
+            let name = worktree.head.branch();
             if let Some(branch) = branches.find(|it| Some(&it.name) == name) {
                 branch.upstream = state.tracking();
             }
@@ -645,8 +648,8 @@ impl GitBackend for FakeGit {
                 .worktrees
                 .iter()
                 .find(|checkout| checkout.path == worktree)
-                .and_then(|checkout| checkout.branch.as_deref());
-            changes.base = (checked_out != Some(name)).then(|| Base {
+                .and_then(|checkout| checkout.head.branch());
+            changes.base = checked_out.is_none_or(|it| it != name).then(|| Base {
                 branch: name.into(),
                 named: true,
             });
@@ -881,7 +884,7 @@ impl GitBackend for FakeGit {
             .position(|it| it.path == worktree);
         let here = here.expect("the sample has the worktree");
         let branch = repository.branch_for(checkout, worktree, true)?;
-        repository.worktrees[here].branch = Some(branch);
+        repository.worktrees[here].head = Head::Branch(branch);
         let upstream = repository.upstream_of(checkout);
         drop(repositories);
         if !matches!(checkout, Checkout::Existing(_)) {
@@ -939,7 +942,7 @@ impl GitBackend for FakeGit {
         let last_change = repository.branch_commit(&branch);
         repository.worktrees.push(Worktree {
             path: folder.to_path_buf(),
-            branch: Some(branch),
+            head: Head::Branch(branch),
             last_change,
             uncommitted: 0,
             commits_only_here: 0,
@@ -1069,7 +1072,7 @@ impl GitBackend for FakeGit {
             worktrees.find(|worktree| worktree.path == Path::new(url))
         });
         let (branch, when) = worktree
-            .and_then(|worktree| Some((worktree.branch?, worktree.last_change)))
+            .and_then(|worktree| Some((worktree.head.branch()?.clone(), worktree.last_change)))
             .unwrap_or_else(|| ("main".into(), clock::now()));
         let branch_at = |name: String| Branch {
             name: name.into(),

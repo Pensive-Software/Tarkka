@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{Checkout, GitBackend, Loss, Tracking, Trust};
+use crate::{Checkout, GitBackend, Head, Loss, Tracking, Trust, Worktree};
 use Trust::Trusted;
 
 use super::support::{branch_upstream, resolved};
@@ -109,7 +109,7 @@ pub(super) fn a_worktree_and_a_branch_go_unless_work_would_be_lost(
     let unmerged = || backend.unmerged(worktree, Trusted, None).unwrap();
     let lacked = |branch: &str| unmerged().commits.get(branch).copied().unwrap_or(0);
     let has_base = unmerged().base.is_some();
-    let here = repository().worktrees[0].branch.clone();
+    let here = repository().worktrees[0].head.branch().cloned();
     let started_with = lacked(&here.expect("the worktree is on a branch"));
     let add = |branch: &str| {
         let folder = repository().worktree_folder(branch, None);
@@ -180,14 +180,16 @@ pub(super) fn a_worktree_and_a_branch_go_unless_work_would_be_lost(
     }
     assert!(!has_branch(started));
 
-    let detached = repository().worktrees.into_iter();
-    let Some(detached) = detached
-        .map(|it| (it.path, it.branch))
-        .find(|it| it.1.is_none())
+    let mut worktrees = repository().worktrees.into_iter();
+    let detached = worktrees.find(|it| matches!(it.head, Head::Detached(_)));
+    let Some(Worktree {
+        path: detached,
+        head,
+        ..
+    }) = detached
     else {
         return;
     };
-    let detached = detached.0;
     let only_here = |path: &Path| {
         let worktrees = repository().worktrees;
         let listed = worktrees.iter().find(|it| it.path == path);
@@ -202,6 +204,12 @@ pub(super) fn a_worktree_and_a_branch_go_unless_work_would_be_lost(
         .commit(&detached, Trusted, "Contract detached")
         .unwrap();
     assert_eq!(only_here(&detached), Some(1), "after a commit");
+    let mut worktrees = repository().worktrees.into_iter();
+    let moved = worktrees.find(|it| it.path == detached).unwrap().head;
+    assert!(
+        matches!(moved, Head::Detached(_)) && moved != head,
+        "{moved:?}"
+    );
     assert!(
         remove(&detached, Loss::Refuse).is_err(),
         "removed a detached worktree with a commit no branch has"

@@ -27,7 +27,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileVersions, GitBackend,
+    Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileVersions, GitBackend, Head,
     Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored,
     Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
@@ -333,6 +333,7 @@ fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktr
             let commits_only_here = detached
                 .and_then(|head| removal::commits_only_at(git, head).ok())
                 .unwrap_or(0);
+            let head = head(git, &worktree);
             let committed = worktree
                 .head
                 .and_then(|head| commit_times.get(&head).copied());
@@ -343,13 +344,25 @@ fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktr
                 .unwrap_or_default();
             Worktree {
                 path: worktree.path,
-                branch: worktree.branch.map(Into::into),
+                head,
                 last_change: committed.max(changed).unwrap_or(SystemTime::UNIX_EPOCH),
                 uncommitted,
                 commits_only_here,
             }
         })
         .collect())
+}
+
+/// Git lists a worktree partway through a rebase as detached.
+fn head(git: &Runner<'_>, worktree: &ListedWorktree) -> Head {
+    if let Some(branch) = &worktree.branch {
+        return Head::Branch(branch.clone().into());
+    }
+    let rebasing = git.at(&worktree.path).ok();
+    match rebasing.and_then(|git| rebase::branch(&git)) {
+        Some(branch) => Head::Rebasing(branch.into()),
+        None => Head::Detached(worktree.head.clone().unwrap_or_default().into()),
+    }
 }
 
 fn branches(git: &Runner<'_>) -> Result<Vec<Branch>> {

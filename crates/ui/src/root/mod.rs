@@ -17,14 +17,16 @@ pub(crate) mod window;
 
 use std::path::{Path, PathBuf};
 
-use components::{TitleBar, TitleBarProject, TrustDialog};
+use components::{TitleBar, TitleBarHead, TitleBarProject, TrustDialog};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
     SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-use model::{Checkout, Claim, Desktop, Notice, Notices, Origin, ProjectId, Projects};
+use model::{
+    Checkout, Claim, Desktop, Head, Notice, Notices, Origin, ProjectId, Projects, short_sha,
+};
 use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
@@ -954,10 +956,20 @@ impl Tarkka {
         Some((shown.id, shown.view.read(cx).worktree()))
     }
 
-    /// The branch checked out in the worktree shown, which the title bar names.
+    /// The branch checked out in the worktree shown.
     fn shown_branch(&self, cx: &App) -> Option<SharedString> {
         let (project, worktree) = self.shown_worktree(cx)?;
         self.projects.read(cx).branch(project, worktree).cloned()
+    }
+
+    /// What the title bar says after the project.
+    fn shown_head(&self, cx: &App) -> Option<TitleBarHead> {
+        let (project, worktree) = self.shown_worktree(cx)?;
+        Some(match self.projects.read(cx).head(project, worktree)? {
+            Head::Branch(branch) => TitleBarHead::Branch(branch.clone()),
+            Head::Rebasing(branch) => TitleBarHead::Rebasing(branch.clone()),
+            Head::Detached(sha) => TitleBarHead::Detached(short_sha(sha).to_owned().into()),
+        })
     }
 
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> TitleBar {
@@ -967,7 +979,7 @@ impl Tarkka {
             Some(TitleBarProject {
                 initial: project.initial(),
                 name: project.name.clone(),
-                branch: self.shown_branch(cx),
+                head: self.shown_head(cx),
                 worktrees: project.repository.worktrees.len(),
             })
         });

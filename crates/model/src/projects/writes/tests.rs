@@ -4,7 +4,7 @@ use gpui::{AppContext as _, TestAppContext};
 
 use super::*;
 use crate::{
-    Notices, Staging, TrustedRepositories,
+    Head, Notices, Staging, TrustedRepositories,
     fixtures::{self, FakeGit, RefusedWrite, RemoteCall},
 };
 
@@ -111,6 +111,45 @@ async fn a_merge_left_to_finish_is_kept_from_a_stash(cx: &mut TestAppContext) {
     projects.read_with(cx, |projects, cx| {
         assert!(projects.changes(&root, cx).unwrap().merging().is_some());
     });
+}
+
+#[gpui::test]
+async fn a_worktrees_head_follows_a_commit_on_no_branch_and_a_rebase(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::default());
+    let projects = cx.new(|_| fixtures::trusting(git.clone()));
+    let head = |project, root: &Path, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        projects.read_with(cx, |projects, _| projects.head(project, root).cloned())
+    };
+
+    let detached = Path::new(fixtures::TARKKA_DETACHED);
+    let before = head(fixtures::TARKKA, detached, cx);
+    let file = PathBuf::from("found.txt");
+    git.create_file(detached, &file).unwrap();
+    GitBackend::set_staged(&*git, detached, Trust::Trusted, &[file], true).unwrap();
+    let commit = projects.update(cx, |projects, cx| {
+        projects.commit(detached, "Found it".into(), cx)
+    });
+    commit.await.unwrap();
+    let after = head(fixtures::TARKKA, detached, cx);
+    assert!(matches!(after, Some(Head::Detached(_))));
+    assert_ne!(after, before);
+
+    let root = Path::new(fixtures::HARBOR_ROOT);
+    let branch = SharedString::from("morgan/ui-scaling");
+    let stops = projects.update(cx, |projects, cx| {
+        let git = git.clone();
+        projects.write(root, "Couldn't pull".into(), cx, move |_, root, _| {
+            git.start_rebase(root, fixtures::rebasing());
+            Ok(())
+        })
+    });
+    stops.await.unwrap();
+    let rebasing = Some(Head::Rebasing(branch.clone()));
+    assert_eq!(head(fixtures::HARBOR, root, cx), rebasing);
+    let abort = projects.update(cx, |projects, cx| projects.abort_rebase(root, cx));
+    abort.await.unwrap();
+    assert_eq!(head(fixtures::HARBOR, root, cx), Some(Head::Branch(branch)));
 }
 
 #[gpui::test]

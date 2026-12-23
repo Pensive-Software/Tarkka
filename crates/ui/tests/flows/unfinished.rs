@@ -46,13 +46,15 @@ fn abort_asks_once_then_ends_the_merge_and_says_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn abort_ends_a_rebase_too(cx: &mut TestAppContext) {
+fn abort_ends_a_rebase_too_and_the_title_bar_says_so(cx: &mut TestAppContext) {
     let (app, mut window) = rebasing(cx);
+    assert!(window.shows("rebasing:morgan/ui-scaling"));
     window.click("Abort");
     assert!(window.shows("confirm:Abort rebase?"));
     window.click("Abort");
     assert!(ended(&app));
     assert!(window.shows("confirm:Aborted"));
+    assert!(window.shows("branch:morgan/ui-scaling"));
 }
 
 #[gpui::test]
