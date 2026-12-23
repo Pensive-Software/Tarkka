@@ -27,34 +27,27 @@ impl Drawing<'_> {
         cx: &mut App,
     ) -> AnyElement {
         let rem = window.rem_size();
-        let strong = Some(FontWeight::SEMIBOLD);
         // The room around the text, the line after it and a pixel to spare, since layout may round
         // the text's width down.
         let around = (PADDING_X * 2. + dp(2.)).to_pixels(rem);
-        let widest = |column: usize, window: &Window, cx: &App| {
-            let title = table.titles.get(column);
-            let title = title.map(|title| styled_width(title, self.text, strong, window, cx));
-            let cells = table.rows.iter().map(|row| &row[column]);
-            let cells = cells.map(|cell| styled_width(cell, self.text, None, window, cx));
-            around
-                + title
-                    .into_iter()
-                    .chain(cells)
-                    .fold(Pixels::ZERO, Pixels::max)
-        };
-        let columns = (0..table.columns.len()).map(|column| widest(column, window, cx));
-        let columns: Vec<_> = columns.collect();
+        let titles = (!table.titles.is_empty()).then_some((&table.titles, true));
+        let rows = table.rows.iter().map(|row| (row, false));
+        let rows: Vec<_> = titles.into_iter().chain(rows).collect();
+        let mut columns = vec![Pixels::ZERO; table.columns.len()];
+        for (cells, titles) in &rows {
+            let weight = titles.then_some(FontWeight::SEMIBOLD);
+            for (widest, cell) in columns.iter_mut().zip(*cells) {
+                let width = around + styled_width(cell, self.text, weight, window, cx);
+                *widest = (*widest).max(width);
+            }
+        }
         let columns = fitted(
             &columns,
             width - dp(2.).to_pixels(rem),
             NARROW.to_pixels(rem),
         );
 
-        let titles = (!table.titles.is_empty()).then_some((&table.titles, true));
-        let rows = titles
-            .into_iter()
-            .chain(table.rows.iter().map(|row| (row, false)));
-        let rows = rows.enumerate().map(|(at, (cells, titles))| {
+        let rows = rows.into_iter().enumerate().map(|(at, (cells, titles))| {
             let cells = cells.iter().enumerate().map(|(column, text)| {
                 let id = child_id(&id, format!("{at}-{column}"));
                 self.cell(text.clone(), id, table.columns[column])
@@ -79,7 +72,6 @@ impl Drawing<'_> {
         ScrollBox::new(id.clone(), grid)
             .background(|colors| colors.surface_app)
             .fits()
-            .hovered(self.look.pointed)
             .into_any_element()
     }
 

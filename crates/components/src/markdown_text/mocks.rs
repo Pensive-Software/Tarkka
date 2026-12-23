@@ -87,7 +87,6 @@ struct Sample {
     markdown: &'static str,
     width: f32,
     turned: bool,
-    pointed: bool,
     look: Vec<CodeLook>,
 }
 
@@ -98,7 +97,6 @@ impl RenderOnce for Sample {
         div().w(width).text_color(cx.theme().colors.text).child(
             MarkdownText::new(self.id, document, width.to_pixels(window.rem_size()))
                 .turned(self.turned.then_some(0))
-                .pointed(self.pointed)
                 .look(self.look.into()),
         )
     }
@@ -110,7 +108,6 @@ fn sample(id: &'static str, markdown: &'static str, width: f32) -> Sample {
         markdown,
         width,
         turned: false,
-        pointed: false,
         look: Vec::new(),
     }
 }
@@ -157,10 +154,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         })
         .size(780., 1030.),
         mock::Mock::component("markdown_text", "gallery", || {
-            let pointed = Sample {
-                pointed: true,
-                ..sample("pointed", WIDE, 560.)
-            };
             let known = Sample {
                 look: vec![replaced()],
                 ..sample("known", SUGGESTION, 560.)
@@ -168,10 +161,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             crate::Gallery::new("MarkdownText")
                 .section(
                     "Wider than there's room for",
-                    [
-                        ("At rest", sample("rest", WIDE, 560.).into_any_element()),
-                        ("With the pointer on them", pointed.into_any_element()),
-                    ],
+                    [(
+                        "Tables and code",
+                        sample("wide", WIDE, 560.).into_any_element(),
+                    )],
                 )
                 .section(
                     "A suggested change",

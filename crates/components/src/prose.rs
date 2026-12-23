@@ -3,13 +3,13 @@
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, CursorStyle, DispatchPhase, ElementId, FontStyle, FontWeight, HighlightStyle,
-    Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, StrikethroughStyle, StyledText, TextLayout, Window, canvas, div, fill, point,
-    prelude::*, size,
+    App, AvailableSpace, Bounds, CursorStyle, DispatchPhase, ElementId, FontStyle, FontWeight,
+    HighlightStyle, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, SharedString, StrikethroughStyle, StyledText, TextLayout, Window, canvas,
+    div, fill, point, prelude::*, size,
 };
 use markdown::{Link, Text};
-use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, dp};
+use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
 
 use crate::child_id;
 
@@ -141,42 +141,20 @@ pub(crate) fn styled_width(
     text: &Text,
     size: TextSize,
     weight: Option<FontWeight>,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Pixels {
-    let text = spaced(text.clone());
     let theme = cx.theme();
-    let mut style = window.text_style();
-    style.font_family = theme.fonts.ui.clone();
-    style.font_weight = weight.unwrap_or(size.weight);
-    let mut runs = Vec::new();
-    let mut at = 0;
-    for span in &text.spans {
-        runs.push(style.to_run(span.range.start - at));
-        let mut style = style.clone();
-        if span.style.strong {
-            style.font_weight = FontWeight::SEMIBOLD;
-        }
-        if span.style.emphasis {
-            style.font_style = FontStyle::Italic;
-        }
-        if span.style.code {
-            style.font_family = theme.fonts.code.clone();
-        }
-        runs.push(style.to_run(span.range.len()));
-        at = span.range.end;
-    }
-    runs.push(style.to_run(text.text.len() - at));
-    runs.retain(|run| run.len > 0);
-    let size = size.size.to_pixels(window.rem_size());
-    let lines = window
-        .text_system()
-        .shape_text(text.text.clone().into(), size, &runs, None, None)
-        .unwrap_or_default();
-    lines
-        .iter()
-        .map(|line| line.width())
-        .fold(Pixels::ZERO, Pixels::max)
+    let line = div()
+        .font_family(theme.fonts.ui.clone())
+        .typeset(size)
+        .when_some(weight, |line, weight| line.font_weight(weight))
+        .whitespace_nowrap()
+        .child(styled(&spaced(text.clone()), theme));
+    let room = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+    line.into_any_element()
+        .layout_as_root(room, window, cx)
+        .width
 }
 
 /// Where `range` of `text` was laid out: a box on each line it's on.

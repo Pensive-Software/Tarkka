@@ -66,7 +66,6 @@ impl Drawing<'_> {
             )
             .background(|colors| colors.surface_app)
             .title(title)
-            .hovered(self.look.pointed)
             .into_any_element();
         }
         let text = SharedString::from(code.text.clone());
@@ -88,7 +87,6 @@ impl Drawing<'_> {
         };
         ScrollBox::new(id, base.px_3().py(dp(7.)).whitespace_nowrap().child(styled))
             .corner(copy)
-            .hovered(self.look.pointed)
             .into_any_element()
     }
 

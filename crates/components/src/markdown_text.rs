@@ -37,7 +37,6 @@ pub struct MarkdownText {
     look: Rc<[CodeLook]>,
     turned: Vec<usize>,
     small: bool,
-    pointed: bool,
     on_section: Option<Callback<usize>>,
 }
 
@@ -51,7 +50,6 @@ impl MarkdownText {
             look: Rc::default(),
             turned: Vec::new(),
             small: false,
-            pointed: false,
             on_section: None,
         }
     }
@@ -78,12 +76,6 @@ impl MarkdownText {
     /// Sets it in small text, with nothing larger or in a box, for a card with little room.
     pub fn small(mut self) -> Self {
         self.small = true;
-        self
-    }
-
-    /// Draws its code and tables as if the pointer were on them.
-    pub fn pointed(mut self, pointed: bool) -> Self {
-        self.pointed = pointed;
         self
     }
 }

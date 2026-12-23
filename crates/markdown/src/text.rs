@@ -92,42 +92,6 @@ impl Text {
         self.text = self.text[to].to_string();
         self
     }
-
-    /// Lays `links` over it, which are in order and on no part that's a link already.
-    pub(crate) fn link(&mut self, links: Vec<(Range<usize>, Link)>) {
-        if links.is_empty() {
-            return;
-        }
-        let mut edges: Vec<usize> = (self.spans.iter().map(|span| &span.range))
-            .chain(links.iter().map(|(range, _)| range))
-            .flat_map(|range| [range.start, range.end])
-            .collect();
-        edges.sort_unstable();
-        edges.dedup();
-        let mut links = links.into_iter().peekable();
-        let mut before = std::mem::take(&mut self.spans).into_iter().peekable();
-        for edge in edges.windows(2) {
-            let range = edge[0]..edge[1];
-            while links.next_if(|(link, _)| link.end <= range.start).is_some() {}
-            while before
-                .next_if(|span| span.range.end <= range.start)
-                .is_some()
-            {}
-            let span = before.peek().filter(|span| span.range.start <= range.start);
-            let link = links
-                .peek()
-                .filter(|(link, _)| link.start <= range.start)
-                .map(|(_, link)| link.clone());
-            push_span(
-                &mut self.spans,
-                Span {
-                    range,
-                    style: span.map(|span| span.style).unwrap_or_default(),
-                    link: link.or_else(|| span.and_then(|span| span.link.clone())),
-                },
-            );
-        }
-    }
 }
 
 /// Adds `span` after the others, joined to the last one when they're alike, unless it's plain.

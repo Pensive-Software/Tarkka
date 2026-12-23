@@ -98,9 +98,8 @@ pub struct Table {
     pub rows: Vec<Vec<Text>>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
-    #[default]
     Start,
     Center,
     End,
