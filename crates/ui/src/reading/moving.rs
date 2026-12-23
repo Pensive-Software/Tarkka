@@ -36,7 +36,7 @@ impl ReadingView {
             if let Some(line) = shown.changed
                 && (top >= band.top - slack || self.geometry.bottom(row) - top > tall)
             {
-                self.progress.read(shown.file, line);
+                self.files[shown.file].progress.read(line);
             }
         }
     }
@@ -98,8 +98,7 @@ impl ReadingView {
         };
         self.steps(window, cx).next(self.current, band, || {
             let here = self.current_file();
-            (0..self.files.len())
-                .find(|&file| file != here && !self.progress.is_read(file, &self.lines))
+            (0..self.files.len()).find(|&file| file != here && !self.files[file].progress.is_done())
         })
     }
 

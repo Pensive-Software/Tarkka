@@ -58,7 +58,6 @@ use self::{
     measure::Measured,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
-    progress::Progress,
     writing::Writing,
 };
 pub(crate) use self::{page_file::ReadFile, subject::Subject};
@@ -154,7 +153,6 @@ pub(crate) struct ReadingView {
     measured: Option<Measured>,
     /// Where the page was painted last.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    progress: Progress,
     /// The change being read.
     current: usize,
     /// Whether `current` was stepped to, which it stays until the page is scrolled some other way.
@@ -189,8 +187,6 @@ pub(crate) struct ReadingView {
     /// What a mock does once the page is laid out.
     #[cfg(feature = "mocks")]
     then: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
-    /// Follows the document of each file that has one.
-    documents: Vec<Option<Subscription>>,
     _find: Subscription,
 }
 
@@ -217,10 +213,6 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) -> Self {
         let paths: Vec<PathBuf> = files.iter().map(|file| file.change.path.clone()).collect();
-        let documents = files.iter().enumerate();
-        let documents = documents
-            .map(|(index, file)| Self::watch(index, file.document.as_ref(), cx))
-            .collect();
         let mut files: Vec<_> = files
             .into_iter()
             .map(|file| PageFile::new(file, cx))
@@ -251,7 +243,6 @@ impl ReadingView {
             },
             listed_beside: false,
             list: FilesList::new(&paths),
-            progress: Progress::new(&lines, files.len()),
             files,
             lines,
             geometry: Geometry::default(),
@@ -280,7 +271,6 @@ impl ReadingView {
             focus_handle: cx.focus_handle(),
             #[cfg(feature = "mocks")]
             then: None,
-            documents,
             _find: typed,
         };
         view.pick_change(0);
@@ -464,13 +454,17 @@ impl ReadingView {
 
     /// How much of the page is read.
     fn progress_bar(&self, cx: &App) -> impl IntoElement + use<> {
+        let counts = self.files.iter().map(|file| file.progress.count());
+        let (read, lines) = counts.fold((0, 0), |(read, lines), (done, of)| {
+            (read + done, lines + of)
+        });
+        let share = read as f32 / lines.max(1) as f32;
         let colors = &cx.theme().colors;
-        div().flex_none().h(dp(4.)).bg(colors.border).child(
-            div()
-                .h_full()
-                .w(relative(self.progress.share()))
-                .bg(colors.text_strong),
-        )
+        div()
+            .flex_none()
+            .h(dp(4.))
+            .bg(colors.border)
+            .child(div().h_full().w(relative(share)).bg(colors.text_strong))
     }
 }
 

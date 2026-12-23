@@ -2,12 +2,16 @@
 
 use std::ops::Range;
 
-use gpui::{App, Entity, SharedString};
+use gpui::{App, Context, Entity, SharedString, Subscription};
 use model::{
     DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, ReviewThread, conflicts,
 };
 
-use super::lines::{Body, NoLines};
+use super::{
+    ReadingView,
+    lines::{Body, NoLines},
+    progress::Progress,
+};
 use crate::editor;
 
 /// How many unchanged lines show on each side of ones with a comment.
@@ -29,18 +33,35 @@ pub(super) struct PageFile {
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
     pub lines_from: Option<LinesStamp>,
+    pub progress: Progress,
+    /// Lays the file out again when its document's lines change.
+    _follows: Option<Subscription>,
 }
 
 impl PageFile {
-    pub fn new(file: ReadFile, cx: &App) -> Self {
+    pub fn new(file: ReadFile, cx: &mut Context<ReadingView>) -> Self {
         let mut file = Self {
+            _follows: follow(&file, cx),
             file,
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             lines_from: None,
+            progress: Progress::default(),
         };
         file.update_body(cx);
+        file.start_over();
         file
+    }
+
+    /// Takes `file`, which was read again, in place of the one it had.
+    pub fn replace(&mut self, file: ReadFile, cx: &mut Context<ReadingView>) {
+        self._follows = follow(&file, cx);
+        self.file = file;
+    }
+
+    /// Forgets what was read of it.
+    pub fn start_over(&mut self) {
+        self.progress = Progress::new(self.body.changed());
     }
 
     /// Lays the file's lines out again, with what's revealed.
@@ -94,4 +115,10 @@ impl PageFile {
             .push(first.saturating_sub(AROUND_COMMENT)..last + 1 + AROUND_COMMENT);
         self.update_body(cx);
     }
+}
+
+/// Tells the page when the lines of `file`'s document change.
+fn follow(file: &ReadFile, cx: &mut Context<ReadingView>) -> Option<Subscription> {
+    let document = file.document.as_ref()?;
+    Some(cx.observe(document, ReadingView::document_changed))
 }

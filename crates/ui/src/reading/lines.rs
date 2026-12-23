@@ -14,7 +14,7 @@ pub(super) struct PageRow {
     /// The file it's in, by its place in the list.
     pub file: usize,
     pub kind: RowKind,
-    /// Which of the page's changed lines it is, counted across every file.
+    /// Which of its file's changed lines it is.
     pub changed: Option<usize>,
 }
 
@@ -46,6 +46,13 @@ pub(super) fn diff_line(row: &editor::Row) -> Option<DiffLine> {
     }
 }
 
+fn is_changed(row: &editor::Row) -> bool {
+    matches!(
+        row,
+        editor::Row::Removed { .. } | editor::Row::Line { added: true, .. }
+    )
+}
+
 impl PageRow {
     pub fn line(&self) -> Option<DiffLine> {
         match &self.kind {
@@ -74,6 +81,14 @@ impl Body {
         match self {
             Self::Code(_) => None,
             Self::Note(why) => Some(*why),
+        }
+    }
+
+    /// How many changed lines there are to read. A file with none has its note.
+    pub fn changed(&self) -> usize {
+        match self {
+            Self::Code(rows) => rows.iter().filter(|row| is_changed(row)).count(),
+            Self::Note(_) => 1,
         }
     }
 }
@@ -135,7 +150,6 @@ pub(super) struct Lines {
 struct FileLines {
     header: usize,
     changes: Range<usize>,
-    changed: Range<usize>,
 }
 
 impl Lines {
@@ -149,10 +163,10 @@ impl Lines {
             below.entry((file, line)).or_default().push(kind);
         }
         let mut lines = Self::default();
-        let mut changed = 0;
         for (file, body) in bodies.into_iter().enumerate() {
             let header = lines.rows.len();
-            let (first_change, first_changed) = (lines.changes.len(), changed);
+            let first_change = lines.changes.len();
+            let mut changed = 0;
             lines.rows.push(PageRow {
                 file,
                 kind: RowKind::Header,
@@ -162,10 +176,7 @@ impl Lines {
                 Body::Note(note) => lines.push(file, RowKind::Note(*note), true, &mut changed),
                 Body::Code(rows) => {
                     for row in rows {
-                        let counts = matches!(
-                            row,
-                            editor::Row::Removed { .. } | editor::Row::Line { added: true, .. }
-                        );
+                        let counts = is_changed(row);
                         lines.push(file, RowKind::Code(row.clone()), counts, &mut changed);
                         let below = diff_line(row).and_then(|line| below.remove(&(file, line)));
                         lines
@@ -181,7 +192,6 @@ impl Lines {
             lines.files.push(FileLines {
                 header,
                 changes: first_change..lines.changes.len(),
-                changed: first_changed..changed,
             });
         }
         lines
@@ -237,16 +247,6 @@ impl Lines {
     /// `file`'s changes, among all of them.
     pub fn changes_in(&self, file: usize) -> Range<usize> {
         self.files[file].changes.clone()
-    }
-
-    /// `file`'s changed lines, among all of them.
-    pub fn changed_in(&self, file: usize) -> Range<usize> {
-        self.files[file].changed.clone()
-    }
-
-    /// How many changed lines there are.
-    pub fn changed(&self) -> usize {
-        self.files.last().map_or(0, |file| file.changed.end)
     }
 }
 

@@ -479,7 +479,7 @@ fn a_line_taller_than_the_page_counts_as_read_once_its_end_shows(cx: &mut TestAp
             view.geometry = Geometry::new(heights);
             cx.notify();
         });
-        let is_read = |view: &ReadingView, _: &App| view.progress.is_read(0, &view.lines);
+        let is_read = |view: &ReadingView, _: &App| view.files[0].progress.is_done();
         assert!(!view.read_with(cx, is_read), "it counted too early");
         for _ in 0..40 {
             if view.read_with(cx, |view, _| view.current_file()) > 0 {
