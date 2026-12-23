@@ -180,9 +180,7 @@ impl<'a> Runner<'a> {
         self.git_with_input(args, None)
     }
 
-    /// [`Self::git`], writing `input` to its standard input when there is some. Git's output is
-    /// read after the input is written, so it suits commands that read their input before printing
-    /// much.
+    /// [`Self::git`], writing `input` to its standard input when there is some.
     pub(crate) fn git_with_input(
         &self,
         args: &[impl AsRef<OsStr>],
@@ -218,19 +216,23 @@ fn finish(
     input: Option<&[u8]>,
     limit: Option<Duration>,
 ) -> Result<Vec<u8>> {
-    // Dropping stdin closes it, which ends the input.
-    let written = match (input, child.stdin.take()) {
-        (Some(input), Some(mut stdin)) => stdin.write_all(input),
-        _ => Ok(()),
-    };
+    let stdin = child.stdin.take();
+    let (written, output) = thread::scope(|scope| {
+        // Written while the output is read, since Git stops reading once what it prints fills the
+        // pipe. Dropping stdin closes it, which ends the input.
+        let writing = input.zip(stdin);
+        let writing = writing.map(|(input, mut stdin)| scope.spawn(move || stdin.write_all(input)));
+        let output = match limit {
+            None => child.wait_with_output().map(Some),
+            Some(limit) => wait_at_most(child, limit),
+        };
+        let written = writing.map_or(Ok(()), |writing| writing.join().expect("it doesn't panic"));
+        (written, output)
+    });
     let args: Vec<_> = args
         .iter()
         .map(|arg| arg.as_ref().to_string_lossy())
         .collect();
-    let output = match limit {
-        None => child.wait_with_output().map(Some),
-        Some(limit) => wait_at_most(child, limit),
-    };
     let Some(output) = output.context("couldn't read what Git printed")? else {
         bail!(
             "`git {}` was stopped in {} after {} seconds",

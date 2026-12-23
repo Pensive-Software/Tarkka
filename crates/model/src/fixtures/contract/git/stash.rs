@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use crate::{
-    Changes, FileChange, FileKey, FileStatus, GitBackend, Restore, Restored, Source, Trust, Version,
+    ChangedFile, Changes, FileChange, FileStatus, GitBackend, Restore, Restored, Source, Trust,
+    Version,
 };
 use Trust::Trusted;
 
-use super::support::{as_ruled, changes, uncommitted_files};
+use super::support::{as_ruled, changes, uncommitted_files, versions};
 
 /// A stash leaves nothing uncommitted, every file as committed, and is listed first, on the
 /// worktree's branch. Applying it brings every file back as it was, staged or not, and keeps it,
@@ -17,17 +18,15 @@ pub(super) fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktr
     let read = || changes(backend, worktree);
     let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);
     let before = read();
-    let committed: Vec<_> = before
-        .uncommitted
-        .iter()
-        .map(|file| {
-            let key = FileKey {
-                source: Source::Uncommitted,
-                path: file.path.clone(),
-            };
-            let versions = backend.versions(worktree, Trusted, &key, None).unwrap();
-            (file.path.clone(), versions.old)
+    let changed: Vec<_> = (before.uncommitted.iter())
+        .map(|file| ChangedFile {
+            path: file.path.clone(),
+            renamed_from: None,
         })
+        .collect();
+    let committed: Vec<_> = versions(backend, worktree, &Source::Uncommitted, &changed)
+        .into_iter()
+        .map(|versions| (versions.new_source.path, versions.old))
         .collect();
     let stashed = backend.stash(worktree, Trusted, "Stashed by the contract");
     if !as_ruled(stashed, before.can_stash(), "stashing") {
@@ -89,15 +88,10 @@ pub(super) fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
     let unchanged = backend.discard(worktree, Trusted, &["no/such/file".into()], "Nothing");
     assert!(unchanged.is_err(), "discarded a file with no change");
     for file in &before.uncommitted {
-        let key = FileKey {
-            source: Source::Uncommitted,
-            path: file.path.clone(),
-        };
-        let renamed_from = file.renamed_from.as_deref();
-        let versions = backend.versions(worktree, Trusted, &key, renamed_from);
-        let committed = match renamed_from {
+        let was = versions(backend, worktree, &Source::Uncommitted, &[file.into()]);
+        let committed = match &file.renamed_from {
             Some(_) => Version::Missing,
-            None => versions.unwrap().old,
+            None => was[0].old.clone(),
         };
         let pathspecs: Vec<_> = (file.renamed_from.iter().cloned())
             .chain([file.path.clone()])

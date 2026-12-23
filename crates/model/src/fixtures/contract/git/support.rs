@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::SharedString;
 
 use crate::{
-    Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileStatus, FileVersions,
+    ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileStatus, FileVersions,
     GitBackend, InProgress, Source, Staging, Tracking, Trust, Version, WorktreeFiles,
 };
 use Trust::Trusted;
@@ -79,21 +79,42 @@ pub(super) fn branch_upstream(backend: &dyn GitBackend, worktree: &Path) -> Opti
     branch.expect("the branch is listed").upstream
 }
 
-/// Both versions of `file`, checked against its status: a new file has no old version, a deleted
-/// one has no new version, and a renamed one's old version is at `renamed_from`, not its new path.
+/// Both versions of each of `files`, read together.
+pub(super) fn versions(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    source: &Source,
+    files: &[ChangedFile],
+) -> Vec<FileVersions> {
+    let read = backend.versions(worktree, Trusted, source, files).unwrap();
+    assert_eq!(read.len(), files.len(), "one result for each file");
+    read.into_iter().map(Result::unwrap).collect()
+}
+
+/// Both versions of each of `files`, read together and checked against their status.
 pub(super) fn checked_versions(
     backend: &dyn GitBackend,
     worktree: &Path,
     source: Source,
+    files: &[FileChange],
+) -> Vec<FileVersions> {
+    let changed: Vec<_> = files.iter().map(ChangedFile::from).collect();
+    let read = versions(backend, worktree, &source, &changed);
+    for (file, read) in files.iter().zip(&read) {
+        check_versions(backend, worktree, &source, file, read);
+    }
+    read
+}
+
+/// Checks `versions` against the status of `file`: a new file has no old version, a deleted one
+/// has no new version, and a renamed one's old version is at `renamed_from`, not its new path.
+fn check_versions(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    source: &Source,
     file: &FileChange,
-) -> FileVersions {
-    let key = FileKey {
-        source,
-        path: file.path.clone(),
-    };
-    let versions = backend
-        .versions(worktree, Trusted, &key, file.renamed_from.as_deref())
-        .unwrap();
+    versions: &FileVersions,
+) {
     let path = file.path.display();
     assert_eq!(
         versions.old_source.path,
@@ -101,7 +122,7 @@ pub(super) fn checked_versions(
     );
     assert_eq!(versions.new_source.path, file.path);
     assert!(matches!(versions.old_source.origin, FileOrigin::Commit(_)));
-    match &key.source {
+    match source {
         Source::Uncommitted => assert_eq!(versions.new_source.origin, FileOrigin::Worktree),
         Source::Commit(sha) => assert_eq!(
             versions.new_source.origin,
@@ -122,16 +143,19 @@ pub(super) fn checked_versions(
                 Version::Missing,
                 "{path} has no old version at its old path"
             );
-            let at_new_path = backend.versions(worktree, Trusted, &key, None).unwrap();
+            let at_new_path = ChangedFile {
+                path: file.path.clone(),
+                renamed_from: None,
+            };
+            let at_new_path = self::versions(backend, worktree, source, &[at_new_path]);
             assert_eq!(
-                at_new_path.old,
+                at_new_path[0].old,
                 Version::Missing,
                 "{path} has an old version at its new path"
             );
         }
         FileStatus::Modified | FileStatus::Conflicted => {}
     }
-    versions
 }
 
 /// Checks that `result` went ahead exactly when the changes' rule `allowed` it, and says whether

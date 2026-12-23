@@ -53,8 +53,8 @@ pub use document::{
 pub use emulator::Emulator;
 pub(crate) use generation::Ticket;
 pub use git::{
-    Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts, Reconcile, Repository,
-    Restore, Restored, remote_key,
+    ChangedFile, Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts,
+    Reconcile, Repository, Restore, Restored, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
 pub use language::{Comment, LanguageHint, TokenRole, TokenSpan, highlight};

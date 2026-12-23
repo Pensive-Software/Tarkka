@@ -21,9 +21,8 @@ pub(super) fn commit_versions_match_the_changes(backend: &dyn GitBackend, worktr
         "a commit that deletes a file",
     );
     for commit in &commits {
-        for file in commit.files.iter() {
-            checked_versions(backend, worktree, Source::Commit(commit.sha.clone()), file);
-        }
+        let source = Source::Commit(commit.sha.clone());
+        checked_versions(backend, worktree, source, &commit.files);
     }
 }
 

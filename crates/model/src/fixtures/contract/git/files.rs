@@ -1,6 +1,6 @@
 //! Checks that files are written, created and listed as they are on disk.
 
-use std::path::Path;
+use std::{path::Path, slice};
 
 use crate::{FileStatus, GitBackend, Source, TomlFile, Trust, Version};
 use Trust::Trusted;
@@ -27,8 +27,8 @@ pub(super) fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, wor
         "a new file",
     );
     find(&uncommitted, &[FileStatus::Deleted], "a deleted file");
-    for file in &uncommitted {
-        let versions = checked_versions(backend, worktree, Source::Uncommitted, file);
+    let versions = checked_versions(backend, worktree, Source::Uncommitted, &uncommitted);
+    for (file, versions) in uncommitted.iter().zip(versions) {
         let on_disk = backend.read_file(worktree, &file.path).unwrap();
         let path = file.path.display();
         assert_eq!(versions.new, on_disk, "{path}'s new version isn't on disk");
@@ -77,7 +77,12 @@ pub(super) fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, wo
     let created = uncommitted.iter().find(|file| file.path == path);
     let created = created.expect("the created file is uncommitted");
     assert_eq!(created.status(), FileStatus::Untracked);
-    checked_versions(backend, worktree, Source::Uncommitted, created);
+    checked_versions(
+        backend,
+        worktree,
+        Source::Uncommitted,
+        slice::from_ref(created),
+    );
 
     let modified = find(&uncommitted, &[FileStatus::Modified], "a modified file");
     let text = backend.read_file(worktree, &modified.path).unwrap();

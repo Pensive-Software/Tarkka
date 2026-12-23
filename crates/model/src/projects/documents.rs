@@ -4,6 +4,7 @@
 //! edits that aren't saved or a save to finish. Otherwise it closes, and leaves its language server.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -16,7 +17,10 @@ use futures::{
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task, WeakEntity};
 
 use super::{Projects, WorktreeState};
-use crate::{Document, DocumentEvent, FileKey, FileVersions, Load, Source, document::Contents};
+use crate::{
+    ChangedFile, Document, DocumentEvent, FileKey, FileVersions, Load, Notice, Notices, Origin,
+    Source, document::Contents,
+};
 
 /// A file [`Projects::open_document`] has read. Holding it keeps its document open.
 #[derive(Clone)]
@@ -145,12 +149,13 @@ impl Projects {
             }
             None => {}
         }
-        let read = self.read_versions(&worktree, &key, cx);
+        let read = self.read_versions(&worktree, &key.source, vec![key.path.clone()], cx);
         let opening = cx
             .spawn({
                 let (worktree, key) = (worktree.clone(), key.clone());
                 async move |this, cx| {
-                    let contents = match read.await {
+                    let versions = read.await.and_then(|mut versions| versions.remove(0));
+                    let contents = match versions {
                         Ok(versions) => Ok(cx
                             .background_executor()
                             .spawn(async move { Contents::new(versions) })
@@ -216,27 +221,50 @@ impl Projects {
         cx.notify();
     }
 
-    /// Both versions of the file `key` names, following a rename in the changes list.
+    /// Both versions of each file at `paths` in `source`, following renames in the changes list.
+    /// Those that can't be read are reported together.
     fn read_versions(
         &self,
         worktree: &Path,
-        key: &FileKey,
+        source: &Source,
+        paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
-    ) -> Task<Result<FileVersions>> {
-        let renamed_from = self
-            .changes(worktree, cx)
-            .and_then(|changes| changes.find(key))
-            .and_then(|file| file.renamed_from.clone());
-        let key = key.clone();
-        let title = format!("Couldn't open {}", key.path.display());
-        self.call_git(
+    ) -> Task<Result<Vec<Result<FileVersions>>>> {
+        let changes = self.changes(worktree, cx);
+        let files: Vec<_> = (paths.iter())
+            .map(|path| {
+                let key = FileKey {
+                    source: source.clone(),
+                    path: path.clone(),
+                };
+                match changes.and_then(|changes| changes.find(&key)) {
+                    Some(change) => change.into(),
+                    None => ChangedFile {
+                        path: key.path,
+                        renamed_from: None,
+                    },
+                }
+            })
+            .collect();
+        let source = source.clone();
+        let read = self.call_git(
             worktree,
-            title,
-            move |git, worktree, trust| {
-                git.versions(worktree, trust, &key, renamed_from.as_deref())
-            },
+            couldnt_open(&paths),
+            move |git, worktree, trust| git.versions(worktree, trust, &source, &files),
             cx,
-        )
+        );
+        cx.spawn(async move |_, cx| {
+            let versions = read.await?;
+            let failed = paths.iter().zip(&versions);
+            let (failed, errors): (Vec<_>, Vec<_>) = failed
+                .filter_map(|(path, version)| Some((path, version.as_ref().err()?)))
+                .unzip();
+            if let Some(error) = errors.first() {
+                let notice = Notice::failed(couldnt_open(&failed), Origin::Git, error);
+                cx.update(|cx| Notices::post(notice, cx));
+            }
+            Ok(versions)
+        })
     }
 
     /// Reads each open file in `worktree` from a source `which` picks again, for its document to
@@ -250,34 +278,50 @@ impl Projects {
         let Some(state) = self.read_worktree(worktree, cx) else {
             return Task::ready(());
         };
-        let open: Vec<_> = (state.open_documents())
-            .filter(|(key, _)| which(&key.source))
-            .map(|(key, document)| (key.clone(), document))
-            .collect();
-        let refreshes = open.into_iter().map(|(key, document)| {
-            let stamp = document.update(cx, |document, _| document.start_refresh());
-            let document = document.downgrade();
-            let read = self.read_versions(worktree, &key, cx);
+        let mut open: HashMap<Source, Vec<_>> = HashMap::new();
+        for (key, document) in state.open_documents().filter(|(key, _)| which(&key.source)) {
+            let files = open.entry(key.source.clone()).or_default();
+            files.push((key.path.clone(), document));
+        }
+        let refreshes = open.into_iter().map(|(source, files)| {
+            let (paths, documents): (Vec<_>, Vec<_>) = files
+                .into_iter()
+                .map(|(path, document)| {
+                    let stamp = document.update(cx, |document, _| document.start_refresh());
+                    (path, (stamp, document.downgrade()))
+                })
+                .unzip();
+            let read = self.read_versions(worktree, &source, paths, cx);
             let worktree = worktree.to_path_buf();
             cx.spawn(async move |this, cx| {
                 let Ok(versions) = read.await else {
                     return;
                 };
-                let Some(document) = document.upgrade() else {
-                    return;
-                };
-                document.update(cx, |document, cx| document.refresh(stamp, versions, cx));
-                // A file that's back on disk is analyzed again.
-                this.update(cx, |this, cx| {
-                    this.attach_language_server(&worktree, &document, cx)
-                })
-                .ok();
+                for ((stamp, document), versions) in documents.into_iter().zip(versions) {
+                    let (Some(document), Ok(versions)) = (document.upgrade(), versions) else {
+                        continue;
+                    };
+                    document.update(cx, |document, cx| document.refresh(stamp, versions, cx));
+                    // A file that's back on disk is analyzed again.
+                    this.update(cx, |this, cx| {
+                        this.attach_language_server(&worktree, &document, cx)
+                    })
+                    .ok();
+                }
             })
         });
         let refreshes = future::join_all(refreshes.collect::<Vec<_>>());
         cx.spawn(async move |_, _| {
             refreshes.await;
         })
+    }
+}
+
+/// What a notice says when the files at `paths` can't be read.
+fn couldnt_open(paths: &[impl AsRef<Path>]) -> String {
+    match paths {
+        [path] => format!("Couldn't open {}", path.as_ref().display()),
+        paths => format!("Couldn't open {} files", paths.len()),
     }
 }
 

@@ -69,11 +69,7 @@ fn every_sample_project_has_changes_with_versions() {
             commit.files.iter().map(move |file| (source.clone(), file))
         });
         for (source, file) in uncommitted.chain(committed) {
-            let key = FileKey {
-                source,
-                path: file.path.clone(),
-            };
-            git.versions(&root, Trust::Trusted, &key, file.renamed_from.as_deref())
+            git.file_versions(&root, Trust::Trusted, &source, &file.into())
                 .unwrap();
         }
     }
@@ -95,12 +91,12 @@ fn every_file_read_is_listed_but_the_editor_samples() {
                 let place = format!("{} in {}", path.display(), worktree.display());
                 let read = git.read_file(&worktree, &path).unwrap();
                 assert!(read == Version::Missing || may_read(&path), "read {place}");
-                let key = FileKey {
-                    source: Source::Uncommitted,
+                let file = ChangedFile {
                     path: path.clone(),
+                    renamed_from: None,
                 };
                 if let Ok(FileVersions { new, .. }) =
-                    git.versions(&worktree, Trust::Trusted, &key, None)
+                    git.file_versions(&worktree, Trust::Trusted, &Source::Uncommitted, &file)
                 {
                     assert!(
                         new == Version::Missing || may_read(&path),

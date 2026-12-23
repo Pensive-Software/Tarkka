@@ -1,13 +1,9 @@
-//! A worktree's uncommitted files, its branch's commits and the repository's stashes, and the two
-//! versions of one file.
+//! A worktree's uncommitted files, its branch's commits and the repository's stashes.
 
-use std::{collections::HashSet, ffi::OsString, fs, io, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
-use anyhow::{Context as _, Result};
-use model::{
-    Base, Changes, Commit, Earlier, FileChange, FileKey, FileOrigin, FileSource, FileStatus,
-    FileVersions, Source, Upstream, Version,
-};
+use anyhow::Result;
+use model::{Base, Changes, Commit, Earlier, FileChange, FileStatus, Upstream, Version};
 
 use crate::{command::Runner, merge, parse, stash};
 
@@ -255,108 +251,10 @@ fn base_refs(cli: &Runner<'_>, remote: &str, name: &str) -> Option<(String, Vec<
 }
 
 /// `reference` if it exists.
-fn resolve(cli: &Runner<'_>, reference: &str) -> Option<String> {
+pub(crate) fn resolve(cli: &Runner<'_>, reference: &str) -> Option<String> {
     cli.git(&["rev-parse", "-q", "--verify", reference])
         .is_ok()
         .then(|| reference.to_owned())
-}
-
-pub(crate) fn versions(
-    cli: &Runner<'_>,
-    key: &FileKey,
-    renamed_from: Option<&Path>,
-) -> Result<FileVersions> {
-    let old_path = renamed_from.unwrap_or(&key.path);
-    let (old_revision, new_revision) = match &key.source {
-        Source::Uncommitted => ("HEAD".to_owned(), None),
-        Source::Commit(sha) => (format!("{sha}^"), Some(sha.as_ref())),
-    };
-    let (old, old_origin) = committed_version(cli, &old_revision, old_path)?;
-    let (new, new_origin) = match new_revision {
-        Some(revision) => committed_version(cli, revision, &key.path)?,
-        None => (read_file(cli.dir(), &key.path)?, FileOrigin::Worktree),
-    };
-    Ok(FileVersions {
-        old,
-        new,
-        old_source: FileSource {
-            path: old_path.to_path_buf(),
-            origin: old_origin,
-        },
-        new_source: FileSource {
-            path: key.path.clone(),
-            origin: new_origin,
-        },
-    })
-}
-
-fn committed_version(
-    cli: &Runner<'_>,
-    revision: &str,
-    path: &Path,
-) -> Result<(Version, FileOrigin)> {
-    let resolved = match cli.git(&["rev-parse", "--verify", &format!("{revision}^{{commit}}")]) {
-        Ok(output) => String::from_utf8(output)?.trim().to_owned(),
-        Err(_) if resolve(cli, revision).is_none() => {
-            return Ok((Version::Missing, FileOrigin::Commit(None)));
-        }
-        Err(error) => return Err(error),
-    };
-    let version = blob(cli, &resolved, path)?;
-    Ok((version, FileOrigin::Commit(Some(resolved))))
-}
-
-/// The file at `path` in the worktree. A submodule or nested repository is a folder, with no text
-/// of its own, so it's missing.
-pub(crate) fn read_file(worktree: &Path, path: &Path) -> Result<Version> {
-    let full = worktree.join(path);
-    if full.is_dir() {
-        return Ok(Version::Missing);
-    }
-    match fs::read(full) {
-        Ok(bytes) => Ok(Version::from_bytes(bytes)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Version::Missing),
-        Err(error) => Err(error).with_context(|| format!("couldn't read {}", path.display())),
-    }
-}
-
-/// The file at `path` in commit `revision`, as checkout would write it, so its line endings
-/// match the worktree's. A submodule there is a commit, not a file, so it's missing, and so is
-/// every file in a revision that doesn't exist, such as HEAD before the first commit or the parent
-/// of a root commit.
-fn blob(cli: &Runner<'_>, revision: &str, path: &Path) -> Result<Version> {
-    let listed = match cli.git(&[
-        OsString::from("ls-tree"),
-        "-z".into(),
-        "--full-tree".into(),
-        "--format=%(objecttype) %(objectname)".into(),
-        revision.into(),
-        "--".into(),
-        path.into(),
-    ]) {
-        Ok(listed) => listed,
-        Err(_) if resolve(cli, revision).is_none() => return Ok(Version::Missing),
-        Err(error) => return Err(error),
-    };
-    // Nothing listed means the revision has no file at `path`.
-    let entry = listed.split(|&byte| byte == 0).next().unwrap_or_default();
-    let Some(id) = entry.strip_prefix(b"blob ") else {
-        return Ok(Version::Missing);
-    };
-    object(cli, &String::from_utf8_lossy(id), path)
-}
-
-/// The blob `id` names, as checking it out at `path` would write it.
-pub(crate) fn object(cli: &Runner<'_>, id: &str, path: &Path) -> Result<Version> {
-    let mut path_arg = OsString::from("--path=");
-    path_arg.push(path);
-    let content = cli.git(&[
-        OsString::from("cat-file"),
-        "--filters".into(),
-        path_arg,
-        id.into(),
-    ])?;
-    Ok(Version::from_bytes(content))
 }
 
 /// The lines of a command's output.
