@@ -1,9 +1,10 @@
 //! How a model reaches an I/O backend: each call runs off the UI thread, and a failure is reported
 //! to the notices before the model sees it.
 
-use std::{fmt::Debug, hash::Hash, sync::Arc};
+use std::{cell::RefCell, fmt::Debug, hash::Hash, rc::Rc, sync::Arc};
 
 use anyhow::Result;
+use futures::channel::oneshot;
 use gpui::{App, SharedString, Task};
 
 use crate::{Claims, Notice, Notices, Origin};
@@ -46,6 +47,27 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         self.report(failure.into(), running, cx)
     }
 
+    /// Runs `work` as [`Self::call`] does, once all that was given to `turns` before it is done.
+    pub(crate) fn call_in_turn<T: Send + 'static>(
+        &self,
+        failure: impl Into<Failure>,
+        turns: &Turns,
+        work: impl FnOnce(&B) -> Result<T> + Send + 'static,
+        cx: &mut App,
+    ) -> Task<Result<T>> {
+        let backend = self.backend.clone();
+        let (done, result) = oneshot::channel();
+        let mut last = turns.last.borrow_mut();
+        let before = last.take();
+        *last = Some(cx.background_executor().spawn(async move {
+            if let Some(before) = before {
+                before.await;
+            }
+            done.send(work(&backend)).ok();
+        }));
+        self.report(failure.into(), async move { result.await? }, cx)
+    }
+
     /// Calls `work`, which returns at once with what to wait for, such as an answer from a
     /// thread of the backend's own, and reports a failure as [`Self::call`] does.
     pub fn wait<T: 'static, F: Future<Output = Result<T>> + 'static>(
@@ -82,6 +104,23 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
             }
             result
         })
+    }
+}
+
+/// Calls to a backend that run one at a time, in the order they were made. They need nothing of
+/// the UI thread, so they still finish while the app quits.
+#[derive(Clone, Default)]
+pub(crate) struct Turns {
+    last: Rc<RefCell<Option<Task<()>>>>,
+}
+
+impl Turns {
+    /// Waits for all the calls there are once this is first polled.
+    pub async fn finish(self) {
+        let last = self.last.borrow_mut().take();
+        if let Some(last) = last {
+            last.await;
+        }
     }
 }
 

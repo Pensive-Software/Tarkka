@@ -1,0 +1,50 @@
+//! A `ReviewBackend` that keeps the reviews in memory instead of in files.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::SystemTime,
+};
+
+use anyhow::Result;
+
+use crate::{ReviewBackend, SavedReview, Source};
+
+#[derive(Debug, Default)]
+pub struct FakeReviews {
+    reviews: Mutex<HashMap<(PathBuf, Source), (SystemTime, SavedReview)>>,
+}
+
+impl ReviewBackend for FakeReviews {
+    fn read(&self, worktree: &Path, source: &Source) -> Result<Option<SavedReview>> {
+        let reviews = self.reviews.lock().unwrap();
+        let kept = reviews.get(&(worktree.to_path_buf(), source.clone()));
+        Ok(kept.map(|(_, review)| review.clone()))
+    }
+
+    fn write(
+        &self,
+        worktree: &Path,
+        source: &Source,
+        review: &SavedReview,
+        now: SystemTime,
+    ) -> Result<()> {
+        let mut reviews = self.reviews.lock().unwrap();
+        let of = (worktree.to_path_buf(), source.clone());
+        match review.is_empty() {
+            true => reviews.remove(&of),
+            false => reviews.insert(of, (now, review.clone())),
+        };
+        Ok(())
+    }
+
+    fn forget_read(&self, then: SystemTime) -> Result<()> {
+        let mut reviews = self.reviews.lock().unwrap();
+        reviews.retain(|_, (written, review)| *written >= then || !review.comments.is_empty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -8,6 +8,7 @@ mod fake_git;
 mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
+mod fake_reviews;
 pub mod pull_requests;
 pub mod reading;
 pub mod states;
@@ -18,6 +19,7 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
+pub use fake_reviews::FakeReviews;
 
 use std::{
     path::{Path, PathBuf},

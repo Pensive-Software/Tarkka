@@ -8,11 +8,10 @@ use std::{
 
 use anyhow::Result;
 use disk::replace_file;
-use etcetera::BaseStrategy;
 use model::{RecentBackend, RecentProject};
 use serde::{Deserialize, Serialize};
 
-use crate::FOLDER;
+use crate::state_folder;
 
 #[derive(Debug)]
 pub struct RecentFile {
@@ -20,12 +19,9 @@ pub struct RecentFile {
 }
 
 impl RecentFile {
-    /// In `~/.local/state/tarkka` on Linux and macOS, and `%APPDATA%\Tarkka` on Windows, which
-    /// has no state folder. `None` when there's no home folder.
+    /// In Tarkka's state folder. `None` when there's no home folder.
     pub fn find() -> Option<Self> {
-        let base = etcetera::choose_base_strategy().ok()?;
-        let folder = base.state_dir().unwrap_or_else(|| base.data_dir());
-        Some(Self::new(folder.join(FOLDER).join("recent.toml")))
+        Some(Self::new(state_folder()?.join("recent.toml")))
     }
 
     pub fn new(path: PathBuf) -> Self {

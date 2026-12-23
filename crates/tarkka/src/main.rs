@@ -31,6 +31,7 @@ fn main() {
         projects,
         paths,
         recent,
+        reviews,
         config,
         language_servers,
         pty,
@@ -89,6 +90,9 @@ fn main() {
             projects.update(cx, |projects, cx| {
                 projects.set_language_servers(language_servers, cx)
             });
+            if let Some(reviews) = reviews {
+                projects.update(cx, |projects, cx| projects.keep_reviews(reviews, cx));
+            }
             let opening = projects.update(cx, |projects, cx| projects.launch(recent, paths, cx));
             // The demo opens on its sample projects, which it already has.
             #[cfg(feature = "demo")]
