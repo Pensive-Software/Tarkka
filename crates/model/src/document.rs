@@ -197,6 +197,7 @@ impl Document {
         worktree: PathBuf,
         key: FileKey,
         contents: Contents,
+        languages: Arc<Registry>,
         git: Backend<dyn GitBackend>,
     ) -> Self {
         Self {
@@ -204,7 +205,7 @@ impl Document {
             key,
             base_file: contents.base_file,
             new_file: contents.new_file,
-            languages: Arc::new(Registry::default()),
+            languages,
             base: contents.base,
             on_disk: contents.on_disk,
             text: contents.text,

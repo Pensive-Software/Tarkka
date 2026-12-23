@@ -30,6 +30,8 @@ const CHANGE_HISTORY: usize = 64;
 
 #[derive(Default)]
 pub(super) struct DocumentSemantic {
+    /// Whether it should be in a server at all, which a file only being read doesn't need.
+    wanted: bool,
     attached: Option<Attached>,
     /// The server its project chose for each language a server analyzes, by canonical language
     /// ID, or `None` where it chose none. A language not listed uses the registry's.
@@ -199,9 +201,15 @@ impl<T: Follows> ViewportQueries<T> {
 }
 
 impl Document {
+    /// Lets a language server analyze it, for as long as it's open.
+    pub(crate) fn want_language_server(&mut self) {
+        self.semantic.wanted = true;
+    }
+
     /// The language server that should analyze this document, if one should.
     pub(crate) fn wanted_language_server(&self) -> Option<String> {
-        if self.key.source != Source::Uncommitted || !self.new_file.present {
+        if !self.semantic.wanted || self.key.source != Source::Uncommitted || !self.new_file.present
+        {
             return None;
         }
         let selection = self.source_snapshot(DocumentSide::New).language;

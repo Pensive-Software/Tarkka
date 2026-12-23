@@ -460,11 +460,16 @@ impl Changes {
 
     /// The file `key` names, in the uncommitted list or its commit.
     pub fn find(&self, key: &FileKey) -> Option<&FileChange> {
-        let files: &[FileChange] = match &key.source {
+        let mut files = self.files(&key.source).iter();
+        files.find(|file| file.path == key.path)
+    }
+
+    /// The uncommitted files, or a commit's. A commit that isn't listed has none.
+    pub fn files(&self, source: &Source) -> &[FileChange] {
+        match source {
             Source::Uncommitted => &self.uncommitted,
-            Source::Commit(sha) => &self.commit(sha)?.files,
-        };
-        files.iter().find(|file| file.path == key.path)
+            Source::Commit(sha) => self.commit(sha).map_or(&[], |commit| &commit.files),
+        }
     }
 }
 

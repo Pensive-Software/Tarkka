@@ -280,7 +280,13 @@ fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
     };
     let git: Arc<dyn GitBackend> = Arc::new(FakeGit::default());
     let git = Backend::new(git, Origin::Fixture);
-    let document = Document::new("~/Projects/ferry".into(), key, contents, git);
+    let document = Document::new(
+        "~/Projects/ferry".into(),
+        key,
+        contents,
+        Arc::default(),
+        git,
+    );
     let (added, removed) = document
         .diff()
         .changes

@@ -68,12 +68,9 @@ impl Projects {
                 .await;
             this.update(cx, |this, cx| {
                 let mut open = |contents| {
-                    cx.new(|cx| {
-                        let git = this.git.clone();
-                        let mut document =
-                            Document::new(worktree.clone(), key.clone(), contents, git);
-                        document.set_languages(this.languages.clone(), cx);
-                        document
+                    let (git, languages) = (this.git.clone(), this.languages.clone());
+                    cx.new(|_| {
+                        Document::new(worktree.clone(), key.clone(), contents, languages, git)
                     })
                 };
                 Some(ConflictDocuments {

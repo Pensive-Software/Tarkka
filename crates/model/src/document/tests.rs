@@ -80,6 +80,7 @@ fn sample_with_source(
                 path: PATH.into(),
             },
             contents,
+            Arc::default(),
             Backend::new(git.clone(), Origin::Git),
         )
     });
@@ -125,6 +126,7 @@ fn missing_sides_retain_paths_and_committed_documents_stay_read_only(cx: &mut Te
                         path: "file.ts".into(),
                     },
                     Contents::new(versions).unwrap(),
+                    Arc::default(),
                     Backend::new(Arc::new(FakeGit::default()), Origin::Git),
                 )
             });
@@ -157,6 +159,7 @@ fn syntax_uses_both_languages_in_a_cross_extension_rename(cx: &mut TestAppContex
                 path: "new.ts".into(),
             },
             Contents::new(versions).unwrap(),
+            Arc::default(),
             Backend::new(Arc::new(FakeGit::default()), Origin::Git),
         )
     });
