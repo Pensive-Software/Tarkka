@@ -65,12 +65,44 @@ impl Project {
     }
 }
 
+/// What a worktree has checked out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Head {
+    Branch(SharedString),
+    /// No branch until the rebase of this one ends, which moves it.
+    Rebasing(SharedString),
+    /// No branch, only the commit with this SHA.
+    Detached(SharedString),
+}
+
+impl Head {
+    /// The branch checked out.
+    pub fn branch(&self) -> Option<&SharedString> {
+        match self {
+            Self::Branch(branch) => Some(branch),
+            Self::Rebasing(_) | Self::Detached(_) => None,
+        }
+    }
+
+    /// The branch Git lets no other worktree check out: the one checked out, or being rebased.
+    pub fn held(&self) -> Option<&SharedString> {
+        match self {
+            Self::Branch(branch) | Self::Rebasing(branch) => Some(branch),
+            Self::Detached(_) => None,
+        }
+    }
+
+    /// What the worktree goes by in a list.
+    pub fn name(&self) -> SharedString {
+        self.held().cloned().unwrap_or_else(|| "detached".into())
+    }
+}
+
 /// A checkout of a repository.
 #[derive(Clone, Debug)]
 pub struct Worktree {
     pub path: PathBuf,
-    /// The checked-out branch, or `None` when the head is detached.
-    pub branch: Option<SharedString>,
+    pub head: Head,
     /// The later of the branch's newest commit and the newest uncommitted change.
     pub last_change: SystemTime,
     /// How many files have uncommitted changes, untracked ones too.
@@ -516,13 +548,13 @@ impl Projects {
     /// The branch checked out in the project's worktree at `worktree`, or none when its head is
     /// detached.
     pub fn branch(&self, id: ProjectId, worktree: &Path) -> Option<&SharedString> {
-        self.project(id)?
-            .repository
-            .worktrees
-            .iter()
-            .find(|it| it.path == worktree)?
-            .branch
-            .as_ref()
+        self.head(id, worktree)?.branch()
+    }
+
+    /// What the project's worktree at `worktree` has checked out.
+    pub fn head(&self, id: ProjectId, worktree: &Path) -> Option<&Head> {
+        let mut worktrees = self.project(id)?.repository.worktrees.iter();
+        Some(&worktrees.find(|it| it.path == worktree)?.head)
     }
 
     /// Every worktree and branch, newest change first.
@@ -537,7 +569,7 @@ impl Projects {
             } = &project.repository;
             work.extend(worktrees.iter().map(|worktree| Work {
                 project: project.id,
-                name: worktree.branch.clone().unwrap_or_else(|| "detached".into()),
+                name: worktree.head.name(),
                 kind: if &worktree.path == root {
                     WorkKind::Main
                 } else {

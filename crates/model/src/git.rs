@@ -392,10 +392,10 @@ impl Repository {
             .unwrap_or(&self.root)
     }
 
-    /// The worktree with the branch `name` checked out, if any.
+    /// The worktree that keeps the branch `name` from being checked out elsewhere, if any.
     pub fn checked_out(&self, name: &str) -> Option<&Path> {
         let mut worktrees = self.worktrees.iter();
-        let holding = worktrees.find(|worktree| worktree.branch.as_deref() == Some(name));
+        let holding = worktrees.find(|it| it.head.held().is_some_and(|held| held == name));
         holding.map(|worktree| worktree.path.as_path())
     }
 

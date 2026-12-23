@@ -6,7 +6,7 @@ use gpui::SharedString;
 
 use crate::{
     ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileStatus, FileVersions,
-    GitBackend, InProgress, Source, Staging, Tracking, Trust, Version, WorktreeFiles,
+    GitBackend, Head, InProgress, Source, Staging, Tracking, Trust, Version, WorktreeFiles,
 };
 use Trust::Trusted;
 
@@ -14,7 +14,7 @@ use Trust::Trusted;
 /// worktree's changes and files.
 #[derive(Debug, PartialEq)]
 pub(super) struct Snapshot {
-    worktrees: Vec<(PathBuf, Option<SharedString>)>,
+    worktrees: Vec<(PathBuf, Head)>,
     branches: Vec<SharedString>,
     remote_branches: Vec<String>,
     pub(super) uncommitted: Vec<(PathBuf, FileStatus, Staging, Version)>,
@@ -33,7 +33,7 @@ impl Snapshot {
         let shas = |commits: Vec<Commit>| commits.into_iter().map(|it| it.sha).collect();
         Self {
             worktrees: (repository.worktrees.iter())
-                .map(|it| (it.path.clone(), it.branch.clone()))
+                .map(|it| (it.path.clone(), it.head.clone()))
                 .collect(),
             branches: repository.branches.into_iter().map(|it| it.name).collect(),
             remote_branches: (repository.remote_branches.iter())
@@ -72,7 +72,7 @@ pub(super) fn branch_upstream(backend: &dyn GitBackend, worktree: &Path) -> Opti
     let repository = backend.repository(worktree, Trusted).unwrap();
     let mut worktrees = repository.worktrees.iter();
     let here = worktrees.find(|it| resolved(&it.path) == resolved(worktree));
-    let name = here.and_then(|it| it.branch.clone());
+    let name = here.and_then(|it| it.head.branch().cloned());
     let name = name.expect("the worktree is on a branch");
     let mut branches = repository.branches.into_iter();
     let branch = branches.find(|it| it.name == name);

@@ -5,7 +5,7 @@ use std::{ops::Range, path::PathBuf};
 
 use components::{IconName, KeyHint, PaletteEntry, TrailingText};
 use gpui::SharedString;
-use model::{Branch, Checkout, Project, ProjectId, Worktree};
+use model::{Branch, Checkout, Head, Project, ProjectId, Worktree};
 
 use super::{
     Action, Confirm, ConfirmSecondary, CreateBranch, DeleteRow,
@@ -19,6 +19,7 @@ use crate::age::age;
 pub(super) struct ListedWorktree<'a> {
     project: &'a Project,
     worktree: &'a Worktree,
+    name: SharedString,
     path: SharedString,
     /// Deleted, and folding shut.
     leaving: bool,
@@ -26,16 +27,16 @@ pub(super) struct ListedWorktree<'a> {
 
 impl ListedWorktree<'_> {
     pub fn label(&self) -> &str {
-        self.worktree.branch.as_deref().unwrap_or("detached")
+        &self.name
     }
 
     pub fn path(&self) -> &str {
         &self.path
     }
 
-    /// Enter shows the worktree, as it does in every list. Its marks say what deleting it would
-    /// cost: its uncommitted files, the commits only its detached head has, what its upstream
-    /// lacks, and whether the base has it all.
+    /// Enter shows the worktree, as it does in every list. Its marks say whether a rebase is left
+    /// to finish, and what deleting it would cost: its uncommitted files, the commits only its
+    /// detached head has, what its upstream lacks, and whether the base has it all.
     pub fn item(self, query: &Query, matches: Vec<Range<usize>>) -> Item {
         let (project, worktree) = (self.project.id, self.worktree);
         let main = worktree.path == self.project.repository.root;
@@ -53,7 +54,7 @@ impl ListedWorktree<'_> {
             false => self.marks(query),
         };
         let leaving = format!("leaving-{}", self.path);
-        let entry = PaletteEntry::new(self.label().to_owned())
+        let entry = PaletteEntry::new(self.name)
             .icon(icon)
             .code()
             .matches(matches)
@@ -77,6 +78,8 @@ impl ListedWorktree<'_> {
     }
 
     fn marks(&self, query: &Query) -> Vec<TrailingText> {
+        let rebasing = matches!(self.worktree.head, Head::Rebasing(_));
+        let rebasing = rebasing.then(|| TrailingText::new("Rebasing"));
         let uncommitted = (self.worktree.uncommitted > 0).then(|| {
             TrailingText::new(format!("{} uncommitted", self.worktree.uncommitted))
                 .color(|colors| colors.diff_modified)
@@ -88,13 +91,14 @@ impl ListedWorktree<'_> {
         };
         let only_here = only_here
             .map(|only_here| TrailingText::new(only_here).color(|colors| colors.diff_modified));
-        let name = self.worktree.branch.as_ref();
+        let name = self.worktree.head.branch();
         let mut branches = self.project.repository.branches.iter();
         let branch = name.and_then(|name| branches.find(|it| &it.name == name));
         let upstream = branch.map(|branch| upstream_marks(query, self.project.id, branch));
         let merged = name.and_then(|name| merged_mark(query, self.project.id, name));
-        uncommitted
+        rebasing
             .into_iter()
+            .chain(uncommitted)
             .chain(only_here)
             .chain(upstream.into_iter().flatten())
             .chain(merged)
@@ -236,6 +240,7 @@ fn worktrees<'a>(query: &Query<'a>, project: &'a Project) -> Vec<ListedWorktree<
         .map(|(worktree, leaving)| ListedWorktree {
             project,
             worktree,
+            name: worktree.head.name(),
             path: query.desktop.shown(&worktree.path),
             leaving,
         });

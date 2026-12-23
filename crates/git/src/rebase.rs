@@ -1,6 +1,9 @@
 //! Goes on with or aborts a rebase left to finish, and reads how far one got.
 
-use std::fs;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use model::{Merged, Rebasing, short_sha};
@@ -25,18 +28,17 @@ pub(crate) fn abort(cli: &Runner<'_>) -> Result<()> {
     cli.git(&["rebase", "--abort"]).map(drop)
 }
 
-/// The rebase left to finish in the worktree, if any, from the folder Git keeps its state in.
+/// The branch that the rebase left to finish in the worktree moves once it ends. `None` with no
+/// rebase, and for one that began on a detached head.
+pub(crate) fn branch(cli: &Runner<'_>) -> Option<String> {
+    let name = read(&folder(cli)?, "head-name")?;
+    name.strip_prefix("refs/heads/").map(str::to_owned)
+}
+
+/// The rebase left to finish in the worktree, if any.
 pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
-    let folder = text(&cli.git(&["rev-parse", "--git-path", "rebase-merge"]).ok()?);
-    let folder = cli.dir().join(folder);
-    let read = |name: &str| {
-        Some(
-            fs::read_to_string(folder.join(name))
-                .ok()?
-                .trim()
-                .to_owned(),
-        )
-    };
+    let folder = folder(cli)?;
+    let read = |name| read(&folder, name);
     let step = read("msgnum")?.parse().ok()?;
     let total = read("end")?.parse().ok()?;
     let onto = read("onto")?;
@@ -47,6 +49,17 @@ pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
         total,
         message: message(&read("message").unwrap_or_default()).into(),
     })
+}
+
+/// Where Git keeps the state of a rebase in the worktree, whether or not one is left to finish.
+fn folder(cli: &Runner<'_>) -> Option<PathBuf> {
+    let folder = cli.git(&["rev-parse", "--git-path", "rebase-merge"]).ok()?;
+    Some(cli.dir().join(text(&folder)))
+}
+
+fn read(folder: &Path, name: &str) -> Option<String> {
+    let read = fs::read_to_string(folder.join(name)).ok()?;
+    Some(read.trim().to_owned())
 }
 
 /// What the commit `sha` goes by: a remote branch there, or else a local one, or else its short

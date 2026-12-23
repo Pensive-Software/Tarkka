@@ -48,6 +48,20 @@ fn ctrl_enter_commits_whats_staged_and_clears_the_message(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn enter_starts_a_description_under_the_title(cx: &mut TestAppContext) {
+    let (app, mut window) = changes_panel(TARKKA, cx);
+    write_message(&mut window, "A title");
+    window.press(Key::Confirm);
+    window.press(Key::Confirm);
+    window.type_text("Its description");
+    window.press(Key::Commit);
+
+    let commit = newest(&app, TARKKA_ROOT);
+    assert_eq!(commit.title, "A title");
+    assert_eq!(commit.description.as_deref(), Some("Its description"));
+}
+
+#[gpui::test]
 fn ctrl_enter_with_another_panel_shown_says_what_it_needs_in_the_changes_panel(
     cx: &mut TestAppContext,
 ) {
@@ -70,19 +84,20 @@ fn ctrl_enter_without_a_message_commits_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn amending_retitles_the_newest_commit_and_undo_puts_it_back(cx: &mut TestAppContext) {
+fn amending_edits_the_newest_commits_message_and_undo_puts_it_back(cx: &mut TestAppContext) {
     let (app, mut window) = changes_panel(TARKKA, cx);
     let old = newest(&app, TARKKA_ROOT);
     assert!(old.description.is_some(), "the sample has no description");
     on_newest(&mut window, &old, "Amend commit…");
-    assert!(window.shows(&format!("commit-message:{}", old.title)));
+    assert!(window.shows(&format!("commit-message:{}", old.message())));
     assert!(window.shows("amending"));
 
-    write_message(&mut window, "A better title");
+    // The cursor starts at the end of the title.
+    window.type_text("!");
     window.press(Key::Commit);
     let amended = newest(&app, TARKKA_ROOT);
     assert_ne!(amended.sha, old.sha);
-    assert_eq!(amended.title, "A better title");
+    assert_eq!(amended.title, format!("{}!", old.title));
     assert_eq!(amended.description, old.description);
     assert!(window.shows("commit-message:"));
     assert!(!window.shows("amending"));
@@ -114,7 +129,7 @@ fn an_undone_commit_is_made_again_as_it_was_by_committing(cx: &mut TestAppContex
     let old = newest(&app, TARKKA_ROOT);
     on_newest(&mut window, &old, "Undo commit");
     assert_ne!(newest(&app, TARKKA_ROOT).sha, old.sha);
-    assert!(window.shows(&format!("commit-message:{}", old.title)));
+    assert!(window.shows(&format!("commit-message:{}", old.message())));
 
     window.press(Key::Commit);
     let again = newest(&app, TARKKA_ROOT);

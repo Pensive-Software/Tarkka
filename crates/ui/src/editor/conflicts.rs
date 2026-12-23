@@ -353,9 +353,10 @@ impl Editor {
     }
 
     /// Finds the conflicts that show as their sides in the text as it is now: a conflicted
-    /// file's, outside Plain mode.
+    /// file's, in the three panes whatever the mode, and inline outside Plain mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
-        let shown = self.conflicts.conflicted() && self.mode != Mode::Plain && self.editable(cx);
+        let inline = self.conflicts.conflicted() && self.mode != Mode::Plain && self.editable(cx);
+        let shown = inline || self.wants_panes(cx);
         self.conflicts.find(self.text(cx).filter(|_| shown));
     }
 

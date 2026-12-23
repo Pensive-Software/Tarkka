@@ -11,7 +11,7 @@ use gpui::SharedString;
 
 use crate::{
     Base, ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileSource, FileStatus,
-    FileVersions, InProgress, LineDiff, Source, Tracking, Upstream, Version,
+    FileVersions, Head, InProgress, LineDiff, Source, Tracking, Upstream, Version,
 };
 
 /// Each file's contents, by its path.
@@ -86,6 +86,17 @@ impl FakeWorktree {
                 .collect(),
             in_progress: self.in_progress.clone(),
             stashes: Vec::new(),
+        }
+    }
+
+    /// What's checked out once what happened here is counted: `head` without the commits made
+    /// since, and the branch that's still there while a rebase of it is left to finish.
+    pub fn head_now(&self, head: &Head) -> Head {
+        let rebasing = matches!(self.in_progress, Some(InProgress::Rebase(_)));
+        match (head, self.commits.first()) {
+            (Head::Branch(branch), _) if rebasing => Head::Rebasing(branch.clone()),
+            (Head::Detached(_), Some(newest)) => Head::Detached(newest.commit.sha.clone()),
+            _ => head.clone(),
         }
     }
 

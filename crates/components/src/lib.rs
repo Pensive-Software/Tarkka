@@ -164,7 +164,7 @@ pub use tab_strip::TabStrip;
 pub use tag::Tag;
 pub use terminal_button::{TerminalAction, TerminalButton, TerminalChoice};
 pub use timeline_row::{TimelineLine, TimelineNode, TimelineRow};
-pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarProject};
+pub use title_bar::{TitleBar, TitleBarCrumb, TitleBarHead, TitleBarProject};
 pub use toast::Toast;
 pub use toggle::Toggle;
 pub use tone::Tone;

@@ -20,11 +20,11 @@ impl Laid {
     pub fn new(
         text: SharedString,
         runs: &[TextRun],
+        font_size: Pixels,
+        line_height: Pixels,
         width: Option<Pixels>,
         window: &Window,
     ) -> Self {
-        let line_height = window.line_height();
-        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let shaped = window
             .text_system()
             .shape_text(text.clone(), font_size, runs, width, None)

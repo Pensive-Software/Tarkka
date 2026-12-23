@@ -1,5 +1,5 @@
 //! Follows the files as they change, come, go and are renamed, and leaves the rest of the page as
-//! it was: where the reader is, what they've read and what they've written.
+//! it was: where the reader is and what they've written.
 
 use std::collections::{HashMap, HashSet};
 
@@ -164,8 +164,6 @@ impl ReadingView {
         if current_changed && self.picked_by == PickedBy::Page && self.writing.is_none() {
             self.pick_change(self.current);
         }
-        // The new lines on screen wait their turn to count as read.
-        self.reading = None;
     }
 
     /// Puts `files` on the page, each keeping what's known of the one it was.

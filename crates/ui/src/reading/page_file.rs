@@ -9,7 +9,6 @@ use model::{DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace,
 use super::{
     ReadingView,
     lines::{Body, NoLines, diff_line},
-    progress::Progress,
     texts::{Moves, Texts},
 };
 use crate::editor;
@@ -38,7 +37,6 @@ pub(super) struct PageFile {
     /// What `body` was laid out from. Kept while something blocks the file, to find its lines
     /// again after.
     pub texts: Option<Texts>,
-    pub progress: Progress,
     /// Lays the file out again when its document's lines change.
     _follows: Option<Subscription>,
 }
@@ -52,16 +50,14 @@ impl PageFile {
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             texts: None,
-            progress: Progress::default(),
         };
         file.texts = file.read_texts(cx);
         file.update_body(cx);
-        file.progress = Progress::new(file.body.changed());
         file
     }
 
-    /// Takes `file` in place of the one it had and lays its lines out again if they're others,
-    /// none of which are read then. Gives where they went.
+    /// Takes `file` in place of the one it had and lays its lines out again if they're others.
+    /// Gives where they went.
     pub fn update(&mut self, file: ReadFile, cx: &mut Context<ReadingView>) -> Option<Moves> {
         let was = std::mem::replace(&mut self.file, file);
         if self.file.document != was.document {
@@ -77,9 +73,8 @@ impl PageFile {
             return None;
         }
         let texts = self.read_texts(cx);
-        let same_texts = self.texts == texts;
         let moves = match (self.texts.clone(), &texts) {
-            (Some(from), Some(to)) if !same_texts => Moves::new(from, to.clone()),
+            (Some(from), Some(to)) if from != *to => Moves::new(from, to.clone()),
             _ => Moves::default(),
         };
         self.texts = texts.or(self.texts.take());
@@ -91,10 +86,6 @@ impl PageFile {
             *lines = near(lines.start)..near(lines.end.saturating_sub(1)) + 1;
         }
         self.update_body(cx);
-        let changed = self.body.changed();
-        if !same_texts || changed != self.progress.count().1 {
-            self.progress = Progress::new(changed);
-        }
         Some(moves)
     }
 

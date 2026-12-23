@@ -37,9 +37,19 @@ pub struct TitleBarProject {
     /// The letter on its tile.
     pub initial: SharedString,
     pub name: SharedString,
-    pub branch: Option<SharedString>,
+    /// What's checked out, once that's known.
+    pub head: Option<TitleBarHead>,
     /// How many worktrees it has. Past its main one, a button after the branch says so.
     pub worktrees: usize,
+}
+
+/// What the crumb after the project says is checked out.
+pub enum TitleBarHead {
+    Branch(SharedString),
+    /// The branch a rebase left to finish is moving.
+    Rebasing(SharedString),
+    /// No branch, only the commit with this short SHA.
+    Detached(SharedString),
 }
 
 /// A part of the title bar that opens a menu under it.
@@ -263,27 +273,39 @@ impl RenderOnce for TitleBar {
                 true => clicked(name, self.on_project, colors),
                 false => opening(name, TitleBarCrumb::Project, self.on_project),
             };
-            let branch = project
-                .branch
-                .filter(|_| !self.settings_open)
-                .map(|branch| {
-                    let branch = crumb("branch")
-                        .gap_1p5()
-                        .child(
-                            Icon::new(IconName::GitBranch)
-                                .size(IconSize::Medium)
-                                .color(colors.text_muted),
+            let head = project.head.filter(|_| !self.settings_open).map(|head| {
+                let named = |kind: &'static str, name: SharedString| {
+                    div()
+                        .debug_selector(|| format!("{kind}:{name}"))
+                        .font_family(theme.fonts.code.clone())
+                        .text_color(colors.text)
+                        .child(name)
+                };
+                let muted = || div().text_color(colors.text_muted);
+                let (icon, says) = match head {
+                    TitleBarHead::Branch(branch) => {
+                        (IconName::GitBranch, vec![named("branch", branch)])
+                    }
+                    TitleBarHead::Rebasing(branch) => (
+                        IconName::GitBranch,
+                        vec![named("rebasing", branch), muted().child("rebasing")],
+                    ),
+                    TitleBarHead::Detached(sha) => {
+                        let detached = muted().font_family(theme.fonts.code.clone());
+                        (
+                            IconName::GitCommitHorizontal,
+                            vec![detached.child("detached"), named("detached", sha)],
                         )
-                        .child(
-                            div()
-                                .debug_selector(|| format!("branch:{branch}"))
-                                .font_family(theme.fonts.code.clone())
-                                .typeset(density.small)
-                                .text_color(colors.text)
-                                .child(branch),
-                        );
-                    opening(branch, TitleBarCrumb::Branch, self.on_branch)
-                });
+                    }
+                };
+                let icon = Icon::new(icon).size(IconSize::Medium);
+                let head = crumb("branch")
+                    .gap_1p5()
+                    .typeset(density.small)
+                    .child(icon.color(colors.text_muted))
+                    .children(says);
+                opening(head, TitleBarCrumb::Branch, self.on_branch)
+            });
             let worktrees = (project.worktrees > 1 && !self.settings_open).then(|| {
                 let worktrees = crumb("worktrees")
                     .gap_1p5()
@@ -339,7 +361,7 @@ impl RenderOnce for TitleBar {
                     div().flex_none().child(
                         Breadcrumb::new(
                             std::iter::once(name.into_any_element())
-                                .chain(branch.map(IntoElement::into_any_element))
+                                .chain(head.map(IntoElement::into_any_element))
                                 .chain(settings.take()),
                         )
                         .chevron_size(IconSize::Medium),

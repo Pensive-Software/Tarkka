@@ -76,11 +76,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Whether they were read and there are none.
-    pub(super) fn has_no_files(&self) -> bool {
-        matches!(self.loading, Loading::Done { .. }) && self.files.is_empty()
-    }
-
     /// What shows in place of the files until they're here, or when there are none.
     pub(super) fn instead_of_files(
         &mut self,

@@ -11,9 +11,7 @@ use model::FileStatus;
 use theme::{ActiveTheme, Typeset};
 
 use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView,
-    lines::NoLines,
-    noted_bounds,
+    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
     outline::{self, Entry, Folder, Toggled},
 };
 use crate::{clear_after, search_field::search_field, shortcut::shortcut, view_callback};
@@ -135,17 +133,6 @@ impl ReadingView {
         outline::is_open(folder, reading, &self.list.toggled)
     }
 
-    /// How many of `files` are read, which one something blocks isn't.
-    pub(super) fn read_in(&self, files: Range<usize>) -> usize {
-        files
-            .filter(|&file| {
-                let file = &self.files[file];
-                let blocked = file.body.no_lines().is_some_and(NoLines::blocks);
-                !blocked && file.progress.is_done()
-            })
-            .count()
-    }
-
     pub(super) fn files_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let finding = self.is_finding(cx);
         let (summary, list) = if finding {
@@ -157,8 +144,10 @@ impl ReadingView {
             };
             (summary, self.match_list(&matches, window, cx))
         } else {
-            let files = self.files.len();
-            let summary = format!("{} of {files} files read", self.read_in(0..files));
+            let summary = match self.files.len() {
+                1 => "1 file".to_string(),
+                count => format!("{count} files"),
+            };
             (summary, self.tree_list(window, cx))
         };
         let colors = &cx.theme().colors;
@@ -333,7 +322,6 @@ impl ReadingView {
                     ElementId::Name(format!("folder-{}", folder.path.display()).into()),
                     folder.name.clone(),
                     open,
-                    self.read_in(files.clone()),
                     files.len(),
                 )
                 .depth(folder.depth)
@@ -355,7 +343,6 @@ impl ReadingView {
                 row.note(why.word())
             })
             .deleted(change.status() == FileStatus::Deleted)
-            .read(self.files[index].progress.is_done())
             .comments(self.comments.waiting_on(index))
             .current(index == self.current_file())
             .on_click(view_callback(cx, move |this: &mut Self, window, cx| {

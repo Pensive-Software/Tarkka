@@ -1,7 +1,7 @@
-use gpui::{ClipboardItem, TestAppContext, VisualTestContext};
+use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::test_support::{secondary, word};
+use crate::test_support::{px, secondary, word};
 
 fn input_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
     crate::test_support::init(cx);
@@ -113,9 +113,41 @@ fn a_composition_can_select_inside_a_combining_character(cx: &mut TestAppContext
     assert_eq!(text(&input, cx), "ab\u{e9}");
 }
 
+/// Where the cursor is drawn, and the field it's in.
+fn cursor_in_field(
+    input: &Entity<TextInput>,
+    cx: &mut VisualTestContext,
+) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    cx.run_until_parked();
+    input.update_in(cx, |input, window, cx| {
+        let field = input.last_bounds.expect("the field is drawn");
+        let at = utf16::to_utf16(&input.text_rope(), input.selection.cursor());
+        let cursor = input.bounds_for_range(at..at, field, window, cx);
+        (cursor.expect("the text is laid out"), field)
+    })
+}
+
+#[gpui::test]
+fn a_line_longer_than_its_field_scrolls_to_its_cursor(cx: &mut TestAppContext) {
+    let (input, cx) = input_window(cx);
+    let long = "long line ".repeat(100);
+    input.update(cx, |input, cx| input.set_text(long, cx));
+    let (cursor, field) = cursor_in_field(&input, cx);
+    assert!(field.left() < cursor.left() && cursor.right() < field.right());
+
+    cx.simulate_click(field.origin + point(px(1.), px(1.)), Modifiers::none());
+    cx.simulate_input("!");
+    let typed = text(&input, cx).find('!');
+    assert!(typed > Some(0), "the click went to the start of the text");
+
+    cx.simulate_keystrokes("home");
+    let (cursor, field) = cursor_in_field(&input, cx);
+    assert_eq!(cursor.left(), field.left());
+}
+
 fn area_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
     crate::test_support::init(cx);
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::area(3, cx));
+    let (input, cx) = cx.add_window_view(|_, cx| TextInput::area(3..=3, cx));
     input.update_in(cx, |input, window, cx| {
         window.focus(&input.focus_handle(cx), cx)
     });
@@ -162,4 +194,33 @@ fn an_area_scrolls_to_its_cursor(cx: &mut TestAppContext) {
     assert!(scrolled(cx) > Pixels::ZERO);
     cx.simulate_keystrokes("up up up up");
     assert_eq!(scrolled(cx), Pixels::ZERO);
+}
+
+#[gpui::test]
+fn an_area_is_as_tall_as_its_text_within_its_rows(cx: &mut TestAppContext) {
+    crate::test_support::init(cx);
+    // A text style of its own, which the text is measured outside of.
+    struct Small(Entity<TextInput>);
+    impl Render for Small {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(100.))
+                .text_size(px(10.))
+                .line_height(px(12.))
+                .child(self.0.clone())
+        }
+    }
+    let (small, cx) = cx.add_window_view(|_, cx| Small(cx.new(|cx| TextInput::area(2..=4, cx))));
+    let input = small.read_with(cx, |small, _| small.0.clone());
+    let mut height = |text: &str| {
+        input.update(cx, |input, cx| input.set_text(text.to_owned(), cx));
+        cx.run_until_parked();
+        input.read_with(cx, |input, _| {
+            let area = input.area.as_ref().expect("an area");
+            area.scroll.handle().bounds().size.height
+        })
+    };
+    assert_eq!(height("a"), px(24.));
+    assert_eq!(height("a\nb\nc"), px(36.));
+    assert_eq!(height("a\nb\nc\nd\ne"), px(48.));
 }
