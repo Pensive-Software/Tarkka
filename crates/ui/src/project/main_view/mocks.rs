@@ -1,0 +1,157 @@
+//! What mocks do to the main view, as if a person had.
+
+use gpui::{Context, Focusable, Pixels, Point, Window};
+use model::{FileKey, Source};
+
+use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
+use crate::popover::PopoverHost;
+
+/// What a mock does with a file one side deleted, once it's open.
+#[derive(Clone, Copy)]
+pub enum Settle {
+    Keep,
+    PressDelete,
+}
+
+impl MainView {
+    /// Closes the shown tab, as its x does.
+    pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.half.tabs.selected_index() {
+            self.close_tab(index, window, cx);
+        }
+    }
+
+    /// Selects the `index`th uncommitted file, as clicking it does.
+    pub(crate) fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
+            let key = FileKey {
+                source: Source::Uncommitted,
+                path: file.path.clone(),
+            };
+            self.select(key, None, cx);
+        }
+    }
+
+    /// Focuses the editor and types `text` at the start of the selected file once it's open.
+    pub(crate) fn type_when_open(
+        &mut self,
+        text: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.half.editor.focus_handle(cx), cx);
+        let mut typed = false;
+        cx.observe(&self.half.editor, move |_, editor, cx| {
+            if !typed && editor.read(cx).document().is_some() {
+                typed = true;
+                editor.update(cx, |editor, cx| editor.type_at(0, text, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Picks the `index`th symbol of the selected file, as clicking it in the symbol layout does.
+    pub(crate) fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(key) = self.selected().cloned() {
+            self.select(key, Some(index), cx);
+        }
+    }
+
+    /// Types in the files of the tabs at `typed` once they're open, then asks about closing the
+    /// tabs at `closing`, as closing them under Manual saving does.
+    pub fn ask_to_close(
+        &mut self,
+        typed: &'static [usize],
+        closing: &'static [usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ask_once_open(typed, closing, window, cx) {
+            return;
+        }
+        let mut asked = false;
+        let this = cx.entity();
+        cx.observe_in(&this, window, move |this, _, window, cx| {
+            asked = asked || this.ask_once_open(typed, closing, window, cx);
+        })
+        .detach();
+    }
+
+    /// [`Self::ask_to_close`], if the files are open yet.
+    fn ask_once_open(
+        &mut self,
+        typed: &[usize],
+        closing: &[usize],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let documents: Option<Vec<_>> = (typed.iter())
+            .map(|&index| match self.half.tabs.get(index)? {
+                Tab::File(file) => file.opened.document().cloned(),
+                Tab::Item(_) => None,
+            })
+            .collect();
+        let Some(documents) = documents else {
+            return false;
+        };
+        for document in documents {
+            document.update(cx, |document, cx| document.edit(0..0, "// TODO: ", cx));
+        }
+        let tabs = (closing.iter())
+            .filter_map(|&index| self.half.tabs.get(index).map(Tab::id))
+            .collect();
+        self.open_popover(UnsavedClose { tabs }, window, cx);
+        true
+    }
+
+    /// Settles the selected file's conflicts once it's open, as clicking through them does, and
+    /// then marks it resolved if `mark` is set.
+    pub fn settle_when_open(&mut self, mark: bool, cx: &mut Context<Self>) {
+        let mut settled = false;
+        cx.observe(&self.half.editor, move |this, editor, cx| {
+            if !settled && editor.read(cx).conflict_count() > 0 {
+                settled = true;
+                editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
+                if mark {
+                    this.resolve(false, cx);
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Keeps the selected file, or presses Delete once, as soon as its sides are read.
+    pub fn settle_deleted_when_open(&mut self, settle: Settle, cx: &mut Context<Self>) {
+        let mut settled = false;
+        cx.observe(&self.half.editor, move |this, editor, cx| {
+            if !settled && editor.read(cx).deleted_side(cx).is_some() {
+                settled = true;
+                match settle {
+                    Settle::Keep => this.resolve(true, cx),
+                    Settle::PressDelete => this.press_delete(cx),
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Shows the half a tab dropped on the main view's `side` would make, as if one were dragged
+    /// there.
+    pub(in crate::project) fn show_split_zone(&mut self, side: Side) {
+        self.tab_drag.zone = Some(side);
+    }
+
+    /// Opens the menu on the tab at `index` with `highlighted` filled, as if it had been
+    /// right-clicked at `position` in the window.
+    pub fn show_tab_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        highlighted: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tab_menu(index, position, window, cx);
+        self.tab_menu.highlight(highlighted);
+    }
+}

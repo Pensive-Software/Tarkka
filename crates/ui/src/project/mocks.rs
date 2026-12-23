@@ -5,31 +5,97 @@ mod reading_tab;
 
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Context, Window, prelude::*};
+use gpui::{AnyView, App, Context, Entity, Window, prelude::*};
 use mock::Mock;
 use model::{
-    FileChange, FileKey, Notice, Notices, Origin, ProjectId, Projects, Restore, Source, Terminals,
+    FileChange, FileKey, Notice, Notices, Operation, Origin, ProjectId, Projects, Restore, Source,
+    Terminals,
     fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, FakePty, HARBOR, TARKKA},
     stash_conflicted,
 };
 use theme::{DensityPreset, Theme};
 
 use super::{
-    Control, FileLayout, Panel, ProjectView, Rewrite, StashVerb,
-    changes_panel::ChangesPanel,
+    Control, FileLayout, Panel, ProjectView, StashVerb,
+    changes_panel::{ChangesPanel, Rewrite},
     files_options::{FileIcons, ICONS},
-    main_view::{MainView, deleted_side::Settle, split::Side, tabs::TabId},
+    main_view::{MainView, mocks::Settle, split::Side, tabs::TabId},
     rail::NARROWEST,
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
     editor::{CONFLICT_LAYOUT, ConflictLayout, Mode, SAVE, SaveMode},
     mock_window,
+    pull_requests::{self, Finder},
 };
 
 /// Git's refusal of a push the remote is ahead of.
 const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
     ! [rejected] feat/command-palette -> feat/command-palette (fetch first)";
+
+impl ProjectView {
+    /// Shows the pull requests `finder` has, and returns their page.
+    pub(crate) fn set_pull_requests(
+        &mut self,
+        finder: Entity<Finder>,
+        cx: &mut Context<Self>,
+    ) -> Entity<pull_requests::Page> {
+        let projects = self.worktree.projects.clone();
+        let (panel, page) = pull_requests::views(finder, projects, cx);
+        (self.rail).update(cx, |rail, _| rail.set_pull_requests(panel.into()));
+        self.pull_requests = Some(page.clone().into());
+        self.show_panel(Panel::PullRequests, cx);
+        page
+    }
+
+    /// Shows that `control` isn't wired up yet, as if it had just been used.
+    pub fn show_not_wired(&mut self, control: Control, cx: &mut Context<Self>) {
+        self.show_lasting(control, Notice::not_wired(control.name()), cx);
+    }
+
+    /// Shows that `control` failed with Git's `error`, as if it had just been used.
+    pub fn show_failure(&mut self, control: Control, error: &str, cx: &mut Context<Self>) {
+        let error = anyhow::anyhow!(error.to_owned());
+        let failed = control.work().expect("the control runs Git").failed();
+        let notice = Notice::failed(failed, Origin::Git, &error);
+        self.show_lasting(control, notice, cx);
+    }
+
+    /// Shows that Git did what `control` asked, as if it had just answered.
+    pub fn show_done(&mut self, control: Control, cx: &mut Context<Self>) {
+        let done = control.work().expect("the control runs Git").done();
+        self.show_lasting(control, Notice::done(done, Origin::Git), cx);
+    }
+
+    /// Shows `notice` on `control`, as if it had just been used.
+    pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.show_lasting(control, notice, cx));
+    }
+
+    /// Shows the Git command `control` starts running, as if it had just been used.
+    pub fn show_running(&mut self, control: Control, cx: &mut Context<Self>) {
+        let work = control.work().expect("the control runs Git");
+        let operation = Operation::git(&self.worktree.path, work);
+        self.worktree
+            .projects
+            .update(cx, |projects, _| projects.show_running(operation));
+        cx.notify();
+    }
+
+    /// Says the merge stopped on conflicts, as if it just had.
+    pub(crate) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
+        (self.changes_panel).update(cx, |panel, cx| panel.merge_stopped(cx));
+    }
+
+    /// Picks how the shown panel shows files, as the mode switcher does.
+    pub(crate) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.keep_editor_mode(mode, cx);
+        let changes_shown = self.panel(cx) == Panel::Changes;
+        (self.main_view).update(cx, |main_view, cx| {
+            main_view.follow_panel(changes_shown, mode, cx)
+        });
+    }
+}
 
 pub(crate) fn mocks() -> Vec<Mock> {
     let mut mocks = window_mocks();

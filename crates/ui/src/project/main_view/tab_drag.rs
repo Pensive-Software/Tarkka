@@ -24,7 +24,7 @@ const LIGHT: Duration = Duration::from_millis(120);
 pub(in crate::project) struct TabDrag {
     lifted: Option<TabId>,
     /// The half dropping it would split off, while it's over an edge of the main view.
-    zone: Option<Side>,
+    pub(super) zone: Option<Side>,
 }
 
 impl MainView {
@@ -134,13 +134,6 @@ impl MainView {
                 |zone, delta| zone.opacity(delta),
             );
         Some(zone.into_any_element())
-    }
-
-    /// Shows the half a tab dropped on the main view's `side` would make, as if one were dragged
-    /// there.
-    #[cfg(feature = "mocks")]
-    pub(in crate::project) fn show_split_zone(&mut self, side: Side) {
-        self.tab_drag.zone = Some(side);
     }
 }
 

@@ -102,20 +102,4 @@ impl FilesPanel {
             .child(menu);
         Some(menu.into_any_element())
     }
-
-    /// Opens the menu on the row at `path` with `highlighted` filled, as if it had been
-    /// right-clicked at `position` in the window.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn show_tree_menu(
-        &mut self,
-        path: &str,
-        folder: bool,
-        position: Point<Pixels>,
-        highlighted: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_tree_menu(path.into(), folder, position, window, cx);
-        self.menu.highlight(highlighted);
-    }
 }

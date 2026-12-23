@@ -330,11 +330,6 @@ impl Tarkka {
         cx.notify();
     }
 
-    #[cfg(feature = "mocks")]
-    pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
-        Some(self.settings.as_ref()?.view.clone())
-    }
-
     pub(crate) fn project_view(&self) -> Option<Entity<ProjectView>> {
         Some(self.screen.project()?.view.clone())
     }

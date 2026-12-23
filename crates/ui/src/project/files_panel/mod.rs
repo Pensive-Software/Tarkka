@@ -4,6 +4,8 @@
 
 mod file_tree;
 mod menu;
+#[cfg(feature = "mocks")]
+mod mocks;
 pub(super) mod new_file;
 
 use std::{
@@ -560,12 +562,6 @@ impl FilesPanel {
         let scope = self.worktree.scope();
         self.scroll_to(path, &files, scope, cx);
         cx.notify();
-    }
-
-    #[cfg(feature = "mocks")]
-    pub(crate) fn set_file_filter(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.filter
-            .update(cx, |input, cx| input.set_text(text.to_string(), cx));
     }
 }
 

@@ -56,12 +56,6 @@ impl<C: Copy + PartialEq + 'static> ControlNotice<C> {
         self.hold(control, notice, clear);
     }
 
-    /// Shows `notice` on `control` until something replaces it, for a mock to hold still.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn show_lasting(&mut self, control: C, notice: Notice) {
-        self.hold(control, notice, Task::ready(()));
-    }
-
     fn hold(&mut self, control: C, notice: Notice, clear: Task<()>) {
         self.clear(control);
         self.shown.push(Shown {
@@ -141,6 +135,9 @@ impl<C: Copy + PartialEq + 'static> ControlNotice<C> {
 fn has_reason(notice: &Notice) -> bool {
     notice.severity != Severity::Success
 }
+
+#[cfg(feature = "mocks")]
+mod mocks;
 
 #[cfg(test)]
 mod tests;

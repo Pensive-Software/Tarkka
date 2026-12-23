@@ -288,17 +288,6 @@ impl ChangesPanel {
         };
         self.undo_line(line, cx)
     }
-
-    /// Opens the warning about `rewrite`, as picking it on a pushed commit does.
-    #[cfg(feature = "mocks")]
-    pub fn show_rewrite_warning(
-        &mut self,
-        rewrite: Rewrite,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_popover(rewrite, window, cx);
-    }
 }
 
 /// A message with `title` and the description `commit` has, under a blank line.

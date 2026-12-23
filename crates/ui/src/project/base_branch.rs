@@ -44,15 +44,6 @@ fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
     cx.set_global(OpenProjects(projects));
 }
 
-/// Lists `projects`' branches in the setting, unless the app's projects are listed already, as a
-/// mock opened in the running app finds them.
-#[cfg(feature = "mocks")]
-pub(crate) fn list_branches_unless_listed(projects: Entity<Projects>, cx: &mut App) {
-    if !cx.has_global::<OpenProjects>() {
-        list_branches_of(projects, cx);
-    }
-}
-
 /// The projects open, and the one `scope` is for, if any.
 pub(super) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&Project>) {
     let projects = cx.try_global::<OpenProjects>().map(|open| open.0.read(cx));
@@ -97,6 +88,11 @@ fn automatic_base(projects: &Projects, project: &Project, cx: &App) -> Option<St
         false => format!("{}, guessed", base.branch),
     })
 }
+
+#[cfg(feature = "mocks")]
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::list_branches_unless_listed;
 
 #[cfg(test)]
 mod tests;

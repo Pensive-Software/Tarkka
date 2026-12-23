@@ -61,14 +61,6 @@ impl<K> Popover<K> {
         let (open_on, opened) = self.shown()?;
         (open_on == key).then_some(opened)
     }
-
-    /// Fills the row at `highlighted` as if the pointer were on it, for a mock.
-    #[cfg(feature = "mocks")]
-    pub fn highlight(&mut self, highlighted: Option<usize>) {
-        if let Some(open) = &mut self.open {
-            open.highlighted = highlighted;
-        }
-    }
 }
 
 /// A view that shows a popover open on a `K`, and implements this once for each kind it shows.
@@ -161,6 +153,9 @@ pub(crate) fn close_on_scroll<K: 'static, V: PopoverHost<K>>(
     let close = dismiss::<K, V>(cx);
     move |_, window, cx| close(window, cx)
 }
+
+#[cfg(feature = "mocks")]
+mod mocks;
 
 #[cfg(test)]
 mod tests;

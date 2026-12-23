@@ -77,12 +77,6 @@ impl PanelRail {
         cx.notify();
     }
 
-    /// Gives Pull requests something to show.
-    #[cfg(feature = "mocks")]
-    pub(super) fn set_pull_requests(&mut self, panel: AnyView) {
-        self.pull_requests_panel = Some(panel);
-    }
-
     /// Answers a panel with nothing in it yet with a notice on its button.
     pub(super) fn answer_unwired(&mut self, panel: Panel, cx: &mut Context<Self>) {
         let control = Control::Panel(panel);
@@ -183,3 +177,6 @@ impl Render for PanelRail {
             .child(self.side_panel(window, cx))
     }
 }
+
+#[cfg(feature = "mocks")]
+mod mocks;

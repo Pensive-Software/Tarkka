@@ -156,21 +156,6 @@ impl MainView {
             .child(menu);
         Some(menu.into_any_element())
     }
-
-    /// Opens the menu on the tab at `index` with `highlighted` filled, as if it had been
-    /// right-clicked at `position` in the window.
-    #[cfg(feature = "mocks")]
-    pub fn show_tab_menu(
-        &mut self,
-        index: usize,
-        position: Point<Pixels>,
-        highlighted: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_tab_menu(index, position, window, cx);
-        self.tab_menu.highlight(highlighted);
-    }
 }
 
 fn unsaved(tab: &Tab, cx: &App) -> bool {

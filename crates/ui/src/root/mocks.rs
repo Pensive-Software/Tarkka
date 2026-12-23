@@ -2,18 +2,22 @@
 //! the command palette, the title bar's menus and the trust dialog over them, and a terminal in
 //! the main view.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    ProjectId, Projects, Runs, Terminals,
+    Notice, Operation, ProjectId, Projects, Runs, Terminals,
     fixtures::{self, FakeGit, FakePty, HARBOR, TARKKA},
 };
 use theme::{DensityPreset, Theme};
 
-use super::{ButtonMenu, Launch, RunControl, Screen, Tarkka};
+use super::{ButtonMenu, Launch, RunControl, Screen, Tarkka, making::Made};
 use crate::{
     mock_window,
     palette::{Keyword, PaletteView, Tab, TitleMenu},
@@ -22,8 +26,61 @@ use crate::{
         MainView,
         tab_options::{TABS, TabsMode},
     },
+    settings::SettingsView,
     terminal::mocks::{later, sample_runs},
 };
+
+impl Tarkka {
+    pub(crate) fn settings_view(&self) -> Option<Entity<SettingsView>> {
+        Some(self.settings.as_ref()?.view.clone())
+    }
+
+    /// Shows `name` cloning, as if a clone had just started.
+    fn show_cloning(&mut self, name: &str, cx: &mut App) {
+        let operation = clone_of(name);
+        self.projects
+            .update(cx, |projects, _| projects.show_running(operation));
+    }
+
+    /// Shows `name` cloning when another clone was just asked for.
+    fn show_cloning_asked_again(&mut self, name: &str, cx: &mut App) {
+        self.show_cloning(name, cx);
+        let notice = Notice::hint(format!("Already cloning {name}"));
+        self.made_notice.show_lasting(Made::Clone, notice);
+    }
+
+    /// Shows `name` cloned, as if the clone had just finished.
+    fn show_cloned(&mut self, name: &str) {
+        let notice = clone_of(name).done();
+        self.made_notice.show_lasting(Made::Clone, notice);
+    }
+
+    /// Shows Git refusing to clone `url` with `error`, as if it just had.
+    fn show_clone_failed(&mut self, url: &str, error: &str) {
+        // Only the URL shows in the notice.
+        let operation = Operation::Clone {
+            url: url.into(),
+            path: PathBuf::new(),
+        };
+        let notice = operation.failed(&anyhow::anyhow!(error.to_owned()));
+        self.made_notice.show_lasting(Made::Clone, notice);
+    }
+
+    /// Shows Git refusing to make a repository at `path` with `error`, as if it just had.
+    fn show_create_failed(&mut self, path: &Path, error: &str) {
+        let operation = Operation::Create { path: path.into() };
+        let notice = operation.failed(&anyhow::anyhow!(error.to_owned()));
+        self.made_notice.show_lasting(Made::New, notice);
+    }
+}
+
+/// A clone of zed-industries' `name` into ~/Projects.
+fn clone_of(name: &str) -> Operation {
+    Operation::Clone {
+        url: format!("https://github.com/zed-industries/{name}.git"),
+        path: PathBuf::from("~/Projects").join(name),
+    }
+}
 
 /// Makes ~ the home folder, where the samples live, so the Projects folder is beside them.
 fn home_with_the_samples(cx: &mut App) {

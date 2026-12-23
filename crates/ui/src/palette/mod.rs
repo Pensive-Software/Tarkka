@@ -9,6 +9,8 @@ mod leaving;
 mod lines;
 mod menu;
 mod merges;
+#[cfg(feature = "mocks")]
+mod mocks;
 mod options;
 mod results;
 mod worktrees;
@@ -642,23 +644,6 @@ impl PaletteView {
         let row = self.item(index, cx);
         if let Some(deletion) = row.and_then(|item| self.deletion(&item.action, cx)) {
             self.ask(deletion, cx);
-        }
-    }
-
-    /// Selects the row at `index`, as the arrow keys would.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn select(&mut self, index: usize) {
-        self.selected = index;
-    }
-
-    /// Shows the row at `index` deleting what it names, as when Git is still at it.
-    #[cfg(feature = "mocks")]
-    pub(crate) fn show_deleting(&mut self, index: usize, cx: &mut Context<Self>) {
-        let row = self.item(index, cx);
-        let deletion = row.and_then(|item| self.deletion(&item.action, cx));
-        let operation = deletion.and_then(|it| it.operation(self.projects.read(cx)));
-        if let Some(operation) = operation {
-            (self.projects).update(cx, |projects, _| projects.show_running(operation));
         }
     }
 

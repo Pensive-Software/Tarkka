@@ -106,7 +106,7 @@ impl ChangesPanel {
     }
 
     /// Opens the More button's menu at `position`, while there's something to stash or discard.
-    fn open_more_menu(
+    pub(super) fn open_more_menu(
         &mut self,
         position: Point<Pixels>,
         window: &mut Window,
@@ -208,37 +208,5 @@ impl ChangesPanel {
                 }));
             self.with_notice(Control::Stash, button, cx)
         })
-    }
-
-    /// Opens the newest commit's menu with `highlighted` filled, as if its row had been
-    /// right-clicked at `position` in the window.
-    #[cfg(feature = "mocks")]
-    pub fn show_commit_menu(
-        &mut self,
-        position: Point<Pixels>,
-        highlighted: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_commit_menu(position, window, cx);
-        self.menu.highlight(highlighted);
-    }
-
-    /// Opens the menu on the row of the uncommitted file at `path`, or the More button's with
-    /// none, with `highlighted` filled, as if it had been opened at `position` in the window.
-    #[cfg(feature = "mocks")]
-    pub fn show_changes_menu(
-        &mut self,
-        path: Option<&str>,
-        position: Point<Pixels>,
-        highlighted: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match path {
-            Some(path) => self.open_file_menu(path.into(), position, window, cx),
-            None => self.open_more_menu(position, window, cx),
-        }
-        self.menu.highlight(highlighted);
     }
 }

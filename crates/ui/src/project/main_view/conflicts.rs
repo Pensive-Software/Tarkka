@@ -241,23 +241,6 @@ impl MainView {
         self.select(key, None, cx);
     }
 
-    /// Settles the selected file's conflicts once it's open, as clicking through them does, and
-    /// then marks it resolved if `mark` is set.
-    #[cfg(feature = "mocks")]
-    pub fn settle_when_open(&mut self, mark: bool, cx: &mut Context<Self>) {
-        let mut settled = false;
-        cx.observe(&self.half.editor, move |this, editor, cx| {
-            if !settled && editor.read(cx).conflict_count() > 0 {
-                settled = true;
-                editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
-                if mark {
-                    this.resolve(false, cx);
-                }
-            }
-        })
-        .detach();
-    }
-
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.
     /// With `go_on`, then shows the next conflicted file.
     pub(in crate::project) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {

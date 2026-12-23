@@ -121,7 +121,7 @@ Old builds pile up in `target/` folders. [cargo-sweep](https://github.com/holmgr
 
 ## Before opening a pull request
 
-CI rejects formatting differences, any compiler or clippy warning, failing tests, and a test module or a `fn mocks()` written inline in a source file instead of in a `tests.rs` or `mocks.rs` of its own. To run the same checks locally:
+CI rejects formatting differences, any compiler or clippy warning, failing tests, and a test module or mock-only code written inline in a source file instead of in a `tests.rs` or `mocks.rs` of its own. To run the same checks locally:
 
 ```sh
 script/check
