@@ -33,6 +33,7 @@ mod fold_row;
 mod folder_field;
 #[cfg(feature = "mocks")]
 mod gallery;
+mod hover;
 mod hover_card;
 mod icon;
 mod icon_button;

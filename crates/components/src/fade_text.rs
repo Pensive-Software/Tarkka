@@ -20,11 +20,12 @@ pub struct FadeText {
 }
 
 impl FadeText {
-    /// Fades into `surface_panel` unless told otherwise.
-    pub fn new(text: impl Into<SharedString>) -> Self {
+    /// `background` is the color behind the text, which the fade ends in, so a row that fills under
+    /// the pointer passes its hover's color meanwhile.
+    pub fn new(text: impl Into<SharedString>, background: ColorRole) -> Self {
         Self {
             text: text.into(),
-            background: |colors| colors.surface_panel,
+            background,
             highlights: Vec::new(),
         }
     }
@@ -35,12 +36,6 @@ impl FadeText {
         highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     ) -> Self {
         self.highlights = highlights.into_iter().collect();
-        self
-    }
-
-    /// The color behind the text, which the fade ends in.
-    pub fn background(mut self, background: ColorRole) -> Self {
-        self.background = background;
         self
     }
 }
@@ -152,7 +147,8 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("fade_text", "gallery", || {
             let line = |text: &'static str| {
-                Panel::new(dp(200.), [div().px_2().child(FadeText::new(text))]).into_any_element()
+                let text = FadeText::new(text, |colors| colors.surface_panel);
+                Panel::new(dp(200.), [div().px_2().child(text)]).into_any_element()
             };
             crate::Gallery::new("FadeText")
                 .section(

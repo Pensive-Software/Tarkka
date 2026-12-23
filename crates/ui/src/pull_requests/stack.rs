@@ -49,7 +49,9 @@ impl Stacked<'_> {
                     false => colors.text_muted,
                 })
                 .child(icon(pull, false, colors).size(IconSize::Medium))
-                .child(FadeText::new(pull.title.clone()).background(|colors| colors.surface_raised))
+                .child(FadeText::new(pull.title.clone(), |colors| {
+                    colors.surface_raised
+                }))
         });
         div()
             .flex()

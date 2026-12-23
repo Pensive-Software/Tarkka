@@ -808,7 +808,7 @@ fn render_tab(
                 .when_some(tab.label_color, |label, color| {
                     label.text_color(color(colors))
                 })
-                .child(FadeText::new(tab.label.clone()).background(background)),
+                .child(FadeText::new(tab.label.clone(), background)),
         )
         .children(tab.detail.as_ref().map(|detail| {
             div()

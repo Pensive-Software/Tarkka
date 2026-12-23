@@ -447,15 +447,16 @@ impl ChangesPanel {
                             .child(commit.title.clone()),
                     )
                 } else {
-                    let fade = FadeText::new(commit.title.clone());
                     title
                         .items_center()
                         .h(density.row_height)
-                        .child(if hovered {
-                            fade.background(|colors| colors.surface_raised)
-                        } else {
-                            fade
-                        })
+                        .child(FadeText::new(
+                            commit.title.clone(),
+                            match hovered {
+                                true => |colors| colors.surface_raised,
+                                false => |colors| colors.surface_panel,
+                            },
+                        ))
                         .when(commit.description.is_some(), |title| {
                             title.child(description_chip(cx))
                         })

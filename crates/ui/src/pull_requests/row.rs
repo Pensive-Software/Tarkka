@@ -240,9 +240,8 @@ impl Page {
         let title = title.map(|color| (area..pull.title.len(), HighlightStyle::color(color)));
         let muted = [(0..area, HighlightStyle::color(dimmer))];
         let muted = muted.into_iter().chain(title);
-        FadeText::new(pull.title.clone())
+        FadeText::new(pull.title.clone(), background)
             .highlights(combine_highlights(muted, self.found(&pull.title, cx)))
-            .background(background)
     }
 
     /// The title, over who opened it and its labels.
