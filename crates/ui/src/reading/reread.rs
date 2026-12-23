@@ -1,7 +1,7 @@
 //! Gives one file other lines and leaves the rest of the page as it was: where the reader is,
 //! what they've read and what they've written.
 
-use gpui::{Context, Entity, Subscription};
+use gpui::{Context, Entity};
 use model::Document;
 
 use super::{ReadFile, ReadingView, picking::PickedBy};
@@ -13,26 +13,22 @@ impl ReadingView {
         let Some(file) = files.position(|file| file.file.change.path == read.change.path) else {
             return;
         };
-        self.documents[file] = Self::watch(file, read.document.as_ref(), cx);
-        self.files[file].file = read;
+        self.files[file].replace(read, cx);
         for thread in self.comments.shown_on(file) {
             self.files[file].reveal_thread(thread, cx);
         }
         self.lines_changed(file, cx);
     }
 
-    /// Lays `file` out again whenever the lines of its `document` change.
-    pub(super) fn watch(
-        file: usize,
-        document: Option<&Entity<Document>>,
-        cx: &mut Context<Self>,
-    ) -> Option<Subscription> {
-        Some(cx.observe(document?, move |this, document, cx| {
-            if this.files[file].lines_from != Some(document.read(cx).lines_stamp()) {
-                this.lines_changed(file, cx);
-            }
-            cx.notify();
-        }))
+    /// Lays the file of `document` out again if its lines changed.
+    pub(super) fn document_changed(&mut self, document: Entity<Document>, cx: &mut Context<Self>) {
+        let mut files = self.files.iter();
+        let file = files.position(|file| file.file.document.as_ref() == Some(&document));
+        let stamp = document.read(cx).lines_stamp();
+        if let Some(file) = file.filter(|&file| self.files[file].lines_from != Some(stamp)) {
+            self.lines_changed(file, cx);
+        }
+        cx.notify();
     }
 
     /// Lays `file` out again now that its lines are others, none of which are read yet.
@@ -52,12 +48,10 @@ impl ReadingView {
             let above = self.lines.rows[row].file;
             (above > file).then(|| (above, row - self.lines.header(above), past))
         });
-        let changed = self.lines.changed_in(file);
 
         self.update_file(file, cx);
 
-        let now = self.lines.changed_in(file).len();
-        self.progress.start_over(file, changed, now);
+        self.files[file].start_over();
         self.held = top.map(|(above, row, past)| (self.lines.header(above) + row, past));
         if let Some((of, nth)) = reading {
             let changes = self.lines.changes_in(of);

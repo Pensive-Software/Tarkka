@@ -133,11 +133,9 @@ impl ReadingView {
     pub(super) fn read_in(&self, files: Range<usize>) -> usize {
         files
             .filter(|&file| {
-                let blocked = self.files[file]
-                    .body
-                    .no_lines()
-                    .is_some_and(NoLines::blocks);
-                !blocked && self.progress.is_read(file, &self.lines)
+                let file = &self.files[file];
+                let blocked = file.body.no_lines().is_some_and(NoLines::blocks);
+                !blocked && file.progress.is_done()
             })
             .count()
     }
@@ -351,7 +349,7 @@ impl ReadingView {
                 row.note(why.word())
             })
             .deleted(change.status() == FileStatus::Deleted)
-            .read(self.progress.is_read(index, &self.lines))
+            .read(self.files[index].progress.is_done())
             .comments(self.comments.waiting_on(index))
             .current(index == self.current_file())
             .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
