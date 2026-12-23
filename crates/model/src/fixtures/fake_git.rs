@@ -104,6 +104,8 @@ pub enum RefusedWrite {
     TrustKey,
     /// Deleting a file, as when another Git holds the index's lock.
     Delete,
+    /// Saving a file's text, as to a full disk.
+    Save,
 }
 
 /// A stash made in a worktree, with the files it set aside.
@@ -282,6 +284,7 @@ impl FakeGit {
                 "`git rm --quiet --force` failed in {worktree}: \
                  fatal: Unable to create '.git/index.lock': File exists."
             ),
+            RefusedWrite::Save => bail!("couldn't write in {worktree}: No space left on device"),
         }
     }
 
@@ -731,6 +734,7 @@ impl GitBackend for FakeGit {
     }
 
     fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
+        self.refuse_write(RefusedWrite::Save, worktree)?;
         self.in_worktree(worktree, |state| {
             state
                 .disk

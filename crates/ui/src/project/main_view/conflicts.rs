@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use components::{Button, ButtonStyle, IconButton, IconName, SegmentedControl};
 use gpui::{Action, AnyElement, App, Context, div, prelude::*};
-use model::{DocumentEvent, FileChange, FileKey, Source};
+use model::{Document, DocumentEvent, FileChange, FileKey, Source, conflicts};
 use theme::{ActiveTheme, dp};
 
 use super::{MainView, tabs::TabId};
@@ -43,11 +43,12 @@ impl MainView {
         if document.key() != key {
             return None;
         }
-        if let Some(side) = editor.deleted_side(cx) {
+        let left = editor.conflict_count();
+        if let Some(side) = editor.deleted_side(cx).filter(|_| left == 0) {
             return Some(self.render_deleted_side(side, cx));
         }
         let controls = div().flex().flex_none().items_center().gap_2();
-        let controls = match editor.conflict_count() {
+        let controls = match left {
             // Until its sides are read, a file with no conflicts may be one a side deleted.
             0 if self.reading_conflict_sides() => return None,
             0 => controls.child("No conflicts left").child(
@@ -242,7 +243,8 @@ impl MainView {
     }
 
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.
-    /// With `go_on`, then shows the next conflicted file.
+    /// With `go_on`, then shows the next conflicted file. Does nothing while the file has conflicts
+    /// left.
     pub(in crate::project) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
             self.selected().cloned(),
@@ -250,11 +252,13 @@ impl MainView {
         ) else {
             return;
         };
-        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
-            if this.half.editor.read(cx).conflict_count() == 0 {
-                this.resolve(go_on, cx)
-            }
-        });
+        let settled = |document: &Document| conflicts(document.text()).is_empty();
+        if !settled(document.read(cx)) {
+            return;
+        }
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.resolve(go_on, cx));
         if !trusted {
             return;
         }
@@ -271,10 +275,13 @@ impl MainView {
             return stage(self, cx);
         }
         // Git stages the file as it is on disk, so the edits go there first.
-        self.half.resolving = Some(cx.subscribe(&document, move |this, _, event, cx| {
+        self.half.resolving = Some(cx.subscribe(&document, move |this, document, event, cx| {
             if matches!(event, DocumentEvent::Saved) {
                 this.half.resolving = None;
-                stage(this, cx);
+                // If this save fails, the next one to go through may have conflicts again.
+                if settled(document.read(cx)) {
+                    stage(this, cx);
+                }
             }
         }));
         document.update(cx, |document, cx| document.save(cx));

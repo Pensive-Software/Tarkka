@@ -2,8 +2,8 @@ use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
-    Staging,
-    fixtures::{CONFLICTED_SAMPLE, HARBOR, HARBOR_ROOT},
+    FileChange, Staging,
+    fixtures::{CONFLICTED_SAMPLE, HARBOR, HARBOR_ROOT, RefusedWrite},
 };
 
 use crate::driver::{App, Key, Window};
@@ -121,16 +121,74 @@ fn marking_a_file_resolved_saves_its_edits_and_stages_it(cx: &mut TestAppContext
     );
 }
 
+/// Opens layout.rs from the Files panel, which shows it in Plain mode.
+fn open_from_files(window: &mut Window) {
+    window.click("input:Filter files");
+    window.type_text("layout.rs");
+    window.click("row:layout.rs");
+    assert!(window.shows_file("layout.rs"));
+}
+
+fn is_conflicted(app: &App, path: &str) -> bool {
+    let changes = app.changes(HARBOR_ROOT);
+    let file = changes.file(Path::new(path));
+    file.is_some_and(FileChange::is_conflicted)
+}
+
 #[gpui::test]
 fn a_conflicted_file_opened_from_the_files_panel_shows_its_conflicts_in_the_three_panes(
     cx: &mut TestAppContext,
 ) {
     let mut window = App::new(cx).open(HARBOR);
-    window.click("input:Filter files");
-    window.type_text("layout.rs");
-    window.click("row:layout.rs");
-    assert!(window.shows_file("layout.rs"));
+    open_from_files(&mut window);
     assert!(window.shows("conflicts-left:1"));
+}
+
+#[gpui::test]
+fn a_file_in_plain_mode_inline_counts_its_conflicts_and_steps_through_them(
+    cx: &mut TestAppContext,
+) {
+    let mut app = App::new(cx);
+    app.user_settings("editor.conflict_layout = \"inline\"\n");
+    let mut window = app.open(HARBOR);
+    open_from_files(&mut window);
+    assert!(!window.shows("button:Mark resolved"));
+    go_to_line(&mut window, 1);
+    window.press(Key::NextConflict);
+    // The marker lines show as text here, so the cursor lands on the first one.
+    assert!(at(&mut window, "layout.rs", 1, 2));
+}
+
+#[gpui::test]
+fn a_file_in_plain_mode_too_narrow_for_the_panes_counts_its_conflicts(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(HARBOR);
+    window.resize(900., 700.);
+    open_from_files(&mut window);
+    window.wait(Duration::from_millis(100));
+    assert!(window.shows("selected:Plain"), "the panes show");
+    assert!(window.shows("conflicts-left:1"));
+    assert!(!window.shows("button:Mark resolved"));
+}
+
+#[gpui::test]
+fn a_file_whose_conflicts_came_back_after_its_save_failed_stays_conflicted(
+    cx: &mut TestAppContext,
+) {
+    let (mut app, mut window) = merging("inline", cx);
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
+    go_to_line(&mut window, 1);
+    window.press(Key::SelectAll);
+    window.type_text("fn row_height() {}\n");
+    window.click("button:Mark resolved");
+    assert!(is_conflicted(&app, OTHER), "the save didn't fail");
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    go_to_line(&mut window, 1);
+    window.press(Key::SelectAll);
+    window.type_text("<<<<<<<\n=======\n>>>>>>>");
+    window.deactivate();
+    assert!(app.file(HARBOR_ROOT, OTHER).contains(">>>>>>>"));
+    assert!(is_conflicted(&app, OTHER));
 }
 
 #[gpui::test]
