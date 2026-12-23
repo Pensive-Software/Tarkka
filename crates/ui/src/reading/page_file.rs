@@ -47,6 +47,8 @@ impl ReadFile {
 /// A file and what the page shows of it.
 pub(super) struct PageFile {
     pub file: ReadFile,
+    /// Whether it's the file as it was kept, so any file it's given is another one.
+    stands_in: bool,
     pub body: Body,
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
@@ -68,6 +70,7 @@ impl PageFile {
             _follows: follow(&file, cx),
             lines_from: stamp(&file, cx),
             file,
+            stands_in: false,
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             texts: None,
@@ -97,6 +100,7 @@ impl PageFile {
                 document: None,
                 failed: None,
             },
+            stands_in: true,
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             lines_from: None,
@@ -138,7 +142,8 @@ impl PageFile {
         }
         let lines_from = stamp(&self.file, cx);
         let same_lines = std::mem::replace(&mut self.lines_from, lines_from) == lines_from;
-        let same = self.file.document == was.document
+        let same = !std::mem::take(&mut self.stands_in)
+            && self.file.document == was.document
             && same_lines
             && self.file.failed == was.failed
             && self.file.change.status() == was.change.status();

@@ -56,19 +56,19 @@ impl Projects {
 
     /// Keeps `review` of what `source` changes in `worktree`, in place of the one there. `was` has
     /// every comment the caller kept or was given, so any others there are another window's, which
-    /// stay. A failure toasts unless the user was `told` of one already.
+    /// stay. A failure toasts unless it's `quiet`.
     pub fn keep_review(
         &mut self,
         worktree: PathBuf,
         source: Source,
         mut review: SavedReview,
         was: Vec<SavedComment>,
-        told: bool,
+        quiet: bool,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let now = clock::now();
         let failure = "Couldn't save your comments";
-        let failure = match told {
+        let failure = match quiet {
             true => Failure::quiet(failure),
             false => failure.into(),
         };

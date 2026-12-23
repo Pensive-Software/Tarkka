@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use gpui::TestAppContext;
 use model::{
     GitBackend as _,
-    fixtures::{TARKKA, TARKKA_ROOT},
+    fixtures::{FakeGit, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Key, Window};
@@ -262,4 +262,52 @@ fn a_failed_read_leaves_what_was_kept_alone(cx: &mut TestAppContext) {
     window.click("confirm-warning");
     reopen(&mut window);
     assert!(copied(&mut window).contains("Why this one?"));
+}
+
+#[gpui::test]
+fn a_failed_save_with_no_comments_is_quiet_until_there_s_one(cx: &mut TestAppContext) {
+    const TOAST: &str = "toast:Couldn't save your comments";
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    app.fail_reviews(true);
+    window.wait(A_WHILE);
+    assert!(files_read(&mut window) > 0);
+    assert!(!window.shows(TOAST));
+    comment(&mut window, "Why this one?");
+    window.wait(Duration::from_millis(1500));
+    assert!(window.shows(TOAST));
+}
+
+#[gpui::test]
+fn closing_a_page_asks_only_about_comments_that_aren_t_on_disk(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    comment(&mut app.open_changes(TARKKA), "Why this one?");
+    app.restart();
+    // The comment moves, as it would again from what's on disk.
+    change_palette(&mut app, |text| format!("// A new first line.\n{text}"));
+    let mut window = app.open_changes(TARKKA);
+    app.fail_reviews(true);
+    window.click("close-tab:Uncommitted");
+    assert!(!window.shows("tab:Uncommitted"));
+
+    app.fail_reviews(false);
+    reopen(&mut window);
+    app.fail_reviews(true);
+    window.click("button:Edit");
+    window.type_text("Or ");
+    window.press(Key::Commit);
+    window.click("close-tab:Uncommitted");
+    assert!(window.shows("confirm-warning"), "once it's changed");
+}
+
+#[gpui::test]
+fn the_only_file_turned_binary_shows_with_its_comment_on_old_code(cx: &mut TestAppContext) {
+    let mut app = App::on_git(FakeGit::clean(), cx);
+    change_palette(&mut app, |text| format!("// A new first line.\n{text}"));
+    comment(&mut app.open_changes(TARKKA), "Why this one?");
+    app.restart();
+    app.outside_tarkka(|git| git.make_binary(Path::new(TARKKA_ROOT), Path::new(PALETTE)));
+    let mut window = app.open_changes(TARKKA);
+    assert!(window.shows("reading-file:palette.rs"));
+    assert!(copied(&mut window).contains("(this code has changed since)"));
 }

@@ -20,9 +20,11 @@ pub(super) struct Keeper {
     /// Every comment the page kept or was given, so any others there are another window's. None
     /// until those are back on the page, as keeping it before then would lose them.
     was: Option<Vec<SavedComment>>,
-    /// The review as it was last kept. None once the page opens, so opening it counts as a use.
-    last: Option<SavedReview>,
-    /// Whether the user knows that it can't be kept, until it can again.
+    /// The review as it's kept.
+    last: SavedReview,
+    /// Whether the page kept it since it opened, which counts as using it.
+    used: bool,
+    /// Whether the user knows that comments can't be kept, until they can again.
     told: bool,
     waiting: Option<Task<()>>,
     _closed: Subscription,
@@ -50,7 +52,8 @@ impl ReadingView {
             worktree,
             source,
             was: None,
-            last: None,
+            last: SavedReview::default(),
+            used: false,
             told: false,
             waiting: None,
             _closed: cx.on_release(|this, cx| {
@@ -64,7 +67,7 @@ impl ReadingView {
 
     /// How many comments closing the page would lose, as they aren't sent or kept.
     pub fn unkept(&self, cx: &App) -> usize {
-        let last = self.keeper.as_ref().and_then(|it| it.last.as_ref());
+        let last = self.keeper.as_ref().map(|it| &it.last);
         let is_kept = |comment| last.is_some_and(|last| last.comments.contains(comment));
         let comments = self.review(cx).comments;
         comments.iter().filter(|comment| !is_kept(comment)).count()
@@ -109,8 +112,11 @@ impl ReadingView {
                 file.read_before(was, *at);
             }
         }
+        // Where its comments are now, as they'd get there again from what's kept.
+        let last = self.review(cx);
         if let Some(keeper) = &mut self.keeper {
             keeper.was = Some(review.comments);
+            keeper.last = last;
         }
     }
 
@@ -142,9 +148,10 @@ impl ReadingView {
             let kept = keeping.await.is_ok();
             this.update(cx, |this, _| {
                 if let Some(keeper) = &mut this.keeper {
-                    keeper.told = !kept;
+                    keeper.told = !kept && (keeper.told || !review.comments.is_empty());
                     if kept {
-                        keeper.last = Some(review);
+                        keeper.last = review;
+                        keeper.used = true;
                     }
                 }
             })
@@ -157,7 +164,7 @@ impl ReadingView {
         let review = self.review(cx);
         let keeper = self.keeper.as_mut()?;
         let was = keeper.was.as_mut()?;
-        if keeper.last.as_ref() == Some(&review) {
+        if keeper.used && keeper.last == review {
             return None;
         }
         for comment in &review.comments {
@@ -166,9 +173,10 @@ impl ReadingView {
             }
         }
         let (worktree, source) = (keeper.worktree.clone(), keeper.source.clone());
-        let (written, was, told) = (review.clone(), was.clone(), keeper.told);
+        let quiet = keeper.told || review.comments.is_empty();
+        let (written, was) = (review.clone(), was.clone());
         let keeping = keeper.projects.update(cx, |projects, cx| {
-            projects.keep_review(worktree, source, written, was, told, cx)
+            projects.keep_review(worktree, source, written, was, quiet, cx)
         });
         Some((review, keeping))
     }
