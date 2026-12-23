@@ -90,15 +90,13 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         cx.spawn(async move |cx| {
             let result = running.await;
             if let Err(error) = &result {
-                let claimed = failure.claimed();
+                let quiet = failure.quiet.is_some_and(|quiet| quiet());
                 let notice = Notice::failed(failure.title, origin, error);
                 cx.update(|cx| {
-                    Notices::global(cx).update(cx, |notices, cx| {
-                        match (failure.replaces, claimed) {
-                            (true, _) => notices.replace_shown(notice, cx),
-                            (false, true) => notices.report_shown(notice, cx),
-                            (false, false) => notices.report(notice, cx),
-                        }
+                    Notices::global(cx).update(cx, |notices, cx| match (quiet, failure.replaces) {
+                        (true, true) => notices.replace_shown(notice, cx),
+                        (true, false) => notices.report_shown(notice, cx),
+                        (false, _) => notices.report(notice, cx),
                     })
                 });
             }
@@ -124,14 +122,14 @@ impl Turns {
     }
 }
 
-/// How a failed call is reported: under its title, and as a toast unless a control on screen
-/// claims it when the call fails.
+/// How a failed call is reported: under its title, and as a toast unless it's quiet when the call
+/// fails.
 pub struct Failure {
     title: SharedString,
-    /// Whether a control claims it, asked when the call fails. None for a failure no control
-    /// shows.
-    claimed: Option<Box<dyn Fn() -> bool>>,
-    /// Whether it takes the place of the last failure with its title.
+    /// Whether it's held for the badge without a toast, asked when the call fails. None for one
+    /// that always toasts.
+    quiet: Option<Box<dyn FnOnce() -> bool>>,
+    /// Whether a quiet one takes the place of the last failure with its title.
     replaces: bool,
 }
 
@@ -146,7 +144,7 @@ impl Failure {
         let claims = claims.clone();
         Self {
             title: title.into(),
-            claimed: Some(Box::new(move || claims.claimed(&key))),
+            quiet: Some(Box::new(move || claims.claimed(&key))),
             replaces: false,
         }
     }
@@ -154,15 +152,20 @@ impl Failure {
     /// A failure of work the user didn't ask for, such as a fetch in the background. It's held
     /// for the badge without a toast, in place of the last one with its title.
     pub fn quiet(title: impl Into<SharedString>) -> Self {
-        Self {
-            title: title.into(),
-            claimed: None,
-            replaces: true,
-        }
+        Self::quiet_if(title, || true)
     }
 
-    fn claimed(&self) -> bool {
-        self.claimed.as_ref().is_some_and(|claimed| claimed())
+    /// A failure that's [`Self::quiet`] if `quiet` says so when the call fails, and toasts
+    /// otherwise.
+    pub fn quiet_if(
+        title: impl Into<SharedString>,
+        quiet: impl FnOnce() -> bool + 'static,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            quiet: Some(Box::new(quiet)),
+            replaces: true,
+        }
     }
 }
 
@@ -182,7 +185,7 @@ impl From<SharedString> for Failure {
     fn from(title: SharedString) -> Self {
         Self {
             title,
-            claimed: None,
+            quiet: None,
             replaces: false,
         }
     }

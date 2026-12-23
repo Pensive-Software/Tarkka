@@ -17,17 +17,18 @@ pub(super) struct Keeper {
     projects: Entity<Projects>,
     worktree: PathBuf,
     source: Source,
-    /// Every comment the page kept or was given, so any others there are another window's. None
-    /// until those are back on the page, as keeping it before then would lose them.
-    was: Option<Vec<SavedComment>>,
-    /// The review as it's kept.
-    last: SavedReview,
-    /// Whether the page kept it since it opened, which counts as using it.
-    used: bool,
-    /// Whether the user knows that comments can't be kept, until they can again.
-    told: bool,
+    /// None until what was kept is back on the page, as keeping it before then would lose that.
+    baseline: Option<Baseline>,
     waiting: Option<Task<()>>,
     _closed: Subscription,
+}
+
+/// What the page knows of the review that's kept.
+struct Baseline {
+    /// The page as it was last kept, or as it opened.
+    saved: SavedReview,
+    /// Every comment the page kept or was given. Any others there are another window's.
+    known_comments: Vec<SavedComment>,
 }
 
 /// A review kept before, for the files there are now.
@@ -51,10 +52,7 @@ impl ReadingView {
             projects,
             worktree,
             source,
-            was: None,
-            last: SavedReview::default(),
-            used: false,
-            told: false,
+            baseline: None,
             waiting: None,
             _closed: cx.on_release(|this, cx| {
                 if let Some((_, keeping)) = this.keep(cx) {
@@ -67,8 +65,8 @@ impl ReadingView {
 
     /// How many comments closing the page would lose, as they aren't sent or kept.
     pub fn unkept(&self, cx: &App) -> usize {
-        let last = self.keeper.as_ref().map(|it| &it.last);
-        let is_kept = |comment| last.is_some_and(|last| last.comments.contains(comment));
+        let baseline = self.keeper.as_ref().and_then(|it| it.baseline.as_ref());
+        let is_kept = |comment| baseline.is_some_and(|it| it.saved.comments.contains(comment));
         let comments = self.review(cx).comments;
         comments.iter().filter(|comment| !is_kept(comment)).count()
     }
@@ -112,11 +110,13 @@ impl ReadingView {
                 file.read_before(was, *at);
             }
         }
-        // Where its comments are now, as they'd get there again from what's kept.
-        let last = self.review(cx);
+        // With its comments where they are now, as they'd get there again from what's kept.
+        let saved = self.review(cx);
         if let Some(keeper) = &mut self.keeper {
-            keeper.was = Some(review.comments);
-            keeper.last = last;
+            keeper.baseline = Some(Baseline {
+                saved,
+                known_comments: review.comments,
+            });
         }
     }
 
@@ -125,7 +125,7 @@ impl ReadingView {
         let Some(keeper) = &mut self.keeper else {
             return;
         };
-        if keeper.was.is_some() && keeper.waiting.is_none() {
+        if keeper.baseline.is_some() && keeper.waiting.is_none() {
             keeper.waiting = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(KEEP_AFTER).await;
                 this.update(cx, |this, cx| {
@@ -145,14 +145,12 @@ impl ReadingView {
             return Task::ready(());
         };
         cx.spawn(async move |this, cx| {
-            let kept = keeping.await.is_ok();
+            if keeping.await.is_err() {
+                return;
+            }
             this.update(cx, |this, _| {
-                if let Some(keeper) = &mut this.keeper {
-                    keeper.told = !kept && (keeper.told || !review.comments.is_empty());
-                    if kept {
-                        keeper.last = review;
-                        keeper.used = true;
-                    }
+                if let Some(baseline) = this.keeper.as_mut().and_then(|it| it.baseline.as_mut()) {
+                    baseline.saved = review;
                 }
             })
             .ok();
@@ -163,20 +161,20 @@ impl ReadingView {
     fn keep(&mut self, cx: &mut App) -> Option<(SavedReview, Task<Result<()>>)> {
         let review = self.review(cx);
         let keeper = self.keeper.as_mut()?;
-        let was = keeper.was.as_mut()?;
-        if keeper.used && keeper.last == review {
+        let baseline = keeper.baseline.as_mut()?;
+        if baseline.saved == review {
             return None;
         }
+        let known = &mut baseline.known_comments;
         for comment in &review.comments {
-            if !was.contains(comment) {
-                was.push(comment.clone());
+            if !known.contains(comment) {
+                known.push(comment.clone());
             }
         }
         let (worktree, source) = (keeper.worktree.clone(), keeper.source.clone());
-        let quiet = keeper.told || review.comments.is_empty();
-        let (written, was) = (review.clone(), was.clone());
+        let (written, known) = (review.clone(), known.clone());
         let keeping = keeper.projects.update(cx, |projects, cx| {
-            projects.keep_review(worktree, source, written, was, quiet, cx)
+            projects.keep_review(worktree, source, written, known, cx)
         });
         Some((review, keeping))
     }

@@ -97,7 +97,15 @@ fn a_comment_that_was_deleted_stays_gone(cx: &mut TestAppContext) {
     window.wait(A_WHILE);
     window.click("button:Delete");
     app.restart();
-    assert!(app.open_changes(TARKKA).shows("button:Comments 0"));
+    let mut window = app.open_changes(TARKKA);
+    assert!(window.shows("button:Comments 0"));
+
+    comment(&mut window, "Or this one?");
+    app.restart();
+    app.open_changes(TARKKA).click("button:Delete");
+    app.restart();
+    let mut window = app.open_changes(TARKKA);
+    assert!(window.shows("button:Comments 0"), "one that was put back");
 }
 
 #[gpui::test]
@@ -136,6 +144,11 @@ fn a_comment_goes_where_its_line_went_while_the_page_was_closed(cx: &mut TestApp
     change_palette(&mut app, |text| format!("// A new first line.\n{text}"));
     let mut window = app.open_changes(TARKKA);
     assert!(copied(&mut window).contains("palette.rs:5\n"));
+    // Nothing changed on the page since, so it's kept as it was before the line moved.
+    app.restart();
+    change_palette(&mut app, |text| format!("// Another.\n{text}"));
+    let mut window = app.open_changes(TARKKA);
+    assert!(copied(&mut window).contains("palette.rs:6\n"));
 }
 
 #[gpui::test]
@@ -246,6 +259,25 @@ fn a_failed_save_says_so_once_until_one_works(cx: &mut TestAppContext) {
     assert!(!toasts_after("Three", &mut window));
     app.fail_reviews(true);
     assert!(toasts_after("Four", &mut window));
+}
+
+#[gpui::test]
+fn two_pages_that_can_t_be_saved_say_so_once(cx: &mut TestAppContext) {
+    const TOAST: &str = "toast:Couldn't save your comments";
+    let mut app = App::new(cx);
+    let newest = format!("commit:{}", app.changes(TARKKA_ROOT).commits[0].title);
+    let mut window = app.open_changes(TARKKA);
+    comment(&mut window, "Why this one?");
+    window.click(&newest);
+    comment(&mut window, "In the commit");
+    window.open_in_editor("scope.rs");
+    app.fail_reviews(true);
+    // Has both pages save before either has failed.
+    window.pick_in_menu("tab:scope.rs", "Close others");
+    window.click("button:Cancel");
+    assert!(window.shows(TOAST));
+    window.click("toast-close");
+    assert!(!window.shows(TOAST));
 }
 
 #[gpui::test]
