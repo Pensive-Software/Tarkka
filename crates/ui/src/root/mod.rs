@@ -17,7 +17,7 @@ pub(crate) mod window;
 
 use std::path::{Path, PathBuf};
 
-use components::{Spinner, TitleBar, TitleBarProject, TrustDialog};
+use components::{TitleBar, TitleBarProject, TrustDialog};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
     SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -46,7 +46,7 @@ use crate::{
     rail_gear::GearClicked,
     settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
-    slow_load::{SLOW, SPINNER, fade_in},
+    slow_load::{SLOW, fade_in, spinner},
     ticking::Ticking,
     view_callback,
     window_frame::{draws_window_controls, window_frame},
@@ -1032,19 +1032,6 @@ impl Tarkka {
             .child(self.palette.clone())
     }
 
-    fn launch_spinner(&self) -> impl IntoElement {
-        div()
-            .debug_selector(|| "launch-spinner".into())
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(fade_in(
-                div().child(Spinner::new("launch-spinner").exact_size(SPINNER)),
-                "launch-spinner-fade",
-            ))
-    }
-
     fn landing(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let density = cx.density();
@@ -1101,7 +1088,7 @@ impl Render for Tarkka {
                     (Some(settings), _) => settings.view.clone().into_any_element(),
                     (None, Screen::Launching(Launch::Waiting)) => div().into_any_element(),
                     (None, Screen::Launching(Launch::Slow)) => {
-                        self.launch_spinner().into_any_element()
+                        spinner("launch-spinner").into_any_element()
                     }
                     (None, Screen::Landing) => self.landing(cx).into_any_element(),
                     (None, Screen::Project(shown)) => {

@@ -1,13 +1,13 @@
 //! The page before its files are read, and in place of them when none could be.
 
-use components::{PanelMessage, Spinner};
+use components::PanelMessage;
 use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, div, prelude::*};
 use model::ReviewThread;
 use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject};
 use crate::{
-    slow_load::{SLOW, SPINNER, fade_in},
+    slow_load::{SLOW, fade_in, spinner},
     view_callback,
 };
 
@@ -86,11 +86,7 @@ impl ReadingView {
         let instead = div().flex().flex_1().min_h_0();
         let instead = match &self.loading {
             Loading::Waiting => instead,
-            Loading::Slow => instead.items_center().justify_center().child(
-                Spinner::new("reading-spinner")
-                    .exact_size(SPINNER)
-                    .grows_in(),
-            ),
+            Loading::Slow => instead.child(spinner("reading-spinner")),
             Loading::Failed(why) => instead.child(
                 PanelMessage::failed("reading-failed", "Couldn't read these changes", why.clone())
                     .on_retry(view_callback(cx, |_: &mut Self, _, cx| {
