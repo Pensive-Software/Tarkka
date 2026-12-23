@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
-    GitBackend as _, Staging,
+    GitBackend as _, Staging, Trust,
     fixtures::{FAKE_SERVER, FailingRead, FakeGit, TARKKA, TARKKA_ROOT},
 };
 
@@ -132,6 +132,74 @@ fn a_page_with_a_comment_that_wasn_t_sent_stays_open(cx: &mut TestAppContext) {
     assert_eq!(tabs(&mut window), ["Uncommitted", "Commit"]);
     window.click("tab:Uncommitted");
     assert!(window.shows("button:Comments 1"));
+}
+
+/// Has another program commit everything, which Tarkka reads once its window is back in front.
+fn commit_outside(app: &mut App, window: &mut Window) {
+    let paths: Vec<_> = (app.changes(TARKKA_ROOT).uncommitted.iter())
+        .map(|file| file.path.clone())
+        .collect();
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let root = Path::new(TARKKA_ROOT);
+        git.set_staged(root, Trust::Trusted, &paths, true).unwrap();
+        git.commit(root, Trust::Trusted, "All of it").unwrap();
+    });
+    window.activate();
+}
+
+/// The unsent comments of the uncommitted page, which must be the one tab open, as they're copied.
+fn kept(window: &mut Window) -> String {
+    assert_eq!(tabs(window), ["Uncommitted"]);
+    window.click("button:Comments 1");
+    window.click("button:Copy 1 as prompt");
+    window.clipboard().unwrap()
+}
+
+#[gpui::test]
+fn a_comment_being_written_is_kept_when_everything_is_committed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.type_text("c");
+    window.type_text("Half a thou");
+    commit_outside(&mut app, &mut window);
+    assert!(kept(&mut window).contains("Half a thou"));
+}
+
+#[gpui::test]
+fn a_comment_being_changed_is_kept_when_everything_is_committed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    comment(&mut window);
+    window.click("button:Edit");
+    window.press(Key::SelectAll);
+    window.type_text("Or that one?");
+    commit_outside(&mut app, &mut window);
+    let kept = kept(&mut window);
+    assert!(kept.contains("Or that one?") && !kept.contains("Why this one?"));
+}
+
+/// Nothing is typed to take its place yet, so the comment stays as it was.
+#[gpui::test]
+fn a_comment_cleared_to_be_changed_is_kept_when_everything_is_committed(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    comment(&mut window);
+    window.click("button:Edit");
+    window.press(Key::SelectAll);
+    window.press(Key::Backspace);
+    commit_outside(&mut app, &mut window);
+    assert!(kept(&mut window).contains("Why this one?"));
+}
+
+#[gpui::test]
+fn an_empty_comment_box_doesn_t_keep_the_page_open(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    window.type_text("c");
+    assert!(window.shows("comment-box"));
+    commit_outside(&mut app, &mut window);
+    assert_eq!(tabs(&mut window), Vec::<&str>::new());
 }
 
 #[gpui::test]

@@ -300,9 +300,10 @@ impl ReadingView {
         self.subject.source()
     }
 
-    /// Whether it has comments that weren't sent.
-    pub fn has_unsent(&self) -> bool {
-        self.comments.unsent().next().is_some()
+    /// Whether it has comments that weren't sent, counting one that's still being written.
+    pub fn has_unsent(&self, cx: &App) -> bool {
+        let writing = self.writing.as_ref();
+        self.comments.unsent().next().is_some() || writing.is_some_and(|it| it.has_unsent(cx))
     }
 
     /// The path of the file being read.

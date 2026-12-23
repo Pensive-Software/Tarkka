@@ -40,6 +40,11 @@ impl Writing {
         self.pick
     }
 
+    /// Whether closing it would lose something: what's typed, or the comment being changed.
+    pub fn has_unsent(&self, cx: &App) -> bool {
+        self.was.is_some() || !self.input.read(cx).text().trim().is_empty()
+    }
+
     pub fn was_mut(&mut self) -> Option<&mut Comment> {
         self.was.as_mut()
     }

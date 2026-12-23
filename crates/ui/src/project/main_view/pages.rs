@@ -54,7 +54,7 @@ impl MainView {
                     Tab::File(file) => file.unsaved(cx),
                     Tab::Item(_) => tab
                         .item_view::<ReadingView>()
-                        .is_none_or(|page| page.read(cx).has_unsent()),
+                        .is_none_or(|page| page.read(cx).has_unsent(cx)),
                 };
                 tab.id() != shown && !keeps
             };
@@ -145,7 +145,7 @@ impl MainView {
     /// Closes the page of what `source` changed, unless it has comments that weren't sent.
     pub(super) fn close_page(&mut self, source: &Source, cx: &mut Context<Self>) {
         let done = |tab: &Tab, cx: &App| {
-            page_of(tab, source, cx).is_some_and(|page| !page.read(cx).has_unsent())
+            page_of(tab, source, cx).is_some_and(|page| !page.read(cx).has_unsent(cx))
         };
         self.close_tabs(done, cx);
     }
