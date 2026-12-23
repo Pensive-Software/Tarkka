@@ -45,40 +45,30 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ]
                     .map(|(label, terminal)| (label, bar(label, terminal))),
                 )
-                .into_any_element()
-        })
-        .size(800., 460.),
-        mock::Mock::component("terminal_button", "menu", || {
-            crate::Gallery::new("TerminalButton")
                 .section(
-                    "Menu open, with the shown one hovered",
-                    [(
-                        "",
-                        bar(
-                            "menu",
+                    "Menu open",
+                    [
+                        (
+                            "The shown one hovered",
+                            dp(180.),
                             TerminalButton::new(branch(), terminals(true))
                                 .opened(Some(Opened::highlighting(Some(0)))),
                         ),
-                    )],
-                )
-                .into_any_element()
-        })
-        .size(800., 400.),
-        mock::Mock::component("terminal_button", "menu_empty", || {
-            crate::Gallery::new("TerminalButton")
-                .section(
-                    "Menu open, none started",
-                    [(
-                        "",
-                        bar(
-                            "empty",
+                        (
+                            "No terminals yet",
+                            dp(90.),
                             TerminalButton::new(branch(), Vec::new())
                                 .opened(Some(Opened::highlighting(None))),
                         ),
-                    )],
+                    ]
+                    // `room` for the menu, which hangs under the button.
+                    .map(|(label, room, terminal)| {
+                        let open = div().h(room).child(bar(label, terminal));
+                        (label, open.into_any_element())
+                    }),
                 )
                 .into_any_element()
         })
-        .size(800., 320.),
+        .size(800., 780.),
     ]
 }

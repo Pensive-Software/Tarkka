@@ -6,15 +6,12 @@ use model::{
     GridSize, Run, RunConfig, RunKind, Runs, Terminals,
     fixtures::{self, FakePty, TARKKA_ROOT},
 };
-use theme::DensityPreset;
+use theme::{DensityPreset, Theme};
 
 use super::{RunLogView, TerminalView};
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
-        Mock::new("terminal", "running", |window, cx| {
-            shell(TARKKA_ROOT, "cargo test palette\r", true, window, cx)
-        }),
         Mock::new("terminal", "not_focused", |window, cx| {
             shell(TARKKA_ROOT, "cargo test palette\r", false, window, cx)
         }),
@@ -28,16 +25,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
             cx.set_global(DensityPreset::Dense.density());
             shell(TARKKA_ROOT, "cargo test palette\r", true, window, cx)
         }),
-        Mock::new("terminal", "log_running", |_, cx| log("cargo run", cx)),
-        Mock::new("terminal", "log_failed", |_, cx| {
-            log("cargo run --features demo", cx)
+        Mock::new("terminal", "light", |window, cx| {
+            cx.set_global(Theme::tarkka_light());
+            shell(TARKKA_ROOT, "cargo test palette\r", true, window, cx)
         }),
+        Mock::new("terminal", "log_running", |_, cx| log("cargo run", cx)),
         Mock::new("terminal", "log_exited", |_, cx| {
             log("echo Built the release in target/release", cx)
-        }),
-        Mock::new("terminal", "log_running_dense", |_, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            log("cargo run", cx)
         }),
     ]
     .into_iter()
