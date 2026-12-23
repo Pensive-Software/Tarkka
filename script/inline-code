@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Fails on a test module or mock-only code written inline under crates/*/src, so a source file's
+# length is its code.
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+find crates/*/src -name '*.rs' -print0 | xargs -0 awk '
+  FNR == 1 { only = ""; open = 0 }
+  # The rest of an attribute that runs over several lines.
+  open > 0 { open += gsub(/\[/, "[") - gsub(/\]/, "]"); next }
+  # Only what exists for mocks or tests alone. Both build `cfg(any(test, feature = "mocks"))`, so
+  # that stays where it is, as do the lists of every mock and what opens the mock browser.
+  /^ *#\[cfg\((all\((.*[ ,])?)?feature = "mocks"[,)]/ && FILENAME !~ /\/(lib|mock_mode)\.rs$/ { only = "mocks" }
+  /^ *#\[cfg\((all\((.*[ ,])?)?test[,)]/ { only = "tests" }
+  only {
+    item = $0
+    sub(/^ *(#\[cfg[^]]*\)\] *)?(pub(\([^)]*\))? +)?/, "", item)
+    if (item ~ /^mod [A-Za-z0-9_]+ *\{/ || only == "mocks" && item ~ /^(async |const |unsafe )*(fn|impl|struct|enum|trait|type|const|static)[ <]/) {
+      sub(/ *([({=;:]|$).*/, "", item)
+      name = item
+      if (!sub(/^mod /, "", name)) name = only
+      dir = FILENAME
+      if (dir ~ /\/(mod|lib|main)\.rs$/) sub(/\/[^\/]*$/, "", dir); else sub(/\.rs$/, "", dir)
+      printf "%s:%d: move `%s` to a file of its own, such as %s/%s.rs\n", FILENAME, FNR, item, dir, name
+      found = 1
+      only = ""
+    } else if (/^ *#\[/) {
+      # Other attributes and comments can sit between the cfg and the item.
+      open = gsub(/\[/, "[") - gsub(/\]/, "]")
+    } else if (!/^ *(\/\/|$)/) only = ""
+  }
+  END { exit found }
+'
