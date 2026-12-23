@@ -38,22 +38,23 @@ impl ReadingView {
                 }))
         });
         let changes = comment.unsent.then(|| {
-            [
+            let edit = comment.lines().map(|_| {
                 Button::new("edit-comment", "Edit").on_click(view_callback(
                     cx,
                     move |this: &mut Self, window, cx| {
                         this.close_comments(false, window, cx);
                         this.edit_comment(id, window, cx);
                     },
-                )),
-                Button::new("delete-comment", "Delete").on_click(view_callback(
-                    cx,
-                    move |this: &mut Self, _, cx| {
-                        this.comment_list.chosen = None;
-                        this.delete_comment(id, cx);
-                    },
-                )),
-            ]
+                ))
+            });
+            let delete = Button::new("delete-comment", "Delete").on_click(view_callback(
+                cx,
+                move |this: &mut Self, _, cx| {
+                    this.comment_list.chosen = None;
+                    this.delete_comment(id, cx);
+                },
+            ));
+            edit.into_iter().chain([delete])
         });
         div().child(self.comment_code(comment, window, cx)).child(
             div()

@@ -3,9 +3,12 @@
 
 use std::ops::RangeInclusive;
 
-use model::{DiffLine, Document};
+use model::DiffLine;
 
-use super::lines::{Lines, RowKind};
+use super::{
+    lines::{Lines, RowKind, diff_line},
+    texts::Texts,
+};
 use crate::editor;
 
 /// How many lines above the comment's show too.
@@ -33,7 +36,7 @@ pub(super) fn snippet(lines: &Lines, rows: RangeInclusive<usize>) -> Vec<Snippet
     let mut above: Vec<_> = (0..*rows.start())
         .rev()
         .filter(|&row| !matches!(lines.rows[row].kind, RowKind::Comment(_) | RowKind::Writing))
-        .map_while(|row| code(row).filter(|row| super::lines::diff_line(row).is_some()))
+        .map_while(|row| code(row).filter(|row| diff_line(row).is_some()))
         .take(ABOVE)
         .map(SnippetRow::Above)
         .collect();
@@ -58,18 +61,15 @@ pub(super) fn shortened(mut snippet: Vec<SnippetRow>) -> Vec<SnippetRow> {
 }
 
 /// `snippet` as a diff writes it, each line after its `+`, `-` or space.
-pub(super) fn diff_text(snippet: &[SnippetRow], document: &Document) -> String {
+pub(super) fn diff_text(snippet: &[SnippetRow], texts: &Texts) -> String {
     let lines = snippet.iter().filter_map(|row| match row {
         SnippetRow::Above(row) | SnippetRow::Line(row) => {
-            let (mark, text) = match row {
-                editor::Row::Line { line, added, .. } => {
-                    let mark = if *added { '+' } else { ' ' };
-                    (mark, document.text().line(*line).to_string())
-                }
-                editor::Row::Removed { line, .. } => ('-', document.base_line(*line).to_string()),
-                _ => return None,
+            let mark = match row {
+                editor::Row::Line { added: false, .. } => ' ',
+                editor::Row::Line { .. } => '+',
+                _ => '-',
             };
-            Some(format!("{mark}{}", text.trim_end_matches(['\r', '\n'])))
+            Some(format!("{mark}{}", texts.line(diff_line(row)?)))
         }
         SnippetRow::Cut(_) => None,
     });

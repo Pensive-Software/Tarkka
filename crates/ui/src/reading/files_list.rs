@@ -66,6 +66,12 @@ impl FilesList {
         }
     }
 
+    /// Lists the files at `paths` instead, with the folders that were opened or closed left so.
+    pub fn set_files(&mut self, paths: &[PathBuf]) {
+        self.entries = outline::entries(paths);
+        self.slide = None;
+    }
+
     /// Slides the highlight on from file `from`, which was being read, to the one that now is.
     pub fn slide(&mut self, from: usize, to: usize, cx: &mut Context<ReadingView>) {
         if from == to {

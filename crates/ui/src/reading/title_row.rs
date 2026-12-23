@@ -11,7 +11,7 @@ impl ReadingView {
     pub(super) fn title_row(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let about = (!self.files.is_empty()).then(|| {
+        let about = (!self.files.is_empty() || self.waiting() > 0).then(|| {
             let comments = Button::new("comments", format!("Comments {}", self.waiting()))
                 .on_click(view_callback(cx, Self::toggle_comments));
             self.arriving(

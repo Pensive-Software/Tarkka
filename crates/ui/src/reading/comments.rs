@@ -4,11 +4,15 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use components::{CodeLook, Part, Said};
-use gpui::Task;
+use gpui::{App, Task};
 use markdown::Document;
 use model::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 
-use super::lines::{Lines, RowKind, Under};
+use super::{
+    follow::Followed,
+    lines::{Lines, RowKind, Under},
+    page_file::PageFile,
+};
 use crate::written::{Replaced, Written};
 
 /// Who a comment that isn't sent is from.
@@ -32,6 +36,14 @@ pub(super) struct Comment {
     pub included: bool,
     /// Whether it's open in the code.
     pub open: bool,
+    /// The code it was written on, for one that isn't sent.
+    pub code: Option<Code>,
+}
+
+/// The lines a comment is on, and how they read as a diff, for once they're gone.
+pub(super) struct Code {
+    pub lines: Vec<DiffLine>,
+    pub diff: String,
 }
 
 /// The work that colors a comment's code, which ends when it's dropped.
@@ -47,6 +59,43 @@ impl Comment {
         match self.thread.place {
             ReviewPlace::Lines { first, last } => Some((first, last)),
             ReviewPlace::Outdated(_) => None,
+        }
+    }
+
+    /// Goes where its file went, and its lines there. Once any of them changed, it's on old code. One
+    /// that's sent stays where the forge has it.
+    pub fn follow(&mut self, followed: &Followed, files: &mut [PageFile], cx: &App) {
+        let Some(file) = self.file else {
+            return;
+        };
+        self.file = followed.place(file);
+        let Some(code) = &mut self.code else {
+            return;
+        };
+        let Some(file) = self.file else {
+            return self.outdate();
+        };
+        self.thread.path = files[file].file.change.path.clone();
+        let Some(moves) = followed.moves(file) else {
+            return;
+        };
+        let Some(lines) = moves.follow_all(&code.lines) else {
+            return self.outdate();
+        };
+        if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
+            self.thread.place = ReviewPlace::Lines { first, last };
+            let shows = |line| files[file].nearest(line, cx) == Some(line);
+            if !(shows(first) && shows(last)) {
+                files[file].reveal_place(&self.thread.place, cx);
+            }
+        }
+        code.lines = lines;
+    }
+
+    /// Leaves its lines, which changed or went, for the code as it was.
+    pub fn outdate(&mut self) {
+        if let Some(code) = self.code.take() {
+            self.thread.place = ReviewPlace::Outdated(code.diff);
         }
     }
 
@@ -108,6 +157,10 @@ impl Comments {
         self.place(id).map(|at| &mut self.all[at])
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
+        self.all.iter_mut()
+    }
+
     fn place(&self, id: CommentId) -> Option<usize> {
         self.all
             .binary_search_by_key(&id, |comment| comment.id)
@@ -126,6 +179,7 @@ impl Comments {
         file: usize,
         path: std::path::PathBuf,
         (first, last): (DiffLine, DiffLine),
+        code: Option<Code>,
         text: String,
     ) -> CommentId {
         let thread = ReviewThread {
@@ -137,7 +191,9 @@ impl Comments {
             }],
             resolved: false,
         };
-        self.add(Some(file), thread, true, true)
+        let id = self.add(Some(file), thread, true, true);
+        self.all.last_mut().expect("it was just added").code = code;
+        id
     }
 
     fn add(
@@ -162,6 +218,7 @@ impl Comments {
             unsent,
             included,
             open: unsent,
+            code: None,
         });
         id
     }
@@ -225,15 +282,8 @@ impl Comments {
 
     /// How many on `file` are waiting for something: to be resolved, or to be sent.
     pub fn waiting_on(&self, file: usize) -> usize {
-        self.shown_on(file).count()
-    }
-
-    /// The threads the page shows on `file`.
-    pub fn shown_on(&self, file: usize) -> impl Iterator<Item = &ReviewThread> {
-        self.all
-            .iter()
-            .filter(move |comment| comment.file == Some(file) && !comment.thread.resolved)
-            .map(|comment| &comment.thread)
+        let on_file = |comment: &&Comment| comment.file == Some(file) && !comment.thread.resolved;
+        self.all.iter().filter(on_file).count()
     }
 
     /// The rows the page shows them in. Resolved ones are only in the list.
