@@ -48,6 +48,12 @@ pub enum Key {
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
+    /// With a mock open, the one after it.
+    #[cfg(feature = "mocks")]
+    NextMock,
+    /// With a mock open, the one before it.
+    #[cfg(feature = "mocks")]
+    PreviousMock,
 }
 
 impl Key {
@@ -83,6 +89,10 @@ impl Key {
             Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",
+            #[cfg(feature = "mocks")]
+            Key::NextMock => "secondary-shift-pagedown",
+            #[cfg(feature = "mocks")]
+            Key::PreviousMock => "secondary-shift-pageup",
         }
     }
 }

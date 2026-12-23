@@ -1024,7 +1024,7 @@ impl Tarkka {
             .child(self.palette.clone())
     }
 
-    fn landing(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn landing(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let density = cx.density();
         div()
@@ -1053,11 +1053,12 @@ impl Tarkka {
                         format!("{keys} brings this palette back from anywhere in Tarkka")
                     })),
             )
+            .children(self.mocks_button(window, cx))
     }
 }
 
 /// The palette's height. A shorter window shrinks it.
-const PALETTE_HEIGHT: Dp = dp(480.);
+pub(crate) const PALETTE_HEIGHT: Dp = dp(480.);
 
 impl Render for Tarkka {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1082,7 +1083,7 @@ impl Render for Tarkka {
                     (None, Screen::Launching(Launch::Slow)) => {
                         spinner("launch-spinner").into_any_element()
                     }
-                    (None, Screen::Landing) => self.landing(cx).into_any_element(),
+                    (None, Screen::Landing) => self.landing(window, cx).into_any_element(),
                     (None, Screen::Project(shown)) => {
                         project_drawn = true;
                         shown.view.clone().into_any_element()
@@ -1184,7 +1185,7 @@ impl Render for Tarkka {
                         .child(self.palette_slot()),
                 )
             });
-        let root = Self::on_view_mocks(root.children(trust_dialog), cx);
+        let root = Self::on_mock_keys(root.children(trust_dialog), cx);
         // A window shown inside a mock leaves the frame to the real one.
         if self.is_window_root(window, cx) {
             window_frame(root.into_any_element(), window, cx)

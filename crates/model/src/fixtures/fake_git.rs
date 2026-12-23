@@ -170,6 +170,19 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Changes an image in the worktree at `root`, which has no lines to show.
+    pub fn change_image(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            let image = PathBuf::from("assets/icon.png");
+            let empty = Version::Text(String::new());
+            state.head.insert(image.clone(), empty.clone());
+            state.index.insert(image.clone(), empty);
+            state.disk.insert(image, Version::Binary);
+            Ok(())
+        })
+        .expect("a sample repository");
+    }
+
     /// The sample repositories with nothing changed in any of them.
     pub fn clean() -> Self {
         Self::with_samples(false)
