@@ -84,13 +84,9 @@ pub fn leftover_projects(cx: &mut App) -> Projects {
 }
 
 /// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
-/// which one side changed and the other deleted. With `rebase`, it's partway through
-/// [`rebasing`] in place of its merge.
-pub fn deleted_side_projects(rebase: bool, cx: &mut App) -> Projects {
+/// which one side changed and the other deleted.
+pub fn deleted_side_projects(cx: &mut App) -> Projects {
     let git = FakeGit::default();
-    if rebase {
-        git.start_rebase(Path::new(HARBOR_ROOT), rebasing());
-    }
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     let changes = git
         .changes(
@@ -191,7 +187,7 @@ pub fn stash_popped_projects(cx: &mut App) -> Projects {
 }
 
 /// The same projects, with tarkka's changes as `change` leaves them.
-pub fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
+fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
@@ -225,6 +221,17 @@ pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> P
     let paths: Vec<_> = files.iter().filter(|file| discarded(file)).collect();
     let paths: Vec<_> = paths.into_iter().map(|file| file.path.clone()).collect();
     projects.show_discarded(&root, &paths, cx);
+    projects
+}
+
+/// The same projects, with an image first among tarkka's uncommitted files.
+pub fn image_projects(cx: &mut App) -> Projects {
+    let root = Path::new(TARKKA_ROOT);
+    let git = FakeGit::default();
+    git.change_image(root);
+    let changes = all_changes(&git, root);
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_changes(root, Load::Ready(changes), cx);
     projects
 }
 

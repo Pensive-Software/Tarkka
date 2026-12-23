@@ -162,6 +162,26 @@ impl SmoothScroll {
             .track_scroll(self.handle())
             .on_scroll(self.wheel_listener(cx))
     }
+
+    /// Moves the page just far enough to show all of its child at `index`, as it was last drawn.
+    /// Whether it had to move.
+    pub fn show_child(&self, index: usize) -> bool {
+        let handle = self.handle();
+        let Some(child) = handle.bounds_for_item(index) else {
+            return false;
+        };
+        // Children keep their unscrolled bounds, so add the offset to see where one shows.
+        let (page, scrolled) = (handle.bounds(), handle.offset().y);
+        let to = if child.top() + scrolled < page.top() {
+            page.top() - child.top()
+        } else if child.bottom() + scrolled > page.bottom() {
+            page.bottom() - child.bottom()
+        } else {
+            return false;
+        };
+        self.jump_to(to);
+        true
+    }
 }
 
 impl<T: Scrollable> SmoothScroll<T> {

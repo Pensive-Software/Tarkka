@@ -1,12 +1,12 @@
-//! The page of everything uncommitted in a tab of the project's window, beside the Changes panel
-//! that lists its files: on files in each state, and while they're read or can't be.
+//! The page of everything uncommitted, or of a commit, in a tab of the project's window, beside the
+//! Changes panel that lists its files: on files in each state, and while they're read or can't be.
 
 use std::time::Duration;
 
 use gpui::{AnyView, App, Context, Task, Window};
 use mock::Mock;
 use model::{
-    FileChange, FileStatus, Load, Opened, Opening, Projects, Source,
+    FileChange, Load, Opened, Opening, Source,
     fixtures::{self, TARKKA},
 };
 
@@ -26,6 +26,22 @@ pub(super) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading_tab", "partway", |window, cx| {
             uncommitted(|view, _, cx| show(view, "fuzzy.rs", cx), window, cx)
         }),
+        mock_window::mock("reading_tab", "commit", |window, cx| {
+            framed_on(
+                fixtures::projects(cx),
+                TARKKA,
+                |view, _, cx| {
+                    let newest = view.worktree.changes(cx).commits[0].sha.clone();
+                    (view.changes_panel)
+                        .update(cx, |panel, cx| panel.toggle_commit(newest.clone(), cx));
+                    (view.main_view).update(cx, |main_view, cx| {
+                        main_view.open_page(&Source::Commit(newest), cx);
+                    });
+                },
+                window,
+                cx,
+            )
+        }),
         // Blank for a moment, then a spinner, then the files. A picture has only the blank page.
         mock_window::mock("reading_tab", "opening", |window, cx| {
             uncommitted(|view, _, cx| read(view, slowly, cx), window, cx)
@@ -42,7 +58,7 @@ pub(super) fn mocks() -> Vec<Mock> {
         }),
         // One that couldn't be read, between a binary file and ones that could.
         mock_window::mock("reading_tab", "file_failed", |window, cx| {
-            framed_on(with_binary(cx), TARKKA, on_failed, window, cx)
+            framed_on(fixtures::image_projects(cx), TARKKA, on_failed, window, cx)
         }),
         mock_window::fixed("reading_tab", "narrow", |window, cx| {
             uncommitted(|_, _, _| {}, window, cx)
@@ -53,25 +69,6 @@ pub(super) fn mocks() -> Vec<Mock> {
         })
         .size(720., 690.),
     ]
-}
-
-/// The sample projects with an image among tarkka's uncommitted files.
-fn with_binary(cx: &mut App) -> Projects {
-    fixtures::changed_projects(
-        |changes| {
-            let image = FileChange {
-                path: "assets/icon.png".into(),
-                index: None,
-                worktree: Some(FileStatus::Modified),
-                added: 0,
-                removed: 0,
-                symbols: Vec::new(),
-                ..changes.uncommitted[0].clone()
-            };
-            changes.uncommitted.insert(0, image);
-        },
-        cx,
-    )
 }
 
 fn uncommitted(
@@ -126,7 +123,6 @@ fn slowly(_: &FileChange, opening: Opening, cx: &mut App) -> Task<Load<Opened>> 
 fn on_failed(view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>) {
     let reading = |file: &FileChange, opening: Opening, cx: &mut App| match &*file.name() {
         "row.rs" => Task::ready(Load::Failed("fatal: unable to read 8c1f04e".into())),
-        "icon.png" => Task::ready(Load::Ready(Opened::Binary)),
         _ => cx.foreground_executor().spawn(opening),
     };
     read(view, reading, cx);
