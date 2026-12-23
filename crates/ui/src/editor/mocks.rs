@@ -21,7 +21,7 @@ use super::{
     hover::word_at,
     keys::{FindPrevious, OpenFind},
     pane_render::{EMPTY_RESULT, EmptyResult},
-    wrap::{SOFT_WRAP, WRAP_GUTTER, WRAP_INDENT, WrapGutter, WrapIndent},
+    wrap::{SOFT_WRAP, WRAP_INDENT, WrapIndent},
 };
 
 impl Editor {
@@ -59,57 +59,23 @@ impl Editor {
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
-        Mock::new("editor", "syntax_changes", |window, cx| {
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
-        })
-        .size(760., 390.),
-        Mock::new("editor", "syntax_changes_light", |window, cx| {
-            cx.set_global(Theme::tarkka_light());
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
-        })
-        .size(760., 390.),
-        Mock::new("editor", "syntax_changes_paper", |window, cx| {
-            cx.set_global(Theme::tarkka_paper());
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
-        })
-        .size(760., 390.),
+        Mock::new("editor", "syntax_changes", editor).size(760., 390.),
         // Slim enough that the longer lines wrap, with the changed words filled on every row.
-        Mock::new("editor", "wrapped", |window, cx| {
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
-        })
-        .size(320., 520.),
-        Mock::new("editor", "wrapped_marks_light", |window, cx| {
-            cx.set_global(Theme::tarkka_light());
-            WRAP_GUTTER.set(WrapGutter::Mark, cx);
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
-        })
-        .size(320., 520.),
+        Mock::new("editor", "wrapped", editor).size(320., 520.),
         Mock::new("editor", "wrapped_at_column_0_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
             WRAP_INDENT.set(WrapIndent::Edge, cx);
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
+            editor(window, cx)
         })
         .size(320., 380.),
         Mock::new("editor", "unwrapped", |window, cx| {
             SOFT_WRAP.set(false, cx);
-            editor(Mode::Changes, Source::Uncommitted, window, cx)
+            editor(window, cx)
         })
         .size(320., 390.),
-        Mock::new("editor", "syntax_commit", |window, cx| {
-            editor(Mode::File, Source::Commit("5e35ea9".into()), window, cx)
-        })
-        .size(760., 290.),
-        Mock::new("editor", "syntax_plain", |window, cx| {
-            editor(Mode::Plain, Source::Uncommitted, window, cx)
-        })
-        .size(760., 290.),
         // The find field over the code, with the first match from the cursor selected.
         Mock::new("editor", "find", |window, cx| {
             finding("preview", window, cx)
-        })
-        .size(760., 390.),
-        Mock::new("editor", "find_no_matches", |window, cx| {
-            finding("previews", window, cx)
         })
         .size(760., 390.),
         // Stepped back to a match in a removed line, above the two in the lines that replaced it.
@@ -117,73 +83,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
             finding_back("final", window, cx)
         })
         .size(760., 390.),
-        Mock::new("editor", "find_dense", |window, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            finding("preview", window, cx)
-        })
-        .size(760., 390.),
-        // Inferred types and parameter names, an error and a warning, from a language server.
-        Mock::new("editor", "language_server", |window, cx| {
-            language(Mode::File, None, window, cx)
-        })
-        .size(760., 620.),
         // The server's colors over tree-sitter's, in a theme that gives parameters their own.
         Mock::new("editor", "language_colors_paper", |window, cx| {
             cx.set_global(Theme::tarkka_paper());
-            language(Mode::File, None, window, cx)
+            language(None, window, cx)
         })
         .size(760., 620.),
         Mock::new("editor", "language_hover", |window, cx| {
-            language(
-                Mode::File,
-                Some(Then::Rests("shorten(&greeting)")),
-                window,
-                cx,
-            )
-        })
-        .size(760., 620.),
-        Mock::new("editor", "language_problem_hover", |window, cx| {
-            language(Mode::File, Some(Then::Rests("nme)")), window, cx)
+            language(Some(Then::Rests("shorten(&greeting)")), window, cx)
         })
         .size(760., 620.),
         // Ctrl held with the pointer on a call, which a click goes to the definition of.
         Mock::new("editor", "language_link", |window, cx| {
-            language(
-                Mode::File,
-                Some(Then::HoldsCtrl("shorten(&greeting)")),
-                window,
-                cx,
-            )
+            language(Some(Then::HoldsCtrl("shorten(&greeting)")), window, cx)
         })
         .size(760., 620.),
         // A conflicted file: each conflict as its two sides, waiting for their answers.
-        Mock::new("editor", "conflicts", |window, cx| {
-            conflicted(&[], window, cx)
-        })
-        .size(712., 440.),
-        Mock::new("editor", "conflicts_dense", |window, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            conflicted(&[], window, cx)
-        })
-        .size(712., 360.),
-        // One side answered, which waits for the other side's answer.
-        Mock::new("editor", "conflict_side_accepted", |window, cx| {
-            conflicted(&[(ConflictSide::Ours, Answer::Accepted)], window, cx)
-        })
-        .size(712., 440.),
-        Mock::new("editor", "conflict_side_dismissed", |window, cx| {
-            conflicted(&[(ConflictSide::Theirs, Answer::Dismissed)], window, cx)
-        })
-        .size(712., 440.),
-        // Both sides answered, so the first conflict is the side that was accepted.
-        Mock::new("editor", "conflict_settled", |window, cx| {
-            const ANSWERS: &[(ConflictSide, Answer)] = &[
-                (ConflictSide::Ours, Answer::Accepted),
-                (ConflictSide::Theirs, Answer::Dismissed),
-            ];
-            conflicted(ANSWERS, window, cx)
-        })
-        .size(712., 440.),
+        Mock::new("editor", "conflicts", conflicted).size(712., 440.),
         // The same file wide enough for three panes: ours, the result and theirs.
         Mock::new("editor", "panes", |window, cx| panes(&[], window, cx)).size(940., 480.),
         Mock::new("editor", "panes_dense", |window, cx| {
@@ -191,39 +107,30 @@ pub(crate) fn mocks() -> Vec<Mock> {
             panes(&[], window, cx)
         })
         .size(940., 400.),
-        // Too slim for three panes, so the conflicts show inline though the sides are read.
-        Mock::new("editor", "panes_too_narrow", |window, cx| {
-            panes(&[], window, cx)
+        // One side of each answer, above a conflict still waiting.
+        Mock::new("editor", "panes_light", |window, cx| {
+            const ANSWERS: &[(ConflictSide, Answer)] = &[
+                (ConflictSide::Ours, Answer::Dismissed),
+                (ConflictSide::Theirs, Answer::Accepted),
+            ];
+            cx.set_global(Theme::tarkka_light());
+            panes(ANSWERS, window, cx)
         })
-        .size(712., 440.),
+        .size(940., 480.),
         // Theirs clicked in, which shows in the result while ours waits for its answer.
         Mock::new("editor", "panes_theirs_accepted", |window, cx| {
             panes(&[(ConflictSide::Theirs, Answer::Accepted)], window, cx)
         })
         .size(940., 480.),
-        Mock::new("editor", "panes_ours_dismissed", |window, cx| {
-            panes(&[(ConflictSide::Ours, Answer::Dismissed)], window, cx)
-        })
-        .size(940., 480.),
-        // Then ours clicked in too, so the first conflict is both sides, theirs first.
-        Mock::new("editor", "panes_settled", |window, cx| {
-            panes(THEIRS_THEN_OURS, window, cx)
-        })
-        .size(940., 480.),
-        // The result as tall as the sides, which the setting can keep it at.
-        Mock::new("editor", "panes_open", |window, cx| {
-            EMPTY_RESULT.set(EmptyResult::Open, cx);
-            panes(&[], window, cx)
-        })
-        .size(940., 480.),
-        Mock::new("editor", "panes_open_theirs_accepted", |window, cx| {
-            EMPTY_RESULT.set(EmptyResult::Open, cx);
-            panes(&[(ConflictSide::Theirs, Answer::Accepted)], window, cx)
-        })
-        .size(940., 480.),
+        // Both sides clicked in, theirs first, with the result as tall as the sides, which the
+        // setting can keep it at.
         Mock::new("editor", "panes_open_settled", |window, cx| {
+            const ANSWERS: &[(ConflictSide, Answer)] = &[
+                (ConflictSide::Theirs, Answer::Accepted),
+                (ConflictSide::Ours, Answer::Accepted),
+            ];
             EMPTY_RESULT.set(EmptyResult::Open, cx);
-            panes(THEIRS_THEN_OURS, window, cx)
+            panes(ANSWERS, window, cx)
         })
         .size(940., 480.),
         // Neither side went in, so the result stays closed.
@@ -238,42 +145,31 @@ pub(crate) fn mocks() -> Vec<Mock> {
     ]
 }
 
-fn editor(mode: Mode, source: Source, window: &mut Window, cx: &mut App) -> AnyView {
+/// The syntax sample's changes.
+fn editor(window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
         SYNTAX_SAMPLE,
-        mode,
-        source,
+        Mode::Changes,
         |_, _, _, _| {},
         window,
         cx,
     )
 }
 
-const THEIRS_THEN_OURS: &[(ConflictSide, Answer)] = &[
-    (ConflictSide::Theirs, Answer::Accepted),
-    (ConflictSide::Ours, Answer::Accepted),
-];
-
-/// The sample file a merge left two conflicts in, inline, after the first one's sides got
-/// `answers`.
-fn conflicted(
-    answers: &'static [(ConflictSide, Answer)],
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyView {
-    let editor = panes(answers, window, cx);
+/// The sample file a merge left two conflicts in, inline.
+fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
+    let editor = panes(&[], window, cx);
     CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
     editor
 }
 
-/// [`conflicted`], in three panes.
+/// [`conflicted`], in three panes, after the first conflict's sides got `answers`.
 fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &mut App) -> AnyView {
     open(
         HARBOR_ROOT,
         CONFLICTED_SAMPLE,
         Mode::File,
-        Source::Uncommitted,
         move |editor, projects, _, cx| {
             editor.set_conflicted(true, cx);
             let (root, path) = (Path::new(HARBOR_ROOT), Path::new(CONFLICTED_SAMPLE));
@@ -307,7 +203,6 @@ fn finding(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
         TARKKA_ROOT,
         SYNTAX_SAMPLE,
         Mode::Changes,
-        Source::Uncommitted,
         move |editor, _, window, cx| Then::Finds(query).happen(editor, window, cx),
         window,
         cx,
@@ -320,7 +215,6 @@ fn finding_back(query: &'static str, window: &mut Window, cx: &mut App) -> AnyVi
         TARKKA_ROOT,
         SYNTAX_SAMPLE,
         Mode::Changes,
-        Source::Uncommitted,
         move |editor, _, window, cx| {
             Then::Finds(query).happen(editor, window, cx);
             editor.find_previous(&FindPrevious, window, cx);
@@ -358,12 +252,11 @@ impl Then {
 }
 
 /// The Rust sample, analyzed by the fake language server, and what happens `then`.
-fn language(mode: Mode, then: Option<Then>, window: &mut Window, cx: &mut App) -> AnyView {
+fn language(then: Option<Then>, window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
         LANGUAGE_SAMPLE,
-        mode,
-        Source::Uncommitted,
+        Mode::File,
         move |editor, _, window, cx| {
             if let Some(then) = then {
                 then.happen(editor, window, cx);
@@ -380,7 +273,6 @@ fn open(
     root: &'static str,
     path: &str,
     mode: Mode,
-    source: Source,
     then: impl FnOnce(&mut Editor, &Entity<Projects>, &mut Window, &mut Context<Editor>) + 'static,
     window: &mut Window,
     cx: &mut App,
@@ -392,7 +284,7 @@ fn open(
         projects
     });
     let key = FileKey {
-        source,
+        source: Source::Uncommitted,
         path: path.into(),
     };
     let open = projects.update(cx, |projects, cx| {

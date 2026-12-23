@@ -84,7 +84,7 @@ impl Leaving {
         match &self.row {
             Gone::Worktree(worktree) if self.project == project.id => {
                 let gone = !listed(worktree, project);
-                worktree.branch.as_deref().filter(|_| gone)
+                worktree.head.held().filter(|_| gone).map(AsRef::as_ref)
             }
             _ => None,
         }

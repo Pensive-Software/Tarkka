@@ -10,11 +10,11 @@ use super::NoticeOverlay;
 use crate::mock_window;
 
 /// The tarkka project's window after the samples below, with their toasts folded into the
-/// badge if `fold`, and the list open if `open`.
-fn window(fold: bool, open: bool, window: &mut Window, cx: &mut App) -> AnyView {
+/// badge and the list open if `open`.
+fn window(open: bool, window: &mut Window, cx: &mut App) -> AnyView {
     Notices::global(cx).update(cx, |notices, cx| {
         samples(notices, cx);
-        if fold {
+        if open {
             let toasts: Vec<u64> = notices.toasts().iter().map(|(id, _)| *id).collect();
             for id in toasts {
                 notices.fold(id, cx);
@@ -89,9 +89,8 @@ fn git_too_old(window: &mut Window, cx: &mut App) -> AnyView {
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
-        mock_window::mock("notices", "toasting", |w, cx| window(false, false, w, cx)),
-        mock_window::mock("notices", "folded", |w, cx| window(true, false, w, cx)),
-        mock_window::mock("notices", "list_open", |w, cx| window(true, true, w, cx)),
+        mock_window::mock("notices", "toasting", |w, cx| window(false, w, cx)),
+        mock_window::mock("notices", "list_open", |w, cx| window(true, w, cx)),
         mock_window::mock("notices", "git_too_old", git_too_old),
     ]
 }

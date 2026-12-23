@@ -78,7 +78,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| {
-            let mut input = TextInput::area(CommentBox::ROWS, cx);
+            let mut input = TextInput::area(CommentBox::ROWS..=CommentBox::ROWS, cx);
             input.set_text(text, cx);
             input
         });

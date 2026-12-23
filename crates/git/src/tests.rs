@@ -668,11 +668,20 @@ fn reads_a_worktree_path_that_isnt_utf8() {
 }
 
 #[test]
-fn a_detached_head_has_no_branch() {
-    let repo = Repo::new();
-    repo.commit(1_000_000_000);
+fn a_detached_head_is_its_commit_even_partway_through_a_rebase() {
+    let (cli, repo) = (GitCli::from_env(), diverged(true));
     repo.run(&["checkout", "-q", "--detach"]);
-    assert_eq!(repo.read().worktrees[0].branch, None);
+    let head = || repo.read().worktrees[0].head.clone();
+    assert_eq!(head(), Head::Detached(repo.rev_parse("HEAD").into()));
+
+    let rebase = repo
+        .command()
+        .args(["rebase", "-q", "origin/main"])
+        .output();
+    assert!(!rebase.unwrap().status.success(), "nothing conflicted");
+    let changes = cli.changes(&repo.path(), Trust::Trusted, Earlier::up_to(0), None);
+    assert!(changes.unwrap().rebasing().is_some());
+    assert_eq!(head(), Head::Detached(repo.rev_parse("HEAD").into()));
 }
 
 #[test]
@@ -687,7 +696,7 @@ fn an_uncommitted_change_is_the_last_change() {
 #[test]
 fn a_repository_without_commits_still_reads() {
     let repository = Repo::new().read();
-    assert_eq!(repository.worktrees[0].branch.as_deref(), Some("main"));
+    assert_eq!(repository.worktrees[0].head, Head::Branch("main".into()));
     assert!(repository.branches.is_empty());
 }
 

@@ -120,3 +120,15 @@ fn marking_a_file_resolved_saves_its_edits_and_stages_it(cx: &mut TestAppContext
             .is_conflicted()
     );
 }
+
+#[gpui::test]
+fn a_conflicted_file_opened_from_the_files_panel_shows_its_conflicts_in_the_three_panes(
+    cx: &mut TestAppContext,
+) {
+    let mut window = App::new(cx).open(HARBOR);
+    window.click("input:Filter files");
+    window.type_text("layout.rs");
+    window.click("row:layout.rs");
+    assert!(window.shows_file("layout.rs"));
+    assert!(window.shows("conflicts-left:1"));
+}

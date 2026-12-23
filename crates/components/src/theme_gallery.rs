@@ -6,24 +6,9 @@ use gpui::{
     Window, div,
 };
 use mock::Mock;
-use theme::{ActiveTheme, DensityPreset, TextRole, Theme, Typeset, UserThemes, VariantArray, dp};
+use theme::{ActiveTheme, DensityPreset, TextRole, Theme, Typeset, VariantArray, dp};
 
 use crate::Gallery;
-
-/// The user theme example from the design canvas, using the other bundled font pair.
-const SAMPLE_THEME: &str = r##"
-[colors]
-text_muted = "#9a9a9a"
-diff_removed = "#f0954a"
-diff_added = "#3fb8c4"
-
-[syntax]
-keyword = "#ffd2a8"
-
-[fonts]
-ui = "Geist"
-code = "Geist Mono"
-"##;
 
 /// The palette's hues in the order the gallery lists them. Other names follow, alphabetically.
 const HUES: [&str; 7] = ["red", "orange", "yellow", "green", "cyan", "blue", "purple"];
@@ -40,12 +25,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
         })),
         size(Mock::new("theme", "paper", |_, cx| {
             cx.set_global(Theme::tarkka_paper());
-            mock::element_view(cx, || ThemeGallery.into_any_element())
-        })),
-        size(Mock::new("theme", "override", |_, cx| {
-            let mut themes = UserThemes::default();
-            themes.load([("sample".into(), SAMPLE_THEME.into())], None);
-            cx.set_global(Theme::named("sample", &themes).0);
             mock::element_view(cx, || ThemeGallery.into_any_element())
         })),
     ]

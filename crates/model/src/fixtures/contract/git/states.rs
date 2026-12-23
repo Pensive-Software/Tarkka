@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::fixtures::states::{self, Outcome, State, Unfinished};
-use crate::{GitBackend, InProgress, Trust::Trusted, Version};
+use crate::{GitBackend, Head, InProgress, Trust::Trusted, Version};
 
 use super::support::{Snapshot, changes};
 
@@ -53,10 +53,14 @@ fn a_write_goes_ahead_as_the_table_says(
     let text = |text: &str| Version::Text(text.into());
     let sides = state.sides().map(|sides| sides.map(text));
     assert_eq!(read, sides, "{state:?}'s conflict");
-    let detached = repository.worktrees[0].branch.is_none();
-    // Git detaches HEAD for as long as a rebase runs.
-    let on_no_branch = state == State::Detached || unfinished == Unfinished::Rebase;
-    assert_eq!(detached, on_no_branch, "{state:?}'s branch");
+    let head = &repository.worktrees[0].head;
+    let as_expected = match (state, unfinished) {
+        (State::Detached, _) => matches!(head, Head::Detached(sha) if !sha.is_empty()),
+        // Git detaches HEAD for as long as a rebase runs.
+        (_, Unfinished::Rebase) => *head == Head::Rebasing("main".into()),
+        _ => *head == Head::Branch("main".into()),
+    };
+    assert!(as_expected, "{state:?} has {head:?}");
 
     let allowed = outcome != Outcome::Refused;
     if let Some(rule) = action.rule() {

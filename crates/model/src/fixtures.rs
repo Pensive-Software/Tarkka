@@ -28,7 +28,7 @@ use std::{
 use gpui::App;
 
 use crate::{
-    Branch, Changes, Earlier, FileChange, GitBackend, Identity, InProgress, Load, Merging,
+    Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, Load, Merging,
     ProjectId, Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust,
     TrustedRepositories, Worktree, WorktreeFiles,
 };
@@ -247,12 +247,12 @@ pub fn rebasing() -> Rebasing {
 
 /// The same projects with harbor partway through [`rebasing`] in place of its merge.
 pub fn rebasing_projects(cx: &mut App) -> Projects {
-    let mut projects = projects(cx);
-    let root = PathBuf::from(HARBOR_ROOT);
+    let root = Path::new(HARBOR_ROOT);
     let git = FakeGit::default();
-    git.start_rebase(&root, rebasing());
-    let changes = all_changes(&git, &root);
-    projects.insert_changes(&root, Load::Ready(changes), cx);
+    git.start_rebase(root, rebasing());
+    let changes = all_changes(&git, root);
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_changes(root, Load::Ready(changes), cx);
     projects
 }
 
@@ -376,17 +376,16 @@ pub fn as_of() -> SystemTime {
 /// The sample repositories in `ProjectId` order, each with when it was last opened.
 fn repositories() -> Vec<(Repository, SystemTime)> {
     let ago = |seconds: u64| as_of() - Duration::from_secs(seconds);
-    let detached = |path: &str, changed| Worktree {
+    let at_head = |path: &str, head, changed| Worktree {
         path: path.into(),
-        branch: None,
+        head,
         last_change: ago(changed),
         // `FakeGit` counts both when it reads the repository.
         uncommitted: 0,
         commits_only_here: 0,
     };
-    let worktree = |path: &str, branch: &str, changed| Worktree {
-        branch: Some(branch.to_string().into()),
-        ..detached(path, changed)
+    let worktree = |path: &str, branch: &str, changed| {
+        at_head(path, Head::Branch(branch.to_owned().into()), changed)
     };
     let branch = |name: &str, committed| Branch {
         name: name.to_string().into(),
@@ -437,7 +436,11 @@ fn repositories() -> Vec<(Repository, SystemTime)> {
                     "fix/gutter-icons",
                     2 * DAY,
                 ),
-                detached(TARKKA_DETACHED, 35 * MINUTE),
+                at_head(
+                    TARKKA_DETACHED,
+                    Head::Detached("5e35ea9".into()),
+                    35 * MINUTE,
+                ),
             ],
             vec![
                 branch("feat/command-palette", 3 * HOUR),

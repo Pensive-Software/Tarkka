@@ -271,6 +271,52 @@ fn rust_traits_enums_and_associated_functions_without_self_take_their_roles() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_names_in_capitals_are_constants_only_where_a_constant_can_be() {
+    install_test_grammars();
+    let source = "use paths::{MAX_USED, IMPORTED::Item};\n\
+        const MAX_ITEMS: usize = 1;\n\
+        static _GUARD: u8 = 0;\n\
+        enum Method { GET, PUT(u8) }\n\
+        struct UUID;\n\
+        fn FFI<T, const N: usize>(ARG: T) {\n\
+            Self::MAX_OWN + module::MAX_NESTED;\n\
+            IO::new(MAX_PASSED);\n\
+            io::BUF::new();\n\
+            vec![TCP::new(), MAX_IN_MACRO];\n\
+            LOG!();\n\
+        }\n";
+    let spans = tokens(
+        &mut SyntaxState::default(),
+        &snapshot(source),
+        &Registry::default().resolve("main.rs"),
+    );
+    for (needle, role) in [
+        ("MAX_USED", TokenRole::Constant),
+        ("IMPORTED", TokenRole::Type),
+        ("MAX_ITEMS", TokenRole::Constant),
+        ("_GUARD", TokenRole::Constant),
+        ("GET", TokenRole::Constant),
+        ("PUT", TokenRole::Constant),
+        ("UUID", TokenRole::Type),
+        ("FFI", TokenRole::Function),
+        ("T,", TokenRole::Type),
+        ("N:", TokenRole::TypeParameter),
+        ("ARG", TokenRole::Parameter),
+        ("MAX_OWN", TokenRole::Constant),
+        ("MAX_NESTED", TokenRole::Constant),
+        ("IO", TokenRole::Type),
+        ("MAX_PASSED", TokenRole::Constant),
+        ("BUF", TokenRole::Type),
+        ("TCP", TokenRole::Type),
+        ("MAX_IN_MACRO", TokenRole::Constant),
+        ("LOG", TokenRole::Function),
+    ] {
+        has_role(source, &spans, needle.trim_end_matches([',', ':']), role);
+    }
+}
+
 #[test]
 fn java_cold_and_warm_queries_inside_a_hidden_text_block() {
     let source = "record Box(String name) {\r\n String sample() { return \"\"\"\r\n 🦀 class Fake {}\r\n \"\"\"; }\r\n}";

@@ -279,7 +279,7 @@ impl App {
             .worktrees
             .iter()
             .find(|it| it.path == Path::new(worktree))?;
-        Some(checked_out.branch.as_ref()?.to_string())
+        Some(checked_out.head.branch()?.to_string())
     }
 
     /// The text of `file` in the worktree at `worktree`, as it is on disk.

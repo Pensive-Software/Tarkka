@@ -131,14 +131,6 @@ fn place(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (PathBuf, St
     })
 }
 
-fn is_read(view: &Entity<ReadingView>, path: &str, cx: &mut VisualTestContext) -> bool {
-    view.read_with(cx, |view, _| {
-        let mut files = view.files.iter();
-        let file = files.find(|file| file.file.change.path == Path::new(path));
-        file.unwrap().progress.is_done()
-    })
-}
-
 #[gpui::test]
 fn a_comment_goes_with_its_lines_until_they_change(cx: &mut TestAppContext) {
     let (view, _, cx) = page(cx);
@@ -271,31 +263,20 @@ fn the_page_stays_put_as_files_come_and_go_around_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_a_file_whose_lines_changed_has_to_be_read_again(cx: &mut TestAppContext) {
+fn a_comment_goes_with_its_file_to_the_name_git_gives_it(cx: &mut TestAppContext) {
     let (view, files, cx) = page(cx);
-    for path in ["a.rs", "b.rs", "c.rs"] {
-        go_to(&view, path, cx);
-        run_frames(cx, Duration::from_secs(2));
-        assert!(is_read(&view, path, cx), "{path}");
-    }
-    edit(&view, "a.rs", "a.rs 35", "changed", cx);
-    let mut staged = files[2].clone();
-    staged.change.index = staged.change.worktree.take();
+    comment(&view, "b.rs", "Why ten?", cx);
     // Git lists a rename as a file at the new path, whose document is another.
     let mut renamed = cx.update(|_, cx| {
         let old = numbered("b.rs", 0..30) + &numbered("b.rs", 40..80);
-        uncommitted_file("moved.rs", &old, &numbered("b.rs", 0..80), cx)
+        read_file("moved.rs", &old, &numbered("b.rs", 0..80), cx)
     });
     renamed.change.renamed_from = Some("b.rs".into());
     renamed.change.index = Some(FileStatus::Renamed);
-    let renamed = ReadFile {
-        change: renamed.change,
-        document: Some(renamed.document),
-        failed: None,
-    };
-    set_files(&view, &[&files[0], &staged, &renamed], cx);
-    let read = ["a.rs", "c.rs", "moved.rs"].map(|path| is_read(&view, path, cx));
-    assert_eq!(read, [false, true, true]);
+    set_files(&view, &[&files[0], &files[2], &renamed], cx);
+    assert_eq!(commented(&view, cx).as_deref(), Some("b.rs 30"));
+    let file = only(&view, cx, |_, comment| comment.file);
+    assert_eq!(file, Some(2));
 }
 
 #[gpui::test]
@@ -382,9 +363,4 @@ fn a_fold_opened_between_an_edit_and_the_next_frame_loses_none_of_it(cx: &mut Te
     let line = DiffLine::New(32);
     let lines = only(&view, cx, |_, comment| comment.lines());
     assert_eq!(lines, Some((line, line)));
-    let counted = view.read_with(cx, |view, _| {
-        let file = &view.files[1];
-        (file.progress.count().1, file.body.changed())
-    });
-    assert_eq!(counted, (12, 12));
 }

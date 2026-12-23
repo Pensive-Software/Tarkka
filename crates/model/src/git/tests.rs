@@ -1,4 +1,5 @@
 use super::*;
+use crate::Head;
 
 #[test]
 fn a_remote_reads_the_same_however_it_was_cloned() {
@@ -21,7 +22,7 @@ fn a_remote_reads_the_same_however_it_was_cloned() {
 fn a_folder_belongs_to_the_deepest_worktree_around_it() {
     let worktree = |path: &str| Worktree {
         path: path.into(),
-        branch: None,
+        head: Head::Detached("5e35ea9".into()),
         last_change: std::time::SystemTime::UNIX_EPOCH,
         uncommitted: 0,
         commits_only_here: 0,

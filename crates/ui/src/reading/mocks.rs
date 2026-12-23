@@ -128,7 +128,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "everyday", |window, cx| {
             everyday(|_, _, _| {}, window, cx)
         }),
-        // Partway, with files read and the highlight on the one that's deleted.
+        // Partway, with the highlight on the one that's deleted.
         mock_window::mock("reading", "partway", |window, cx| {
             everyday(|view, window, cx| step(view, 17, window, cx), window, cx)
         }),

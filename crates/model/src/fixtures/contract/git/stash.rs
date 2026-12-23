@@ -48,7 +48,7 @@ pub(super) fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktr
     let stash = after.stashes[0].clone();
     assert_eq!(stash.message, "Stashed by the contract");
     let repository = backend.repository(worktree, Trusted).unwrap();
-    assert_eq!(stash.branch, repository.worktrees[0].branch);
+    assert_eq!(stash.branch.as_ref(), repository.worktrees[0].head.branch());
     assert!(
         backend.stash(worktree, Trusted, "Nothing").is_err(),
         "stashed nothing"

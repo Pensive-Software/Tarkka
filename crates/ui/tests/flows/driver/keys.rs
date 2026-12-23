@@ -12,7 +12,7 @@ pub enum Key {
     ZoomIn,
     ZoomOut,
     ResetZoom,
-    /// Enter: picks the selected row, or answers yes.
+    /// Enter: picks the selected row, answers yes, or starts a line in a field that takes several.
     Confirm,
     /// Escape: closes what's on top, or answers Not now.
     Dismiss,

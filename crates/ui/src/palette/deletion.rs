@@ -50,7 +50,7 @@ impl Deletion {
                 if shown? == (*project, folder.as_path()) {
                     return None;
                 }
-                let name = worktree.branch.clone().unwrap_or("detached".into());
+                let name = worktree.head.name();
                 let at_stake = worktree.at_stake();
                 let loses = at_stake.map(|at_stake| format!("Discards {at_stake}").into());
                 let folder = folder.clone();

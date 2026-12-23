@@ -9,16 +9,16 @@ use crate::gallery::Panel;
 
 fn tree() -> Vec<AnyElement> {
     let file = |name: &'static str, depth| FileNavRow::file(name, name).depth(depth);
-    let folder = |name: &'static str, depth, open, read, files| {
-        FileNavRow::folder(name, name, open, read, files).depth(depth)
+    let folder = |name: &'static str, depth, open, files| {
+        FileNavRow::folder(name, name, open, files).depth(depth)
     };
     let at = NavPlace { row: 5., depth: 2 };
     let rows = [
-        folder("docs", 0, false, 1, 1),
-        folder("holds", 0, true, 1, 5).current(true),
-        file("mod.rs", 1).lines(4, 1).read(true),
+        folder("docs", 0, false, 1),
+        folder("holds", 0, true, 5).current(true),
+        file("mod.rs", 1).lines(4, 1),
         file("keeper.rs", 1).lines(162, 0),
-        folder("rules", 1, true, 0, 3).current(true),
+        folder("rules", 1, true, 3).current(true),
         file("late_train.rs", 2)
             .lines(83, 263)
             .comments(5)
@@ -28,7 +28,7 @@ fn tree() -> Vec<AnyElement> {
             .lines(12, 3)
             .comments(1)
             .hovered(true),
-        folder("sailing", 0, false, 3, 12).comments(2),
+        folder("sailing", 0, false, 12).comments(2),
     ];
     [FileNavHighlight::fill(at).into_any_element()]
         .into_iter()

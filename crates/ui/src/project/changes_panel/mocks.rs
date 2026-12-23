@@ -18,6 +18,10 @@ use crate::{
 const PUSH_REJECTED: &str = "`git push --quiet` failed in ~/Projects/tarkka: \
     ! [rejected] feat/command-palette -> feat/command-palette (fetch first)";
 
+/// A commit message with a title and a description, both longer than the commit box is wide.
+const LONG_MESSAGE: &str = "fix: keep the tooltip inside the window when its button sits against \
+    the right edge\n\nIt was placed before its width was known.";
+
 impl ChangesPanel {
     /// Shows that `control` failed with Git's `error`, as if it had just been used.
     fn show_failure(&mut self, control: Control, error: &str, cx: &mut Context<Self>) {
@@ -59,6 +63,18 @@ impl ChangesPanel {
     pub fn arm_abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = true;
         cx.notify();
+    }
+
+    /// Types `message` in the commit box.
+    fn write_message(
+        &mut self,
+        message: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message
+            .update(cx, |input, cx| input.set_text(message, cx));
+        self.focus_message(window, cx);
     }
 
     /// Shows the path of the `index`th uncommitted file at once, as if the pointer had rested
@@ -173,6 +189,12 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
                 panel.start_amend(window, cx);
             };
             sample(amend, window, cx)
+        }),
+        mock("long_message_narrowest", |window, cx| {
+            let write = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.write_message(LONG_MESSAGE, window, cx)
+            };
+            panel(fixtures::projects(cx), TARKKA, NARROWEST, write, window, cx)
         }),
         mock("amended", |window, cx| {
             let amended = fixtures::amended_projects(cx);

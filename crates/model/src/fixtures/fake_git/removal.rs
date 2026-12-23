@@ -53,7 +53,8 @@ impl FakeGit {
             );
         }
         let commits = state.map_or(0, |state| state.commits.len());
-        if repository.worktrees[index].branch.is_none() && commits > 0 && loss == Loss::Refuse {
+        let detached = repository.worktrees[index].head.branch().is_none();
+        if detached && commits > 0 && loss == Loss::Refuse {
             bail!(
                 "'{}' has {commits} commits on a detached head that no branch has",
                 folder.display()
@@ -61,11 +62,11 @@ impl FakeGit {
         }
         let removed = repository.worktrees.remove(index);
         states.remove(folder);
-        let Some(branch) = removed.branch else {
+        let Some(branch) = removed.head.branch() else {
             return Ok(());
         };
         // The samples list a linked worktree's branch only as its worktree.
-        if repository.branches.iter().all(|it| it.name != branch) {
+        if repository.branches.iter().all(|it| it.name != *branch) {
             repository.branches.push(Branch {
                 name: branch.clone(),
                 last_commit: removed.last_change,
@@ -74,7 +75,9 @@ impl FakeGit {
         }
         if commits > 0 {
             let mut lacked = self.lacked.lock().expect("not poisoned");
-            *lacked.entry((repository.root.clone(), branch)).or_default() += commits;
+            *lacked
+                .entry((repository.root.clone(), branch.clone()))
+                .or_default() += commits;
         }
         Ok(())
     }
@@ -121,7 +124,7 @@ impl FakeGit {
         };
         let mut worktrees = repository.worktrees.iter();
         let from = worktrees.find(|it| it.path == here);
-        let Some(from) = from.and_then(|it| it.branch.as_ref()) else {
+        let Some(from) = from.and_then(|it| it.head.branch()) else {
             return;
         };
         let started_with = self
@@ -141,7 +144,7 @@ impl FakeGit {
     pub(super) fn unmerged_in(&self, repository: &Repository, named: Option<&str>) -> Unmerged {
         let states = self.worktrees.lock().expect("not poisoned");
         let checked_out = repository.worktrees.iter();
-        let checked_out = checked_out.filter_map(|it| it.branch.as_ref());
+        let checked_out = checked_out.filter_map(|it| it.head.held());
         let mut names: Vec<_> = repository.branches.iter().map(|it| &it.name).collect();
         for name in checked_out {
             if !names.contains(&name) {

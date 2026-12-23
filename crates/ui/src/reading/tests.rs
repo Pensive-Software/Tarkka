@@ -470,35 +470,6 @@ fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
     assert_eq!(there, slowly[7]);
 }
 
-#[gpui::test]
-fn a_line_taller_than_the_page_counts_as_read_once_its_end_shows(cx: &mut TestAppContext) {
-    // Just too tall to show whole under a line already read, and far taller than the page.
-    for tall in [800., 5000.] {
-        let (view, cx) = page(1400., cx);
-        view.update(cx, |view, cx| {
-            let changed = view.lines.changes[0].rows.start;
-            let heights = (0..view.geometry.rows()).map(|row| match row == changed {
-                true => px(tall),
-                false => view.geometry.bottom(row) - view.geometry.top(row),
-            });
-            view.geometry = Geometry::new(heights);
-            cx.notify();
-        });
-        let is_read = |view: &ReadingView, _: &App| view.files[0].progress.is_done();
-        assert!(!view.read_with(cx, is_read), "it counted too early");
-        for _ in 0..40 {
-            if view.read_with(cx, |view, _| view.current_file()) > 0 {
-                break;
-            }
-            press(cx, "space");
-        }
-        assert!(
-            view.read_with(cx, is_read),
-            "a line {tall} tall wasn't read"
-        );
-    }
-}
-
 /// Starts a comment on lines 3 to 5 of the first file, and says which those are.
 fn draft(cx: &mut VisualTestContext) -> (DiffLine, DiffLine) {
     press(cx, "down shift-down shift-down c");

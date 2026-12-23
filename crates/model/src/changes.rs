@@ -161,6 +161,16 @@ pub struct Commit {
     pub files: Arc<[FileChange]>,
 }
 
+impl Commit {
+    /// Its title, then its description under a blank line.
+    pub fn message(&self) -> String {
+        match &self.description {
+            Some(description) => format!("{}\n\n{description}", self.title),
+            None => self.title.to_string(),
+        }
+    }
+}
+
 /// How a commit's `sha` shows.
 pub fn short_sha(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)

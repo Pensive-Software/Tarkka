@@ -30,9 +30,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "for_you", |window, cx| {
             busy(|page, _, cx| go(page, Place::ForYou, cx), window, cx)
         }),
-        mock_window::mock("pull_requests", "own_filter", |window, cx| {
-            busy(|page, _, cx| show_own(page, cx), window, cx)
-        }),
         mock_window::mock("pull_requests", "own_filter_changed", |window, cx| {
             busy(
                 |page, _, cx| {
@@ -107,9 +104,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("pull_requests", "hovering_a_review", |window, cx| {
-            busy(|page, _, _| hover(page, Spot::Reviews, 902), window, cx)
-        }),
         mock_window::mock("pull_requests", "hovering_a_stack", |window, cx| {
             busy(|page, _, _| hover(page, Spot::Stack, 891), window, cx)
         }),
@@ -145,10 +139,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 ..pull_requests::small()
             };
             shown(Finder::new(Some(none)), |_, _, _| {}, window, cx)
-        }),
-        mock_window::fixed("pull_requests", "dense", |window, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            busy(|page, _, cx| show_own(page, cx), window, cx)
         }),
         mock_window::fixed("pull_requests", "light", |window, cx| {
             cx.set_global(Theme::tarkka_light());

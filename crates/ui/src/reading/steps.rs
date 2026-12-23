@@ -58,8 +58,6 @@ pub(super) enum Next {
         lines: usize,
     },
     Change(usize),
-    /// Past the last change, the first file with something unread.
-    Unread(usize),
     Done,
 }
 
@@ -94,12 +92,7 @@ impl Steps<'_> {
         self.lines.changes[change].rows.clone()
     }
 
-    pub fn next(
-        &self,
-        current: usize,
-        band: Band,
-        first_unread: impl FnOnce() -> Option<usize>,
-    ) -> Next {
+    pub fn next(&self, current: usize, band: Band) -> Next {
         let Lengths {
             header,
             line,
@@ -131,14 +124,14 @@ impl Steps<'_> {
                 },
                 lines: self.lines.rows[row..rows.end]
                     .iter()
-                    .filter(|row| row.changed.is_some())
+                    .filter(|row| row.changed)
                     .count(),
             };
         }
         if current + 1 < self.lines.changes.len() {
             return Next::Change(current + 1);
         }
-        first_unread().map_or(Next::Done, Next::Unread)
+        Next::Done
     }
 
     pub fn back(&self, current: usize, band: Band) -> Back {
