@@ -17,7 +17,8 @@ impl ReadingView {
         let colors = &cx.theme().colors;
         let density = cx.density();
         // A list of its own says it over the files.
-        let read = self.listed_beside.then(|| {
+        let has_files = !self.files.is_empty();
+        let read = (self.listed_beside && has_files).then(|| {
             let (read, files) = (self.read_in(0..self.files.len()), self.files.len());
             let text = match self.is_narrow(window) {
                 true => format!("{read} of {files} read"),
@@ -28,7 +29,7 @@ impl ReadingView {
                 .text_color(colors.text_faint)
                 .child(text)
         });
-        let about = (!self.files.is_empty()).then(|| {
+        let about = (has_files || self.waiting() > 0).then(|| {
             let comments = Button::new("comments", format!("Comments {}", self.waiting()))
                 .on_click(view_callback(cx, Self::toggle_comments));
             let about = div()

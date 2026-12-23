@@ -58,6 +58,11 @@ impl Document {
         &self.diff.shown
     }
 
+    /// Whether [`Self::diff`] is of the text as it is now.
+    pub fn is_diff_current(&self) -> bool {
+        self.diff.revision == self.diff.runs.current()
+    }
+
     /// Changes with each edit, and again when the diff for it is published.
     pub fn lines_stamp(&self) -> LinesStamp {
         LinesStamp {

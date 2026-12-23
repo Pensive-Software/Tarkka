@@ -1,11 +1,11 @@
 //! The page before its files are read, and in place of them when none could be.
 
 use components::PanelMessage;
-use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, div, prelude::*};
+use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, Window, div, prelude::*};
 use model::ReviewThread;
 use theme::{ActiveTheme, Typeset};
 
-use super::{ReadFile, ReadingEvent, ReadingView, Subject};
+use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
 use crate::{
     slow_load::{SLOW, fade_in, spinner},
     view_callback,
@@ -82,7 +82,11 @@ impl ReadingView {
     }
 
     /// What shows in place of the files until they're here, or when there are none.
-    pub(super) fn instead_of_files(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn instead_of_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let instead = div().flex().flex_1().min_h_0();
         let instead = match &self.loading {
             Loading::Waiting => instead,
@@ -98,7 +102,11 @@ impl ReadingView {
                 .justify_center()
                 .typeset(cx.density().body)
                 .text_color(cx.theme().colors.text_muted)
-                .child("No files changed"),
+                .child("No files changed")
+                // The comments you wrote before their files went.
+                .relative()
+                .child(noted_bounds(&self.bounds))
+                .children(self.comments_panel(window, cx)),
             Loading::Done { .. } => return None,
         };
         Some(instead.into_any_element())

@@ -78,3 +78,11 @@ fn a_nul_byte_makes_a_version_binary() {
         Version::Text("text".into())
     );
 }
+
+#[test]
+fn a_line_is_followed_past_changes_and_to_what_replaced_it() {
+    let diff = LineDiff::new("a\nb\nc\nd\ne\n", "new\na\nB\nc\ne\n");
+    let followed: Vec<_> = (0..5).map(|line| diff.follow(line)).collect();
+    // The second was replaced, and the fourth is gone, so the next one is where it was.
+    assert_eq!(followed, [Ok(1), Err(2), Ok(3), Err(4), Ok(4)]);
+}

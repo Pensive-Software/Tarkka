@@ -1,16 +1,16 @@
-//! A changed file on the page: its lines as they show, with the unchanged ones that were opened.
+//! A changed file on the page: its lines as they show, with the unchanged ones that were opened,
+//! and which of them have been read.
 
 use std::ops::Range;
 
 use gpui::{App, Context, Entity, SharedString, Subscription};
-use model::{
-    DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, ReviewThread, conflicts,
-};
+use model::{DiffLine, Document, FileChange, FileStatus, LinesStamp, ReviewPlace, conflicts};
 
 use super::{
     ReadingView,
-    lines::{Body, NoLines},
+    lines::{Body, NoLines, diff_line},
     progress::Progress,
+    texts::{Moves, Texts},
 };
 use crate::editor;
 
@@ -18,6 +18,7 @@ use crate::editor;
 const AROUND_COMMENT: usize = 3;
 
 /// A changed file to read.
+#[derive(Clone)]
 pub(crate) struct ReadFile {
     pub change: FileChange,
     /// Both of its versions, or `None` for a file with no lines, such as an image.
@@ -32,7 +33,10 @@ pub(super) struct PageFile {
     pub body: Body,
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
-    pub lines_from: Option<LinesStamp>,
+    lines_from: Option<LinesStamp>,
+    /// What `body` was laid out from. Kept while something blocks the file, to find its lines
+    /// again after.
+    pub texts: Option<Texts>,
     pub progress: Progress,
     /// Lays the file out again when its document's lines change.
     _follows: Option<Subscription>,
@@ -46,42 +50,106 @@ impl PageFile {
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
             lines_from: None,
+            texts: None,
             progress: Progress::default(),
         };
+        file.texts = file.read_texts(cx);
         file.update_body(cx);
-        file.start_over();
+        file.progress = Progress::new(file.body.changed());
         file
     }
 
-    /// Takes `file`, which was read again, in place of the one it had.
-    pub fn replace(&mut self, file: ReadFile, cx: &mut Context<ReadingView>) {
-        self._follows = follow(&file, cx);
-        self.file = file;
+    /// Takes `file` in place of the one it had and lays its lines out again if they're others,
+    /// none of which are read then. Gives where they went.
+    pub fn update(&mut self, file: ReadFile, cx: &mut Context<ReadingView>) -> Option<Moves> {
+        let was = std::mem::replace(&mut self.file, file);
+        if self.file.document != was.document {
+            self._follows = follow(&self.file, cx);
+        }
+        let document = self.file.document.as_ref();
+        let stamp = document.map(|document| document.read(cx).lines_stamp());
+        let same = self.file.document == was.document
+            && self.lines_from == stamp
+            && self.file.failed == was.failed
+            && self.file.change.status() == was.change.status();
+        if same {
+            return None;
+        }
+        let texts = self.read_texts(cx);
+        let same_texts = self.texts == texts;
+        let moves = match (self.texts.clone(), &texts) {
+            (Some(from), Some(to)) if !same_texts => Moves::new(from, to.clone()),
+            _ => Moves::default(),
+        };
+        self.texts = texts.or(self.texts.take());
+        for lines in &mut self.revealed {
+            let near = |line| match moves.follow(DiffLine::New(line)) {
+                Ok(DiffLine::New(line)) | Err(DiffLine::New(line)) => line,
+                _ => line,
+            };
+            *lines = near(lines.start)..near(lines.end.saturating_sub(1)) + 1;
+        }
+        self.update_body(cx);
+        let changed = self.body.changed();
+        if !same_texts || changed != self.progress.count().1 {
+            self.progress = Progress::new(changed);
+        }
+        Some(moves)
     }
 
-    /// Forgets what was read of it.
-    pub fn start_over(&mut self) {
-        self.progress = Progress::new(self.body.changed());
+    /// Both texts, unless something is in the way of reading its changes.
+    fn read_texts(&self, cx: &App) -> Option<Texts> {
+        let document = self.file.document.as_ref()?;
+        let blocked = self.file.failed.is_some() || self.file.change.is_conflicted();
+        (!blocked).then(|| Texts::of(document.read(cx)))
+    }
+
+    /// Whether what shows is all there is to it: nothing blocks it, and its diff isn't still being
+    /// worked out.
+    pub fn is_settled(&self, cx: &App) -> bool {
+        let document = self.file.document.as_ref();
+        let blocked = self.body.no_lines().is_some_and(NoLines::blocks);
+        !blocked && document.is_none_or(|document| document.read(cx).is_diff_current())
+    }
+
+    /// The line that shows closest to `line`, from it on if there is one.
+    pub fn nearest(&self, line: DiffLine) -> Option<DiffLine> {
+        let Body::Code(rows) = &self.body else {
+            return None;
+        };
+        let lines = || rows.iter().filter_map(diff_line);
+        let mut from = lines().filter(|shown| match (shown, line) {
+            (DiffLine::Old(shown), DiffLine::Old(line))
+            | (DiffLine::New(shown), DiffLine::New(line)) => *shown >= line,
+            _ => false,
+        });
+        from.next().or_else(|| lines().next_back())
+    }
+
+    /// Opens the folds that hide `lines` of the new text.
+    pub fn reveal(&mut self, lines: Range<usize>, cx: &App) {
+        self.revealed.push(lines);
+        self.update_body(cx);
     }
 
     /// Lays the file's lines out again, with what's revealed.
     pub fn update_body(&mut self, cx: &App) {
+        let document = self.file.document.as_ref();
+        self.lines_from = document.map(|document| document.read(cx).lines_stamp());
         if self.file.failed.is_some() {
             self.body = Body::Note(NoLines::Failed);
             return;
         }
         if self.file.change.is_conflicted() {
-            let document = self.file.document.as_ref();
             let left = document.map_or(0, |it| conflicts(it.read(cx).text()).len());
             self.body = Body::Note(NoLines::Conflicts(left));
             return;
         }
-        let Some(document) = &self.file.document else {
+        let Some(document) = document else {
             self.body = Body::Note(NoLines::Binary);
             return;
         };
         let document = document.read(cx);
-        self.lines_from = Some(document.lines_stamp());
         if document.diff().changes.is_empty() {
             self.body = Body::Note(match self.file.change.status() {
                 FileStatus::Renamed => NoLines::Moved,
@@ -103,17 +171,18 @@ impl PageFile {
         ));
     }
 
-    /// Opens the folds that hide the lines `thread` is on.
-    pub fn reveal_thread(&mut self, thread: &ReviewThread, cx: &App) {
-        let ReviewPlace::Lines { first, last } = thread.place else {
+    /// Opens the folds that hide the lines `place` is on.
+    pub fn reveal_place(&mut self, place: &ReviewPlace, cx: &App) {
+        let ReviewPlace::Lines { first, last } = *place else {
             return;
         };
-        let (DiffLine::New(first), DiffLine::New(last)) = (first, last) else {
+        let (DiffLine::New(from), DiffLine::New(to)) = (first, last) else {
             return;
         };
-        self.revealed
-            .push(first.saturating_sub(AROUND_COMMENT)..last + 1 + AROUND_COMMENT);
-        self.update_body(cx);
+        self.reveal(
+            from.saturating_sub(AROUND_COMMENT)..to + 1 + AROUND_COMMENT,
+            cx,
+        );
     }
 }
 

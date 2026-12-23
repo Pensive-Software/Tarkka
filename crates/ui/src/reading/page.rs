@@ -112,8 +112,11 @@ impl ReadingView {
     fn color(&mut self, first: usize, last: usize, cx: &mut Context<Self>) {
         let rows = &self.lines.rows;
         let files = rows[first].file..rows[last].file + 1;
-        for file in self.colored.clone().filter(|file| !files.contains(file)) {
-            if let Some(document) = &self.files[file].file.document {
+        let shown: Vec<_> = (self.files[files.clone()].iter())
+            .filter_map(|file| file.file.document.clone())
+            .collect();
+        for document in &self.colored {
+            if !shown.contains(document) {
                 document.update(cx, |document, _| {
                     document.release_syntax_viewport(&self.viewport)
                 });
@@ -143,7 +146,7 @@ impl ReadingView {
                 cx,
             );
         }
-        self.colored = files;
+        self.colored = shown;
     }
 
     fn placed_row(

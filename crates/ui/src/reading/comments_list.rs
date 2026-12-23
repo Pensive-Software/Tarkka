@@ -24,16 +24,17 @@ enum Copying {
 }
 
 /// Where the page was before the list opened, to go back to.
-struct Home {
-    current: usize,
-    pick: Option<Pick>,
+pub(super) struct Home {
+    pub current: usize,
+    pub pick: Option<Pick>,
     picked_by: PickedBy,
-    scroll: Pixels,
+    /// The row at the top, and how far past it the page was.
+    pub top: Option<(usize, Pixels)>,
 }
 
 #[derive(Default)]
 pub(super) struct CommentsList {
-    home: Option<Home>,
+    pub home: Option<Home>,
     /// Whether it shows the ones on the forge rather than the ones not sent.
     sent: bool,
     /// Shows only the threads this person is in.
@@ -126,16 +127,16 @@ impl ReadingView {
     /// Opens the list on the forge's comments when `sent`, or on yours.
     pub(super) fn open_comments(&mut self, sent: bool, cx: &mut Context<Self>) {
         self.keys_open = false;
+        let top = self.top();
         let list = &mut self.comment_list;
         list.sent = sent;
         list.chosen = None;
         if list.home.is_none() {
-            let scroll = -self.scroll.handle().offset().y;
             list.home = Some(Home {
                 current: self.current,
                 pick: self.pick,
                 picked_by: self.picked_by,
-                scroll,
+                top,
             });
         }
         cx.notify();
@@ -162,7 +163,10 @@ impl ReadingView {
             self.set_current(home.current, cx);
             self.pick = home.pick;
             self.picked_by = home.picked_by;
-            self.glide(home.scroll, window, cx);
+            if let Some((row, past)) = home.top {
+                self.measure(window, cx);
+                self.glide(self.geometry.top(row) + past, window, cx);
+            }
         }
         cx.notify();
     }

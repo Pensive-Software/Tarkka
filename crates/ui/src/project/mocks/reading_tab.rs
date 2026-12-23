@@ -2,7 +2,7 @@
 //! window. The Changes panel beside it lists the files and follows the one being read. The page
 //! is opened here, since nothing in the app opens it yet.
 
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui::{AnyView, App, AppContext, Context, Entity, Task, Window};
 use mock::Mock;
@@ -246,14 +246,23 @@ fn open(
     if source == Source::Uncommitted {
         let page = page.downgrade();
         let state = view.worktree.state.clone();
+        let mut shown = view.worktree.changes(cx);
         cx.observe(&state, move |view, _, cx| {
             let changes = view.worktree.changes(cx);
-            page.update(cx, |page, cx| {
-                for change in &changes.uncommitted {
-                    page.set_change(change, cx);
+            if Arc::ptr_eq(&changes, &shown) {
+                return;
+            }
+            shown = changes;
+            let opening = open_files(view, &Source::Uncommitted, None, cx);
+            let page = page.clone();
+            cx.spawn(async move |_, cx| {
+                let mut files = Vec::new();
+                for (change, opened) in opening {
+                    files.push(read_file(change, opened.await, Reading::Quick));
                 }
+                page.update(cx, |page, cx| page.set_files(files, cx)).ok();
             })
-            .ok();
+            .detach();
         })
         .detach();
     }

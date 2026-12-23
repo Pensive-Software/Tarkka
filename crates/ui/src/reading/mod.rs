@@ -9,6 +9,7 @@ mod comments_list;
 mod dropped;
 mod file_title;
 mod files_list;
+mod follow;
 mod geometry;
 mod lines;
 mod loading;
@@ -22,12 +23,12 @@ mod page_file;
 mod picking;
 mod progress;
 mod prompt;
-mod reread;
 mod snippet;
 mod step_bar;
 mod steps;
 mod subject;
 mod tab;
+mod texts;
 mod title_row;
 mod writing;
 
@@ -43,7 +44,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
 };
-use model::{FileChange, ReviewThread, SyntaxViewport};
+use model::{Document, ReviewThread, SyntaxViewport};
 use theme::{ActiveTheme, dp};
 
 use self::{
@@ -155,6 +156,10 @@ pub(crate) struct ReadingView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The change being read.
     current: usize,
+    /// Whether a document changed since the page was laid out.
+    following: bool,
+    /// Whether to take the focus back, once the comment being written was put away.
+    refocus: bool,
     /// Whether `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
     /// Where to scroll once the page is laid out.
@@ -168,8 +173,8 @@ pub(crate) struct ReadingView {
     /// Counts what's on screen as read once it's been there a while.
     reading: Option<Task<()>>,
     viewport: SyntaxViewport,
-    /// The files whose lines were colored for the last frame.
-    colored: Range<usize>,
+    /// The documents of the files whose lines were colored for the last frame.
+    colored: Vec<Entity<Document>>,
     /// The file whose title the pointer is on.
     hovered_title: Option<usize>,
     find: Entity<TextInput>,
@@ -221,7 +226,7 @@ impl ReadingView {
         for thread in threads {
             let file = paths.iter().position(|path| *path == thread.path);
             if let Some(file) = file.filter(|_| !thread.resolved) {
-                files[file].reveal_thread(&thread, cx);
+                files[file].reveal_place(&thread.place, cx);
             }
             comments.add_thread(file, thread);
         }
@@ -249,6 +254,8 @@ impl ReadingView {
             measured: None,
             bounds: Rc::default(),
             current: 0,
+            following: false,
+            refocus: false,
             pinned: true,
             pending: None,
             held: None,
@@ -256,7 +263,7 @@ impl ReadingView {
             scrolled: Pixels::ZERO,
             reading: None,
             viewport: SyntaxViewport::default(),
-            colored: 0..0,
+            colored: Vec::new(),
             hovered_title: None,
             find,
             keys_open: false,
@@ -283,27 +290,10 @@ impl ReadingView {
         self
     }
 
-    /// Follows a file as it's staged or unstaged.
-    pub fn set_change(&mut self, change: &FileChange, cx: &mut Context<Self>) {
-        let mut files = self.files.iter_mut().map(|file| &mut file.file.change);
-        if let Some(shown) = files.find(|shown| shown.path == change.path) {
-            *shown = change.clone();
-            cx.notify();
-        }
-    }
-
     /// The path of the file being read.
     pub fn reading(&self) -> Option<&Path> {
         let file = self.files.get(self.current_file())?;
         Some(&file.file.change.path)
-    }
-
-    /// Lays `file`'s lines out again and measures the page. The change being read stays, unless
-    /// there are fewer than there were.
-    fn update_file(&mut self, file: usize, cx: &App) {
-        self.files[file].update_body(cx);
-        self.comments.color_again(file);
-        self.lay_out();
     }
 
     /// Puts the page together again, as when what goes under its lines changed.
@@ -317,8 +307,8 @@ impl ReadingView {
 
     /// Shows lines hidden in a fold of `file`.
     fn reveal(&mut self, file: usize, lines: Range<usize>, cx: &mut Context<Self>) {
-        self.files[file].revealed.push(lines);
-        self.update_file(file, cx);
+        self.files[file].reveal(lines, cx);
+        self.lay_out();
         self.pinned = true;
         cx.notify();
     }
@@ -376,6 +366,10 @@ impl Focusable for ReadingView {
 
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_documents(cx);
+        if std::mem::take(&mut self.refocus) {
+            window.focus(&self.focus_handle, cx);
+        }
         self.color_comments(cx);
         self.measure_cards(window, cx);
         self.measure(window, cx);
@@ -395,7 +389,7 @@ impl Render for ReadingView {
         self.settle(window, cx);
         let title = self.title_row(window, cx);
         let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
-        let content = match self.instead_of_files(cx) {
+        let content = match self.instead_of_files(window, cx) {
             Some(instead) => instead,
             None => self.files_and_page(window, cx),
         };

@@ -327,5 +327,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),
+        mock_window::fixed("reading", "comments_files_gone", |window, cx| {
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, window, cx| {
+                step(view, 3, window, cx);
+                comment(view, 2, "Keep these in one place.", window, cx);
+                view.add_comment(&AddComment, window, cx);
+                view.set_files(Vec::new(), cx);
+                view.open_comments(false, cx);
+            };
+            open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
+        }),
     ]
 }
