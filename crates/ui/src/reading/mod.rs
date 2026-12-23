@@ -9,6 +9,7 @@ mod comments_list;
 mod dropped;
 mod file_title;
 mod files_list;
+mod follow;
 mod geometry;
 mod lines;
 mod loading;
@@ -20,14 +21,13 @@ mod outline;
 mod page;
 mod page_file;
 mod picking;
-mod progress;
 mod prompt;
-mod reread;
 mod snippet;
 mod step_bar;
 mod steps;
 mod subject;
 mod tab;
+mod texts;
 mod title_row;
 mod writing;
 
@@ -41,10 +41,10 @@ use std::{
 use components::{SmoothScroll, draw_again};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
+    Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
-use model::{FileChange, ReviewThread, SyntaxViewport};
-use theme::{ActiveTheme, dp};
+use model::{Document, ReviewThread, Source, SyntaxViewport};
+use theme::ActiveTheme;
 
 use self::{
     cards::CardHeights,
@@ -56,6 +56,7 @@ use self::{
     lines::Lines,
     loading::Loading,
     measure::Measured,
+    moving::Wanted,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
     writing::Writing,
@@ -127,22 +128,26 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Asks for these comments to be sent to the pull request.
 pub(crate) struct SendComments(pub Vec<CommentId>);
 
-/// What the page asks of what it's in.
+/// What the page asks of what it's in, or tells it.
 #[derive(Clone, Debug)]
 pub(crate) enum ReadingEvent {
     /// Stage all of a file, or unstage it once it's fully staged.
     ToggleStaged(PathBuf),
     /// Open a file on its own, to edit it or to resolve its conflicts.
     Open(PathBuf),
-    /// Read a file that failed again, for [`ReadingView::replace_file`].
-    ReadAgain(PathBuf),
-    /// Read all of them again, after none could be.
-    ReadAllAgain,
+    /// Read the files again, after some or all of them failed, for [`ReadingView::read`].
+    ReadAgain,
+    /// Another file is the one being read.
+    Moved,
+    /// A file's lines came on screen.
+    Shown(Entity<Document>),
 }
 
 pub(crate) struct ReadingView {
     subject: Subject,
     loading: Loading,
+    /// Waits for the files that take the place of the ones on the page.
+    incoming: Option<Task<()>>,
     /// Whether what it's in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
@@ -155,21 +160,24 @@ pub(crate) struct ReadingView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The change being read.
     current: usize,
+    /// Whether a document changed since the page was laid out.
+    following: bool,
+    /// The focus of a comment box that was put away as its file went, which the page takes back
+    /// if the box still has it.
+    put_away: Option<FocusHandle>,
     /// Whether `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
     /// Where to scroll once the page is laid out.
     pending: Option<Pixels>,
+    /// The file to go to once it's on the page and laid out.
+    wanted: Option<Wanted>,
     /// The row to keep at the top and how far past it the page is, once a file above it has other
     /// lines.
     held: Option<(usize, Pixels)>,
     scroll: SmoothScroll,
-    /// Where the page was scrolled to in the last frame.
-    scrolled: Pixels,
-    /// Counts what's on screen as read once it's been there a while.
-    reading: Option<Task<()>>,
     viewport: SyntaxViewport,
-    /// The files whose lines were colored for the last frame.
-    colored: Range<usize>,
+    /// The documents of the files whose lines were colored for the last frame.
+    colored: Vec<WeakEntity<Document>>,
     /// The file whose title the pointer is on.
     hovered_title: Option<usize>,
     find: Entity<TextInput>,
@@ -184,9 +192,6 @@ pub(crate) struct ReadingView {
     writing: Option<Writing>,
     dropped: Dropped,
     focus_handle: FocusHandle,
-    /// What a mock does once the page is laid out.
-    #[cfg(feature = "mocks")]
-    then: Option<fn(&mut Self, &mut Window, &mut Context<Self>)>,
     _find: Subscription,
 }
 
@@ -221,7 +226,7 @@ impl ReadingView {
         for thread in threads {
             let file = paths.iter().position(|path| *path == thread.path);
             if let Some(file) = file.filter(|_| !thread.resolved) {
-                files[file].reveal_thread(&thread, cx);
+                files[file].reveal_place(&thread.place, cx);
             }
             comments.add_thread(file, thread);
         }
@@ -241,6 +246,7 @@ impl ReadingView {
             loading: Loading::Done {
                 after_spinner: false,
             },
+            incoming: None,
             listed_beside: false,
             list: FilesList::new(&paths),
             files,
@@ -249,14 +255,15 @@ impl ReadingView {
             measured: None,
             bounds: Rc::default(),
             current: 0,
+            following: false,
+            put_away: None,
             pinned: true,
             pending: None,
+            wanted: None,
             held: None,
             scroll: SmoothScroll::new(),
-            scrolled: Pixels::ZERO,
-            reading: None,
             viewport: SyntaxViewport::default(),
-            colored: 0..0,
+            colored: Vec::new(),
             hovered_title: None,
             find,
             keys_open: false,
@@ -269,8 +276,6 @@ impl ReadingView {
             writing: None,
             dropped: Dropped::default(),
             focus_handle: cx.focus_handle(),
-            #[cfg(feature = "mocks")]
-            then: None,
             _find: typed,
         };
         view.pick_change(0);
@@ -283,27 +288,21 @@ impl ReadingView {
         self
     }
 
-    /// Follows a file as it's staged or unstaged.
-    pub fn set_change(&mut self, change: &FileChange, cx: &mut Context<Self>) {
-        let mut files = self.files.iter_mut().map(|file| &mut file.file.change);
-        if let Some(shown) = files.find(|shown| shown.path == change.path) {
-            *shown = change.clone();
-            cx.notify();
-        }
+    /// Where its files are from, unless that's a pull request.
+    pub fn source(&self) -> Option<Source> {
+        self.subject.source()
+    }
+
+    /// Whether it has comments that weren't sent, counting one that's still being written.
+    pub fn has_unsent(&self, cx: &App) -> bool {
+        let writing = self.writing.as_ref();
+        self.comments.unsent().next().is_some() || writing.is_some_and(|it| it.has_unsent(cx))
     }
 
     /// The path of the file being read.
     pub fn reading(&self) -> Option<&Path> {
         let file = self.files.get(self.current_file())?;
         Some(&file.file.change.path)
-    }
-
-    /// Lays `file`'s lines out again and measures the page. The change being read stays, unless
-    /// there are fewer than there were.
-    fn update_file(&mut self, file: usize, cx: &App) {
-        self.files[file].update_body(cx);
-        self.comments.color_again(file);
-        self.lay_out();
     }
 
     /// Puts the page together again, as when what goes under its lines changed.
@@ -318,7 +317,9 @@ impl ReadingView {
     /// Shows lines hidden in a fold of `file`.
     fn reveal(&mut self, file: usize, lines: Range<usize>, cx: &mut Context<Self>) {
         self.files[file].revealed.push(lines);
-        self.update_file(file, cx);
+        self.follow_documents(cx);
+        self.files[file].update_body(cx);
+        self.lay_out();
         self.pinned = true;
         cx.notify();
     }
@@ -376,26 +377,28 @@ impl Focusable for ReadingView {
 
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_documents(cx);
+        if let Some(was) = self.put_away.take()
+            && was.is_focused(window)
+        {
+            window.focus(&self.focus_handle, cx);
+        }
         self.color_comments(cx);
         self.measure_cards(window, cx);
         self.measure(window, cx);
-        if let Some(scroll) = self.pending.filter(|_| self.scroll_ready()) {
-            self.pending = None;
-            self.scroll.jump_to(-scroll);
-        }
-        #[cfg(feature = "mocks")]
-        if self.scroll_ready()
-            && let Some(then) = self.then.take()
-        {
-            then(self, window, cx);
+        if self.scroll_ready() {
+            if let Some(scroll) = self.pending.take() {
+                self.scroll.jump_to(-scroll);
+            }
+            self.go_to_wanted(window, cx);
+        } else if self.measured.is_some() && (self.pending.is_some() || self.wanted.is_some()) {
+            draw_again(window);
         }
         self.track(window, cx);
         self.follow_writing(window, cx);
         self.keep_pick_in_view(window, cx);
-        self.settle(window, cx);
-        let title = self.title_row(window, cx);
-        let progress = (!self.has_no_files()).then(|| self.progress_bar(cx));
-        let content = match self.instead_of_files(cx) {
+        let title = self.title_row(cx);
+        let content = match self.instead_of_files(window, cx) {
             Some(instead) => instead,
             None => self.files_and_page(window, cx),
         };
@@ -426,7 +429,6 @@ impl Render for ReadingView {
             .font_family(cx.theme().fonts.ui.clone())
             .text_color(colors.text)
             .child(title)
-            .children(progress)
             .child(content)
     }
 }
@@ -450,21 +452,6 @@ impl ReadingView {
         });
         let files = div().flex().flex_1().min_h_0().children(list).child(page);
         self.arriving(files, "files-arriving")
-    }
-
-    /// How much of the page is read.
-    fn progress_bar(&self, cx: &App) -> impl IntoElement + use<> {
-        let counts = self.files.iter().map(|file| file.progress.count());
-        let (read, lines) = counts.fold((0, 0), |(read, lines), (done, of)| {
-            (read + done, lines + of)
-        });
-        let share = read as f32 / lines.max(1) as f32;
-        let colors = &cx.theme().colors;
-        div()
-            .flex_none()
-            .h(dp(4.))
-            .bg(colors.border)
-            .child(div().h_full().w(relative(share)).bg(colors.text_strong))
     }
 }
 

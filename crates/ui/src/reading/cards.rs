@@ -150,8 +150,16 @@ impl ReadingView {
         let Some(comment) = self.comments.remove(id) else {
             return;
         };
-        if let Some((file, (from, to))) = comment.file.zip(comment.lines()) {
-            self.offer_back(What::Comment(comment), Pick { file, from, to }, cx);
+        match comment.file.zip(comment.lines()) {
+            Some((file, (from, to))) => {
+                self.offer_back(What::Comment(comment), Pick { file, from, to }, cx)
+            }
+            None => {
+                let path = &comment.thread.path;
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                let place = format!("On old code in {}", name.to_string_lossy());
+                self.offer_back_from(What::Comment(comment), place, cx);
+            }
         }
         self.lay_out();
         cx.notify();

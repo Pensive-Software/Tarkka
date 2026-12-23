@@ -46,6 +46,17 @@ impl Dropped {
         self.all.len()
     }
 
+    pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
+        self.all.iter_mut().filter_map(|drop| match &mut drop.what {
+            What::Comment(comment) => Some(comment),
+            What::Draft { .. } => None,
+        })
+    }
+
+    pub fn keep(&mut self, mut keeps: impl FnMut(&mut What) -> bool) {
+        self.all.retain_mut(|drop| keeps(&mut drop.what));
+    }
+
     fn take(&mut self, id: usize) -> Option<Drop> {
         let at = self.all.iter().position(|drop| drop.id == id)?;
         Some(self.all.remove(at))
@@ -62,6 +73,11 @@ impl ReadingView {
             Some(line) => format!("On line {line} of {name}"),
             None => format!("On removed code in {name}"),
         };
+        self.offer_back_from(what, place, cx);
+    }
+
+    /// The same, for one that was on `place`.
+    pub(super) fn offer_back_from(&mut self, what: What, place: String, cx: &mut Context<Self>) {
         let id = self.dropped.next;
         self.dropped.next += 1;
         self.dropped.all.push(Drop {

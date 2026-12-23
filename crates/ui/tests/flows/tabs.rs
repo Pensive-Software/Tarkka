@@ -19,13 +19,13 @@ fn tabs(window: &mut Window) -> Vec<&'static str> {
 }
 
 fn open(window: &mut Window, file: &str) {
-    window.click(&format!("row:{file}"));
+    window.open_in_editor(file);
 }
 
-/// The tarkka sample's Changes panel, with its first file, palette.rs, open in the one tab.
+/// The tarkka sample's Changes panel, with palette.rs open in the one tab.
 fn changes(cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::new(cx);
-    let mut window = app.open_changes(TARKKA);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
     assert_eq!(tabs(&mut window), ["palette.rs"]);
     (app, window)
 }
@@ -40,27 +40,31 @@ fn selecting_a_file_thats_open_goes_to_its_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn a_file_a_page_has_open_joins_its_language_server_in_a_tab(cx: &mut TestAppContext) {
+fn a_file_a_page_has_open_joins_its_language_server_in_a_tab(cx: &mut TestAppContext) {
     let mut app = App::new(cx).with_language_servers();
-    let mut window = app.open_changes(TARKKA);
-    let colors = "crates/theme/src/colors.rs";
-    let document = app.open_for_a_page(TARKKA_ROOT, colors).await;
-    assert_eq!(app.language_server(&document), None);
+    let mut window = app.open(TARKKA);
+    // Too short for the page to have root.rs on screen.
+    window.resize(1200., 500.);
+    window.click("rail:Changes");
+    let root = "crates/ui/src/root.rs";
+    assert_eq!(app.language_server(TARKKA_ROOT, root), None);
 
-    open(&mut window, "colors.rs");
-    assert!(window.shows_file("colors.rs"));
-    assert_eq!(app.language_server(&document).as_deref(), Some(FAKE_SERVER));
+    open(&mut window, "root.rs");
+    assert!(window.shows_file("root.rs"));
+    let server = app.language_server(TARKKA_ROOT, root);
+    assert_eq!(server.as_deref(), Some(FAKE_SERVER));
 }
 
 #[gpui::test]
 fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext) {
     let mut app = App::new(cx).with_shell();
-    let mut window = app.open_changes(TARKKA);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
     window.click("terminal");
     assert!(window.shows("tab-shown:zsh"));
     assert!(!window.shows_file("palette.rs"));
 
-    open(&mut window, "palette.rs");
+    window.click("rail:Files");
+    window.click("row:palette.rs");
     assert!(window.shows_file("palette.rs"));
     assert_eq!(window.tab_rows(&["palette.rs", "zsh"])[0].len(), 2);
 }
@@ -97,11 +101,11 @@ fn a_project_opens_with_nothing_shown_until_changes_is_picked(cx: &mut TestAppCo
     assert_eq!(tabs(&mut window), Vec::<&str>::new());
 
     window.click("rail:Changes");
-    assert!(window.shows_file("palette.rs"));
+    assert!(window.shows_page_at("palette.rs"));
 }
 
 #[gpui::test]
-fn only_changes_on_the_rail_brings_back_the_first_change_once_every_tab_is_closed(
+fn only_changes_on_the_rail_brings_back_the_changes_once_every_tab_is_closed(
     cx: &mut TestAppContext,
 ) {
     let (_, mut window) = changes(cx);
@@ -115,7 +119,7 @@ fn only_changes_on_the_rail_brings_back_the_first_change_once_every_tab_is_close
         );
     }
     window.click("rail:Changes");
-    assert!(window.shows_file("palette.rs"));
+    assert!(window.shows_page_at("palette.rs"));
 }
 
 /// The commit takes the staged row.rs and scope.rs. palette.rs keeps unstaged changes, and no
@@ -126,9 +130,7 @@ fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
     for file in ["row.rs", "scope.rs", "colors.rs"] {
         open(&mut window, file);
     }
-    window.click("rail:Files");
     open(&mut window, "README.md");
-    window.click("rail:Changes");
     window.click("input:Commit message");
     window.type_text("Commit from the view");
     window.press(Key::Commit);
@@ -179,7 +181,7 @@ fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(cx: &mut T
 fn typed_in(save: &str, cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::new(cx);
     app.user_settings(&format!("editor.save = \"{save}\"\n"));
-    let mut window = app.open_changes(TARKKA);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
     window.click("content");
     window.type_text("TYPED");
     (app, window)
@@ -237,7 +239,7 @@ fn dont_save_throws_the_edits_away_and_closes_the_tab(cx: &mut TestAppContext) {
 #[gpui::test]
 fn dont_save_throws_the_edits_away_in_a_second_window_too(cx: &mut TestAppContext) {
     let (mut app, mut first) = typed_in("manual", cx);
-    let mut second = app.open_changes(TARKKA);
+    let mut second = app.open_editor(TARKKA, "palette.rs");
     assert!(second.shows_file("palette.rs"));
     first.activate();
     first.middle_click("tab:palette.rs");

@@ -1,7 +1,7 @@
 //! Sends the ticked comments to the pull request, or copies them for an agent.
 
 use components::COPIED_FOR;
-use gpui::{App, ClipboardItem, Context};
+use gpui::{ClipboardItem, Context};
 use model::ReviewPlace;
 
 use super::{
@@ -39,19 +39,17 @@ impl ReadingView {
     }
 
     /// What `comments` ask of an agent.
-    pub(super) fn prompt_for(&self, comments: &[&Comment], cx: &App) -> String {
+    pub(super) fn prompt_for(&self, comments: &[&Comment]) -> String {
         let asked: Vec<_> = comments
             .iter()
             .map(|comment| {
                 let rows = self.comment_rows(comment);
-                let document = comment
+                let texts = comment
                     .file
-                    .and_then(|file| self.files[file].file.document.as_ref());
-                let diff = match (&comment.thread.place, rows.clone().zip(document)) {
+                    .and_then(|file| self.files[file].texts.as_ref());
+                let diff = match (&comment.thread.place, rows.clone().zip(texts)) {
                     (ReviewPlace::Outdated(diff), _) => diff.clone(),
-                    (_, Some((rows, document))) => {
-                        diff_text(&snippet(&self.lines, rows), document.read(cx))
-                    }
+                    (_, Some((rows, texts))) => diff_text(&snippet(&self.lines, rows), texts),
                     _ => String::new(),
                 };
                 Asked {
@@ -79,7 +77,7 @@ impl ReadingView {
         if comments.is_empty() {
             return;
         }
-        let text = self.prompt_for(&comments, cx);
+        let text = self.prompt_for(&comments);
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         let done = clear_after(
             COPIED_FOR,

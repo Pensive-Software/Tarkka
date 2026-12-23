@@ -8,7 +8,7 @@ use crate::driver::{App, Key, Window};
 /// How long a launch waits before it shows a spinner.
 const SLOW_LAUNCH: Duration = Duration::from_millis(300);
 
-/// The first changed file of each sample, which its Changes panel opens on.
+/// A changed file of each sample.
 const TARKKA_FILE: &str = "crates/components/src/palette.rs";
 const HARBOR_FILE: &str = "src/gui/layout.rs";
 
@@ -51,19 +51,19 @@ fn each_window_draws_with_its_own_projects_theme(cx: &mut TestAppContext) {
 fn leaving_a_window_saves_as_its_own_project_says(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     app.project_settings(TARKKA, "editor.save = \"manual\"\n");
-    let mut tarkka = app.open(TARKKA);
-    let mut harbor = app.open(HARBOR);
+    let mut tarkka = app.open_editor(TARKKA, "palette.rs");
+    let mut harbor = app.open_changes(HARBOR);
+    harbor.click("row:layout.rs");
     type_then_leave(&mut tarkka, &mut harbor);
     assert!(!app.file(TARKKA_ROOT, TARKKA_FILE).starts_with('x'));
     type_then_leave(&mut harbor, &mut tarkka);
     assert!(app.file(HARBOR_ROOT, HARBOR_FILE).starts_with('x'));
 }
 
-/// Types at the start of the first changed file in `window`, lets `other` draw, then leaves
+/// Types at the start of the file in `window`'s editor, lets `other` draw, then leaves
 /// `window` for another app.
 fn type_then_leave(window: &mut Window, other: &mut Window) {
     window.activate();
-    window.click("rail:Changes");
     go_to_line(window, "1");
     window.type_text("x");
     other.theme();
@@ -91,8 +91,7 @@ fn open_folder_on_a_linked_worktree_shows_that_worktree(cx: &mut TestAppContext)
 #[gpui::test]
 fn ctrl_g_goes_to_the_line_typed_in_the_palette(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
-    let mut window = app.open(TARKKA);
-    window.click("rail:Changes");
+    let mut window = app.open_editor(TARKKA, "palette.rs");
     window.press(Key::GoToLine);
     assert!(window.shows("keyword:line:"));
     window.type_text("12");

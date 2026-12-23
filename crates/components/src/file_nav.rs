@@ -49,14 +49,12 @@ fn guides(depth: usize, colors: &ThemeColors) -> impl Iterator<Item = Div> + use
 enum Kind {
     Folder {
         open: bool,
-        read: usize,
         files: usize,
     },
     File {
         added: usize,
         removed: usize,
         deleted: bool,
-        read: bool,
         note: Option<SharedString>,
     },
 }
@@ -85,21 +83,19 @@ impl FileNavRow {
                 added: 0,
                 removed: 0,
                 deleted: false,
-                read: false,
                 note: None,
             },
         )
     }
 
-    /// A folder with `read` of the `files` in it read.
+    /// A folder with `files` in it.
     pub fn folder(
         id: impl Into<ElementId>,
         name: impl Into<SharedString>,
         open: bool,
-        read: usize,
         files: usize,
     ) -> Self {
-        Self::new(id.into(), name.into(), Kind::Folder { open, read, files })
+        Self::new(id.into(), name.into(), Kind::Folder { open, files })
     }
 
     fn new(id: ElementId, name: SharedString, kind: Kind) -> Self {
@@ -128,7 +124,7 @@ impl FileNavRow {
         self
     }
 
-    /// How many lines a file adds and removes, which show until it's read.
+    /// How many lines a file adds and removes, which show at the end of its row.
     pub fn lines(mut self, lines_added: usize, lines_removed: usize) -> Self {
         if let Kind::File { added, removed, .. } = &mut self.kind {
             (*added, *removed) = (lines_added, lines_removed);
@@ -148,14 +144,6 @@ impl FileNavRow {
     pub fn deleted(mut self, is_deleted: bool) -> Self {
         if let Kind::File { deleted, .. } = &mut self.kind {
             *deleted = is_deleted;
-        }
-        self
-    }
-
-    /// Dims a file that's been read, with a check in place of its counts.
-    pub fn read(mut self, is_read: bool) -> Self {
-        if let Kind::File { read, .. } = &mut self.kind {
-            *read = is_read;
         }
         self
     }
@@ -262,11 +250,10 @@ impl RenderOnce for FileNavRow {
                     .color(colors.text_muted);
                 (arrow.into_any_element(), false, color)
             }
-            Kind::File { deleted, read, .. } => {
-                let color = match (self.current, read) {
-                    (true, _) => colors.text_strong,
-                    (false, true) => colors.text_faint,
-                    (false, false) => colors.text,
+            Kind::File { deleted, .. } => {
+                let color = match self.current {
+                    true => colors.text_strong,
+                    false => colors.text,
                 };
                 (
                     FileIcon::file(&self.name).into_any_element(),
@@ -276,7 +263,6 @@ impl RenderOnce for FileNavRow {
             }
         };
         let trailing = match self.kind {
-            Kind::File { read: true, .. } => small(IconName::Check).into_any_element(),
             Kind::File {
                 note: Some(note), ..
             } => div()
@@ -285,16 +271,10 @@ impl RenderOnce for FileNavRow {
                 .child(note)
                 .into_any_element(),
             Kind::File { added, removed, .. } => DiffStat::new(added, removed).into_any_element(),
-            Kind::Folder { read, files, .. } if read == files => {
-                small(IconName::Check).into_any_element()
-            }
-            Kind::Folder { read, files, .. } => div()
+            Kind::Folder { files, .. } => div()
                 .typeset(density.small)
                 .text_color(colors.text_muted)
-                .child(match read {
-                    0 => files.to_string(),
-                    read => format!("{read} of {files}"),
-                })
+                .child(files.to_string())
                 .into_any_element(),
         };
         let comments = (self.comments > 0).then(|| {

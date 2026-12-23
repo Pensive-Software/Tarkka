@@ -235,7 +235,7 @@ impl ReadingView {
         let included = self.included();
         let text = match included.is_empty() {
             true => "Nothing ticked".to_string(),
-            false => self.prompt_for(&included, cx),
+            false => self.prompt_for(&included),
         };
         let scroll = self
             .comment_list

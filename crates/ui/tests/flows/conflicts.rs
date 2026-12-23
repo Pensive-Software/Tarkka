@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
@@ -16,7 +16,8 @@ const OTHER: &str = "src/gui/layout.rs";
 fn merging(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::new(cx);
     app.user_settings(&format!("editor.conflict_layout = \"{layout}\"\n"));
-    let window = app.open_changes(HARBOR);
+    let mut window = app.open_changes(HARBOR);
+    window.click("row:layout.rs");
     (app, window)
 }
 
@@ -163,6 +164,7 @@ fn a_file_in_plain_mode_too_narrow_for_the_panes_counts_its_conflicts(cx: &mut T
     let mut window = App::new(cx).open(HARBOR);
     window.resize(900., 700.);
     open_from_files(&mut window);
+    window.wait(Duration::from_millis(100));
     assert!(window.shows("selected:Plain"), "the panes show");
     assert!(window.shows("conflicts-left:1"));
     assert!(!window.shows("button:Mark resolved"));
@@ -187,4 +189,19 @@ fn a_file_whose_conflicts_came_back_after_its_save_failed_stays_conflicted(
     window.deactivate();
     assert!(app.file(HARBOR_ROOT, OTHER).contains(">>>>>>>"));
     assert!(is_conflicted(&app, OTHER));
+}
+
+#[gpui::test]
+fn the_header_offers_the_modes_once_the_window_is_too_narrow_for_the_panes(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut window) = merging("panes", cx);
+    let mut offers_modes_at = |width| {
+        window.resize(width, 900.);
+        window.wait(Duration::from_millis(100));
+        window.shows("selected:Changes")
+    };
+    assert!(!offers_modes_at(1900.));
+    assert!(offers_modes_at(900.));
+    assert!(!offers_modes_at(1900.));
 }

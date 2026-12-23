@@ -125,6 +125,14 @@ impl Tab {
         }
     }
 
+    /// The view it holds, if that's a `T`.
+    pub fn item_view<T: TabItem>(&self) -> Option<Entity<T>> {
+        match self {
+            Tab::Item(item) => item.view().downcast().ok(),
+            Tab::File(_) => None,
+        }
+    }
+
     pub fn item<T: TabItem>(item: Entity<T>, observed: Subscription) -> Self {
         Tab::Item(ItemTab {
             item: Box::new(item),

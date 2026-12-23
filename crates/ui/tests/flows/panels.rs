@@ -35,7 +35,7 @@ fn open_readme(window: &mut Window) {
 
 #[gpui::test]
 fn a_file_opened_from_the_files_panel_shows_plain(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
+    let mut window = App::new(cx).open_editor(TARKKA, "palette.rs");
     assert_eq!(mode(&mut window), "Changes");
     open_readme(&mut window);
     assert_eq!(mode(&mut window), "Plain");
@@ -51,8 +51,8 @@ fn a_file_opened_from_the_files_panel_of_a_new_project_shows_plain(cx: &mut Test
 
 #[gpui::test]
 fn both_halves_show_the_mode_of_the_shown_panel(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
-    window.click("row:row.rs");
+    let mut window = App::new(cx).open_editor(TARKKA, "palette.rs");
+    window.open_in_editor("row.rs");
     window.pick_in_menu("tab:palette.rs", "Split right");
     window.click("rail:Files");
     assert_eq!(mode(&mut window), "Plain");
@@ -66,7 +66,7 @@ fn both_halves_show_the_mode_of_the_shown_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn each_panel_keeps_the_mode_picked_in_it(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
+    let mut window = App::new(cx).open_editor(TARKKA, "palette.rs");
     open_readme(&mut window);
     window.click("segment:File");
     window.click("rail:Changes");

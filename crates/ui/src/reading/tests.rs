@@ -74,6 +74,20 @@ fn unsent(
     })
 }
 
+/// Shows the files as if they were read again, and `file` came as `document` or else failed.
+pub(super) fn read_again(
+    view: &mut ReadingView,
+    file: usize,
+    document: Option<Entity<model::Document>>,
+    cx: &mut Context<ReadingView>,
+) {
+    let mut files: Vec<_> = view.files.iter().map(|it| it.file.clone()).collect();
+    let failed = document.is_none();
+    files[file].failed = failed.then(|| "fatal: unable to read 8c1f04e".into());
+    files[file].document = document;
+    view.arrived(files, cx);
+}
+
 #[gpui::test]
 fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
     let (view, cx) = page(1400., cx);
@@ -249,16 +263,7 @@ fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
     assert_eq!(taken_out(&view, cx), expected);
 
     let load = |document: Option<Entity<model::Document>>, cx: &mut VisualTestContext| {
-        view.update(cx, |view, cx| {
-            let read = ReadFile {
-                change: view.files[file].file.change.clone(),
-                failed: document
-                    .is_none()
-                    .then(|| "fatal: unable to read 8c1f04e".into()),
-                document,
-            };
-            view.replace_file(read, cx);
-        });
+        view.update(cx, |view, cx| read_again(view, file, document, cx));
         settle(cx);
     };
     load(None, cx);
@@ -463,35 +468,6 @@ fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
         view.read_with(cx, |view, _| view.scroll_top()),
     );
     assert_eq!(there, slowly[7]);
-}
-
-#[gpui::test]
-fn a_line_taller_than_the_page_counts_as_read_once_its_end_shows(cx: &mut TestAppContext) {
-    // Just too tall to show whole under a line already read, and far taller than the page.
-    for tall in [800., 5000.] {
-        let (view, cx) = page(1400., cx);
-        view.update(cx, |view, cx| {
-            let changed = view.lines.changes[0].rows.start;
-            let heights = (0..view.geometry.rows()).map(|row| match row == changed {
-                true => px(tall),
-                false => view.geometry.bottom(row) - view.geometry.top(row),
-            });
-            view.geometry = Geometry::new(heights);
-            cx.notify();
-        });
-        let is_read = |view: &ReadingView, _: &App| view.files[0].progress.is_done();
-        assert!(!view.read_with(cx, is_read), "it counted too early");
-        for _ in 0..40 {
-            if view.read_with(cx, |view, _| view.current_file()) > 0 {
-                break;
-            }
-            press(cx, "space");
-        }
-        assert!(
-            view.read_with(cx, is_read),
-            "a line {tall} tall wasn't read"
-        );
-    }
 }
 
 /// Starts a comment on lines 3 to 5 of the first file, and says which those are.

@@ -1,13 +1,13 @@
-//! Moves through the page: steps, jumps and the wheel, which change is the one being read, and
-//! what counts as read on the way.
+//! Moves through the page: steps, jumps and the wheel, and which change is the one being read.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use gpui::{App, Context, Pixels, ScrollEvent, Window};
 use theme::{Dp, dp};
 
 use super::{
-    ReadingView, StepBack, StepForward,
+    ReadingEvent, ReadingView, StepBack, StepForward,
+    loading::Loading,
     steps::{Back, Next},
 };
 
@@ -15,32 +15,15 @@ use super::{
 const GLIDE: Duration = Duration::from_millis(200);
 /// How far below the top of the page the file being read is looked for while it scrolls.
 const TRACKING_LINE: Dp = dp(60.);
-/// How long a line is on screen before it counts as read.
-const READ_AFTER: Duration = Duration::from_secs(1);
+
+/// A file to go to once it's on the page and laid out.
+pub(super) struct Wanted {
+    path: PathBuf,
+    /// Whether no files showed yet when it was asked for, so the page opens there.
+    opens: bool,
+}
 
 impl ReadingView {
-    fn mark_read(&mut self, window: &Window, cx: &App) {
-        let Some(band) = self.band(window, cx) else {
-            return;
-        };
-        let slack = dp(2.).to_pixels(window.rem_size());
-        // A step shows a row under a line already read, so one that doesn't fit there is never
-        // on screen whole. It's read once its end is.
-        let tall = band.height() - self.steps(window, cx).lengths.line;
-        for row in self.geometry.row_at(band.top)..self.geometry.rows() {
-            if self.geometry.bottom(row) > band.bottom + slack {
-                break;
-            }
-            let shown = &self.lines.rows[row];
-            let top = self.geometry.top(row);
-            if let Some(line) = shown.changed
-                && (top >= band.top - slack || self.geometry.bottom(row) - top > tall)
-            {
-                self.files[shown.file].progress.read(line);
-            }
-        }
-    }
-
     /// Glides to `scroll`. From far away it starts two screens off, so the glide still shows which
     /// way it went.
     pub(super) fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
@@ -74,8 +57,38 @@ impl ReadingView {
         cx.notify();
     }
 
+    /// Goes to the file at `path`, once it's there if it's still being read.
+    pub fn go_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let opens = !matches!(self.loading, Loading::Done { .. });
+        self.wanted = Some(Wanted { path, opens });
+        cx.notify();
+    }
+
+    /// Whether the page is about to open somewhere other than its top.
+    pub(super) fn opens_elsewhere(&self) -> bool {
+        self.wanted.as_ref().is_some_and(|wanted| wanted.opens)
+    }
+
+    /// Goes to the file asked for, now that the page can scroll to it.
+    pub(super) fn go_to_wanted(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(wanted) = self.wanted.take() else {
+            return;
+        };
+        let mut files = self.files.iter();
+        let file = files.position(|file| file.file.change.path == wanted.path);
+        let Some(file) = file else {
+            let opens = false;
+            self.wanted = (self.incoming.is_some()).then_some(Wanted { opens, ..wanted });
+            return;
+        };
+        let change = self.lines.changes_in(file).start;
+        self.go_to_change(change, window, cx);
+        if wanted.opens {
+            self.scroll.jump_to(self.scroll.headed());
+        }
+    }
+
     pub(super) fn go_to_file(&mut self, file: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.mark_read(window, cx);
         let changes = self.lines.changes_in(file);
         if !changes.is_empty() {
             self.go_to_change(changes.start, window, cx);
@@ -89,6 +102,7 @@ impl ReadingView {
         let to = self.current_file();
         if from != to {
             self.list.slide(from, to, cx);
+            cx.emit(ReadingEvent::Moved);
         }
     }
 
@@ -96,10 +110,7 @@ impl ReadingView {
         let Some(band) = self.band_ahead(window, cx) else {
             return Next::Change(1);
         };
-        self.steps(window, cx).next(self.current, band, || {
-            let here = self.current_file();
-            (0..self.files.len()).find(|&file| file != here && !self.files[file].progress.is_done())
-        })
+        self.steps(window, cx).next(self.current, band)
     }
 
     pub(super) fn step_forward(
@@ -114,15 +125,9 @@ impl ReadingView {
         if !self.is_measured(window, cx) {
             return;
         }
-        let next = self.next_step(window, cx);
-        self.mark_read(window, cx);
-        match next {
+        match self.next_step(window, cx) {
             Next::More { scroll, .. } => self.glide(scroll, window, cx),
             Next::Change(change) => self.go_to_change(change, window, cx),
-            Next::Unread(file) => {
-                let change = self.lines.changes_in(file).start;
-                self.go_to_change(change, window, cx);
-            }
             Next::Done if self.comments.unsent().next().is_none() => {}
             Next::Done => self.open_comments(false, cx),
         }
@@ -163,26 +168,6 @@ impl ReadingView {
         let reached = self.lines.changes[changes.clone()]
             .partition_point(|change| self.geometry.top(change.rows.start) <= landed);
         self.set_current(changes.start + reached.saturating_sub(1), cx);
-    }
-
-    /// Starts the wait before what's on screen counts as read, when the page has moved.
-    pub(super) fn settle(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.comment_list.is_open() {
-            return;
-        }
-        let scrolled = self.scroll_top();
-        if self.reading.is_some() && scrolled == self.scrolled {
-            return;
-        }
-        self.scrolled = scrolled;
-        self.reading = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(READ_AFTER).await;
-            this.update_in(cx, |this, window, cx| {
-                this.mark_read(window, cx);
-                cx.notify();
-            })
-            .ok();
-        }));
     }
 
     pub(super) fn wheel(

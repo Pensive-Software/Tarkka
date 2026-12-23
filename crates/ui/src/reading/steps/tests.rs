@@ -54,10 +54,10 @@ fn walk(page: &(Lines, Geometry)) -> (Vec<Stop>, Vec<Stop>) {
     let (mut current, mut scroll) = (0, 0.);
     let mut there = Vec::new();
     loop {
-        match steps.next(current, band(scroll), || None) {
+        match steps.next(current, band(scroll)) {
             Next::More { scroll: to, .. } => scroll = to.into(),
             Next::Change(to) => (current, scroll) = (to, steps.landing(to).into()),
-            Next::Unread(_) | Next::Done => break,
+            Next::Done => break,
         }
         there.push((current, scroll));
         assert!(there.len() < 100, "a step forward goes nowhere");
@@ -108,13 +108,6 @@ fn a_fraction_of_a_pixel_does_not_hold_a_step_back() {
 }
 
 #[test]
-fn past_the_last_change_comes_the_first_unread_file() {
-    let page = page(3);
-    let next = steps(&page).next(1, band(120.), || Some(0));
-    assert_eq!(next, Next::Unread(0));
-}
-
-#[test]
 fn a_page_shorter_than_where_changes_land_still_goes_by() {
     let line = |line| editor::Row::Line {
         line,
@@ -132,10 +125,10 @@ fn a_page_shorter_than_where_changes_land_still_goes_by() {
             bottom: px(scroll + 50.),
             ..band(scroll)
         };
-        match steps.next(current, band, || None) {
+        match steps.next(current, band) {
             Next::More { scroll: to, .. } => scroll = to.into(),
             Next::Change(to) => (current, scroll) = (to, steps.landing(to).into()),
-            Next::Unread(_) | Next::Done => return,
+            Next::Done => return,
         }
     }
     panic!("the steps stay on change {current}");

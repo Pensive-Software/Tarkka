@@ -13,9 +13,9 @@ fn three_open(cx: &mut TestAppContext) -> (App, Window) {
 }
 
 fn three_open_in(mut app: App) -> (App, Window) {
-    let mut window = app.open_changes(TARKKA);
-    window.click("row:row.rs");
-    window.click("row:scope.rs");
+    let mut window = app.open_editor(TARKKA, "palette.rs");
+    window.open_in_editor("row.rs");
+    window.open_in_editor("scope.rs");
     assert_eq!(halves(&mut window), [&FILES[..3], &[]]);
     (app, window)
 }
@@ -176,11 +176,11 @@ fn a_terminal_in_the_other_half_shows_there_rather_than_in_a_new_tab(cx: &mut Te
 fn a_file_shows_in_its_half_or_else_in_the_half_used_last(cx: &mut TestAppContext) {
     let (_, mut window) = three_open(cx);
     window.pick_in_menu("tab:scope.rs", "Split right");
-    window.click("row:palette.rs");
+    window.open_in_editor("palette.rs");
     assert_eq!(halves(&mut window), [&FILES[..2], &["scope.rs"]]);
     assert!(window.shows_file("palette.rs"));
 
-    window.click("row:colors.rs");
+    window.open_in_editor("colors.rs");
     assert_eq!(
         halves(&mut window),
         [&["palette.rs", "row.rs", "colors.rs"][..], &["scope.rs"]]
@@ -301,7 +301,7 @@ fn a_half_s_only_tab_dragged_into_the_other_row_joins_the_halves(cx: &mut TestAp
 /// while it's held.
 fn hold_colors_while_two_close(cx: &mut TestAppContext) -> (App, Window) {
     let (app, mut window) = three_open(cx);
-    window.click("row:colors.rs");
+    window.open_in_editor("colors.rs");
     write_message(&mut window);
     window.pick_up("tab:colors.rs");
     window.press(Key::Commit);
@@ -346,11 +346,9 @@ fn a_held_tab_that_closes_lands_nowhere(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_focus_goes_to_the_half_left_when_a_stash_empties_its_own_half(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open_changes(TARKKA);
+    let mut window = App::new(cx).open_editor(TARKKA, "palette.rs");
     // README.md has no change, so the stash leaves its tab open.
-    window.click("rail:Files");
-    window.click("row:README.md");
-    window.click("rail:Changes");
+    window.open_in_editor("README.md");
     window.pick_in_menu("tab:palette.rs", "Split right");
     window.pick_in_palette("Stash changes");
     assert!(!window.shows("first-half"));

@@ -371,10 +371,7 @@ impl Tarkka {
         let main_view = self
             .project_view()
             .map(|view| view.read(cx).main_view().read(cx));
-        let open_file = main_view.and_then(|main_view| {
-            let open = main_view.selected_uncommitted();
-            open.map(Path::to_path_buf)
-        });
+        let open_file = main_view.and_then(|main_view| main_view.shown_uncommitted(cx));
         let editor = main_view.map(|main_view| main_view.editor().downgrade());
         self.palette.update(cx, |palette, cx| {
             palette.reset(shown, editor, tab, overlay, cx);

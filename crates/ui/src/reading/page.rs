@@ -4,11 +4,13 @@
 use std::ops::Range;
 
 use components::{DiffRow, FoldRow, LineKind};
-use gpui::{AnyElement, Context, MouseButton, Pixels, TextStyle, Window, div, prelude::*};
+use gpui::{
+    AnyElement, Context, MouseButton, Pixels, TextStyle, WeakEntity, Window, div, prelude::*,
+};
 use theme::{ActiveTheme, HAIRLINE, Typeset};
 
 use super::{
-    ReadingView,
+    ReadingEvent, ReadingView,
     lines::{PageRow, RowKind},
     noted_bounds,
     picking::{Marked, PickedBy},
@@ -23,7 +25,9 @@ const COLORED_AROUND: usize = 30;
 
 impl ReadingView {
     pub(super) fn page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.bounds.get().filter(|_| self.geometry.rows() > 0);
+        // The top of the page would only flash by before it opens somewhere else.
+        let ready = self.geometry.rows() > 0 && !self.opens_elsewhere();
+        let shown = self.bounds.get().filter(|_| ready);
         let narrow = self.is_narrow(window);
         let (rows, header) = match shown {
             Some(bounds) => {
@@ -66,9 +70,8 @@ impl ReadingView {
             }
             None => (Vec::new(), None),
         };
-        // Room under the last file for its first change to land where the others do.
-        let height =
-            self.geometry.height() + shown.map_or(Pixels::ZERO, |bounds| bounds.size.height * 0.75);
+        let bounds = self.bounds.get().unwrap_or_default();
+        let height = self.page_height(bounds);
         let theme = cx.theme();
         div()
             .relative()
@@ -112,11 +115,22 @@ impl ReadingView {
     fn color(&mut self, first: usize, last: usize, cx: &mut Context<Self>) {
         let rows = &self.lines.rows;
         let files = rows[first].file..rows[last].file + 1;
-        for file in self.colored.clone().filter(|file| !files.contains(file)) {
-            if let Some(document) = &self.files[file].file.document {
-                document.update(cx, |document, _| {
-                    document.release_syntax_viewport(&self.viewport)
-                });
+        let shown: Vec<_> = (self.files[files.clone()].iter())
+            .filter_map(|file| Some(file.file.document.as_ref()?.downgrade()))
+            .collect();
+        let appeared = shown
+            .iter()
+            .filter(|document| !self.colored.contains(document));
+        for document in appeared.filter_map(WeakEntity::upgrade) {
+            cx.emit(ReadingEvent::Shown(document));
+        }
+        for document in &self.colored {
+            if !shown.contains(document) {
+                document
+                    .update(cx, |document, _| {
+                        document.release_syntax_viewport(&self.viewport)
+                    })
+                    .ok();
             }
         }
         let code = |rows: &[PageRow]| -> Vec<editor::Row> {
@@ -143,7 +157,7 @@ impl ReadingView {
                 cx,
             );
         }
-        self.colored = files;
+        self.colored = shown;
     }
 
     fn placed_row(

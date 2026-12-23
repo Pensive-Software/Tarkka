@@ -3,7 +3,7 @@
 
 use components::{
     AnswerBar, AnswerButtons, ConflictEdge, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads,
-    PaneRow, ResultBar,
+    PaneRow, ResultBar, after_layout,
 };
 use gpui::{
     AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, prelude::*,
@@ -15,7 +15,7 @@ use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
 use super::{
     CATEGORY, Editor,
     line::LineElement,
-    pane_view::Landing,
+    pane_view::{Landing, NARROW},
     panes::{InBand, SideCell},
     read_only::Look,
     render::read_only,
@@ -148,13 +148,27 @@ impl Editor {
         self.panes.rows(document, &self.conflicts, cx)
     }
 
-    /// Follows the editor's width, read from the last frame, which decides whether there's room
-    /// for the panes.
-    pub(super) fn follow_width(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let width = self.list.viewport_bounds().size.width;
-        if self.panes.follow_width(width, window.rem_size()) {
-            self.update_rows(cx);
+    /// Follows the width this frame laid out, which decides whether there's room for the panes.
+    /// The layout changes once the frame is drawn, since a change made while drawing wouldn't
+    /// draw the header again.
+    pub(super) fn follow_width(this: &WeakEntity<Self>, window: &Window, cx: &App) {
+        let Some(editor) = this.upgrade() else {
+            return;
+        };
+        let editor = editor.read(cx);
+        let width = editor.list.viewport_bounds().size.width;
+        let narrow = width < NARROW.to_pixels(window.rem_size());
+        if narrow == editor.panes.narrow {
+            return;
         }
+        let this = this.clone();
+        after_layout(window, move |_, cx| {
+            this.update(cx, |this, cx| {
+                this.panes.narrow = narrow;
+                this.update_rows(cx);
+            })
+            .ok();
+        });
     }
 
     /// Shows the lines `from` a side crossing into the result, where they land at `to`. Nothing

@@ -3,6 +3,8 @@
 
 mod reading_tab;
 
+use std::path::Path;
+
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
@@ -103,6 +105,7 @@ fn window_mocks() -> Vec<Mock> {
                 |view, _, cx| {
                     let panel = view.changes_panel.clone();
                     panel.update(cx, |panel, cx| panel.set_layout(FileLayout::Symbols, cx));
+                    open_tabs(view, 1, 0, cx);
                     // Once the view hears of the layout, which takes back any symbol picked.
                     let main_view = view.main_view.clone();
                     cx.defer(move |cx| {
@@ -159,7 +162,10 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("project", "unsaved", |window, cx| {
             SAVE.set(SaveMode::Manual, cx);
             framed_main(
-                |main_view, window, cx| main_view.type_when_open("// TODO: ", window, cx),
+                |main_view, window, cx| {
+                    main_view.select_uncommitted(0, cx);
+                    main_view.type_when_open("// TODO: ", window, cx);
+                },
                 window,
                 cx,
             )
@@ -267,7 +273,8 @@ fn window_mocks() -> Vec<Mock> {
         // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.settle_when_open(false, cx)
+                main_view.select_uncommitted(0, cx);
+                main_view.settle_when_open(false, cx);
             };
             framed_on(
                 fixtures::projects(cx),
@@ -280,7 +287,8 @@ fn window_mocks() -> Vec<Mock> {
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.settle_when_open(true, cx)
+                main_view.select_uncommitted(0, cx);
+                main_view.settle_when_open(true, cx);
             };
             framed_on(
                 fixtures::projects(cx),
@@ -347,9 +355,8 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("files_panel", "new_file_taken", |window, cx| {
             framed(
                 |view, window, cx| {
-                    let open = (view.main_view.read(cx))
-                        .selected_uncommitted()
-                        .and_then(|path| path.file_name());
+                    let open = view.main_view.read(cx).shown_uncommitted(cx);
+                    let open = open.as_deref().and_then(Path::file_name);
                     let name = open.map(|name| name.to_string_lossy().into_owned());
                     new_file_named(view, &name.unwrap_or_default(), true, window, cx)
                 },

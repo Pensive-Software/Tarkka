@@ -4,34 +4,47 @@ use gpui::{App, Entity, Pixels, TestAppContext, VisualTestContext, size};
 use model::{FileStatus, fixtures::reading};
 
 use super::*;
-use crate::test_support::{click, init, px, run_frames, secondary};
+use crate::{
+    reading::tests::read_again,
+    test_support::{click, init, px, run_frames, secondary},
+};
 
-type Asked = Rc<RefCell<Vec<ReadingEvent>>>;
+type Told = Rc<RefCell<Vec<ReadingEvent>>>;
 
-/// A page still reading its files, with what it asks for.
+/// A page still reading its files, with what it says.
 fn page(
     subject: Subject,
     cx: &mut TestAppContext,
-) -> (Entity<ReadingView>, Asked, &mut VisualTestContext) {
+) -> (Entity<ReadingView>, Told, &mut VisualTestContext) {
     init(cx);
     let (view, cx) =
         cx.add_window_view(|_, cx| ReadingView::still_reading(subject, cx).listed_beside());
     cx.simulate_resize(size(px(1000.), px(800.)));
-    let asked = Asked::default();
+    let told = Told::default();
     cx.update(|window, cx| {
-        let asked = asked.clone();
+        let told = told.clone();
         cx.subscribe(&view, move |_, event: &ReadingEvent, _| {
-            asked.borrow_mut().push(event.clone())
+            told.borrow_mut().push(event.clone())
         })
         .detach();
         let focus = view.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
     });
-    (view, asked, cx)
+    (view, told, cx)
 }
 
-/// Finishes reading the everyday sample as uncommitted, after `change` has had it.
+/// Finishes reading the everyday sample as uncommitted, after `change` has had it, and lets what
+/// that starts settle.
 fn load(
+    view: &Entity<ReadingView>,
+    change: impl FnOnce(&mut Vec<ReadFile>),
+    cx: &mut VisualTestContext,
+) {
+    arrive(view, change, cx);
+    run_frames(cx, Duration::from_millis(400));
+}
+
+fn arrive(
     view: &Entity<ReadingView>,
     change: impl FnOnce(&mut Vec<ReadFile>),
     cx: &mut VisualTestContext,
@@ -50,9 +63,18 @@ fn load(
             })
             .collect();
         change(&mut files);
-        view.loaded(files, Vec::new(), cx);
+        view.arrived(files, cx);
     });
-    run_frames(cx, Duration::from_millis(400));
+}
+
+/// The files it was asked to stage or unstage.
+fn toggled(told: &Told) -> Vec<PathBuf> {
+    let told = told.borrow();
+    let toggled = told.iter().filter_map(|event| match event {
+        ReadingEvent::ToggleStaged(path) => Some(path.clone()),
+        _ => None,
+    });
+    toggled.collect()
 }
 
 fn loading(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Loading {
@@ -88,16 +110,72 @@ fn files_keep_the_order_they_have_beside_the_page(cx: &mut TestAppContext) {
     assert_eq!(first, Some(PathBuf::from("crates/ferry/tests/holds.rs")));
 }
 
+/// It never shows its top on the way, nor glides down from there.
+#[gpui::test]
+fn a_page_asked_for_a_file_while_it_reads_opens_there(cx: &mut TestAppContext) {
+    let (view, told, cx) = page(Subject::Uncommitted, cx);
+    let path = PathBuf::from("crates/ferry/tests/holds.rs");
+    view.update(cx, |view, cx| view.go_to(path.clone(), cx));
+    arrive(&view, |_| {}, cx);
+    run_frames(cx, Duration::from_millis(50));
+    let opened = view.read_with(cx, |view, _| view.scroll_top());
+    run_frames(cx, Duration::from_millis(400));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.reading(), Some(path.as_path()));
+        assert_eq!(view.scroll_top(), opened);
+        let top = view.files[0].file.document.clone();
+        let shown =
+            |event: &_| matches!(event, ReadingEvent::Shown(it) if Some(it) == top.as_ref());
+        assert!(!told.borrow().iter().any(shown));
+    });
+}
+
+#[gpui::test]
+fn a_file_asked_for_before_it_arrives_is_gone_to_once_it_does(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    let mut late = None;
+    load(&view, |files| late = files.pop(), cx);
+    let late = late.unwrap();
+    let path = late.change.path.clone();
+    let mut files: Vec<_> = view.read_with(cx, |view, _| {
+        view.files.iter().map(|it| it.file.clone()).collect()
+    });
+    files.push(late);
+    view.update(cx, |view, cx| {
+        let readings = files.into_iter().map(|file| {
+            let document = file.document.unwrap();
+            let opened = Load::Ready(Opened::Document(document));
+            (file.change, gpui::Task::ready(opened))
+        });
+        view.read(readings.collect(), cx);
+        view.go_to(path.clone(), cx);
+    });
+    run_frames(cx, Duration::from_millis(400));
+    assert_eq!(
+        view.read_with(cx, |view, _| view.reading().map(ToOwned::to_owned)),
+        Some(path)
+    );
+}
+
+#[gpui::test]
+fn a_file_is_gone_to_on_a_page_too_short_to_scroll(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    cx.simulate_resize(size(px(1000.), px(20_000.)));
+    load(&view, |files| files.truncate(3), cx);
+    let path = view.read_with(cx, |view, _| view.files[2].file.change.path.clone());
+    view.update(cx, |view, cx| view.go_to(path, cx));
+    run_frames(cx, Duration::from_millis(400));
+    assert_eq!(view.read_with(cx, |view, _| view.current_file()), 2);
+}
+
 #[gpui::test]
 fn s_stages_the_file_being_read(cx: &mut TestAppContext) {
-    let (view, asked, cx) = page(Subject::Uncommitted, cx);
+    let (view, told, cx) = page(Subject::Uncommitted, cx);
     load(&view, |_| {}, cx);
     view.update_in(cx, |view, window, cx| view.go_to_file(2, window, cx));
     let reading = view.read_with(cx, |view, _| view.files[2].file.change.path.clone());
     cx.simulate_keystrokes("s");
-    assert!(
-        matches!(asked.borrow().as_slice(), [ReadingEvent::ToggleStaged(path)] if *path == reading)
-    );
+    assert_eq!(toggled(&told), [reading]);
 }
 
 #[gpui::test]
@@ -110,15 +188,15 @@ fn s_does_nothing_in_a_commit_or_on_a_file_with_conflicts(cx: &mut TestAppContex
         (commit, FileStatus::Modified),
         (Subject::Uncommitted, FileStatus::Conflicted),
     ] {
-        let (view, asked, cx) = page(subject, cx);
+        let (view, told, cx) = page(subject, cx);
         load(&view, |files| files[0].change.worktree = Some(status), cx);
         cx.simulate_keystrokes("s");
-        assert!(asked.borrow().is_empty(), "{status:?}");
+        assert!(toggled(&told).is_empty(), "{status:?}");
     }
 }
 
 #[gpui::test]
-fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut TestAppContext) {
+fn files_that_cannot_be_read_yet_are_stepped_to(cx: &mut TestAppContext) {
     let (view, _, cx) = page(Subject::Uncommitted, cx);
     let block = |files: &mut Vec<ReadFile>| {
         files.truncate(3);
@@ -127,12 +205,10 @@ fn files_that_cannot_be_read_yet_are_stepped_to_but_never_count_as_read(cx: &mut
         files[1].change.worktree = Some(FileStatus::Conflicted);
     };
     load(&view, block, cx);
-    run_frames(cx, Duration::from_secs(2));
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 0);
     cx.simulate_keystrokes("space");
     run_frames(cx, Duration::from_millis(400));
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 1);
-    assert_eq!(view.read_with(cx, |view, _| view.read_in(0..2)), 0);
 }
 
 /// The file of the change being read, which of its changes that is, and the row at the top of the
@@ -167,40 +243,29 @@ fn reading_a_failed_file_again_keeps_the_rest_of_the_page(cx: &mut TestAppContex
     cx.simulate_keystrokes("c");
     cx.simulate_input("Never mind");
     cx.simulate_keystrokes("escape");
-    run_frames(cx, Duration::from_secs(2));
+    run_frames(cx, Duration::from_millis(400));
 
     let kept = |view: &ReadingView, _: &App| {
         let unsent = view.comments.unsent().map(|it| (it.file, it.lines()));
-        let read = view.read_in(1..view.files.len());
-        (unsent.collect::<Vec<_>>(), view.dropped.len(), read)
+        (unsent.collect::<Vec<_>>(), view.dropped.len())
     };
     let before = (place(&view, cx), view.read_with(cx, kept));
     assert!(before.0.0 > 0, "it went on to another file");
     assert_eq!((before.1.0.len(), before.1.1), (1, 1));
-    assert!(before.1.2 > 0);
     let scrolled = view.read_with(cx, |view, _| view.scroll_top());
 
-    view.update(cx, |view, cx| {
-        let change = view.files[0].file.change.clone();
-        let read = ReadFile {
-            change,
-            document: readable,
-            failed: None,
-        };
-        view.replace_file(read, cx);
-    });
+    view.update(cx, |view, cx| read_again(view, 0, readable, cx));
     run_frames(cx, Duration::from_millis(400));
     assert_eq!((place(&view, cx), view.read_with(cx, kept)), before);
     view.read_with(cx, |view, _| {
         assert!(view.scroll_top() > scrolled, "the file has its lines above");
         assert!(view.files[0].body.no_lines().is_none());
-        assert_eq!(view.read_in(0..1), 0);
     });
 }
 
 #[gpui::test]
 fn a_failed_file_asks_to_be_read_again_and_then_shows_its_first_change(cx: &mut TestAppContext) {
-    let (view, asked, cx) = page(Subject::Uncommitted, cx);
+    let (view, told, cx) = page(Subject::Uncommitted, cx);
     let mut readable = None;
     let fail = |files: &mut Vec<ReadFile>| {
         readable = files[0].document.take();
@@ -209,21 +274,46 @@ fn a_failed_file_asks_to_be_read_again_and_then_shows_its_first_change(cx: &mut 
     load(&view, fail, cx);
     let again = cx.debug_bounds("button:Try again").unwrap();
     click(cx, again.center());
-    let change = view.read_with(cx, |view, _| view.files[0].file.change.clone());
-    assert!(
-        matches!(asked.borrow().as_slice(), [ReadingEvent::ReadAgain(path)] if *path == change.path)
-    );
-    view.update(cx, |view, cx| {
-        let read = ReadFile {
-            change,
-            document: readable,
-            failed: None,
-        };
-        view.replace_file(read, cx);
-    });
+    let again = told
+        .borrow()
+        .iter()
+        .any(|it| matches!(it, ReadingEvent::ReadAgain));
+    assert!(again);
+    view.update(cx, |view, cx| read_again(view, 0, readable, cx));
     run_frames(cx, Duration::from_millis(400));
     view.read_with(cx, |view, _| {
         assert_eq!((view.current, view.scroll_top()), (0, px(0.)));
+        let first = view.lines.changes[0].rows.start;
+        assert_eq!(view.picked_rows(), Some(first..=first));
+    });
+}
+
+#[gpui::test]
+fn trying_again_waits_as_opening_does(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    let fail = |files: &mut Vec<ReadFile>| {
+        for file in files {
+            file.document = None;
+            file.failed = Some("fatal: unable to read 8c1f04e".into());
+        }
+    };
+    load(&view, fail, cx);
+    assert!(matches!(loading(&view, cx), Loading::Failed(_)));
+    let change = cx.update(|_, cx| reading::everyday(cx).remove(0).change);
+    view.update(cx, |view, cx| {
+        view.read(vec![(change, std::future::pending())], cx)
+    });
+    assert_eq!(loading(&view, cx), Loading::Waiting);
+    run_frames(cx, SLOW * 2);
+    assert_eq!(loading(&view, cx), Loading::Slow);
+}
+
+#[gpui::test]
+fn files_that_come_back_to_an_empty_page_have_their_first_change_picked(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    load(&view, |files| files.clear(), cx);
+    load(&view, |_| {}, cx);
+    view.read_with(cx, |view, _| {
         let first = view.lines.changes[0].rows.start;
         assert_eq!(view.picked_rows(), Some(first..=first));
     });

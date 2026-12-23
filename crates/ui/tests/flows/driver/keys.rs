@@ -43,6 +43,8 @@ pub enum Key {
     NextConflict,
     /// In the editor, the conflict before, in this file or the conflicted one before.
     PreviousConflict,
+    /// On a page of changes, the next change to read.
+    StepForward,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -83,6 +85,7 @@ impl Key {
             Key::CopyPath => "secondary-shift-c",
             Key::NewFile => "secondary-n",
             Key::NextConflict => "f7",
+            Key::StepForward => "space",
             Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",

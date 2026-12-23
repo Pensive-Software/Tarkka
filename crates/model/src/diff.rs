@@ -93,6 +93,20 @@ impl LineDiff {
                 .collect(),
         }
     }
+
+    /// Where an old line is in the new text, or where what replaced it starts.
+    pub fn follow(&self, line: usize) -> Result<usize, usize> {
+        let next = self
+            .changes
+            .partition_point(|change| change.old.end <= line);
+        match self.changes.get(next) {
+            Some(change) if change.old.contains(&line) => Err(change.new.start),
+            _ => Ok(match self.changes[..next].last() {
+                Some(change) => change.new.end + (line - change.old.end),
+                None => line,
+            }),
+        }
+    }
 }
 
 /// The byte range of each line of `text`, without its line ending.

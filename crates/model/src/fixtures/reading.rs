@@ -250,6 +250,31 @@ fn filled(text: &str, name: &str) -> String {
     text.replace("~name~", name).replace("~Name~", &pascal)
 }
 
+/// A file at `path` whose uncommitted text is `new`, where the last commit has `old`. It can be
+/// edited.
+pub fn uncommitted_file(path: &str, old: &str, new: &str, cx: &mut App) -> ChangedFile {
+    let source = |origin| FileSource {
+        path: path.into(),
+        origin,
+    };
+    let versions = FileVersions {
+        old_source: source(FileOrigin::Commit(Some("3f1c9d2".into()))),
+        new_source: source(FileOrigin::Worktree),
+        old: Version::Text(old.into()),
+        new: Version::Text(new.into()),
+    };
+    let change = FileChange {
+        path: path.into(),
+        renamed_from: None,
+        index: None,
+        worktree: Some(FileStatus::Modified),
+        added: 0,
+        removed: 0,
+        symbols: Vec::new(),
+    };
+    opened(change, Source::Uncommitted, versions, cx)
+}
+
 fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
     let (old, new) = versions(&path, edit);
     let renamed_from = match edit {
@@ -267,16 +292,35 @@ fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
         path: path.clone(),
         origin: FileOrigin::Commit(Some(commit.to_string())),
     };
-    let contents = Contents::new(FileVersions {
+    let versions = FileVersions {
         old_source: source(renamed_from.as_ref().unwrap_or(&path), "3f1c9d2"),
         new_source: source(&path, "a81be07"),
         old,
         new,
-    })
-    .expect("the samples are text");
+    };
+    let change = FileChange {
+        path,
+        renamed_from,
+        index: Some(status),
+        worktree: None,
+        added: 0,
+        removed: 0,
+        symbols: Vec::new(),
+    };
+    opened(change, Source::Commit("a81be07".into()), versions, cx)
+}
+
+/// `change` in `source`, with its lines counted and its `versions` open.
+fn opened(
+    mut change: FileChange,
+    source: Source,
+    versions: FileVersions,
+    cx: &mut App,
+) -> ChangedFile {
+    let contents = Contents::new(versions).expect("the samples are text");
     let key = FileKey {
-        source: Source::Commit("a81be07".into()),
-        path: path.clone(),
+        source,
+        path: change.path.clone(),
     };
     let git: Arc<dyn GitBackend> = Arc::new(FakeGit::default());
     let git = Backend::new(git, Origin::Fixture);
@@ -287,23 +331,12 @@ fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
         Arc::default(),
         git,
     );
-    let (added, removed) = document
-        .diff()
-        .changes
-        .iter()
-        .fold((0, 0), |(added, removed), change| {
-            (added + change.new.len(), removed + change.old.len())
-        });
+    for lines in &document.diff().changes {
+        change.added += lines.new.len();
+        change.removed += lines.old.len();
+    }
     ChangedFile {
-        change: FileChange {
-            path,
-            renamed_from,
-            index: Some(status),
-            worktree: None,
-            added,
-            removed,
-            symbols: Vec::new(),
-        },
+        change,
         document: cx.new(|_| document),
     }
 }

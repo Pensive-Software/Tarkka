@@ -7,7 +7,7 @@ mod slide;
 use std::{ops::Range, rc::Rc};
 
 use components::ClosedPanesState;
-use gpui::{App, Entity, Pixels, SharedString, Subscription};
+use gpui::{App, Entity, SharedString, Subscription};
 use model::{
     ConflictDocuments, ConflictSide, Document, DocumentSide, LinesStamp, Rope, SyntaxViewport,
     TokenSpan,
@@ -27,7 +27,7 @@ use crate::text_editing::movement;
 
 /// An editor slimmer than this shows conflicts inline, since three panes of it would each be
 /// too slim to read code in.
-const NARROW: Dp = dp(900.);
+pub(super) const NARROW: Dp = dp(900.);
 
 /// The lines of its own among those a side shows in a conflict, and where each is there.
 fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
@@ -61,8 +61,8 @@ pub(super) struct PaneView {
     aligned: Option<(LinesStamp, Panes)>,
     /// What Git calls ours and theirs, kept once the last conflict that says so is settled.
     names: [String; 2],
-    /// Whether the editor is too slim for three panes.
-    narrow: bool,
+    /// Whether the editor is too slim for three panes, so the conflicts show inline.
+    pub(super) narrow: bool,
     sliding: Option<Sliding>,
     slides: usize,
     /// Whether each pane is as tall as its own lines, and what they then last drew.
@@ -248,15 +248,6 @@ impl PaneView {
             }
             _ => self.names.clone(),
         })
-    }
-
-    /// Follows the editor's `width` at `rem_size`: under [`NARROW`] the conflicts show inline.
-    /// Whether that changed which they do.
-    pub(super) fn follow_width(&mut self, width: Pixels, rem_size: Pixels) -> bool {
-        let narrow = width > Pixels::ZERO && width < NARROW.to_pixels(rem_size);
-        let changed = narrow != self.narrow;
-        self.narrow = narrow;
-        changed
     }
 
     /// The `index`th row and what ours and theirs show beside it.

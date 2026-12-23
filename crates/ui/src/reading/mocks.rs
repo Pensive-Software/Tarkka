@@ -1,7 +1,8 @@
 //! The reading view's mocks, on invented pull requests: one of everyday size and one that
 //! changes 657 files. Sending a comment only shows it as sent.
 
-use gpui::{AnyView, App, AppContext, Context, Focusable, Window};
+use components::after_layout;
+use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Window};
 use mock::Mock;
 use model::{
     ReviewThread,
@@ -29,20 +30,7 @@ fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
 /// What happens once the page is laid out.
 type Then = fn(&mut ReadingView, &mut Window, &mut Context<ReadingView>);
 
-/// What mocks of the windows the view is in need of it.
 impl ReadingView {
-    pub(crate) fn once_laid_out(&mut self, then: Then) {
-        self.then = Some(then);
-    }
-
-    /// Goes to the file named `name`.
-    pub(crate) fn show_file(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let mut files = self.files.iter();
-        if let Some(file) = files.position(|file| file.file.change.name() == name) {
-            self.go_to_file(file, window, cx);
-        }
-    }
-
     /// Shows the spinner without the wait before it.
     pub(crate) fn show_spinner(&mut self, cx: &mut Context<Self>) {
         self.loading = Loading::Slow;
@@ -68,8 +56,18 @@ fn open(
     })
     .detach();
     window.focus(&view.focus_handle(cx), cx);
-    view.update(cx, |view, _| view.then = Some(then));
+    once_laid_out(view.clone(), then, window);
     view.into()
+}
+
+fn once_laid_out(view: Entity<ReadingView>, then: Then, window: &Window) {
+    after_layout(window, move |window, cx| {
+        if view.read(cx).scroll_ready() {
+            view.update(cx, |view, cx| then(view, window, cx));
+        } else {
+            once_laid_out(view, then, window);
+        }
+    });
 }
 
 fn pull_request(number: usize, title: &str) -> Subject {
@@ -130,7 +128,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "everyday", |window, cx| {
             everyday(|_, _, _| {}, window, cx)
         }),
-        // Partway, with files read and the highlight on the one that's deleted.
+        // Partway, with the highlight on the one that's deleted.
         mock_window::mock("reading", "partway", |window, cx| {
             everyday(|view, window, cx| step(view, 17, window, cx), window, cx)
         }),
@@ -323,6 +321,17 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 step(view, 3, window, cx);
                 comment(view, 2, "Keep these in one place.", window, cx);
                 view.add_comment(&AddComment, window, cx);
+                view.open_comments(false, cx);
+            };
+            open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
+        }),
+        mock_window::fixed("reading", "comments_files_gone", |window, cx| {
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, window, cx| {
+                step(view, 3, window, cx);
+                comment(view, 2, "Keep these in one place.", window, cx);
+                view.add_comment(&AddComment, window, cx);
+                view.set_files(Vec::new(), cx);
                 view.open_comments(false, cx);
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)

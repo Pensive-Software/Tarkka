@@ -1,14 +1,16 @@
 //! Writing a comment under the lines it's on, which can still change while it's written.
 
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, path::PathBuf};
 
 use components::CommentBox;
-use gpui::{AnyElement, Context, Entity, Focusable, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*};
+use model::{DiffLine, ReviewPlace};
 
 use super::{
     AddComment, Dismiss, ReadingView, TakeLineAbove, TakeLineBelow, WRITING, WriteComment,
-    comments::{Comment, CommentId},
+    comments::{Code, Comment, CommentId},
     dropped::What,
+    follow::Followed,
     lines::{RowKind, Under},
     picking::{Pick, PickedBy},
     snippet::numbers,
@@ -25,9 +27,26 @@ pub(super) struct Writing {
     follow: bool,
 }
 
+/// What a comment being written would be.
+pub(super) struct Draft {
+    text: String,
+    path: PathBuf,
+    lines: (DiffLine, DiffLine),
+    code: Option<Code>,
+}
+
 impl Writing {
     pub fn pick(&self) -> Pick {
         self.pick
+    }
+
+    /// Whether closing it would lose something: what's typed, or the comment being changed.
+    pub fn has_unsent(&self, cx: &App) -> bool {
+        self.was.is_some() || !self.input.read(cx).text().trim().is_empty()
+    }
+
+    pub fn was_mut(&mut self) -> Option<&mut Comment> {
+        self.was.as_mut()
     }
 }
 
@@ -83,10 +102,7 @@ impl ReadingView {
 
     /// What's typed in the box, and the lines it's on.
     #[cfg(test)]
-    pub(super) fn written(
-        &self,
-        cx: &gpui::App,
-    ) -> Option<(String, (model::DiffLine, model::DiffLine))> {
+    pub(super) fn written(&self, cx: &App) -> Option<(String, (DiffLine, DiffLine))> {
         let writing = self.writing.as_ref()?;
         let text = writing.input.read(cx).text().to_string();
         Some((text, self.pick_lines(writing.pick)?))
@@ -145,7 +161,8 @@ impl ReadingView {
         };
         self.writing = None;
         let path = self.files[pick.file].file.change.path.clone();
-        self.comments.write(pick.file, path, lines, text);
+        let code = self.code(pick.file, lines);
+        self.comments.write(pick.file, path, lines, code, text);
         self.leave_writing(pick, window, cx);
     }
 
@@ -167,6 +184,57 @@ impl ReadingView {
             self.comments.restore(was);
         }
         self.leave_writing(pick, window, cx);
+    }
+
+    /// What's been typed, with the lines it's on, for [`Self::keep_draft`].
+    pub(super) fn draft(&self, cx: &App) -> Option<Draft> {
+        let writing = self.writing.as_ref()?;
+        let pick = writing.pick;
+        let lines = self.pick_lines(pick)?;
+        Some(Draft {
+            text: writing.input.read(cx).text().trim().to_string(),
+            path: self.files[pick.file].file.change.path.clone(),
+            lines,
+            code: self.code(pick.file, lines),
+        })
+    }
+
+    /// Moves the box with its lines. When its file went or has none to show, `draft` becomes a
+    /// comment instead, so nothing typed is lost.
+    pub(super) fn keep_draft(&mut self, draft: Option<Draft>, followed: &Followed, cx: &App) {
+        let Some(writing) = &mut self.writing else {
+            return;
+        };
+        let file = writing.pick.file;
+        if let Some(now) = followed.place(file)
+            && let Some(moves) = followed.moves(now)
+            && let Ok(line) = moves.follow(writing.pick.to)
+            && let line = self.files[now].now(line, cx)
+            && let Some(near) = self.files[now].nearest(line, cx)
+            && near != line
+        {
+            let place = ReviewPlace::Lines {
+                first: line,
+                last: line,
+            };
+            self.files[now].reveal_place(&place, cx);
+        }
+        if let Some(pick) = followed.pick(writing.pick, &self.files, cx) {
+            writing.pick = pick;
+            return;
+        }
+        self.put_away = Some(writing.input.focus_handle(cx));
+        let was = self.writing.take().and_then(|writing| writing.was);
+        match draft.filter(|draft| !draft.text.is_empty()) {
+            Some(it) => {
+                (self.comments).write(file, it.path, it.lines, it.code, it.text);
+            }
+            None => {
+                if let Some(was) = was {
+                    self.comments.restore(was);
+                }
+            }
+        }
     }
 
     /// Goes back to the page, on the last of the lines that were written on.

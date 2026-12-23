@@ -350,8 +350,9 @@ impl ProjectView {
 
     /// Starts naming a new file in the open file's folder, or at the root when no file is open.
     pub(crate) fn new_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = (self.main_view.read(cx))
-            .selected_uncommitted()
+        let shown = self.main_view.read(cx).shown_uncommitted(cx);
+        let folder = shown
+            .as_deref()
             .and_then(Path::parent)
             .map(Path::to_path_buf)
             .unwrap_or_default();
@@ -392,8 +393,8 @@ impl ProjectView {
         }
     }
 
-    /// Shows `panel`, as clicking it on the rail does. Changes also brings the main view back on
-    /// the first change after the user closed every tab.
+    /// Shows `panel`, as clicking it on the rail does. Changes also brings the uncommitted
+    /// changes back after the user closed every tab.
     fn press_rail(&mut self, panel: Panel, cx: &mut Context<Self>) {
         if panel == Panel::Changes {
             (self.main_view).update(cx, |main_view, _| main_view.stop_being_emptied());
@@ -428,7 +429,10 @@ impl ProjectView {
     ) {
         match event {
             ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
-                main_view.select(key.clone(), *symbol, cx)
+                main_view.show_change(key.clone(), *symbol, cx)
+            }),
+            ChangesEvent::CommitOpened(sha) => (self.main_view).update(cx, |main_view, cx| {
+                main_view.open_page(&Source::Commit(sha.clone()), cx);
             }),
             ChangesEvent::LayoutChanged => {
                 (self.main_view).update(cx, |main_view, cx| main_view.forget_symbol(cx))
@@ -436,19 +440,19 @@ impl ProjectView {
             ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
             ChangesEvent::DiscardAllPicked => self.discard_all(cx),
             ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
-            ChangesEvent::StashRestored => (self.main_view).update(cx, |main_view, cx| {
-                main_view.select_first_unless_selected(cx)
-            }),
+            ChangesEvent::StashRestored => {
+                (self.main_view).update(cx, |main_view, cx| main_view.show_changes_unless_file(cx))
+            }
             ChangesEvent::CommitUndone(sha) => self.close_undone_commit(sha, cx),
             ChangesEvent::Answered => self.show_panel(Panel::Changes, cx),
         }
     }
 
-    /// Closes the tabs of the files of the commit with `sha`, which came off the branch, and the
+    /// Closes the page and the files of the commit with `sha`, which came off the branch, and the
     /// commit in the Changes panel if the file shown was one of them.
     fn close_undone_commit(&mut self, sha: &SharedString, cx: &mut Context<Self>) {
         let shown = Source::Commit(sha.clone());
-        if (self.main_view.read(cx).selected()).is_some_and(|key| key.source == shown) {
+        if (self.main_view.read(cx).shown_file(cx)).is_some_and(|key| key.source == shown) {
             (self.changes_panel).update(cx, |panel, cx| panel.close_commit(cx));
         }
         (self.main_view).update(cx, |main_view, cx| main_view.close_commit_files(&shown, cx));
@@ -493,6 +497,9 @@ impl ProjectView {
                 (self.files_panel).update(cx, |panel, cx| panel.set_selected(uncommitted, cx));
             }
             MainViewEvent::ModePicked(mode) => self.keep_editor_mode(*mode, cx),
+            MainViewEvent::ToggleStaged(path) => {
+                (self.changes_panel).update(cx, |panel, cx| panel.toggle_staged(path, cx))
+            }
         }
     }
 
