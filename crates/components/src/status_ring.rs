@@ -78,50 +78,9 @@ impl RenderOnce for StatusRing {
 }
 
 #[cfg(feature = "mocks")]
-pub(crate) fn mocks() -> Vec<mock::Mock> {
-    #[derive(Clone, Copy, VariantArray, IntoStaticStr)]
-    enum Status {
-        Added,
-        Modified,
-        Removed,
-    }
-
-    impl Status {
-        fn color(self) -> ColorRole {
-            match self {
-                Status::Added => |colors| colors.diff_added,
-                Status::Modified => |colors| colors.diff_modified,
-                Status::Removed => |colors| colors.diff_removed,
-            }
-        }
-    }
-
-    vec![
-        mock::Mock::component("status_ring", "gallery", || {
-            let ring = |status: Status, fill: RingFill, size: f32| {
-                StatusRing::new("ring", fill)
-                    .color(status.color())
-                    .size(dp(size))
-                    .into_any_element()
-            };
-            crate::Gallery::new("StatusRing")
-                .matrix(
-                    "File, 10 px",
-                    RingFill::VARIANTS,
-                    Status::VARIANTS,
-                    |fill, status| ring(status, fill, 10.),
-                )
-                .matrix(
-                    "Node, 14 px",
-                    RingFill::VARIANTS,
-                    Status::VARIANTS,
-                    |fill, status| ring(status, fill, 14.),
-                )
-                .into_any_element()
-        })
-        .size(640., 420.),
-    ]
-}
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;
 
 #[cfg(all(test, feature = "mocks"))]
 mod tests;

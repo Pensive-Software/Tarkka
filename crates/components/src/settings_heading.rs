@@ -167,28 +167,6 @@ impl RenderOnce for CardLabel {
 }
 
 #[cfg(feature = "mocks")]
-pub(crate) fn mocks() -> Vec<mock::Mock> {
-    use gpui::IntoElement;
-
-    vec![
-        mock::Mock::component("settings_heading", "gallery", || {
-            div()
-                .px_6()
-                .w(dp(640.))
-                .child(CategoryHeading::new(
-                    IconName::Palette,
-                    "Appearance",
-                    "The theme, the size of everything, and fonts",
-                ))
-                .child(PageHeading::new("Theme").first())
-                .child(CardLabel::new("java-next settings"))
-                .child(PageHeading::new("Size"))
-                .child(
-                    CategoryHeading::new(IconName::Bell, "Notices", "Toasts and the badge")
-                        .compact(),
-                )
-                .into_any_element()
-        })
-        .size(640., 300.),
-    ]
-}
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;

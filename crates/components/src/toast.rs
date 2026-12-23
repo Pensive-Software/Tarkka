@@ -224,42 +224,6 @@ impl Timer {
 }
 
 #[cfg(feature = "mocks")]
-pub(crate) fn mocks() -> Vec<mock::Mock> {
-    vec![
-        mock::Mock::component("toast", "gallery", || {
-            crate::Gallery::new("Toast")
-                .section(
-                    "Tones",
-                    [
-                        (
-                            "Error, half its time left",
-                            Toast::new("error", Tone::Error, "Couldn't read changes")
-                                .tag(Tag::new("Fixture").accent())
-                                .detail(
-                                    "~/code/harbor-wt/tooltip-clip is not in a sample repository",
-                                )
-                                .timer(Duration::from_secs(20), Duration::from_secs(11), None)
-                                .into_any_element(),
-                        ),
-                        (
-                            "Neutral, with an action",
-                            Toast::new("action", Tone::Neutral, "Closed cargo test")
-                                .note("Its shell stops in 8 seconds")
-                                .action("Undo", |_, _| {})
-                                .timer(Duration::from_secs(20), Duration::from_secs(12), None)
-                                .into_any_element(),
-                        ),
-                        (
-                            "Success",
-                            Toast::new("success", Tone::Success, "Cloned harbor")
-                                .tag(Tag::new("Git"))
-                                .detail("~/code/harbor")
-                                .into_any_element(),
-                        ),
-                    ],
-                )
-                .into_any_element()
-        })
-        .size(960., 360.),
-    ]
-}
+mod mocks;
+#[cfg(feature = "mocks")]
+pub(crate) use mocks::mocks;

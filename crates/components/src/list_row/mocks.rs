@@ -1,0 +1,148 @@
+use gpui::{div, prelude::*};
+use theme::{IconSize, dp};
+
+use super::ListRow;
+use crate::{DiffStat, IconName, RingFill, StatusMark, StatusRing, Tone, Tooltip, gallery::Panel};
+
+fn tree() -> Vec<ListRow> {
+    let folder = |id: &'static str, name: &'static str, depth, open| {
+        ListRow::new(id, name).depth(depth).disclosure(open).muted()
+    };
+    let file = |id: &'static str, name: &'static str, depth| ListRow::new(id, name).depth(depth);
+    vec![
+        folder("assets", "assets", 0, false),
+        folder("crates", "crates", 0, true)
+            .trailing(StatusMark::Dot(|colors| colors.diff_modified)),
+        folder("src", "components/src", 1, true)
+            .trailing(StatusMark::Dot(|colors| colors.diff_modified)),
+        file("icon", "icon.rs", 2),
+        file("palette", "palette.rs", 2)
+            .label_color(|colors| colors.diff_modified)
+            .selected(true),
+        file("stepper", "stepper.rs", 2).label_color(|colors| colors.diff_added),
+        file("toggle", "toggle.rs", 2).hovered(true),
+        folder("theme", "theme", 1, false),
+        file("cargo", "Cargo.toml", 1),
+        folder("target", "target", 0, false).dimmed(true),
+        file("lock", "Cargo.lock", 0)
+            .trailing(StatusMark::Letter('M', |colors| colors.diff_modified)),
+        file("readme", "README.md", 0),
+    ]
+}
+
+pub(crate) fn mocks() -> Vec<mock::Mock> {
+    vec![
+        mock::Mock::component("list_row", "gallery", || {
+            let file = |id: &'static str, name: &'static str, fill| {
+                ListRow::new(id, name)
+                    .leading(StatusRing::new("ring", fill).color(|colors| colors.diff_modified))
+                    .trailing(DiffStat::new(4, 1))
+            };
+            let column = |rows: Vec<ListRow>| Panel::new(dp(256.), rows).into_any_element();
+            crate::Gallery::new("ListRow")
+                .section(
+                    "States",
+                    [
+                        (
+                            "Resting",
+                            column(vec![file("a", "palette.rs", RingFill::Full)]),
+                        ),
+                        (
+                            "Hovered",
+                            column(vec![file("b", "palette.rs", RingFill::Empty).hovered(true)]),
+                        ),
+                        (
+                            "Selected",
+                            column(vec![file("c", "palette.rs", RingFill::Full).selected(true)]),
+                        ),
+                    ],
+                )
+                .section(
+                    "Nested, with guides",
+                    [
+                        (
+                            "Folders and files",
+                            column(vec![
+                                ListRow::new("d", "crates/ui/src").disclosure(true).muted(),
+                                ListRow::new("e", "palette")
+                                    .depth(1)
+                                    .disclosure(true)
+                                    .muted(),
+                                file("f", "fuzzy.rs", RingFill::Empty).depth(2),
+                                file("g", "root.rs", RingFill::Empty).depth(1),
+                            ]),
+                        ),
+                        (
+                            "A file's symbols",
+                            column(vec![
+                                file("h", "root.rs", RingFill::Empty).disclosure(true),
+                                ListRow::new("i", "Tarkka::render")
+                                    .depth(1)
+                                    .compact()
+                                    .code()
+                                    .leading(
+                                        crate::Icon::new(IconName::Braces).size(IconSize::Small),
+                                    )
+                                    .trailing(DiffStat::new(9, 2)),
+                            ]),
+                        ),
+                    ],
+                )
+                .section(
+                    "A project's tree",
+                    [
+                        ("Status as color, a letter on Cargo.lock", column(tree())),
+                        (
+                            "Without guides",
+                            column(tree().into_iter().map(|row| row.guides(false)).collect()),
+                        ),
+                    ],
+                )
+                .section(
+                    "Large",
+                    [(
+                        "Selected and resting",
+                        column(vec![
+                            file("k", "Quick reviews", RingFill::Full)
+                                .large()
+                                .selected(true),
+                            file("l", "Not reviewed yet", RingFill::Full).large(),
+                        ]),
+                    )],
+                )
+                .section(
+                    "With a tooltip below",
+                    [(
+                        "Hovered, path shown",
+                        div()
+                            .h(dp(64.))
+                            .child(column(vec![
+                                file("j", "row.rs", RingFill::Full).hovered(true).below(
+                                    Tooltip::new("crates/components/src/palette/row.rs")
+                                        .shortcut("Copy", "Ctrl Shift C"),
+                                ),
+                            ]))
+                            .into_any_element(),
+                    )],
+                )
+                .section(
+                    "With a field for its name",
+                    [
+                        ("Naming", Tone::Neutral),
+                        ("Hint", Tone::Warning),
+                        ("Refused", Tone::Error),
+                    ]
+                    .map(|(name, tone)| {
+                        let field = ListRow::new(name, "")
+                            .depth(1)
+                            .disclosure_space()
+                            .leading(crate::Icon::new(IconName::File).size(IconSize::Medium))
+                            .field("row.rs", tone);
+                        (name, column(vec![field]))
+                    }),
+                )
+                .into_any_element()
+        })
+        .size(960., 1290.),
+    ]
+}
