@@ -42,7 +42,7 @@ use std::{
 use components::{SmoothScroll, draw_again};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    Subscription, Task, Window, actions, canvas, div, prelude::*, relative,
+    Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*, relative,
 };
 use model::{Document, ReviewThread, SyntaxViewport};
 use theme::{ActiveTheme, dp};
@@ -158,8 +158,9 @@ pub(crate) struct ReadingView {
     current: usize,
     /// Whether a document changed since the page was laid out.
     following: bool,
-    /// Whether to take the focus back, once the comment being written was put away.
-    refocus: bool,
+    /// The focus of a comment box that was put away as its file went, which the page takes back
+    /// if the box still has it.
+    put_away: Option<FocusHandle>,
     /// Whether `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
     /// Where to scroll once the page is laid out.
@@ -174,7 +175,7 @@ pub(crate) struct ReadingView {
     reading: Option<Task<()>>,
     viewport: SyntaxViewport,
     /// The documents of the files whose lines were colored for the last frame.
-    colored: Vec<Entity<Document>>,
+    colored: Vec<WeakEntity<Document>>,
     /// The file whose title the pointer is on.
     hovered_title: Option<usize>,
     find: Entity<TextInput>,
@@ -255,7 +256,7 @@ impl ReadingView {
             bounds: Rc::default(),
             current: 0,
             following: false,
-            refocus: false,
+            put_away: None,
             pinned: true,
             pending: None,
             held: None,
@@ -307,7 +308,9 @@ impl ReadingView {
 
     /// Shows lines hidden in a fold of `file`.
     fn reveal(&mut self, file: usize, lines: Range<usize>, cx: &mut Context<Self>) {
-        self.files[file].reveal(lines, cx);
+        self.files[file].revealed.push(lines);
+        self.follow_documents(cx);
+        self.files[file].update_body(cx);
         self.lay_out();
         self.pinned = true;
         cx.notify();
@@ -367,7 +370,9 @@ impl Focusable for ReadingView {
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_documents(cx);
-        if std::mem::take(&mut self.refocus) {
+        if let Some(was) = self.put_away.take()
+            && was.is_focused(window)
+        {
             window.focus(&self.focus_handle, cx);
         }
         self.color_comments(cx);

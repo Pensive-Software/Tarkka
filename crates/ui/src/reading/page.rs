@@ -113,13 +113,15 @@ impl ReadingView {
         let rows = &self.lines.rows;
         let files = rows[first].file..rows[last].file + 1;
         let shown: Vec<_> = (self.files[files.clone()].iter())
-            .filter_map(|file| file.file.document.clone())
+            .filter_map(|file| Some(file.file.document.as_ref()?.downgrade()))
             .collect();
         for document in &self.colored {
             if !shown.contains(document) {
-                document.update(cx, |document, _| {
-                    document.release_syntax_viewport(&self.viewport)
-                });
+                document
+                    .update(cx, |document, _| {
+                        document.release_syntax_viewport(&self.viewport)
+                    })
+                    .ok();
             }
         }
         let code = |rows: &[PageRow]| -> Vec<editor::Row> {

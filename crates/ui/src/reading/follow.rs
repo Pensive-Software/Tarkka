@@ -36,11 +36,11 @@ impl Followed {
     }
 
     /// `pick` on the lines that now show closest to its own, unless its file has none.
-    pub fn pick(&self, pick: Pick, files: &[PageFile]) -> Option<Pick> {
+    pub fn pick(&self, pick: Pick, files: &[PageFile], cx: &App) -> Option<Pick> {
         let file = self.place(pick.file)?;
         let near = |line| match self.moves(file) {
             Some(moves) => {
-                files[file].nearest(moves.follow(line).unwrap_or_else(|replaced| replaced))
+                files[file].nearest(moves.follow(line).unwrap_or_else(|replaced| replaced), cx)
             }
             None => Some(line),
         };
@@ -124,7 +124,7 @@ impl ReadingView {
 
         self.keep_draft(draft, &followed, cx);
         self.follow_comments(&followed, cx);
-        self.pick = (self.pick).and_then(|pick| followed.pick(pick, &self.files));
+        self.pick = (self.pick).and_then(|pick| followed.pick(pick, &self.files, cx));
         self.hovered_title = self.hovered_title.and_then(|file| followed.place(file));
         if !same_paths {
             let paths: Vec<_> = (self.files.iter())
@@ -140,7 +140,7 @@ impl ReadingView {
             let (spot, past) = top?;
             let stays = followed.place(spot.file).is_some();
             Some((
-                self.row_of_spot(&spot, &followed)?,
+                self.row_of_spot(&spot, &followed, cx)?,
                 if stays { past } else { Pixels::ZERO },
             ))
         };
@@ -148,15 +148,18 @@ impl ReadingView {
             let file = followed.place(spot.file);
             file.is_none_or(|file| followed.moves(file).is_some())
         });
-        let current = self.change_of_spot(current, &followed);
+        let current = self.change_of_spot(current, &followed, cx);
         let held = row(top);
-        let home = home.map(|(current, top)| (self.change_of_spot(current, &followed), row(top)));
+        let home =
+            home.map(|(current, top)| (self.change_of_spot(current, &followed, cx), row(top)));
         self.held = held;
         self.current = current;
         if let (Some(home), Some((current, top))) = (&mut self.comment_list.home, home) {
             home.current = current;
             home.top = top;
-            home.pick = home.pick.and_then(|pick| followed.pick(pick, &self.files));
+            home.pick = home
+                .pick
+                .and_then(|pick| followed.pick(pick, &self.files, cx));
         }
         if current_changed && self.picked_by == PickedBy::Page && self.writing.is_none() {
             self.pick_change(self.current);
@@ -215,7 +218,7 @@ impl ReadingView {
 
     /// The row that shows what's closest to `spot` now, or the next file still there once its own
     /// is gone.
-    fn row_of_spot(&self, spot: &Spot, followed: &Followed) -> Option<usize> {
+    fn row_of_spot(&self, spot: &Spot, followed: &Followed, cx: &App) -> Option<usize> {
         let Some(file) = followed.place(spot.file) else {
             let next = followed.places[spot.file..].iter().flatten().next();
             let last = self.files.len().checked_sub(1)?;
@@ -226,15 +229,15 @@ impl ReadingView {
             .zip(spot.line)
             .and_then(|(moves, line)| {
                 let line = moves.follow(line).unwrap_or_else(|replaced| replaced);
-                self.lines.row_of(file, self.files[file].nearest(line)?)
+                self.lines.row_of(file, self.files[file].nearest(line, cx)?)
             });
         let rows = self.lines.rows_of(file);
         Some(moved.unwrap_or_else(|| (rows.start + spot.under).min(rows.end - 1)))
     }
 
     /// The change `spot` is in or just before.
-    fn change_of_spot(&self, spot: Option<Spot>, followed: &Followed) -> usize {
-        let Some(row) = spot.and_then(|spot| self.row_of_spot(&spot, followed)) else {
+    fn change_of_spot(&self, spot: Option<Spot>, followed: &Followed, cx: &App) -> usize {
+        let Some(row) = spot.and_then(|spot| self.row_of_spot(&spot, followed, cx)) else {
             return 0;
         };
         let changes = self.lines.changes_in(self.lines.rows[row].file);
@@ -265,7 +268,7 @@ impl ReadingView {
         }
         self.dropped.keep(|what| match what {
             What::Comment(_) => true,
-            What::Draft { pick, .. } => match followed.pick(*pick, &self.files) {
+            What::Draft { pick, .. } => match followed.pick(*pick, &self.files, cx) {
                 Some(now) => {
                     *pick = now;
                     true

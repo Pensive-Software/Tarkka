@@ -33,6 +33,7 @@ pub(super) struct PageFile {
     pub body: Body,
     /// Unchanged lines opened from its folds.
     pub revealed: Vec<Range<usize>>,
+    /// The document's lines when the page last followed it.
     lines_from: Option<LinesStamp>,
     /// What `body` was laid out from. Kept while something blocks the file, to find its lines
     /// again after.
@@ -46,10 +47,10 @@ impl PageFile {
     pub fn new(file: ReadFile, cx: &mut Context<ReadingView>) -> Self {
         let mut file = Self {
             _follows: follow(&file, cx),
+            lines_from: stamp(&file, cx),
             file,
             body: Body::Note(NoLines::Same),
             revealed: Vec::new(),
-            lines_from: None,
             texts: None,
             progress: Progress::default(),
         };
@@ -66,10 +67,10 @@ impl PageFile {
         if self.file.document != was.document {
             self._follows = follow(&self.file, cx);
         }
-        let document = self.file.document.as_ref();
-        let stamp = document.map(|document| document.read(cx).lines_stamp());
+        let lines_from = stamp(&self.file, cx);
+        let same_lines = std::mem::replace(&mut self.lines_from, lines_from) == lines_from;
         let same = self.file.document == was.document
-            && self.lines_from == stamp
+            && same_lines
             && self.file.failed == was.failed
             && self.file.change.status() == was.change.status();
         if same {
@@ -112,11 +113,22 @@ impl PageFile {
         !blocked && document.is_none_or(|document| document.read(cx).is_diff_current())
     }
 
+    /// The line `line` is now: an old one that isn't removed any more is in the new text.
+    pub fn now(&self, line: DiffLine, cx: &App) -> DiffLine {
+        let DiffLine::Old(old) = line else {
+            return line;
+        };
+        let document = self.file.document.as_ref();
+        let kept = document.and_then(|document| document.read(cx).diff().follow(old).ok());
+        kept.map_or(line, DiffLine::New)
+    }
+
     /// The line that shows closest to `line`, from it on if there is one.
-    pub fn nearest(&self, line: DiffLine) -> Option<DiffLine> {
+    pub fn nearest(&self, line: DiffLine, cx: &App) -> Option<DiffLine> {
         let Body::Code(rows) = &self.body else {
             return None;
         };
+        let line = self.now(line, cx);
         let lines = || rows.iter().filter_map(diff_line);
         let mut from = lines().filter(|shown| match (shown, line) {
             (DiffLine::Old(shown), DiffLine::Old(line))
@@ -126,16 +138,9 @@ impl PageFile {
         from.next().or_else(|| lines().next_back())
     }
 
-    /// Opens the folds that hide `lines` of the new text.
-    pub fn reveal(&mut self, lines: Range<usize>, cx: &App) {
-        self.revealed.push(lines);
-        self.update_body(cx);
-    }
-
     /// Lays the file's lines out again, with what's revealed.
     pub fn update_body(&mut self, cx: &App) {
         let document = self.file.document.as_ref();
-        self.lines_from = document.map(|document| document.read(cx).lines_stamp());
         if self.file.failed.is_some() {
             self.body = Body::Note(NoLines::Failed);
             return;
@@ -179,11 +184,15 @@ impl PageFile {
         let (DiffLine::New(from), DiffLine::New(to)) = (first, last) else {
             return;
         };
-        self.reveal(
-            from.saturating_sub(AROUND_COMMENT)..to + 1 + AROUND_COMMENT,
-            cx,
-        );
+        let lines = from.saturating_sub(AROUND_COMMENT)..to + 1 + AROUND_COMMENT;
+        self.revealed.push(lines);
+        self.update_body(cx);
     }
+}
+
+fn stamp(file: &ReadFile, cx: &App) -> Option<LinesStamp> {
+    let document = file.document.as_ref()?;
+    Some(document.read(cx).lines_stamp())
 }
 
 /// Tells the page when the lines of `file`'s document change.

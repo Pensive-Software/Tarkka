@@ -84,7 +84,7 @@ impl Comment {
         };
         if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
             self.thread.place = ReviewPlace::Lines { first, last };
-            let shows = |line| files[file].nearest(line) == Some(line);
+            let shows = |line| files[file].nearest(line, cx) == Some(line);
             if !(shows(first) && shows(last)) {
                 files[file].reveal_place(&self.thread.place, cx);
             }

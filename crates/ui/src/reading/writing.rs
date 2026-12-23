@@ -203,10 +203,10 @@ impl ReadingView {
         let file = writing.pick.file;
         if let Some(now) = followed.place(file)
             && let Some(moves) = followed.moves(now)
-            && let Ok(line @ DiffLine::New(_)) = moves.follow(writing.pick.to)
-            && self.files[now]
-                .nearest(line)
-                .is_some_and(|near| near != line)
+            && let Ok(line) = moves.follow(writing.pick.to)
+            && let line = self.files[now].now(line, cx)
+            && let Some(near) = self.files[now].nearest(line, cx)
+            && near != line
         {
             let place = ReviewPlace::Lines {
                 first: line,
@@ -214,12 +214,12 @@ impl ReadingView {
             };
             self.files[now].reveal_place(&place, cx);
         }
-        if let Some(pick) = followed.pick(writing.pick, &self.files) {
+        if let Some(pick) = followed.pick(writing.pick, &self.files, cx) {
             writing.pick = pick;
             return;
         }
+        self.put_away = Some(writing.input.focus_handle(cx));
         let was = self.writing.take().and_then(|writing| writing.was);
-        self.refocus = true;
         match draft.filter(|draft| !draft.text.is_empty()) {
             Some(it) => {
                 (self.comments).write(file, it.path, it.lines, it.code, it.text);

@@ -21,7 +21,11 @@ fn numbered(name: &str, lines: Range<usize>) -> String {
 /// A file whose lines 30 to 39 are new.
 fn file(path: &str, cx: &mut App) -> ReadFile {
     let old = numbered(path, 0..30) + &numbered(path, 40..80);
-    let file = uncommitted_file(path, &old, &numbered(path, 0..80), cx);
+    read_file(path, &old, &numbered(path, 0..80), cx)
+}
+
+fn read_file(path: &str, old: &str, new: &str, cx: &mut App) -> ReadFile {
+    let file = uncommitted_file(path, old, new, cx);
     ReadFile {
         change: file.change,
         document: Some(file.document),
@@ -309,4 +313,78 @@ fn closing_the_comments_goes_back_to_where_the_page_was_among_other_lines(cx: &m
     cx.simulate_keystrokes("escape");
     settle(cx);
     assert_eq!(place(&view, cx), before);
+}
+
+/// Goes to the replacement in a file that has two lines added further down, and does `then` there
+/// before the replacement is undone.
+fn undo_a_replacement(
+    then: impl FnOnce(&mut VisualTestContext),
+    cx: &mut TestAppContext,
+) -> (Entity<ReadingView>, &mut VisualTestContext) {
+    let (view, files, cx) = page(cx);
+    let old = numbered("d.rs", 0..80);
+    let new = (old.replace("d.rs 10\n", "ten\n"))
+        .replace("d.rs 30\n", "d.rs 30\nadded first\n")
+        .replace("d.rs 60\n", "d.rs 60\nadded second\n");
+    let replaced = cx.update(|_, cx| read_file("d.rs", &old, &new, cx));
+    set_files(&view, &[&files[0], &replaced], cx);
+    go_to(&view, "d.rs", cx);
+    then(cx);
+    edit(&view, "d.rs", "ten\n", "d.rs 10\n", cx);
+    (view, cx)
+}
+
+#[gpui::test]
+fn undoing_the_change_being_read_goes_to_the_one_after_it(cx: &mut TestAppContext) {
+    let (view, cx) = undo_a_replacement(|_| {}, cx);
+    let reading = view.read_with(cx, |view, _| {
+        let row = view.lines.changes[view.current].rows.start;
+        let line = view.lines.rows[row].line().unwrap();
+        view.files[1].texts.as_ref().unwrap().line(line)
+    });
+    assert_eq!(reading, "added first");
+}
+
+#[gpui::test]
+fn a_draft_on_a_removed_line_stays_on_it_once_the_line_is_back(cx: &mut TestAppContext) {
+    let (view, cx) = undo_a_replacement(|cx| write("Why ten?", cx), cx);
+    let written = view.read_with(cx, |view, cx| view.written(cx));
+    let line = DiffLine::New(10);
+    assert_eq!(written, Some(("Why ten?".into(), (line, line))));
+}
+
+#[gpui::test]
+fn a_draft_put_away_leaves_the_keyboard_where_it_went_meanwhile(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    go_to(&view, "b.rs", cx);
+    write("Half a thought", cx);
+    let elsewhere = cx.update(|window, cx| {
+        let elsewhere = cx.focus_handle();
+        window.focus(&elsewhere, cx);
+        elsewhere
+    });
+    set_files(&view, &[&files[0], &files[2]], cx);
+    assert!(cx.update(|window, _| elsewhere.is_focused(window)));
+}
+
+#[gpui::test]
+fn a_fold_opened_between_an_edit_and_the_next_frame_loses_none_of_it(cx: &mut TestAppContext) {
+    let (view, files, cx) = page(cx);
+    comment(&view, "b.rs", "Why ten?", cx);
+    let page = view.clone();
+    cx.update(|_, cx| {
+        let document = files[1].document.as_ref().unwrap();
+        let open = move |_, cx: &mut App| page.update(cx, |page, cx| page.reveal(1, 5..10, cx));
+        cx.observe(document, open).detach();
+    });
+    edit(&view, "b.rs", "b.rs 30\n", "more\nlines\nb.rs 30\n", cx);
+    run_frames(cx, Duration::from_secs(2));
+    let line = DiffLine::New(32);
+    let lines = only(&view, cx, |_, comment| comment.lines());
+    assert_eq!(lines, Some((line, line)));
+    let counted = view.read_with(cx, |view, _| {
+        let file = &view.files[1];
+        (file.progress.count().1, file.body.changed())
+    });
+    assert_eq!(counted, (12, 12));
 }
