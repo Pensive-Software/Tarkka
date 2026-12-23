@@ -5,7 +5,7 @@ use std::path::Path;
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    RunKind,
+    ProjectId, RunKind,
     fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
 };
 use settings::{Scope, Settings};
@@ -16,10 +16,6 @@ use crate::{mock_window, root::Tarkka, run_configs};
 
 /// The Command palette category, second on the rail, with three pages.
 const PALETTE: usize = 1;
-/// The Editor category, with one page.
-const EDITOR: usize = 2;
-/// The Editor category's Tabs page, declared after its own.
-const EDITOR_TABS: usize = 3;
 /// The Languages category's Java page, the sample servers' second, with a choice of two.
 const JAVA: Spot = Spot {
     category: 3,
@@ -27,17 +23,10 @@ const JAVA: Spot = Spot {
 };
 /// The Files category, whose first page has the most settings.
 const FILES: usize = 4;
-/// The Git category, which only a project's settings list.
+/// The Git category's Branches page, whose base branch only a project's settings list.
 const GIT: Spot = Spot {
     category: 5,
     page: 0,
-};
-/// The Terminal category, last on the rail, which only an app that can run a shell declares.
-const TERMINAL: usize = 8;
-/// Appearance's Size page.
-const SIZE: Spot = Spot {
-    category: 0,
-    page: 1,
 };
 
 /// A window on tarkka with Settings open, set up by `setup`.
@@ -46,7 +35,17 @@ fn window(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    window_on(Some(TARKKA), setup, window, cx)
+}
+
+/// [`window`] on `project`, or on the landing screen.
+fn window_on(
+    project: Option<ProjectId>,
+    setup: fn(&mut SettingsView, &mut Context<SettingsView>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = mock_window::tarkka(project, window, cx);
     view.update(cx, |tarkka, cx| {
         tarkka.open_settings(window, cx);
         if let Some(settings) = tarkka.settings_view() {
@@ -59,18 +58,9 @@ fn window(
 /// The user's own run configurations for tarkka, beside the project's three.
 const LOCAL_RUNS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo run\"\n\n[[run]]\nname = \"docs\"\ncommand = \"mdbook serve docs\"\n";
 
-/// A window on tarkka with Settings open on Run, with the local row at `open` opened and
-/// `typed` into, when given.
-fn run(open: Option<(usize, (&str, &str))>, window: &mut Window, cx: &mut App) -> AnyView {
-    run_in(
-        mock_window::tarkka(Some(TARKKA), window, cx),
-        open,
-        window,
-        cx,
-    )
-}
-
-fn run_in(
+/// `view` with Settings open on Run, with the local row at `open` opened and `typed` into, when
+/// given.
+fn run(
     view: Entity<Tarkka>,
     open: Option<(usize, (&str, &str))>,
     window: &mut Window,
@@ -112,47 +102,27 @@ fn java_next() -> String {
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
         mock_window::mock("settings", "appearance", |w, cx| window(untouched, w, cx)),
-        mock_window::mock("settings", "rail_hover", |w, cx| {
-            window(
-                |view, cx| {
-                    view.hovered = Some(2);
-                    cx.notify();
-                },
+        mock_window::mock("settings", "without_project", |w, cx| {
+            window_on(None, untouched, w, cx)
+        }),
+        mock_window::mock("settings", "run_editing", |w, cx| {
+            let view = mock_window::tarkka(Some(TARKKA), w, cx);
+            run(
+                view,
+                Some((0, ("trace", "RUST_LOG=trace cargo run"))),
                 w,
                 cx,
             )
         }),
-        mock_window::mock("settings", "run", |w, cx| run(None, w, cx)),
-        mock_window::mock("settings", "run_editing", |w, cx| {
-            run(Some((0, ("trace", "RUST_LOG=trace cargo run"))), w, cx)
-        }),
-        mock_window::mock("settings", "run_adding", |w, cx| {
-            run(Some((2, ("book", "mdbook serve"))), w, cx)
-        }),
         mock_window::mock("settings", "run_untrusted", |w, cx| {
-            run_in(mock_window::untrusted(Some(TARKKA), w, cx), None, w, cx)
+            let view = mock_window::untrusted(Some(TARKKA), w, cx);
+            run(view, None, w, cx)
         }),
         mock_window::mock("settings", "names_hidden", |w, cx| {
             window(
                 |view, cx| {
                     view.names = false;
                     cx.notify();
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::mock("settings", "command_palette", |w, cx| {
-            window(
-                |view, cx| {
-                    view.jump_to(
-                        Spot {
-                            category: PALETTE,
-                            page: 0,
-                        },
-                        None,
-                        cx,
-                    )
                 },
                 w,
                 cx,
@@ -174,112 +144,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("settings", "last_page", |w, cx| {
-            window(
-                |view, cx| {
-                    view.jump_to(
-                        Spot {
-                            category: PALETTE,
-                            page: 2,
-                        },
-                        None,
-                        cx,
-                    )
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::mock("settings", "one_page", |w, cx| {
-            window(
-                |view, cx| {
-                    view.jump_to(
-                        Spot {
-                            category: EDITOR,
-                            page: 0,
-                        },
-                        None,
-                        cx,
-                    )
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::mock("settings", "terminal", |w, cx| {
-            crate::declare_terminal_settings(cx);
-            window(
-                |view, cx| {
-                    view.jump_to(
-                        Spot {
-                            category: TERMINAL,
-                            page: 0,
-                        },
-                        None,
-                        cx,
-                    )
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::mock("settings", "tabs", |w, cx| {
-            window(
-                |view, cx| {
-                    view.jump_to(
-                        Spot {
-                            category: EDITOR,
-                            page: EDITOR_TABS,
-                        },
-                        None,
-                        cx,
-                    )
-                },
-                w,
-                cx,
-            )
-        }),
         mock_window::mock("settings", "search", |w, cx| {
             window(|view, cx| view.search_in(PALETTE, "show", cx), w, cx)
         }),
         mock_window::mock("settings", "no_results", |w, cx| {
             window(|view, cx| view.search_in(PALETTE, "qwerty", cx), w, cx)
-        }),
-        mock_window::fixed("settings", "size_changed", |w, cx| {
-            let view = window(|view, cx| view.jump_to(SIZE, None, cx), w, cx);
-            Settings::load("zoom = 110\ncode_size = 15\n", cx);
-            view
-        }),
-        mock_window::mock("settings", "code_colors_warning", |w, cx| {
-            Settings::load("code_colors = \"tarkka-light\"\n", cx);
-            theme::apply(cx);
-            window(untouched, w, cx)
-        }),
-        mock_window::mock("settings", "theme_duplicated", |w, cx| {
-            let copy = "extends = \"tarkka-dark\"\n".to_string();
-            cx.set_global(model::Desktop {
-                home: Some("/home/you".into()),
-                file_manager: "Files".into(),
-            });
-            cx.default_global::<theme::UserThemes>().load(
-                [("tarkka-dark-copy".to_string(), copy)],
-                Some("/home/you/.config/tarkka/themes".into()),
-            );
-            Settings::load("theme = \"tarkka-dark-copy\"\n", cx);
-            theme::apply(cx);
-            window(untouched, w, cx)
-        }),
-        mock_window::mock("settings", "project_changes_density", |w, cx| {
-            Settings::load_project(TARKKA.0, "density = \"dense\"\n", cx);
-            theme::apply(cx);
-            window(
-                |view, cx| {
-                    in_project(view, cx);
-                    view.jump_to(SIZE, None, cx);
-                },
-                w,
-                cx,
-            )
         }),
         mock_window::mock("settings", "project_theme", |w, cx| {
             cx.set_global(model::Desktop {
@@ -308,21 +177,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("settings", "project_base_branch_picked", |w, cx| {
-            window(
-                |view, cx| {
-                    // After the window declares it, so the file's value is kept.
-                    Settings::load_project(TARKKA.0, "base_branch = \"master\"\n", cx);
-                    in_project(view, cx);
-                    view.jump_to(GIT, None, cx);
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::mock("settings", "languages", |w, cx| {
-            window(|view, cx| view.jump_to(JAVA, None, cx), w, cx)
-        }),
         mock_window::mock("settings", "languages_server_options", |w, cx| {
             window(
                 |view, cx| {
@@ -345,32 +199,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("settings", "languages_off_in_project", |w, cx| {
-            window(
-                |view, cx| {
-                    Settings::load(&java_next(), cx);
-                    let off = "[languages.java]\nlanguage_server = false\n";
-                    Settings::load_project(TARKKA.0, off, cx);
-                    in_project(view, cx);
-                    view.jump_to(JAVA, None, cx);
-                },
-                w,
-                cx,
-            )
-        }),
-        mock_window::fixed("settings", "languages_dense", |w, cx| {
-            cx.set_global(DensityPreset::Dense.density());
-            window(
-                |view, cx| {
-                    Settings::load(&java_next(), cx);
-                    view.jump_to(JAVA, None, cx);
-                },
-                w,
-                cx,
-            )
-        }),
         mock_window::fixed("settings", "dense", |w, cx| {
             cx.set_global(DensityPreset::Dense.density());
+            window(untouched, w, cx)
+        }),
+        mock_window::fixed("settings", "light", |w, cx| {
+            Settings::load("theme = \"tarkka-light\"\n", cx);
+            theme::apply(cx);
             window(untouched, w, cx)
         }),
     ]
