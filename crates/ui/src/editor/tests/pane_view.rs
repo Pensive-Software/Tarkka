@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use components::Answer;
 use gpui::{TestAppContext, VisualTestContext, point, size};
 use model::ConflictSide;
@@ -8,7 +10,7 @@ use crate::{
         pane_render::{EMPTY_RESULT, EmptyResult},
         pane_view,
     },
-    test_support::{click, px},
+    test_support::{click, px, run_frames},
 };
 
 #[gpui::test]
@@ -200,9 +202,7 @@ async fn an_editor_too_narrow_for_three_panes_shows_its_conflicts_inline(cx: &mu
     let (editor, cx) = three_panes_editor(cx).await;
     let mut shown_at = |width: f32| {
         cx.simulate_resize(size(px(width), px(600.)));
-        // The width is read from the last frame, so a new one takes a second draw.
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        run_frames(cx, Duration::from_millis(100));
         let panes = editor.read_with(cx, |editor, _| editor.shows_panes());
         (panes, side_labels(&editor, cx))
     };

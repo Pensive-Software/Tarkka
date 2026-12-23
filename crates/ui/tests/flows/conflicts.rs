@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
@@ -131,4 +131,19 @@ fn a_conflicted_file_opened_from_the_files_panel_shows_its_conflicts_in_the_thre
     window.click("row:layout.rs");
     assert!(window.shows_file("layout.rs"));
     assert!(window.shows("conflicts-left:1"));
+}
+
+#[gpui::test]
+fn the_header_offers_the_modes_once_the_window_is_too_narrow_for_the_panes(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut window) = merging("panes", cx);
+    let mut offers_modes_at = |width| {
+        window.resize(width, 900.);
+        window.wait(Duration::from_millis(100));
+        window.shows("selected:Changes")
+    };
+    assert!(!offers_modes_at(1900.));
+    assert!(offers_modes_at(900.));
+    assert!(!offers_modes_at(1900.));
 }
