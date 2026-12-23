@@ -1,5 +1,5 @@
 //! What one person said, as cards and lists of comments show it: on one line, or all of it under
-//! their name.
+//! their picture and name.
 
 use std::{collections::BTreeSet, rc::Rc};
 
@@ -11,7 +11,7 @@ use markdown::{Document, Holds};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use crate::{
-    Callback, CodeLook, Icon, IconName, MarkdownText, child_id,
+    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, child_id,
     fade_text::{Edge, fade_cut, paint_fade},
     markdown_text::image_name,
     more_line::MoreLine,
@@ -26,6 +26,10 @@ const ABOVE: Dp = dp(7.);
 const BELOW: Dp = dp(8.);
 const TITLE: Dp = dp(2.);
 const OVERHANG: Dp = dp(2.);
+/// Between someone's picture and their name.
+const BESIDE: Dp = dp(8.);
+/// How many of the people who replied have their picture shown.
+const FACES: usize = 3;
 
 /// One person's comment.
 #[derive(Clone)]
@@ -67,10 +71,11 @@ impl Said {
         self
     }
 
-    /// The start of it on one line, after its author's name when it's `named`.
+    /// The start of it on one line, after its author's picture and name when it's `named`.
     pub(crate) fn brief(&self, id: ElementId, named: bool, background: ColorRole, cx: &App) -> Div {
         let brief = self.text.brief();
         let colors = &cx.theme().colors;
+        let picture = named.then(|| self.picture(cx.density().body.line_height));
         let name = named.then(|| {
             div()
                 .flex_none()
@@ -98,7 +103,7 @@ impl Said {
                 )
                 .child(SharedString::from(words.to_string()))
         });
-        div()
+        let words = div()
             .flex()
             .items_center()
             .gap_2()
@@ -116,7 +121,24 @@ impl Said {
                         .child(Prose::new(id, brief.text).on_one_line())
                         .child(fade_cut(background, cx)),
                 ),
-            )
+            );
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(BESIDE)
+            .children(picture)
+            .child(words)
+    }
+
+    /// Their picture, centered on a line that may be shorter than it is.
+    fn picture(&self, line: Dp) -> Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(line)
+            .child(Avatar::new(self.author.clone()))
     }
 
     fn name(&self, cx: &App) -> Div {
@@ -131,7 +153,34 @@ impl Said {
     }
 }
 
-/// All of what someone said, under a line with their name.
+/// Who replied to the first of `said` and how many times, or nothing when nobody has.
+pub(crate) fn replies(said: &[Said], cx: &App) -> Option<Div> {
+    let replies = said.get(1..).filter(|replies| !replies.is_empty())?;
+    let mut people: Vec<&SharedString> = Vec::new();
+    for reply in replies {
+        if !people.contains(&&reply.author) {
+            people.push(&reply.author);
+        }
+    }
+    let faces = people.into_iter().take(FACES);
+    let faces = faces.map(|person| Avatar::new(person.clone()).small());
+    let count = match replies.len() {
+        1 => "1 reply".to_string(),
+        count => format!("{count} replies"),
+    };
+    let replies = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(dp(3.))
+        .h(cx.density().body.line_height)
+        .text_color(cx.theme().colors.text_muted)
+        .children(faces)
+        .child(div().ml(dp(4.)).child(count));
+    Some(replies)
+}
+
+/// All of what someone said, beside their picture and under a line with their name.
 #[derive(IntoElement)]
 pub(crate) struct SaidInFull {
     id: ElementId,
@@ -146,7 +195,7 @@ pub(crate) struct SaidInFull {
 }
 
 impl SaidInFull {
-    /// In a space `width` wide, `padding` of which is on its left and right.
+    /// In a space `width` wide, `padding` of which is left of the picture and right of the text.
     pub fn new(id: ElementId, said: Said, width: Pixels, padding: (Dp, Dp)) -> Self {
         Self {
             id,
@@ -167,7 +216,7 @@ impl SaidInFull {
         self
     }
 
-    /// Goes left of the name, in the padding.
+    /// Goes left of the picture, in the padding.
     pub fn before(mut self, before: Option<AnyElement>) -> Self {
         self.before = before;
         self
@@ -207,7 +256,8 @@ impl RenderOnce for SaidInFull {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let rem = window.rem_size();
         let line = cx.density().body.line_height.to_pixels(rem);
-        let width = self.width - (self.left + self.right).to_pixels(rem);
+        let left = self.left + Avatar::SIZE + BESIDE;
+        let width = self.width - (left + self.right).to_pixels(rem);
         let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
         let text = div()
             .text_color(cx.theme().colors.text)
@@ -249,11 +299,12 @@ impl RenderOnce for SaidInFull {
             height
         }));
         let colors = &cx.theme().colors;
+        let title_height = cx.density().small.line_height + TITLE;
         let title = div()
             .flex()
             .items_center()
             .gap_2()
-            .h(cx.density().small.line_height + TITLE)
+            .h(title_height)
             .mb(TITLE)
             .whitespace_nowrap()
             .typeset(cx.density().small)
@@ -271,7 +322,14 @@ impl RenderOnce for SaidInFull {
                 self.before
                     .map(|before| div().absolute().top(ABOVE).left_0().child(before)),
             )
-            .child(div().pl(self.left).pr(self.right).child(title).child(text))
+            .child(
+                self.said
+                    .picture(title_height)
+                    .absolute()
+                    .top(ABOVE)
+                    .left(self.left),
+            )
+            .child(div().pl(left).pr(self.right).child(title).child(text))
             .children(more.map(|more| {
                 div()
                     .when_else(open, |more| more.pt(BELOW), |more| more.pt(TITLE))

@@ -7,8 +7,8 @@ use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
     Callback, Checkbox, OnClick as _, Part, Said, callback, child_id,
-    comment_card::{edge, replies, turns},
-    comment_text::SaidInFull,
+    comment_card::{edge, turns},
+    comment_text::{SaidInFull, replies},
 };
 
 /// Between the tick and what was said.
@@ -54,7 +54,7 @@ impl CommentRow {
         }
     }
 
-    /// Whether its one line says who said it, which a list of your own comments leaves out.
+    /// Whether its one line shows who said it, which a list of your own comments leaves out.
     pub fn named(mut self, named: bool) -> Self {
         self.named = named;
         self
@@ -142,7 +142,7 @@ impl RenderOnce for CommentRow {
                 .collect()
             }
             false => {
-                let replies = replies(&self.said);
+                let replies = replies(&self.said, cx);
                 let id = child_id(&self.id, "brief");
                 let brief = self
                     .said
