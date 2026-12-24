@@ -93,9 +93,9 @@ impl Conflict {
     }
 }
 
-/// The conflicts in `text`, from the top. Each one's markers are as long as each other, and longer
-/// ones inside it belong to its sides. Markers that don't make a whole conflict are left as the
-/// text they are.
+/// The conflicts in `text`, from the top. Each one's markers are as long as each other, and ones of
+/// another length inside it belong to its sides. Markers that don't make a whole conflict are left
+/// as the text they are.
 pub fn conflicts(text: &Rope) -> Vec<Conflict> {
     /// A conflict whose closing marker hasn't come yet.
     struct Open {
@@ -107,7 +107,7 @@ pub fn conflicts(text: &Rope) -> Vec<Conflict> {
     }
 
     let mut found: Vec<Conflict> = Vec::new();
-    // Each inside the one before it, so with longer markers.
+    // From the top, one of each length at most.
     let mut opened: Vec<Open> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let Some(Marker { kind, len }) = marker(line.bytes()) else {
@@ -115,7 +115,7 @@ pub fn conflicts(text: &Rope) -> Vec<Conflict> {
         };
         let label = || line.byte_slice(len..).to_string().trim().to_owned();
         if kind == b'<' {
-            opened.retain(|open| open.len < len);
+            opened.retain(|open| open.len != len);
             opened.push(Open {
                 len,
                 start: index,

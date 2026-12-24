@@ -81,6 +81,18 @@ fn a_marker_left_behind_doesnt_hide_the_conflict_after_it() {
 }
 
 #[test]
+fn markers_of_another_length_inside_a_conflict_are_its_sides_text() {
+    let left = "<<<<<<< x\n";
+    let whole = "<<<<<<< x\n1\n=======\n2\n>>>>>>> y\n";
+    for (ours, theirs) in [(left, ""), ("", left), (whole, ""), ("", whole)] {
+        let text = format!("<<<<<<<< HEAD\n{ours}========\n{theirs}>>>>>>>> side\n");
+        let found = found(&text);
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(found[0].lines(), 0..text.lines().count(), "{text}");
+    }
+}
+
+#[test]
 fn an_underline_inside_theirs_stays_in_it() {
     let found = found("<<<<<<< HEAD\nours\n=======\nTitle\n=======\n>>>>>>> side\n");
     assert_eq!(found[0].side(ConflictSide::Theirs), 3..5);
