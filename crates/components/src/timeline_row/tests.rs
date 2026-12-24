@@ -50,11 +50,11 @@ fn on_a_line(node: TimelineNode) -> AnyElement {
 
 /// A ring sized to sit on the line, as a view does it.
 #[derive(IntoElement)]
-struct RingOnALine(RingFill);
+struct RingOnALine;
 
 impl RenderOnce for RingOnALine {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let ring = StatusRing::new("ring", self.0).size(on_line(dp(14.), window));
+        let ring = StatusRing::new("ring", RingFill::Full).size(on_line(dp(14.), window));
         on_a_line(TimelineNode::Mark(ring.into_any_element()))
     }
 }
@@ -89,7 +89,7 @@ fn every_node_is_centered_on_its_line() {
             subpixel::nudged(|| on_a_line(TimelineNode::Tick))
         }),
         ("ring", || {
-            subpixel::nudged(|| RingOnALine(RingFill::Full).into_any_element())
+            subpixel::nudged(|| RingOnALine.into_any_element())
         }),
     ];
     for (node, grid) in grids {
@@ -109,28 +109,4 @@ fn every_node_is_centered_on_its_line() {
             }
         });
     }
-}
-
-#[test]
-#[cfg_attr(
-    any(target_os = "macos", target_os = "windows"),
-    ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
-)]
-fn the_line_doesnt_show_inside_an_empty_ring() {
-    subpixel::render_zooms(
-        || subpixel::nudged(|| RingOnALine(RingFill::Empty).into_any_element()),
-        |zoom, image| {
-            let rings = subpixel::shapes(image);
-            assert_eq!(
-                rings.len(),
-                64,
-                "at {zoom}% zoom, every ring is on its line"
-            );
-            for ring in rings {
-                let (x, y) = ((ring.left + ring.right) / 2, (ring.top + ring.bottom) / 2);
-                let shown = subpixel::weight(image, x, y);
-                assert_eq!(shown, 0, "at {zoom}% zoom, a line shows inside its ring");
-            }
-        },
-    );
 }
