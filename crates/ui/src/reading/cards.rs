@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use components::{CommentCard, Part};
-use gpui::{App, AppContext, Context, Pixels, Window};
+use gpui::{App, Context, Pixels, Window, prelude::*};
 use model::DiffLine;
 
 use super::{
@@ -181,14 +181,16 @@ impl ReadingView {
                 move |this: &mut Self, part, _, cx| this.turn_part(id, part, cx),
             ));
         Some(match comment.unsent {
-            true => card.unsent(
-                view_callback(cx, move |this: &mut Self, window, cx| {
-                    this.edit_comment(id, window, cx)
-                }),
-                view_callback(cx, move |this: &mut Self, _, cx| {
-                    this.delete_comment(id, cx)
-                }),
-            ),
+            true => card
+                .changeable(
+                    view_callback(cx, move |this: &mut Self, window, cx| {
+                        this.edit_comment(id, window, cx)
+                    }),
+                    view_callback(cx, move |this: &mut Self, _, cx| {
+                        this.delete_comment(id, cx)
+                    }),
+                )
+                .when(self.subject.number().is_some(), CommentCard::not_sent),
             false => card.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.toggle_thread(id, cx)
             })),

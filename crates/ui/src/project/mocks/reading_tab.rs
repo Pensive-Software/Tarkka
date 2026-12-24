@@ -22,6 +22,15 @@ pub(super) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading_tab", "partly_staged", |window, cx| {
             uncommitted(|_, _, _| {}, window, cx)
         }),
+        // With a comment, which can't be sent from here.
+        mock_window::fixed("reading_tab", "commented", |window, cx| {
+            uncommitted(
+                |view, window, cx| on_page(view, ReadingView::show_comment, window, cx),
+                window,
+                cx,
+            )
+        })
+        .size(960., 640.),
         // On a staged file.
         mock_window::mock("reading_tab", "staged", |window, cx| {
             uncommitted(|view, _, cx| show(view, "row.rs", cx), window, cx)

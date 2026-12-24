@@ -29,8 +29,9 @@ pub struct CommentCard {
     open: bool,
     current: bool,
     on_click: Option<Callback<()>>,
-    /// What changing and deleting it do, when it isn't sent.
-    unsent: Option<[Callback<()>; 2]>,
+    /// What changing and deleting it do, when it's yours to change.
+    changes: Option<[Callback<()>; 2]>,
+    not_sent: bool,
     on_turn: Option<Callback<(usize, Part)>>,
 }
 
@@ -48,7 +49,8 @@ impl CommentCard {
             open: false,
             current: false,
             on_click: None,
-            unsent: None,
+            changes: None,
+            not_sent: false,
             on_turn: None,
         }
     }
@@ -69,14 +71,20 @@ impl CommentCard {
         self
     }
 
-    /// Makes it one that isn't sent yet, which is always open and can change.
-    pub fn unsent(
+    /// Makes it one of your own that you can change, which is always open.
+    pub fn changeable(
         mut self,
         on_edit: impl Fn(&mut Window, &mut App) + 'static,
         on_delete: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.open = true;
-        self.unsent = Some([callback(on_edit), callback(on_delete)]);
+        self.changes = Some([callback(on_edit), callback(on_delete)]);
+        self
+    }
+
+    /// Says that one you can change isn't sent yet, for where it can be.
+    pub fn not_sent(mut self) -> Self {
+        self.not_sent = true;
         self
     }
 
@@ -126,7 +134,7 @@ impl RenderOnce for CommentCard {
         let colors = &theme.colors;
         let density = cx.density();
         let id = self.id.clone();
-        let mut changes = self.unsent.map(|[edit, delete]| {
+        let mut changes = self.changes.map(|[edit, delete]| {
             let action = |label, handler: Callback<()>| {
                 Button::new(child_id(&id, label), label)
                     .style(ButtonStyle::Quiet)
@@ -139,7 +147,10 @@ impl RenderOnce for CommentCard {
                 .items_center()
                 .gap_2()
                 .text_color(colors.text_muted)
-                .child("Not sent")
+                .children(
+                    self.not_sent
+                        .then(|| div().debug_selector(|| "not-sent".into()).child("Not sent")),
+                )
                 .child(action("Edit", edit))
                 .child(action("Delete", delete))
                 .into_any_element()
