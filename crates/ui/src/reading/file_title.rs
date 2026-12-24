@@ -28,6 +28,17 @@ impl ReadingView {
         }
     }
 
+    /// Whether `file`'s title has its buttons: while it's being read or the pointer is on it.
+    fn is_near(&self, file: usize) -> bool {
+        file == self.current_file() || self.hovered_title == Some(file)
+    }
+
+    /// Whether `file`'s title has a Stage button.
+    fn offers_stage(&self, file: usize) -> bool {
+        let staging = self.files[file].file.change.staging();
+        self.can_stage(file) && self.is_near(file) && staging != Staging::Staged
+    }
+
     fn ask_to_stage(&self, file: usize, cx: &mut Context<Self>) {
         let path = self.files[file].file.change.path.clone();
         cx.emit(ReadingEvent::ToggleStaged(path));
@@ -38,9 +49,11 @@ impl ReadingView {
         &self,
         file: usize,
         sticky: bool,
-        narrow: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let narrow = self.is_narrow(window);
+        let tight = self.is_tight(window) && self.offers_stage(file);
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -90,10 +103,11 @@ impl ReadingView {
             .child(FileIcon::file(&name))
             .child(
                 div()
-                    .flex_none()
+                    .debug_selector(|| format!("file-name:{name}"))
+                    .min_w_0()
                     .text_color(color)
                     .when(deleted, |name| name.line_through())
-                    .child(name.clone()),
+                    .child(FadeText::new(name.clone(), |colors| colors.surface_raised)),
             )
             .child(
                 div()
@@ -106,21 +120,25 @@ impl ReadingView {
             )
             .children(
                 self.can_stage(file)
-                    .then(|| self.file_actions(file, narrow, cx)),
+                    .then(|| self.file_actions(file, narrow, tight, cx)),
             )
-            .child(DiffStat::new(added, removed))
+            .children((!tight).then(|| DiffStat::new(added, removed)))
             .into_any_element()
     }
 
-    /// How much of `file` is staged, then what can be done with it while it's being read or the
-    /// pointer is on its title.
-    fn file_actions(&self, file: usize, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// How much of `file` is staged, unless it's `tight`, then its buttons.
+    fn file_actions(
+        &self,
+        file: usize,
+        narrow: bool,
+        tight: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let change = &self.files[file].file.change;
-        let near = file == self.current_file() || self.hovered_title == Some(file);
         let editable =
             change.status() != FileStatus::Deleted && self.files[file].file.document.is_some();
         let path = change.path.clone();
-        let edit = (near && editable).then(|| {
+        let edit = (self.is_near(file) && editable).then(|| {
             IconButton::new(("edit", file), IconName::Pencil)
                 .on_raised()
                 .tooltip("Edit file")
@@ -138,7 +156,7 @@ impl ReadingView {
         };
         let whole = change.staging() == Staging::Staged;
         let unstage = view_callback(cx, toggle);
-        let staged = staged.map(|label| {
+        let staged = staged.filter(|_| !tight).map(|label| {
             let colors = &cx.theme().colors;
             div()
                 .id(("staged", file))
@@ -166,7 +184,7 @@ impl ReadingView {
                         .on_click(move |_, window, cx| unstage(window, cx))
                 })
         });
-        let stage = (near && !whole).then(|| {
+        let stage = self.offers_stage(file).then(|| {
             let keys = shortcut(&StageFile, cx).filter(|_| !narrow);
             Button::new(("stage", file), "Stage")
                 .style(ButtonStyle::Quiet)

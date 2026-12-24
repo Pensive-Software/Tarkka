@@ -22,6 +22,7 @@ mod page;
 mod page_file;
 mod picking;
 mod prompt;
+mod retry;
 mod snippet;
 mod step_bar;
 mod steps;
@@ -59,6 +60,7 @@ use self::{
     moving::Wanted,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
+    retry::Retry,
     writing::Writing,
 };
 pub(crate) use self::{page_file::ReadFile, subject::Subject};
@@ -148,6 +150,7 @@ pub(crate) struct ReadingView {
     loading: Loading,
     /// Waits for the files that take the place of the ones on the page.
     incoming: Option<Task<()>>,
+    retry: Retry,
     /// Whether what it's in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
@@ -247,6 +250,7 @@ impl ReadingView {
                 after_spinner: false,
             },
             incoming: None,
+            retry: Retry::default(),
             listed_beside: false,
             list: FilesList::new(&paths),
             files,

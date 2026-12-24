@@ -1,6 +1,6 @@
 //! What stands in for the lines of a file that can't be read yet: why not, and the way past it.
 
-use components::{Button, ButtonStyle, DiffRow, IconName, LineKind, Tone};
+use components::{Button, ButtonStyle, DiffRow, FadeText, IconName, LineKind, Tone};
 use gpui::{AnyElement, Context, div, prelude::*};
 use theme::{ActiveTheme, Density, Dp, IconSize, Typeset, dp};
 
@@ -24,28 +24,36 @@ impl ReadingView {
     ) -> Option<AnyElement> {
         let read = &self.files[file].file;
         let path = read.change.path.clone();
-        let (tone, action, event) = match why {
-            NoLines::Failed => (Tone::Error, "Try again", ReadingEvent::ReadAgain),
-            NoLines::Conflicts(_) => (Tone::Warning, "Resolve", ReadingEvent::Open(path)),
+        let button = |label| {
+            Button::new(("unblock", file), label)
+                .style(ButtonStyle::Outline)
+                .small()
+        };
+        let (tone, button) = match why {
+            NoLines::Failed => {
+                let button = button("Try again")
+                    .icon(IconName::RefreshCw)
+                    .on_click(view_callback(cx, |this: &mut Self, _, cx| {
+                        this.try_again(cx)
+                    }));
+                (Tone::Error, self.retry.shown_on(button))
+            }
+            NoLines::Conflicts(_) => {
+                let button = button("Resolve")
+                    .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
+                        cx.emit(ReadingEvent::Open(path.clone()))
+                    }));
+                (Tone::Warning, button)
+            }
             _ => return None,
         };
         let theme = cx.theme();
         let density = cx.density();
-        let button = Button::new(("unblock", file), action)
-            .style(ButtonStyle::Outline)
-            .small()
-            .when(why == NoLines::Failed, |button| {
-                button.icon(IconName::RefreshCw)
-            })
-            .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
-                cx.emit(event.clone())
-            }));
         let detail = read.failed.clone().map(|why| {
             div()
                 .min_w_0()
-                .truncate()
                 .text_color(theme.colors.text_faint)
-                .child(why)
+                .child(FadeText::new(why, |colors| colors.surface_app))
         });
         let row = div()
             .flex()

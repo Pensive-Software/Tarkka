@@ -80,6 +80,8 @@ fn is_plain(byte: u8) -> bool {
 /// Under this much of the page, words around it give way to its names and code, as in the smallest
 /// window with a panel open.
 const NARROW: Dp = dp(440.);
+/// Under this much, a title's buttons take the place of what the list of files says too.
+const TIGHT: Dp = dp(300.);
 
 /// How tall the bar over each file is.
 pub(super) fn header_height(density: &Density) -> Dp {
@@ -168,8 +170,16 @@ impl ReadingView {
     }
 
     pub(super) fn is_narrow(&self, window: &Window) -> bool {
+        self.is_under(NARROW, window)
+    }
+
+    pub(super) fn is_tight(&self, window: &Window) -> bool {
+        self.is_under(TIGHT, window)
+    }
+
+    fn is_under(&self, width: Dp, window: &Window) -> bool {
         let bounds = self.bounds.get();
-        bounds.is_some_and(|bounds| bounds.size.width < NARROW.to_pixels(window.rem_size()))
+        bounds.is_some_and(|bounds| bounds.size.width < width.to_pixels(window.rem_size()))
     }
 
     /// Measures the page again if it changed since the last frame, so a key pressed before the next

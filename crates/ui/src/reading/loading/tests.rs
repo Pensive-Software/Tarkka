@@ -5,7 +5,7 @@ use model::{FileStatus, fixtures::reading};
 
 use super::*;
 use crate::{
-    reading::tests::read_again,
+    reading::{retry::Retry, tests::read_again},
     test_support::{click, init, px, run_frames, secondary},
 };
 
@@ -286,6 +286,68 @@ fn a_failed_file_asks_to_be_read_again_and_then_shows_its_first_change(cx: &mut 
         let first = view.lines.changes[0].rows.start;
         assert_eq!(view.picked_rows(), Some(first..=first));
     });
+}
+
+#[gpui::test]
+fn try_again_on_one_file_waits_for_an_answer_even_the_same_one(cx: &mut TestAppContext) {
+    let (view, told, cx) = page(Subject::Uncommitted, cx);
+    let fail = |files: &mut Vec<ReadFile>| {
+        files[0].document = None;
+        files[0].failed = Some("fatal: unable to read 8c1f04e".into());
+    };
+    load(&view, fail, cx);
+    let again = cx.debug_bounds("button:Try again").unwrap().center();
+    let asked = || {
+        let told = told.borrow();
+        let asks = told
+            .iter()
+            .filter(|it| matches!(it, ReadingEvent::ReadAgain));
+        asks.count()
+    };
+    click(cx, again);
+    click(cx, again);
+    assert_eq!(asked(), 1);
+    assert!(cx.debug_bounds("busy:Try again").is_none(), "not slow yet");
+    run_frames(cx, SLOW * 2);
+    assert!(cx.debug_bounds("busy:Try again").is_some());
+    click(cx, again);
+    assert_eq!(asked(), 1);
+
+    load(&view, fail, cx);
+    let failed = |view: &ReadingView, _: &App| matches!(view.retry, Retry::Failed { .. });
+    assert!(view.read_with(cx, failed));
+    click(cx, again);
+    assert_eq!(asked(), 2);
+}
+
+/// Checks that the first file's title has room for its buttons and some of its name on a page
+/// `width` wide.
+fn assert_title_fits(view: &Entity<ReadingView>, width: f32, cx: &mut VisualTestContext) {
+    cx.simulate_resize(size(px(width), px(800.)));
+    run_frames(cx, Duration::from_millis(100));
+    let name = view.read_with(cx, |view, _| view.files[0].file.change.name());
+    let title = cx.debug_bounds(format!("reading-file:{name}").leak());
+    let title = title.unwrap();
+    for button in ["icon-button:Edit file", "button:Stage"] {
+        let drawn = cx.debug_bounds(button).unwrap();
+        assert!(
+            drawn.is_contained_within(&title),
+            "{width} wide: {button} is at {drawn:?} in the title of {name} at {title:?}"
+        );
+    }
+    let name = cx.debug_bounds(format!("file-name:{name}").leak()).unwrap();
+    // The end of a name that's cut off fades out over 28.
+    assert!(name.size.width > px(40.), "{width} wide: {name:?}");
+}
+
+#[gpui::test]
+fn a_long_file_name_leaves_room_for_the_buttons_beside_it(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    let long = PathBuf::from(format!("src/{}.rs", "a_long_name_".repeat(12)));
+    load(&view, |files| files[0].change.path = long, cx);
+    for width in [1000., 385., 215.] {
+        assert_title_fits(&view, width, cx);
+    }
 }
 
 #[gpui::test]
