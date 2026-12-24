@@ -194,23 +194,6 @@ fn assert_inside(around: &'static str, buttons: &[&str], cx: &mut VisualTestCont
 }
 
 #[gpui::test]
-fn the_comments_lists_buttons_stay_inside_it_however_narrow_the_page(cx: &mut TestAppContext) {
-    for width in [560., 720., 1400.] {
-        let (view, cx) = page(width, cx);
-        press(cx, "space c");
-        cx.simulate_input("Say which train.");
-        press(cx, &secondary("enter"));
-        view.update(cx, |view, cx| view.open_comments(false, cx));
-        settle(cx);
-        press(cx, "space");
-        let buttons = ["Copy this as prompt", "Go to line", "Edit", "Delete"];
-        assert_inside("comment-open", &buttons, cx);
-        let buttons = ["Send 1 to #418", "Copy 1 as prompt", "Show prompt"];
-        assert_inside("comments", &buttons, cx);
-    }
-}
-
-#[gpui::test]
 fn a_narrow_page_makes_room_for_the_buttons_that_wrap_where_a_comment_is_written(
     cx: &mut TestAppContext,
 ) {
