@@ -128,6 +128,13 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // Its description was wrapped when it was written, wider than the panel.
+        mock("wrapped_description_narrowest", |window, cx| {
+            let open = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.toggle_commit("6284693".into(), cx)
+            };
+            panel(fixtures::projects(cx), TARKKA, NARROWEST, open, window, cx)
+        }),
         mock("earlier_expanded", |window, cx| {
             sample(
                 |panel, _, cx| panel.set_earlier_expanded(true, cx),
