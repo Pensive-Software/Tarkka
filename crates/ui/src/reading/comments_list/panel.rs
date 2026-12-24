@@ -2,8 +2,7 @@
 //! and the buttons under it.
 
 use components::{
-    Button, ButtonRow, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked,
-    Tone, height_at,
+    Button, ButtonRow, ButtonStyle, Checkbox, IconName, SegmentedControl, Ticked, Tone, height_at,
 };
 use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
@@ -250,11 +249,7 @@ impl ReadingView {
             true => "Nothing ticked".to_string(),
             false => self.prompt_for(&included),
         };
-        let scroll = self
-            .comment_list
-            .prompt_scroll
-            .get_or_insert_with(SmoothScroll::new)
-            .clone();
+        let scroll = self.comment_list.prompt_scroll();
         let theme = cx.theme();
         let text = div()
             .px_3p5()

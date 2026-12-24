@@ -794,3 +794,57 @@ fn a_shift_click_gives_a_draft_more_lines(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(written(&view, cx), grown);
 }
+
+fn scrolled(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Pixels {
+    view.read_with(cx, |view, _| view.scroll_top())
+}
+
+#[gpui::test]
+fn page_keys_and_home_and_end_scroll_the_page(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let band = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |view, window, cx| view.band_ahead(window, cx).unwrap())
+    };
+    let before = band(cx);
+    press(cx, "pagedown");
+    let after = band(cx);
+    assert!(after.scroll > px(0.));
+    assert!(after.top < before.bottom, "it skipped some lines");
+    press(cx, "pageup");
+    assert_eq!(scrolled(&view, cx), px(0.));
+
+    // Two in a row go on from where the first was headed.
+    cx.simulate_keystrokes("pagedown pagedown");
+    settle(cx);
+    assert_eq!(scrolled(&view, cx), after.scroll * 2.);
+
+    press(cx, "end");
+    let last = view.read_with(cx, |view, _| view.geometry.height());
+    assert_eq!(band(cx).bottom, last);
+    assert!(
+        current(&view, cx) > 0,
+        "the change being read didn't follow"
+    );
+    press(cx, "pagedown");
+    assert_eq!(band(cx).bottom, last);
+    press(cx, "home");
+    assert_eq!((scrolled(&view, cx), current(&view, cx)), (px(0.), 0));
+}
+
+#[gpui::test]
+fn page_keys_scroll_the_list_of_comments_while_it_is_open(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    press(cx, "pagedown");
+    let page = scrolled(&view, cx);
+    view.update_in(cx, |view, _, cx| view.open_comments(true, cx));
+    settle(cx);
+    let listed = |cx: &mut VisualTestContext| {
+        view.update(cx, |view, _| view.comment_list.shown_scroll().headed())
+    };
+    assert_eq!(listed(cx), px(0.));
+    press(cx, "end");
+    assert!(listed(cx) < px(0.));
+    press(cx, "home");
+    assert_eq!(listed(cx), px(0.));
+    assert_eq!(scrolled(&view, cx), page, "the page under it moved");
+}

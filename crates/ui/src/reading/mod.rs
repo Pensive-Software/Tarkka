@@ -20,6 +20,7 @@ mod moving;
 mod outline;
 mod page;
 mod page_file;
+mod paging;
 mod picking;
 mod prompt;
 mod retry;
@@ -88,6 +89,10 @@ actions!(
         AddComment,
         TakeLineAbove,
         TakeLineBelow,
+        PageUp,
+        PageDown,
+        GoToTop,
+        GoToEnd,
         ToggleIncluded,
         GoToLines,
         UndoDrop,
@@ -116,6 +121,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("down", PickDown, page, cx),
         key_binding("shift-up", PickMoreUp, page, cx),
         key_binding("shift-down", PickMoreDown, page, cx),
+        key_binding("pageup", PageUp, page, cx),
+        key_binding("pagedown", PageDown, page, cx),
+        key_binding("home", GoToTop, page, cx),
+        key_binding("end", GoToEnd, page, cx),
         key_binding("c", WriteComment, page, cx),
         key_binding("x", ToggleIncluded, page, cx),
         key_binding("s", StageFile, page, cx),
@@ -421,6 +430,10 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::pick_down))
             .on_action(cx.listener(Self::pick_more_up))
             .on_action(cx.listener(Self::pick_more_down))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::go_to_top))
+            .on_action(cx.listener(Self::go_to_end))
             .on_action(cx.listener(Self::write_comment))
             .on_action(cx.listener(Self::toggle_included))
             .on_action(cx.listener(Self::go_to_lines))
