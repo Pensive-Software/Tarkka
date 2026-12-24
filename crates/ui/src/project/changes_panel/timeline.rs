@@ -19,6 +19,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     ChangesEvent, ChangesPanel,
+    description::unwrapped,
     files::{FileRow, file_rows},
     menu::ChangesMenu,
 };
@@ -504,14 +505,14 @@ impl ChangesPanel {
                 .min_w_0()
                 .child(title)
                 .when(open, |body| {
-                    body.children(commit.description.clone().map(|description| {
+                    body.children(commit.description.as_deref().map(|description| {
                         div()
                             .ml_1()
                             .px_1()
                             .pb_1p5()
                             .typeset(density.small)
                             .text_color(colors.text_muted)
-                            .child(description)
+                            .child(unwrapped(description))
                     }))
                 }),
         )
