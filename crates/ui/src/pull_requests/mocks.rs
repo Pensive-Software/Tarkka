@@ -88,6 +88,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("pull_requests", "picking_a_base", |window, cx| {
+            busy(
+                |page, window, cx| {
+                    set(page, Value::Base("main".into()), cx);
+                    page.open_filter(By::Base, window, cx);
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("pull_requests", "picking_a_size", |window, cx| {
             busy(
                 |page, window, cx| {

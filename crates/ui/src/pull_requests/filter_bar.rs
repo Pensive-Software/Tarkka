@@ -45,11 +45,12 @@ impl Page {
         let filter = finder.filter().cloned().unwrap_or_default();
         let open = finder.open();
         // A repository without labels has nothing to filter by under Label. Until the list is
-        // read nobody knows, so they all show.
+        // read nobody knows, so they all show. One that's set shows too, to clear it.
         let useful = |by| match by {
-            _ if finder.pulls().is_none() => true,
+            _ if finder.pulls().is_none() || filter.value(by).is_some() => true,
             By::Label => open.iter().any(|pull| !pull.labels.is_empty()),
             By::Folder => open.iter().any(|pull| !pull.folders.is_empty()),
+            By::Base => Value::choices(by, open).len() > 1,
             _ => true,
         };
         div()
@@ -257,7 +258,7 @@ fn choice_mark(value: &Value, open: &[PullRequest], cx: &App) -> Option<AnyEleme
                 .bg(label_color(program_color(red, green, blue), cx))
                 .into_any_element()
         }
-        Value::Folder(_) | Value::Size(_) => return None,
+        Value::Folder(_) | Value::Base(_) | Value::Size(_) => return None,
     };
     Some(mark)
 }

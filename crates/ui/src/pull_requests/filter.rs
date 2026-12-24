@@ -16,6 +16,7 @@ pub enum By {
     Author,
     Label,
     Folder,
+    Base,
     Size,
 }
 
@@ -27,6 +28,7 @@ impl By {
             Self::Author => "Author",
             Self::Label => "Label",
             Self::Folder => "Folder",
+            Self::Base => "Base",
             Self::Size => "Size",
         }
     }
@@ -38,6 +40,7 @@ impl By {
             Self::Author => IconName::User,
             Self::Label => IconName::Tag,
             Self::Folder => IconName::Folder,
+            Self::Base => IconName::GitBranch,
             Self::Size => IconName::FileDiff,
         }
     }
@@ -131,6 +134,8 @@ pub enum Value {
     Author(SharedString),
     Label(SharedString),
     Folder(SharedString),
+    /// The branch it merges into.
+    Base(SharedString),
     Size(Size),
 }
 
@@ -142,6 +147,7 @@ impl Value {
             Self::Author(_) => By::Author,
             Self::Label(_) => By::Label,
             Self::Folder(_) => By::Folder,
+            Self::Base(_) => By::Base,
             Self::Size(_) => By::Size,
         }
     }
@@ -156,7 +162,9 @@ impl Value {
             Self::Review(Reviewed::Approved) => "Approved".into(),
             Self::Review(Reviewed::ChangesRequested) => "Changes requested".into(),
             Self::Review(Reviewed::NewSince) => "New since review".into(),
-            Self::Author(name) | Self::Label(name) | Self::Folder(name) => name.clone(),
+            Self::Author(name) | Self::Label(name) | Self::Folder(name) | Self::Base(name) => {
+                name.clone()
+            }
             Self::Size(size) => size.label().into(),
         }
     }
@@ -177,6 +185,7 @@ impl Value {
             Self::Author(name) => pull.author == *name,
             Self::Label(name) => pull.labels.iter().any(|label| label.name == *name),
             Self::Folder(name) => pull.folders.contains(name),
+            Self::Base(name) => pull.base == *name,
             Self::Size(size) => size.holds(pull.lines()),
         }
     }
@@ -194,6 +203,7 @@ impl Value {
                 by_use(labels.map(|label| &label.name), Self::Label)
             }
             By::Folder => by_use(pulls.iter().flat_map(|pull| &pull.folders), Self::Folder),
+            By::Base => by_use(pulls.iter().map(|pull| &pull.base), Self::Base),
             By::Size => Size::PRESETS.map(Self::Size).into(),
         }
     }

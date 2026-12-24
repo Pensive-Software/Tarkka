@@ -126,6 +126,33 @@ fn enter_in_a_menu_picks_the_first_it_finds(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_filter_that_cant_narrow_shows_only_while_its_set(cx: &mut TestAppContext) {
+    let (page, cx) = page(cx);
+    assert!(cx.debug_bounds("filter:Base").is_some());
+    page.update(cx, |page, cx| {
+        let mut pulls = busy();
+        for pull in &mut pulls.open {
+            pull.base = "main".into();
+            pull.labels.clear();
+        }
+        page.finder.update(cx, |finder, cx| {
+            *finder = Finder::new(Some(pulls));
+            finder.change(|filter| filter.set(Value::Base("main".into())), cx);
+            finder.change(|filter| filter.set(Value::Label("Bug".into())), cx);
+        })
+    });
+    cx.run_until_parked();
+    for (filter, clear) in [
+        ("filter:Base", "clear:Base"),
+        ("filter:Label", "clear:Label"),
+    ] {
+        press(cx, clear);
+        assert!(cx.debug_bounds(filter).is_none(), "{filter} still shows");
+    }
+    assert!(filter(&page, cx).is_empty());
+}
+
+#[gpui::test]
 fn picking_again_or_clearing_unsets_a_filter(cx: &mut TestAppContext) {
     let (page, cx) = page(cx);
     press(cx, "filter:State");
