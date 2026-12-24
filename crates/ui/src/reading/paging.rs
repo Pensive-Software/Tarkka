@@ -48,13 +48,14 @@ impl ReadingView {
     }
 
     fn page_to(&mut self, to: To, window: &Window, cx: &mut Context<Self>) {
-        // A line already read stays in view.
+        // A line already read stays in view, unless there's only room for the next one.
         let line = cx.density().code.line_height.to_pixels(window.rem_size());
         if self.comment_list.is_open() {
             let scroll = self.comment_list.shown_scroll();
             // The title that stays at the top covers some of it.
             let title = header_height(cx.density()).to_pixels(window.rem_size());
-            let page = scroll.handle().bounds().size.height - title - line;
+            let rows = scroll.handle().bounds().size.height - title;
+            let page = (rows - line).max(line);
             let end = scroll.handle().max_offset().y;
             let to = -to.from(-scroll.headed(), page, end);
             match cx.reduce_motion() {
@@ -70,7 +71,8 @@ impl ReadingView {
             return;
         };
         let end = self.geometry.height() - (band.bottom - band.scroll);
-        self.glide(to.from(band.scroll, band.height() - line, end), window, cx);
+        let page = (band.height() - line).max(line);
+        self.glide(to.from(band.scroll, page, end), window, cx);
         // The change being read is the one it scrolls to, as with the wheel.
         self.pinned = false;
         cx.notify();
