@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use components::{NoticeList, NoticeRow, Tag, Toast, Tone, Tooltip};
+use components::{Fix, NoticeList, NoticeRow, Tag, Toast, Tone, Tooltip};
 use gpui::{App, Context, Entity, Subscription, Window, div, prelude::*};
-use model::{Countdown, Notice, Notices, Origin, Severity};
+use model::{Countdown, Detail, Notice, Notices, Origin, Severity};
 use settings::{AnySetting, Category, Choice, Control, Page, Setting, Settings};
 use theme::{ActiveTheme, dp};
 
@@ -38,9 +38,13 @@ pub(crate) fn tooltip(notice: &Notice) -> Tooltip {
         .tone(tone(notice.severity))
         .tag(tag(notice.origin));
     match &notice.detail {
-        Some(detail) => tooltip.detail(detail.clone()),
+        Some(detail) => tooltip.detail(detail.to_string()),
         None => tooltip,
     }
+}
+
+fn fixes(detail: &Detail) -> impl Iterator<Item = Fix> {
+    (detail.fixes.iter()).map(|fix| Fix::new(fix.how.clone(), fix.lines.clone()))
 }
 
 pub(crate) static CATEGORY: Category = Category::new("Notices", "Toasts and the badge");
@@ -198,7 +202,7 @@ impl NoticeOverlay {
             move |this: &mut Self, hovered, _, cx| this.hover(id, hovered, cx),
         ));
         let toast = match &notice.detail {
-            Some(detail) => toast.detail(detail.clone()),
+            Some(detail) => toast.detail(detail.text.clone()).fixes(fixes(detail)),
             None => toast,
         };
         if !shown.shows_timer() {
@@ -226,7 +230,7 @@ impl NoticeOverlay {
                 .count(held.count)
                 .age(age(now, held.at));
                 match &notice.detail {
-                    Some(detail) => row.detail(detail.clone()),
+                    Some(detail) => row.detail(detail.text.clone()).fixes(fixes(detail)),
                     None => row,
                 }
                 .on_dismiss(view_callback(cx, move |this: &mut Self, _, cx| {

@@ -3,7 +3,7 @@
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, IconSize, Shadow, Typeset, dp};
 
-use crate::{Callback, IconButton, IconName, Tag, Tone, callback};
+use crate::{Callback, Fix, IconButton, IconName, Tag, Tone, callback};
 
 /// Wider than a toast, since a row has its age and dismiss button too.
 const WIDTH: Dp = dp(380.);
@@ -36,6 +36,7 @@ pub struct NoticeRow {
     tag: Option<Tag>,
     count: usize,
     detail: Option<SharedString>,
+    fixes: Vec<Fix>,
     age: SharedString,
     on_dismiss: Option<Callback<()>>,
 }
@@ -49,6 +50,7 @@ impl NoticeRow {
             tag: None,
             count: 1,
             detail: None,
+            fixes: Vec::new(),
             age: SharedString::default(),
             on_dismiss: None,
         }
@@ -67,6 +69,12 @@ impl NoticeRow {
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// Ways to fix the problem, under the detail.
+    pub fn fixes(mut self, fixes: impl IntoIterator<Item = Fix>) -> Self {
+        self.fixes = fixes.into_iter().collect();
         self
     }
 
@@ -141,7 +149,8 @@ impl RenderOnce for NoticeList {
                                 .typeset(density.small)
                                 .text_color(colors.text_muted)
                                 .child(detail)
-                        })),
+                        }))
+                        .children(row.fixes),
                 )
                 .child(
                     div()

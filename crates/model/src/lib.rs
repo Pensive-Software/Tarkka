@@ -64,7 +64,7 @@ pub use language_server::{
     ServerProvider, SessionFile, Stamped, Started, Starting,
 };
 pub use load::Load;
-pub use notice::{FixtureGap, Notice, Origin, Severity};
+pub use notice::{Detail, Fix, FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{

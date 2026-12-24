@@ -29,6 +29,7 @@ mod fade_text;
 mod file_icon;
 mod file_nav;
 mod filter_menu;
+mod fix;
 mod fold_row;
 mod folder_field;
 #[cfg(feature = "mocks")]
@@ -123,6 +124,7 @@ pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
 pub use filter_menu::{FilterChoice, FilterMenu};
+pub use fix::Fix;
 pub use fold_row::FoldRow;
 pub use folder_field::FolderField;
 #[cfg(feature = "mocks")]
@@ -225,6 +227,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         toggle::mocks(),
         select::mocks(),
         filter_menu::mocks(),
+        fix::mocks(),
         icon_picker::mocks(),
         range_slider::mocks(),
         reviews_card::mocks(),
