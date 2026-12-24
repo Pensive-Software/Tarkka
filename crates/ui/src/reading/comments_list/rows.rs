@@ -246,7 +246,10 @@ impl ReadingView {
                 window.focus(&this.focus_handle, cx);
             }));
         let row = match open {
-            true => row.open(self.comment_detail(comment, window, cx)),
+            true => {
+                let width = CommentRow::detail_width(width, window);
+                row.open(self.comment_detail(comment, width, window, cx))
+            }
             false => row,
         };
         Some(

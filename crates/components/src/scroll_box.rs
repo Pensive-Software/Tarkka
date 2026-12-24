@@ -24,7 +24,7 @@ const GROUP: &str = "scroll-box";
 const BAR_GROUP: &str = "scroll-bar";
 
 #[derive(IntoElement)]
-pub(crate) struct ScrollBox {
+pub struct ScrollBox {
     id: ElementId,
     content: AnyElement,
     background: ColorRole,

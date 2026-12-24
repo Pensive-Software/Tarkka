@@ -11,7 +11,7 @@ use model::{
 };
 
 use super::framed_on;
-use crate::{mock_window, project::ProjectView};
+use crate::{mock_window, project::ProjectView, reading::ReadingView};
 
 /// Long enough to see the whole wait.
 const SLOW_READ: Duration = Duration::from_millis(1500);
@@ -68,6 +68,14 @@ pub(super) fn mocks() -> Vec<Mock> {
             uncommitted(on_failed, window, cx)
         })
         .size(720., 690.),
+        mock_window::fixed("reading_tab", "narrow_comments", |window, cx| {
+            uncommitted(
+                |view, window, cx| on_page(view, ReadingView::show_own_comment, window, cx),
+                window,
+                cx,
+            )
+        })
+        .size(720., 690.),
     ]
 }
 
@@ -77,6 +85,15 @@ fn uncommitted(
     cx: &mut App,
 ) -> AnyView {
     framed_on(fixtures::projects(cx), TARKKA, setup, window, cx)
+}
+
+fn on_page(
+    view: &mut ProjectView,
+    then: fn(&mut ReadingView, &mut Window, &mut Context<ReadingView>),
+    window: &mut Window,
+    cx: &mut Context<ProjectView>,
+) {
+    (view.main_view).update(cx, |main_view, cx| main_view.on_page(then, window, cx));
 }
 
 /// Goes to the uncommitted file named `name`, as clicking it in the Changes panel does.

@@ -1,8 +1,12 @@
 //! Draws what's under the open comment in the list: the code it's on, and what can be done with
 //! it.
 
-use components::{Button, DiffRow, LineKind};
-use gpui::{AnyElement, App, Context, Div, TextStyle, Window, div, prelude::*};
+use std::iter;
+
+use components::{Button, ButtonRow, DiffRow, LineKind, ScrollBox};
+use gpui::{
+    AnyElement, App, Context, Div, IntoElement, Pixels, TextStyle, Window, div, prelude::*,
+};
 use model::ReviewPlace;
 use theme::{ActiveTheme, Typeset};
 
@@ -21,10 +25,11 @@ use crate::{
 };
 
 impl ReadingView {
-    /// The code the open comment is on, and what can be done with it.
+    /// The code the open comment is on, and what can be done with it, `width` wide.
     pub(super) fn comment_detail(
         &self,
         comment: &Comment,
+        width: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -56,21 +61,18 @@ impl ReadingView {
             ));
             edit.into_iter().chain([delete])
         });
-        div().child(self.comment_code(comment, window, cx)).child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(copy)
-                .children(go)
-                .child(div().flex_1())
-                .children(changes.into_iter().flatten()),
-        )
+        let buttons = ButtonRow::new(
+            width,
+            iter::once(copy).chain(go),
+            changes.into_iter().flatten(),
+        );
+        div()
+            .child(self.comment_code(comment, window, cx).mt_1p5().mb_2p5())
+            .child(buttons)
     }
 
     fn comment_code(&self, comment: &Comment, window: &Window, cx: &App) -> Div {
         let theme = cx.theme();
-        let colors = &theme.colors;
         let style = code_style(window, cx);
         let rows: Vec<AnyElement> = match &comment.thread.place {
             ReviewPlace::Outdated(diff) => diff.lines().map(outdated_line).collect(),
@@ -89,17 +91,16 @@ impl ReadingView {
                 .unwrap_or_default()
             }
         };
-        div()
-            .mt_1p5()
-            .mb_2p5()
-            .overflow_hidden()
-            .rounded(cx.density().radius_md)
-            .border_1()
-            .border_color(colors.control_outline)
+        let code = div()
+            .flex()
+            .flex_col()
             .font_family(theme.fonts.code.clone())
             .typeset(cx.density().code)
-            .text_color(colors.text)
-            .children(rows)
+            .text_color(theme.colors.text)
+            .children(rows);
+        let code = ScrollBox::new(("comment-code", comment.id), code)
+            .background(|colors| colors.surface_app);
+        div().child(code)
     }
 
     fn snippet_line(
