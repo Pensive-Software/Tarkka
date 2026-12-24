@@ -194,7 +194,14 @@ impl RenderOnce for TimelineRow {
                     .bg(colors.text_muted)
                     .into_any_element(),
             ),
-            TimelineNode::Mark(mark) => Some(mark),
+            // The line goes on behind it, and would show through a ring that isn't full.
+            TimelineNode::Mark(mark) => Some(
+                div()
+                    .rounded_full()
+                    .bg(colors.surface_panel)
+                    .child(mark)
+                    .into_any_element(),
+            ),
         };
 
         let column = div()
