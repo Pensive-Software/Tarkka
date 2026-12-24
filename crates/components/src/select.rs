@@ -130,7 +130,7 @@ impl RenderOnce for Select {
                         .into_any_element(),
                 );
             }
-            menu(rows, opened.focus, self.on_close, cx)
+            menu(rows, opened.focus, self.on_close)
         });
         let colors = &cx.theme().colors;
         let density = cx.density();

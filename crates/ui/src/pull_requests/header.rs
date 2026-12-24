@@ -1,8 +1,10 @@
 //! The line over the list: the icon and name of what shows, how much it finds, and what can be done
 //! with it.
 
-use components::{Button, ButtonStyle, Icon, IconName, IconPicker, OpensMenu as _, callback};
-use gpui::{AnyElement, App, Context, Div, div, prelude::*};
+use components::{
+    Button, ButtonStyle, FadeText, Icon, IconName, IconPicker, OpensMenu as _, callback, fade_cut,
+};
+use gpui::{AnyElement, App, Context, Div, Focusable as _, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
@@ -21,17 +23,17 @@ const SAVE_WIDTH: Dp = dp(130.);
 
 impl Page {
     /// The icon and name of what shows, how much it finds, and what can be done with it.
-    pub(super) fn header(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let finder = self.finder.read(cx);
         let colors = &cx.theme().colors;
         let density = cx.density();
         let (name, look) = finder.title(finder.place());
         let editable = (finder.entry()).is_some_and(|entry| entry.kind != Kind::Suggested);
         let (icon, name) = match editable {
-            true => (self.icon_button(look, cx), self.name_field(cx)),
+            true => (self.icon_button(look, cx), self.name_field(window, cx)),
             false => (
                 title_icon(look, cx).into_any_element(),
-                name.into_any_element(),
+                FadeText::new(name, |colors| colors.surface_app).into_any_element(),
             ),
         };
         let narrowed = match finder.entry() {
@@ -52,12 +54,15 @@ impl Page {
             .gap_y_2()
             .min_h(density.row_height)
             .mt_6()
-            .child(icon)
             .child(
                 div()
-                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(dp(10.))
+                    .max_w_full()
                     .typeset(density.heading)
                     .text_color(colors.text_strong)
+                    .child(icon)
                     .child(name),
             )
             .children(count.map(|count| {
@@ -72,8 +77,10 @@ impl Page {
             .child(
                 div()
                     .flex()
-                    .flex_none()
+                    .flex_wrap()
+                    .justify_end()
                     .gap_2()
+                    .max_w_full()
                     .ml_auto()
                     .children(self.actions(cx)),
             )
@@ -125,24 +132,29 @@ impl Page {
     }
 
     /// The name of one of the person's own filters, to type over. It's as wide as what it says.
-    fn name_field(&self, cx: &Context<Self>) -> AnyElement {
+    fn name_field(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let name = self.name.read(cx).text().clone();
         let says = match name.is_empty() {
             true => "Name this filter".into(),
             false => name,
         };
+        // While it's typed in, it scrolls to keep the cursor in sight instead.
+        let typing = self.name.focus_handle(cx).is_focused(window);
+        let width = div()
+            .relative()
+            .flex_none()
+            .whitespace_nowrap()
+            .pr_1()
+            .child(div().invisible().child(says))
+            .children((!typing).then(|| fade_cut(|colors| colors.surface_app, cx)));
         div()
             .relative()
+            .flex()
+            .min_w_0()
             .max_w(dp(360.))
-            .child(
-                div()
-                    .invisible()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .pr_1()
-                    .child(says),
-            )
+            .overflow_hidden()
             .child(div().absolute().inset_0().child(self.name.clone()))
+            .child(width)
             .into_any_element()
     }
 
@@ -161,14 +173,26 @@ impl Page {
         Some(
             div()
                 .flex()
-                .flex_none()
+                .flex_wrap()
                 .items_center()
                 .gap_2()
-                .ml_2()
+                .max_w_full()
+                .pl_2()
                 .typeset(cx.density().small)
                 .text_color(colors.text)
-                .child(warning)
-                .child(format!("Can't reach GitHub, showing the list from {from}"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .max_w_full()
+                        .child(div().flex_none().child(warning))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .child(format!("Can't reach GitHub, showing the list from {from}")),
+                        ),
+                )
                 .child(
                     Button::new("try-again", "Try again")
                         .icon(IconName::RefreshCw)
@@ -195,6 +219,12 @@ impl Page {
             div()
                 .flex_none()
                 .mr(SAVE_WIDTH)
+                // A page barely wider than the save button has nowhere clear of it.
+                .capture_any_mouse_down(|event, _, cx| {
+                    if event.click_count > 1 {
+                        cx.stop_propagation()
+                    }
+                })
                 .child(Self::act("Delete", Finder::remove, cx))
         })
     }

@@ -128,7 +128,7 @@ impl RenderOnce for IconPicker {
         let rows: Vec<_> = icons
             .chain([menu_divider(cx), swatches.into_any_element()])
             .collect();
-        menu(rows, self.focus, self.on_close, cx)
+        menu(rows, self.focus, self.on_close)
     }
 }
 

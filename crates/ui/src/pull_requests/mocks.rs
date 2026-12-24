@@ -40,6 +40,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("pull_requests", "long_filter_name", |window, cx| {
+            busy(
+                |page, _, cx| {
+                    set(page, Value::Label("From a harbor".into()), cx);
+                    set(page, Value::Folder("berths".into()), cx);
+                    set(page, Value::Size(Size { from: 3, to: 6 }), cx);
+                    page.narrow(|filter| filter.text = "Berths:".into(), cx);
+                    page.finder.update(cx, |finder, cx| finder.save(cx));
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("pull_requests", "picking_an_icon", |window, cx| {
             busy(
                 |page, window, cx| {

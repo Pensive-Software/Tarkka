@@ -313,7 +313,7 @@ impl Render for Page {
             .flex_col()
             .min_w_0()
             .bg(cx.theme().colors.surface_app)
-            .child(centered().child(self.header(cx)));
+            .child(centered().child(self.header(window, cx)));
         let page = match groups || none {
             true => page,
             false => page

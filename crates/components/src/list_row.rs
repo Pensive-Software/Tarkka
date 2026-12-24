@@ -1,5 +1,6 @@
 //! One row of a list or tree: indent guides, a disclosure arrow, a leading mark, a label and
-//! trailing content, with hover and selected states. Every level of a tree steps in by one arrow
+//! trailing content, with hover and selected states. It's drawn for a panel, whose fill a label too
+//! long for the row fades into. Every level of a tree steps in by one arrow
 //! and its gap, so a child starts one slot in from its parent.
 
 use std::rc::Rc;
@@ -10,7 +11,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, ColorRole, Density, Dp, HAIRLINE, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, Tone, callback};
+use crate::{Callback, FadeText, Icon, IconName, Tone, callback, hover::hover_state};
 
 #[derive(IntoElement)]
 pub struct ListRow {
@@ -222,7 +223,9 @@ impl ListRow {
 }
 
 impl RenderOnce for ListRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pointed = hover_state(&self.id, window, cx);
+        let hovered = self.hovered || *pointed.read(cx);
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -353,7 +356,14 @@ impl RenderOnce for ListRow {
                                 .text_color(colors.text_strong)
                                 .child(field),
                         ),
-                        None => label.child(self.label),
+                        None => label.child(FadeText::new(
+                            self.label,
+                            match (selected, hovered) {
+                                (true, _) => |colors| colors.surface_selected,
+                                (false, true) => |colors| colors.surface_hover,
+                                (false, false) => |colors| colors.surface_panel,
+                            },
+                        )),
                     }),
             )
             .children(
@@ -380,11 +390,20 @@ impl RenderOnce for ListRow {
                     handler(event.position, window, cx)
                 })
             })
-            .when_some(self.on_hover, |row, handler| {
+            .map(|row| match self.on_hover {
                 // GPUI otherwise counts a key press as the pointer leaving, which would close a
                 // tooltip the moment its own shortcut is pressed.
-                row.hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                    .on_hover(move |hovered, window, cx| handler(*hovered, window, cx))
+                Some(_) => row.hover_listener_mode(HoverListenerMode::InputModalityIndependent),
+                None => row,
+            })
+            .on_hover(move |over, window, cx| {
+                pointed.update(cx, |pointed, cx| {
+                    *pointed = *over;
+                    cx.notify();
+                });
+                if let Some(handler) = &self.on_hover {
+                    handler(*over, window, cx)
+                }
             })
     }
 }

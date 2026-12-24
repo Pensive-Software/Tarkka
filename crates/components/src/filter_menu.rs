@@ -7,8 +7,9 @@ use gpui::{AnyElement, App, ElementId, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
 use crate::{
-    Callback, Icon, IconName, ListRow, OnClick as _, Opened, callback, child_id,
-    menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, pick},
+    Callback, FadeText, Icon, IconName, ListRow, OnClick as _, Opened, callback, child_id,
+    hover::{TracksHover as _, hover_state},
+    menu::{Leading, OpensMenu as _, menu_divider, menu_row, menu_under, pick},
 };
 
 /// A value the filter can take.
@@ -101,19 +102,23 @@ impl FilterMenu {
 }
 
 impl RenderOnce for FilterMenu {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let open = self.opened.is_some();
         let menu = self.opened.map(|opened| {
-            let density = cx.density();
-            let field = (self.find).map(|field| div().mb_1().child(field).into_any_element());
+            let mark_width = ListRow::mark(cx.density()) + dp(2.);
             let choices = self.choices.into_iter().enumerate().map(|(index, choice)| {
+                let id = ElementId::from(("choice", index));
+                let pointed = hover_state(&id, window, cx);
+                let highlighted = opened.highlighted == Some(index);
+                let filled = highlighted || *pointed.read(cx);
                 let leading = if choice.chosen {
                     Leading::Check
                 } else {
                     Leading::Blank
                 };
                 let label = choice.label.clone();
-                menu_row(index, leading, opened.highlighted == Some(index), cx)
+                menu_row(id, leading, highlighted, cx)
+                    .track_hover(pointed)
                     .debug_selector(|| format!("menu-item:{label}"))
                     .pr_4()
                     .children(choice.mark.map(|mark| {
@@ -121,19 +126,26 @@ impl RenderOnce for FilterMenu {
                             .flex()
                             .flex_none()
                             .justify_center()
-                            .w(ListRow::mark(density) + dp(2.))
+                            .w(mark_width)
                             .child(mark)
                     }))
-                    .child(choice.label)
+                    .child(div().flex_1().min_w_0().child(FadeText::new(
+                        choice.label,
+                        match filled {
+                            true => |colors| colors.surface_selected,
+                            false => |colors| colors.surface_raised,
+                        },
+                    )))
                     .on_click(pick(index, &self.on_pick, &self.on_close))
                     .into_any_element()
             });
+            let choices: Vec<_> = choices.collect();
             let below = self
                 .below
                 .into_iter()
                 .flat_map(|below| [menu_divider(cx), below]);
-            let rows: Vec<_> = field.into_iter().chain(choices).chain(below).collect();
-            menu(rows, opened.focus, self.on_close, cx)
+            let rows: Vec<_> = choices.into_iter().chain(below).collect();
+            menu_under(self.find, rows, opened.focus, self.on_close)
         });
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -152,6 +164,7 @@ impl RenderOnce for FilterMenu {
             .flex_none()
             .items_center()
             .gap_1()
+            .max_w_full()
             .h(density.row_height)
             .px_2p5()
             .rounded(density.radius_md)
@@ -163,9 +176,15 @@ impl RenderOnce for FilterMenu {
                 true => colors.text_strong,
                 false => colors.text_muted,
             })
-            .child(self.value.unwrap_or(self.name))
+            .child(match self.value {
+                Some(value) => {
+                    FadeText::new(value, |colors| colors.surface_selected).into_any_element()
+                }
+                None => self.name.into_any_element(),
+            })
             .child(match set {
                 true => div()
+                    .flex_none()
                     .debug_selector(|| format!("clear:{name}"))
                     .id(clear)
                     .p_0p5()

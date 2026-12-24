@@ -40,6 +40,7 @@ impl Page {
         let finder = self.finder.read(cx);
         let search = search_field(&self.search, None, window, cx)
             .w(dp(220.))
+            .max_w_full()
             .mr_2();
         let filter = finder.filter().cloned().unwrap_or_default();
         let open = finder.open();
