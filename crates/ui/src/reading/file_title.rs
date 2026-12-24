@@ -103,7 +103,6 @@ impl ReadingView {
             .child(FileIcon::file(&name))
             .child(
                 div()
-                    .debug_selector(|| format!("file-name:{name}"))
                     .min_w_0()
                     .text_color(color)
                     .when(deleted, |name| name.line_through())
