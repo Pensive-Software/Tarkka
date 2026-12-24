@@ -1,10 +1,10 @@
 //! Buttons on one line, some at each end, that make do with the room there is: the note beside
 //! them goes first, then their shortcuts, and then they wrap.
 
-use gpui::{App, AvailableSpace, Div, Pixels, SharedString, Window, div, prelude::*, size};
+use gpui::{App, Div, Pixels, SharedString, Window, div, prelude::*};
 use theme::ActiveTheme;
 
-use crate::Button;
+use crate::{Button, natural_width};
 
 #[derive(IntoElement)]
 pub struct ButtonRow {
@@ -73,11 +73,9 @@ impl ButtonRow {
 
 impl RenderOnce for ButtonRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let on_one_line = size(AvailableSpace::MaxContent, AvailableSpace::MinContent);
-        let shows = [Shows::All, Shows::Shortcuts].into_iter().find(|shows| {
-            let mut row = self.row(*shows, cx).into_any_element();
-            row.layout_as_root(on_one_line, window, cx).width <= self.width
-        });
+        let shows = [Shows::All, Shows::Shortcuts]
+            .into_iter()
+            .find(|shows| natural_width(self.row(*shows, cx), window, cx) <= self.width);
         self.row(shows.unwrap_or(Shows::Labels), cx).w(self.width)
     }
 }

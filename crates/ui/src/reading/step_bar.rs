@@ -3,7 +3,7 @@
 
 use components::{KeyList, Step, StepBar};
 use gpui::{Action, App, Context, Pixels, SharedString, Window, div, prelude::*};
-use theme::{Density, Dp, dp};
+use theme::{ActiveTheme, Density, Dp, dp};
 
 use super::{
     Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, PageDown, PageUp, PickDown, PickMoreDown,
@@ -33,40 +33,68 @@ fn grouped(count: usize) -> String {
     text
 }
 
+/// The one `at`, counted from zero, among `all` of them, and the same in little room.
+pub(super) fn count_of(at: usize, all: usize) -> [String; 2] {
+    let (at, all) = (grouped(at + 1), grouped(all));
+    [format!("{at} of {all}"), format!("{at}/{all}")]
+}
+
+/// What the bar says, with a short way to say it where there's little room.
+pub(super) struct Along {
+    /// What the next step does.
+    pub label: SharedString,
+    pub short: &'static str,
+    pub count: [String; 2],
+    /// Whether there's a step back, and one on.
+    pub back: bool,
+    pub more: bool,
+}
+
 impl ReadingView {
+    /// What the bar says about the changes.
+    fn change_steps(&self, window: &Window, cx: &App) -> Along {
+        let next = self.next_step(window, cx);
+        let unsent = self.comments.unsent().next().is_some();
+        let (label, short): (SharedString, _) = match next {
+            Next::More { lines: 1, .. } => ("1 more line".into(), "More"),
+            Next::More { lines, .. } => (format!("{} more lines", grouped(lines)).into(), "More"),
+            Next::Change(_) => ("Next change".into(), "Next"),
+            Next::Done if unsent => ("Your comments".into(), "Comments"),
+            Next::Done => ("Last change".into(), "Last"),
+        };
+        Along {
+            label,
+            short,
+            count: match self.lines.changes.len() {
+                0 => ["No changes".into(), "0".into()],
+                changes => count_of(self.current, changes),
+            },
+            back: self.current > 0 || self.scroll_top() > Pixels::ZERO,
+            more: next != Next::Done || unsent,
+        }
+    }
+
     pub(super) fn step_bar(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (label, count, back, more) = match self.comment_steps() {
-            Some(steps) => steps,
-            None => {
-                let next = self.next_step(window, cx);
-                let unsent = self.comments.unsent().next().is_some();
-                let label: SharedString = match next {
-                    Next::More { lines: 1, .. } => "1 more line".into(),
-                    Next::More { lines, .. } => format!("{} more lines", grouped(lines)).into(),
-                    Next::Change(_) => "Next change".into(),
-                    Next::Done if unsent => "Your comments".into(),
-                    Next::Done => "Last change".into(),
-                };
-                let count = match self.lines.changes.len() {
-                    0 => "No changes".to_string(),
-                    changes => format!("{} of {}", grouped(self.current + 1), grouped(changes)),
-                };
-                let back = self.current > 0 || self.scroll_top() > Pixels::ZERO;
-                (label, count, back, next != Next::Done || unsent)
-            }
-        };
+        let along = self.comment_steps();
+        let along = along.unwrap_or_else(|| self.change_steps(window, cx));
         let keys = |action: &dyn Action| shortcut(action, cx);
-        let narrow = self.is_narrow(window);
+        let rem = window.rem_size();
+        let page = self.bounds.get().map(|bounds| bounds.size);
+        let [count, short_count] = along.count;
         let bar = StepBar::new(
             "step-bar",
-            Step::new("Back", keys(&StepBack).filter(|_| !narrow)).enabled(back),
-            Step::new(label, keys(&StepForward).filter(|_| more)).enabled(more),
+            Step::new("Back", keys(&StepBack)).enabled(along.back),
+            Step::new(along.label, keys(&StepForward).filter(|_| along.more))
+                .short(along.short)
+                .enabled(along.more),
             count,
         )
+        .short_count(short_count)
+        .room(page.map(|page| page.width - (BAR_MARGIN * 2.).to_pixels(rem)))
         .help_open(self.keys_open)
         .on_back(view_callback(cx, |this: &mut Self, window, cx| {
             this.step_back(&StepBack, window, cx)
@@ -77,6 +105,8 @@ impl ReadingView {
         .on_help(view_callback(cx, |this: &mut Self, window, cx| {
             this.show_keys(&ShowKeys, window, cx)
         }));
+        let over = room(cx.density()) + BAR_MARGIN * 2.;
+        let tallest = page.map(|page| page.height - over.to_pixels(rem));
         div()
             .absolute()
             .left_0()
@@ -87,7 +117,7 @@ impl ReadingView {
             .flex_col()
             .items_center()
             .gap_2()
-            .children(self.keys_open.then(|| self.key_list(cx)))
+            .children(self.keys_open.then(|| self.key_list(cx).tallest(tallest)))
             .child(bar)
     }
 }

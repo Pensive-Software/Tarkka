@@ -1,30 +1,54 @@
 //! The bar that steps through a list of things to read: back, what the next step does, how far
-//! along it is, and the way to every key. It always shows, with the keys that do the same.
+//! along it is, and the way to every key. It always shows, with the keys that do the same. Where
+//! there's little room the keys go first, then most of the words, but never the way to the keys.
 
-use gpui::{App, Div, ElementId, SharedString, Stateful, Window, div, prelude::*};
+use gpui::{App, Div, ElementId, Pixels, SharedString, Stateful, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Density, Dp, HAIRLINE, Shadow, Typeset, dp};
 
-use crate::{Callback, Kbd, OnClick as _, callback};
+use crate::{Callback, Kbd, OnClick as _, callback, natural_width};
 
 /// Wide enough for the longest step, so the bar stays still as its text changes. Both give way
 /// where there's no room.
 const NEXT: Dp = dp(190.);
 const COUNT: Dp = dp(124.);
+const HELP_SHORT: Dp = dp(28.);
+
+/// How much the bar shows, from the most to the least.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Shows {
+    All,
+    /// All but the key that goes back.
+    NextKey,
+    Words,
+    /// Few words, closer together.
+    Short,
+    /// Those without the count.
+    Steps,
+}
 
 /// One of the bar's steps: what it does and its keys, or grayed out when there's nowhere to go.
 pub struct Step {
     label: SharedString,
+    short: SharedString,
     keys: Option<SharedString>,
     enabled: bool,
 }
 
 impl Step {
     pub fn new(label: impl Into<SharedString>, keys: Option<SharedString>) -> Self {
+        let label = label.into();
         Self {
-            label: label.into(),
+            short: label.clone(),
+            label,
             keys,
             enabled: true,
         }
+    }
+
+    /// What it says where there's little room.
+    pub fn short(mut self, short: impl Into<SharedString>) -> Self {
+        self.short = short.into();
+        self
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
@@ -39,6 +63,8 @@ pub struct StepBar {
     back: Step,
     next: Step,
     count: SharedString,
+    short_count: SharedString,
+    room: Option<Pixels>,
     help_open: bool,
     on_back: Option<Callback<()>>,
     on_next: Option<Callback<()>>,
@@ -52,11 +78,14 @@ impl StepBar {
         next: Step,
         count: impl Into<SharedString>,
     ) -> Self {
+        let count = count.into();
         Self {
             id: id.into(),
             back,
             next,
-            count: count.into(),
+            short_count: count.clone(),
+            count,
+            room: None,
             help_open: false,
             on_back: None,
             on_next: None,
@@ -66,6 +95,18 @@ impl StepBar {
 
     pub fn height(density: &Density) -> Dp {
         density.row_height + dp(6.)
+    }
+
+    /// How far along it is, where there's little room.
+    pub fn short_count(mut self, count: impl Into<SharedString>) -> Self {
+        self.short_count = count.into();
+        self
+    }
+
+    /// The most room there is for it, which it shows less to fit in.
+    pub fn room(mut self, room: Option<Pixels>) -> Self {
+        self.room = room;
+        self
     }
 
     /// Whether the list of keys its question mark opens is showing.
@@ -90,10 +131,12 @@ impl StepBar {
     }
 }
 
-impl RenderOnce for StepBar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+impl StepBar {
+    /// The bar with what it `shows`. It's `steady` when its width doesn't follow from its words.
+    fn bar(&self, shows: Shows, steady: bool, cx: &App) -> Stateful<Div> {
         let colors = &cx.theme().colors;
         let density = cx.density();
+        let short = shows >= Shows::Short;
         let part = |part: &'static str| -> Stateful<Div> {
             div()
                 .id(part)
@@ -103,23 +146,28 @@ impl RenderOnce for StepBar {
                 .justify_center()
                 .gap_2()
                 .h_full()
-                .px_3()
+                .when_else(short, |part| part.px_1p5(), |part| part.px_3())
         };
-        let clicks = |part: Stateful<Div>, handler: Option<Callback<()>>| {
+        let clicks = |part: Stateful<Div>, handler: &Option<Callback<()>>| {
             part.hover(|part| part.bg(colors.surface_hover))
-                .on_click_callback(handler)
+                .on_click_callback(handler.clone())
         };
-        let step = |id, step: Step, handler| {
+        let step = |id, step: &Step, keys: bool, handler| {
             let color: ColorRole = match step.enabled {
                 true => |colors| colors.text_strong,
                 false => |colors| colors.text_faint,
             };
-            let label = step.label.clone();
+            let label = match short {
+                true => step.short.clone(),
+                false => step.label.clone(),
+            };
+            let keys = step.keys.clone().filter(|_| keys);
+            let name = step.label.clone();
             part(id)
-                .debug_selector(move || format!("{id}:{label}"))
+                .debug_selector(move || format!("{id}:{name}"))
                 .text_color(color(colors))
-                .child(step.label)
-                .children(step.keys.map(|keys| Kbd::new(keys).bright(step.enabled)))
+                .child(label)
+                .children(keys.map(|keys| Kbd::new(keys).bright(step.enabled)))
                 .when(step.enabled, |part| clicks(part, handler))
         };
         let line = || {
@@ -129,10 +177,14 @@ impl RenderOnce for StepBar {
                 .h(Self::height(density) / 2.)
                 .bg(colors.border)
         };
+        let count = match short {
+            true => self.short_count.clone(),
+            false => self.count.clone(),
+        };
         let radius = density.radius_lg;
         let inner = radius - dp(1.);
         div()
-            .id(self.id)
+            .id(self.id.clone())
             .flex()
             .flex_none()
             .max_w_full()
@@ -147,32 +199,45 @@ impl RenderOnce for StepBar {
             .whitespace_nowrap()
             // The code under it doesn't take its clicks.
             .occlude()
-            .child(step("back", self.back, self.on_back).rounded_l(inner))
+            .child(step("back", &self.back, shows == Shows::All, &self.on_back).rounded_l(inner))
             .child(line())
             .child(
-                step("next", self.next, self.on_next)
-                    .w(NEXT)
-                    .flex_shrink(1.),
+                step("next", &self.next, shows <= Shows::NextKey, &self.on_next)
+                    .when(steady, |next| next.w(NEXT).flex_shrink(1.)),
             )
             .child(line())
+            .when(shows != Shows::Steps, |bar| {
+                let count = part("count").text_color(colors.text).child(count);
+                bar.child(count.when(steady, |count| count.w(COUNT).flex_shrink(1.)))
+                    .child(line())
+            })
             .child(
-                part("count")
-                    .w(COUNT)
-                    .flex_shrink(1.)
-                    .text_color(colors.text)
-                    .child(self.count),
-            )
-            .child(line())
-            .child(
-                clicks(part("help"), self.on_help)
+                clicks(part("help"), &self.on_help)
                     .debug_selector(|| "step-help".into())
-                    .w(Self::height(density))
+                    .w(if short {
+                        HELP_SHORT
+                    } else {
+                        Self::height(density)
+                    })
                     .px_0()
                     .rounded_r(inner)
                     .when(self.help_open, |help| help.bg(colors.surface_selected))
                     .text_color(colors.text)
                     .child("?"),
             )
+    }
+}
+
+impl RenderOnce for StepBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shows = match self.room {
+            None => Shows::All,
+            Some(room) => [Shows::All, Shows::NextKey, Shows::Words, Shows::Short]
+                .into_iter()
+                .find(|shows| natural_width(self.bar(*shows, false, cx), window, cx) <= room)
+                .unwrap_or(Shows::Steps),
+        };
+        self.bar(shows, shows < Shows::Short, cx)
     }
 }
 

@@ -201,6 +201,17 @@ pub fn height_at(
     element.layout_as_root(space, window, cx).height
 }
 
+/// How wide `element` is with everything on one line. Only for while a view draws.
+pub(crate) fn natural_width(
+    element: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let space = size(AvailableSpace::MaxContent, AvailableSpace::MinContent);
+    let mut element = element.into_any_element();
+    element.layout_as_root(space, window, cx).width
+}
+
 /// An id for a part of the element with `id`, such as its kept state or one of its animations.
 pub(crate) fn child_id(id: &ElementId, part: impl Into<SharedString>) -> ElementId {
     ElementId::NamedChild(Arc::new(id.clone()), part.into())

@@ -13,6 +13,7 @@ use super::{
     GoToLines, ReadingView, ToggleIncluded,
     comments::{Comment, CommentId},
     picking::{Pick, PickedBy},
+    step_bar::{Along, count_of},
 };
 use components::SmoothScroll;
 
@@ -209,9 +210,8 @@ impl ReadingView {
         }
     }
 
-    /// While the list is open, what the step bar says: what the next step does, how far along the
-    /// comments it is, and whether there's a step back and one on.
-    pub(super) fn comment_steps(&self) -> Option<(SharedString, String, bool, bool)> {
+    /// While the list is open, what the step bar says.
+    pub(super) fn comment_steps(&self) -> Option<Along> {
         if !self.comment_list.is_open() {
             return None;
         }
@@ -220,17 +220,22 @@ impl ReadingView {
         let here = ids.iter().position(|id| chosen == Some(*id));
         let next = here.map_or(0, |here| here + 1);
         let more = next < ids.len();
-        let label = match (ids.is_empty(), more, here) {
-            (true, ..) => "No comments",
-            (_, false, _) => "Last comment",
-            (_, true, None) => "First comment",
-            (_, true, Some(_)) => "Next comment",
+        let (label, short) = match (ids.is_empty(), more, here) {
+            (true, ..) => ("No comments", "None"),
+            (_, false, _) => ("Last comment", "Last"),
+            (_, true, None) => ("First comment", "First"),
+            (_, true, Some(_)) => ("Next comment", "Next"),
         };
-        let count = match here {
-            Some(here) => format!("{} of {}", here + 1, ids.len()),
-            None => format!("{} in all", ids.len()),
-        };
-        Some((label.into(), count, true, more))
+        Some(Along {
+            label: label.into(),
+            short,
+            count: match here {
+                Some(here) => count_of(here, ids.len()),
+                None => [format!("{} in all", ids.len()), ids.len().to_string()],
+            },
+            back: true,
+            more,
+        })
     }
 
     /// Opens a comment in the list and brings its lines into view beside it.

@@ -22,6 +22,13 @@ pub(super) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading_tab", "partly_staged", |window, cx| {
             uncommitted(|_, _, _| {}, window, cx)
         }),
+        mock_window::mock("reading_tab", "keys", |window, cx| {
+            uncommitted(
+                |view, window, cx| on_page(view, ReadingView::open_keys, window, cx),
+                window,
+                cx,
+            )
+        }),
         // With a comment, which can't be sent from here.
         mock_window::fixed("reading_tab", "commented", |window, cx| {
             uncommitted(
