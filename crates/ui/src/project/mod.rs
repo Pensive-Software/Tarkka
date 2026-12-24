@@ -36,7 +36,12 @@ use self::{
     rail::{PanelRail, RailEvent},
     shown_worktree::ShownWorktree,
 };
-use crate::{control_notice::ControlNotice, editor::Mode, key_binding, rail_gear::GearClicked};
+use crate::{
+    control_notice::ControlNotice,
+    editor::{ConflictStep, Mode},
+    key_binding,
+    rail_gear::GearClicked,
+};
 
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -130,6 +135,8 @@ pub enum Control {
     Abort,
     /// Continues a rebase too, while one is left to finish.
     Commit,
+    /// The ring that stages every uncommitted file.
+    StageAll,
     Stash,
     /// The Stashed row's Pop, where what's done to any stash reports.
     Stashed(StashVerb),
@@ -146,6 +153,7 @@ impl Control {
             Control::Push => "Push",
             Control::Abort => "Abort",
             Control::Commit => "Commit",
+            Control::StageAll => "Stage all",
             Control::Stash => "Stash",
             Control::Stashed(verb) => verb.name(),
             Control::NewFile => "New file",
@@ -430,6 +438,9 @@ impl ProjectView {
         match event {
             ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
                 main_view.show_change(key.clone(), *symbol, cx)
+            }),
+            ChangesEvent::MarkersLeft(path) => (self.main_view).update(cx, |main_view, cx| {
+                main_view.open_conflicts(path.clone(), ConflictStep::Next, cx)
             }),
             ChangesEvent::CommitOpened(sha) => (self.main_view).update(cx, |main_view, cx| {
                 main_view.open_page(&Source::Commit(sha.clone()), cx);

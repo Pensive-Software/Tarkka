@@ -242,7 +242,7 @@ async fn an_untrusted_repository_is_read_but_never_changed(cx: &mut TestAppConte
     let before = staging(cx);
 
     let commit = projects.update(cx, |projects, cx| {
-        projects.set_all_staged(&root, true, cx);
+        projects.set_all_staged(&root, true, cx).detach();
         projects.commit(&root, "Untrusted".into(), cx)
     });
     let error = commit.await.unwrap_err();

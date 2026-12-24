@@ -169,6 +169,11 @@ pub fn stray_markers(text: &Rope) -> Vec<usize> {
         .collect()
 }
 
+/// Whether `text` has a conflict or a marker left behind by one.
+pub(crate) fn has_markers(text: &Rope) -> bool {
+    !conflicts(text).is_empty() || !stray_markers(text).is_empty()
+}
+
 /// `text` with each conflict replaced by its `side`'s lines, as taking that side everywhere
 /// leaves it.
 pub fn taking(text: &Rope, side: ConflictSide) -> String {

@@ -272,19 +272,27 @@ impl MainView {
             return;
         };
         match self.conflicted_file(&selected.path, step, cx) {
-            Some(path) => {
-                let key = FileKey {
-                    source: Source::Uncommitted,
-                    path,
-                };
-                self.half.entering_conflicts = Some((key.clone(), step));
-                self.select(key, None, cx);
-            }
+            Some(path) => self.open_conflicts(path, step, cx),
             None => self
                 .half
                 .editor
                 .update(cx, |editor, cx| editor.enter_conflicts(step, cx)),
         }
+    }
+
+    /// Shows the uncommitted file at `path` at its first conflict, or its last when stepping back.
+    pub(in crate::project) fn open_conflicts(
+        &mut self,
+        path: PathBuf,
+        step: ConflictStep,
+        cx: &mut Context<Self>,
+    ) {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path,
+        };
+        self.half.entering_conflicts = Some((key.clone(), step));
+        self.select(key, None, cx);
     }
 
     pub(in crate::project) fn select_uncommitted_path(
@@ -351,7 +359,7 @@ impl MainView {
     fn stage(&mut self, path: &Path, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
-            projects.set_staged(&worktree, path, true, cx)
+            projects.mark_resolved(&worktree, path, cx)
         });
     }
 }

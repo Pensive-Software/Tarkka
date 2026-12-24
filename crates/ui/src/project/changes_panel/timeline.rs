@@ -11,7 +11,9 @@ use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
     SharedString, Window, div, list, prelude::*, px,
 };
-use model::{Amended, Changes, Commit, Discarded, FileKey, Source, Staging, short_sha};
+use model::{
+    Amended, Changes, Commit, Discarded, FileKey, Source, Staging, short_sha, skipped_conflicted,
+};
 use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
@@ -21,7 +23,10 @@ use super::{
     menu::ChangesMenu,
 };
 use crate::{
-    list_splice::splice_keyed, popover, project::FileLayout, view_callback, view_callback_with,
+    list_splice::splice_keyed,
+    popover,
+    project::{Control, FileLayout},
+    view_callback, view_callback_with,
 };
 
 /// How far past the panel the timeline lays out rows, so scrolling doesn't show gaps.
@@ -117,6 +122,8 @@ impl ChangesPanel {
         self.set_all_staged(!all, cx);
     }
 
+    /// Stages or unstages everything. Conflicted files that still have markers aren't staged, and
+    /// the ring says which.
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
         let trusted = self
             .worktree
@@ -125,9 +132,18 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        self.worktree.projects.update(cx, |projects, cx| {
+        let left = self.worktree.projects.update(cx, |projects, cx| {
             projects.set_all_staged(&worktree, staged, cx)
         });
+        cx.spawn(async move |this, cx| {
+            if let Some(skipped) = skipped_conflicted(&left.await) {
+                this.update(cx, |this, cx| {
+                    this.show_notice(Control::StageAll, skipped, cx)
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Lays out the timeline's rows again when what they show changed, and tells the list which
@@ -251,8 +267,6 @@ impl ChangesPanel {
     }
 
     fn uncommitted(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
         let total = changes.uncommitted.len();
         let fill = match changes.staging() {
             Staging::Unstaged => RingFill::Empty,
@@ -269,6 +283,11 @@ impl ChangesPanel {
         } else {
             ring
         };
+        let ring = self
+            .with_notice(Control::StageAll, ring, cx)
+            .into_any_element();
+        let colors = &cx.theme().colors;
+        let density = cx.density();
         let open = self.uncommitted_open;
         let layout = FileLayout::VARIANTS
             .iter()
@@ -277,7 +296,7 @@ impl ChangesPanel {
             .items_center()
             .h(density.row_height + dp(8.))
             .below(TimelineLine::Dashed)
-            .node(TimelineNode::Mark(ring.into_any_element()))
+            .node(TimelineNode::Mark(ring))
             .child(
                 // What doesn't fit wraps to a line the row clips, the word files first and then the
                 // count. Only then does the name shorten.

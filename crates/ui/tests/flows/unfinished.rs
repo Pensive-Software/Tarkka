@@ -1,7 +1,10 @@
 use std::path::Path;
 
 use gpui::TestAppContext;
-use model::fixtures::{self, FakeGit, HARBOR, HARBOR_ROOT};
+use model::{
+    GitBackend as _,
+    fixtures::{self, FakeGit, HARBOR, HARBOR_ROOT},
+};
 
 use crate::driver::{App, Area, Key, Window};
 
@@ -21,6 +24,19 @@ fn rebasing(cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::on_git(git, cx);
     let window = app.open_changes(HARBOR);
     (app, window)
+}
+
+/// Has another program take the markers out of each conflicted file.
+fn settle_outside(app: &mut App, window: &mut Window) {
+    let changes = app.changes(HARBOR_ROOT);
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        for file in changes.uncommitted.iter().filter(|it| it.is_conflicted()) {
+            git.write_file(Path::new(HARBOR_ROOT), &file.path, "// Settled\n")
+                .unwrap();
+        }
+    });
+    window.activate();
 }
 
 fn ended(app: &App) -> bool {
@@ -59,13 +75,14 @@ fn abort_ends_a_rebase_too_and_the_title_bar_says_so(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_commit_button_continues_a_rebase_once_its_conflicts_are_settled(cx: &mut TestAppContext) {
-    let (app, mut window) = rebasing(cx);
+    let (mut app, mut window) = rebasing(cx);
     assert!(!app.changes(HARBOR_ROOT).can_continue_rebase());
     assert!(window.focus_is_in(Area::Project));
     window.press(Key::Commit);
     assert!(window.shows("notice-tooltip:Resolve the conflicts first"));
     assert!(app.changes(HARBOR_ROOT).rebasing().is_some());
 
+    settle_outside(&mut app, &mut window);
     // Staging each conflicted file marks it resolved.
     window.click("ring:stage-all");
     assert!(app.changes(HARBOR_ROOT).can_continue_rebase());
@@ -99,7 +116,8 @@ fn a_merge_left_to_finish_offers_neither_amend_nor_undo(cx: &mut TestAppContext)
 /// Undoing a merge commit and committing again would make an ordinary commit.
 #[gpui::test]
 fn a_merge_commit_offers_amend_but_not_undo(cx: &mut TestAppContext) {
-    let (app, mut window) = merging(cx);
+    let (mut app, mut window) = merging(cx);
+    settle_outside(&mut app, &mut window);
     window.click("ring:stage-all");
     window.click("input:Commit message");
     window.press(Key::SelectAll);

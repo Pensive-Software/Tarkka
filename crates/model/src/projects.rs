@@ -33,7 +33,7 @@ pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
 pub use shared::PROJECT_THEMES;
 pub use trust::{Trust, TrustedRepositories};
-pub use writes::{stash_conflicted, stopped_on_conflicts};
+pub use writes::{skipped_conflicted, stash_conflicted, stopped_on_conflicts};
 
 use crate::{
     Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, RecentProject,

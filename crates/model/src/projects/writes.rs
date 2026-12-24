@@ -13,7 +13,7 @@ use gpui::{Context, SharedString, Task};
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
     Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts, Reconcile,
-    Restore, Restored, Severity,
+    Restore, Restored, Rope, Severity, Version, conflict::has_markers,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -38,18 +38,27 @@ impl Projects {
     /// Stages all of the uncommitted file at `path`, or unstages it. The cached changes show it
     /// at once. Then Git's index is written, after any write before it, and the changes are read
     /// again, so they end up as Git has them even when the write fails.
+    ///
+    /// Staging is how Git records a conflict as settled, so a conflicted file is read first, and
+    /// one that still has markers on disk is left alone. Returns the path of each file left alone.
+    /// Only [`Self::mark_resolved`] stages one as it is.
     pub fn set_staged(
         &mut self,
         worktree: &Path,
         path: &Path,
         staged: bool,
         cx: &mut Context<Self>,
-    ) {
-        self.write_staging(worktree, &[path.to_path_buf()], staged, cx);
+    ) -> Task<Vec<PathBuf>> {
+        self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
     }
 
     /// [`Self::set_staged`] for every uncommitted file.
-    pub fn set_all_staged(&mut self, worktree: &Path, staged: bool, cx: &mut Context<Self>) {
+    pub fn set_all_staged(
+        &mut self,
+        worktree: &Path,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<PathBuf>> {
         let paths = self.changes(worktree, cx).map_or_else(Vec::new, |changes| {
             changes
                 .uncommitted
@@ -57,7 +66,71 @@ impl Projects {
                 .map(|file| file.path.clone())
                 .collect()
         });
-        self.write_staging(worktree, &paths, staged, cx);
+        self.stage_settled(worktree, paths, staged, cx)
+    }
+
+    /// Stages the conflicted file at `path` whatever is in it, which records its conflicts as
+    /// settled. The caller has checked it for markers.
+    pub fn mark_resolved(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
+        self.write_staging(worktree, &[path.to_path_buf()], true, cx);
+    }
+
+    /// Stages `paths` but for the conflicted files among them that still have markers on disk,
+    /// which it returns, or unstages them all. A conflicted file that can't be read is reported
+    /// and not staged.
+    fn stage_settled(
+        &mut self,
+        worktree: &Path,
+        paths: Vec<PathBuf>,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) -> Task<Vec<PathBuf>> {
+        let changes = self.changes(worktree, cx);
+        let (conflicted, others): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
+            let file = changes.and_then(|changes| changes.file(path));
+            staged && file.is_some_and(FileChange::is_conflicted)
+        });
+        if !others.is_empty() {
+            self.write_staging(worktree, &others, staged, cx);
+        }
+        if conflicted.is_empty() {
+            return Task::ready(Vec::new());
+        }
+        let read = self.call_git(
+            worktree,
+            "Couldn't stage",
+            move |git, worktree, _| {
+                let (mut marked, mut settled) = (Vec::new(), Vec::new());
+                for path in conflicted {
+                    match git.read_file(worktree, &path)? {
+                        Version::Text(text) if has_markers(&Rope::from_str(&text)) => {
+                            marked.push(path)
+                        }
+                        _ => settled.push(path),
+                    }
+                }
+                Ok((marked, settled))
+            },
+            cx,
+        );
+        let worktree = worktree.to_path_buf();
+        let (done, left) = oneshot::channel();
+        // Detached, so a caller that lets go of the answer still stages the settled ones.
+        cx.spawn(async move |this, cx| {
+            let Ok((marked, settled)) = read.await else {
+                return;
+            };
+            if !settled.is_empty() {
+                this.update(cx, |this, cx| {
+                    this.write_staging(&worktree, &settled, true, cx)
+                })
+                .ok();
+            }
+            done.send(marked).ok();
+        })
+        .detach();
+        cx.background_executor()
+            .spawn(async move { left.await.unwrap_or_default() })
     }
 
     fn write_staging(
@@ -574,9 +647,33 @@ pub fn stash_conflicted(restore: Restore) -> Notice {
     }
 }
 
+/// The warning that staging everything left alone the conflicted files at `paths`, if there are
+/// any.
+pub fn skipped_conflicted(paths: &[PathBuf]) -> Option<Notice> {
+    let title = match paths.len() {
+        0 => return None,
+        1 => "Skipped a conflicted file".into(),
+        count => format!("Skipped {count} conflicted files").into(),
+    };
+    let names = paths.iter().filter_map(|path| path.file_name());
+    let names = listed(names.map(|name| name.to_string_lossy()));
+    Some(Notice {
+        severity: Severity::Warning,
+        origin: Origin::Git,
+        title,
+        detail: Some(format!("Conflict markers are left in {names}").into()),
+    })
+}
+
 /// The names of the first two `files`, and how many more there are.
 pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> String {
-    let names: Vec<_> = files.into_iter().map(FileChange::name).collect();
+    listed(files.into_iter().map(FileChange::name))
+}
+
+/// The first two `names`, and how many more there are.
+fn listed(names: impl Iterator<Item = impl AsRef<str>>) -> String {
+    let names: Vec<_> = names.collect();
+    let names: Vec<_> = names.iter().map(AsRef::as_ref).collect();
     match &names[..] {
         [first, second, more @ ..] if !more.is_empty() => {
             format!("{first}, {second} and {} more", more.len())
