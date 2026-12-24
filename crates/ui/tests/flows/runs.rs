@@ -1,7 +1,10 @@
 use std::time::Duration;
 
 use gpui::TestAppContext;
-use model::fixtures::TARKKA;
+use model::{
+    PROJECT_FILE,
+    fixtures::{TARKKA, TARKKA_ROOT},
+};
 
 use crate::driver::{App, Area, Key, Window};
 
@@ -56,6 +59,49 @@ fn edit_in_the_run_picker_opens_settings_on_run(cx: &mut TestAppContext) {
     window.wait(Duration::from_millis(480));
     assert!(window.shows("settings-page"));
     assert!(window.shows("local-runs"));
+}
+
+/// Opens the row at `index` of the project's configurations in Settings, under Run. The sample has
+/// three, then the empty row that adds one.
+fn open_row(window: &mut Window, index: usize) {
+    window.press(Key::OpenSettings);
+    window.click("rail:Run");
+    window.click(&format!("run-row-{index}"));
+}
+
+#[gpui::test]
+fn tab_goes_from_a_new_configurations_name_to_its_command(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open(TARKKA);
+    open_row(&mut window, 3);
+    window.type_text("trace");
+    window.press(Key::NextField);
+    window.type_text("cargo trace");
+    window.press(Key::Confirm);
+    let saved = app.file(TARKKA_ROOT, PROJECT_FILE);
+    assert!(
+        saved.contains("name = \"trace\"\ncommand = \"cargo trace\""),
+        "{saved}"
+    );
+}
+
+#[gpui::test]
+fn shift_tab_goes_back_to_the_name_of_a_configuration_being_edited(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open(TARKKA);
+    open_row(&mut window, 1);
+    window.press(Key::NextField);
+    window.press(Key::SelectAll);
+    window.type_text("cargo demo");
+    window.press(Key::PreviousField);
+    window.press(Key::SelectAll);
+    window.type_text("samples");
+    window.press(Key::Confirm);
+    let saved = app.file(TARKKA_ROOT, PROJECT_FILE);
+    assert!(
+        saved.contains("name = \"samples\"\ncommand = \"cargo demo\""),
+        "{saved}"
+    );
 }
 
 #[gpui::test]

@@ -23,6 +23,10 @@ pub enum Key {
     Backspace,
     Delete,
     NextTab,
+    /// In a form, the next field.
+    NextField,
+    /// In a form, the field before.
+    PreviousField,
     /// In a project, the Files panel's filter.
     FilterFiles,
     /// In the palette, a branch named after what's typed.
@@ -76,6 +80,8 @@ impl Key {
             Key::Backspace => "backspace",
             Key::Delete => "delete",
             Key::NextTab => "tab",
+            Key::NextField => "tab",
+            Key::PreviousField => "shift-tab",
             Key::FilterFiles => "secondary-p",
             Key::CreateBranch => "secondary-n",
             Key::ConfirmSecondary => "secondary-enter",

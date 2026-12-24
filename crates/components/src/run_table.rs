@@ -130,7 +130,7 @@ impl RenderOnce for RunTable {
             .text_color(colors.text_faint)
             .child(div().flex_none().w(dp(NAME_WIDTH)).child("Name"))
             .child(div().flex_1().child("Command"));
-        let field = |field: RunField, code_font: bool| {
+        let field = |field: RunField| {
             div()
                 .flex()
                 .items_center()
@@ -148,22 +148,21 @@ impl RenderOnce for RunTable {
                 })
                 .bg(colors.surface_app)
                 .text_color(colors.text_strong)
-                .when(code_font, |field| {
-                    field.font_family(code.clone()).typeset(density.small)
-                })
+                .font_family(code.clone())
+                .typeset(density.small)
                 .child(field.input)
         };
         let saved = |name: SharedString, command: SharedString| {
             line()
                 .min_h(dp(ROW_HEIGHT))
+                .font_family(code.clone())
+                .typeset(density.small)
                 .child(div().flex_none().w(dp(NAME_WIDTH)).truncate().child(name))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .font_family(code.clone())
-                        .typeset(density.small)
                         .text_color(colors.text_muted)
                         .child(command),
                 )
@@ -227,15 +226,11 @@ impl RenderOnce for RunTable {
                     .child(action),
                 RunRow::Draft => line()
                     .min_h(dp(ROW_HEIGHT))
+                    .font_family(code.clone())
+                    .typeset(density.small)
                     .text_color(colors.text_disabled)
                     .child(div().flex_none().w(dp(NAME_WIDTH)).child("Name"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_family(code.clone())
-                            .typeset(density.small)
-                            .child("Command to run"),
-                    ),
+                    .child(div().flex_1().child("Command to run")),
                 RunRow::Open {
                     name,
                     command,
@@ -254,13 +249,8 @@ impl RenderOnce for RunTable {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(dp(NAME_WIDTH + 6.))
-                                    .child(field(name, false)),
-                            )
-                            .child(div().flex_1().min_w_0().child(field(command, true))),
+                            .child(div().flex_none().w(dp(NAME_WIDTH + 6.)).child(field(name)))
+                            .child(div().flex_1().min_w_0().child(field(command))),
                     )
                     .child(
                         div()
