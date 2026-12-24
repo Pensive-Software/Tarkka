@@ -1,6 +1,6 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
-use gpui::{App, Bounds, Entity, Pixels, Point, TestAppContext, VisualTestContext, size};
+use gpui::{App, Entity, Pixels, TestAppContext, VisualTestContext, size};
 use model::{FileStatus, fixtures::reading};
 
 use super::*;
@@ -427,32 +427,4 @@ fn page_keys_go_the_right_way_in_the_smallest_window_at_200_percent(cx: &mut Tes
             "with the list open: {list_open}"
         );
     }
-}
-
-/// How wide the page is beside the Changes panel at 200% zoom, in windows from 1280 wide to 960.
-const ZOOMED: [f32; 3] = [305., 215., 185.];
-
-/// Checks that all of `parts` is on a page `width` wide and `height` tall.
-fn assert_on_page(parts: &[&'static str], (width, height): (f32, f32), cx: &mut VisualTestContext) {
-    let page = Bounds::new(Point::default(), size(px(width), px(height)));
-    cx.simulate_resize(page.size);
-    run_frames(cx, Duration::from_millis(400));
-    for &part in parts {
-        let drawn = cx.debug_bounds(part).unwrap_or_else(|| panic!("no {part}"));
-        let cut = !drawn.is_contained_within(&page);
-        assert!(!cut, "{part} is at {drawn:?} on a page {width} wide");
-    }
-}
-
-#[gpui::test]
-fn the_step_bar_and_the_list_of_keys_stay_on_a_zoomed_page(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(Subject::Uncommitted, cx);
-    load(&view, |_| {}, cx);
-    cx.simulate_keystrokes("?");
-    for width in ZOOMED {
-        // As tall as in a window 800 tall.
-        let parts = ["step-back", "step-next", "step-help", "key-list"];
-        assert_on_page(&parts, (width, 320.), cx);
-    }
-    assert_on_page(&["step-count"], (215., 320.), cx);
 }

@@ -140,7 +140,6 @@ impl StepBar {
         let part = |part: &'static str| -> Stateful<Div> {
             div()
                 .id(part)
-                .debug_selector(move || format!("step-{part}"))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -163,7 +162,9 @@ impl StepBar {
                 false => step.label.clone(),
             };
             let keys = step.keys.clone().filter(|_| keys);
+            let name = step.label.clone();
             part(id)
+                .debug_selector(move || format!("{id}:{name}"))
                 .text_color(color(colors))
                 .child(label)
                 .children(keys.map(|keys| Kbd::new(keys).bright(step.enabled)))
@@ -212,6 +213,7 @@ impl StepBar {
             })
             .child(
                 clicks(part("help"), &self.on_help)
+                    .debug_selector(|| "step-help".into())
                     .w(if short {
                         HELP_SHORT
                     } else {
