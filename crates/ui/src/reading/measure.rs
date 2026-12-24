@@ -140,7 +140,8 @@ impl ReadingView {
         let header = header_height(density).to_pixels(rem);
         let fold = FoldRow::height(density).to_pixels(rem);
         let line = density.code.line_height.to_pixels(rem);
-        let blocked = blocked::height(density).to_pixels(rem);
+        let blocked =
+            blocked::height(density, self.is_under(blocked::ONE_LINE, window)).to_pixels(rem);
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
             RowKind::Note(why) if why.blocks() => blocked,
@@ -177,7 +178,7 @@ impl ReadingView {
         self.is_under(TIGHT, window)
     }
 
-    fn is_under(&self, width: Dp, window: &Window) -> bool {
+    pub(super) fn is_under(&self, width: Dp, window: &Window) -> bool {
         let bounds = self.bounds.get();
         bounds.is_some_and(|bounds| bounds.size.width < width.to_pixels(window.rem_size()))
     }

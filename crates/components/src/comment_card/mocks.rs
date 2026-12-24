@@ -34,14 +34,15 @@ const WIDTH: Dp = dp(860.);
 struct Sample {
     id: &'static str,
     said: Vec<Said>,
+    width: Dp,
     with: fn(CommentCard) -> CommentCard,
 }
 
 impl RenderOnce for Sample {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
-        let width = WIDTH.to_pixels(window.rem_size());
+        let width = self.width.to_pixels(window.rem_size());
         let card = CommentCard::new(self.id, self.said, width);
-        div().w(WIDTH).child((self.with)(card))
+        div().w(self.width).child((self.with)(card))
     }
 }
 
@@ -50,7 +51,13 @@ fn sample(
     said: Vec<Said>,
     with: fn(CommentCard) -> CommentCard,
 ) -> gpui::AnyElement {
-    Sample { id, said, with }.into_any_element()
+    Sample {
+        id,
+        said,
+        width: WIDTH,
+        with,
+    }
+    .into_any_element()
 }
 
 fn changeable(card: CommentCard) -> CommentCard {
@@ -89,11 +96,21 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             sample("not-sent", own(), |card| changeable(card).not_sent()),
                         ),
                         ("Where it can't be sent", sample("own", own(), changeable)),
+                        (
+                            "On a page 220 wide",
+                            Sample {
+                                id: "narrow",
+                                said: own(),
+                                width: dp(220.),
+                                with: |card| changeable(card).not_sent(),
+                            }
+                            .into_any_element(),
+                        ),
                     ],
                 )
                 .into_any_element()
         })
-        .size(930., 930.),
+        .size(930., 1200.),
         mock::Mock::component("comment_card", "long", || {
             let long = || said(&[("kaito", LONG), ("jonas", "Both fixed.")]);
             crate::Gallery::new("CommentCard")

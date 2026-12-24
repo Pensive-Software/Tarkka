@@ -462,16 +462,25 @@ fn page_keys_go_the_right_way_in_the_smallest_window_at_200_percent(cx: &mut Tes
 /// How wide the page is beside the Changes panel at 200% zoom, in windows from 1280 wide to 960.
 const ZOOMED: [f32; 3] = [305., 215., 185.];
 
+fn drawn(part: &'static str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    cx.debug_bounds(part).unwrap_or_else(|| panic!("no {part}"))
+}
+
+/// Checks that all of `parts` is inside `around`, which cuts off what isn't.
+fn assert_inside(parts: &[&'static str], around: Bounds<Pixels>, cx: &mut VisualTestContext) {
+    for &part in parts {
+        let part_drawn = drawn(part, cx);
+        let cut = !part_drawn.is_contained_within(&around);
+        assert!(!cut, "{part} is at {part_drawn:?}, not inside {around:?}");
+    }
+}
+
 /// Checks that all of `parts` is on a page `width` wide and `height` tall.
 fn assert_on_page(parts: &[&'static str], (width, height): (f32, f32), cx: &mut VisualTestContext) {
     let page = Bounds::new(Point::default(), size(px(width), px(height)));
     cx.simulate_resize(page.size);
     run_frames(cx, Duration::from_millis(400));
-    for &part in parts {
-        let drawn = cx.debug_bounds(part).unwrap_or_else(|| panic!("no {part}"));
-        let cut = !drawn.is_contained_within(&page);
-        assert!(!cut, "{part} is at {drawn:?} on a page {width} wide");
-    }
+    assert_inside(parts, page, cx);
 }
 
 #[gpui::test]
@@ -485,4 +494,31 @@ fn the_step_bar_and_the_list_of_keys_stay_on_a_zoomed_page(cx: &mut TestAppConte
         assert_on_page(&parts, (width, 320.), cx);
     }
     assert_on_page(&["step-count"], (215., 320.), cx);
+}
+
+#[gpui::test]
+fn the_buttons_on_the_page_stay_on_it_when_zoomed(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    load(&view, |_| {}, cx);
+    comment(cx);
+    for width in ZOOMED {
+        assert_on_page(&["comment-card"], (width, 800.), cx);
+        let card = drawn("comment-card", cx);
+        assert_inside(&["button:Edit", "button:Delete"], card, cx);
+    }
+    let id = view.read_with(cx, |view, _| view.comments.unsent().next().unwrap().id);
+    view.update(cx, |view, cx| view.delete_comment(id, cx));
+    let fail = |files: &mut Vec<ReadFile>| {
+        files[0].document = None;
+        files[0].failed = Some("fatal: unable to read 8c1f04e".into());
+    };
+    load(&view, fail, cx);
+    for width in ZOOMED {
+        assert_on_page(&["button:Try again", "toast"], (width, 800.), cx);
+        let toast = drawn("toast", cx);
+        assert_inside(&["toast-undo", "toast-close"], toast, cx);
+        let title = drawn("toast:Deleted your comment", cx);
+        let undo = drawn("toast-undo", cx);
+        assert!(title.right() <= undo.left(), "{title:?} is under {undo:?}");
+    }
 }

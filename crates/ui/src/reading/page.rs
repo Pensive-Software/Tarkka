@@ -199,7 +199,7 @@ impl ReadingView {
                 .writing_box(window, cx)
                 .unwrap_or_else(|| div().into_any_element()),
             RowKind::Note(note) => {
-                if let Some(blocked) = self.blocked_row(file, *note, current, cx) {
+                if let Some(blocked) = self.blocked_row(file, *note, current, window, cx) {
                     return blocked;
                 }
                 let theme = cx.theme();

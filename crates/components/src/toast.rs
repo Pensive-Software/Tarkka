@@ -147,6 +147,7 @@ impl RenderOnce for Toast {
                                 let title = self.title;
                                 div()
                                     .debug_selector(|| format!("toast:{title}"))
+                                    .min_w_0()
                                     .child(title)
                             })
                             .children(self.tag),

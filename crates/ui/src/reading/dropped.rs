@@ -154,7 +154,7 @@ impl ReadingView {
                 What::Comment(_) => "Deleted your comment",
             };
             let countdown = &drop.countdown;
-            Toast::new(("dropped", id), Tone::Neutral, title)
+            let toast = Toast::new(("dropped", id), Tone::Neutral, title)
                 .note(drop.place.clone())
                 .timer(UNDO_FOR, countdown.left(), countdown.running_since())
                 .action(
@@ -170,10 +170,13 @@ impl ReadingView {
                 .on_hover(view_callback_with(
                     cx,
                     move |this: &mut Self, hovered, _, cx| this.hold_drop(id, hovered, cx),
-                ))
+                ));
+            // In a row of its own, it gets narrower where there's no room for all of it.
+            div().flex().max_w_full().occlude().child(toast)
         });
         let corner = div()
             .absolute()
+            .left_3()
             .right_3()
             // Clear of the step bar, which a narrow page has under them.
             .bottom(step_bar::room(cx.density()) + dp(12.))
@@ -182,7 +185,6 @@ impl ReadingView {
             .items_end()
             .gap_2()
             .font_family(cx.theme().fonts.ui.clone())
-            .occlude()
             .children(toasts);
         Some(corner.into_any_element())
     }
