@@ -18,6 +18,10 @@ const SLOW_READ: Duration = Duration::from_millis(1500);
 
 pub(super) fn mocks() -> Vec<Mock> {
     vec![
+        // On one that's partly staged.
+        mock_window::mock("reading_tab", "partly_staged", |window, cx| {
+            uncommitted(|_, _, _| {}, window, cx)
+        }),
         // On a staged file.
         mock_window::mock("reading_tab", "staged", |window, cx| {
             uncommitted(|view, _, cx| show(view, "row.rs", cx), window, cx)
@@ -66,6 +70,21 @@ pub(super) fn mocks() -> Vec<Mock> {
         .size(720., 690.),
         mock_window::fixed("reading_tab", "narrow_file_failed", |window, cx| {
             uncommitted(on_failed, window, cx)
+        })
+        .size(720., 690.),
+        mock_window::fixed("reading_tab", "narrow_trying_again", |window, cx| {
+            uncommitted(
+                |view, window, cx| {
+                    on_failed(view, window, cx);
+                    on_page(view, ReadingView::show_trying_again, window, cx);
+                },
+                window,
+                cx,
+            )
+        })
+        .size(720., 690.),
+        mock_window::fixed("reading_tab", "narrow_long_name", |window, cx| {
+            uncommitted(on_long_name, window, cx)
         })
         .size(720., 690.),
         mock_window::fixed("reading_tab", "narrow_writing", |window, cx| {
@@ -123,7 +142,18 @@ fn read(
     cx: &mut Context<ProjectView>,
 ) {
     let files = view.worktree.changes(cx).uncommitted.clone();
-    let paths = files.iter().map(|file| file.path.clone());
+    read_files(view, files, reading, cx);
+}
+
+/// Has the page show `files` in place of the uncommitted ones they're read from, in order.
+fn read_files(
+    view: &mut ProjectView,
+    files: Vec<FileChange>,
+    reading: fn(&FileChange, Opening, &mut App) -> Task<Load<Opened>>,
+    cx: &mut Context<ProjectView>,
+) {
+    let changes = view.worktree.changes(cx);
+    let paths = changes.uncommitted.iter().map(|file| file.path.clone());
     let openings = view.worktree.projects.update(cx, |projects, cx| {
         projects.open_files(&view.worktree.path, &Source::Uncommitted, paths, cx)
     });
@@ -142,6 +172,15 @@ fn slowly(_: &FileChange, opening: Opening, cx: &mut App) -> Task<Load<Opened>> 
         wait.await;
         opening.await
     })
+}
+
+/// Gives the first file a name too long for its title.
+fn on_long_name(view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>) {
+    let mut files = view.worktree.changes(cx).uncommitted.clone();
+    files[0].path = "crates/components/src/command_palette_keyboard_navigation_and_selection_integration_tests.rs".into();
+    let reading =
+        |_: &FileChange, opening: Opening, cx: &mut App| cx.foreground_executor().spawn(opening);
+    read_files(view, files, reading, cx);
 }
 
 /// Shows row.rs, which couldn't be read.

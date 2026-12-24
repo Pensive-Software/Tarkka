@@ -13,6 +13,7 @@ use theme::DensityPreset;
 use super::{
     AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendComments, ShowKeys, StepBack,
     StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind, loading::Loading,
+    retry::Retry,
 };
 use crate::mock_window;
 
@@ -35,6 +36,15 @@ impl ReadingView {
     pub(crate) fn show_spinner(&mut self, cx: &mut Context<Self>) {
         self.loading = Loading::Slow;
         cx.notify();
+    }
+
+    /// Shows the files that failed being read again, slowly enough for a spinner.
+    pub(crate) fn show_trying_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, _, cx| {
+            view.retry = Retry::Slow;
+            cx.notify();
+        };
+        once_laid_out(cx.entity(), then, window);
     }
 
     /// Writes a comment on the first two changed lines.

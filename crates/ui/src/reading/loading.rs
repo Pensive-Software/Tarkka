@@ -75,6 +75,7 @@ impl ReadingView {
 
     /// Shows the files, or why none of the first ones could be read.
     pub(super) fn arrived(&mut self, files: Vec<ReadFile>, cx: &mut Context<Self>) {
+        self.tried_again(files.iter().any(|file| file.failed.is_some()), cx);
         if !matches!(self.loading, Loading::Done { .. }) {
             let all_failed = files.iter().all(|file| file.failed.is_some());
             let why = files.first().and_then(|file| file.failed.clone());

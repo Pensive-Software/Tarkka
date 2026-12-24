@@ -5,7 +5,7 @@ use model::{FileStatus, fixtures::reading};
 
 use super::*;
 use crate::{
-    reading::tests::read_again,
+    reading::{retry::Retry, tests::read_again},
     test_support::{click, init, px, run_frames, secondary},
 };
 
@@ -286,6 +286,38 @@ fn a_failed_file_asks_to_be_read_again_and_then_shows_its_first_change(cx: &mut 
         let first = view.lines.changes[0].rows.start;
         assert_eq!(view.picked_rows(), Some(first..=first));
     });
+}
+
+#[gpui::test]
+fn try_again_on_one_file_waits_for_an_answer_even_the_same_one(cx: &mut TestAppContext) {
+    let (view, told, cx) = page(Subject::Uncommitted, cx);
+    let fail = |files: &mut Vec<ReadFile>| {
+        files[0].document = None;
+        files[0].failed = Some("fatal: unable to read 8c1f04e".into());
+    };
+    load(&view, fail, cx);
+    let again = cx.debug_bounds("button:Try again").unwrap().center();
+    let asked = || {
+        let told = told.borrow();
+        let asks = told
+            .iter()
+            .filter(|it| matches!(it, ReadingEvent::ReadAgain));
+        asks.count()
+    };
+    click(cx, again);
+    click(cx, again);
+    assert_eq!(asked(), 1);
+    assert!(cx.debug_bounds("busy:Try again").is_none(), "not slow yet");
+    run_frames(cx, SLOW * 2);
+    assert!(cx.debug_bounds("busy:Try again").is_some());
+    click(cx, again);
+    assert_eq!(asked(), 1);
+
+    load(&view, fail, cx);
+    let failed = |view: &ReadingView, _: &App| matches!(view.retry, Retry::Failed { .. });
+    assert!(view.read_with(cx, failed));
+    click(cx, again);
+    assert_eq!(asked(), 2);
 }
 
 #[gpui::test]
