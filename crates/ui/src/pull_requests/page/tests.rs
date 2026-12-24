@@ -64,6 +64,52 @@ fn typing_in_a_menu_narrows_it_and_a_click_picks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_menu_with_no_room_leaves_its_button_in_sight_and_scrolls(cx: &mut TestAppContext) {
+    use gpui::size;
+    let (page, cx) = page(cx);
+    let rem = cx.update(|window, _| window.rem_size());
+    let last = page.read_with(cx, |page, cx| {
+        let authors = Value::choices(By::Author, page.finder.read(cx).open());
+        authors[9].clone()
+    });
+    let item: &'static str = format!("menu-item:{}", last.label()).leak();
+    // More room under the button, then more over it.
+    for height in [270., 200.] {
+        cx.simulate_resize(size(dp(480.), dp(height)).map(|side| side.to_pixels(rem)));
+        press(cx, "filter:Author");
+        let button = cx.debug_bounds("filter:Author").unwrap();
+        let menu = cx.debug_bounds("menu").unwrap();
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(menu.top() >= Pixels::ZERO && menu.bottom() <= window.height);
+        assert!(!menu.intersects(&button), "it covers its button");
+        cx.simulate_event(ScrollEvent {
+            position: menu.center(),
+            delta: ScrollDelta::Lines(point(0., -50.)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+        press(cx, item);
+        assert_eq!(filter(&page, cx).value(By::Author), Some(&last));
+        press(cx, "clear:Author");
+    }
+}
+
+#[gpui::test]
+fn a_menu_over_its_button_stays_there_while_finding_in_it(cx: &mut TestAppContext) {
+    use gpui::size;
+    let (_, cx) = page(cx);
+    let rem = cx.update(|window, _| window.rem_size());
+    cx.simulate_resize(size(dp(480.), dp(220.)).map(|side| side.to_pixels(rem)));
+    press(cx, "filter:Author");
+    cx.simulate_input("piot");
+    let button = cx.debug_bounds("filter:Author").unwrap();
+    let menu = cx.debug_bounds("menu").unwrap();
+    let room = cx.update(|window, _| window.viewport_size().height) - button.bottom();
+    assert!(menu.size.height < room, "it doesn't fit under yet");
+    assert!(menu.bottom() <= button.top(), "it moved under");
+}
+
+#[gpui::test]
 fn enter_in_a_menu_picks_the_first_it_finds(cx: &mut TestAppContext) {
     let (page, cx) = page(cx);
     press(cx, "filter:Author");

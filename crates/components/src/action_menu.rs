@@ -59,7 +59,7 @@ impl RenderOnce for ActionMenu {
             &self.on_close,
             cx,
         );
-        menu(rows, self.opened.focus, self.on_close, cx)
+        menu(rows, self.opened.focus, self.on_close)
     }
 }
 

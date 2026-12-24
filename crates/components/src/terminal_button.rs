@@ -151,7 +151,7 @@ impl TerminalButton {
             .on_click(pick(TerminalAction::New, &self.on_action, &self.on_close))
             .into_any_element(),
         );
-        menu(rows, opened.focus, self.on_close.clone(), cx).into_any_element()
+        menu(rows, opened.focus, self.on_close.clone()).into_any_element()
     }
 }
 

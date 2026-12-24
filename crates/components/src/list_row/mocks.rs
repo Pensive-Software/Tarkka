@@ -58,6 +58,18 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ],
                 )
                 .section(
+                    "A label with no room fades into the row",
+                    [("Resting, hovered and selected", {
+                        let long =
+                            |id| file(id, "too_long_for_the_row_it_is_in.rs", RingFill::Full);
+                        column(vec![
+                            long("m"),
+                            long("n").hovered(true),
+                            long("o").selected(true),
+                        ])
+                    })],
+                )
+                .section(
                     "Nested, with guides",
                     [
                         (
@@ -143,6 +155,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 1290.),
+        .size(960., 1440.),
     ]
 }

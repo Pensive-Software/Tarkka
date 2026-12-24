@@ -1,14 +1,18 @@
-//! A raised list of options that asks to close on a click outside it. A dropdown's opens under the
-//! control that owns it, with a check on the current option, and a context menu's opens at the
+//! A raised list of options that asks to close on a click outside it. A dropdown's hangs on
+//! the control that owns it, with a check on the current option, and a context menu's opens at the
 //! pointer.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, SharedString, Stateful, Window,
-    anchored, deferred, div, prelude::*,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, ScrollHandle, SharedString, Stateful,
+    Window, canvas, div, prelude::*,
 };
-use theme::{ActiveTheme, ColorRole, Dp, IconSize, Shadow, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
-use crate::{Callback, Icon, IconName, OnClick as _};
+use crate::{
+    Callback, Icon, IconName, OnClick as _,
+    fade_text::{Edge, paint_fade},
+    hanging::hanging,
+};
 
 /// The key context of a menu, which has it while it's focused. Its owner binds the keys.
 pub const MENU_CONTEXT: &str = "Menu";
@@ -62,21 +66,65 @@ pub trait OpensMenu: StatefulInteractiveElement + Styled {
 
 impl<E: StatefulInteractiveElement + Styled> OpensMenu for E {}
 
-/// The menu under its control, which must be `relative`. `on_close` runs on a click outside.
+/// The menu of the control it's a child of, which must be `relative`. Rows it has no room for
+/// scroll. `on_close` runs on a click outside.
 pub(crate) fn menu(
-    rows: impl IntoIterator<Item = AnyElement>,
+    rows: Vec<AnyElement>,
     focus: Option<FocusHandle>,
     on_close: Option<Callback<()>>,
-    cx: &App,
 ) -> impl IntoElement {
-    div().absolute().top_full().left_0().mt_1().child(
-        deferred(
-            anchored()
-                .snap_to_window()
-                .child(menu_surface(rows, focus, on_close, cx)),
-        )
-        .priority(1),
-    )
+    menu_under(None, rows, focus, on_close)
+}
+
+/// [`menu`] with `head` over its rows, which stays when they scroll.
+pub(crate) fn menu_under(
+    head: Option<AnyElement>,
+    rows: Vec<AnyElement>,
+    focus: Option<FocusHandle>,
+    on_close: Option<Callback<()>>,
+) -> impl IntoElement {
+    hanging(move |tallest, window, cx| {
+        let scroll = window
+            .use_keyed_state("menu-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        let background = cx.theme().colors.surface_raised;
+        let list = div()
+            .id("menu-rows")
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .px_1()
+            .pt_1()
+            .children(rows);
+        let more = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                // Under a pixel is only rounding.
+                let left = scroll.max_offset().y + scroll.offset().y;
+                if left >= HAIRLINE {
+                    paint_fade(bounds, Edge::Bottom, background, window);
+                }
+            },
+        );
+        surface(focus, on_close, cx)
+            .flex()
+            .flex_col()
+            .max_h(tallest)
+            .children(head.map(|head| div().flex_none().px_1().pt_1().child(head)))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .pb_1()
+                    .child(list)
+                    // Clear of the menu's rounded corners.
+                    .child(more.absolute().top_0().bottom_1().left_1().right_1()),
+            )
+            .into_any_element()
+    })
 }
 
 /// The raised box a menu's rows sit in, wherever it's placed, holding `focus` while it's open.
@@ -87,21 +135,24 @@ pub(crate) fn menu_surface(
     on_close: Option<Callback<()>>,
     cx: &App,
 ) -> Stateful<Div> {
+    surface(focus, on_close, cx).p_1().children(rows)
+}
+
+fn surface(focus: Option<FocusHandle>, on_close: Option<Callback<()>>, cx: &App) -> Stateful<Div> {
     let colors = &cx.theme().colors;
     let density = cx.density();
     div()
         .id("menu")
+        .debug_selector(|| "menu".into())
         .occlude()
         .min_w(MIN_WIDTH)
         .max_w(MAX_WIDTH)
-        .p_1()
         .rounded(density.radius_lg)
         .border_1()
         .border_color(colors.border)
         .bg(colors.surface_raised)
         .shadow(Shadow::Medium.layers(cx))
         .typeset(density.body)
-        .children(rows)
         .key_context(MENU_CONTEXT)
         .when_some(focus, |surface, focus| surface.track_focus(&focus))
         .on_mouse_down_out(move |_, window, cx| {
