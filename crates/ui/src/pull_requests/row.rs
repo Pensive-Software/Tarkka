@@ -7,8 +7,8 @@ use components::{
     StatusMark, Tooltip, fade_cut,
 };
 use gpui::{
-    Context, Div, ElementId, FontWeight, HighlightStyle, SharedString, Stateful, StyledText,
-    combine_highlights, div, prelude::*,
+    Context, Div, ElementId, FontWeight, HighlightStyle, SharedString, Stateful, StyledText, div,
+    prelude::*,
 };
 use model::{PullRequest, Verdict};
 use theme::{
@@ -78,6 +78,25 @@ fn area(title: &str) -> usize {
         Some((area, _)) if area.len() <= 24 => area.len() + 1,
         _ => 0,
     }
+}
+
+type Colored = (Range<usize>, HighlightStyle);
+
+/// `colors` with `marks` in place of them where they overlap, both in order. GPUI's own
+/// `combine_highlights` lets either of two colors win.
+fn marked(colors: impl IntoIterator<Item = Colored>, marks: Vec<Colored>) -> Vec<Colored> {
+    let mut shown = marks.clone();
+    for (range, color) in colors {
+        let mut start = range.start;
+        for (mark, _) in &marks {
+            shown.push((start..mark.start.clamp(start, range.end), color));
+            start = mark.end.clamp(start, range.end);
+        }
+        shown.push((start..range.end, color));
+    }
+    shown.retain(|(range, _)| !range.is_empty());
+    shown.sort_by_key(|(range, _)| range.start);
+    shown
 }
 
 fn mark(verdict: Verdict) -> ReviewMark {
@@ -196,11 +215,7 @@ impl Page {
     }
 
     /// Where what's searched for is in `text`.
-    fn found(
-        &self,
-        text: &str,
-        cx: &Context<Self>,
-    ) -> impl Iterator<Item = (Range<usize>, HighlightStyle)> + use<> {
+    fn found(&self, text: &str, cx: &Context<Self>) -> impl Iterator<Item = Colored> + use<> {
         let filter = self.finder.read(cx).filter();
         let found = filter.map(|filter| filter.found_in(text));
         let mark = HighlightStyle::color(cx.theme().colors.accent_fg);
@@ -241,7 +256,7 @@ impl Page {
         let muted = [(0..area, HighlightStyle::color(dimmer))];
         let muted = muted.into_iter().chain(title);
         FadeText::new(pull.title.clone(), background)
-            .highlights(combine_highlights(muted, self.found(&pull.title, cx)))
+            .highlights(marked(muted, self.found(&pull.title, cx).collect()))
     }
 
     /// The title, over who opened it and its labels.
