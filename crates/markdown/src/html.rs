@@ -1,5 +1,7 @@
 //! Splits HTML into its tags and the text between them, which is all of it that markdown uses.
 
+use pulldown_cmark::{Event, Parser};
+
 /// How much of the text after a `<` may be its tag. Otherwise text with many of them and nothing
 /// that ends one would be read over and over.
 const LONGEST_TAG: usize = 4096;
@@ -116,22 +118,34 @@ fn tag(html: &str) -> Option<(Tag<'_>, &str)> {
     Some((tag, &inside[end + 1..]))
 }
 
-/// `text` with the few named characters people write by hand in place of their names.
+/// `text` with the characters it names, such as `&mdash;`, in place of their names.
 fn unescape(text: &str) -> String {
-    const NAMES: [(&str, &str); 6] = [
-        ("&lt;", "<"),
-        ("&gt;", ">"),
-        ("&quot;", "\""),
-        ("&#39;", "'"),
-        ("&nbsp;", "\u{a0}"),
-        // Last, so it doesn't make another name.
-        ("&amp;", "&"),
-    ];
-    let mut text = text.to_string();
-    for (name, character) in NAMES {
-        if text.contains(name) {
-            text = text.replace(name, character);
+    let mut unescaped = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        unescaped.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let end = name_end(rest).unwrap_or(1);
+        // The markdown parser knows every name, and leaves what isn't one as it is.
+        for event in Parser::new(&rest[..end]) {
+            if let Event::Text(character) = event {
+                unescaped.push_str(&character);
+            }
         }
+        rest = &rest[end..];
     }
-    text
+    unescaped.push_str(rest);
+    unescaped
+}
+
+/// Where the character's name that `text` may start with ends, after its `;`.
+fn name_end(text: &str) -> Option<usize> {
+    /// Longer than any name, so text with many `&` isn't read over and over.
+    const LONGEST: usize = 40;
+    let bytes = text.as_bytes();
+    let name = bytes.iter().skip(1).take(LONGEST);
+    let length = name
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'#')
+        .count();
+    (length > 0 && bytes.get(1 + length) == Some(&b';')).then_some(length + 2)
 }

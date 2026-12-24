@@ -262,6 +262,51 @@ fn a_section_holds_the_markdown_up_to_its_end() {
 }
 
 #[test]
+fn a_sections_title_may_be_a_heading_or_paragraphs() {
+    for (summary, title) in [
+        ("<h3>a <b>b</b></h3>", "a b"),
+        ("\n  <p>a</p>\n  <p>b</p>\n", "a\nb"),
+        ("\n\n### a\n\n", "a"),
+        ("\n\na\n\n", "a"),
+    ] {
+        let markdown = format!("<details><summary>{summary}</summary>\n\nc\n\n</details>\n\nd");
+        let blocks = comment(&markdown);
+        let [
+            Block::Section {
+                summary, blocks, ..
+            },
+            after,
+        ] = blocks.as_slice()
+        else {
+            panic!("{markdown}: {blocks:#?}");
+        };
+        assert_eq!(summary.text, title, "{markdown}");
+        assert_eq!(blocks, &[paragraph("c")], "{markdown}");
+        assert_eq!(after, &paragraph("d"), "{markdown}");
+    }
+}
+
+#[test]
+fn characters_are_named_in_html_as_they_are_in_markdown() {
+    for text in [
+        "a &mdash; b &rarr; c&hellip; &copy; &#8217;&#x2019;",
+        "&lt;b&gt; &amp;lt; &amp;amp;",
+        "a&nbsp;&nbsp;b",
+        "R&D; &; &nope; &#; &a b; &",
+    ] {
+        assert_eq!(comment(&format!("<p>{text}</p>")), comment(text), "{text}");
+    }
+    let image = "<img src=\"https://a.example/?b=1&amp;c=2\" alt=\"d &mdash; e\">";
+    assert_eq!(
+        comment(image),
+        [Block::Image {
+            alt: "d — e".into(),
+            address: Some("https://a.example/?b=1&c=2".into()),
+        }]
+    );
+}
+
+#[test]
 fn html_reads_as_the_markdown_it_stands_for() {
     let html = "<p>a\n  <em>b</em></p>\n\n<!-- c\n\nd -->\n<h2>e<br>f &lt;g</h2>";
     assert_eq!(comment(html), comment("a *b*\n\n## e<br>f \\<g"));
