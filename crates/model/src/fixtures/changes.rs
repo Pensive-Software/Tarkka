@@ -386,7 +386,16 @@ fn tarkka() -> WorktreeSamples {
                 false,
                 add_projects(),
             )
-            .described("Projects are cached, so reading them never runs Git."),
+            .described(
+                "Projects are cached, so reading them never runs Git. Each one keeps its\n\
+                 worktrees and their branches, and reads them again when you come back to\n\
+                 the window.\n\
+                 \n\
+                 - A worktree deleted outside Tarkka leaves the list\n\
+                 - A branch checked out elsewhere can't be picked\n\
+                 \n\
+                 Signed-off-by: Sam Doe <sam@example.com>",
+            ),
             SampleCommit::new(
                 "ef032a6",
                 "feat: add CommandPalette component",
