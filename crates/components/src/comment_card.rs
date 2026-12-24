@@ -3,14 +3,13 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AvailableSpace, Div, ElementId, Pixels, Window, div, prelude::*, size,
-};
+use gpui::{AnyElement, App, Div, ElementId, Pixels, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
     Button, ButtonStyle, Callback, DiffRow, OnClick as _, Part, Said, callback, child_id,
     comment_text::{SaidInFull, replies},
+    height_at,
 };
 
 /// The space around the card.
@@ -93,12 +92,7 @@ impl CommentCard {
     /// How tall it is with the space around it, so a page can place what's under it without
     /// drawing it. Only for while a view draws.
     pub fn height(self, window: &mut Window, cx: &mut App) -> Pixels {
-        let space = size(
-            AvailableSpace::Definite(self.width),
-            AvailableSpace::MinContent,
-        );
-        let mut card = self.into_any_element();
-        card.layout_as_root(space, window, cx).height
+        height_at(self.width, self, window, cx)
     }
 
     /// How wide the card is inside its border.

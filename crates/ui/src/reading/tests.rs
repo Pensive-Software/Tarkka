@@ -181,6 +181,35 @@ fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
     }
 }
 
+/// Checks that each of `buttons` is drawn, and all of it inside the element `around` them.
+fn assert_inside(around: &'static str, buttons: &[&str], cx: &mut VisualTestContext) {
+    let space = cx.debug_bounds(around).unwrap();
+    for name in buttons {
+        let button = cx.debug_bounds(format!("button:{name}").leak()).unwrap();
+        assert!(
+            button.is_contained_within(&space),
+            "{name} is at {button:?} in {around} at {space:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn the_comments_lists_buttons_stay_inside_it_however_narrow_the_page(cx: &mut TestAppContext) {
+    for width in [560., 720., 1400.] {
+        let (view, cx) = page(width, cx);
+        press(cx, "space c");
+        cx.simulate_input("Say which train.");
+        press(cx, &secondary("enter"));
+        view.update(cx, |view, cx| view.open_comments(false, cx));
+        settle(cx);
+        press(cx, "space");
+        let buttons = ["Copy this as prompt", "Go to line", "Edit", "Delete"];
+        assert_inside("comment-open", &buttons, cx);
+        let buttons = ["Send 1 to #418", "Copy 1 as prompt", "Show prompt"];
+        assert_inside("comments", &buttons, cx);
+    }
+}
+
 #[gpui::test]
 fn the_rest_of_a_long_comment_shows_and_hides_without_closing_it(cx: &mut TestAppContext) {
     let (view, cx) = page(1000., cx);

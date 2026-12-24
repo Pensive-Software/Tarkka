@@ -55,6 +55,11 @@ impl CommentRow {
         }
     }
 
+    /// How wide what's under an open one is, in a list `width` wide.
+    pub fn detail_width(width: Pixels, window: &Window) -> Pixels {
+        width - (PADDING * 2. + Checkbox::SIZE + GAP).to_pixels(window.rem_size())
+    }
+
     /// Whether its one line shows who said it, which a list of your own comments leaves out.
     pub fn named(mut self, named: bool) -> Self {
         self.named = named;

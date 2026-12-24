@@ -106,7 +106,7 @@ pub(crate) struct Joined {
     pub(crate) last: bool,
 }
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Button {
     id: ElementId,
     label: SharedString,
@@ -162,6 +162,12 @@ impl Button {
     /// The keys that press it, shown inside after a divider so they read as this button's.
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
         self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// The same button for where there's no room for its keys.
+    pub(crate) fn without_shortcut(mut self) -> Self {
+        self.shortcut = None;
         self
     }
 

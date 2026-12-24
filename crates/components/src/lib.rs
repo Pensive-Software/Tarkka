@@ -9,6 +9,7 @@ mod avatar;
 mod breadcrumb;
 mod button;
 mod button_group;
+mod button_row;
 mod card;
 mod checkbox;
 mod closed_panes;
@@ -91,7 +92,10 @@ mod warning_dialog;
 
 use std::{rc::Rc, sync::Arc};
 
-use gpui::{App, ElementId, SharedString, StatefulInteractiveElement, Window};
+use gpui::{
+    App, AvailableSpace, ElementId, IntoElement, Pixels, SharedString, StatefulInteractiveElement,
+    Window, size,
+};
 
 pub use action_menu::ActionMenu;
 pub use activity::Activity;
@@ -102,6 +106,7 @@ pub use avatar::Avatar;
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
 pub use button_group::ButtonGroup;
+pub use button_row::ButtonRow;
 pub use card::Card;
 pub use checkbox::{Checkbox, Ticked};
 pub use closed_panes::{ClosedConflict, ClosedPanes, ClosedPanesState, CrossingLine, Opening};
@@ -148,6 +153,7 @@ pub use resize_handle::ResizeHandle;
 pub use reviews_card::{ReviewMark, Reviewer, ReviewsCard};
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
 pub use run_table::{Arrival, RowBounds, RunField, RunRow, RunTable};
+pub use scroll_box::ScrollBox;
 pub use scroll_to_change::ScrollToChange;
 pub use segmented_control::SegmentedControl;
 pub use select::Select;
@@ -179,6 +185,19 @@ pub type Callback<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
 /// A [`Callback`] for an event that carries no value, such as a click.
 pub fn callback(handler: impl Fn(&mut Window, &mut App) + 'static) -> Callback<()> {
     Rc::new(move |(), window, cx| handler(window, cx))
+}
+
+/// How tall `element` is in a space `width` wide, so what's around it can be placed before it's
+/// drawn. Only for while a view draws.
+pub fn height_at(
+    width: Pixels,
+    element: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    let space = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+    let mut element = element.into_any_element();
+    element.layout_as_root(space, window, cx).height
 }
 
 /// An id for a part of the element with `id`, such as its kept state or one of its animations.
@@ -242,6 +261,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         tab_bar::mocks(),
         button::mocks(),
         button_group::mocks(),
+        button_row::mocks(),
         icon_button::mocks(),
         confirm_button::mocks(),
         spinner::mocks(),

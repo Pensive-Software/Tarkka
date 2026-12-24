@@ -2,7 +2,8 @@
 //! and the buttons under it.
 
 use components::{
-    Button, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked, Tone,
+    Button, ButtonRow, ButtonStyle, Checkbox, IconName, SegmentedControl, SmoothScroll, Ticked,
+    Tone, height_at,
 };
 use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
@@ -14,10 +15,13 @@ const WIDTH: Dp = dp(560.);
 /// What's left of the page beside it at least.
 const MARGIN: Dp = dp(8.);
 const TALLEST: Dp = dp(440.);
-/// How much of the page's height it may cover.
+/// How much of the page's height it may cover, and how much where it's as wide as the page, so
+/// there's no code beside it to keep in view.
 const MOST: f32 = 0.62;
+const MOST_NARROW: f32 = 0.8;
 const TOP_BAR: Dp = dp(46.);
 const FOOTER: Dp = dp(48.);
+const FOOTER_PADDING: Dp = dp(12.);
 
 impl ReadingView {
     /// How wide the list is inside its border.
@@ -39,11 +43,20 @@ impl ReadingView {
         let density = cx.density().clone();
         let geometry = self.comment_list.heights(&items, &density, rem);
         let empty = items.is_empty();
-        let tallest = TALLEST.to_pixels(rem).min(page.size.height * MOST);
-        let bars = TOP_BAR + if empty { dp(2.) } else { FOOTER + dp(2.) };
+        let most = match self.is_narrow(window) {
+            true => MOST_NARROW,
+            false => MOST,
+        };
+        let tallest = TALLEST.to_pixels(rem).min(page.size.height * most);
+        let inside = self.comments_width(window)?;
+        let footer = match empty {
+            true => Pixels::ZERO,
+            false => height_at(inside, self.comments_footer(inside, window, cx), window, cx),
+        };
+        let bars = (TOP_BAR + dp(2.)).to_pixels(rem) + footer;
         let height = match self.comment_list.prompt_open && !empty {
             true => tallest,
-            false => (geometry.height() + bars.to_pixels(rem)).min(tallest),
+            false => (geometry.height() + bars).min(tallest),
         };
         let body = match (empty, self.comment_list.prompt_open) {
             (true, _) => self.no_comments(cx).into_any_element(),
@@ -76,7 +89,7 @@ impl ReadingView {
             .occlude()
             .child(self.comments_bar(empty, cx))
             .child(body)
-            .children((!empty).then(|| self.comments_footer(cx)));
+            .children((!empty).then(|| self.comments_footer(inside, window, cx)));
         Some(panel.into_any_element())
     }
 
@@ -164,9 +177,11 @@ impl ReadingView {
             .child(text)
     }
 
-    /// The buttons under the list.
-    fn comments_footer(&self, cx: &Context<Self>) -> Div {
-        let colors = &cx.theme().colors;
+    /// The buttons under the list, which is `width` wide.
+    fn comments_footer(&self, width: Pixels, window: &Window, cx: &Context<Self>) -> Div {
+        let width = width - (FOOTER_PADDING * 2.).to_pixels(window.rem_size());
+        let theme = cx.theme();
+        let colors = &theme.colors;
         let count = self.included().len();
         let copy = format!("Copy {count} as prompt");
         let copy = (self.copy_button(Copying::Included, copy, cx)).disabled(count == 0);
@@ -184,28 +199,26 @@ impl ReadingView {
                 Button::new("open-in-chat", "Open in chat").disabled(true),
             ],
         };
-        let open = self.comment_list.prompt_open;
+        let show = match self.comment_list.prompt_open {
+            true => "Hide prompt",
+            false => "Show prompt",
+        };
+        let show = Button::new("show-prompt", show)
+            .on_click(view_callback(cx, |this: &mut Self, _, cx| {
+                this.show_prompt(cx)
+            }));
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .h(FOOTER)
-            .px_3()
+            .min_h(FOOTER)
+            .px(FOOTER_PADDING)
+            .py_2()
             .border_t_1()
             .border_color(colors.control_outline)
             .bg(colors.surface_panel)
-            .children(buttons)
-            .child(div().flex_1())
-            .child(
-                Button::new(
-                    "show-prompt",
-                    if open { "Hide prompt" } else { "Show prompt" },
-                )
-                .on_click(view_callback(cx, |this: &mut Self, _, cx| {
-                    this.show_prompt(cx)
-                })),
-            )
+            .font_family(theme.fonts.ui.clone())
+            .child(ButtonRow::new(width, buttons, [show]))
     }
 
     /// Copies comments for an agent, and says so for a moment.

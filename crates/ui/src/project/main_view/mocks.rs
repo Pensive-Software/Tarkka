@@ -4,7 +4,7 @@ use gpui::{Context, Focusable, Pixels, Point, Task, Window};
 use model::{FileChange, Load, Opened, Source};
 
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
-use crate::popover::PopoverHost;
+use crate::{popover::PopoverHost, reading::ReadingView};
 
 impl MainView {
     /// Closes the shown tab, as its x does.
@@ -30,6 +30,18 @@ impl MainView {
     ) {
         if let Some(page) = self.shown_page() {
             page.update(cx, |page, cx| page.read(files, cx));
+        }
+    }
+
+    /// Does something on the page that shows.
+    pub(crate) fn on_page(
+        &self,
+        then: impl FnOnce(&mut ReadingView, &mut Window, &mut Context<ReadingView>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.shown_page() {
+            page.update(cx, |page, cx| then(page, window, cx));
         }
     }
 

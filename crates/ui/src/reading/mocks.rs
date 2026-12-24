@@ -36,6 +36,18 @@ impl ReadingView {
         self.loading = Loading::Slow;
         cx.notify();
     }
+
+    /// Opens the list of comments on one that isn't sent.
+    pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, window, cx| {
+            step(view, 1, window, cx);
+            comment(view, 1, "Keep these in one place.", window, cx);
+            view.add_comment(&AddComment, window, cx);
+            view.open_comments(false, cx);
+            step(view, 1, window, cx);
+        };
+        once_laid_out(cx.entity(), then, window);
+    }
 }
 
 fn open(

@@ -177,7 +177,7 @@ impl Element for LineElement {
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&gpui::InspectorElementId>,
         window: &mut Window,
-        cx: &mut App,
+        _cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let style = window.text_style();
         let shaped = shape(&self.display, &style, window);
@@ -186,26 +186,24 @@ impl Element for LineElement {
         let line_height = window.line_height();
         let mut style = Style::default();
         style.size.width = relative(1.).into();
-        let layout = match self.wrap {
-            None => {
-                style.size.height = line_height.into();
-                window.request_layout(style, [], cx)
-            }
-            Some(indent) => {
-                let text = self.display.text.clone();
-                let stops = stops.clone();
-                let unbroken = shaped.width;
-                // As tall as the rows it breaks into at the width it gets.
-                window.request_measured_layout(style, move |known, available, _, _| {
-                    let width = known.width.or(match available.width {
-                        AvailableSpace::Definite(width) => Some(width),
-                        _ => None,
-                    });
-                    let rows =
-                        width.map_or(1, |width| row_count(&text, &stops, indent, width, space));
-                    size(width.unwrap_or(unbroken), line_height * rows as f32)
-                })
-            }
+        let layout = {
+            let text = self.display.text.clone();
+            let stops = stops.clone();
+            let unbroken = shaped.width;
+            let wrap = self.wrap;
+            // As tall as the rows it breaks into at the width it gets, and as wide as its text
+            // where any width will do.
+            window.request_measured_layout(style, move |known, available, _, _| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                });
+                let rows = match wrap.zip(width) {
+                    Some((indent, width)) => row_count(&text, &stops, indent, width, space),
+                    None => 1,
+                };
+                size(width.unwrap_or(unbroken), line_height * rows as f32)
+            })
         };
         (
             layout,
