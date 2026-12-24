@@ -29,6 +29,14 @@ pub(super) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // A comment, and another that was deleted.
+        mock_window::mock("reading_tab", "dropped", |window, cx| {
+            uncommitted(
+                |view, window, cx| on_page(view, ReadingView::show_dropped, window, cx),
+                window,
+                cx,
+            )
+        }),
         // With a comment, which can't be sent from here.
         mock_window::fixed("reading_tab", "commented", |window, cx| {
             uncommitted(

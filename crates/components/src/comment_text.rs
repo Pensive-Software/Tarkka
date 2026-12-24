@@ -141,6 +141,15 @@ impl Said {
             .child(Avatar::new(self.author.clone()))
     }
 
+    /// The picture and the name, as they start the line over what was said.
+    pub(crate) fn titled(&self, cx: &App) -> Div {
+        div()
+            .flex()
+            .gap(BESIDE)
+            .child(div().w(Avatar::SIZE))
+            .child(self.name(cx))
+    }
+
     fn name(&self, cx: &App) -> Div {
         div()
             // Room for a letter that starts left of where it's placed, such as a "j".

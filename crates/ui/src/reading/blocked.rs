@@ -1,15 +1,19 @@
 //! What stands in for the lines of a file that can't be read yet: why not, and the way past it.
 
 use components::{Button, ButtonStyle, DiffRow, FadeText, IconName, LineKind, Tone};
-use gpui::{AnyElement, Context, div, prelude::*};
+use gpui::{AnyElement, Context, Window, div, prelude::*};
 use theme::{ActiveTheme, Density, Dp, IconSize, Typeset, dp};
 
 use super::{ReadingEvent, ReadingView, lines::NoLines};
 use crate::view_callback;
 
+/// Under this much of the page, its button goes on a line of its own.
+pub(super) const ONE_LINE: Dp = dp(370.);
+
 /// How tall it is, with room around its button.
-pub(super) fn height(density: &Density) -> Dp {
-    density.row_height + dp(24.)
+pub(super) fn height(density: &Density, two_lines: bool) -> Dp {
+    let lines = if two_lines { 2. } else { 1. };
+    density.row_height * lines + dp(24.)
 }
 
 impl ReadingView {
@@ -20,6 +24,7 @@ impl ReadingView {
         file: usize,
         why: NoLines,
         current: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let read = &self.files[file].file;
@@ -47,6 +52,7 @@ impl ReadingView {
             }
             _ => return None,
         };
+        let two_lines = self.is_under(ONE_LINE, window);
         let theme = cx.theme();
         let density = cx.density();
         let detail = read.failed.clone().map(|why| {
@@ -55,19 +61,33 @@ impl ReadingView {
                 .text_color(theme.colors.text_faint)
                 .child(FadeText::new(why, |colors| colors.surface_app))
         });
-        let row = div()
+        let line = div()
             .flex()
             .items_center()
             .gap_2p5()
-            .h(height(density))
-            .pr(density.row_padding)
+            .min_w_0()
+            .max_w_full()
+            .children(tone.icon(IconSize::Medium, &theme.colors))
+            .child(
+                // What went wrong gives way first, when it's there.
+                div()
+                    .when_else(detail.is_some(), Styled::flex_none, Styled::min_w_0)
+                    .child(FadeText::new(why.sentence(), |colors| colors.surface_app)),
+            )
+            .children(detail);
+        let row = div()
+            .flex()
+            .gap_2p5()
+            .h(height(density, two_lines))
+            .map(|row| match two_lines {
+                true => row.flex_col().items_start().justify_center(),
+                false => row.items_center().pr(density.row_padding),
+            })
             .font_family(theme.fonts.ui.clone())
             .typeset(density.small)
             .text_color(theme.colors.text_strong)
-            .children(tone.icon(IconSize::Medium, &theme.colors))
-            .child(div().flex_none().child(why.sentence()))
-            .children(detail)
-            .child(button);
+            .child(line)
+            .child(div().flex_none().child(button));
         Some(
             DiffRow::new(LineKind::Context, None, row)
                 .current(current)

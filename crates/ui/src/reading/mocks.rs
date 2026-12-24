@@ -69,6 +69,20 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
+    /// Adds a comment on the first changed line, and deletes one on the next.
+    pub(crate) fn show_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, window, cx| {
+            comment(view, 0, "Keep these in one place.", window, cx);
+            view.add_comment(&AddComment, window, cx);
+            comment(view, 1, "This one can wait.", window, cx);
+            view.add_comment(&AddComment, window, cx);
+            if let Some(id) = view.comments.unsent().last().map(|comment| comment.id) {
+                view.delete_comment(id, cx);
+            }
+        };
+        once_laid_out(cx.entity(), then, window);
+    }
+
     /// Opens the list of comments on one that isn't sent.
     pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {

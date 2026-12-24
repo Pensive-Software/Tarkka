@@ -9,7 +9,7 @@ use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 use crate::{
     Button, ButtonStyle, Callback, DiffRow, OnClick as _, Part, Said, callback, child_id,
     comment_text::{SaidInFull, replies},
-    height_at,
+    height_at, natural_width,
 };
 
 /// The space around the card.
@@ -103,6 +103,39 @@ impl CommentCard {
         height_at(self.width, self, window, cx)
     }
 
+    /// What says that it isn't sent, and the buttons that change it.
+    fn own_changes(&self, cx: &App) -> Option<Div> {
+        let [edit, delete] = self.changes.clone()?;
+        let action = |label, handler: Callback<()>| {
+            Button::new(child_id(&self.id, label), label)
+                .style(ButtonStyle::Quiet)
+                .small()
+                .on_click(move |window, cx| handler((), window, cx))
+        };
+        let not_sent = self
+            .not_sent
+            .then(|| div().debug_selector(|| "not-sent".into()).child("Not sent"));
+        let changes = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .typeset(cx.density().small)
+            .text_color(cx.theme().colors.text_muted)
+            .children(not_sent)
+            .child(action("Edit", edit))
+            .child(action("Delete", delete));
+        Some(changes)
+    }
+
+    /// Whether `changes` fit beside the name of who wrote it.
+    fn has_room_for(&self, changes: impl IntoElement, window: &mut Window, cx: &mut App) -> bool {
+        let name = self.said.first().map(|said| said.titled(cx));
+        let line = div().flex().gap_2().children(name).child(changes);
+        let padding = (PADDING_X * 2.).to_pixels(window.rem_size());
+        natural_width(line, window, cx) <= self.inside(window) - padding
+    }
+
     /// How wide the card is inside its border.
     fn inside(&self, window: &Window) -> Pixels {
         width_inside(self.width, window)
@@ -130,31 +163,16 @@ pub(crate) fn turns(
 impl RenderOnce for CommentCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let inside = self.inside(window);
+        let beside = (self.own_changes(cx)).is_none_or(|it| self.has_room_for(it, window, cx));
+        let changes = self.own_changes(cx).map(IntoElement::into_any_element);
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
         let id = self.id.clone();
-        let mut changes = self.changes.map(|[edit, delete]| {
-            let action = |label, handler: Callback<()>| {
-                Button::new(child_id(&id, label), label)
-                    .style(ButtonStyle::Quiet)
-                    .small()
-                    .on_click(move |window, cx| handler((), window, cx))
-            };
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_2()
-                .text_color(colors.text_muted)
-                .children(
-                    self.not_sent
-                        .then(|| div().debug_selector(|| "not-sent".into()).child("Not sent")),
-                )
-                .child(action("Edit", edit))
-                .child(action("Delete", delete))
-                .into_any_element()
-        });
+        let (mut beside, under) = match beside {
+            true => (changes, None),
+            false => (None, changes),
+        };
         let rows: Vec<AnyElement> = match self.open {
             true => {
                 let said = self.said.into_iter().enumerate();
@@ -162,7 +180,7 @@ impl RenderOnce for CommentCard {
                     let id = child_id(&id, index.to_string());
                     SaidInFull::new(id, said, inside, (PADDING_X, PADDING_X))
                         .when(index % 2 == 1, SaidInFull::stripe)
-                        .after(changes.take())
+                        .after(beside.take())
                         .on_turn(turns(&self.on_turn, index))
                         .into_any_element()
                 })
@@ -209,6 +227,7 @@ impl RenderOnce for CommentCard {
                     })
                     .on_click_callback(self.on_click)
                     .children(rows)
+                    .children(under.map(|changes| div().px(PADDING_X).pb(BELOW).child(changes)))
                     .when(self.current, |card| {
                         card.child(edge(cx).rounded_l(density.radius_md))
                     }),
