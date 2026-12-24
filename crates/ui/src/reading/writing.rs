@@ -2,8 +2,8 @@
 
 use std::{ops::RangeInclusive, path::PathBuf};
 
-use components::CommentBox;
-use gpui::{AnyElement, App, Context, Entity, Focusable, Window, div, prelude::*};
+use components::{CommentBox, height_at};
+use gpui::{AnyElement, App, Context, Entity, Focusable, Pixels, Window, div, prelude::*};
 use model::{DiffLine, ReviewPlace};
 
 use super::{
@@ -25,6 +25,8 @@ pub(super) struct Writing {
     was: Option<Comment>,
     /// Whether the next frame scrolls to show all of it.
     follow: bool,
+    /// How tall the box is, once it's been measured.
+    height: Pixels,
 }
 
 /// What a comment being written would be.
@@ -38,6 +40,10 @@ pub(super) struct Draft {
 impl Writing {
     pub fn pick(&self) -> Pick {
         self.pick
+    }
+
+    pub fn height(&self) -> Pixels {
+        self.height
     }
 
     /// Whether closing it would lose something: what's typed, or the comment being changed.
@@ -87,6 +93,7 @@ impl ReadingView {
             pick,
             was,
             follow: true,
+            height: Pixels::ZERO,
         });
         self.move_writing(pick, window, cx);
     }
@@ -330,8 +337,25 @@ impl ReadingView {
         })
     }
 
+    /// Works out how tall the box is, which its lines and the page's width change, and has the page
+    /// measured with it. Only for while the page draws.
+    pub(super) fn measure_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = self.writing_box(window, cx) else {
+            return;
+        };
+        let width = self.bounds.get().unwrap_or_default().size.width;
+        let height = height_at(width, form, window, cx);
+        if let Some(writing) = &mut self.writing
+            && writing.height != height
+        {
+            writing.height = height;
+            self.measured = None;
+        }
+    }
+
     pub(super) fn writing_box(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let writing = self.writing.as_ref()?;
+        let width = self.bounds.get()?.size.width;
         let rows = self.written_rows()?;
         let picked = rows
             .clone()
@@ -344,7 +368,7 @@ impl ReadingView {
         };
         let input = writing.input.clone();
         let focused = input.focus_handle(cx).is_focused(window);
-        let form = CommentBox::new(lines, input)
+        let form = CommentBox::new(lines, input, width)
             .focused(focused)
             .keys(shortcut(&Dismiss, cx), shortcut(&AddComment, cx))
             .on_grow(

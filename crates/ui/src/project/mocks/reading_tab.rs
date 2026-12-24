@@ -68,6 +68,14 @@ pub(super) fn mocks() -> Vec<Mock> {
             uncommitted(on_failed, window, cx)
         })
         .size(720., 690.),
+        mock_window::fixed("reading_tab", "narrow_writing", |window, cx| {
+            uncommitted(
+                |view, window, cx| on_page(view, ReadingView::show_writing, window, cx),
+                window,
+                cx,
+            )
+        })
+        .size(720., 690.),
         mock_window::fixed("reading_tab", "narrow_comments", |window, cx| {
             uncommitted(
                 |view, window, cx| on_page(view, ReadingView::show_own_comment, window, cx),

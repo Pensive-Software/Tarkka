@@ -211,6 +211,31 @@ fn the_comments_lists_buttons_stay_inside_it_however_narrow_the_page(cx: &mut Te
 }
 
 #[gpui::test]
+fn a_narrow_page_makes_room_for_the_buttons_that_wrap_where_a_comment_is_written(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = page(1400., cx);
+    press(cx, "space c");
+    let heights = |cx: &mut VisualTestContext| {
+        let buttons = ["Add line above", "Add line below", "Cancel", "Add comment"];
+        assert_inside("comment-box", &buttons, cx);
+        let form = cx.debug_bounds("comment-box").unwrap().size.height;
+        let row = view.read_with(cx, |view, _| {
+            let is_box = |row: &lines::PageRow| row.kind == lines::RowKind::Writing;
+            let row = view.lines.rows.iter().position(is_box).unwrap();
+            view.geometry.bottom(row) - view.geometry.top(row)
+        });
+        (row, form)
+    };
+    let (row, form) = heights(cx);
+    cx.simulate_resize(size(px(560.), px(900.)));
+    settle(cx);
+    let (narrow_row, narrow_form) = heights(cx);
+    assert!(narrow_form > form, "its buttons wrapped");
+    assert_eq!(narrow_row - narrow_form, row - form);
+}
+
+#[gpui::test]
 fn the_rest_of_a_long_comment_shows_and_hides_without_closing_it(cx: &mut TestAppContext) {
     let (view, cx) = page(1000., cx);
     view.update(cx, |view, cx| {
