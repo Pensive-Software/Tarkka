@@ -44,6 +44,8 @@ pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
 #[derive(Default)]
 struct Layer {
     kind: Kind,
+    /// Whether an HTML tag opened it, so another may close it.
+    tagged: bool,
     /// Whether what's in it goes straight in the one around it.
     flat: bool,
     blocks: Vec<Block>,
@@ -109,7 +111,10 @@ impl Builder {
                 self.mono -= 1;
             }
             Event::InlineHtml(html) => self.html(&html),
-            Event::SoftBreak => self.words(if self.comment { "\n" } else { " " }),
+            Event::SoftBreak => self.words(match self.comment || self.in_code {
+                true => "\n",
+                false => " ",
+            }),
             Event::HardBreak => self.words("\n"),
             Event::Rule => self.add(Block::Rule),
             Event::TaskListMarker(ticked) => {
@@ -127,6 +132,11 @@ impl Builder {
 
     fn start(&mut self, tag: Tag) {
         match tag {
+            // Markdown reads on in a `<pre>` after an empty line.
+            Tag::Paragraph | Tag::Heading { .. } if self.in_code => {
+                self.break_text();
+                self.words("\n");
+            }
             Tag::Heading { level, .. } => {
                 self.break_text();
                 self.heading = Some(level as u8);
@@ -147,11 +157,9 @@ impl Builder {
             }),
             Tag::Item => self.open(Kind::Item { done: None }),
             Tag::CodeBlock(kind) => {
-                self.finish_text();
-                self.in_code = true;
-                self.code.push(Code {
-                    language: language(kind),
-                    text: String::new(),
+                self.start_code(match &kind {
+                    CodeBlockKind::Fenced(info) => language(info),
+                    CodeBlockKind::Indented => None,
                 });
             }
             Tag::Table(columns) => {
@@ -174,6 +182,7 @@ impl Builder {
 
     fn end(&mut self, tag: TagEnd) {
         match tag {
+            TagEnd::Paragraph | TagEnd::Heading(_) if self.in_code => self.heading = None,
             TagEnd::Paragraph => self.finish_text(),
             TagEnd::Heading(_) => {
                 self.finish_text();
@@ -181,11 +190,10 @@ impl Builder {
             }
             TagEnd::BlockQuote(_) | TagEnd::List(_) | TagEnd::Item => {
                 self.finish_text();
-                // Sections left open in it end with it.
-                while self.in_section() {
+                // What tags left open in it ends with it.
+                for _ in 0..=self.tagged().count() {
                     self.close();
                 }
-                self.close();
             }
             TagEnd::CodeBlock => self.end_code(),
             TagEnd::Table => {
@@ -241,7 +249,12 @@ impl Builder {
                 ("b" | "strong", _) => count(&mut self.strong),
                 ("i" | "em", _) => count(&mut self.emphasis),
                 ("s" | "del" | "strike", _) => count(&mut self.struck),
-                ("code" | "kbd" | "samp" | "tt", _) => count(&mut self.mono),
+                ("code" | "kbd" | "samp" | "tt", closes) => {
+                    count(&mut self.mono);
+                    if self.in_code && !closes {
+                        self.name_code(tag.attribute("class").as_deref().and_then(class_language));
+                    }
+                }
                 ("a", false) => {
                     let to = tag.attribute("href");
                     self.links.push(to.and_then(|to| Link::to(&to)));
@@ -258,7 +271,7 @@ impl Builder {
                 ("hr" | "details" | "summary", _) if self.table.is_some() => {}
                 ("hr", _) => self.add(Block::Rule),
                 ("details", false) => {
-                    self.open(Kind::Section {
+                    self.open_tag(Kind::Section {
                         index: self.sections,
                         summary: Text::default(),
                         open: tag.attribute("open").is_some(),
@@ -266,10 +279,7 @@ impl Builder {
                     self.sections += 1;
                 }
                 ("details", true) => {
-                    self.finish_text();
-                    if self.in_section() {
-                        self.close();
-                    }
+                    self.close_tag(|kind| matches!(kind, Kind::Section { .. }));
                 }
                 ("summary", false) => {
                     self.finish_text();
@@ -280,9 +290,29 @@ impl Builder {
                     self.break_text();
                     self.heading = (!closes).then(|| tag.name.as_bytes()[1] - b'0');
                 }
+                ("ul" | "ol" | "li" | "pre", _) if self.holds_text() => self.break_text(),
+                ("ul" | "ol", false) => {
+                    let first = tag.attribute("start").and_then(|first| first.parse().ok());
+                    self.open_tag(Kind::List {
+                        first: (tag.name == "ol").then(|| first.unwrap_or(1)),
+                        items: Vec::new(),
+                    });
+                }
+                ("ul" | "ol", true) => self.close_tag(|kind| matches!(kind, Kind::List { .. })),
+                ("li", closes) => {
+                    self.end_item();
+                    if !closes {
+                        self.open_tag(Kind::Item { done: None });
+                    }
+                }
+                ("pre", false) => {
+                    self.start_code(None);
+                    self.name_code(tag.attribute("lang").as_deref().and_then(language));
+                }
+                ("pre", true) => self.finish_text(),
                 (
-                    "p" | "div" | "center" | "blockquote" | "pre" | "ul" | "ol" | "li" | "dl"
-                    | "dt" | "dd" | "table" | "caption" | "tr" | "th" | "td",
+                    "p" | "div" | "center" | "blockquote" | "dl" | "dt" | "dd" | "table"
+                    | "caption" | "tr" | "th" | "td",
                     _,
                 ) => self.break_text(),
                 _ => {}
@@ -293,6 +323,11 @@ impl Builder {
     fn in_section(&self) -> bool {
         let top = self.layers.last().map(|layer| &layer.kind);
         matches!(top, Some(Kind::Section { .. }))
+    }
+
+    /// Whether what's being read is one text, whatever blocks its tags would make.
+    fn holds_text(&self) -> bool {
+        self.table.is_some() || self.summary
     }
 
     /// Adds text as it's written.
@@ -324,8 +359,13 @@ impl Builder {
         self.text.push(&text[at..], style, None);
     }
 
-    /// Adds text from HTML, where any amount of space is one.
+    /// Adds text from HTML, where any amount of space is one outside a `<pre>`.
     fn spaced(&mut self, text: &str) {
+        if self.in_code {
+            let starts = self.code.last().is_some_and(|code| code.text.is_empty());
+            let first = text.strip_prefix('\n').filter(|_| starts);
+            return self.words(first.unwrap_or(text));
+        }
         let before = &self.text.text;
         let mut after_space =
             before.is_empty() || before.ends_with(|c: char| c.is_ascii_whitespace());
@@ -341,9 +381,16 @@ impl Builder {
     }
 
     /// Ends the block before or after a tag, which in a cell or a section's title only starts a
-    /// line, since those hold one text whatever it's made of.
+    /// line, since those hold one text whatever it's made of. So does code.
     fn break_text(&mut self) {
-        if self.table.is_none() && !self.summary {
+        if self.in_code {
+            let code = &self.code.last().expect("the code being read").text;
+            if !code.is_empty() && !code.ends_with('\n') {
+                self.words("\n");
+            }
+            return;
+        }
+        if !self.holds_text() {
             return self.finish_text();
         }
         if !self.text.text.is_empty() && !self.text.text.ends_with('\n') {
@@ -353,6 +400,9 @@ impl Builder {
 
     /// Ends the block that the words since the last one make, if there are any.
     fn finish_text(&mut self) {
+        if self.in_code {
+            return self.end_code();
+        }
         if self.table.is_some() {
             return self.break_text();
         }
@@ -373,8 +423,19 @@ impl Builder {
     }
 
     fn push(&mut self, block: Block) {
+        self.extend([block]);
+    }
+
+    fn extend(&mut self, blocks: impl IntoIterator<Item = Block>) {
         let top = self.layers.last_mut().expect("the document stays open");
-        top.blocks.push(block);
+        match &mut top.kind {
+            // HTML may put blocks between items, which go in the one before.
+            Kind::List { items, .. } if !items.is_empty() => {
+                let item = items.last_mut().expect("an item");
+                item.blocks.extend(blocks);
+            }
+            _ => top.blocks.extend(blocks),
+        }
     }
 
     /// Adds `block` after the words before it.
@@ -387,9 +448,48 @@ impl Builder {
         self.finish_text();
         self.layers.push(Layer {
             kind,
+            tagged: false,
             flat: self.layers.len() >= DEEPEST,
             blocks: Vec::new(),
         });
+    }
+
+    fn open_tag(&mut self, kind: Kind) {
+        self.open(kind);
+        let top = self.layers.last_mut().expect("the layer just opened");
+        top.tagged = true;
+    }
+
+    /// The innermost layers that tags opened, up to one that markdown did.
+    fn tagged(&self) -> impl Iterator<Item = &Kind> {
+        let layers = self.layers.iter().rev();
+        layers
+            .take_while(|layer| layer.tagged)
+            .map(|layer| &layer.kind)
+    }
+
+    /// Closes the innermost layer that a tag opened and `ends` picks, with all that's open in it.
+    fn close_tag(&mut self, ends: fn(&Kind) -> bool) {
+        self.finish_text();
+        let inside = self.tagged().position(ends);
+        if let Some(inside) = inside {
+            for _ in 0..=inside {
+                self.close();
+            }
+        }
+    }
+
+    /// Closes the item being read of the innermost list, whose end tag may be left out.
+    fn end_item(&mut self) {
+        self.finish_text();
+        let in_item = self.tagged().find_map(|kind| match kind {
+            Kind::List { .. } => Some(false),
+            Kind::Item { .. } => Some(true),
+            _ => None,
+        });
+        if in_item == Some(true) {
+            self.close_tag(|kind| matches!(kind, Kind::Item { .. }));
+        }
     }
 
     /// Closes the innermost layer.
@@ -404,18 +504,22 @@ impl Builder {
                 {
                     items.push(Item { done, blocks });
                 } else {
-                    around.blocks.extend(blocks);
+                    self.extend(blocks);
                 }
                 return;
             }
-            _ if layer.flat => {
-                around.blocks.extend(blocks);
-                return;
-            }
+            _ if layer.flat => return self.extend(blocks),
             Kind::Document => return,
             Kind::Quote => Block::Quote(blocks),
             Kind::Alert(alert) => Block::Alert(alert, blocks),
-            Kind::List { first, items } => Block::List { first, items },
+            Kind::List { first, items } => {
+                // What HTML has before the first item.
+                self.extend(blocks);
+                if items.is_empty() {
+                    return;
+                }
+                Block::List { first, items }
+            }
             Kind::Section {
                 index,
                 summary,
@@ -427,7 +531,24 @@ impl Builder {
                 blocks,
             },
         };
-        around.blocks.push(block);
+        self.push(block);
+    }
+
+    fn start_code(&mut self, language: Option<String>) {
+        self.finish_text();
+        self.in_code = true;
+        self.code.push(Code {
+            language,
+            text: String::new(),
+        });
+    }
+
+    /// Gives the code in a `<pre>` the language a tag names. Only a fence can suggest a change.
+    fn name_code(&mut self, language: Option<String>) {
+        let code = self.code.last_mut().expect("the code being read");
+        if let Some(language) = language.filter(|language| language != "suggestion") {
+            code.language = Some(language);
+        }
     }
 
     fn end_code(&mut self) {
@@ -445,7 +566,7 @@ impl Builder {
         let Some((alt, source)) = self.image.take() else {
             return;
         };
-        if self.table.is_some() || self.summary {
+        if self.holds_text() || self.in_code {
             return self.words(&alt);
         }
         // What it links to, when that's something else.
@@ -480,14 +601,18 @@ impl Builder {
     }
 }
 
-fn language(kind: CodeBlockKind) -> Option<String> {
-    let CodeBlockKind::Fenced(info) = kind else {
-        return None;
-    };
+/// The language that what's written after a fence names.
+fn language(info: &str) -> Option<String> {
     // More may follow the name, as in `rust,ignore`.
     let name = info.split(|c: char| c.is_whitespace() || matches!(c, ',' | '{' | ':'));
     let name = name.into_iter().next()?;
     (!name.is_empty()).then(|| name.to_ascii_lowercase())
+}
+
+/// The language that a tag's `class` names, as in `language-rust`.
+fn class_language(class: &str) -> Option<String> {
+    let mut classes = class.split_whitespace();
+    language(classes.find_map(|class| class.strip_prefix("language-"))?)
 }
 
 fn align(alignment: Alignment) -> Align {

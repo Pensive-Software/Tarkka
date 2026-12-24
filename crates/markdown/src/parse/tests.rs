@@ -313,17 +313,103 @@ fn html_reads_as_the_markdown_it_stands_for() {
 }
 
 #[test]
-fn html_blocks_that_are_not_drawn_are_paragraphs_of_their_own() {
-    let list = "<ul>\n<li>a <sup>b</sup>\n  c</li>\n<li>d\n</ul>\n";
-    let table = "<table><tr><td>e</td><td>f</td></tr></table>";
-    assert_eq!(
-        comment(&format!("{list}{table}")),
-        ["a b c", "d", "e", "f"].map(paragraph)
-    );
+fn html_lists_read_as_markdown_ones() {
+    let nested = "- a\n  1. b\n  2. c\n- d";
+    for (html, markdown) in [
+        (
+            "<ul>\n<li>a <sup>b</sup>\n  c</li>\n<li>d</li>\n</ul>",
+            "- a b c\n- d",
+        ),
+        ("<ol start=\"3\"><li>a</li><li>b</li></ol>", "3. a\n4. b"),
+        ("<ul><li><p>a</p><p>b</p></li></ul>", "- a\n\n  b"),
+        (
+            "<ul><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ul>",
+            nested,
+        ),
+        // The end of an item may be left out, and a list may sit between items.
+        ("<ul><li>a<ol><li>b<li>c</ol><li>d</ul>", nested),
+        (
+            "<ul><li>a</li><ol><li>b</li><li>c</li></ol><li>d</li></ul>",
+            nested,
+        ),
+        // Markdown goes on inside after an empty line.
+        (
+            "<ul>\n<li>\n\na\n\n1. b\n2. c\n\n</li>\n<li>d</li>\n</ul>",
+            nested,
+        ),
+    ] {
+        let after = "\n\ne";
+        let read = comment(&format!("{html}{after}"));
+        assert_eq!(read, comment(&format!("{markdown}{after}")), "{html}");
+    }
+}
+
+#[test]
+fn list_tags_out_of_place_lose_no_text() {
+    for (html, markdown) in [
+        ("<li>a</li></ul><li>b</li>\n\nc", "a\n\nb\n\nc"),
+        ("<ul>a<li>b</li></ul>", "a\n\n- b"),
+        ("<ul></ul>a", "a"),
+        ("- </li></ul>a\n- <ul><li>b\n\nc", "- a\n- - b\n\nc"),
+        (
+            "<details><ul><li>a</details>\n\nb",
+            "<details>\n\n- a\n\n</details>\n\nb",
+        ),
+    ] {
+        assert_eq!(comment(html), comment(markdown), "{html}");
+    }
     let Block::Table(table) = comment("| a |\n|---|\n| <li>b</li><li>c</li> |").remove(0) else {
         panic!("a table");
     };
     assert_eq!(table.rows, [[plain("b\nc")]]);
+}
+
+#[test]
+fn preformatted_html_is_code() {
+    for (html, language, text) in [
+        (
+            "<pre>\na\n  b &lt;c\n\n<b>d</b><br>e\n</pre>",
+            None,
+            "a\n  b <c\n\nd\ne",
+        ),
+        (
+            "<pre lang=\"Rust\"><code>a\nb</code></pre>",
+            Some("rust"),
+            "a\nb",
+        ),
+        (
+            "<pre><code class=\"x language-sh\">a</code></pre>",
+            Some("sh"),
+            "a",
+        ),
+        ("<pre>\r\na\r\n\r\nb\r\n</pre>", None, "a\n\nb"),
+        // Only a fence can suggest a change.
+        ("<pre lang=\"suggestion\">a</pre>", None, "a"),
+        // Markdown reads what follows an empty line when another tag came first.
+        (
+            "<div>\n<pre>\na\n\nb\nc\n\n# d\n</pre>\n</div>",
+            None,
+            "a\n\nb\nc\n\nd",
+        ),
+    ] {
+        let document = Document::docs(&format!("{html}\n\nafter"));
+        assert_eq!(
+            document.blocks,
+            [Block::Code(0), paragraph("after")],
+            "{html}"
+        );
+        let code = &document.code[0];
+        assert_eq!(
+            (code.language.as_deref(), code.text.as_str()),
+            (language, text)
+        );
+    }
+}
+
+#[test]
+fn html_tables_are_paragraphs() {
+    let table = "<table><tr><td>a</td><td>b</td></tr></table>";
+    assert_eq!(comment(table), ["a", "b"].map(paragraph));
 }
 
 #[test]
