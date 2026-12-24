@@ -1,5 +1,8 @@
 use super::*;
-use crate::subpixel;
+use crate::{
+    RingFill, StatusRing,
+    subpixel::{self, Shape},
+};
 
 #[test]
 #[cfg_attr(
@@ -32,4 +35,78 @@ fn the_open_commits_dot_is_centered_in_its_ring() {
             assert_eq!(rings, 64, "at {zoom}% zoom, every ring has its dot");
         },
     );
+}
+
+type Grid = fn() -> AnyElement;
+
+/// A solid line with `node` on it.
+fn on_a_line(node: TimelineNode) -> AnyElement {
+    TimelineRow::new()
+        .h(dp(30.))
+        .line(TimelineLine::Solid)
+        .node(node)
+        .into_any_element()
+}
+
+/// A ring sized to sit on the line, as a view does it.
+#[derive(IntoElement)]
+struct RingOnALine;
+
+impl RenderOnce for RingOnALine {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let ring = StatusRing::new("ring", RingFill::Full).size(on_line(dp(14.), window));
+        on_a_line(TimelineNode::Mark(ring.into_any_element()))
+    }
+}
+
+/// How far a node's middle is from the middle of its line, in device pixels. `shape` is both of
+/// them, and its top row of pixels is the line alone.
+fn off_line(image: &image::RgbaImage, shape: &Shape) -> f32 {
+    let on_line = |x: &u32| subpixel::weight(image, *x, shape.top) > 0;
+    let mut line = (shape.left..=shape.right).filter(on_line);
+    let left = line.next().expect("the line shows above its node");
+    let right = line.next_back().unwrap_or(left);
+    ((shape.left + shape.right) as f32 - (left + right) as f32) / 2.
+}
+
+#[test]
+#[cfg_attr(
+    any(target_os = "macos", target_os = "windows"),
+    ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
+)]
+fn every_node_is_centered_on_its_line() {
+    let grids: [(&str, Grid); 5] = [
+        ("commit", || {
+            subpixel::nudged(|| on_a_line(TimelineNode::Commit { pushed: false }))
+        }),
+        ("older commit", || {
+            subpixel::nudged(|| on_a_line(TimelineNode::Older))
+        }),
+        ("open commit", || {
+            subpixel::nudged(|| on_a_line(TimelineNode::Open))
+        }),
+        ("tick", || {
+            subpixel::nudged(|| on_a_line(TimelineNode::Tick))
+        }),
+        ("ring", || {
+            subpixel::nudged(|| RingOnALine.into_any_element())
+        }),
+    ];
+    for (node, grid) in grids {
+        subpixel::render_zooms(grid, |zoom, image| {
+            let shapes = subpixel::shapes(image);
+            // The open commit's dot is a shape of its own inside its ring.
+            let inside = |shape: &&Shape| shapes.iter().any(|ring| ring.surrounds(shape));
+            let shapes: Vec<_> = shapes.iter().filter(|shape| !inside(shape)).collect();
+            assert_eq!(
+                shapes.len(),
+                64,
+                "at {zoom}% zoom, every {node} is on its line"
+            );
+            for shape in shapes {
+                let off = off_line(image, shape);
+                assert_eq!(off, 0., "at {zoom}% zoom, a {node} is off its line");
+            }
+        });
+    }
 }

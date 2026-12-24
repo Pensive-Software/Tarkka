@@ -2,14 +2,15 @@
 //! content.
 
 use gpui::{
-    AnyElement, App, BorderStyle, Bounds, Div, Hsla, StyleRefinement, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*, quad, relative, size,
+    AnyElement, App, BorderStyle, Bounds, Canvas, Div, Hsla, StyleRefinement, Window, canvas, div,
+    fill, linear_color_stop, linear_gradient, point, prelude::*, quad, relative, size,
 };
 use strum::{IntoStaticStr, VariantArray};
 use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 
 /// The width of the line's column. The content starts after it.
 const LINE_COLUMN: Dp = dp(24.);
+const LINE_LEFT: Dp = dp(11.);
 const LINE: Dp = dp(2.);
 const DASH: Dp = dp(3.);
 const OPEN_RING: Dp = dp(18.);
@@ -38,8 +39,18 @@ pub enum TimelineNode {
     Open,
     /// A marker such as HEAD or origin.
     Tick,
-    /// Anything else, centered on the line, such as a status ring.
+    /// Anything else, centered on the line, such as a status ring. Size it with [`on_line`].
     Mark(AnyElement),
+}
+
+/// `size`, at most a device pixel off, for something that sits on the line. GPUI rounds
+/// each box to whole device pixels, so a node an odd number of them wider than the line would sit
+/// half a pixel off it. This is as many wider on each side.
+pub fn on_line(size: Dp, window: &Window) -> Dp {
+    let rem = window.rem_size();
+    let line = window.pixel_snap(LINE.to_pixels(rem));
+    let side = window.pixel_snap((size.to_pixels(rem) - line) / 2.);
+    Dp::from_pixels(line + side * 2., rem)
 }
 
 /// Lays its content out in a row after the line, and takes styles like a `div`.
@@ -111,11 +122,11 @@ impl ParentElement for TimelineRow {
 }
 
 impl RenderOnce for TimelineRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let line_color = colors.border;
         let segment = |line: TimelineLine| {
-            let base = div().absolute().left(dp(11.)).w(LINE);
+            let base = div().absolute().left(LINE_LEFT).w(LINE);
             match line {
                 TimelineLine::None => None,
                 TimelineLine::Solid => Some(base.bg(line_color)),
@@ -149,23 +160,22 @@ impl RenderOnce for TimelineRow {
                 }),
             )
         };
-        let dot = |size: Dp, color: Hsla| div().size(size).rounded_full().bg(color);
+        let dot_size = on_line(dp(10.), window);
         let node = match self.node {
             TimelineNode::None => None,
             TimelineNode::Commit { pushed } => Some(
-                dot(
-                    dp(10.),
-                    if pushed {
-                        colors.text_faint
-                    } else {
-                        colors.text_strong
-                    },
-                )
-                .into_any_element(),
+                div()
+                    .size(dot_size)
+                    .rounded_full()
+                    .bg(match pushed {
+                        true => colors.text_faint,
+                        false => colors.text_strong,
+                    })
+                    .into_any_element(),
             ),
             TimelineNode::Older => Some(
                 div()
-                    .size(dp(10.))
+                    .size(dot_size)
                     .rounded_full()
                     .border(dp(1.5))
                     .border_color(colors.text_faint)
@@ -174,11 +184,12 @@ impl RenderOnce for TimelineRow {
             ),
             TimelineNode::Open => Some(
                 open_node(colors.text_muted, colors.text_strong, colors.surface_panel)
+                    .size(on_line(OPEN_RING, window))
                     .into_any_element(),
             ),
             TimelineNode::Tick => Some(
                 div()
-                    .w(dp(16.))
+                    .w(on_line(dp(16.), window))
                     .h(LINE)
                     .bg(colors.text_muted)
                     .into_any_element(),
@@ -194,11 +205,11 @@ impl RenderOnce for TimelineRow {
             .children(above)
             .children(below)
             .children(node.map(|node| {
-                // A zero-height row at the node's height, so any node centers on it.
+                // Where the line is, as wide and with no height, so any node centers on it.
                 div()
                     .absolute()
-                    .left_0()
-                    .right_0()
+                    .left(LINE_LEFT)
+                    .w(LINE)
                     .h_0()
                     .map(|row| match self.node_y {
                         Some(y) => row.top(y),
@@ -207,7 +218,7 @@ impl RenderOnce for TimelineRow {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(node)
+                    .child(div().flex_none().child(node))
             }));
         self.base
             .flex()
@@ -220,7 +231,7 @@ impl RenderOnce for TimelineRow {
 /// The open commit's ring and its dot, painted as one shape. GPUI rounds each box to device
 /// pixels on its own, which put a dot laid out in the ring half a pixel off center at some
 /// zooms and scales. Insetting it by whole device pixels keeps it centered at any of them.
-fn open_node(ring: Hsla, dot: Hsla, background: Hsla) -> impl IntoElement {
+fn open_node(ring: Hsla, dot: Hsla, background: Hsla) -> Canvas<()> {
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
@@ -240,8 +251,6 @@ fn open_node(ring: Hsla, dot: Hsla, background: Hsla) -> impl IntoElement {
             window.paint_quad(fill(dot_bounds, dot).corner_radii(dot_bounds.size.width / 2.));
         },
     )
-    .flex_none()
-    .size(OPEN_RING)
 }
 
 /// Short dashes down the whole height. GPUI has no dashed borders, so they're painted.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
-    StatusRing, TimelineLine, TimelineNode, TimelineRow,
+    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -187,14 +187,14 @@ impl ChangesPanel {
             .child(
                 list(
                     self.timeline.list.clone(),
-                    cx.processor(|this, index, _, cx| {
+                    cx.processor(|this, index, window, cx| {
                         // The list lays each row out on its own, so it must ask for the
                         // width.
                         div()
                             .flex()
                             .flex_col()
                             .w_full()
-                            .child(this.render_item(index, cx))
+                            .child(this.render_item(index, window, cx))
                             .into_any_element()
                     }),
                 )
@@ -207,14 +207,14 @@ impl ChangesPanel {
     }
 
     /// Draws the timeline's row at `index`, which the list asks for only while it's on screen.
-    fn render_item(&mut self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_item(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.timeline.items.get(index).cloned() else {
             return div().into_any_element();
         };
         let changes = self.worktree.changes(cx);
         match item {
             Item::Stashed => self.stashed(&changes, cx),
-            Item::Uncommitted => self.uncommitted(&changes, cx).into_any_element(),
+            Item::Uncommitted => self.uncommitted(&changes, window, cx).into_any_element(),
             Item::UncommittedFile(row) => file_line(
                 TimelineLine::Dashed,
                 self.render_file_row(&Source::Uncommitted, &changes.uncommitted, &row, cx),
@@ -267,7 +267,12 @@ impl ChangesPanel {
         }
     }
 
-    fn uncommitted(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
+    fn uncommitted(
+        &self,
+        changes: &Changes,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let total = changes.uncommitted.len();
         let fill = match changes.staging() {
             Staging::Unstaged => RingFill::Empty,
@@ -276,7 +281,7 @@ impl ChangesPanel {
         };
         let ring = StatusRing::new("stage-all", fill)
             .color(|colors| colors.diff_modified)
-            .size(dp(14.));
+            .size(on_line(dp(14.), window));
         let ring = if total > 0 {
             ring.on_click(view_callback(cx, |this: &mut Self, _, cx| {
                 this.toggle_all_staged(cx)
