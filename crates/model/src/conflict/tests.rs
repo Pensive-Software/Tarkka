@@ -42,12 +42,42 @@ fn a_side_can_be_empty_and_line_endings_can_be_crlf() {
 
 #[test]
 fn markers_that_dont_make_a_conflict_are_text() {
-    // A Markdown heading's underline, a marker with no end, and longer or indented runs.
+    // A Markdown heading's underline, a marker with no end, and ones of other lengths, indented or
+    // out of order.
     assert!(found("Title\n=======\ntext\n").is_empty());
     assert!(found("<<<<<<< HEAD\nours\n=======\ntheirs\n").is_empty());
     assert!(found("<<<<<<<< HEAD\n=======\n>>>>>>> side\n").is_empty());
     assert!(found(" <<<<<<< HEAD\n=======\n>>>>>>> side\n").is_empty());
     assert!(found(">>>>>>> side\n=======\n<<<<<<< HEAD\n").is_empty());
+}
+
+#[test]
+fn markers_can_be_longer_as_when_each_side_renamed_the_file() {
+    let found = found("a\n<<<<<<<< HEAD:b.txt\nours\n========\ntheirs\n>>>>>>>> side:c.txt\n");
+    assert_eq!(found[0].lines(), 1..6);
+    assert_eq!(found[0].label(ConflictSide::Ours), "HEAD:b.txt");
+    assert_eq!(found[0].label(ConflictSide::Theirs), "side:c.txt");
+}
+
+#[test]
+fn a_conflict_in_what_both_started_from_is_part_of_the_base() {
+    // As Git leaves it when both sides had already merged each other.
+    let base = "<<<<<<<<< one\n1\n=========\n2\n>>>>>>>>> two\n";
+    let found = found(&format!(
+        "<<<<<<< HEAD\no\n||||||| base\n{base}=======\nt\n>>>>>>> side\n"
+    ));
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].side(ConflictSide::Base), 3..8);
+    assert_eq!(found[0].side(ConflictSide::Theirs), 9..10);
+}
+
+#[test]
+fn a_marker_left_behind_doesnt_hide_the_conflict_after_it() {
+    let left = "<<<<<<< HEAD\n";
+    let found = found(&format!(
+        "{left}<<<<<<<< HEAD\na\n========\nb\n>>>>>>>> side\n"
+    ));
+    assert_eq!(found[0].lines(), 1..6);
 }
 
 #[test]
