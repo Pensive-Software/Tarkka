@@ -317,6 +317,51 @@ fn rust_names_in_capitals_are_constants_only_where_a_constant_can_be() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_variants_are_constants_where_the_syntax_names_their_enum() {
+    install_test_grammars();
+    let source = "use shape::Boat::{Rowing, Paddled};\n\
+        enum Hold { Waiting, Late(u32), Lost { days: u8 } }\n\
+        fn f(next: Self::Item) -> T::Output {\n\
+            Mooring::Tied;\n\
+            Some(quay::Berth::Taken(1));\n\
+            Knot::<u8>::Loose;\n\
+            Hatch::Open { wide: true };\n\
+            match hold { Sail::Up => None, Sail::Reefed { by } => Ok(1), Self::Down(_) => Err(2) }\n\
+            Rope::new();\n\
+            Cargo::Crate::load();\n\
+            Bollard(1);\n\
+            vec![Tide::High, Tide::Table::read(), Anchor::weigh()];\n\
+        }\n";
+    let spans = tokens(
+        &mut SyntaxState::default(),
+        &snapshot(source),
+        &Registry::default().resolve("main.rs"),
+    );
+    for (role, needles) in [
+        (
+            TokenRole::Constant,
+            &[
+                "Rowing", "Paddled", "Waiting", "Late", "Lost", "Tied", "Some", "Taken", "Loose",
+                "Open", "Up", "None", "Reefed", "Ok", "Down", "Err", "High",
+            ][..],
+        ),
+        (
+            TokenRole::Type,
+            &[
+                "Boat", "Item", "Output", "Mooring", "Berth", "Knot", "Hatch", "Sail", "Rope",
+                "Cargo", "Crate", "Tide", "Table", "Anchor",
+            ],
+        ),
+        (TokenRole::Function, &["new", "load", "Bollard"]),
+    ] {
+        for needle in needles {
+            has_role(source, &spans, needle, role);
+        }
+    }
+}
+
 #[test]
 fn java_cold_and_warm_queries_inside_a_hidden_text_block() {
     let source = "record Box(String name) {\r\n String sample() { return \"\"\"\r\n 🦀 class Fake {}\r\n \"\"\"; }\r\n}";

@@ -44,10 +44,18 @@ pub(super) fn grammar(language: &str) -> Option<&'static CompiledGrammar> {
 }
 
 pub(super) fn highlights<'a>(language: &str, upstream: &'a str) -> Cow<'a, str> {
+    // Keep upstream rules while specializing language-specific token roles.
+    let with = |ours: &str| format!("{upstream}\n{ours}").into();
     match language {
-        // Keep upstream rules while specializing language-specific token roles.
-        "xml" => format!("{upstream}\n{}", include_str!("../../queries/xml.scm")).into(),
-        "rust" => format!("{upstream}\n{}", include_str!("../../queries/rust.scm")).into(),
+        // Upstream only looks for a name that starts in capitals, such as `HTTPClient`.
+        "groovy" => upstream
+            .replace(r#""^[A-Z][A-Z_]+""#, r#""^[A-Z][A-Z\\d_]+$""#)
+            .into(),
+        "python" => with(include_str!("../../queries/python.scm")),
+        "rust" => with(include_str!("../../queries/rust.scm")),
+        "sql" => with(include_str!("../../queries/sql.scm")),
+        "xml" => with(include_str!("../../queries/xml.scm")),
+        "yuri" => with(include_str!("../../queries/yuri.scm")),
         _ => upstream.into(),
     }
 }
