@@ -170,25 +170,58 @@ fn a_file_in_plain_mode_too_narrow_for_the_panes_counts_its_conflicts(cx: &mut T
     assert!(!window.shows("button:Mark resolved"));
 }
 
+/// Replaces all of the shown file's text.
+fn retype(window: &mut Window, text: &str) {
+    go_to_line(window, 1);
+    window.press(Key::SelectAll);
+    window.type_text(text);
+}
+
 #[gpui::test]
-fn a_file_whose_conflicts_came_back_after_its_save_failed_stays_conflicted(
+fn a_marker_left_behind_is_stepped_to_and_asked_about_before_its_file_is_resolved(
     cx: &mut TestAppContext,
 ) {
+    let (app, mut window) = merging("inline", cx);
+    retype(&mut window, "fn a() {}\n>>>>>>> master\nfn b() {}\n");
+    assert!(window.shows("markers-left:1"));
+    go_to_line(&mut window, 1);
+    window.press(Key::NextConflict);
+    assert!(window.shows_file("layout.rs"));
+    assert!(window.shows("caret-line:2"));
+
+    window.click("confirm:Mark resolved");
+    window.press(Key::Dismiss);
+    window.click("confirm:Mark resolved");
+    assert!(is_conflicted(&app, OTHER));
+    window.click("confirm:Mark resolved anyway?");
+    assert!(!is_conflicted(&app, OTHER));
+}
+
+/// Marks layout.rs resolved with a save that fails, then saves it with `text`.
+fn save_after_a_failed_resolve(text: &str, cx: &mut TestAppContext) {
     let (mut app, mut window) = merging("inline", cx);
     app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
-    go_to_line(&mut window, 1);
-    window.press(Key::SelectAll);
-    window.type_text("fn row_height() {}\n");
+    retype(&mut window, "fn row_height() {}\n");
     window.click("button:Mark resolved");
     assert!(is_conflicted(&app, OTHER), "the save didn't fail");
 
     app.outside_tarkka(|git| git.refuse_writes(None));
-    go_to_line(&mut window, 1);
-    window.press(Key::SelectAll);
-    window.type_text("<<<<<<<\n=======\n>>>>>>>");
+    retype(&mut window, text);
     window.deactivate();
     assert!(app.file(HARBOR_ROOT, OTHER).contains(">>>>>>>"));
     assert!(is_conflicted(&app, OTHER));
+}
+
+#[gpui::test]
+fn a_file_whose_conflicts_came_back_after_its_save_failed_stays_conflicted(
+    cx: &mut TestAppContext,
+) {
+    save_after_a_failed_resolve("<<<<<<<\n=======\n>>>>>>>", cx);
+}
+
+#[gpui::test]
+fn a_file_that_got_a_marker_after_its_save_failed_stays_conflicted(cx: &mut TestAppContext) {
+    save_after_a_failed_resolve(">>>>>>> master", cx);
 }
 
 #[gpui::test]

@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use components::Answer;
 use gpui::{App, Context, EventEmitter, Window, actions};
-use model::{Conflict, ConflictSide, Rope, conflicts};
+use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 
 use super::{
     Editor, Mode,
@@ -51,7 +51,9 @@ pub(crate) struct Conflicts {
     conflicted: bool,
     /// The ones left to settle, whether or not they show as their sides.
     found: Vec<Conflict>,
-    /// Those and the settled ones, from the top, while they show as their sides.
+    /// The lines with a marker that's in no whole conflict, which show as the text they are.
+    strays: Vec<usize>,
+    /// The conflicts left and the settled ones, from the top, while they show as their sides.
     framed: Vec<Framed>,
     /// The text as it would be with none of them settled.
     unsettled: Rope,
@@ -61,7 +63,7 @@ pub(crate) struct Conflicts {
     arriving: Option<(usize, Given)>,
     /// The revision of the text that edits have been followed to.
     followed: usize,
-    /// The conflict the last step between conflicts went to, until the cursor moves again.
+    /// Which of [`Self::stops`] the last step went to, until the cursor moves again.
     stepped_to: Option<usize>,
 }
 
@@ -81,7 +83,7 @@ impl Conflicts {
         changed
     }
 
-    /// Forgets the conflict the last step went to, as moving the cursor or editing does.
+    /// Forgets where the last step went, as moving the cursor or editing does.
     pub(crate) fn forget_step(&mut self) {
         self.stepped_to = None;
     }
@@ -108,6 +110,7 @@ impl Conflicts {
     /// Only ones `shown` as their sides are framed.
     pub(crate) fn find(&mut self, text: Option<&Rope>, shown: bool) {
         self.found = text.map(conflicts).unwrap_or_default();
+        self.strays = text.map(stray_markers).unwrap_or_default();
         self.framed = Vec::new();
         let Some(text) = text.filter(|_| shown) else {
             return;
@@ -197,6 +200,15 @@ impl Conflicts {
     /// The conflicts left to settle.
     pub(crate) fn all(&self) -> &[Conflict] {
         &self.found
+    }
+
+    /// The lines each step goes to: the conflicts left to settle, or once there are none, the
+    /// markers left behind.
+    fn stops(&self) -> Vec<Range<usize>> {
+        match self.found.is_empty() {
+            true => self.strays.iter().map(|line| *line..line + 1).collect(),
+            false => self.found.iter().map(Conflict::lines).collect(),
+        }
     }
 
     /// Every conflict that shows, the settled ones too.
@@ -368,53 +380,60 @@ impl Editor {
         self.conflicts.all().len()
     }
 
-    /// Moves the cursor into the conflict after it, or the one before it. With none that way in
-    /// the file, says so with [`ConflictsPassed`].
+    /// How many markers the conflicted file has that are in no whole conflict.
+    pub fn stray_marker_count(&self) -> usize {
+        self.conflicts.strays.len()
+    }
+
+    /// Moves the cursor into the conflict after it, or the one before it, or once they're all
+    /// settled, to a marker left behind. With none that way in the file, says so with
+    /// [`ConflictsPassed`].
     pub fn step_conflict(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
         };
         let line = text.byte_to_line(self.selection.cursor());
-        let found = self.conflicts.all();
+        let stops = self.conflicts.stops();
         let to = match (
-            self.conflicts.stepped_to.filter(|at| *at < found.len()),
+            self.conflicts.stepped_to.filter(|at| *at < stops.len()),
             step,
         ) {
             // The cursor is still where the last step left it, which in the three panes is past
             // the conflict and not in it.
-            (Some(at), ConflictStep::Next) => (at + 1 < found.len()).then_some(at + 1),
+            (Some(at), ConflictStep::Next) => (at + 1 < stops.len()).then_some(at + 1),
             (Some(at), ConflictStep::Previous) => at.checked_sub(1),
-            (None, ConflictStep::Next) => found.iter().position(|it| it.lines().start > line),
-            (None, ConflictStep::Previous) => found.iter().rposition(|it| it.lines().end <= line),
+            (None, ConflictStep::Next) => stops.iter().position(|it| it.start > line),
+            (None, ConflictStep::Previous) => stops.iter().rposition(|it| it.end <= line),
         };
         match to {
-            Some(conflict) => self.enter_conflict(conflict, cx),
+            Some(stop) => self.enter_stop(stop, cx),
             None => cx.emit(ConflictsPassed(step)),
         }
     }
 
-    /// Moves the cursor into the file's first conflict, or its last when stepping back, as
+    /// Moves the cursor to the first place a step goes to, or the last when stepping back, as
     /// arriving from another file does.
     pub fn enter_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
-        let conflict = match step {
+        let stop = match step {
             ConflictStep::Next => 0,
-            ConflictStep::Previous => self.conflict_count().saturating_sub(1),
+            ConflictStep::Previous => self.conflicts.stops().len().saturating_sub(1),
         };
-        self.enter_conflict(conflict, cx);
+        self.enter_stop(stop, cx);
     }
 
-    /// Puts the cursor on the first line that shows from the start of the `conflict`th conflict,
-    /// with the conflict's top in view.
-    fn enter_conflict(&mut self, conflict: usize, cx: &mut Context<Self>) {
-        let (Some(text), Some(found)) = (self.text(cx), self.conflicts.all().get(conflict)) else {
+    /// Puts the cursor on the first line that shows from the start of the `nth` of the
+    /// [`Conflicts::stops`], with a conflict's top in view.
+    fn enter_stop(&mut self, nth: usize, cx: &mut Context<Self>) {
+        let stops = self.conflicts.stops();
+        let (Some(text), Some(stop)) = (self.text(cx), stops.get(nth)) else {
             return;
         };
-        let start = text.line_to_byte(found.lines().start);
+        let start = text.line_to_byte(stop.start);
         self.selection.move_cursor(start, false);
         self.goal = None;
         self.cursor_moved(cx);
-        self.conflicts.stepped_to = Some(conflict);
-        let conflict = self.conflicts.framed_at(conflict);
+        self.conflicts.stepped_to = Some(nth);
+        let conflict = self.conflicts.framed_at(nth);
         let top = |row: &Row| match row {
             Row::SideLabel { conflict: of, side } => {
                 Some(*of) == conflict && *side == ConflictSide::Ours

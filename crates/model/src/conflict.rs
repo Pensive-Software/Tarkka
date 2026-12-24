@@ -95,7 +95,7 @@ impl Conflict {
 
 /// The conflicts in `text`, from the top. Each one's markers are as long as each other, and ones of
 /// another length inside it belong to its sides. Markers that don't make a whole conflict are left
-/// as the text they are.
+/// as the text they are, for [`stray_markers`].
 pub fn conflicts(text: &Rope) -> Vec<Conflict> {
     /// A conflict whose closing marker hasn't come yet.
     struct Open {
@@ -150,6 +150,23 @@ pub fn conflicts(text: &Rope) -> Vec<Conflict> {
         }
     }
     found
+}
+
+/// The lines of `text` with a marker that's in no whole conflict, such as one left behind by
+/// settling a conflict by hand. A lone `=======` isn't one, since Markdown underlines headings
+/// with it.
+pub fn stray_markers(text: &Rope) -> Vec<usize> {
+    let mut conflicts = conflicts(text).into_iter().peekable();
+    let marked = text.lines().enumerate().filter_map(|(index, line)| {
+        let marker = marker(line.bytes())?;
+        (marker.kind != b'=').then_some(index)
+    });
+    marked
+        .filter(|line| {
+            while conflicts.next_if(|it| it.end < *line).is_some() {}
+            conflicts.peek().is_none_or(|it| *line < it.start)
+        })
+        .collect()
 }
 
 /// `text` with each conflict replaced by its `side`'s lines, as taking that side everywhere

@@ -1,4 +1,5 @@
-//! A button for an action that throws work away: the first click asks and the second acts. To
+//! A button for an action that needs a second thought, such as one that throws work away: the
+//! first click asks and the second acts. To
 //! ask, it stretches left from its icon to fit the question, outlined and tinted red, and a click
 //! anywhere else shrinks it back.
 
@@ -33,7 +34,7 @@ const HEIGHT: Dp = dp(24.);
 /// Where the button is in its two clicks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum ConfirmState {
-    /// Its icon alone. A click arms it.
+    /// Its icon, and its label if it has one. A click arms it.
     #[default]
     Idle,
     /// Asking its question. A click confirms, and a press anywhere else only disarms it.
@@ -49,6 +50,7 @@ pub enum ConfirmState {
 pub struct ConfirmButton {
     id: ElementId,
     icon: IconName,
+    label: SharedString,
     question: SharedString,
     state: ConfirmState,
     icon_color: ColorRole,
@@ -69,6 +71,7 @@ impl ConfirmButton {
         Self {
             id: id.into(),
             icon,
+            label: SharedString::default(),
             question: question.into(),
             state: ConfirmState::Idle,
             icon_color: |colors| colors.text_muted,
@@ -82,6 +85,13 @@ impl ConfirmButton {
 
     pub fn state(mut self, state: ConfirmState) -> Self {
         self.state = state;
+        self
+    }
+
+    /// What it says after its icon while it isn't asking, for an action its icon alone doesn't
+    /// name.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = label.into();
         self
     }
 
@@ -125,7 +135,7 @@ impl ConfirmButton {
 impl RenderOnce for ConfirmButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (tone, text) = match &self.state {
-            ConfirmState::Idle => (Tone::Neutral, SharedString::default()),
+            ConfirmState::Idle => (Tone::Neutral, self.label.clone()),
             ConfirmState::Armed => (Tone::Error, self.question.clone()),
             ConfirmState::Running(doing) => (Tone::Error, doing.clone()),
             ConfirmState::Done(tone, said) => (*tone, said.clone()),
@@ -141,7 +151,7 @@ impl RenderOnce for ConfirmButton {
             true => (dp(8.), dp(8.)),
             false => ((HEIGHT - density.icon(icon_size)) / 2., dp(6.)),
         };
-        // At rest it says nothing, so tests find it by its tooltip.
+        // At rest most say nothing, so tests find them by their tooltip.
         let said = match (text.is_empty(), &self.tooltip) {
             (true, Some(tooltip)) => tooltip.clone(),
             _ => text.clone(),

@@ -284,6 +284,20 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // Every conflict settled, but a marker of one was left behind, so Mark resolved asks.
+        mock_window::mock("project", "marker_left", |window, cx| {
+            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
+                main_view.select_uncommitted(0, cx);
+                main_view.leave_marker_when_open(cx);
+            };
+            framed_on(
+                fixtures::projects(cx),
+                HARBOR,
+                in_main_view(setup),
+                window,
+                cx,
+            )
+        }),
         // Marked resolved, which staged it. The same spot leads to the next conflicted file.
         mock_window::mock("project", "marked_resolved", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
