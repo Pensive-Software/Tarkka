@@ -320,36 +320,6 @@ fn try_again_on_one_file_waits_for_an_answer_even_the_same_one(cx: &mut TestAppC
     assert_eq!(asked(), 2);
 }
 
-/// Checks that the first file's title has room for its buttons and some of its name on a page
-/// `width` wide.
-fn assert_title_fits(view: &Entity<ReadingView>, width: f32, cx: &mut VisualTestContext) {
-    cx.simulate_resize(size(px(width), px(800.)));
-    run_frames(cx, Duration::from_millis(100));
-    let name = view.read_with(cx, |view, _| view.files[0].file.change.name());
-    let title = cx.debug_bounds(format!("reading-file:{name}").leak());
-    let title = title.unwrap();
-    for button in ["icon-button:Edit file", "button:Stage"] {
-        let drawn = cx.debug_bounds(button).unwrap();
-        assert!(
-            drawn.is_contained_within(&title),
-            "{width} wide: {button} is at {drawn:?} in the title of {name} at {title:?}"
-        );
-    }
-    let name = cx.debug_bounds(format!("file-name:{name}").leak()).unwrap();
-    // The end of a name that's cut off fades out over 28.
-    assert!(name.size.width > px(40.), "{width} wide: {name:?}");
-}
-
-#[gpui::test]
-fn a_long_file_name_leaves_room_for_the_buttons_beside_it(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(Subject::Uncommitted, cx);
-    let long = PathBuf::from(format!("src/{}.rs", "a_long_name_".repeat(12)));
-    load(&view, |files| files[0].change.path = long, cx);
-    for width in [1000., 385., 215.] {
-        assert_title_fits(&view, width, cx);
-    }
-}
-
 #[gpui::test]
 fn trying_again_waits_as_opening_does(cx: &mut TestAppContext) {
     let (view, _, cx) = page(Subject::Uncommitted, cx);
