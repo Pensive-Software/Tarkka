@@ -3,7 +3,7 @@
 
 use components::{Button, ButtonStyle, Icon, IconName, IconPicker, OpensMenu as _, callback};
 use gpui::{AnyElement, App, Context, Div, div, prelude::*};
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     finder::{Finder, Kind},
@@ -15,6 +15,9 @@ use crate::{
     popover::{self, PopoverHost},
     view_callback, view_callback_with,
 };
+
+/// How much of the header's right end Delete stays out of, wide enough for any save button.
+const SAVE_WIDTH: Dp = dp(130.);
 
 impl Page {
     /// The icon and name of what shows, how much it finds, and what can be done with it.
@@ -64,6 +67,7 @@ impl Page {
                     .text_color(colors.text_muted)
                     .child(count)
             }))
+            .children(self.delete(cx))
             .children(self.stale(cx))
             .child(
                 div()
@@ -173,13 +177,31 @@ impl Page {
         )
     }
 
+    fn act(
+        label: &'static str,
+        act: fn(&mut Finder, &mut Context<Finder>),
+        cx: &Context<Self>,
+    ) -> Button {
+        Button::new(label, label).on_click(view_callback(cx, move |page: &mut Self, _, cx| {
+            page.finder.update(cx, act)
+        }))
+    }
+
+    /// Deletes a filter with nothing left to save. Saving one makes this show, so it stays clear of
+    /// where the save button was, or a double click on that would delete what it saved.
+    fn delete(&self, cx: &Context<Self>) -> Option<Div> {
+        let entry = self.finder.read(cx).entry()?;
+        (entry.kind == Kind::Own && !entry.changed()).then(|| {
+            div()
+                .flex_none()
+                .mr(SAVE_WIDTH)
+                .child(Self::act("Delete", Finder::remove, cx))
+        })
+    }
+
     fn actions(&self, cx: &Context<Self>) -> Vec<Button> {
         let finder = self.finder.read(cx);
-        let act = |label: &'static str, act: fn(&mut Finder, &mut Context<Finder>)| {
-            Button::new(label, label).on_click(view_callback(cx, move |page: &mut Self, _, cx| {
-                page.finder.update(cx, act)
-            }))
-        };
+        let act = |label, act| Self::act(label, act, cx);
         let save = |label| act(label, Finder::save).style(ButtonStyle::Outline);
         let set = finder.filter().is_some_and(|filter| !filter.is_empty());
         match finder.entry() {
@@ -190,7 +212,7 @@ impl Page {
                 Kind::New if set => vec![act("Cancel", Finder::remove), save("Save")],
                 Kind::New => vec![act("Cancel", Finder::remove)],
                 Kind::Own if entry.changed() => vec![act("Undo", Finder::undo), save("Save")],
-                Kind::Own => vec![act("Delete", Finder::remove)],
+                Kind::Own => Vec::new(),
             },
         }
     }

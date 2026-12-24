@@ -5,7 +5,8 @@ use super::*;
 use crate::{
     pull_requests::{
         columns::Column,
-        filter::{State, Value},
+        filter::{Size, State, Value},
+        finder::Kind,
     },
     test_support::{click, init, run_frames},
 };
@@ -170,6 +171,55 @@ fn the_fields_follow_what_shows(cx: &mut TestAppContext) {
     assert_eq!((search.as_ref(), name.as_ref()), ("ramp", "ramp"));
     finder.update(cx, |finder, cx| finder.show(Place::All, cx));
     page.read_with(cx, |page, cx| assert_eq!(page.search.read(cx).text(), ""));
+}
+
+#[gpui::test]
+fn clicking_a_save_button_twice_keeps_the_filter(cx: &mut TestAppContext) {
+    use gpui::size;
+    let (page, cx) = page(cx);
+    let rem = cx.update(|window, _| window.rem_size());
+    let finder = page.read_with(cx, |page, _| page.finder.clone());
+    type Start = fn(&mut Finder, &mut Context<Finder>);
+    let starts: [(&str, Start); 4] = [
+        ("button:Save as filter", |_, _| {}),
+        ("button:Save", |finder, cx| finder.start_new(cx)),
+        ("button:Save", |finder, cx| {
+            finder.start_new(cx);
+            finder.save(cx);
+        }),
+        ("button:Keep this filter", |finder, cx| {
+            let suggested = finder.entries(Kind::Suggested).next().unwrap().id;
+            finder.show(Place::Filter(suggested), cx);
+        }),
+    ];
+    for (button, start) in starts {
+        for width in (240..1200).step_by(40) {
+            cx.simulate_resize(size(dp(width as f32), dp(700.)).map(|side| side.to_pixels(rem)));
+            for part in [0.05, 0.95] {
+                finder.update(cx, |finder, cx| {
+                    *finder = Finder::new(Some(busy()));
+                    start(finder, cx);
+                    // A filter is named after these, and what follows a long name is further right.
+                    for value in [
+                        Value::State(State::Conflicts),
+                        Value::Folder("berths".into()),
+                        Value::Size(Size { from: 3, to: 6 }),
+                    ] {
+                        finder.change(|filter| filter.set(value), cx);
+                    }
+                });
+                cx.run_until_parked();
+                let save = cx.debug_bounds(button).expect(button);
+                let at = point(save.left() + save.size.width * part, save.center().y);
+                for clicks in 1..=2 {
+                    click(cx, at);
+                    cx.run_until_parked();
+                    let kept = finder.read_with(cx, |finder, _| finder.entries(Kind::Own).count());
+                    assert_eq!(kept, 1, "{button}, {width} wide, after {clicks} clicks");
+                }
+            }
+        }
+    }
 }
 
 #[gpui::test]
