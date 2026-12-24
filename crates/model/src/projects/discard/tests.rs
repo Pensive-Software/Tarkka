@@ -174,7 +174,9 @@ async fn a_staged_deletion_is_discarded_and_comes_back_staged(cx: &mut TestAppCo
     });
     let path = deleted.to_str().unwrap();
     sample.projects.update(cx, |projects, cx| {
-        projects.set_staged(&sample.root, &deleted, true, cx)
+        projects
+            .set_staged(&sample.root, &deleted, true, cx)
+            .detach()
     });
     cx.run_until_parked();
     let before = sample.file(path, cx).unwrap();

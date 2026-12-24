@@ -224,6 +224,53 @@ fn a_file_that_got_a_marker_after_its_save_failed_stays_conflicted(cx: &mut Test
     save_after_a_failed_resolve(">>>>>>> master", cx);
 }
 
+/// Clicks the ring that stages the file at `path`.
+fn click_ring(window: &mut Window, path: &str) {
+    window.click(&format!("ring:uncommitted-{path}-ring"));
+}
+
+#[gpui::test]
+fn staging_a_file_with_conflicts_from_the_panel_opens_it_at_the_first_one(cx: &mut TestAppContext) {
+    let (app, mut window) = merging("inline", cx);
+    window.click("row:scale.rs");
+    go_to_line(&mut window, 19);
+    click_ring(&mut window, CONFLICTED_SAMPLE);
+    // From the last line, a step would leave the file. From its first conflict, it's to the second.
+    window.click("icon-button:Next conflict (F7)");
+    assert!(window.shows_file("scale.rs"));
+    click_ring(&mut window, OTHER);
+    assert!(window.shows_file("layout.rs"));
+    assert!(is_conflicted(&app, CONFLICTED_SAMPLE) && is_conflicted(&app, OTHER));
+}
+
+#[gpui::test]
+fn staging_a_file_from_the_panel_waits_for_its_last_marker_to_go(cx: &mut TestAppContext) {
+    let (app, mut window) = merging("inline", cx);
+    let mut stage_with = |text| {
+        retype(&mut window, text);
+        // Leaving the window saves the file.
+        window.deactivate();
+        window.activate();
+        click_ring(&mut window, OTHER);
+        !is_conflicted(&app, OTHER)
+    };
+    assert!(!stage_with("fn a() {}\n>>>>>>> master\n"));
+    assert!(stage_with("fn a() {}\n"));
+}
+
+#[gpui::test]
+fn staging_everything_skips_the_files_with_conflicts_and_says_so(cx: &mut TestAppContext) {
+    let (app, mut window) = merging("inline", cx);
+    window.click("ring:stage-all");
+    let changes = app.changes(HARBOR_ROOT);
+    for file in &changes.uncommitted {
+        let staged = file.staging() == Staging::Staged;
+        assert_eq!(staged, !file.is_conflicted(), "{}", file.path.display());
+    }
+    assert_eq!(changes.conflicted_count(), 2);
+    assert!(window.shows("notice-tooltip:Skipped 2 conflicted files"));
+}
+
 #[gpui::test]
 fn the_header_offers_the_modes_once_the_window_is_too_narrow_for_the_panes(
     cx: &mut TestAppContext,

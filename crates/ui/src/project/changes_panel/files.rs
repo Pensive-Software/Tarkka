@@ -91,7 +91,8 @@ pub(super) fn file_rows(
 }
 
 impl ChangesPanel {
-    /// Stages all of the file at `path`, or unstages it once it's fully staged.
+    /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
+    /// that still has markers opens to be resolved instead.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(staging) = self
             .worktree
@@ -116,9 +117,16 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        self.worktree.projects.update(cx, |projects, cx| {
+        let left = self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, &path, staged, cx)
         });
+        cx.spawn(async move |this, cx| {
+            if !left.await.is_empty() {
+                this.update(cx, |_, cx| cx.emit(ChangesEvent::MarkersLeft(path)))
+                    .ok();
+            }
+        })
+        .detach();
     }
 
     /// Forgets the row the pointer rests on, with its path, as when the pointer leaves it or the
