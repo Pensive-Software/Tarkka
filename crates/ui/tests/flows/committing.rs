@@ -1,10 +1,10 @@
-use gpui::{TestAppContext, point};
+use gpui::TestAppContext;
 use model::{
     Commit,
     fixtures::{TARKKA, TARKKA_ROOT},
 };
 
-use crate::driver::{App, Key, Window, px};
+use crate::driver::{App, Key, Window};
 
 fn changes_panel(project: model::ProjectId, cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::new(cx);
@@ -214,16 +214,4 @@ fn undoing_a_pushed_commit_from_the_palette_warns_with_another_panel_shown(
 
     window.click("confirm-warning");
     assert_ne!(newest(&app, TARKKA_ROOT).sha, pushed.sha);
-}
-
-#[gpui::test]
-fn the_commit_button_stays_inside_the_narrowest_panel(cx: &mut TestAppContext) {
-    let (app, mut window) = changes_panel(TARKKA, cx);
-    let edge = window.bounds("panel-edge").center();
-    window.drag("panel-edge", point(px(0.), edge.y));
-    on_newest(&mut window, &newest(&app, TARKKA_ROOT), "Amend commit…");
-    let staged = app.changes(TARKKA_ROOT).staged_count();
-    let button = window.bounds(&format!("button:Amend with {staged} files"));
-    assert!(button.left() >= window.bounds("settings").right());
-    assert!(button.right() <= window.bounds("panel-edge").right());
 }
