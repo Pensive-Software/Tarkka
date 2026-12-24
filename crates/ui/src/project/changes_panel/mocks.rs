@@ -1,10 +1,13 @@
 //! The Changes panel's mocks, drawn without the window around it, and what they do to it.
 
+use std::path::PathBuf;
+
 use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     FileKey, Notice, Operation, Origin, ProjectId, Projects, Source,
-    fixtures::{self, HARBOR, TARKKA},
+    fixtures::{self, CONFLICTED_SAMPLE, HARBOR, TARKKA},
+    skipped_conflicted,
 };
 use theme::{Dp, dp};
 
@@ -190,6 +193,13 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             sample(amend, window, cx)
         }),
+        // The longest label, which leaves no room for the button's shortcut.
+        mock("amending_narrowest", |window, cx| {
+            let amend = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.start_amend(window, cx);
+            };
+            panel(fixtures::projects(cx), TARKKA, NARROWEST, amend, window, cx)
+        }),
         mock("long_message_narrowest", |window, cx| {
             let write = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
                 panel.write_message(LONG_MESSAGE, window, cx)
@@ -219,6 +229,15 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         mock("merge_settled", |window, cx| {
             let settled = fixtures::merge_settled_projects(cx);
             panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // The ring that stages everything pressed, with conflict markers left in two files.
+        mock("conflicted_files_skipped", |window, cx| {
+            let skip = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                let left = ["src/gui/layout.rs", CONFLICTED_SAMPLE].map(PathBuf::from);
+                let skipped = skipped_conflicted(&left).expect("files are left");
+                panel.show_lasting(Control::StageAll, skipped, cx)
+            };
+            panel(fixtures::projects(cx), HARBOR, PANEL, skip, window, cx)
         }),
         mock("rebase_stopped_narrowest", |window, cx| {
             let rebasing = fixtures::rebasing_projects(cx);

@@ -4,9 +4,11 @@
 use std::ops::RangeInclusive;
 
 use components::{Button, ButtonStyle};
-use gpui::{Context, Focusable as _, SharedString, Window, div, prelude::*};
+use gpui::{
+    AvailableSpace, Context, Focusable as _, SharedString, Window, container_query, div, prelude::*,
+};
 use model::{Changes, Merged, Notice, Notices, Origin, Severity};
-use theme::{ActiveTheme, Typeset};
+use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
@@ -16,6 +18,8 @@ use crate::{
 
 /// The fewest rows the message box is tall, and the most it grows to with the message.
 pub(super) const ROWS: RangeInclusive<usize> = 2..=6;
+/// How tall the Commit button is.
+const COMMIT_HEIGHT: Dp = dp(28.);
 
 impl ChangesPanel {
     /// Commits what's staged with the message typed, then clears the message. With nothing
@@ -175,6 +179,7 @@ impl ChangesPanel {
         };
         let shown = self.notice_on(Control::Commit, cx).is_some();
         let ready = changes.offers_commit() || changes.can_continue_rebase();
+        let enabled = ready || amending.is_some() || committing || shown;
         div()
             .flex()
             .flex_col()
@@ -211,21 +216,51 @@ impl ChangesPanel {
                             .child(self.message.clone()),
                     }),
             )
-            .child(
-                div().flex().justify_end().child(
-                    self.with_notice(
-                        Control::Commit,
-                        self.result_button("commit", Control::Commit, label, cx)
-                            .style(ButtonStyle::Outline)
-                            .when_some(shortcut(&CommitStaged, cx), Button::shortcut)
-                            .disabled(!ready && amending.is_none() && !committing && !shown)
-                            .busy(committing)
-                            .on_click(|window: &mut Window, cx| {
-                                window.dispatch_action(Box::new(CommitStaged), cx)
-                            }),
-                        cx,
-                    ),
-                ),
-            )
+            .child(self.commit_button(label.into(), enabled, committing, cx))
+    }
+
+    /// The Commit button on the right, saying `rest` unless how its last use went shows on it.
+    /// When that doesn't fit, it goes without its shortcut, and then says `rest` anyway, since the
+    /// tooltip says how it went.
+    fn commit_button(
+        &self,
+        rest: SharedString,
+        enabled: bool,
+        committing: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let says = self.result_label(Control::Commit, rest.clone(), cx);
+        let tone = self.notice.read(cx).tone(Control::Commit);
+        let button = move |id: SharedString, label: SharedString, keys: Option<SharedString>| {
+            Button::new(id, label)
+                .outcome(tone)
+                .style(ButtonStyle::Outline)
+                .when_some(keys, Button::shortcut)
+                .disabled(!enabled)
+                .busy(committing)
+                .on_click(|window: &mut Window, cx| {
+                    window.dispatch_action(Box::new(CommitStaged), cx)
+                })
+        };
+        let labels = [(says.clone(), shortcut(&CommitStaged, cx)), (says, None)];
+        let panel = cx.entity();
+        container_query(move |room, window, cx| {
+            let fits = |(label, keys): &(SharedString, Option<SharedString>)| {
+                // Its label is its id, so it's as wide as it ends up while the one drawn eases.
+                let mut measured =
+                    button(label.clone(), label.clone(), keys.clone()).into_any_element();
+                let needs = measured.layout_as_root(AvailableSpace::min_size(), window, cx);
+                needs.width <= room.width
+            };
+            let (label, keys) = labels.into_iter().find(fits).unwrap_or((rest, None));
+            let button = button("commit".into(), label, keys);
+            let button = panel.update(cx, |this, cx| {
+                this.with_notice(Control::Commit, button, cx)
+                    .into_any_element()
+            });
+            div().flex().justify_end().size_full().child(button)
+        })
+        .h(COMMIT_HEIGHT)
+        .flex_none()
     }
 }

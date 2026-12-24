@@ -45,6 +45,9 @@ pub(crate) enum ChangesEvent {
     /// A file was picked to show: a row clicked, at the symbol clicked under it, or the first file
     /// an undone discard brought back.
     Picked { key: FileKey, symbol: Option<usize> },
+    /// This uncommitted file was asked to be staged while it still has conflict markers, so it's
+    /// left to resolve instead.
+    MarkersLeft(PathBuf),
     /// The commit with this sha was opened, so its files show under it.
     CommitOpened(SharedString),
     /// The files were laid out another way, so no symbol is picked.

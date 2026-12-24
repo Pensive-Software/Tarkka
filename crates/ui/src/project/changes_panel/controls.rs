@@ -135,9 +135,9 @@ impl ChangesPanel {
         }
     }
 
-    /// `control` with its notice in a tooltip, right-aligned above it at the foot of the panel or
-    /// beside it in a row. The header's controls share [`Self::header_tooltip`]. Drawing it
-    /// claims the results it shows.
+    /// `control` with its notice in a tooltip, above it at the foot of the panel or under it in a
+    /// row, and lined up with the edge of the panel it's nearest. The header's controls share
+    /// [`Self::header_tooltip`]. Drawing it claims the results it shows.
     pub(super) fn with_notice(
         &self,
         control: Control,
@@ -171,13 +171,10 @@ impl ChangesPanel {
             .children(notice.map(|tooltip| {
                 div()
                     .absolute()
-                    .right_0()
-                    .map(|anchor| {
-                        if control == Control::Commit {
-                            anchor.bottom_full().mb_1()
-                        } else {
-                            anchor.top_full().mt_1()
-                        }
+                    .map(|anchor| match control {
+                        Control::Commit => anchor.right_0().bottom_full().mb_1(),
+                        Control::StageAll => anchor.left_0().top_full().mt_1(),
+                        _ => anchor.right_0().top_full().mt_1(),
                     })
                     .child(deferred(tooltip).priority(1))
             }))
