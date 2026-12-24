@@ -60,6 +60,24 @@ impl CommentsList {
     pub fn chosen(&self) -> Option<CommentId> {
         self.chosen
     }
+
+    /// Scrolls what it shows, which is the comments or the prompt made of them.
+    pub fn shown_scroll(&mut self) -> SmoothScroll {
+        match self.prompt_open {
+            true => self.prompt_scroll(),
+            false => self.scroll(),
+        }
+    }
+
+    fn scroll(&mut self) -> SmoothScroll {
+        self.scroll.get_or_insert_with(SmoothScroll::new).clone()
+    }
+
+    fn prompt_scroll(&mut self) -> SmoothScroll {
+        self.prompt_scroll
+            .get_or_insert_with(SmoothScroll::new)
+            .clone()
+    }
 }
 
 impl ReadingView {

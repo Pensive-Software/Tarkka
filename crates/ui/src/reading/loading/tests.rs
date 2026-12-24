@@ -398,3 +398,33 @@ fn only_a_page_that_can_send_comments_says_that_one_is_not_sent(cx: &mut TestApp
         assert_eq!(cx.debug_bounds("not-sent").is_some(), says, "{subject:?}");
     }
 }
+
+#[gpui::test]
+fn page_keys_go_the_right_way_in_the_smallest_window_at_200_percent(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    load(&view, |_| {}, cx);
+    comment(cx);
+    // What a window of 720 by 480 leaves for the page beside the Changes panel.
+    cx.simulate_resize(size(px(65.), px(160.)));
+    for list_open in [false, true] {
+        if list_open {
+            view.update(cx, |view, cx| view.open_comments(false, cx));
+        }
+        let mut scrolled_after = |key: &str| {
+            cx.simulate_keystrokes(key);
+            run_frames(cx, Duration::from_millis(400));
+            view.update(cx, |view, _| match list_open {
+                true => -view.comment_list.shown_scroll().handle().offset().y,
+                false => view.scroll_top(),
+            })
+        };
+        let top = scrolled_after("home");
+        let down = scrolled_after("pagedown");
+        assert!(down > top, "with the list open: {list_open}");
+        let end = scrolled_after("end");
+        assert!(
+            scrolled_after("pageup") < end,
+            "with the list open: {list_open}"
+        );
+    }
+}

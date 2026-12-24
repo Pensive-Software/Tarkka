@@ -6,9 +6,9 @@ use gpui::{Action, App, Context, Pixels, SharedString, Window, div, prelude::*};
 use theme::{Density, Dp, dp};
 
 use super::{
-    Dismiss, FindFile, GoToLines, PickDown, PickMoreDown, PickMoreUp, PickUp, ReadingView,
-    ShowKeys, StageFile, StepBack, StepForward, ToggleIncluded, UndoDrop, WriteComment,
-    steps::Next,
+    Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, PageDown, PageUp, PickDown, PickMoreDown,
+    PickMoreUp, PickUp, ReadingView, ShowKeys, StageFile, StepBack, StepForward, ToggleIncluded,
+    UndoDrop, WriteComment, steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -102,6 +102,8 @@ impl ReadingView {
             true => &[
                 (true, "Next comment", &[&StepForward]),
                 (true, "Back", &[&StepBack]),
+                (true, "Scroll by a page", &[&PageUp, &PageDown]),
+                (true, "Go to the top or the end", &[&GoToTop, &GoToEnd]),
                 (true, "Tick it or clear it", &[&ToggleIncluded]),
                 (true, "Go to its lines", &[&GoToLines]),
                 (true, "Undo deleting one", &[&UndoDrop]),
@@ -114,6 +116,8 @@ impl ReadingView {
                     &[&StepForward],
                 ),
                 (true, "Back", &[&StepBack]),
+                (true, "Scroll by a page", &[&PageUp, &PageDown]),
+                (true, "Go to the top or the end", &[&GoToTop, &GoToEnd]),
                 (stages, "Stage the file, or unstage it", &[&StageFile]),
                 (true, "Pick a line", &[&PickUp, &PickDown]),
                 (true, "Pick several lines", &[&PickMoreUp, &PickMoreDown]),

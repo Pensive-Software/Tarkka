@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use components::{CommentRow, CommentTitle, SmoothScroll, draw_again};
+use components::{CommentRow, CommentTitle, draw_again};
 use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*};
 use theme::{Density, dp};
 
@@ -33,10 +33,6 @@ pub(super) enum Item {
 }
 
 impl CommentsList {
-    fn scroll(&mut self) -> SmoothScroll {
-        self.scroll.get_or_insert_with(SmoothScroll::new).clone()
-    }
-
     pub(super) fn heights(&self, items: &[Item], density: &Density, rem: Pixels) -> Geometry {
         let row = (density.body.line_height + dp(16.)).to_pixels(rem);
         let title = (density.row_height + dp(14.)).to_pixels(rem);

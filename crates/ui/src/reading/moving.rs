@@ -12,7 +12,7 @@ use super::{
 };
 
 /// How long a step or a click takes to glide there.
-const GLIDE: Duration = Duration::from_millis(200);
+pub(super) const GLIDE: Duration = Duration::from_millis(200);
 /// How far below the top of the page the file being read is looked for while it scrolls.
 const TRACKING_LINE: Dp = dp(60.);
 
