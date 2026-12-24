@@ -4,8 +4,10 @@ use std::ops::Range;
 
 use text::Rope;
 
-/// How long Git makes a marker, unless a repository's `conflict-marker-size` says otherwise.
-const MARKER_LEN: usize = 7;
+/// The shortest Git makes a marker, unless a repository's `conflict-marker-size` says otherwise.
+/// It makes longer ones where each side renamed the file differently, and for a conflict inside
+/// another one's base.
+const SHORTEST: usize = 7;
 
 /// One of the texts a conflict holds, by where Git writes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -91,60 +93,57 @@ impl Conflict {
     }
 }
 
-/// The conflicts in `text`, from the top. Markers that don't make a whole conflict are left as
-/// the text they are.
+/// The conflicts in `text`, from the top. Each one's markers are as long as each other, and ones of
+/// another length inside it belong to its sides. Markers that don't make a whole conflict are left
+/// as the text they are.
 pub fn conflicts(text: &Rope) -> Vec<Conflict> {
     /// A conflict whose closing marker hasn't come yet.
     struct Open {
+        len: usize,
         start: usize,
         ours_label: String,
         base: Option<(usize, String)>,
         middle: Option<usize>,
     }
 
-    let mut found = Vec::new();
-    let mut open: Option<Open> = None;
+    let mut found: Vec<Conflict> = Vec::new();
+    // From the top, one of each length at most.
+    let mut opened: Vec<Open> = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let Some(kind) = marker(line.bytes()) else {
+        let Some(Marker { kind, len }) = marker(line.bytes()) else {
             continue;
         };
-        let label = line.byte_slice(MARKER_LEN..).to_string().trim().to_owned();
-        match (kind, &mut open) {
-            (b'<', _) => {
-                open = Some(Open {
-                    start: index,
-                    ours_label: label,
-                    base: None,
-                    middle: None,
-                });
-            }
-            (b'|', Some(open)) if open.base.is_none() && open.middle.is_none() => {
-                open.base = Some((index, label));
-            }
-            (b'=', Some(open)) if open.middle.is_none() => open.middle = Some(index),
-            (
-                b'>',
-                Some(Open {
-                    middle: Some(middle),
-                    ..
-                }),
-            ) => {
-                let middle = *middle;
-                let Open {
-                    start,
-                    ours_label,
-                    base,
-                    ..
-                } = open.take().expect("matched as open");
-                let (base, base_label) = base.unzip();
+        let label = || line.byte_slice(len..).to_string().trim().to_owned();
+        if kind == b'<' {
+            opened.retain(|open| open.len != len);
+            opened.push(Open {
+                len,
+                start: index,
+                ours_label: label(),
+                base: None,
+                middle: None,
+            });
+            continue;
+        }
+        let Some(nth) = opened.iter().position(|open| open.len == len) else {
+            continue;
+        };
+        let open = &mut opened[nth];
+        match (kind, open.middle) {
+            (b'|', None) if open.base.is_none() => open.base = Some((index, label())),
+            (b'=', None) => open.middle = Some(index),
+            (b'>', Some(middle)) => {
+                let open = opened.drain(nth..).next().expect("found as opened");
+                let (base, base_label) = open.base.unzip();
+                while found.pop_if(|inside| inside.start > open.start).is_some() {}
                 found.push(Conflict {
-                    start,
+                    start: open.start,
                     base,
                     middle,
                     end: index,
-                    ours_label,
+                    ours_label: open.ours_label,
                     base_label: base_label.unwrap_or_default(),
-                    theirs_label: label,
+                    theirs_label: label(),
                 });
             }
             _ => {}
@@ -170,14 +169,24 @@ pub fn taking(text: &Rope, side: ConflictSide) -> String {
     taken
 }
 
-/// The character a marker line repeats, if `line` is one's bytes: the character seven times, then
-/// the line's end or a space before a name.
-fn marker(mut line: impl Iterator<Item = u8>) -> Option<u8> {
+struct Marker {
+    /// The character it repeats.
+    kind: u8,
+    len: usize,
+}
+
+/// The marker on a line of these bytes, if it's one: a character repeated from its start, then the
+/// line's end or a space before a name.
+fn marker(mut line: impl Iterator<Item = u8>) -> Option<Marker> {
     let kind = line.next().filter(|byte| b"<|=>".contains(byte))?;
-    let repeats = line.by_ref().take(MARKER_LEN - 1);
-    let whole = repeats.filter(|byte| *byte == kind).count() == MARKER_LEN - 1;
-    let ends = line.next().is_none_or(|byte| byte.is_ascii_whitespace());
-    (whole && ends).then_some(kind)
+    let mut len = 1;
+    let after = line.find(|byte| {
+        let repeats = *byte == kind;
+        len += usize::from(repeats);
+        !repeats
+    });
+    let ends = after.is_none_or(|byte| byte.is_ascii_whitespace());
+    (len >= SHORTEST && ends).then_some(Marker { kind, len })
 }
 
 #[cfg(test)]
