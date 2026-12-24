@@ -193,6 +193,13 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             sample(amend, window, cx)
         }),
+        // The longest label, which leaves no room for the button's shortcut.
+        mock("amending_narrowest", |window, cx| {
+            let amend = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.start_amend(window, cx);
+            };
+            panel(fixtures::projects(cx), TARKKA, NARROWEST, amend, window, cx)
+        }),
         mock("long_message_narrowest", |window, cx| {
             let write = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
                 panel.write_message(LONG_MESSAGE, window, cx)
