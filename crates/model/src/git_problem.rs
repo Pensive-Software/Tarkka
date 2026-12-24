@@ -2,7 +2,7 @@
 
 use std::{fmt, path::PathBuf};
 
-use crate::{Notice, Origin, Severity};
+use crate::{Detail, Fix, Notice, Origin, Severity};
 
 /// A Git release, compared by its numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -81,7 +81,7 @@ impl GitProblem {
             severity: Severity::Error,
             origin: Origin::Git,
             title: self.title().into(),
-            detail: Some(self.detail(platform).into()),
+            detail: Some(self.detail(platform)),
         }
     }
 
@@ -94,47 +94,75 @@ impl GitProblem {
     }
 
     /// What was found, then what to do about it on `platform`.
-    pub fn detail(&self, platform: Platform) -> String {
+    pub fn detail(&self, platform: Platform) -> Detail {
         let minimum = GitVersion::MINIMUM;
-        let fix = self.fix(platform);
-        match self {
-            GitProblem::Missing => format!("Tarkka needs Git {minimum} or newer. {fix}"),
-            GitProblem::Broken { path, reason } => format!(
-                "`{} version` didn't work: {}. {fix}",
-                path.display(),
-                first_line(reason)
-            ),
+        let text = match self {
+            GitProblem::Missing => format!("Tarkka needs Git {minimum} or newer."),
+            GitProblem::Broken { path, reason } => {
+                format!("{} didn't work: {}.", path.display(), first_line(reason))
+            }
             GitProblem::TooOld { path, version } => format!(
-                "Tarkka needs Git {minimum} or newer, and {} is {version}. {fix}",
+                "Tarkka needs Git {minimum} or newer, and {} is {version}.",
                 path.display()
             ),
+        };
+        Detail {
+            text: text.into(),
+            fixes: self.fixes(platform),
         }
     }
 
-    /// The next step on `platform`, from git-scm.com's install pages.
-    fn fix(&self, platform: Platform) -> &'static str {
-        let (install, update) = match platform {
-            Platform::MacOs => (
-                "Run `xcode-select --install` for Apple's Git, or `brew install git`.",
-                "Run `brew install git`, or update the command line tools.",
-            ),
-            Platform::Windows => (
-                "Get Git for Windows at https://git-scm.com/install/windows, or run \
-                 `winget install --id Git.Git -e --source winget`.",
-                "Get the latest at https://git-scm.com/install/windows, or run \
-                 `git update-git-for-windows`.",
-            ),
-            Platform::Linux => (
-                "Install it with your package manager, such as `sudo apt install git`. See \
-                 https://git-scm.com/install/linux for other systems.",
-                "On Ubuntu, run `sudo add-apt-repository ppa:git-core/ppa`, then \
-                 `sudo apt update && sudo apt install git`. See https://git-scm.com/install/linux \
-                 for other systems.",
-            ),
+    /// The title and detail in one, with the instructions for the platform Tarkka was built for.
+    /// It goes under the title of whatever Git was wanted for.
+    pub(crate) fn explained(&self) -> Detail {
+        let detail = self.detail(Platform::CURRENT);
+        Detail {
+            text: format!("{}. {}", self.title(), detail.text).into(),
+            ..detail
+        }
+    }
+
+    /// The next steps on `platform`, from git-scm.com's install pages.
+    fn fixes(&self, platform: Platform) -> Vec<Fix> {
+        let outdated = matches!(self, GitProblem::TooOld { .. });
+        let fix = |how: &'static str, lines: &[&'static str]| Fix {
+            how: how.into(),
+            lines: lines.iter().map(|&line| line.into()).collect(),
         };
-        match self {
-            GitProblem::TooOld { .. } => update,
-            GitProblem::Missing | GitProblem::Broken { .. } => install,
+        match platform {
+            Platform::MacOs => {
+                let homebrew = fix("With Homebrew, run:", &["brew install git"]);
+                if outdated {
+                    let apple = fix("Or update Apple's command line tools.", &[]);
+                    vec![homebrew, apple]
+                } else {
+                    let apple = fix("For Apple's Git, run:", &["xcode-select --install"]);
+                    vec![apple, homebrew]
+                }
+            }
+            Platform::Windows => vec![
+                if outdated {
+                    fix("Run:", &["git update-git-for-windows"])
+                } else {
+                    let winget = "winget install --id Git.Git -e --source winget";
+                    fix("Run:", &[winget])
+                },
+                fix("Or download it from:", &["git-scm.com/install/windows"]),
+            ],
+            Platform::Linux => vec![
+                if outdated {
+                    fix(
+                        "On Ubuntu, run:",
+                        &[
+                            "sudo add-apt-repository ppa:git-core/ppa",
+                            "sudo apt update && sudo apt install git",
+                        ],
+                    )
+                } else {
+                    fix("On Ubuntu, run:", &["sudo apt install git"])
+                },
+                fix("For other systems, see:", &["git-scm.com/install/linux"]),
+            ],
         }
     }
 }
@@ -155,10 +183,9 @@ fn first_line(reason: &str) -> String {
     }
 }
 
-/// The title and detail, with the instructions for the platform Tarkka was built for.
 impl fmt::Display for GitProblem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}. {}", self.title(), self.detail(Platform::CURRENT))
+        self.explained().fmt(f)
     }
 }
 

@@ -4,6 +4,8 @@ use std::fmt;
 
 use gpui::SharedString;
 
+use crate::GitProblem;
+
 /// From good news to a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -46,8 +48,60 @@ pub struct Notice {
     pub severity: Severity,
     pub origin: Origin,
     pub title: SharedString,
+    pub detail: Option<Detail>,
+}
+
+/// What a notice says under its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detail {
     /// A second line, such as the error's message.
-    pub detail: Option<SharedString>,
+    pub text: SharedString,
+    /// What the user can do about it.
+    pub fixes: Vec<Fix>,
+}
+
+/// One way to fix a problem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    /// What to do, such as "On Ubuntu, run:".
+    pub how: SharedString,
+    /// The commands or addresses `how` leads to. Empty when it says everything.
+    pub lines: Vec<SharedString>,
+}
+
+impl From<SharedString> for Detail {
+    fn from(text: SharedString) -> Self {
+        Self {
+            text,
+            fixes: Vec::new(),
+        }
+    }
+}
+
+impl From<String> for Detail {
+    fn from(text: String) -> Self {
+        SharedString::from(text).into()
+    }
+}
+
+impl From<&'static str> for Detail {
+    fn from(text: &'static str) -> Self {
+        SharedString::from(text).into()
+    }
+}
+
+/// As plain text, with each part of a fix on its own line.
+impl fmt::Display for Detail {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.text)?;
+        for fix in &self.fixes {
+            write!(f, "\n{}", fix.how)?;
+            for line in &fix.lines {
+                write!(f, "\n{line}")?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Notice {
@@ -61,7 +115,10 @@ impl Notice {
                 origin
             },
             title: title.into(),
-            detail: Some(format!("{error:#}").into()),
+            detail: Some(match error.downcast_ref::<GitProblem>() {
+                Some(problem) => problem.explained(),
+                None => format!("{error:#}").into(),
+            }),
         }
     }
 

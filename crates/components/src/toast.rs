@@ -10,7 +10,8 @@ use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 use web_time::Instant;
 
 use crate::{
-    Animate, Button, ButtonStyle, Callback, IconButton, IconName, Tag, Tone, callback, child_id,
+    Animate, Button, ButtonStyle, Callback, Fix, IconButton, IconName, Tag, Tone, callback,
+    child_id,
 };
 
 /// Wide enough for a path in its detail before it wraps.
@@ -24,6 +25,7 @@ pub struct Toast {
     tag: Option<Tag>,
     /// The second line, and whether it's in the code font.
     detail: Option<(SharedString, bool)>,
+    fixes: Vec<Fix>,
     timer: Option<Timer>,
     action: Option<(SharedString, Callback<()>)>,
     on_close: Option<Callback<()>>,
@@ -38,6 +40,7 @@ impl Toast {
             title: title.into(),
             tag: None,
             detail: None,
+            fixes: Vec::new(),
             timer: None,
             action: None,
             on_close: None,
@@ -60,6 +63,12 @@ impl Toast {
     /// A second line in the interface's font, such as what happens next.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
         self.detail = Some((note.into(), false));
+        self
+    }
+
+    /// Ways to fix the problem, under the second line.
+    pub fn fixes(mut self, fixes: impl IntoIterator<Item = Fix>) -> Self {
+        self.fixes = fixes.into_iter().collect();
         self
     }
 
@@ -158,7 +167,8 @@ impl RenderOnce for Toast {
                             .typeset(density.small)
                             .text_color(colors.text_muted)
                             .child(detail)
-                    })),
+                    }))
+                    .children(self.fixes),
             )
             .child(
                 div()
