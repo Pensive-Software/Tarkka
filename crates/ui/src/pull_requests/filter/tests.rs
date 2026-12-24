@@ -35,6 +35,12 @@ fn every_value_has_to_hold() {
 }
 
 #[test]
+fn a_base_finds_what_merges_into_it() {
+    let base = Filter::of([Value::Base("ramp-scales".into())]);
+    assert_eq!(numbers(&base), [904]);
+}
+
+#[test]
 fn a_second_value_for_one_thing_replaces_the_first() {
     let mut filter = Filter::of([Value::State(State::Draft)]);
     filter.set(Value::State(State::Ready));
@@ -67,8 +73,9 @@ fn every_pull_request_is_in_one_step() {
 
 #[test]
 fn whoever_has_the_most_comes_first() {
-    let authors = Value::choices(By::Author, &busy().open);
-    assert_eq!(authors[0], Value::Author("leif".into()));
+    let first = |by| Value::choices(by, &busy().open).swap_remove(0);
+    assert_eq!(first(By::Author), Value::Author("leif".into()));
+    assert_eq!(first(By::Base), Value::Base("main".into()));
 }
 
 #[test]
