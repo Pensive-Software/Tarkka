@@ -1,4 +1,5 @@
-use gpui::{AnyElement, prelude::*};
+use gpui::{AnyElement, App, Window, div, prelude::*};
+use theme::{Dp, dp};
 
 use super::{Step, StepBar};
 
@@ -8,6 +9,21 @@ fn bar(id: &'static str, back: bool, next: &'static str, on: bool, help: bool) -
     StepBar::new(id, back, next, "4 of 23")
         .help_open(help)
         .into_any_element()
+}
+
+/// A bar with only so much room.
+#[derive(IntoElement)]
+struct Within(Dp);
+
+impl RenderOnce for Within {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let back = Step::new("Back", Some("Shift Space".into()));
+        let next = Step::new("Next change", Some("Space".into())).short("Next");
+        let bar = StepBar::new("within", back, next, "4 of 23")
+            .short_count("4/23")
+            .room(Some(self.0.to_pixels(window.rem_size())));
+        div().flex().w(self.0).child(bar)
+    }
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -33,8 +49,17 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         ),
                     ],
                 )
+                .section(
+                    "Where there's little room",
+                    [
+                        ("360", Within(dp(360.)).into_any_element()),
+                        ("280", Within(dp(280.)).into_any_element()),
+                        ("190", Within(dp(190.)).into_any_element()),
+                        ("130", Within(dp(130.)).into_any_element()),
+                    ],
+                )
                 .into_any_element()
         })
-        .size(1160., 340.),
+        .size(1160., 480.),
     ]
 }

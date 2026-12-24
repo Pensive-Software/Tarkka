@@ -64,6 +64,11 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
+    pub(crate) fn open_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, window, cx| view.show_keys(&ShowKeys, window, cx);
+        once_laid_out(cx.entity(), then, window);
+    }
+
     /// Opens the list of comments on one that isn't sent.
     pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
