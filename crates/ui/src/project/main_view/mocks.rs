@@ -1,7 +1,7 @@
 //! What mocks do to the main view, as if a person had.
 
 use gpui::{Context, Focusable, Pixels, Point, Task, Window};
-use model::{FileChange, Load, Opened, Source};
+use model::{FileChange, Load, Opened, Source, conflicts};
 
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
 use crate::popover::PopoverHost;
@@ -124,6 +124,29 @@ impl MainView {
                     this.resolve(false, cx);
                 }
             }
+        })
+        .detach();
+    }
+
+    /// Replaces the selected file's first conflict with one of its markers once it's open, as
+    /// settling it by hand can, and presses Mark resolved.
+    pub fn leave_marker_when_open(&mut self, cx: &mut Context<Self>) {
+        let mut left = false;
+        cx.observe(&self.half.editor, move |this, editor, cx| {
+            let Some(document) = editor.read(cx).document().cloned() else {
+                return;
+            };
+            let first = conflicts(document.read(cx).text()).into_iter().next();
+            let Some(conflict) = first.filter(|_| !left) else {
+                return;
+            };
+            left = true;
+            document.update(cx, |document, cx| {
+                let start = document.text().line_to_byte(conflict.lines().start);
+                let marker = document.text().line_to_byte(conflict.end());
+                document.edit(start..marker, "    metrics.row_height\n", cx);
+            });
+            this.half.leaving_markers = Some(1);
         })
         .detach();
     }

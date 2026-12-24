@@ -4,9 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use components::{Button, ButtonStyle, IconButton, IconName, SegmentedControl};
+use components::{
+    Button, ButtonStyle, ConfirmButton, ConfirmState, IconButton, IconName, SegmentedControl,
+};
 use gpui::{Action, AnyElement, App, Context, div, prelude::*};
-use model::{Document, DocumentEvent, FileChange, FileKey, Source, conflicts};
+use model::{Document, DocumentEvent, FileChange, FileKey, Source, conflicts, stray_markers};
 use theme::{ActiveTheme, dp};
 
 use super::{MainView, tabs::TabId};
@@ -18,8 +20,9 @@ use crate::{
 
 impl MainView {
     /// What the header says about conflicts beside the selected file's path. A conflicted file
-    /// counts the ones it has left, between arrows that step through them, and once it has none
-    /// offers to mark it resolved. Any other uncommitted file leads to the next conflicted one.
+    /// counts the ones it has left, or the markers left behind, beside arrows that step through
+    /// them. Once it has no conflicts it offers to mark it resolved, which asks first when markers
+    /// are left. Any other uncommitted file leads to the next conflicted one.
     pub(in crate::project) fn render_conflict_controls(
         &self,
         key: &FileKey,
@@ -47,11 +50,24 @@ impl MainView {
         if let Some(side) = editor.deleted_side(cx).filter(|_| left == 0) {
             return Some(self.render_deleted_side(side, cx));
         }
+        // Until its sides are read, a file with no conflicts may be one a side deleted.
+        if left == 0 && self.reading_conflict_sides() {
+            return None;
+        }
+        let markers = editor.stray_marker_count();
+        let count = |selector: String, count: usize, one: &str, many: &str| {
+            let said = match count {
+                1 => format!("1 {one}"),
+                count => format!("{count} {many}"),
+            };
+            div()
+                .debug_selector(|| selector)
+                .text_color(colors.diff_modified)
+                .child(said)
+        };
         let controls = div().flex().flex_none().items_center().gap_2();
-        let controls = match left {
-            // Until its sides are read, a file with no conflicts may be one a side deleted.
-            0 if self.reading_conflict_sides() => return None,
-            0 => controls.child("No conflicts left").child(
+        let controls = match (left, markers) {
+            (0, 0) => controls.child("No conflicts left").child(
                 Button::new("mark-resolved", "Mark resolved")
                     .icon(IconName::Check)
                     .style(ButtonStyle::Outline)
@@ -60,53 +76,94 @@ impl MainView {
                         this.resolve(false, cx)
                     })),
             ),
-            left => {
-                let step = |id, icon, name: &str, action: &dyn Action, step| {
-                    let tooltip = match shortcut(action, cx) {
-                        Some(keys) => format!("{name} ({keys})"),
-                        None => name.to_owned(),
-                    };
-                    IconButton::new(id, icon)
-                        .tooltip(tooltip)
-                        .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                            this.half
-                                .editor
-                                .update(cx, |editor, cx| editor.step_conflict(step, cx))
-                        }))
-                };
-                let (previous, next) = (ConflictStep::Previous, ConflictStep::Next);
-                controls
-                    .child(
-                        div()
-                            .debug_selector(move || format!("conflicts-left:{left}"))
-                            .text_color(colors.diff_modified)
-                            .child(match left {
-                                1 => "1 conflict".to_owned(),
-                                left => format!("{left} conflicts"),
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .child(step(
-                                "previous-conflict",
-                                IconName::ArrowUp,
-                                "Previous conflict",
-                                &PreviousConflict,
-                                previous,
-                            ))
-                            // The arrows are one control, so they sit closer than two buttons.
-                            .child(div().ml(-dp(6.)).child(step(
-                                "next-conflict",
-                                IconName::ArrowDown,
-                                "Next conflict",
-                                &NextConflict,
-                                next,
-                            ))),
-                    )
-            }
+            (0, _) => controls
+                .child(count(
+                    format!("markers-left:{markers}"),
+                    markers,
+                    "marker left",
+                    "markers left",
+                ))
+                .child(Self::render_conflict_steps("marker", cx))
+                .child(self.render_resolve_anyway(markers, cx)),
+            _ => controls
+                .child(count(
+                    format!("conflicts-left:{left}"),
+                    left,
+                    "conflict",
+                    "conflicts",
+                ))
+                .child(Self::render_conflict_steps("conflict", cx)),
         };
         Some(controls.into_any_element())
+    }
+
+    /// The arrows that step through the file's conflicts or markers, as `what` names them.
+    fn render_conflict_steps(what: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let step = |id, icon, name: String, action: &dyn Action, step| {
+            let tooltip = match shortcut(action, cx) {
+                Some(keys) => format!("{name} ({keys})"),
+                None => name,
+            };
+            IconButton::new(id, icon)
+                .tooltip(tooltip)
+                .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                    this.half
+                        .editor
+                        .update(cx, |editor, cx| editor.step_conflict(step, cx))
+                }))
+        };
+        div()
+            .flex()
+            .child(step(
+                "previous-conflict",
+                IconName::ArrowUp,
+                format!("Previous {what}"),
+                &PreviousConflict,
+                ConflictStep::Previous,
+            ))
+            // The arrows are one control, so they sit closer than two buttons.
+            .child(div().ml(-dp(6.)).child(step(
+                "next-conflict",
+                IconName::ArrowDown,
+                format!("Next {what}"),
+                &NextConflict,
+                ConflictStep::Next,
+            )))
+    }
+
+    /// Mark resolved for a file with stray `markers`, which may be lines of its own, so it asks
+    /// before leaving them in.
+    fn render_resolve_anyway(&self, markers: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        // An edit that changes how many there are takes the question back.
+        let state = match self.half.leaving_markers == Some(markers) {
+            true => ConfirmState::Armed,
+            false => ConfirmState::Idle,
+        };
+        ConfirmButton::new("resolve-anyway", IconName::Check, "Mark resolved anyway?")
+            .label("Mark resolved")
+            .icon_color(|colors| colors.text)
+            .bordered()
+            .state(state)
+            .on_arm(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.half.leaving_markers = Some(markers);
+                cx.notify();
+            }))
+            .on_confirm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.half.leaving_markers = None;
+                this.resolve(false, cx)
+            }))
+            .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.disarm(cx);
+            }))
+    }
+
+    /// Takes back the question Mark resolved or Delete asks. Says whether one was asking.
+    pub(in crate::project) fn disarm(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.half.leaving_markers.take().is_none() {
+            return self.disarm_delete(cx);
+        }
+        cx.notify();
+        true
     }
 
     /// Reads the selected file's sides for the editor to show, once for as long as it's the
@@ -244,7 +301,7 @@ impl MainView {
 
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.
     /// With `go_on`, then shows the next conflicted file. Does nothing while the file has conflicts
-    /// left.
+    /// left. The caller has asked about any stray markers.
     pub(in crate::project) fn resolve(&mut self, go_on: bool, cx: &mut Context<Self>) {
         let (Some(key), Some(document)) = (
             self.selected().cloned(),
@@ -252,7 +309,11 @@ impl MainView {
         ) else {
             return;
         };
-        let settled = |document: &Document| conflicts(document.text()).is_empty();
+        let markers = |document: &Document| stray_markers(document.text()).len();
+        let agreed = markers(document.read(cx));
+        let settled = move |document: &Document| {
+            conflicts(document.text()).is_empty() && markers(document) <= agreed
+        };
         if !settled(document.read(cx)) {
             return;
         }

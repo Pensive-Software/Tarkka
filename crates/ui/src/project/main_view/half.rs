@@ -21,6 +21,8 @@ pub(in crate::project) struct Half {
     pub entering_conflicts: Option<(FileKey, ConflictStep)>,
     /// Waits for the file being marked resolved to save, so it's staged as edited.
     pub resolving: Option<Subscription>,
+    /// How many stray markers Mark resolved asks about leaving in the file, until its second click.
+    pub leaving_markers: Option<usize>,
     /// Where Delete is in its two clicks, for a selected file one side deleted.
     pub delete_file: ConfirmState,
     /// The conflicted file whose two sides the editor has or is being read, and the read.
@@ -41,6 +43,7 @@ impl Half {
             selected_symbol: None,
             entering_conflicts: None,
             resolving: None,
+            leaving_markers: None,
             delete_file: ConfirmState::Idle,
             conflict_sides: None,
             conflict_sides_read: None,

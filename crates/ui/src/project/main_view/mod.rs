@@ -288,6 +288,7 @@ impl MainView {
             .take_if(|(entering, _)| *entering != key);
         self.half.selected_symbol = symbol;
         self.half.resolving = None;
+        self.half.leaving_markers = None;
         self.half.delete_file = ConfirmState::Idle;
         self.show_selected(cx);
         cx.notify();

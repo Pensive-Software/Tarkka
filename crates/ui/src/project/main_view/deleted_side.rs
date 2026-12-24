@@ -80,7 +80,7 @@ impl MainView {
     }
 
     /// Takes back the question Delete asks. Says whether it was asking.
-    pub(in crate::project) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
         if self.half.delete_file != ConfirmState::Armed {
             return false;
         }

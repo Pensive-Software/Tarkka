@@ -20,6 +20,8 @@ enum Kind {
     Trash,
     #[strum(serialize = "Abort in a header")]
     Abort,
+    #[strum(serialize = "Labeled in a header")]
+    Labeled,
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -35,10 +37,17 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         Kind::Abort => ConfirmButton::new(id, IconName::X, "Abort rebase?")
                             .icon_color(|colors| colors.diff_removed)
                             .bordered(),
+                        Kind::Labeled => {
+                            ConfirmButton::new(id, IconName::Check, "Mark resolved anyway?")
+                                .label("Mark resolved")
+                                .icon_color(|colors| colors.text)
+                                .bordered()
+                        }
                     };
                     let (running, done, failed) = match kind {
                         Kind::Trash => ("Deleting…", "Deleted", "Couldn't delete"),
                         Kind::Abort => ("Aborting…", "Aborted", "Couldn't abort"),
+                        Kind::Labeled => ("Marking…", "Marked", "Couldn't mark it"),
                     };
                     let state = match shape {
                         Shape::Idle => ConfirmState::Idle,
@@ -48,11 +57,11 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         Shape::Failed => ConfirmState::Done(Tone::Error, failed.into()),
                     };
                     // Right-aligned, as the button stands, so it stretches to the left.
-                    let cell = div().flex().justify_end().w(dp(160.));
+                    let cell = div().flex().justify_end().w(dp(180.));
                     cell.child(button.state(state)).into_any_element()
                 })
                 .into_any_element()
         })
-        .size(1024., 240.),
+        .size(1120., 280.),
     ]
 }

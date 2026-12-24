@@ -533,9 +533,9 @@ impl ProjectView {
         (self.main_view).update(cx, |main_view, cx| main_view.close_gone_files(cx));
     }
 
-    /// Esc takes back the question Abort or Delete asks.
+    /// Esc takes back the question Abort, Delete or Mark resolved asks.
     fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
-        if (self.main_view).update(cx, |main_view, cx| main_view.disarm_delete(cx)) {
+        if (self.main_view).update(cx, |main_view, cx| main_view.disarm(cx)) {
             return;
         }
         if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {

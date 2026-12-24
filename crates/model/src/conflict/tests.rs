@@ -93,6 +93,19 @@ fn markers_of_another_length_inside_a_conflict_are_its_sides_text() {
 }
 
 #[test]
+fn markers_outside_a_whole_conflict_are_strays_but_an_underline_isnt() {
+    let whole = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> side\n";
+    let stray = |text: &str| stray_markers(&Rope::from_str(text));
+    assert!(stray("Title\n=======\n").is_empty());
+    assert_eq!(
+        stray(&format!(
+            ">>>>>>> side\n{whole}a\n||||||| base\n{whole}<<<<<<<< HEAD:b.txt"
+        )),
+        [0, 7, 13]
+    );
+}
+
+#[test]
 fn an_underline_inside_theirs_stays_in_it() {
     let found = found("<<<<<<< HEAD\nours\n=======\nTitle\n=======\n>>>>>>> side\n");
     assert_eq!(found[0].side(ConflictSide::Theirs), 3..5);
