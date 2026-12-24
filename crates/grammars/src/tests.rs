@@ -60,6 +60,12 @@ fn bundled_queries_respect_predicates() {
             ("local", TokenRole::Variable),
             ("local", TokenRole::Parameter),
         ),
+        (
+            "client.groovy",
+            "def size = MAX_SIZE256\ndef client = HTTPClient\n",
+            ("MAX_SIZE256", TokenRole::Constant),
+            ("HTTPClient", TokenRole::Constant),
+        ),
     ] {
         let input = snapshot(source);
         let spans = SyntaxState::default()
@@ -82,5 +88,78 @@ fn bundled_queries_respect_predicates() {
             rejected.1,
             rejected.0
         );
+    }
+}
+
+#[test]
+fn constants_and_numbers_take_their_own_roles() {
+    install();
+    let registry = Registry::default();
+    for (path, source, expected) in [
+        (
+            "holds.sql",
+            "SELECT 'late', '12', 34, 2.5, -6, 7e8, 0xFF FROM holds;\n",
+            &[
+                ("'late'", TokenRole::String),
+                ("'12'", TokenRole::String),
+                ("34", TokenRole::Number),
+                ("2.5", TokenRole::Number),
+                ("6", TokenRole::Number),
+                ("7e8", TokenRole::Number),
+                ("0xFF", TokenRole::Number),
+            ][..],
+        ),
+        (
+            "ferry.yuri",
+            "type RGB = vec3f\n\
+             let MAX_HOLDS: Int = 12\n\
+             let TINT: SRGB = BASE\n\
+             fn main(c: HDR): RGBA { SCALE2(LIMIT * Boat) }\n",
+            &[
+                ("RGB", TokenRole::Type),
+                ("MAX_HOLDS", TokenRole::Constant),
+                ("Int", TokenRole::Type),
+                ("TINT", TokenRole::Constant),
+                ("SRGB", TokenRole::Type),
+                ("BASE", TokenRole::Constant),
+                ("HDR", TokenRole::Type),
+                ("RGBA", TokenRole::Type),
+                ("SCALE2", TokenRole::Function),
+                ("LIMIT", TokenRole::Constant),
+                ("Boat", TokenRole::Type),
+            ],
+        ),
+        (
+            "hashes.py",
+            "SHA256 = 1\n\
+             class HTTP2: pass\n\
+             def GET2(size: UINT8 = KEY3): pass\n\
+             MD5(hashlib.SHA512, SHA3.name)\n",
+            &[
+                ("SHA256", TokenRole::Constant),
+                ("HTTP2", TokenRole::Function),
+                ("GET2", TokenRole::Function),
+                ("UINT8", TokenRole::Type),
+                ("KEY3", TokenRole::Constant),
+                ("MD5", TokenRole::Function),
+                ("SHA512", TokenRole::Property),
+                ("SHA3", TokenRole::Constant),
+            ],
+        ),
+        ("ferry.ron", "(decks: 12)\n", &[("12", TokenRole::Number)]),
+    ] {
+        let input = snapshot(source);
+        let spans = SyntaxState::default()
+            .tokens(
+                &input,
+                &registry.resolve(path),
+                &[],
+                0..input.rope().len_bytes(),
+                &SyntaxCancellation::default(),
+            )
+            .unwrap();
+        for &(needle, role) in expected {
+            has_role(source, &spans, needle, role);
+        }
     }
 }

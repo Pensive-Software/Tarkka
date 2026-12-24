@@ -328,6 +328,7 @@ fn token_role(name: &str) -> Option<TokenRole> {
         },
         "parameter" => TokenRole::Parameter,
         "property" | "field" => TokenRole::Property,
+        "constant" if modifier == Some("numeric") => TokenRole::Number,
         "constant" => TokenRole::Constant,
         "attribute" => TokenRole::Annotation,
         "type" => match modifier {
