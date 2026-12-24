@@ -385,6 +385,7 @@ impl Render for ReadingView {
         }
         self.color_comments(cx);
         self.measure_cards(window, cx);
+        self.measure_writing(window, cx);
         self.measure(window, cx);
         if self.scroll_ready() {
             if let Some(scroll) = self.pending.take() {

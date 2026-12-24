@@ -1,27 +1,26 @@
 //! Where a comment on some lines is written, under the last of them, with buttons that take in
 //! more of the lines around.
 
-use gpui::{AnyElement, App, SharedString, Window, div, prelude::*};
-use theme::{ActiveTheme, Density, Dp, Typeset, dp};
+use gpui::{AnyElement, App, Pixels, SharedString, Window, div, prelude::*};
+use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use crate::{
-    Button, ButtonStyle, Callback, DiffRow, callback,
-    comment_card::{RIGHT, WIDEST},
+    Button, ButtonRow, ButtonStyle, Callback, DiffRow, callback,
+    comment_card::{RIGHT, WIDEST, width_inside},
 };
 
 const ABOVE: Dp = dp(4.);
 const BELOW: Dp = dp(8.);
 const PADDING: Dp = dp(10.);
 const BETWEEN: Dp = dp(8.);
-const BUTTONS: Dp = dp(28.);
 /// Around the text in its field.
 const FIELD: Dp = dp(7.);
-const BORDER: Dp = dp(1.);
 
 #[derive(IntoElement)]
 pub struct CommentBox {
     lines: SharedString,
     input: AnyElement,
+    width: Pixels,
     focused: bool,
     keys: [Option<SharedString>; 2],
     on_above: Option<Callback<()>>,
@@ -34,11 +33,13 @@ impl CommentBox {
     /// How many rows `input` should show.
     pub const ROWS: usize = 3;
 
-    /// `lines` says which lines it's on, such as "Line 12", and `input` takes the text.
-    pub fn new(lines: impl Into<SharedString>, input: impl IntoElement) -> Self {
+    /// `lines` says which lines it's on, such as "Line 12", `input` takes the text, and the page
+    /// is `width` wide.
+    pub fn new(lines: impl Into<SharedString>, input: impl IntoElement, width: Pixels) -> Self {
         Self {
             lines: lines.into(),
             input: input.into_any_element(),
+            width,
             focused: false,
             keys: [None, None],
             on_above: None,
@@ -46,12 +47,6 @@ impl CommentBox {
             on_cancel: None,
             on_add: None,
         }
-    }
-
-    /// How tall it is with the space around it.
-    pub fn height(density: &Density) -> Dp {
-        let field = density.body.line_height * Self::ROWS as f32 + (FIELD + BORDER) * 2.;
-        ABOVE + BELOW + (PADDING + BORDER) * 2. + (BUTTONS + BETWEEN) * 2. + field
     }
 
     pub fn focused(mut self, focused: bool) -> Self {
@@ -88,7 +83,8 @@ impl CommentBox {
 }
 
 impl RenderOnce for CommentBox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let inside = width_inside(self.width, window) - (PADDING * 2.).to_pixels(window.rem_size());
         let theme = cx.theme();
         let colors = &theme.colors;
         let density = cx.density();
@@ -98,7 +94,6 @@ impl RenderOnce for CommentBox {
             })
         };
         let [cancel, add] = self.keys;
-        let row = || div().flex().items_center().gap_2().h(BUTTONS);
         div()
             .pt(ABOVE)
             .pb(BELOW)
@@ -122,15 +117,21 @@ impl RenderOnce for CommentBox {
                     // A click in it is for writing, not for the lines around it.
                     .occlude()
                     .child(
-                        row()
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(div().text_color(colors.text_strong).child(self.lines))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .text_color(colors.text_strong)
-                                    .child(self.lines),
-                            )
-                            .child(button("line-above", "Add line above", self.on_above))
-                            .child(button("line-below", "Add line below", self.on_below)),
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(button("line-above", "Add line above", self.on_above))
+                                    .child(button("line-below", "Add line below", self.on_below)),
+                            ),
                     )
                     .child(
                         div()
@@ -146,24 +147,18 @@ impl RenderOnce for CommentBox {
                             .child(self.input),
                     )
                     .child(
-                        row()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .text_color(colors.text_muted)
-                                    .child("Drag over the code to pick other lines"),
-                            )
-                            .child(
+                        ButtonRow::new(
+                            inside,
+                            [],
+                            [
                                 button("cancel-comment", "Cancel", self.on_cancel)
                                     .when_some(cancel, Button::shortcut),
-                            )
-                            .child(
                                 button("add-comment", "Add comment", self.on_add)
                                     .style(ButtonStyle::Outline)
                                     .when_some(add, Button::shortcut),
-                            ),
+                            ],
+                        )
+                        .note("Drag over the code to pick other lines"),
                     ),
             )
     }

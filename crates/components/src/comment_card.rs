@@ -97,10 +97,15 @@ impl CommentCard {
 
     /// How wide the card is inside its border.
     fn inside(&self, window: &Window) -> Pixels {
-        let rem = window.rem_size();
-        let room = self.width - (DiffRow::CONTENT_START + RIGHT).to_pixels(rem);
-        room.min(WIDEST.to_pixels(rem)) - (BORDER * 2.).to_pixels(rem)
+        width_inside(self.width, window)
     }
+}
+
+/// How wide a card under some lines is inside its border, on a page `width` wide.
+pub(crate) fn width_inside(width: Pixels, window: &Window) -> Pixels {
+    let rem = window.rem_size();
+    let room = width - (DiffRow::CONTENT_START + RIGHT).to_pixels(rem);
+    room.min(WIDEST.to_pixels(rem)) - (BORDER * 2.).to_pixels(rem)
 }
 
 /// The handler for the comment at `index` of a thread's.

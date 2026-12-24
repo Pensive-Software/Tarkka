@@ -37,6 +37,14 @@ impl ReadingView {
         cx.notify();
     }
 
+    /// Writes a comment on the first two changed lines.
+    pub(crate) fn show_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, window, cx| {
+            comment(view, 1, "Keep these in one place.", window, cx);
+        };
+        once_laid_out(cx.entity(), then, window);
+    }
+
     /// Opens the list of comments on one that isn't sent.
     pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
