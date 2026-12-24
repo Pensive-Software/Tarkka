@@ -55,6 +55,15 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
+    /// Adds a comment on the first changed line.
+    pub(crate) fn show_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let then: Then = |view, window, cx| {
+            comment(view, 0, "Keep these in one place.", window, cx);
+            view.add_comment(&AddComment, window, cx);
+        };
+        once_laid_out(cx.entity(), then, window);
+    }
+
     /// Opens the list of comments on one that isn't sent.
     pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
@@ -366,5 +375,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),
+        mock_window::fixed("reading", "dropped_files_gone", |window, cx| {
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, window, cx| {
+                step(view, 3, window, cx);
+                comment(view, 0, "Keep these in one place.", window, cx);
+                view.add_comment(&AddComment, window, cx);
+                view.set_files(Vec::new(), cx);
+                let id = view.comments.unsent().next().unwrap().id;
+                view.delete_comment(id, cx);
+            };
+            open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
+        })
+        .size(960., 540.),
     ]
 }

@@ -380,3 +380,51 @@ fn files_that_come_back_to_an_empty_page_have_their_first_change_picked(cx: &mut
         assert_eq!(view.picked_rows(), Some(first..=first));
     });
 }
+
+/// Writes a comment on the first change, and sees it drawn.
+fn comment(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("c");
+    cx.simulate_input("Hold it for how long?");
+    cx.simulate_keystrokes(&secondary("enter"));
+    run_frames(cx, Duration::from_millis(400));
+    assert!(cx.debug_bounds("comment-card").is_some());
+}
+
+#[gpui::test]
+fn a_comment_deleted_after_its_files_went_can_be_brought_back(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(Subject::Uncommitted, cx);
+    load(&view, |_| {}, cx);
+    comment(cx);
+    load(&view, |files| files.clear(), cx);
+    let ids = |view: &ReadingView, _: &App| {
+        let unsent = view.comments.unsent().map(|comment| comment.id);
+        unsent.collect::<Vec<_>>()
+    };
+    let before = view.read_with(cx, ids);
+    view.update(cx, |view, cx| view.delete_comment(before[0], cx));
+    run_frames(cx, Duration::from_millis(400));
+    assert!(view.read_with(cx, ids).is_empty());
+    let undo = cx.debug_bounds("toast-undo").expect("nothing to undo");
+    click(cx, undo.center());
+    assert_eq!(view.read_with(cx, ids), before);
+}
+
+#[gpui::test]
+fn only_a_page_that_can_send_comments_says_that_one_is_not_sent(cx: &mut TestAppContext) {
+    let title = String::from("Hold boats for late trains");
+    let commit = Subject::Commit {
+        sha: "a81be07".into(),
+        title: title.clone(),
+    };
+    let pull_request = Subject::PullRequest { number: 418, title };
+    for (subject, says) in [
+        (pull_request, true),
+        (commit, false),
+        (Subject::Uncommitted, false),
+    ] {
+        let (view, _, cx) = page(subject.clone(), cx);
+        load(&view, |_| {}, cx);
+        comment(cx);
+        assert_eq!(cx.debug_bounds("not-sent").is_some(), says, "{subject:?}");
+    }
+}

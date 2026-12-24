@@ -114,7 +114,8 @@ impl ReadingView {
                 // The comments you wrote before their files went.
                 .relative()
                 .child(noted_bounds(&self.bounds))
-                .children(self.comments_panel(window, cx)),
+                .children(self.comments_panel(window, cx))
+                .children(self.dropped_toasts(cx)),
             Loading::Done { .. } => return None,
         };
         Some(instead.into_any_element())

@@ -53,13 +53,19 @@ fn sample(
     Sample { id, said, with }.into_any_element()
 }
 
+fn changeable(card: CommentCard) -> CommentCard {
+    card.changeable(|_, _| {}, |_, _| {})
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("comment_card", "gallery", || {
-            let unsent = said(&[(
-                "You",
-                "Name the pier here too.\nIt's the first thing the office asks.",
-            )]);
+            let own = || {
+                said(&[(
+                    "You",
+                    "Name the pier here too.\nIt's the first thing the office asks.",
+                )])
+            };
             crate::Gallery::new("CommentCard")
                 .section(
                     "Someone else's",
@@ -77,14 +83,17 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .section(
                     "Your own",
-                    [(
-                        "Not sent yet",
-                        sample("unsent", unsent, |card| card.unsent(|_, _| {}, |_, _| {})),
-                    )],
+                    [
+                        (
+                            "Not sent yet",
+                            sample("not-sent", own(), |card| changeable(card).not_sent()),
+                        ),
+                        ("Where it can't be sent", sample("own", own(), changeable)),
+                    ],
                 )
                 .into_any_element()
         })
-        .size(930., 800.),
+        .size(930., 930.),
         mock::Mock::component("comment_card", "long", || {
             let long = || said(&[("kaito", LONG), ("jonas", "Both fixed.")]);
             crate::Gallery::new("CommentCard")
