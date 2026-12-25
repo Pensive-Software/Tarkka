@@ -294,6 +294,7 @@ impl Sample {
             let left = ConflictStages {
                 base: self.merge_base,
                 theirs: Version::Text(theirs),
+                on_disk: new.clone(),
             };
             state.conflicts.insert(path.clone(), left);
         }

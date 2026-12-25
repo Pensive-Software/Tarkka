@@ -49,6 +49,10 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
             backend.reopen_conflict(worktree, Restricted, &all[0]),
         ),
         (
+            "restarting a conflict",
+            backend.restart_conflict(worktree, Restricted, &all[0]),
+        ),
+        (
             "committing",
             backend.commit(worktree, Restricted, "Restricted"),
         ),

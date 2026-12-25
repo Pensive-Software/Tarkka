@@ -60,6 +60,11 @@ pub trait GitBackend: Send + Sync + Debug {
     /// it. Fails when it had no conflict, or Git no longer keeps its sides.
     fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
+    /// Puts the file at `path` back as the merge left it, on disk and conflicted, whatever became
+    /// of it since. The names its markers give the sides can differ. Fails as
+    /// [`Self::reopen_conflict`] does.
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
+
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
 

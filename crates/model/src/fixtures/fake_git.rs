@@ -151,9 +151,10 @@ impl FakeGit {
             "    max_entries: usize,",
             "}",
         ]);
-        let unmerged = |base: &Version, theirs| ConflictStages {
-            base: base.clone(),
+        let unmerged = |kept: &Version, theirs| ConflictStages {
+            base: kept.clone(),
             theirs,
+            on_disk: kept.clone(),
         };
         self.in_worktree(root, |state| {
             let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
@@ -702,7 +703,7 @@ impl GitBackend for FakeGit {
         self.in_worktree(worktree, |state| {
             let left = state.conflicts.get(path);
             let kept = left.or_else(|| state.settled.get(path));
-            let Some(ConflictStages { base, theirs }) = kept else {
+            let Some(ConflictStages { base, theirs, .. }) = kept else {
                 bail!("{} has no conflict in the index", path.display());
             };
             let ours = state.head.get(path).cloned();
@@ -717,6 +718,11 @@ impl GitBackend for FakeGit {
     fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
         trust.allow_write()?;
         self.in_worktree(worktree, |state| state.reopen_conflict(path))
+    }
+
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.restart_conflict(path))
     }
 
     fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {
