@@ -1,8 +1,10 @@
 //! The page before its files are read, and in place of them when none could be.
 
 use components::PanelMessage;
-use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, Window, div, prelude::*};
-use model::{FileChange, Load, Opened};
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, SharedString, Styled, Window, div, prelude::*,
+};
+use model::{FileChange, Load, Opened, Projects};
 use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
@@ -27,8 +29,12 @@ pub(super) enum Loading {
 
 impl ReadingView {
     /// A page whose files [`Self::read`] is about to be told.
-    pub fn still_reading(subject: Subject, cx: &mut Context<Self>) -> Self {
-        let mut view = Self::new(subject, Vec::new(), Vec::new(), cx);
+    pub fn still_reading(
+        subject: Subject,
+        projects: Entity<Projects>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(subject, Vec::new(), Vec::new(), projects, cx);
         view.wait(cx);
         view
     }

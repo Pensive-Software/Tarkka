@@ -2,33 +2,39 @@ use gpui::IntoElement as _;
 
 use super::FileIcon;
 
-const FILES: [&str; 16] = [
-    "lib.rs",
-    "Cargo.toml",
-    "README.md",
-    "package.json",
-    "index.ts",
-    "main.js",
-    "setup.py",
-    "main.go",
-    ".gitignore",
-    "shader.wgsl",
-    "check.sh",
-    "ci.yml",
-    "logo.svg",
-    "notes.txt",
-    "Cargo.lock",
-    "LICENSE",
+/// Each file, and the language it's highlighted as.
+const FILES: [(&str, &str); 19] = [
+    ("lib.rs", "rust"),
+    ("Cargo.toml", "toml"),
+    ("README.md", "markdown"),
+    ("package.json", "json"),
+    ("index.ts", "typescript"),
+    ("main.js", "javascript"),
+    ("setup.py", "python"),
+    ("main.go", "go"),
+    (".gitignore", "text"),
+    ("shader.wgsl", "text"),
+    ("check.sh", "bash"),
+    ("ci.yml", "yaml"),
+    ("logo.svg", "xml"),
+    ("notes.txt", "text"),
+    ("Cargo.lock", "toml"),
+    ("LICENSE", "text"),
+    (".zshrc", "zsh"),
+    ("Dockerfile", "dockerfile"),
+    ("check", "text"),
 ];
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("file_icon", "gallery", || {
             let files = |style: fn(FileIcon) -> FileIcon| {
-                FILES
-                    .into_iter()
-                    .chain(["check"])
-                    .map(move |name| (name, style(FileIcon::file(name)).into_any_element()))
+                FILES.into_iter().map(move |(name, language)| {
+                    (
+                        name,
+                        style(FileIcon::file(name, language)).into_any_element(),
+                    )
+                })
             };
             crate::Gallery::new("FileIcon")
                 .section("Color", files(|icon| icon))

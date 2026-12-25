@@ -4,8 +4,11 @@ use std::{
     time::Duration,
 };
 
-use gpui::{TestAppContext, VisualTestContext, size};
-use model::{FileStatus, ReviewPlace, fixtures::reading::uncommitted_file};
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, size};
+use model::{
+    FileStatus, ReviewPlace,
+    fixtures::{self, reading::uncommitted_file},
+};
 
 use super::*;
 use crate::{
@@ -38,7 +41,15 @@ fn page(cx: &mut TestAppContext) -> (Entity<ReadingView>, Vec<ReadFile>, &mut Vi
     init(cx);
     let files: Vec<_> = cx.update(|cx| ["a.rs", "b.rs", "c.rs"].map(|it| file(it, cx)).into());
     let (view, cx) = cx.add_window_view(|_, cx| {
-        ReadingView::new(Subject::Uncommitted, files.clone(), Vec::new(), cx).listed_beside()
+        let projects = cx.new(|_| fixtures::clean_projects());
+        ReadingView::new(
+            Subject::Uncommitted,
+            files.clone(),
+            Vec::new(),
+            projects,
+            cx,
+        )
+        .listed_beside()
     });
     cx.simulate_resize(size(px(1000.), px(500.)));
     cx.update(|window, cx| {
