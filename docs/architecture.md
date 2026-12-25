@@ -1,144 +1,49 @@
 # Architecture
 
-Tarkka is a Cargo workspace. A crate can only use the crates it lists as dependencies, so the compiler enforces the layering below.
+Tarkka is a Cargo workspace, and its crates are its layers. A crate can only use the ones its `Cargo.toml` names, so the compiler keeps the layers apart.
 
-## Crates
+`ui` draws what the models in `model` hold. A model reaches Git, the disk and other programs through traits, which the backend crates implement. Only `tarkka` sees both `ui` and the backends, and it picks the ones the app runs on.
 
-| Crate | Job | Depends on |
-|---|---|---|
-| `tarkka` | The app. Opens the window and gives each model its backend, which differ between the desktop and the browser. | `ui`, `model`, `git`, `grammars`, `config`, `lsp` and `pty` on the desktop, `settings`, `theme`, `assets` |
-| `ui` | Views: screens and panels that read models and own their view state. | `assets`, `components`, `markdown`, `model`, `settings`, `theme` |
-| `components` | Stateless building blocks that render from props and the theme. | `markdown`, `settings`, `theme` |
-| `markdown` | Reads markdown into blocks of styled text for `components` to draw: comments and descriptions as GitHub reads them, and documentation. | |
-| `model` | Application state, and the traits that I/O backends implement. | `text`, `language` |
-| `text` | Immutable Rope snapshots, source stamps, validated byte coordinates and ordered edit records. No I/O or mutable document owner. | |
-| `language` | Language catalog, provider selection and syntax tokens. Java syntax is portable, and the Tree-sitter engine runs grammars supplied by `grammars` on desktop builds. | `text` |
-| `grammars` | Bundled Tree-sitter grammars and upstream highlight queries for desktop builds. Kept separate from `language` so test binaries outside `tarkka` and `grammars` don't link every grammar table. | `language` |
-| `git` | The Git backend, which runs the `git` command line. | `model`, `disk` |
-| `config` | The backends for Tarkka's folders on disk: the config folder, where it reads, writes and watches the settings, theme and trusted repository files, and `recent.toml` in the state folder, which lists the projects opened. | `model`, `disk` |
-| `disk` | File reads and writes the `git` and `config` backends share: listing a folder's `.toml` files, and replacing a file in one step that keeps its symlink and permissions. | `model` |
-| `lsp` | The language server backend, which starts rust-analyzer and tsgo over the Language Server Protocol, from pinned releases it installs in a cache folder of its own. | `model`, `text` |
-| `pty` | The PTY backend, which runs the user's shell with a terminal of its own, through ConPTY on Windows. | `model` |
-| `settings` | Declared settings, and the store that holds the settings file's text and the values in it. It does no I/O. | |
-| `theme` | Color, type and spacing roles, with user themes and the appearance settings. | `settings` |
-| `mock` | Named mock states for views, rendered without a window. | `theme`, `assets` |
-| `assets` | Files bundled into the app, such as icons, served to GPUI by path. | |
+| Crate | Job |
+|---|---|
+| `tarkka` | The app. Opens the window and gives each model its backend. |
+| `ui` | Views: the screens and panels, which read models. |
+| `components` | Building blocks that render from props and the theme. |
+| `model` | Application state, and the traits that backends implement. |
+| `git`, `config`, `lsp`, `pty` | The backends: the `git` command, Tarkka's own folders on disk, language servers, and the user's shell. |
+| `disk` | File reads and writes that `git` and `config` share. |
+| `theme`, `settings` | Color, type and spacing roles, and the settings each crate declares. |
+| `text`, `language`, `markdown` | Text snapshots, syntax and Markdown. None of them knows GPUI or does I/O. |
+| `grammars` | The Tree-sitter grammars, apart from `language` so that test binaries don't link 150 MB of tables. |
+| `mock` | Renders named mocks without a window. |
+| `assets` | Files bundled into the app, such as icons. |
 
-Every crate except `git`, `config`, `disk`, `lsp`, `pty`, `text`, `language`, `grammars` and `markdown` also depends on `gpui`.
-
-`language` offers Tree-sitter syntax for its languages, but the grammars come from whoever calls `language::install_grammars`. `tarkka` installs every bundled grammar with `grammars::install()` at startup, and so does `render_mocks`. Other test binaries install only the few they use, with `language::grammar_lookup!`. Where none is installed, those languages show as plain text.
-
-`model::Document` alone owns mutable file text, undo, saving/conflicts and diff scheduling.
-It publishes cheap `text::TextSnapshot` values from its existing Rope, with separate source
-identities and revisions for the base and editable sides. The base also retains its existing
-flat string for borrowed removed-line display; its immutable Rope is built when base contents
-arrive, never on a snapshot request. Background diff publication checks both source stamps
-and its request generation. Edits, grouped undo and redo, and disk reloads each publish
-one revision with ordered changes in UTF-8 byte coordinates.
-
-`Projects` keeps what it reads and opens in each worktree in a `WorktreeState` entity, which
-`Projects::worktree` hands out. A view observes the entity for the worktree it shows, so a
-read, write or save in one worktree redraws only the views on it. Each open file is one
-`Document`. It stays open while a view holds it, or while it has unsaved edits or a save
-queued or running. Once none of those holds it, it closes.
-
-`GitBackend::versions` retains both original paths and resolved commit origins in
-`FileVersions`; its fake obeys the same contract. `Document::source_snapshot` pairs each
-side's existing text snapshot with that context and a selection from the shared language
-registry. `Projects::set_languages` updates existing and future documents without changing
-their text stamps. Explicit path, filename and extension associations take precedence
-over bundled recognition. Language results also depend on source context and registry
-configuration.
-
-The editor submits visible source ranges to `Document` after the list lays out. Each
-viewport has its own query budget and published spans. Queries run on GPUI's background
-executor and share one parser per side. Providers reuse a completed full-file parse when
-the source, provider selection and edit history match. The document notifies editors
-when results arrive and releases a viewport's work when its editor detaches. An edit moves
-the spans already shown along with the text, so typing keeps its colors until the edited
-text's arrive.
-
-Code that isn't in a document, such as a block in a comment, is colored with `model::highlight`,
-which parses it alone. `ui::written` runs it on the background executor and keeps the result with
-the text it read, so a comment is parsed and colored once rather than each time it's drawn.
-
-The editor composes each visible source row into a `DisplayLine`. Each styled part
-either covers source bytes or displays text at a single source offset. Both diff sides
-use this representation. Painting, hit testing, selection and input-method geometry use
-the same byte mapping. A click inside anchored text resolves to its anchor, and the
-caret at that offset sits before the text.
-
-Which files a merge has left to settle comes from Git's index alone, as [conflicts.md](conflicts.md)
-says. `model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
-looks for them only in a file Git has as conflicted, which the project view tells it, so marker
-lines in any other file are ordinary text. `Projects::open_conflict_sides` reads both sides from
-Git's index as one read-only document, ours as its base and theirs as its text, and what both
-started from as a second. There is no second when both sides added the file.
-
-While a merge has conflicts left to settle, the project view can show its conflict screen in place
-of everything under the title bar, and keeps it until the merge ends. Each file there has an
-`Editor` of its own, apart from the main view's, so coming back finds every answer as it was.
-
-A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
-server the semantic provider for its languages in the registry, and starts it for a worktree
-the first time a document there selects it, if its repository is trusted. `trusted.toml` in the
-config folder lists trusted repositories by the path of their root, never by the identity
-project settings follow, since a fork or a copied folder can match that. Each entry also holds
-a hash of a key Tarkka keeps in that repository's own Git config when the user trusts it. A
-clone never copies Git config, so another repository later put at the same path has no key and
-is asked about again. A server that fails to start or stops isn't tried again until Tarkka
-restarts, or until a project's choice of servers changes. Each server belongs to a group of
-languages, such as JavaScript and TypeScript, whose servers are alternatives. `ui` makes the
-Languages settings from the backend's servers before the settings file loads: whether a group
-has a server, which one when it has several, and each server's options. It gives each project
-its `ServerChoices`, and a change stops the servers no longer wanted, or wanted with other
-options, and moves documents to the ones that are. `Document` opens its new side in the session while the file is on disk, sends each
-revision as the server's copy, and keeps what comes back: diagnostics, each viewport's inlay
-hints and semantic tokens, and hovers. Every result is stamped with the snapshot its byte
-offsets are in, follows edits made since, and is dropped once those edits are no longer kept.
-What's shown follows typing until the server's next answer. The `lsp` crate converts the
-protocol's UTF-16 positions against the exact snapshot each request or version was for. A
-definition in another file converts against Tarkka's copy when that file is open there, or
-else the file on disk, and one outside the worktree isn't reported.
-
-Every `GitBackend` call that runs Git takes the repository's `Trust`, which `Projects` decides
-from the same list. Cloning and making a new repository are the exceptions: they run before there
-is a repository, and a clone runs nothing from the one it copies. A clone opens untrusted, even at
-a path that was trusted before, and a repository the user just made opens trusted. In a
-restricted repository the `git` crate switches off the commands Git would run from the
-repository's config, such as its fsmonitor and filters, and refuses the calls that would change
-it, which are the only ones that run hooks. Tarkka only reads a repository the user hasn't
-trusted.
+How one part works is in the comment at the top of its module.
 
 ## Rules
 
-- Views can trigger I/O but never perform it. Git, the filesystem, the clock, the network, environment variables and randomness go through a model. That way any view can render from mock data. Clippy enforces this: the root `clippy.toml` disallows the standard library's file, environment, process and clock calls, and `git`, `config`, `disk`, `lsp`, `pty` and `tarkka` each have their own `clippy.toml` that drops those rules.
-- Each crate declares the settings it reads, and code reads and changes a setting through its declaration.
-- Components never see models. They render from the props they're given.
-- Backends implement traits defined in `model`. `ui` never depends on a backend crate, so only `tarkka` sees both sides. Each backend's tests, the fakes' included, run the checks in `model::fixtures::contract`, so a fake keeps the promises its trait makes. A backend's tests call its contract's macro, such as `model::git_contract!`, with a set-up that makes a fresh backend and sample. The macro writes a test for each check, so each runs alone and fails under its own name.
-- A model holds its backend inside a `model::Backend`. Its `call` runs on GPUI's background executor, since backend calls block, and reports a failure to the notices, so no caller can drop the error. The failure is still returned, for a view that also shows it on a control. A call whose failure a control may show passes `Failure::unless_claimed` with the `Claims` that control claims while it's drawn in the active window. When the call fails, a failure something claims is held for the badge without a toast, and one nothing claims toasts at once.
-- A new component ships with its gallery. A new view ships with mocks for the states that change the screen, usually empty, loading, error and a typical case.
-- Every visual state of a component can be set through its props, so a mock can show it without input.
-- Views and components only read color roles, which a theme file sets, and never work a color out. Use a role that exists before adding one. A new role needs a job that several features share, or a built-in theme that has to set it apart from the role it would follow, and it's named for that job rather than for a feature. A role that follows another, such as a fill at 8% of a diff hue, is worked out in `crates/theme/themes/blank.toml`. Clippy disallows GPUI's color constructors and color math outside `theme`. `theme::faded` is the one way around it, for a strength a setting decides or the clear end of a fade.
-- Sizes are written with `theme::dp`, a pixel at 100% zoom that renders as rems, so the whole interface scales with the window's rem size. GPUI's spacing methods (`gap_1`, `p_3`, ...) are rems already. Clippy disallows `gpui::px` outside `tarkka`. The few fixed sizes are `theme::HAIRLINE`, `theme::CARET` and `theme::Shadow`, and window sizes and pixel tests carry an `#[expect]` that says why.
-- Only flows build the whole window. A test that needs the root view, `Tarkka`, or a project's view, `ProjectView`, goes in `crates/ui/tests/flows`, where it presses keys and clicks through `ui`'s public API and reads what's drawn by debug selectors written `role:text`, such as `branch:master`. Other tests build the smaller view they test. Clippy disallows `Tarkka::new`, `Tarkka::launching` and `ProjectView::new` elsewhere, so the code that opens a window and the few tests no flow can drive carry an `#[expect]` that says why. Clippy can't see a test that gets either view another way, such as through a mock or a function that opens a window, so both views fail any test under `crates/ui/src` that hasn't called `test_support::allow_whole_window`.
+Clippy enforces many of these, and its message says what to use instead. When one doesn't fit, add an `#[expect]` that says why.
 
-## Mocks
+### Layers
 
-Each view and component declares named mocks, which build it from fixed data, in a `mocks.rs` under the file they show, such as `button/mocks.rs` for `button.rs`. A method only mocks call goes in a `mocks.rs` too, that of the view or component whose state it sets. Both sit behind a `mocks` feature on `ui` and `components`, so they never ship in the app. `tarkka` has a `demo` feature that turns them on for the mock browser and opens the sample projects. `cargo demo` runs the app with it, and so does the browser build.
+- **Views never do I/O.** They ask a model to. That includes the clock, the environment and randomness, so any view can render from fixed data.
+- **Components never see models.** They take props, and every state they can show can be set through those, so a mock needs no input to show it.
+- **A model calls its backend through `model::Backend`.** Backends block, so it runs them off the UI thread. It also reports each failure to the notices, so no caller can lose one. A control that shows the failure itself holds a claim on it, which stops the toast.
+- **Every backend of a trait passes the same contract,** the fake's included, in `model::fixtures::contract`. That's what lets a test trust the fake.
+- **Nothing in a repository the user hasn't trusted runs.** Its config, hooks and build scripts could be anyone's. Every `GitBackend` call on an existing repository takes its `Trust`, and the ones that could run its hooks fail unless it's trusted.
+- **Each crate declares the settings it reads,** and code reads and changes a setting through its declaration.
 
-`cargo mocks` renders every mock to `target/mocks/<subject>/<mock>.png` without opening a window. `cargo mocks root` renders only the mocks whose `<subject>/<mock>` contains `root`. A subject with more than one mock also gets an atlas at `target/mocks/<subject>.png`, with all of its mocks in one numbered grid. One too large for the GPU to read back at once continues on `<subject>-2.png` and on. The atlas is only written when the filter matches every mock of the subject, so `cargo mocks root/landing` deletes `root.png` and its pages instead of leaving one that's out of date. Mocks of a whole window render at 1920 × 1080, the size of a maximized window on a 1080p screen. `cargo test` renders them too, so CI checks that every mock renders on Linux and macOS. A mock that fails or panics is reported by its id, and the others still render. `cargo test <name>` renders only the mocks whose id contains `<name>`, and passes if none do, as any other test binary would.
+### How it looks
 
-`cargo mocks --save-baseline` also copies each render to `target/mocks-baseline`. While that folder exists, `cargo mocks` lists every mock whose render differs from its copy, and writes a picture of the change to `target/mocks-diff`, with the changed pixels in magenta. Renders on one machine come out identical every run, so any difference is a real change. Baselines stay on your machine: renders differ between GPUs and operating systems. GitHub's Windows runner can't render them yet (PEN-24). On Windows, mocks render with wgpu rather than the app's DirectX 11 renderer, so fine details of text can differ from the running app.
+- **Colors are roles that a theme file sets.** Views and components never work one out. Use a role that exists before you add one. A new role needs a job that several features share, or a built-in theme that has to set it apart from the role it would follow. Name it for that job, not for a feature. A role that follows another is worked out in `crates/theme/themes/blank.toml`. `theme::faded` is the one way around this, for a strength a setting decides or the clear end of a fade.
+- **Sizes use `theme::dp`,** so the interface scales with the zoom. GPUI's own spacing methods, such as `gap_1`, already do.
 
-`cargo mocks --matrix FILTER...` renders the window mocks that match at the window sizes people use, at 80% and 200% zoom in both densities, to `target/mocks-matrix/<subject>/<mock>/<cell>.png`. It doesn't run in CI. Mocks made with `mock_window::mock` are in it, and those made with `mock_window::fixed` aren't.
+### Mocks and tests
 
-## GPUI
-
-crates.io stops at gpui 0.2.2, which can't render headless. We pin `gpui` and `gpui_platform` to a Zed release tag in the root `Cargo.toml`. To upgrade, change both tags together.
+- **A new component ships with its gallery.** A new view ships with mocks for the states that change the screen, usually empty, loading, error and a typical case.
+- **Mocks go in a `mocks.rs` under the file they show,** along with any method that only mocks call. They're behind a `mocks` feature, so they never ship.
+- **Only flows build the whole window.** They're in `crates/ui/tests/flows`, and go through `ui`'s public API with keys and clicks. Every other test builds the smaller view it tests.
 
 ## The browser build
 
-`tarkka` also builds for `wasm32-unknown-unknown`, where `gpui_web` draws the window to a canvas. A browser has no `git` command, config folder, language servers or shell, so `git`, `config`, `lsp` and `pty` are desktop-only dependencies. So is `grammars`: the browser build has never had Tree-sitter grammars, and highlights only Java. In their place the app opens the sample projects, keeps settings in memory, analyzes files with `model::fixtures::FakeLanguageServers` and offers no terminal. It runs single-threaded, because threads in wasm need a nightly toolchain, so `gpui_platform`'s default features are off.
-
-The browser build is always a demo build, for trying Tarkka and recording it, and never a release artifact. GPUI's test support doesn't build for wasm, so `mock` can't render mocks there.
+`tarkka` also builds for the browser, which has no Git, config folder, language servers or shell. It opens the sample projects on fakes instead, and it's always a demo, never a release. It has no Tree-sitter grammars either, so it highlights only Java.
