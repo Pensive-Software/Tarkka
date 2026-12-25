@@ -476,9 +476,127 @@ fn the_terms_of_an_html_list_stand_out_from_what_explains_them() {
 }
 
 #[test]
-fn html_tables_are_paragraphs() {
-    let table = "<table><tr><td>a</td><td>b</td></tr></table>";
-    assert_eq!(comment(table), ["a", "b"].map(paragraph));
+fn html_tables_read_as_markdown_ones() {
+    let table = "| a | b |\n|---|--:|\n| **c** | [d](https://e.example) `f` |\n| g | |";
+    let last = "<td><b>c</b></td><td align=\"right\"><a href=\"https://e.example\">d</a> <code>f</code></td>";
+    for html in [
+        format!(
+            "<table>\n<thead>\n<tr><td>a</td><td>b</td></tr>\n</thead>\n<tbody>\n<tr>{last}</tr>\n<tr><td>g</td></tr>\n</tbody>\n</table>"
+        ),
+        // Without the tags that may be left out.
+        format!("<table><tr><th>a<th>b<tr>{last}<tr><td>g</table>"),
+        // Markdown goes on inside after an empty line.
+        "<table>\n<tr><th>a</th><th>b</th></tr>\n<tr><td>\n\n**c**\n\n</td><td align=\"right\">\n\n[d](https://e.example) `f`\n\n</td></tr>\n<tr><td>g</td></tr>\n</table>".into(),
+    ] {
+        let read = comment(&format!("{html}\n\nh"));
+        assert_eq!(read, comment(&format!("{table}\n\nh")), "{html}");
+    }
+    let untitled = comment("<table><tr><td>a</td></tr></table>");
+    assert_eq!(untitled, comment("| |\n|---|\n| a |"));
+    // A title beside its row rather than above it.
+    let beside = comment("<table><tr><th>a <code>b</code></th><td>c</td></tr></table>");
+    assert_eq!(beside, comment("| | |\n|---|---|\n| **a `b`** | c |"));
+}
+
+/// The text of the table that `html` is, by row.
+fn cells(html: &str) -> Vec<Vec<String>> {
+    let blocks = comment(html);
+    let [Block::Table(table)] = blocks.as_slice() else {
+        panic!("{html}: {blocks:#?}");
+    };
+    let rows = [&table.titles].into_iter().chain(&table.rows);
+    let rows = rows.filter(|row| !row.is_empty());
+    rows.map(|row| row.iter().map(|cell| cell.text.clone()).collect())
+        .collect()
+}
+
+#[test]
+fn a_cell_that_covers_several_is_in_the_first() {
+    for (rows, expected) in [
+        (
+            "<tr><td>a<td>b<td>c<tr><td colspan=2>d<td>e",
+            [["a", "b", "c"], ["d", "", "e"]].as_slice(),
+        ),
+        (
+            "<tr><td rowspan=2>a<td>b<td rowspan=0>c<tr><td>d<tr><td>e<td>f",
+            &[["a", "b", "c"], ["", "d", ""], ["e", "f", ""]],
+        ),
+        // One in the titles covers none of the rows under them.
+        (
+            "<thead><tr><th rowspan=2>a<th>b<th>c<tbody><tr><td>d<td>e<td>f",
+            &[["a", "b", "c"], ["d", "e", "f"]],
+        ),
+    ] {
+        assert_eq!(cells(&format!("<table>{rows}</table>")), expected, "{rows}");
+    }
+    // No other row has the columns this one covers.
+    assert_eq!(cells("<table><tr><td colspan=900>a</table>"), [["a"]]);
+}
+
+#[test]
+fn blocks_in_an_html_tables_cell_are_lines_of_it() {
+    for (cell, text) in [
+        ("<p>a</p><p>b<br>c</p>", "a\nb\nc"),
+        (
+            "<ol start=3><li>a<li>b<ul><li>c</ul></ol>",
+            "3. a\n4. b\n• c",
+        ),
+        ("\n\n- [x] a\n- [ ] b\n\n", "[x] a\n[ ] b"),
+        ("<pre>a\n  b\n\nc</pre>d", "a\n  b\n\nc\nd"),
+        ("a<table><tr><td>b<td>c<tr><td>d</table>e", "a\nb c\nd\ne"),
+        ("<details><summary>a</summary>b</details>", "a\nb"),
+        ("<blockquote>a</blockquote><hr>b", "a\nb"),
+    ] {
+        let html = format!("<table><tr><td>{cell}</td><td>z</td></tr></table>");
+        assert_eq!(cells(&html), [[text, "z"]], "{cell}");
+    }
+}
+
+#[test]
+fn an_image_in_an_html_tables_cell_is_a_link_to_it() {
+    let image = "<table><tr><td><img src=\"https://a.example/b.png\" alt=\"b\"></table>";
+    assert_eq!(
+        comment(image),
+        comment("| |\n|---|\n| [b](https://a.example/b.png) |")
+    );
+}
+
+#[test]
+fn code_after_an_html_table_is_the_code_it_was() {
+    let document =
+        Document::comment("<table><tr><td><pre>a</pre><td><pre>b</table>\n\n```\nc\n```");
+    assert!(matches!(
+        document.blocks[..],
+        [Block::Table(_), Block::Code(0)]
+    ));
+    assert_eq!(document.code[0].text, "c");
+}
+
+#[test]
+fn what_an_html_table_has_out_of_place_loses_no_text() {
+    for (html, markdown) in [
+        (
+            "<table><caption>a</caption>b<tr><td>c</td></tr></table>d",
+            "a\n\nb\n\n| |\n|---|\n| c |\n\nd",
+        ),
+        ("a<tr><td>b</td></tr></table>c", "a\n\nb\n\nc"),
+        ("- <table><tr><td>a\n\nb", "- | |\n  |---|\n  | a |\n\nb"),
+        ("<table><tr></tr></table>a", "a"),
+    ] {
+        assert_eq!(comment(html), comment(markdown), "{html}");
+    }
+}
+
+#[test]
+fn a_table_with_too_many_empty_cells_is_paragraphs() {
+    let html = format!(
+        "<table><tr>{}{}</table>",
+        "<td>a".repeat(1000),
+        "<tr><td>b".repeat(1000)
+    );
+    let blocks = comment(&html);
+    assert_eq!(blocks.len(), 2000);
+    assert_eq!(blocks.last(), Some(&paragraph("b")));
 }
 
 #[test]
