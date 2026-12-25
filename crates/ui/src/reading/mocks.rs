@@ -10,6 +10,7 @@ use model::{
         reading::{self, ChangedFile},
     },
 };
+use settings::Scope;
 use theme::DensityPreset;
 
 use super::{
@@ -17,7 +18,7 @@ use super::{
     StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind, loading::Loading,
     retry::Retry,
 };
-use crate::mock_window;
+use crate::{changed_files::FileLayout, mock_window};
 
 fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
     files
@@ -104,6 +105,7 @@ fn open(
     cx: &mut App,
 ) -> AnyView {
     crate::declare_settings(cx);
+    FileLayout::Tree.show_in(Scope::Everywhere, cx);
     let projects = cx.new(|_| fixtures::clean_projects());
     let view = cx.new(|cx| ReadingView::new(subject, read, threads, projects, cx));
     let sending = view.downgrade();
@@ -199,6 +201,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        mock_window::mock("reading", "files_flat", |window, cx| {
+            let view = everyday(|view, window, cx| step(view, 17, window, cx), window, cx);
+            FileLayout::Flat.show_in(Scope::Everywhere, cx);
+            view
         }),
         mock_window::fixed("reading", "keys", |window, cx| {
             everyday(

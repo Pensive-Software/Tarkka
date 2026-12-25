@@ -26,7 +26,7 @@ fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
     )
 }
 
-fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
+pub(super) fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
     init(cx);
     let (view, cx) = cx.add_window_view(|_, cx| {
         let (files, threads) = sample(cx);
@@ -48,7 +48,7 @@ fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
     (view, cx)
 }
 
-fn settle(cx: &mut VisualTestContext) {
+pub(super) fn settle(cx: &mut VisualTestContext) {
     run_frames(cx, Duration::from_millis(400));
 }
 
@@ -388,26 +388,6 @@ fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
             .and_then(|pick| Some((pick.file, view.pick_lines(pick)?)));
         assert_eq!(picked, comment.file.zip(comment.lines()));
     });
-}
-
-#[gpui::test]
-fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppContext) {
-    for reduced in [false, true] {
-        let (view, cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
-        cx.update(|_, cx| cx.set_reduce_motion(reduced));
-        for file in [214, 500, 30] {
-            view.update_in(cx, |view, window, cx| view.go_to_file(file, window, cx));
-            settle(cx);
-            let name = view.read_with(cx, |view, _| view.files[file].file.change.name());
-            let list = cx.debug_bounds("reading-files").unwrap();
-            let row = cx.debug_bounds(format!("nav-current:{name}").leak());
-            let row = row.unwrap_or_else(|| panic!("{name} isn't in the list on screen"));
-            assert!(
-                row.top() >= list.top() + row.size.height && row.bottom() <= list.bottom(),
-                "{name} is at {row:?} in a list at {list:?}"
-            );
-        }
-    }
 }
 
 /// Where the change being read starts and ends, from the top of the page.

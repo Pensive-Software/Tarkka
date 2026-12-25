@@ -29,7 +29,6 @@ mod diff;
 mod diff_stat;
 mod fade_text;
 mod file_icon;
-mod file_nav;
 mod file_preview;
 mod filter_menu;
 mod fix;
@@ -129,7 +128,6 @@ pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
-pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
 pub use file_preview::{FilePreview, Picture, Preview};
 pub use filter_menu::{FilterChoice, FilterMenu};
 pub use fix::Fix;
@@ -144,7 +142,7 @@ pub use icon_picker::IconPicker;
 pub use kbd::Kbd;
 pub use key_list::KeyList;
 pub use label_pill::{LabelPill, label_color};
-pub use list_row::ListRow;
+pub use list_row::{ListRow, ListRowHighlight, RowPlace};
 pub use markdown_text::{CodeLook, Colored, MarkdownText, SuggestedLine};
 pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
 pub use nav_list::{NavItem, NavList};
@@ -249,7 +247,6 @@ pub fn mocks() -> Vec<mock::Mock> {
         icon::mocks(),
         file_icon::mocks(),
         file_preview::mocks(),
-        file_nav::mocks(),
         avatar::mocks(),
         kbd::mocks(),
         key_list::mocks(),

@@ -3,14 +3,17 @@
 //! long for the row fades into. Every level of a tree steps in by one arrow
 //! and its gap, so a child starts one slot in from its parent.
 
+mod highlight;
+
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, HoverListenerMode, MouseButton, Pixels, Point, SharedString,
-    Window, deferred, div, prelude::*,
+    AnyElement, App, ElementId, HighlightStyle, HoverListenerMode, MouseButton, Pixels, Point,
+    SharedString, StrikethroughStyle, Window, deferred, div, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Density, Dp, HAIRLINE, Typeset, dp};
 
+pub use self::highlight::{ListRowHighlight, RowPlace};
 use crate::{Callback, FadeText, Icon, IconName, Tone, callback, hover::hover_state};
 
 #[derive(IntoElement)]
@@ -24,6 +27,7 @@ pub struct ListRow {
     label: SharedString,
     field: Option<Field>,
     detail: Option<SharedString>,
+    crossed_out: bool,
     label_color: Option<ColorRole>,
     muted: bool,
     dimmed: bool,
@@ -31,6 +35,7 @@ pub struct ListRow {
     trailing: Option<AnyElement>,
     below: Option<AnyElement>,
     selected: bool,
+    without_fill: bool,
     hovered: bool,
     on_click: Option<Callback<usize>>,
     on_secondary_click: Option<Callback<Point<Pixels>>>,
@@ -69,6 +74,7 @@ impl ListRow {
             label: label.into(),
             field: None,
             detail: None,
+            crossed_out: false,
             label_color: None,
             muted: false,
             dimmed: false,
@@ -76,6 +82,7 @@ impl ListRow {
             trailing: None,
             below: None,
             selected: false,
+            without_fill: false,
             hovered: false,
             on_click: None,
             on_secondary_click: None,
@@ -94,6 +101,17 @@ impl ListRow {
     /// level of a tree steps in: 20 dp in Calm and 16 in Dense.
     pub fn step(density: &Density) -> Dp {
         density.row_height - dp(8.)
+    }
+
+    /// How far each level of a [`Self::narrow`] list steps in.
+    fn narrow_level(density: &Density) -> Dp {
+        Self::step(density) - dp(4.)
+    }
+
+    /// Where the guide nearest a row `depth` levels into a narrow list is, from the row's edge.
+    fn innermost_guide(depth: usize, density: &Density) -> Dp {
+        let outside = depth.saturating_sub(1) as f32;
+        dp(8.) + Self::narrow_level(density) * outside + Self::mark(density) / 2.
     }
 
     /// How many levels in, each one step.
@@ -148,6 +166,12 @@ impl ListRow {
         self
     }
 
+    /// Draws a line through the label, such as for a deleted file.
+    pub fn crossed_out(mut self, crossed_out: bool) -> Self {
+        self.crossed_out = crossed_out;
+        self
+    }
+
     /// The label's color, such as a file's Git status, unless the row is dimmed.
     pub fn label_color(mut self, color: ColorRole) -> Self {
         self.label_color = Some(color);
@@ -185,6 +209,12 @@ impl ListRow {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Leaves the selected row's fill to a [`ListRowHighlight`] under it, which slides.
+    pub fn without_fill(mut self) -> Self {
+        self.without_fill = true;
         self
     }
 
@@ -246,7 +276,7 @@ impl RenderOnce for ListRow {
             None => colors.text,
         };
         let (level, guide) = match self.narrow {
-            true => (step - dp(4.), colors.control_outline),
+            true => (Self::narrow_level(density), colors.control_outline),
             false => (step, colors.border_subtle),
         };
         let slots = usize::from(self.disclosure.is_some()) + usize::from(self.leading.is_some());
@@ -267,7 +297,7 @@ impl RenderOnce for ListRow {
             .rounded(density.radius_md)
             .map(|row| {
                 if self.selected {
-                    row.bg(colors.surface_selected)
+                    row.when(!self.without_fill, |row| row.bg(colors.surface_selected))
                 } else if self.hovered {
                     row.bg(colors.surface_hover)
                 } else {
@@ -365,12 +395,24 @@ impl RenderOnce for ListRow {
                             };
                             let detail = (end < text.len())
                                 .then(|| (end..text.len(), colors.faint_text(selected).into()));
+                            let crossed_out = self.crossed_out.then(|| {
+                                let line = StrikethroughStyle {
+                                    thickness: HAIRLINE,
+                                    color: None,
+                                };
+                                let style = HighlightStyle {
+                                    strikethrough: Some(line),
+                                    ..HighlightStyle::default()
+                                };
+                                (0..end, style)
+                            });
+                            let highlights = crossed_out.into_iter().chain(detail);
                             let background: ColorRole = match (selected, hovered) {
                                 (true, _) => |colors| colors.surface_selected,
                                 (false, true) => |colors| colors.surface_hover,
                                 (false, false) => |colors| colors.surface_panel,
                             };
-                            label.child(FadeText::new(text, background).highlights(detail))
+                            label.child(FadeText::new(text, background).highlights(highlights))
                         }
                     }),
             )

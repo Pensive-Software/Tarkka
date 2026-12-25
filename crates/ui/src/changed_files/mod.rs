@@ -10,15 +10,15 @@ use theme::{ActiveTheme, ColorRole, Typeset};
 
 pub(crate) use self::{
     layout::FileLayout,
-    outline::{Entry, Folder, Row, Toggled},
+    outline::{Entry, Folder, Toggled},
 };
 
 /// The row for `folder`. A closed one says how much is in it, with [`count`].
-pub(crate) fn folder_row(id: impl Into<ElementId>, folder: &Folder, open: bool) -> ListRow {
+pub(crate) fn folder_row(id: impl Into<ElementId>, folder: &Folder) -> ListRow {
     ListRow::new(id, folder.name.clone())
         .narrow()
         .depth(folder.depth)
-        .disclosure(open)
+        .disclosure(folder.open)
         .muted()
 }
 

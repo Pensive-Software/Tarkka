@@ -15,7 +15,7 @@ use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
-    changed_files::{Row, count, folder_row},
+    changed_files::{Entry, count, folder_row},
     clear_after,
     project::{CopyPath, FileKey, Source},
     shortcut::shortcut,
@@ -121,19 +121,19 @@ impl ChangesPanel {
         &self,
         source: &Source,
         files: &[FileChange],
-        row: &Row,
+        row: &Entry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            Row::Folder { folder, open } => {
+            Entry::Folder(folder) => {
                 let key = FileKey {
                     source: source.clone(),
                     path: folder.path.clone(),
                 };
                 let reading = index_in(source, files, self.selected.as_ref());
-                let (open, toggled) = (*open, folder.path.clone());
+                let (open, toggled) = (folder.open, folder.path.clone());
                 let source = source.clone();
-                folder_row(element_id("folder", &key), folder, open)
+                folder_row(element_id("folder", &key), folder)
                     .when(!open, |row| {
                         row.trailing(count(folder.files.len(), |colors| colors.text_muted, cx))
                     })
@@ -148,7 +148,7 @@ impl ChangesPanel {
                     ))
                     .into_any_element()
             }
-            Row::File {
+            Entry::File {
                 index,
                 depth,
                 place,

@@ -93,12 +93,12 @@ fn a_closed_folder_hides_what_is_in_it() {
     let mut paths = paths;
     paths.sort_by_cached_key(|path| list_order(path));
     let entries = tree_of(&paths);
-    let shown = shown(&entries, |folder| folder.path != Path::new("a"));
-    let names: Vec<_> = shown
+    let toggled = Toggled::from([("a".into(), false), ("c".into(), true)]);
+    let names: Vec<_> = shown(&entries, None, &toggled)
         .into_iter()
-        .map(|index| match &entries[index] {
-            Entry::Folder(folder) => folder.name.clone(),
-            Entry::File { index, .. } => paths[*index].display().to_string(),
+        .map(|entry| match entry {
+            Entry::Folder(folder) => folder.name,
+            Entry::File { index, .. } => paths[index].display().to_string(),
         })
         .collect();
     assert_eq!(names, ["a", "c", "c/three.rs"]);
@@ -114,14 +114,12 @@ fn only_the_folders_down_to_the_file_being_read_are_open() {
     let entries = tree_of(&paths);
     let file = |name: &str| paths.iter().position(|path| path.ends_with(name));
     let open = |reading: &str, toggled: &Toggled| -> Vec<String> {
-        let folders = entries.iter().filter_map(|entry| match entry {
-            Entry::Folder(folder) => Some(folder),
-            Entry::File { .. } => None,
+        let shown = shown(&entries, file(reading), toggled).into_iter();
+        let open = shown.filter_map(|entry| match entry {
+            Entry::Folder(folder) if folder.open => Some(folder.name),
+            _ => None,
         });
-        folders
-            .filter(|folder| folder.is_open(file(reading), toggled))
-            .map(|folder| folder.name.clone())
-            .collect()
+        open.collect()
     };
     let mut toggled = Toggled::new();
     assert_eq!(open("one.rs", &toggled), ["a", "b"]);

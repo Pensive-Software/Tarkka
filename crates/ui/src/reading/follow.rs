@@ -113,10 +113,10 @@ impl ReadingView {
         self.pick = (self.pick).and_then(|pick| followed.pick(pick, &self.files, cx));
         self.hovered_title = self.hovered_title.and_then(|file| followed.place(file));
         if !same_paths {
-            let paths: Vec<_> = (self.files.iter())
+            let paths = (self.files.iter())
                 .map(|file| file.file.change.path.clone())
                 .collect();
-            self.list.set_files(&paths);
+            self.list.set_files(paths);
         }
 
         self.lay_out();
