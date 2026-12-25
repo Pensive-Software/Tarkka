@@ -6,7 +6,7 @@ use gpui::SharedString;
 use model::{Project, ProjectId};
 
 use super::{
-    Action, Confirm,
+    Action, Confirm, PaletteEvent,
     items::{Candidate, ListedBranch, branch_entry, rank},
     results::{Item, Query, Results, Section, section},
 };
@@ -26,10 +26,10 @@ impl MergeFrom<'_> {
             .hints(query.hint(&Confirm, "Merge"));
         Item {
             entry,
-            action: Action::Merge {
+            action: Action::Emit(PaletteEvent::Merge {
                 project: self.project,
                 branch: self.branch.label().clone(),
-            },
+            }),
             secondary: Action::None,
             narrow: None,
         }

@@ -338,8 +338,7 @@ fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktr
     let commit_times: HashMap<String, SystemTime> = if heads.is_empty() {
         HashMap::new()
     } else {
-        let args = [parse::COMMIT_TIMES, &heads].concat();
-        parse::named_times(&git.git(&args)?).collect()
+        parse::named_times(&git.git(&parse::commit_times_args(&heads))?).collect()
     };
     Ok(listed
         .into_iter()

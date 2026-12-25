@@ -11,7 +11,7 @@ use gpui::{App, Context, Entity, SharedString, Task, Window, prelude::*};
 use model::{Finished, Notice, Operation, ProjectId, Projects, Severity};
 
 use super::Tarkka;
-use crate::{control_notice::NOTICE_FOR, palette::NewRepository};
+use crate::{control_notice::NOTICE_FOR, folder_dialog::ask_for_folder, palette::NewRepository};
 
 /// What the title bar's activity is about, as the control its notice is on.
 #[derive(Clone, Copy, PartialEq)]
@@ -50,7 +50,7 @@ impl Tarkka {
             None => Made::New,
         };
         let Some(into) = request.into.clone() else {
-            let picked = self.ask_for_folder(made.prompt(), cx);
+            let picked = ask_for_folder(made.prompt(), cx);
             cx.spawn_in(window, async move |this, cx| {
                 let Some(folder) = picked.await else {
                     return;

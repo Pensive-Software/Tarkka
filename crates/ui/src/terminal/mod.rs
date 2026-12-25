@@ -26,8 +26,7 @@ use crate::{project::TabItem, view_callback};
 pub(crate) struct TerminalView {
     terminal: Entity<Terminal>,
     focus_handle: FocusHandle,
-    /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
-    scrolled: f32,
+    part_line: PartLine,
     _subscriptions: [Subscription; 3],
 }
 
@@ -51,7 +50,7 @@ impl TerminalView {
         Self {
             terminal,
             focus_handle,
-            scrolled: 0.,
+            part_line: PartLine::default(),
             _subscriptions: [observed, focused, intercepted],
         }
     }
@@ -111,7 +110,7 @@ impl TerminalView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        scroll(&self.terminal, &mut self.scrolled, event, window, cx);
+        self.part_line.scroll(&self.terminal, event, window, cx);
     }
 
     fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -162,20 +161,26 @@ fn header(icon: IconName, title: SharedString, cx: &App) -> Div {
         )
 }
 
-/// Scrolls `terminal` by the whole lines `event` adds to `scrolled`, which keeps the rest.
-fn scroll(
-    terminal: &Entity<Terminal>,
-    scrolled: &mut f32,
-    event: &ScrollEvent,
-    window: &Window,
-    cx: &mut App,
-) {
-    let line_height = window.line_height();
-    *scrolled += event.delta.pixel_delta(line_height).y / line_height;
-    let lines = scrolled.trunc();
-    if lines != 0. {
-        *scrolled -= lines;
-        terminal.update(cx, |terminal, cx| terminal.scroll(lines as isize, cx));
+/// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
+#[derive(Default)]
+struct PartLine(f32);
+
+impl PartLine {
+    /// Scrolls `terminal` by the whole lines that `event` completes, and keeps the rest.
+    fn scroll(
+        &mut self,
+        terminal: &Entity<Terminal>,
+        event: &ScrollEvent,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let line_height = window.line_height();
+        self.0 += event.delta.pixel_delta(line_height).y / line_height;
+        let lines = self.0.trunc();
+        if lines != 0. {
+            self.0 -= lines;
+            terminal.update(cx, |terminal, cx| terminal.scroll(lines as isize, cx));
+        }
     }
 }
 

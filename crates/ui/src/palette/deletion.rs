@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::SharedString;
 use model::{Checkout, Loss, Operation, ProjectId, Projects};
 
-use super::Action;
+use super::{Action, PaletteEvent};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -38,11 +38,11 @@ impl Deletion {
         action: &Action,
     ) -> Option<Self> {
         let (project, target, loses) = match action {
-            Action::Open {
+            Action::Emit(PaletteEvent::Open {
                 project,
                 worktree: Some(folder),
                 ..
-            } => {
+            }) => {
                 let repository = &projects.project(*project)?.repository;
                 let mut worktrees = repository.worktrees.iter();
                 let worktree = worktrees.find(|it| &it.path == folder)?;
@@ -55,11 +55,11 @@ impl Deletion {
                 let folder = folder.clone();
                 (project, Target::Worktree { folder, name }, loses)
             }
-            Action::AddWorktree {
+            Action::Emit(PaletteEvent::AddWorktree {
                 project,
                 checkout: Checkout::Existing(branch),
                 ..
-            } => {
+            }) => {
                 let unmerged = projects.unmerged(*project)?;
                 let loses = match (&unmerged.base, unmerged.commits.get(branch)) {
                     (Some(base), _) if base == branch => return None,
@@ -76,7 +76,7 @@ impl Deletion {
                     loses.map(Into::into),
                 )
             }
-            Action::Stashed(_, sha) => (
+            Action::Emit(PaletteEvent::Stashed(_, sha)) => (
                 &shown?.0,
                 Target::Stash(sha.clone()),
                 Some("Discards its changes".into()),

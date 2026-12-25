@@ -9,20 +9,20 @@ fn deletion(projects: &Projects, action: Action) -> Option<Deletion> {
 }
 
 fn worktree(folder: &str) -> Action {
-    Action::Open {
+    Action::Emit(PaletteEvent::Open {
         project: HARBOR,
         worktree: Some(folder.into()),
         new_window: false,
-    }
+    })
 }
 
 fn branch(name: &str) -> Action {
-    Action::AddWorktree {
+    Action::Emit(PaletteEvent::AddWorktree {
         project: HARBOR,
         folder: "~/code/harbor-worktrees/any".into(),
         checkout: Checkout::Existing(name.to_owned().into()),
         new_window: false,
-    }
+    })
 }
 
 #[gpui::test]
@@ -75,11 +75,11 @@ fn the_worktree_shown_the_main_one_and_the_base_branch_have_no_trash(cx: &mut gp
         &worktree("~/code/harbor-wt/tooltip-clip"),
     );
     assert_eq!(shown_there, None);
-    let main = Action::Open {
+    let main = Action::Emit(PaletteEvent::Open {
         project: HARBOR,
         worktree: None,
         new_window: false,
-    };
+    });
     assert_eq!(Deletion::of(&projects, Some((HARBOR, linked)), &main), None);
     assert_eq!(deletion(&projects, branch("master")), None);
 }

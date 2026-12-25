@@ -54,28 +54,28 @@ fn query<'a>(projects: &'a Projects, cx: &'a App, menu: TitleMenu, text: &'a str
 }
 
 fn switch(branch: &str) -> Action {
-    Action::CheckOut {
+    Action::Emit(PaletteEvent::CheckOut {
         project: HARBOR,
         checkout: Checkout::Existing(branch.to_owned().into()),
-    }
+    })
 }
 
 fn track(remote: &str, branch: &str) -> Action {
-    Action::CheckOut {
+    Action::Emit(PaletteEvent::CheckOut {
         project: HARBOR,
         checkout: Checkout::Track {
             branch: branch.to_owned().into(),
             upstream: format!("{remote}/{branch}").into(),
         },
-    }
+    })
 }
 
 fn show(worktree: Option<&str>) -> Action {
-    Action::Open {
+    Action::Emit(PaletteEvent::Open {
         project: HARBOR,
         worktree: worktree.map(Into::into),
         new_window: false,
-    }
+    })
 }
 
 #[gpui::test]
@@ -145,10 +145,10 @@ fn typing_in_the_branch_menu_searches_every_branch_and_shows_a_worktrees_branch_
 ) {
     let projects = fixtures::leftover_projects(cx);
     let found = listed(&projects, cx, TitleMenu::Branch, "fix");
-    let create = Action::CheckOut {
+    let create = Action::Emit(PaletteEvent::CheckOut {
         project: HARBOR,
         checkout: Checkout::New("fix".into()),
-    };
+    });
     let matches = [
         show(Some("~/code/harbor-wt/tooltip-clip")),
         switch("fix/crash-on-resize"),
@@ -182,7 +182,7 @@ fn a_menu_says_when_nothing_matches_and_keeps_its_command(cx: &mut gpui::App) {
         (
             TitleMenu::Project,
             "No project matches \"zzz\"",
-            Action::OpenFolder,
+            Action::Emit(PaletteEvent::OpenFolder),
         ),
         (
             TitleMenu::Worktrees,
@@ -206,7 +206,10 @@ fn the_project_menu_lists_this_windows_project_first_and_the_worktree_menu_only_
     let projects = fixtures::leftover_projects(cx);
     let listed_projects = listed(&projects, cx, TitleMenu::Project, "");
     assert_eq!(listed_projects[0].1[0], show(None));
-    assert_eq!(listed_projects[1], (None, vec![Action::OpenFolder]));
+    assert_eq!(
+        listed_projects[1],
+        (None, vec![Action::Emit(PaletteEvent::OpenFolder)])
+    );
     let worktrees = listed(&projects, cx, TitleMenu::Worktrees, "");
     let names: Vec<_> = worktrees
         .iter()

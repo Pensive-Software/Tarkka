@@ -83,7 +83,7 @@ fn titled(cli: &Runner<'_>, commits: &[&str]) -> Vec<Replayed> {
     if commits.is_empty() {
         return Vec::new();
     }
-    let titles = cli.git(&[parse::COMMIT_TITLES, commits].concat());
+    let titles = cli.git(&parse::commit_titles_args(commits));
     let titles = parse::commit_titles(&titles.unwrap_or_default());
     let titled = commits.iter().map(|sha| Replayed {
         sha: short_sha(sha).into(),

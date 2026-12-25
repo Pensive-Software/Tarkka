@@ -7,7 +7,7 @@ use model::{Checkout, Project, WorkKind};
 use theme::{Dp, dp};
 
 use super::{
-    Action, CreateBranch, Keyword,
+    Action, CreateBranch, Keyword, PaletteEvent,
     items::{Candidate, rank, remote_only},
     results::{Item, Query, Results, Section, kbd, section},
     worktrees,
@@ -74,7 +74,12 @@ fn projects(query: &Query) -> Results {
         projects.truncate(RECENT_PROJECTS);
     }
     let rows = rank(query, projects.into_iter().map(Candidate::Project));
-    let open = command(query, "Open folder…", Some(&OpenFolder), Action::OpenFolder);
+    let open = command(
+        query,
+        "Open folder…",
+        Some(&OpenFolder),
+        Action::Emit(PaletteEvent::OpenFolder),
+    );
     listed(
         query,
         [section("Projects", rows)],
@@ -124,10 +129,10 @@ fn branches(query: &Query, project: &Project) -> Results {
             Action::Narrow(Keyword::Branch),
         )),
         true => (!taken).then(|| {
-            let create = Action::CheckOut {
+            let create = Action::Emit(PaletteEvent::CheckOut {
                 project: project.id,
                 checkout: Checkout::New(name.to_owned().into()),
-            };
+            });
             let label = format!("Create branch {name}");
             command(query, label, Some(&CreateBranch), create)
         }),

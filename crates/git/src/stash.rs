@@ -8,11 +8,7 @@ use std::{
 use anyhow::{Result, bail};
 use model::{Restore, Restored, Stash};
 
-use crate::{
-    command::Runner,
-    conflicts,
-    staging::{PATHS_FROM_STDIN, nul_separated},
-};
+use crate::{command::Runner, conflicts, staging};
 
 pub(crate) fn list(cli: &Runner<'_>) -> Result<Vec<Stash>> {
     let listed = cli.git(&["stash", "list", "--format=%H%x09%ct%x09%gs"])?;
@@ -76,8 +72,7 @@ fn push(cli: &Runner<'_>, paths: &[PathBuf], message: &str) -> Result<String> {
         cli.git(push)
     } else {
         // Without pathspecs, the flag makes Git leave the untracked files behind.
-        let args = [&["--literal-pathspecs"], push, PATHS_FROM_STDIN].concat();
-        cli.git_with_input(&args, Some(&nul_separated(paths)))
+        staging::git_on(cli, push, paths)
     };
     let made = newest().filter(|made| Some(made) != before.as_ref());
     match (pushed, made) {

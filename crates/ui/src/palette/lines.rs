@@ -3,7 +3,7 @@
 use components::{IconName, PaletteEntry, TrailingText};
 
 use super::{
-    Action, Confirm,
+    Action, Confirm, PaletteEvent,
     results::{Item, Query, Results, empty, one_section},
 };
 
@@ -34,7 +34,7 @@ pub(super) fn results(query: &Query) -> Results {
             .code_detail(line.unwrap_or_default().trim().to_string())
             .trailing(TrailingText::new(format!("of {count}")))
             .hints(query.hint(&Confirm, "Go")),
-        action: Action::GoToLine(number - 1),
+        action: Action::Emit(PaletteEvent::GoToLine(number - 1)),
         secondary: Action::None,
         narrow: None,
     };
