@@ -287,6 +287,25 @@ fn a_sections_title_may_be_a_heading_or_paragraphs() {
 }
 
 #[test]
+fn a_sections_other_titles_are_in_its_content() {
+    for html in [
+        "<details><summary>a</summary><summary>b</summary>c</details>",
+        "<details><summary>a<summary>b</summary>c</details>",
+    ] {
+        assert_eq!(
+            comment(html),
+            [Block::Section {
+                index: 0,
+                summary: plain("a"),
+                open: false,
+                blocks: vec![paragraph("b"), paragraph("c")],
+            }],
+            "{html}"
+        );
+    }
+}
+
+#[test]
 fn characters_are_named_in_html_as_they_are_in_markdown() {
     for text in [
         "a &mdash; b &rarr; c&hellip; &copy; &#8217;&#x2019;",
@@ -403,6 +422,56 @@ fn preformatted_html_is_code() {
             (code.language.as_deref(), code.text.as_str()),
             (language, text)
         );
+    }
+}
+
+#[test]
+fn html_quotes_read_as_markdown_ones() {
+    for (html, markdown) in [
+        ("<blockquote>a\n  <b>b</b></blockquote>", "> a **b**"),
+        (
+            "<blockquote><p>a</p><ul><li>b</li></ul><pre>c\nd</pre></blockquote>",
+            "> a\n>\n> - b\n>\n> ```\n> c\n> d\n> ```",
+        ),
+        (
+            "<blockquote>a<blockquote>b</blockquote>c</blockquote>",
+            "> a\n>\n> > b\n>\n> c",
+        ),
+        ("<ul><li><blockquote>a</blockquote></li></ul>", "- > a"),
+        // Markdown goes on inside after an empty line.
+        ("<blockquote>\n\n1. a\n\n</blockquote>", "> 1. a"),
+        // What's left open in a quote ends with it.
+        (
+            "<blockquote><ul><li><pre>a</blockquote>",
+            "> - ```\n>   a\n>   ```",
+        ),
+        ("a</blockquote>", "a"),
+    ] {
+        let after = "\n\ne";
+        let read = Document::comment(&format!("{html}{after}"));
+        let expected = Document::comment(&format!("{markdown}{after}"));
+        assert_eq!(read, expected, "{html}");
+    }
+}
+
+#[test]
+fn the_terms_of_an_html_list_stand_out_from_what_explains_them() {
+    let read = "**a**\n\nb\n\nc\n\n**d `e`**\n\n- f\n\ng";
+    for html in [
+        "<dl>\n<dt>a</dt>\n<dd>b</dd>\n<dd>c</dd>\n<dt>d <code>e</code></dt>\n<dd><ul><li>f</li></ul></dd>\n</dl>",
+        // The ends of terms and what explains them may be left out.
+        "<dl><dt>a<dd>b<dd>c<dt>d <code>e</code><dd><ul><li>f</ul></dl>",
+    ] {
+        assert_eq!(comment(&format!("{html}\n\ng")), comment(read), "{html}");
+    }
+    // A term left open ends with what it's in.
+    for html in [
+        "<dl><dt>a</dl>",
+        "<blockquote><dt>a</blockquote>",
+        "- <dt>a",
+    ] {
+        let after = comment(&format!("{html}\n\nb")).pop();
+        assert_eq!(after, Some(paragraph("b")), "{html}");
     }
 }
 
