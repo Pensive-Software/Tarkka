@@ -3,7 +3,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use components::{FileIcon, ListRow, Tone};
+use components::{ListRow, Tone};
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable, Subscription, Window, actions,
     div, prelude::*,
@@ -12,6 +12,7 @@ use model::{Claims, Notice, Origin, WorktreeFiles};
 
 use super::{FilesEvent, FilesPanel};
 use crate::{
+    file_icon::file_icon,
     key_binding, notices,
     project::{
         Control,
@@ -165,15 +166,16 @@ impl FilesPanel {
             return div().into_any_element();
         };
         let icons = ICONS.get_in(self.worktree.scope(), cx);
-        let name = row.input.read(cx).text().to_string();
+        let path = row.folder.join(row.input.read(cx).text().as_ref());
         let field = ListRow::new(index, "")
             .depth(depth)
             .guides(guides)
             .field(row.input.clone(), row.refused)
             .when(icons != FileIcons::Off, |field| {
+                let icon = file_icon(&path, &self.worktree.projects, cx);
                 field
                     .disclosure_space()
-                    .leading(FileIcon::file(&name).mono(icons == FileIcons::Mono))
+                    .leading(icon.mono(icons == FileIcons::Mono))
             })
             // Not the menu for the space under the rows, which a right click would otherwise reach.
             .on_secondary_click(|_, _, _| {})

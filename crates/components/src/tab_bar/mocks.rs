@@ -5,7 +5,13 @@ use super::{LiftedTab, Tab, TabBar};
 use crate::{DiffStat, FileIcon, Icon, IconName, SegmentedControl};
 
 fn file(name: &'static str) -> Tab {
-    Tab::new(name).leading(FileIcon::file(name))
+    let language = match name {
+        "Cargo.toml" => "toml",
+        "README.md" => "markdown",
+        "app.css" => "css",
+        _ => "rust",
+    };
+    Tab::new(name).leading(FileIcon::file(name, language))
 }
 
 fn icon(name: IconName) -> Icon {
