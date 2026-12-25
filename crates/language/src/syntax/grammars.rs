@@ -53,6 +53,7 @@ pub(super) fn highlights<'a>(language: &str, upstream: &'a str) -> Cow<'a, str> 
             .into(),
         "python" => with(include_str!("../../queries/python.scm")),
         "rust" => with(include_str!("../../queries/rust.scm")),
+        "solidity" => with(include_str!("../../queries/solidity.scm")),
         "sql" => with(include_str!("../../queries/sql.scm")),
         "xml" => with(include_str!("../../queries/xml.scm")),
         "yuri" => with(include_str!("../../queries/yuri.scm")),

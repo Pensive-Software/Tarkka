@@ -64,6 +64,13 @@ impl PtyBackend for Shells {
         builder.env(COMMAND_VARIABLE, command);
         start(builder, folder, size)
     }
+
+    fn left_behind(&self, folder: &Path) -> bool {
+        // Every linked worktree has this file, and Git deletes it with the rest.
+        let link = folder.join(".git").symlink_metadata();
+        let gone = link.is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        gone && folder.parent().is_some_and(Path::is_dir)
+    }
 }
 
 /// Where cmd finds the command a run gives it.

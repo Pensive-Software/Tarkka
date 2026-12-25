@@ -6,7 +6,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -64,10 +64,11 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\r
 ";
 
 /// Starts shells only in the folders it knows, the sample main worktrees unless it's made with
-/// others.
+/// others. Every folder has its worktree until [`Self::delete_worktree`].
 #[derive(Debug)]
 pub struct FakePty {
     folders: Vec<PathBuf>,
+    deleted: Mutex<Vec<PathBuf>>,
     running: Arc<AtomicUsize>,
 }
 
@@ -81,8 +82,18 @@ impl FakePty {
     pub fn new(folders: Vec<PathBuf>) -> Self {
         Self {
             folders,
+            deleted: Mutex::default(),
             running: Arc::default(),
         }
+    }
+
+    /// Deletes the worktree at `folder`, as Git or something else would. A `FakeGit` still has it.
+    pub fn delete_worktree(&self, folder: &Path) {
+        self.deleted().push(folder.to_path_buf());
+    }
+
+    fn deleted(&self) -> MutexGuard<'_, Vec<PathBuf>> {
+        self.deleted.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many of the shells and commands it started haven't ended yet.
@@ -106,6 +117,10 @@ impl PtyBackend for FakePty {
             shell.exit(Exit { code, signal: None });
         }
         Ok(running(shell, events))
+    }
+
+    fn left_behind(&self, folder: &Path) -> bool {
+        self.deleted().iter().any(|deleted| deleted == folder)
     }
 }
 
@@ -144,7 +159,7 @@ fn running(shell: Shell, events: mpsc::UnboundedReceiver<PtyEvent>) -> Pty {
 struct FakeProcess(Mutex<Shell>);
 
 impl FakeProcess {
-    fn shell(&self) -> std::sync::MutexGuard<'_, Shell> {
+    fn shell(&self) -> MutexGuard<'_, Shell> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
