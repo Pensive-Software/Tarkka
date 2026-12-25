@@ -8,7 +8,7 @@ use crate::{
     menu::{MenuAction, action_rows, menu},
 };
 
-/// The menu, which opens under its parent's left edge. The parent must be `relative`.
+/// The menu, which opens under its parent's left edge.
 #[derive(IntoElement)]
 pub struct ActionMenu {
     id: ElementId,
