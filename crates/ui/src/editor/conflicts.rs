@@ -537,7 +537,7 @@ impl Editor {
     pub(super) fn find_whole_file(&mut self, cx: &App) {
         let deleted = self.panes.deleted_side(cx);
         let kept =
-            deleted.and_then(|deleted| Some((deleted, self.panes.side_text(other(deleted), cx)?)));
+            deleted.and_then(|deleted| Some((deleted, self.panes.file_text(other(deleted), cx)?)));
         self.conflicts.whole = kept
             .filter(|_| self.on_conflict_screen)
             .map(|(deleted, kept)| WholeFile::new(deleted, kept));

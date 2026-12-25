@@ -8,20 +8,30 @@ use gpui::{AppContext as _, Context, Entity, Task};
 
 use super::Projects;
 use crate::{
-    BinaryConflict, Document, FileKey, FileOrigin, FileSource, FileVersions, GitBackend, Source,
-    Version, document::Contents,
+    BinaryConflict, ConflictSide, Document, FileKey, FileOrigin, FileSource, FileVersions,
+    GitBackend, Source, Version, document::Contents,
 };
 
 /// What the documents of a conflict are from, in place of a commit.
-const SIDES: &str = "index";
+const INDEX: &str = "index";
 
 /// A conflicted file as Git keeps it for each side, in read-only documents that color its lines.
 #[derive(Clone)]
 pub struct ConflictDocuments {
-    /// Ours is its base and theirs its text.
-    pub sides: Entity<Document>,
-    /// What both sides started from, as its text. None when both added the file.
+    pub ours: Entity<Document>,
+    pub theirs: Entity<Document>,
+    /// What both sides started from. None when both added the file.
     pub base: Option<Entity<Document>>,
+}
+
+impl ConflictDocuments {
+    pub fn file(&self, side: ConflictSide) -> Option<&Entity<Document>> {
+        match side {
+            ConflictSide::Ours => Some(&self.ours),
+            ConflictSide::Theirs => Some(&self.theirs),
+            ConflictSide::Base => self.base.as_ref(),
+        }
+    }
 }
 
 /// A conflicted file as it was read.
@@ -62,7 +72,7 @@ impl Projects {
             )
         };
         let key = FileKey {
-            source: Source::Commit(SIDES.into()),
+            source: Source::Commit(INDEX.into()),
             path: path.to_path_buf(),
         };
         let worktree = worktree.to_path_buf();
@@ -80,20 +90,21 @@ impl Projects {
                 path: key.path.clone(),
                 origin: FileOrigin::Commit(None),
             };
-            let versions = |old, new| FileVersions {
-                old,
-                new,
-                old_source: source.clone(),
-                new_source: source.clone(),
+            let contents = move |version| {
+                Contents::new(FileVersions {
+                    old: Version::Missing,
+                    new: version,
+                    old_source: source.clone(),
+                    new_source: source.clone(),
+                })
             };
-            let base =
-                (sides.base != Version::Missing).then(|| versions(Version::Missing, sides.base));
-            let sides = versions(sides.ours, sides.theirs);
-            let (sides, base) = cx
-                .background_executor()
-                .spawn(async move { (Contents::new(sides), base.and_then(Contents::new)) })
-                .await;
-            let sides = sides.context("both sides are text")?;
+            let base = Some(sides.base).filter(|base| *base != Version::Missing);
+            let read = async move {
+                let base = base.and_then(&contents);
+                (contents(sides.ours), contents(sides.theirs), base)
+            };
+            let (ours, theirs, base) = cx.background_executor().spawn(read).await;
+            let (ours, theirs) = ours.zip(theirs).context("both sides are text")?;
             this.update(cx, |this, cx| {
                 let mut open = |contents| {
                     let (git, languages) = (this.git.clone(), this.languages.clone());
@@ -102,7 +113,8 @@ impl Projects {
                     })
                 };
                 ConflictedFile::Text(ConflictDocuments {
-                    sides: open(sides),
+                    ours: open(ours),
+                    theirs: open(theirs),
                     base: base.map(open),
                 })
             })

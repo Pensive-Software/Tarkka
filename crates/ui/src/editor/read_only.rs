@@ -68,7 +68,7 @@ impl Editor {
                     .unwrap_or(edited)
             }
             SideLine::Removed { line, .. } => {
-                let (spans, start, text) = self.panes.base_line(line, cx)?;
+                let (spans, start, text) = self.panes.file_line(ConflictSide::Base, line, cx)?;
                 Source { spans, start, text }
             }
         };
@@ -87,7 +87,7 @@ impl Editor {
             SideLine::Own { line, pair, .. } => (LineKind::Added, pair?, line),
             SideLine::Removed { line, pair } => (LineKind::Removed, line, pair?),
         };
-        let (.., base) = self.panes.base_line(base, cx)?;
+        let (.., base) = self.panes.file_line(ConflictSide::Base, base, cx)?;
         let (removed, added) = changed_words(&base, &movement::line(text, own).1);
         let words = match line {
             SideLine::Own { .. } => added,
@@ -119,7 +119,7 @@ impl Editor {
         text: &str,
         cx: &'a App,
     ) -> Option<Source<'a>> {
-        let (spans, start, own) = self.panes.side_line(side, in_file?, cx)?;
+        let (spans, start, own) = self.panes.file_line(side, in_file?, cx)?;
         (own == text).then_some(Source {
             spans,
             start,
@@ -134,7 +134,7 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> Option<LineElement> {
-        let (spans, start, text) = self.panes.side_line(side, line, cx)?;
+        let (spans, start, text) = self.panes.file_line(side, line, cx)?;
         Some(self.read_only(Source { spans, start, text }, &[], false, window, cx))
     }
 
