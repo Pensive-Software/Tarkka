@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use model::{Branch, FileChange, FileStatus, Tracking};
+use model::{Branch, ConflictSide, FileChange, FileStatus, Tracking};
 
 pub(crate) const WORKTREES: &[&str] = &["worktree", "list", "--porcelain", "-z"];
 
@@ -357,6 +357,54 @@ fn logged_files(entries: &[u8]) -> Vec<FileChange> {
     files
 }
 
+/// Lists each side Git keeps of a conflicted file, with `--unmerged` for the conflicts left and
+/// `--resolve-undo` for the settled ones.
+pub(crate) const CONFLICTS: &[&str] = &["--literal-pathspecs", "ls-files", "-z"];
+
+/// One side of a conflicted file, as the index keeps it.
+pub(crate) struct Conflicting {
+    pub path: PathBuf,
+    pub side: ConflictSide,
+    pub id: String,
+}
+
+/// Reads `CONFLICTS`, whose entries are `mode id stage`, a tab and the path.
+pub(crate) fn conflicts(output: &[u8]) -> impl Iterator<Item = Conflicting> {
+    output.split(|&byte| byte == 0).filter_map(|entry| {
+        let (fields, path) = split_tab(entry)?;
+        let fields = String::from_utf8_lossy(fields);
+        let mut fields = fields.split(' ').skip(1);
+        let id = fields.next()?.to_owned();
+        let side = match fields.next()? {
+            "1" => ConflictSide::Base,
+            "2" => ConflictSide::Ours,
+            "3" => ConflictSide::Theirs,
+            _ => return None,
+        };
+        Some(Conflicting {
+            path: path_from(path),
+            side,
+            id,
+        })
+    })
+}
+
+/// What `git update-index -z --index-info` takes to put back `kept`, the sides `CONFLICTS` listed
+/// of one settled file: first an entry with a mode of 0, which takes the settled file out.
+pub(crate) fn put_back(kept: &[u8]) -> Option<Vec<u8>> {
+    let (fields, path) = split_tab(kept.split(|&byte| byte == 0).next()?)?;
+    let id = fields.split(|&byte| byte == b' ').nth(1)?;
+    let mut input = b"0 ".to_vec();
+    input.resize(input.len() + id.len(), b'0');
+    input.extend([b"\t", path, b"\0", kept].concat());
+    Some(input)
+}
+
+fn split_tab(entry: &[u8]) -> Option<(&[u8], &[u8])> {
+    let tab = entry.iter().position(|&byte| byte == b'\t')?;
+    Some((&entry[..tab], &entry[tab + 1..]))
+}
+
 /// Git prints paths as the file system stores them, which on Unix need not be UTF-8.
 fn path_from(bytes: &[u8]) -> PathBuf {
     os_string(bytes).into()
@@ -371,10 +419,9 @@ pub(crate) fn blobs(output: &[u8]) -> impl Iterator<Item = (PathBuf, String)> + 
     // Each entry is `<mode> <type> <id>\t<path>`.
     let entries = output.split(|&byte| byte == 0);
     entries.filter_map(|entry| {
-        let tab = entry.iter().position(|&byte| byte == b'\t')?;
-        let object = str::from_utf8(&entry[..tab]).ok()?;
-        let (_, id) = object.split_once(" blob ")?;
-        Some((path_from(&entry[tab + 1..]), id.to_owned()))
+        let (object, path) = split_tab(entry)?;
+        let (_, id) = str::from_utf8(object).ok()?.split_once(" blob ")?;
+        Some((path_from(path), id.to_owned()))
     })
 }
 

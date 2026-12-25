@@ -12,25 +12,24 @@ use gpui::{Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
-    Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts, Reconcile,
-    Restore, Restored, Rope, Severity, Version, conflict::has_markers,
+    Changes, Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts,
+    Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
 };
 
 /// How long a fetch in the background waits after the last one.
 const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl WorktreeState {
-    /// Stages `paths` in the cached changes, or unstages them, and returns the pathspecs that
-    /// do the same in Git's index. None before changes are read. A read already running finds
-    /// the index as it was, so it's dropped, and the read after the write takes its place.
-    fn set_staged(&mut self, paths: &[PathBuf], staged: bool) -> Option<Vec<PathBuf>> {
+    /// Runs `change` on the cached changes, ahead of a write that makes it in Git's index, or
+    /// returns false before they're read. A read already running finds the index as it was, so
+    /// it's dropped, and the read after the write takes its place.
+    fn show(&mut self, change: impl FnOnce(&mut Changes)) -> bool {
         let Some(Load::Ready(changes)) = self.changes.as_mut() else {
-            return None;
+            return false;
         };
         self.reads.advance();
-        let changes = Arc::make_mut(changes);
-        changes.set_staged_paths(paths, staged);
-        Some(changes.staging_pathspecs(paths, staged))
+        change(Arc::make_mut(changes));
+        true
     }
 }
 
@@ -133,6 +132,22 @@ impl Projects {
             .spawn(async move { left.await.unwrap_or_default() })
     }
 
+    /// Makes the file at `path` conflicted again after it was settled, in a merge that's left to
+    /// finish. Its text stays as it is.
+    pub fn reopen_conflict(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
+        let path = path.to_path_buf();
+        self.write_index(
+            worktree,
+            "Couldn't reopen the conflict",
+            |changes| changes.reopen_conflict(&path),
+            {
+                let path = path.clone();
+                move |git, worktree, trust| git.reopen_conflict(worktree, trust, &path)
+            },
+            cx,
+        );
+    }
+
     fn write_staging(
         &mut self,
         worktree: &Path,
@@ -140,33 +155,51 @@ impl Projects {
         staged: bool,
         cx: &mut Context<Self>,
     ) {
-        let pathspecs = self.update_worktree(worktree, cx, |state, cx| {
-            let pathspecs = state.set_staged(paths, staged);
-            if pathspecs.is_some() {
-                cx.notify();
-            }
-            pathspecs
-        });
-        let Some(pathspecs) = pathspecs else {
-            return;
-        };
-
         let title = if staged {
             "Couldn't stage"
         } else {
             "Couldn't unstage"
         };
+        let Some(changes) = self.changes(worktree, cx) else {
+            return;
+        };
+        let pathspecs = changes.staging_pathspecs(paths, staged);
+        self.write_index(
+            worktree,
+            title,
+            |changes| changes.set_staged_paths(paths, staged),
+            move |git, worktree, trust| git.set_staged(worktree, trust, &pathspecs, staged),
+            cx,
+        );
+    }
+
+    /// Shows a change to Git's index in the cached changes with `show`, then makes it with
+    /// `write`, after any write before it, and reads the changes again. Nothing is written before
+    /// the changes are first read.
+    fn write_index(
+        &mut self,
+        worktree: &Path,
+        title: &'static str,
+        show: impl FnOnce(&mut Changes),
+        write: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.update_worktree(worktree, cx, |state, cx| {
+            let shown = state.show(show);
+            if shown {
+                cx.notify();
+            }
+            shown
+        });
+        if !shown {
+            return;
+        }
         let worktree = worktree.to_path_buf();
         self.writes.push(
             async move |this, cx| {
-                let Ok(write) = this.update(cx, |this, cx| {
-                    this.call_git(
-                        &worktree,
-                        title,
-                        move |git, path, trust| git.set_staged(path, trust, &pathspecs, staged),
-                        cx,
-                    )
-                }) else {
+                let Ok(write) =
+                    this.update(cx, |this, cx| this.call_git(&worktree, title, write, cx))
+                else {
                     return;
                 };
                 // The backend reports a write Git refused. The read shows what Git has either way.

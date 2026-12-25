@@ -285,6 +285,7 @@ fn merging_master() -> InProgress {
     InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),
+        conflicted: Vec::new(),
     })
 }
 

@@ -68,7 +68,8 @@ use this representation. Painting, hit testing, selection and input-method geome
 the same byte mapping. A click inside anchored text resolves to its anchor, and the
 caret at that offset sits before the text.
 
-`model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
+Which files a merge has left to settle comes from Git's index alone, as [conflicts.md](conflicts.md)
+says. `model::conflicts` finds the conflicts Git left in a text by their marker lines. The editor
 looks for them only in a file Git has as conflicted, which the project view tells it, so marker
 lines in any other file are ordinary text. `Projects::open_conflict_sides` reads both sides from
 Git's index as one read-only document, ours as its base and theirs as its text, and what both

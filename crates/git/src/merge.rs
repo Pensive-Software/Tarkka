@@ -31,7 +31,8 @@ pub(crate) fn in_progress(cli: &Runner<'_>) -> Option<InProgress> {
     merging.or_else(|| rebase::rebasing(cli).map(InProgress::Rebase))
 }
 
-/// The merge left to finish in the worktree, if any, named as Git's message for it names it.
+/// The merge left to finish in the worktree, if any, named as Git's message for it names it, with
+/// the files it stopped on.
 fn merging(cli: &Runner<'_>) -> Option<Merging> {
     let head = text(
         &cli.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
@@ -44,6 +45,7 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
     Some(Merging {
         from: from.into(),
         message: message.into(),
+        conflicted: conflicts::files(cli).unwrap_or_default(),
     })
 }
 

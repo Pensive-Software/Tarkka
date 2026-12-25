@@ -24,9 +24,8 @@ use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileSource, FileVersions,
     FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile,
     RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
-    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
+    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
-use worktree::git_order;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
@@ -682,7 +681,9 @@ impl GitBackend for FakeGit {
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
         self.note_read(worktree, Some(path), trust);
         self.in_worktree(worktree, |state| {
-            let Some(ConflictStages { base, theirs }) = state.conflicts.get(path) else {
+            let left = state.conflicts.get(path);
+            let kept = left.or_else(|| state.settled.get(path));
+            let Some(ConflictStages { base, theirs }) = kept else {
                 bail!("{} has no conflict in the index", path.display());
             };
             let ours = state.head.get(path).cloned();
@@ -692,6 +693,11 @@ impl GitBackend for FakeGit {
                 theirs: theirs.clone(),
             })
         })
+    }
+
+    fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.reopen_conflict(path))
     }
 
     fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {

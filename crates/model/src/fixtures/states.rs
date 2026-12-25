@@ -186,15 +186,15 @@ impl State {
         }
     }
 
-    /// The conflicted file as the index holds it in a state that has one: what both sides
-    /// started from, ours, then theirs.
+    /// The file that conflicted as the index holds it, whether its conflict is left or settled:
+    /// what both sides started from, ours, then theirs.
     pub fn sides(self) -> Option<[&'static str; 3]> {
         match self {
-            ConflictsLeft => Some(["base\n", "main\n", "side\n"]),
+            ConflictsLeft | ConflictsResolved => Some(["base\n", "main\n", "side\n"]),
             StashPopConflicts => Some(["main\n", "moved on\n", "popped\n"]),
             // A rebase replays the branch's commit onto the other, so ours is what it's onto.
-            RebaseStopped => Some(["base\n", "side\n", "main\n"]),
-            Clean | ConflictsResolved | Detached | RebaseResolved => None,
+            RebaseStopped | RebaseResolved => Some(["base\n", "side\n", "main\n"]),
+            Clean | Detached => None,
         }
     }
 
@@ -225,12 +225,17 @@ impl State {
         let merging = Some(InProgress::Merge(Merging {
             from: "side".into(),
             message: "Merge branch 'side'".into(),
+            conflicted: Vec::new(),
         }));
         let conflicts = self.sides().map(|[base, _, theirs]| {
             let (base, theirs) = (text(base), text(theirs));
             ("f.txt".into(), ConflictStages { base, theirs })
         });
-        worktree.conflicts = conflicts.into_iter().collect();
+        let files = match self {
+            ConflictsResolved | RebaseResolved => &mut worktree.settled,
+            _ => &mut worktree.conflicts,
+        };
+        files.extend(conflicts);
         let rebasing = Some(InProgress::Rebase(Rebasing {
             onto: "side".into(),
             commit: "0000000".into(),
