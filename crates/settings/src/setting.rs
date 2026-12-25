@@ -16,7 +16,6 @@ pub struct Category {
     scopes: Scopes,
 }
 
-/// The scopes a category's settings are shown and changed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scopes {
     /// Everyone's or a project's, whichever the settings view is switched to.
@@ -92,7 +91,7 @@ impl Page {
         }
     }
 
-    /// Lists the settings on this page in a card of their own, under `label`.
+    /// Puts the settings on this page in a card of their own.
     pub const fn card(mut self, label: &'static str) -> Self {
         self.card = Some(label);
         self
@@ -207,7 +206,6 @@ pub enum Note {
         label: SharedString,
         path: PathBuf,
     },
-    /// What the choice costs.
     Warning(SharedString),
 }
 
@@ -257,7 +255,7 @@ impl<T> Choice<T> {
         self
     }
 
-    /// Makes `value` count as this choice too. Picking the choice still sets [`Choice::value`].
+    /// Picking the choice still sets [`Choice::value`].
     pub fn also(mut self, value: T) -> Self {
         self.also = Some(value);
         self
@@ -274,7 +272,6 @@ impl<T: PartialEq> Choice<T> {
     }
 }
 
-/// What a setting's control shows right now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlState {
     Toggle(bool),
@@ -309,7 +306,6 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
         self.get_in(Scope::of(window, cx), cx)
     }
 
-    /// The value as `scope` reads it.
     pub fn get_in(&self, scope: Scope, cx: &App) -> T {
         cx.try_global::<Settings>()
             .and_then(|settings| settings.value(scope, self.key))
@@ -388,7 +384,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
     }
 }
 
-/// Where each run of choices sharing a section starts, and its name.
+/// Where each run of choices sharing a section starts.
 fn sections<T>(choices: &[Choice<T>]) -> Vec<(usize, SharedString)> {
     let mut sections: Vec<(usize, SharedString)> = Vec::new();
     for (index, choice) in choices.iter().enumerate() {
@@ -409,7 +405,6 @@ pub trait AnySetting: Sync {
     fn key(&self) -> &'static str;
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
-    /// What its control shows in `scope`.
     fn state(&self, scope: Scope, cx: &App) -> ControlState;
     /// Flips a toggle, or moves `step` of the choices its control shows in `scope` over, where
     /// edits go. A stepper stops at either end, and the others wrap around.
@@ -439,7 +434,6 @@ pub trait AnySetting: Sync {
     }
 }
 
-/// Whether a setting shows in a scope.
 pub type ShownIn = Box<dyn Fn(Scope, &App) -> bool + Send + Sync>;
 
 /// A setting the settings view and the palette only list while `when` holds in a scope.

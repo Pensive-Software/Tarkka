@@ -22,8 +22,7 @@ pub(crate) struct BuiltIn {
     source: &'static str,
 }
 
-/// The themes the Theme setting lists. The first is the default, and the one a user theme
-/// extends when it names none.
+/// The first is the default, and the one a user theme extends when it names none.
 pub(crate) const BUILT_IN: [BuiltIn; 3] = [
     BuiltIn {
         key: "tarkka-dark",
@@ -122,7 +121,6 @@ impl Theme {
         BUILT_IN[2].theme()
     }
 
-    /// The theme called `name` as everywhere sees it, as [`Self::named_in`] builds it.
     pub fn named(name: &str, themes: &UserThemes) -> (Self, Vec<String>) {
         Self::named_in(Scope::Everywhere, name, themes)
     }
@@ -254,7 +252,6 @@ impl UserThemes {
         shared.load(PROJECT_PREFIX, files, Some(folder))
     }
 
-    /// The scopes whose themes have been read.
     pub(crate) fn scopes(&self) -> impl Iterator<Item = Scope> {
         self.0.keys().copied()
     }
@@ -268,14 +265,12 @@ impl UserThemes {
             .filter_map(|scope| self.0.get(&scope))
     }
 
-    /// The theme called `name` as `scope` sees it.
     fn find(&self, scope: Scope, name: &str) -> Option<&ThemeFile> {
         self.folders(scope)
             .find_map(|folder| folder.themes.get(name))
     }
 }
 
-/// A theme's name without the prefix a project's has.
 pub(crate) fn short_name(name: &str) -> &str {
     name.strip_prefix(PROJECT_PREFIX).unwrap_or(name)
 }

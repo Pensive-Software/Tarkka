@@ -34,7 +34,6 @@ use crate::Answer;
 /// Which pane from the left the result is, between ours and theirs.
 const RESULT: usize = 1;
 
-/// A conflict in the panes.
 #[derive(Clone, Debug)]
 pub struct ClosedConflict {
     /// The rows it takes, its bar first.

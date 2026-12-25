@@ -6,7 +6,6 @@ use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 
 use crate::{Registry, SyntaxCancellation, SyntaxState, TokenSpan};
 
-/// Where the language of some code is known from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LanguageHint {
     /// What someone called it, such as "rust" or "rs".

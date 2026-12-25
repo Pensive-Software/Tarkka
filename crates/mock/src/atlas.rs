@@ -64,7 +64,6 @@ impl Atlas {
         }
     }
 
-    /// Adds a mock with the image its `render` returned.
     pub fn push(&mut self, mock: &Mock, mut image: RgbaImage) {
         for pixel in image.pixels_mut() {
             pixel.0.swap(0, 2);

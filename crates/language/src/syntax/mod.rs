@@ -56,8 +56,8 @@ impl SyntaxCancellation {
     }
 }
 
-/// One source's reusable parse state. The caller holds one per diff side and
-/// discards it when the source context or presence changes.
+/// The caller holds one per diff side, and discards it when the source's context or presence
+/// changes.
 #[derive(Default)]
 pub struct SyntaxState {
     provider: Option<(Selection, Provider)>,
@@ -84,11 +84,9 @@ impl Provider {
 }
 
 impl SyntaxState {
-    /// Parse the complete snapshot and return sorted, disjoint spans clipped to
-    /// `range`. An unavailable provider or work limit returns plain text.
-    /// Supply transactions in publication order. Reuse requires a continuous
-    /// chain from the last completed parse through this snapshot. Cancelled
-    /// work cannot replace the last completed parse with a partial one.
+    /// Spans are sorted, disjoint and clipped to `range`. An unavailable provider or a work limit
+    /// returns none. `changes` go in the order they were published, and the last parse is only
+    /// reused when they lead from it to this snapshot without a gap.
     pub fn tokens(
         &mut self,
         snapshot: &TextSnapshot,
@@ -100,8 +98,7 @@ impl SyntaxState {
         self.tokens_for_ranges(snapshot, selection, changes, &[range], cancel)
     }
 
-    /// Query ordered, disjoint UTF-8 ranges against one full parse, with one
-    /// work and output budget across all ranges.
+    /// Spends one parse, and one work and output budget, on all of `ranges`.
     pub fn tokens_for_ranges(
         &mut self,
         snapshot: &TextSnapshot,

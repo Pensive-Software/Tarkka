@@ -23,7 +23,6 @@ pub struct Mock {
     pub subject: &'static str,
     pub name: &'static str,
     pub size: Size<Pixels>,
-    /// Whether `cargo mocks --matrix` renders it.
     pub in_matrix: bool,
     content: Content,
     /// What the app sets up at start that the mock needs, such as key bindings.
@@ -71,7 +70,7 @@ impl Mock {
         }
     }
 
-    /// The window the mock renders in, in pixels.
+    /// Takes both in pixels.
     #[expect(clippy::disallowed_methods, reason = "a mock's window is a fixed size")]
     pub fn size(self, width: f32, height: f32) -> Self {
         Self {
@@ -80,7 +79,6 @@ impl Mock {
         }
     }
 
-    /// Renders it across the matrix's window sizes, zooms and densities.
     pub fn in_matrix(self) -> Self {
         Self {
             in_matrix: true,
@@ -119,7 +117,6 @@ impl Mock {
         headless::render_headless(self.size, |window, cx| self.frame(window, cx))
     }
 
-    /// Renders the mock like `render`, in a window of `cell`'s size at its zoom and density.
     #[expect(clippy::disallowed_methods, reason = "a matrix cell is in pixels")]
     pub fn render_in(&self, cell: &matrix::Cell) -> gpui::Result<Option<image::RgbaImage>> {
         let window_size = size(px(cell.size.width as f32), px(cell.size.height as f32));

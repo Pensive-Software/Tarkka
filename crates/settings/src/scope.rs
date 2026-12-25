@@ -12,7 +12,6 @@ pub enum Scope {
     Project(usize),
 }
 
-/// The scope each open window reads through.
 #[derive(Default)]
 struct WindowScopes(HashMap<WindowId, Scope>);
 
@@ -44,7 +43,6 @@ impl Scope {
         }
     }
 
-    /// The scopes the open windows show.
     pub fn shown(cx: &App) -> impl Iterator<Item = Scope> + '_ {
         cx.try_global::<WindowScopes>()
             .into_iter()

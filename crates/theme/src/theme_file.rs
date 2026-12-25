@@ -109,7 +109,6 @@ impl ThemeFile {
         Ok((file, problems))
     }
 
-    /// Sets everything `over` sets, on top of this file.
     pub(crate) fn layer(&mut self, over: &Self) {
         self.palette.extend(over.palette.clone());
         self.colors.extend(over.colors.clone());
@@ -168,7 +167,6 @@ impl ThemeFile {
         Ok(opacity.map_or(color, |opacity| color.opacity(opacity)))
     }
 
-    /// The palette entry or role called `name`.
     fn named<'a>(&'a self, name: &'a str, following: &mut Vec<&'a str>) -> Result<Hsla, String> {
         if let Some(color) = self.palette.get(name) {
             return Ok(*color);

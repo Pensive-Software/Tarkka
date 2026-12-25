@@ -1,5 +1,4 @@
-//! A diff line around content the caller draws: its new-file number, an edge bar and a fill,
-//! running down every row when the content wraps.
+//! One line of a diff, and the colors each kind of line has.
 
 use gpui::{
     AnyElement, App, Bounds, Div, Hsla, Pixels, TransformationMatrix, Window, canvas, div, point,
