@@ -38,7 +38,7 @@ use std::ops::Range;
 use components::SmoothScroll;
 use conflicts::Conflicts;
 use given::Given;
-pub(crate) use given::other;
+pub(crate) use given::accepted_side;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, Window, px,

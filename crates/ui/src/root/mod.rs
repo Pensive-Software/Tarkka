@@ -365,7 +365,8 @@ impl Tarkka {
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
         let view = self.project_view().map(|view| view.read(cx));
         let open_file = view.and_then(|view| view.shown_uncommitted(cx));
-        let editor = view.map(|view| view.shown_editor(cx).downgrade());
+        let editor = view.and_then(|view| view.shown_editor(cx));
+        let editor = editor.map(Entity::downgrade);
         self.palette.update(cx, |palette, cx| {
             palette.reset(shown, editor, tab, overlay, cx);
             palette.set_open_file(open_file);

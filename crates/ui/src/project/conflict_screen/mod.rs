@@ -17,6 +17,7 @@ mod shown_file;
 mod starting_over;
 mod step_bar;
 mod stops;
+mod text_file;
 mod title;
 
 use std::path::Path;
@@ -123,9 +124,8 @@ impl ConflictScreen {
     /// Shows the round Git is in now. The project calls it once what Git did has been read.
     pub fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list_files(window, cx);
-        for file in &self.round.files {
-            let settled = file.is_settled(&self.worktree, cx);
-            (file.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx));
+        for file in &mut self.round.files {
+            file.follow(&self.worktree, cx);
         }
         self.follow_binaries(cx);
         cx.notify();
@@ -155,28 +155,28 @@ impl ConflictScreen {
             let kept = had.iter().position(|file| file.path == *path);
             let file = match kept {
                 Some(at) => had.remove(at),
-                None => ConflictFile::new(path.clone(), &self.worktree, window, cx),
+                None => ConflictFile::new(path.clone()),
             };
             self.round.files.push(file);
         }
         drop_pictures(&had, cx);
         let shown = shown.and_then(|path| self.round.position(&path));
         self.round.shown = shown.unwrap_or(0);
-        self.read_files(cx);
+        self.read_files(window, cx);
     }
 
     /// Reads the files that haven't been, one at a time, so having many doesn't start a Git
     /// for each at once.
-    fn read_files(&mut self, cx: &mut Context<Self>) {
-        self.round.reading = Some(cx.spawn(async move |this, cx| {
+    fn read_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.round.reading = Some(cx.spawn_in(window, async move |this, cx| {
             while let Ok(Some((path, read))) = this.update(cx, |this, cx| {
                 let file = this.round.next_unread()?;
                 Some((file.path.clone(), file.read(&this.worktree, cx)))
             }) {
                 let read = read.await;
-                let arrived = this.update(cx, |this, cx| {
+                let arrived = this.update_in(cx, |this, window, cx| {
                     if let Some(file) = this.round.file_mut(&path) {
-                        file.show(read, &this.worktree, cx);
+                        file.show(read, &this.worktree, window, cx);
                         this.arrive(cx);
                     }
                     cx.notify();
@@ -200,8 +200,9 @@ impl ConflictScreen {
     }
 
     fn mark(&mut self, stop: Stop, cx: &mut Context<Self>) {
-        (self.round.files[stop.file].editor)
-            .update(cx, |editor, cx| editor.show_conflict(stop.conflict, cx));
+        if let Some(text) = self.round.files[stop.file].text() {
+            (text.editor).update(cx, |editor, cx| editor.show_conflict(stop.conflict, cx));
+        }
     }
 
     fn show_file(&mut self, file: usize, cx: &mut Context<Self>) {
@@ -217,7 +218,7 @@ impl ConflictScreen {
     }
 
     fn at(&self, cx: &App) -> Stop {
-        let editor = self.round.shown_file().map(|file| file.editor.read(cx));
+        let editor = self.editor().map(|editor| editor.read(cx));
         Stop {
             file: self.round.shown,
             conflict: editor.and_then(|it| it.current_conflict()).unwrap_or(0),
@@ -238,7 +239,7 @@ impl ConflictScreen {
 
     fn go_to(&mut self, stop: Stop, cx: &mut Context<Self>) {
         self.round.turn_to(stop.file);
-        self.round.arriving = false;
+        self.round.arriving = !self.round.files[stop.file].is_read();
         self.mark(stop, cx);
         cx.notify();
     }
@@ -275,8 +276,9 @@ impl ConflictScreen {
         }
     }
 
+    /// `None` for a file with no lines, or until it's read.
     pub fn editor(&self) -> Option<&Entity<Editor>> {
-        self.round.shown_file().map(|file| &file.editor)
+        Some(&self.round.shown_file()?.text()?.editor)
     }
 
     pub fn shown_path(&self) -> Option<&Path> {

@@ -53,7 +53,7 @@ impl ConflictScreen {
                 .ready(self.round.files[at.file].is_settled(&self.worktree, cx)),
         };
         // Until every file is read, there's no telling how many conflicts there are.
-        let read = self.round.files.iter().all(|file| file.opened.is_some());
+        let read = self.round.files.iter().all(|file| !file.is_unread());
         let place = stops.position(at).filter(|_| read).map(|place| place + 1);
         let [count, short_count] = place.map_or_else(Default::default, |place| {
             let all = stops.count();

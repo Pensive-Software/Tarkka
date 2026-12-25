@@ -13,7 +13,7 @@ use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 use self::whole_file::WholeFile;
 use super::{
     Editor, Mode,
-    given::{Given, Settled},
+    given::{Given, Settled, accepted_side, other},
     pane_render::ACCEPTS_ONE,
     pane_view::Landing,
     rows::Row,
@@ -544,10 +544,8 @@ impl Editor {
     /// The file shows as one conflict over all of it.
     pub(super) fn find_whole_file(&mut self, cx: &App) {
         let deleted = self.panes.deleted_side(cx);
-        let kept = deleted.and_then(|deleted| {
-            let kept = WholeFile::taken(deleted, Answer::Dismissed);
-            Some((deleted, self.panes.side_text(kept, cx)?))
-        });
+        let kept =
+            deleted.and_then(|deleted| Some((deleted, self.panes.side_text(other(deleted), cx)?)));
         self.conflicts.whole = kept
             .filter(|_| self.on_conflict_screen)
             .map(|(deleted, kept)| WholeFile::new(deleted, kept));
@@ -803,7 +801,7 @@ impl Editor {
         let whole = self.conflicts.whole().is_some();
         // Dismissing one side of a whole file is accepting the other.
         let (side, answer) = match answer.filter(|_| whole) {
-            Some(answer) => (WholeFile::taken(side, answer), Some(Answer::Accepted)),
+            Some(answer) => (accepted_side(side, answer), Some(Answer::Accepted)),
             None => (side, answer),
         };
         // An accepted side's lines land after the other's, when those were accepted first.

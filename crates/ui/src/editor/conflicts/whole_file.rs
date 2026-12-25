@@ -5,6 +5,7 @@ use components::Answer;
 use model::{Conflict, ConflictSide, Rope, conflicts};
 
 use super::Framed;
+use crate::editor::given::other;
 
 /// Git's own markers are at least this long.
 const SHORTEST_MARKER: usize = 7;
@@ -60,17 +61,9 @@ impl WholeFile {
 
     /// Keeps any answer it already has.
     pub(super) fn settled_with(&mut self, present: bool) {
-        let kept = Self::taken(self.deleted, Answer::Dismissed);
+        let kept = other(self.deleted);
         self.accepted
             .get_or_insert(if present { kept } else { self.deleted });
-    }
-
-    pub(super) fn taken(side: ConflictSide, answer: Answer) -> ConflictSide {
-        match (side, answer) {
-            (side, Answer::Accepted) => side,
-            (ConflictSide::Ours, Answer::Dismissed) => ConflictSide::Theirs,
-            (_, Answer::Dismissed) => ConflictSide::Ours,
-        }
     }
 
     pub(crate) fn deleted(&self) -> ConflictSide {

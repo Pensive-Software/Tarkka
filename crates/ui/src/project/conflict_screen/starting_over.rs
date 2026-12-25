@@ -22,21 +22,23 @@ impl ConflictScreen {
         let trusted = self
             .worktree
             .trusted_or_ask(cx, move |this, _, cx| this.start_over(&again, cx));
-        let Some(document) = self.document_at(path, cx).filter(|_| trusted) else {
+        let Some(file) = self.round.file_mut(path).filter(|_| trusted) else {
             return;
         };
-        let Some(file) = self.round.file_mut(path) else {
+        let settled = file.is_settled(&self.worktree, cx);
+        let Some(text) = file.text_mut() else {
             return;
         };
+        let document = text.document.clone();
         let was = document.read(cx);
         let before = Before {
             path: path.to_path_buf(),
             text: was.is_editable().then(|| was.text().to_string()),
-            settled: file.is_settled(&self.worktree, cx),
+            settled,
         };
         // A save under way would write over what Git puts there.
         let saved = document.update(cx, |document, cx| document.saved(cx));
-        file.starting_over = Some(cx.spawn(async move |this, cx| {
+        text.starting_over = Some(cx.spawn(async move |this, cx| {
             saved.await;
             let restarted = this.update(cx, |this, cx| {
                 document.update(cx, |document, cx| document.discard_edits(cx));
@@ -87,7 +89,7 @@ impl ConflictScreen {
                 projects.resolve_by_deleting(&worktree, &path, cx)
             });
         };
-        let Some(document) = self.document_at(&path, cx) else {
+        let Some(document) = self.document_at(&path) else {
             return;
         };
         document.update(cx, |document, cx| {

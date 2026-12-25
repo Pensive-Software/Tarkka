@@ -568,10 +568,11 @@ impl ProjectView {
     }
 
     /// Looks on the conflict screen or in the main view, whichever shows.
-    pub(crate) fn shown_editor<'a>(&'a self, cx: &'a App) -> &'a Entity<Editor> {
-        let screen = self.conflict_screen();
-        let editor = screen.and_then(|screen| screen.read(cx).editor());
-        editor.unwrap_or_else(|| self.main_view.read(cx).editor())
+    pub(crate) fn shown_editor<'a>(&'a self, cx: &'a App) -> Option<&'a Entity<Editor>> {
+        match self.conflict_screen() {
+            Some(screen) => screen.read(cx).editor(),
+            None => Some(self.main_view.read(cx).editor()),
+        }
     }
 
     /// Looks on the conflict screen or in the main view, whichever shows.

@@ -5,7 +5,7 @@ use gpui::{AnyElement, App, SharedString, div, prelude::*};
 use model::ConflictSide;
 use theme::{ActiveTheme, Typeset};
 
-use super::Editor;
+use super::{Editor, given::other};
 
 impl Editor {
     /// `None` until the sides are read, or when neither deleted the file.
@@ -32,11 +32,10 @@ impl Editor {
         let Some(document) = self.document.as_ref().map(|document| document.read(cx)) else {
             return false;
         };
-        let kept = match self.deleted_side(cx) {
-            Some(ConflictSide::Ours) => self.panes.side_text(ConflictSide::Theirs, cx),
-            Some(_) => self.panes.side_text(ConflictSide::Ours, cx),
-            None => return false,
+        let Some(deleted) = self.deleted_side(cx) else {
+            return false;
         };
+        let kept = self.panes.side_text(other(deleted), cx);
         document.is_dirty() || kept != Some(document.text())
     }
 

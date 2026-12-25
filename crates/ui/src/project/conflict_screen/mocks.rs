@@ -45,14 +45,11 @@ impl ConflictScreen {
 
     /// Accepts both sides of every conflict, and deletes the file that theirs deletes.
     fn settle_all(&mut self, cx: &mut Context<Self>) {
-        let editors: Vec<_> = self
-            .round
-            .files
-            .iter()
-            .map(|file| file.editor.clone())
+        let editors: Vec<_> = (self.round.files.iter())
+            .filter_map(|file| Some((file.path.clone(), file.text()?.editor.clone())))
             .collect();
-        for (at, editor) in editors.into_iter().enumerate() {
-            let deleted = self.round.files[at].path.ends_with(".wezterm.lua");
+        for (path, editor) in editors {
+            let deleted = path.ends_with(".wezterm.lua");
             editor.update(cx, |editor, cx| {
                 for conflict in 0..editor.answered_conflicts().len() {
                     editor.answer(conflict, ConflictSide::Theirs, Some(Answer::Accepted), cx);

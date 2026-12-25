@@ -4,7 +4,7 @@
 use gpui::{Context, Entity, Task, Window};
 use model::Document;
 
-use super::{ConflictScreen, ScreenEvent, binary_file::BinaryFile, file::ConflictFile};
+use super::{ConflictScreen, ScreenEvent, file::ConflictFile, text_file::TextFile};
 use crate::project::{CommitStaged, Control};
 
 #[derive(Default)]
@@ -43,7 +43,7 @@ impl ConflictScreen {
     pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
         self.worktree.changes(cx).can_finish()
             && !self.is_ending(cx)
-            && !self.round.files.iter().any(ConflictFile::is_starting_over)
+            && !self.round.texts().any(TextFile::is_starting_over)
     }
 
     pub(super) fn commit_staged(
@@ -61,10 +61,10 @@ impl ConflictScreen {
         if !self.can_commit(cx) {
             return;
         }
-        let editors = self.round.files.iter().map(|file| file.editor.read(cx));
-        let unsaved: Vec<_> = editors
-            .filter(|editor| !editor.deletes_file())
-            .filter_map(|editor| editor.document().cloned())
+        let kept = self.round.texts();
+        let kept = kept.filter(|text| !text.editor.read(cx).deletes_file());
+        let unsaved: Vec<_> = kept
+            .map(|text| text.document.clone())
             .filter(|document| document.read(cx).is_dirty())
             .collect();
         let saves: Vec<_> = unsaved
@@ -110,7 +110,7 @@ impl ConflictScreen {
     /// Edits waiting to be saved wait on, so none lands on the files Git puts back.
     pub(super) fn abort(&mut self, cx: &mut Context<Self>) {
         self.disarm_abort(cx);
-        for document in self.documents(cx) {
+        for document in self.documents() {
             document.update(cx, |document, _| document.cancel_pending_save());
         }
         cx.emit(ScreenEvent::AbortWanted);
@@ -120,11 +120,8 @@ impl ConflictScreen {
     /// a conflict's result, or a file of someone's own in place of a binary one. Aborting a rebase
     /// loses the ones from the commits before too.
     pub(super) fn has_answers(&self, cx: &Context<Self>) -> bool {
-        let worked_on = |file: &ConflictFile| {
-            file.is_settled(&self.worktree, cx)
-                || file.editor.read(cx).has_own_text()
-                || file.binary.as_ref().is_some_and(BinaryFile::is_own)
-        };
+        let worked_on =
+            |file: &ConflictFile| file.is_settled(&self.worktree, cx) || file.has_own(cx);
         self.finished_a_round
             || !self.round.given.is_empty()
             || self.round.files.iter().any(worked_on)
@@ -137,7 +134,7 @@ impl ConflictScreen {
         if !self.is_aborting(cx) {
             return;
         }
-        for document in self.documents(cx) {
+        for document in self.documents() {
             document.update(cx, |document, cx| {
                 if document.is_dirty() {
                     document.discard_edits(cx);
@@ -147,10 +144,8 @@ impl ConflictScreen {
         }
     }
 
-    fn documents(&self, cx: &Context<Self>) -> Vec<Entity<Document>> {
-        let files = self.round.files.iter();
-        files
-            .filter_map(|file| file.editor.read(cx).document().cloned())
-            .collect()
+    fn documents(&self) -> Vec<Entity<Document>> {
+        let texts = self.round.texts();
+        texts.map(|text| text.document.clone()).collect()
     }
 }
