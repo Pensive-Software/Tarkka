@@ -173,12 +173,12 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
-    /// Adds [`super::icon`] to what merging [`super::WORK_SETUP`] brings into the worktree at
+    /// Adds `more` to what merging [`super::WORK_SETUP`] brings into the worktree at
     /// `root`.
-    pub fn bring_in_icon(&self, root: &Path) {
+    pub fn bring_in(&self, root: &Path, more: Vec<super::Incoming>) {
         self.in_worktree(root, |state| {
             let (branch, mut files) = state.incoming.take().context("nothing to merge")?;
-            files.push(super::icon());
+            files.extend(more);
             state.start_behind(&branch, files);
             Ok(())
         })

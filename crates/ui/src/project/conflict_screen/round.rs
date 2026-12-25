@@ -3,7 +3,7 @@
 
 use std::{cmp::Ordering, path::Path};
 
-use gpui::{App, Task};
+use gpui::{App, ScrollHandle, Task};
 use model::Replayed;
 
 use super::{
@@ -14,7 +14,10 @@ use super::{
     settling::Given,
     text_file::TextFile,
 };
-use crate::editor::ConflictStep;
+use crate::{
+    changed_files::{FileLayout, Toggled, outline},
+    editor::ConflictStep,
+};
 
 pub(super) struct Round {
     /// The commit the rebase stopped on. `None` in a merge.
@@ -22,6 +25,11 @@ pub(super) struct Round {
     /// Every file it stopped on, settled or not, in Git's order.
     pub files: Vec<ConflictFile>,
     pub shown: usize,
+    /// The folders opened or closed by hand in the list of files.
+    pub toggled: Toggled,
+    pub scroll: ScrollHandle,
+    /// The shown file and the layout when the list last brought that file into view.
+    pub followed: Option<(usize, FileLayout)>,
     /// Which way the last step to another file went, and how many there have been.
     pub turned: Option<(ConflictStep, usize)>,
     /// Whether the shown file goes to the first conflict it has left once it's read.
@@ -39,12 +47,19 @@ impl Round {
             commit,
             files: Vec::new(),
             shown: 0,
+            toggled: Toggled::new(),
+            scroll: ScrollHandle::new(),
+            followed: None,
             turned: None,
             arriving: true,
             reading: None,
             given: Vec::new(),
             ending: Ending::default(),
         }
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.files.iter().map(|file| file.path.as_path())
     }
 
     pub fn shown_file(&self) -> Option<&ConflictFile> {
@@ -92,6 +107,9 @@ impl Round {
             Ordering::Less => ConflictStep::Previous,
         };
         self.turned = Some((way, turns + 1));
+        let entries = outline::entries(FileLayout::Tree, self.paths());
+        let (from, to) = (Some(self.shown), Some(file));
+        outline::moved(&entries, from, to, &mut self.toggled);
         self.shown = file;
     }
 }

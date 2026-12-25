@@ -53,6 +53,30 @@ impl Entry {
     }
 }
 
+/// An entry that shows, given which folders are open.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Row {
+    File {
+        index: usize,
+        depth: usize,
+        place: Option<SharedString>,
+    },
+    Folder {
+        folder: Folder,
+        open: bool,
+    },
+}
+
+impl Row {
+    /// Whether it's the row for `file`, or for a closed folder that has it.
+    pub fn stands_for(&self, file: usize) -> bool {
+        match self {
+            Row::File { index, .. } => *index == file,
+            Row::Folder { folder, open } => !open && folder.holds(Some(file)),
+        }
+    }
+}
+
 /// Folders the user opened or closed, which stay so until reading gets to them or leaves them.
 pub(crate) type Toggled = HashMap<PathBuf, bool>;
 
@@ -243,6 +267,35 @@ pub(crate) fn moved(
             toggled.remove(&folder.path);
         }
     }
+}
+
+/// The rows of `paths` that show while the one at `reading` is being read.
+pub(crate) fn rows<'a>(
+    layout: FileLayout,
+    paths: impl IntoIterator<Item = &'a Path>,
+    reading: Option<usize>,
+    toggled: &Toggled,
+) -> Vec<Row> {
+    let entries = entries(layout, paths);
+    let is_open = |folder: &Folder| folder.is_open(reading, toggled);
+    shown(&entries, is_open)
+        .into_iter()
+        .map(|entry| match entries[entry].clone() {
+            Entry::File {
+                index,
+                depth,
+                place,
+            } => Row::File {
+                index,
+                depth,
+                place,
+            },
+            Entry::Folder(folder) => Row::Folder {
+                open: is_open(&folder),
+                folder,
+            },
+        })
+        .collect()
 }
 
 /// The entries that show, by their places: every one whose folders are all open.

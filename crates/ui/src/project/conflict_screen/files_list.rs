@@ -2,17 +2,30 @@
 //! as settled, and what each has left.
 
 use components::{ListRow, RingFill, StatusRing};
-use gpui::{Context, ElementId, SharedString, div, prelude::*};
+use gpui::{App, Context, ElementId, SharedString, div, prelude::*};
 use model::{FileChange, FileStatus};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ConflictScreen, file::ConflictFile};
-use crate::{project::changes_panel::status_color, view_callback_with};
+use crate::{
+    changed_files::{FileLayout, Row, count, folder_row, outline},
+    project::changes_panel::status_color,
+    view_callback_with,
+};
 
 pub(super) const WIDTH: Dp = dp(220.);
 
 impl ConflictScreen {
-    pub(super) fn files_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn files_list(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let layout = FileLayout::shown_in(self.worktree.scope(), cx);
+        let round = &mut self.round;
+        let shown = round.shown;
+        let rows = outline::rows(layout, round.paths(), Some(shown), &round.toggled);
+        if round.followed.replace((shown, layout)) != Some((shown, layout))
+            && let Some(row) = rows.iter().position(|row| row.stands_for(shown))
+        {
+            round.scroll.scroll_to_item(row);
+        }
         let colors = &cx.theme().colors;
         let density = cx.density();
         let settled = self
@@ -22,8 +35,7 @@ impl ConflictScreen {
             .filter(|it| it.is_settled(&self.worktree, cx));
         let says = match (settled.count(), self.round.files.len()) {
             (settled, all) if settled == all => "All settled".to_owned(),
-            (settled, 1) => format!("{settled} of 1 file settled"),
-            (settled, all) => format!("{settled} of {all} files settled"),
+            (settled, all) => format!("{settled} of {all} settled"),
         };
         let small = |text: SharedString| {
             div()
@@ -46,37 +58,72 @@ impl ConflictScreen {
             .bg(colors.surface_panel)
             .children(self.commits_list(cx))
             .child(
-                small(says.into())
-                    .pt_1()
-                    .pb_1p5()
-                    .text_color(colors.text_muted),
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .h(density.row_height + dp(8.))
+                    .child(small(says.into()).text_color(colors.text_muted))
+                    .child(FileLayout::switch(self.worktree.scope(), cx)),
             )
             .child(
                 div()
                     .id("conflict-file-rows")
+                    .debug_selector(|| "conflict-file-rows".into())
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(
-                        (self.round.files.iter().enumerate())
-                            .map(|(at, file)| self.row(at, file, cx)),
-                    ),
+                    .track_scroll(&self.round.scroll)
+                    .children(rows.into_iter().map(|row| self.row(row, cx))),
             )
             .children(clean.map(|clean| clean.py_1().text_color(colors.text_faint)))
     }
 
-    fn row(&self, at: usize, file: &ConflictFile, cx: &Context<Self>) -> ListRow {
-        let colors = &cx.theme().colors;
-        let density = cx.density();
+    fn row(&self, row: Row, cx: &Context<Self>) -> ListRow {
+        match row {
+            Row::File {
+                index,
+                depth,
+                place,
+            } => (self.file_row(index, &self.round.files[index], cx))
+                .depth(depth)
+                .when_some(place, ListRow::detail),
+            Row::Folder { folder, open } => {
+                let files = &self.round.files[folder.files.clone()];
+                let left = files.iter().map(|file| self.conflicts_left(file, cx)).sum();
+                let id = format!("conflict-folder-{}", folder.path.display());
+                folder_row(ElementId::Name(id.into()), &folder, open)
+                    .selected(!open && folder.holds(Some(self.round.shown)))
+                    .when(!open, |row| with_conflicts(row, left, cx))
+                    .on_click(view_callback_with(
+                        cx,
+                        move |this: &mut Self, _: usize, _, cx| {
+                            this.round.toggled.insert(folder.path.clone(), !open);
+                            cx.notify()
+                        },
+                    ))
+            }
+        }
+    }
+
+    /// How many it has left to answer, none until it's read.
+    fn conflicts_left(&self, file: &ConflictFile, cx: &Context<Self>) -> usize {
+        if file.is_unread() || file.is_settled(&self.worktree, cx) {
+            return 0;
+        }
+        let answered = file.answered(false, cx);
+        answered.iter().filter(|answered| !**answered).count()
+    }
+
+    fn file_row(&self, at: usize, file: &ConflictFile, cx: &Context<Self>) -> ListRow {
         let id = |part: &str| ElementId::Name(format!("conflict-file-{part}-{at}").into());
         let settled = file.is_settled(&self.worktree, cx);
-        let answered = file.answered(settled, cx);
-        let left = answered.iter().filter(|answered| !**answered).count();
         let fill = if settled {
             RingFill::Checked
-        } else if left < answered.len() {
+        } else if file.answered(settled, cx).contains(&true) {
             RingFill::Half
         } else {
             RingFill::Empty
@@ -84,9 +131,12 @@ impl ConflictScreen {
         let changes = self.worktree.changes(cx);
         // Settled as the branch had it, it isn't among the changes.
         let status = (changes.file(&file.path)).map_or(FileStatus::Modified, FileChange::status);
-        let row = ListRow::new(id("row"), file.label(&self.round.files))
+        let name = file.path.file_name().unwrap_or_default();
+        let row = ListRow::new(id("row"), name.to_string_lossy().into_owned())
+            .narrow()
             .leading(StatusRing::new(id("ring"), fill).color(status_color(status)))
             .selected(at == self.round.shown)
+            .when(settled, ListRow::muted)
             .on_click(view_callback_with(
                 cx,
                 move |this: &mut Self, _: usize, window, cx| {
@@ -94,17 +144,7 @@ impl ConflictScreen {
                     this.show_file(at, cx)
                 },
             ));
-        if settled {
-            return row.muted();
-        }
-        row.when(left > 0 && !file.is_unread(), |row| {
-            row.trailing(
-                div()
-                    .typeset(density.small)
-                    .text_color(colors.diff_removed)
-                    .child(left.to_string()),
-            )
-        })
+        with_conflicts(row, self.conflicts_left(file, cx), cx)
     }
 
     fn merged_cleanly(&self, cx: &Context<Self>) -> Option<SharedString> {
@@ -119,4 +159,11 @@ impl ConflictScreen {
             count => Some(format!("{count} others merged cleanly").into()),
         }
     }
+}
+
+/// Says how many conflicts are `left` in what `row` is for, if any are.
+fn with_conflicts(row: ListRow, left: usize, cx: &App) -> ListRow {
+    row.when(left > 0, |row| {
+        row.trailing(count(left, |colors| colors.diff_removed, cx))
+    })
 }

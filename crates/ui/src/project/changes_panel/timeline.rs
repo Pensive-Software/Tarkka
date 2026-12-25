@@ -20,11 +20,11 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, file_rows, index_in, part_of, ring_fill},
+    files::{index_in, part_of, ring_fill},
     menu::ChangesMenu,
 };
 use crate::{
-    changed_files::{FileLayout, Toggled},
+    changed_files::{FileLayout, Row, Toggled, outline},
     list_splice::splice_keyed,
     popover,
     project::Control,
@@ -643,7 +643,7 @@ enum Item {
     Stashed,
     /// The node that stages everything, the label that folds the files, and the layout switcher.
     Uncommitted,
-    UncommittedFile(FileRow),
+    UncommittedFile(Row),
     /// Holds the sha of the discard's stash.
     Discarded(SharedString),
     /// The line under the commit with this sha, which an amend just made.
@@ -660,7 +660,7 @@ enum Item {
     CommitFile {
         sha: SharedString,
         era: Era,
-        row: FileRow,
+        row: Row,
     },
     /// The space under the open commit's files.
     CommitFilesEnd {
@@ -749,11 +749,12 @@ impl PartialEq for TimelineInputs {
 }
 
 impl TimelineInputs {
-    fn file_rows(&self, source: Source, files: &[FileChange]) -> Vec<FileRow> {
+    fn file_rows(&self, source: Source, files: &[FileChange]) -> Vec<Row> {
         let reading = index_in(&source, files, self.reading.as_ref());
         let none = Toggled::new();
         let toggled = self.toggled.get(&source).unwrap_or(&none);
-        file_rows(self.layout, files, reading, toggled)
+        let paths = files.iter().map(|file| file.path.as_path());
+        outline::rows(self.layout, paths, reading, toggled)
     }
 }
 
