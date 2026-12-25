@@ -2,6 +2,7 @@
 //! the samples, along with the repositories' branches and stashes.
 
 mod leftovers;
+mod rebase;
 mod removal;
 mod worktree;
 
@@ -18,14 +19,15 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use gpui::SharedString;
 
-use super::changes;
 use super::states::State;
+use super::{BranchCommit, changes};
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
-    FileVersions, FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing,
-    Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking,
-    Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
+    FileVersions, FixtureGap, GitBackend, Head, Loss, Merged, Prompts, Rebasing, Reconcile,
+    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
+    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
+pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
@@ -195,6 +197,20 @@ impl FakeGit {
             Ok(())
         })
         .expect("a sample worktree");
+    }
+
+    /// Switches the dotfiles at `root` to [`super::WORK_SETUP`], with nothing uncommitted and main as
+    /// its upstream. The branch has `commits` main lacks, and main has changes of its own, so
+    /// pulling to rebase stops at the commits that conflict with those.
+    pub fn diverge(&self, root: &Path, commits: Vec<BranchCommit>) {
+        self.in_worktree(root, |state| {
+            state.diverge("main", commits);
+            Ok(())
+        })
+        .expect("a sample worktree");
+        let checkout = Checkout::Existing(super::WORK_SETUP.into());
+        self.check_out(root, Trust::Trusted, &checkout)
+            .expect("nothing is uncommitted there");
     }
 
     /// Takes the file at `path` off the disk and leaves the index alone, as another program does.
@@ -408,8 +424,7 @@ impl FakeGit {
     /// stops on a conflict does. Its files stay as they are, conflicted ones too.
     pub fn start_rebase(&self, worktree: &Path, rebasing: Rebasing) {
         let started = self.in_worktree(worktree, |state| {
-            state.before_rebase = Some(state.head.clone());
-            state.in_progress = Some(InProgress::Rebase(rebasing));
+            state.start_rebase(state.before_rebase(), rebasing);
             Ok(())
         });
         started.expect("a sample worktree");
@@ -866,7 +881,6 @@ impl GitBackend for FakeGit {
         })
     }
 
-    /// The samples' upstreams never conflict with their branches.
     fn pull_with(&self, worktree: &Path, trust: Trust, how: Reconcile) -> Result<Merged> {
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Pull);
@@ -885,11 +899,13 @@ impl GitBackend for FakeGit {
             let Some(upstream) = &mut state.upstream else {
                 bail!("the branch has no upstream to pull from");
             };
-            upstream.behind = 0;
-            let branch = upstream.remote.clone();
             match how {
-                Reconcile::Merge => state.merge(&branch),
-                Reconcile::Rebase => Ok(Merged::Done),
+                Reconcile::Merge => {
+                    upstream.behind = 0;
+                    let branch = upstream.remote.clone();
+                    state.merge(&branch)
+                }
+                Reconcile::Rebase => state.rebase(),
             }
         })
     }
@@ -898,10 +914,7 @@ impl GitBackend for FakeGit {
         trust.allow_write()?;
         let refused = "no rebase to continue, or a conflict is left to resolve";
         self.refuse_unless(worktree, Changes::can_continue_rebase, refused)?;
-        self.in_worktree(worktree, |state| {
-            state.continue_rebase();
-            Ok(Merged::Done)
-        })
+        self.in_worktree(worktree, |state| state.continue_rebase())
     }
 
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()> {

@@ -9,6 +9,7 @@ mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
 mod incoming;
+mod on_branch;
 pub mod pull_requests;
 pub mod reading;
 pub mod states;
@@ -20,6 +21,7 @@ pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServe
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
 pub use incoming::{Incoming, WORK_SETUP, icon, work_setup};
+pub use on_branch::{BranchCommit, work_setup_commits};
 
 use std::{
     path::{Path, PathBuf},
@@ -31,8 +33,8 @@ use gpui::App;
 
 use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, Load, Merging,
-    ProjectId, Projects, Rebasing, RemoteBranch, Repository, Staging, Stash, Tracking, Trust,
-    TrustedRepositories, Worktree, WorktreeFiles,
+    ProjectId, Projects, Rebasing, RemoteBranch, Replayed, Repository, Staging, Stash, Tracking,
+    Trust, TrustedRepositories, Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -233,12 +235,20 @@ pub fn image_projects(cx: &mut App) -> Projects {
 /// The rebase the samples stop partway through: onto harbor's upstream, on the first of the
 /// branch's three commits.
 pub fn rebasing() -> Rebasing {
+    let commit = |sha: &'static str, title: &'static str| Replayed {
+        sha: sha.into(),
+        title: title.into(),
+    };
     Rebasing {
         onto: "origin/morgan/ui-scaling".into(),
-        commit: "a3f19c2".into(),
+        commits: vec![
+            commit("a3f19c2", "feat: scale the GUI with the display"),
+            commit("c07be15", "feat: remember each display's scale"),
+            commit("e92d4a8", "docs: say how the scale is picked"),
+        ],
         step: 1,
-        total: 3,
         message: "feat: scale the GUI with the display".into(),
+        conflicted: Vec::new(),
     }
 }
 

@@ -5,10 +5,10 @@
 //! from [`State::recipe`], so a cell that's wrong fails there. Where `Changes` has a rule for an
 //! action, the rule must agree with the cell, which is how a wrong rule fails too.
 
-use super::fake_git::{ConflictStages, FakeWorktree, SetAside};
+use super::fake_git::{BeforeRebase, ConflictStages, FakeWorktree, SetAside};
 use crate::{
-    Changes, Checkout, FileStatus, GitBackend, InProgress, Merging, Rebasing, Repository, Restore,
-    Staging, Version,
+    Changes, Checkout, FileStatus, GitBackend, InProgress, Merging, Rebasing, Replayed, Repository,
+    Restore, Staging, Version,
 };
 
 /// A worktree partway through something, or not.
@@ -245,14 +245,20 @@ impl State {
         files.extend(conflicts);
         let rebasing = Some(InProgress::Rebase(Rebasing {
             onto: "side".into(),
-            commit: "0000000".into(),
+            commits: vec![Replayed {
+                sha: "0000000".into(),
+                title: "main".into(),
+            }],
             step: 1,
-            total: 1,
             message: "main".into(),
+            conflicted: Vec::new(),
         }));
         // A rebase starts from the commit it's onto, and keeps the branch's own to go back to.
         let mut rebase = |f: &str, index: &str| {
-            worktree.before_rebase = Some(committed("main\n"));
+            worktree.before_rebase = Some(BeforeRebase {
+                files: committed("main\n"),
+                ..BeforeRebase::default()
+            });
             worktree.head = committed("side\n");
             worktree.index = committed(index);
             worktree.disk = committed(f);

@@ -3,7 +3,7 @@ use crate::{
     PROJECT_FILE, PROJECT_THEMES,
     fixtures::{
         DOTFILES_ROOT, LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA_ROOT, WORK_SETUP, contract, icon,
-        repositories, work_setup,
+        repositories, work_setup, work_setup_commits,
     },
 };
 
@@ -54,6 +54,22 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     git.bring_in_icon(dotfiles);
     let files = [work_setup(), vec![icon()]].concat();
     contract::git::a_merge_that_stops(&git, dotfiles, WORK_SETUP, &files);
+}
+
+#[test]
+fn keeps_the_contract_for_a_rebase_that_stops_twice() {
+    let (git, dotfiles) = (FakeGit::default(), Path::new(DOTFILES_ROOT));
+    let commits = work_setup_commits();
+    git.diverge(dotfiles, commits.clone());
+    contract::git::a_rebase_that_stops_twice(&git, dotfiles, "main", &commits);
+}
+
+#[test]
+fn keeps_the_contract_for_a_rebase_git_refuses_to_go_on_with() {
+    let (git, dotfiles) = (FakeGit::default(), Path::new(DOTFILES_ROOT));
+    contract::git::a_rebase_refused_partway(&git, dotfiles, |commits| {
+        git.diverge(dotfiles, commits);
+    });
 }
 
 #[test]

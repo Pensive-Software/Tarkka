@@ -46,6 +46,15 @@ impl Snapshot {
             files: backend.files(worktree, trust).unwrap(),
         }
     }
+
+    /// The same without the files a rebase stopped on, which Git can only name while it remembers
+    /// their conflicts.
+    pub(super) fn without_settled(mut self) -> Self {
+        if let Some(InProgress::Rebase(rebasing)) = &mut self.in_progress {
+            rebasing.conflicted.clear();
+        }
+        self
+    }
 }
 
 /// The changes at `worktree`, read trusted, without any of the base's commits.

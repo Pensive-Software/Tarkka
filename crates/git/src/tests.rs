@@ -1461,6 +1461,81 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), WORK_SETUP, &files);
 }
 
+/// Leaves `repo` as the sample dotfiles are on their work-setup branch, with `commits` that main,
+/// its upstream, lacks.
+fn on_work_setup(repo: &Repo, commits: &[model::fixtures::BranchCommit]) {
+    use model::fixtures::{WORK_SETUP, work_setup};
+    let files = work_setup();
+    let write = |path: &Path, version: &Version| match version.bytes() {
+        Some(contents) => repo.write(path.to_str().unwrap(), contents),
+        None => drop(fs::remove_file(repo.path().join(path))),
+    };
+    (files.iter()).for_each(|file| write(&file.path, &file.base));
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", WORK_SETUP, "--track"]);
+    for commit in commits {
+        for (path, contents) in &commit.files {
+            repo.write(path, contents);
+        }
+        repo.commit_all(commit.message);
+    }
+    repo.run(&["switch", "-q", "main"]);
+    (files.iter()).for_each(|file| write(&file.path, &file.ours));
+    repo.commit_all("ours");
+    repo.run(&["switch", "-q", WORK_SETUP]);
+}
+
+/// The rebase the sample's is a copy of, so the sample stops where Git does.
+#[test]
+fn keeps_the_contract_for_a_rebase_that_stops_twice() {
+    let (repo, commits) = (Repo::new(), model::fixtures::work_setup_commits());
+    on_work_setup(&repo, &commits);
+    let git = GitCli::from_env();
+    model::fixtures::contract::git::a_rebase_that_stops_twice(&git, &repo.path(), "main", &commits);
+}
+
+#[test]
+fn keeps_the_contract_for_a_rebase_git_refuses_to_go_on_with() {
+    let (git, repo) = (GitCli::from_env(), Repo::new());
+    let diverge = |commits: Vec<_>| on_work_setup(&repo, &commits);
+    model::fixtures::contract::git::a_rebase_refused_partway(&git, &repo.path(), diverge);
+}
+
+/// The commits a list made by hand moves are the ones counted, not its other lines.
+#[test]
+fn a_rebase_edited_by_hand_counts_only_its_commits() {
+    let repo = diverged(true);
+    repo.write("later", "later\n");
+    repo.commit_all("later");
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "--exec", "true", "origin/main"]);
+    assert!(!rebase.output().unwrap().status.success(), "it didn't stop");
+    let changes = repo.changes();
+    let rebasing = changes.rebasing().unwrap();
+    let titles: Vec<_> = rebasing
+        .commits
+        .iter()
+        .map(|it| it.title.as_ref())
+        .collect();
+    assert_eq!(titles, ["ours", "later"]);
+    let stopped = rebasing.stopped().unwrap();
+    assert_eq!(stopped.sha, repo.rev_parse("REBASE_HEAD")[..7]);
+}
+
+/// Git lists a commit it refused to pick twice too.
+#[test]
+fn a_commit_picked_twice_by_hand_counts_twice() {
+    let repo = diverged(true);
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "-i", "origin/main"]);
+    rebase.env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 1p");
+    assert!(!rebase.output().unwrap().status.success(), "it didn't stop");
+    let changes = repo.changes();
+    let rebasing = changes.rebasing().unwrap();
+    assert_eq!((rebasing.step, rebasing.commits.len()), (1, 2));
+    assert_eq!(rebasing.conflicted.len(), 1);
+}
+
 /// Deleting it takes its folder too, and its permissions are only in Git by then.
 #[cfg(unix)]
 #[test]
@@ -1638,44 +1713,6 @@ fn a_pull_that_merges_stops_on_a_conflict() {
     let changes = repo.changes();
     assert!(changes.merging().is_some());
     assert_eq!(changes.conflicted_count(), 1);
-}
-
-#[test]
-fn a_rebase_that_stops_says_how_far_it_got_and_goes_on_or_back() {
-    let (cli, repo) = (GitCli::from_env(), diverged(true));
-    let path = repo.path();
-    let rebase = || {
-        cli.pull_with(&path, Trust::Trusted, Reconcile::Rebase)
-            .unwrap()
-    };
-    assert_eq!(rebase(), Merged::Conflicted);
-    let changes = repo.changes();
-    let rebasing = changes.rebasing().expect("a rebase is left to finish");
-    assert_eq!(rebasing.onto, "origin/main");
-    assert_eq!(rebasing.commit, repo.rev_parse("REBASE_HEAD")[..7]);
-    assert_eq!((rebasing.step, rebasing.total), (1, 1));
-    assert_eq!(rebasing.message, "ours");
-    assert_eq!(changes.conflicted_count(), 1);
-    // Ours is what the commit is replayed onto, and theirs the commit.
-    let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new("file"));
-    let sides = sides.unwrap();
-    assert_eq!(sides.ours, Version::Text("theirs\n".into()));
-    assert_eq!(sides.theirs, Version::Text("ours\n".into()));
-
-    cli.abort_rebase(&path, Trust::Trusted).unwrap();
-    let changes = repo.changes();
-    assert!(changes.rebasing().is_none() && changes.uncommitted.is_empty());
-    assert_eq!(changes.upstream.unwrap().behind, 1);
-    assert_eq!(titles(&repo), ["ours", "first"]);
-
-    assert_eq!(rebase(), Merged::Conflicted);
-    repo.write("file", "both\n");
-    repo.set_staged(&["file".into()], true).unwrap();
-    let went_on = cli.continue_rebase(&path, Trust::Trusted);
-    assert_eq!(went_on.unwrap(), Merged::Done);
-    let changes = repo.changes();
-    assert!(changes.rebasing().is_none() && changes.uncommitted.is_empty());
-    assert_eq!(titles(&repo), ["ours", "theirs", "first"]);
 }
 
 #[test]
