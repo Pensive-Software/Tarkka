@@ -45,6 +45,14 @@ pub(crate) fn other(side: ConflictSide) -> ConflictSide {
     }
 }
 
+/// The side that ends up accepted by giving `side` its `answer`, where only one can stay.
+pub(crate) fn accepted_side(side: ConflictSide, answer: Answer) -> ConflictSide {
+    match answer {
+        Answer::Accepted => side,
+        Answer::Dismissed => other(side),
+    }
+}
+
 impl Given {
     pub(super) fn new(bytes: Range<usize>) -> Self {
         Self {

@@ -7,7 +7,12 @@ use gpui::{App, Task};
 use model::Replayed;
 
 use super::{
-    binary_file::BinaryFile, file::ConflictFile, finishing::Ending, picture, settling::Given,
+    binary_file::BinaryFile,
+    file::{ConflictFile, Contents},
+    finishing::Ending,
+    picture,
+    settling::Given,
+    text_file::TextFile,
 };
 use crate::editor::ConflictStep;
 
@@ -58,16 +63,23 @@ impl Round {
         self.files.iter_mut().find(|file| file.path == path)
     }
 
+    pub fn text_mut(&mut self, path: &Path) -> Option<&mut TextFile> {
+        self.file_mut(path)?.text_mut()
+    }
+
     pub fn binary_mut(&mut self, path: &Path) -> Option<&mut BinaryFile> {
-        self.file_mut(path)?.binary.as_mut()
+        self.file_mut(path)?.binary_mut()
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = &TextFile> {
+        self.files.iter().filter_map(ConflictFile::text)
     }
 
     /// The shown file when it hasn't been read, or else the first that hasn't.
     pub fn next_unread(&mut self) -> Option<&mut ConflictFile> {
-        let unread = |file: &ConflictFile| file.opened.is_none();
-        let at = match self.shown_file().is_some_and(unread) {
+        let at = match self.shown_file().is_some_and(ConflictFile::is_unread) {
             true => self.shown,
-            false => self.files.iter().position(unread)?,
+            false => self.files.iter().position(ConflictFile::is_unread)?,
         };
         self.files.get_mut(at)
     }
@@ -86,8 +98,9 @@ impl Round {
 
 /// Lets go of the files' pictures, which GPUI keeps until it's told to.
 pub(super) fn drop_pictures(files: &[ConflictFile], cx: &mut App) {
-    let binaries = files.iter().filter_map(|file| file.binary.as_ref());
-    binaries
-        .flat_map(BinaryFile::images)
-        .for_each(|image| picture::let_go(image, cx));
+    for file in files {
+        if let Contents::Binary(binary) = &file.contents {
+            binary.images().for_each(|image| picture::let_go(image, cx));
+        }
+    }
 }

@@ -1,41 +1,33 @@
 //! A file a merge or a rebase stopped on, as the conflict screen has it: how reading it went, and
-//! the editor that shows its two sides and its result.
+//! the text or the binary file it turned out to be.
 
 use std::path::PathBuf;
 
-use components::StepBar;
-use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
-use model::{
-    ConflictDocuments, ConflictedFile, Document, DocumentEvent, FileKey, Load, Opened, Source,
-};
-use theme::ActiveTheme;
+use gpui::{App, AppContext as _, Context, Entity, SharedString, Task, Window};
+use model::{ConflictDocuments, ConflictedFile, Document, FileKey, Load, Opened, Source};
 
-use super::{BAR_ROOM, ConflictScreen, binary_file::BinaryFile};
-use crate::{
-    editor::{ConflictsPassed, Editor},
-    project::shown_worktree::ShownWorktree,
-};
+use super::{ConflictScreen, binary_file::BinaryFile, text_file::TextFile};
+use crate::project::shown_worktree::ShownWorktree;
 
 pub(super) struct ConflictFile {
     pub path: PathBuf,
-    /// None until it's this file's turn to be read.
-    pub opened: Option<Load<Opened>>,
-    pub editor: Entity<Editor>,
-    /// Its sides and its result when it has no lines, which show in place of the editor.
-    pub binary: Option<BinaryFile>,
-    /// Stages it once it's saved, after its last answer.
-    pub settling: Option<Task<()>>,
-    /// Puts it back as the merge left it.
-    pub starting_over: Option<Task<()>>,
-    saves: Option<Subscription>,
-    /// Its text from before its answer deleted it, to come back with.
-    pub deleted: Option<String>,
-    _editor_happened: [Subscription; 4],
+    pub contents: Contents,
+}
+
+pub(super) enum Contents {
+    /// It waits for its turn to be read.
+    Unread,
+    Reading,
+    Failed(SharedString),
+    Text(TextFile),
+    Binary(Box<BinaryFile>),
 }
 
 pub(super) enum Left {
     Nothing,
     Conflicts(usize),
+    /// To take a side of a binary file, or to say that the user's own in place of both is settled.
+    Own,
     /// To delete this many markers left behind.
     Markers(usize),
     /// To say that it's settled, for one with nothing left in it to answer.
@@ -46,49 +38,49 @@ pub(super) enum Left {
     Saving,
 }
 
-/// What reading a file gave. The sides are missing when Git couldn't give them.
-pub(super) struct Read(Load<Opened>, Option<Sides>);
-
-enum Sides {
-    Text(ConflictDocuments),
+/// What reading a file gave.
+pub(super) enum Read {
+    Failed(SharedString),
+    /// Without its sides when Git couldn't give them.
+    Text(Entity<Document>, Option<ConflictDocuments>),
     Binary(Box<BinaryFile>),
 }
 
 impl ConflictFile {
-    pub fn new(
-        path: PathBuf,
-        worktree: &ShownWorktree,
-        window: &mut Window,
-        cx: &mut Context<ConflictScreen>,
-    ) -> Self {
-        let editor = cx.new(|cx| {
-            let density = cx.density();
-            let room = StepBar::height(density) + BAR_ROOM;
-            Editor::new(worktree.scope(), window, cx).on_conflict_screen(room)
-        });
-        let editor_happened = [
-            cx.observe(&editor, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&editor, window, ConflictScreen::answered),
-            cx.subscribe(&editor, ConflictScreen::conflicts_settled),
-            cx.subscribe(&editor, |screen, _, ConflictsPassed(step), cx| {
-                screen.step(*step, cx)
-            }),
-        ];
+    pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            opened: None,
-            editor,
-            binary: None,
-            settling: None,
-            starting_over: None,
-            saves: None,
-            deleted: None,
-            _editor_happened: editor_happened,
+            contents: Contents::Unread,
         }
     }
 
+    pub fn is_unread(&self) -> bool {
+        matches!(self.contents, Contents::Unread)
+    }
+
     pub fn is_read(&self) -> bool {
-        !matches!(self.opened, None | Some(Load::Loading))
+        !matches!(self.contents, Contents::Unread | Contents::Reading)
+    }
+
+    pub fn text(&self) -> Option<&TextFile> {
+        match &self.contents {
+            Contents::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn text_mut(&mut self) -> Option<&mut TextFile> {
+        match &mut self.contents {
+            Contents::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn binary_mut(&mut self) -> Option<&mut BinaryFile> {
+        match &mut self.contents {
+            Contents::Binary(binary) => Some(binary),
+            _ => None,
+        }
     }
 
     /// Adds its folder when `others` include one of the same name.
@@ -102,27 +94,19 @@ impl ConflictFile {
         SharedString::from(label.into_owned())
     }
 
-    pub fn is_starting_over(&self) -> bool {
-        let starting_over = self.starting_over.as_ref();
-        starting_over.is_some_and(|restart| !restart.is_ready())
-    }
-
     pub fn is_settled(&self, worktree: &ShownWorktree, cx: &App) -> bool {
         let changes = worktree.changes(cx);
         // A settled file that ended up as the branch had it isn't among them.
         !(changes.file(&self.path)).is_some_and(|file| file.is_conflicted())
     }
 
-    /// Whether each of its conflicts has its answers, and then each marker left behind, which never
-    /// does. One with neither counts as one, answered once it's `settled`.
+    /// Whether each thing to answer in it has its answer. One with nothing to answer one at a time
+    /// counts as one, answered once it's `settled`.
     pub fn answered(&self, settled: bool, cx: &App) -> Vec<bool> {
-        let editor = self.editor.read(cx);
-        let mut answered = editor.answered_conflicts();
-        answered.resize(answered.len() + editor.stray_marker_count(), false);
-        match answered.is_empty() {
-            true => vec![settled],
-            false => answered,
-        }
+        let answered = self.text().map(|text| text.answered(cx));
+        answered
+            .filter(|answered| !answered.is_empty())
+            .unwrap_or_else(|| vec![settled])
     }
 
     /// `None` until it's read.
@@ -130,42 +114,36 @@ impl ConflictFile {
         if self.is_settled(worktree, cx) {
             return Some(Left::Nothing);
         }
-        self.opened.as_ref()?.ready()?;
-        if let Some(binary) = &self.binary {
-            return Some(match binary.is_missing() {
-                true => Left::Missing,
-                false => Left::Conflicts(1),
-            });
+        match &self.contents {
+            Contents::Text(text) => Some(text.left(cx)),
+            Contents::Binary(binary) => Some(binary.left()),
+            _ => None,
         }
-        let editor = self.editor.read(cx);
-        let answered = editor.answered_conflicts();
-        let waiting = answered.iter().filter(|answered| !**answered).count();
-        Some(match (waiting, editor.stray_marker_count()) {
-            (0, 0) if self.is_missing(cx) => Left::Missing,
-            (0, 0) if self.settling.is_some() => Left::Saving,
-            (0, 0) => Left::Marking,
-            (0, markers) => Left::Markers(markers),
-            (waiting, _) => Left::Conflicts(waiting),
-        })
     }
 
-    /// Whether it's gone from the disk, and that's no answer to one of its sides deleting it.
-    pub fn is_missing(&self, cx: &App) -> bool {
-        let editor = self.editor.read(cx);
-        let gone = |document: &Entity<Document>| !document.read(cx).is_editable();
-        editor.document().is_some_and(gone) && editor.answered_conflicts().is_empty()
+    /// Whether some of it is the user's own, not from either side.
+    pub fn has_own(&self, cx: &App) -> bool {
+        match &self.contents {
+            Contents::Text(text) => text.editor.read(cx).has_own_text(),
+            Contents::Binary(binary) => binary.is_own(),
+            _ => false,
+        }
     }
 
-    /// Whether it can be started over: some of it, or all of it, was settled without an answer that
-    /// can be taken back.
-    pub fn starts_over(&self, cx: &App) -> bool {
-        let editor = self.editor.read(cx);
-        editor.document().is_some()
-            && (editor.answered_conflicts().is_empty() || editor.stray_marker_count() > 0)
+    /// Follows whether Git has it as settled, once its changes are read.
+    pub fn follow(&mut self, worktree: &ShownWorktree, cx: &mut App) {
+        let settled = self.is_settled(worktree, cx);
+        match &mut self.contents {
+            Contents::Text(text) => {
+                (text.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx))
+            }
+            Contents::Binary(binary) => binary.settled = settled,
+            _ => {}
+        }
     }
 
     pub fn read(&mut self, worktree: &ShownWorktree, cx: &mut App) -> Task<Read> {
-        self.opened = Some(Load::Loading);
+        self.contents = Contents::Reading;
         let key = FileKey {
             source: Source::Uncommitted,
             path: self.path.clone(),
@@ -179,49 +157,39 @@ impl ConflictFile {
         });
         cx.background_spawn(async move {
             // A failure is reported, and the conflicts show inline without the sides.
-            let sides = sides.await.ok().map(|sides| match sides {
-                ConflictedFile::Text(documents) => Sides::Text(documents),
-                ConflictedFile::Binary(conflict) => {
-                    Sides::Binary(Box::new(BinaryFile::new(conflict)))
+            match (opening.await, sides.await.ok()) {
+                (_, Some(ConflictedFile::Binary(conflict))) => {
+                    Read::Binary(Box::new(BinaryFile::new(conflict)))
                 }
-            });
-            Read(opening.await, sides)
+                (Load::Ready(Opened::Document(document)), sides) => {
+                    Read::Text(document, sides.and_then(ConflictedFile::documents))
+                }
+                (Load::Failed(why), _) => Read::Failed(why),
+                _ => Read::Failed("Git couldn't read both of its sides".into()),
+            }
         })
     }
 
-    pub fn show(&mut self, read: Read, worktree: &ShownWorktree, cx: &mut Context<ConflictScreen>) {
-        let Read(opened, sides) = read;
-        let (opened, sides) = match (opened, sides) {
-            (_, Some(Sides::Binary(binary))) => {
-                self.binary = Some(*binary);
-                self.opened = Some(Load::Ready(Opened::Binary));
-                return;
+    pub fn show(
+        &mut self,
+        read: Read,
+        worktree: &ShownWorktree,
+        window: &mut Window,
+        cx: &mut Context<ConflictScreen>,
+    ) {
+        self.contents = match read {
+            Read::Failed(why) => Contents::Failed(why),
+            Read::Text(document, sides) => {
+                let settled = self.is_settled(worktree, cx);
+                Contents::Text(TextFile::new(
+                    &self.path, document, sides, settled, worktree, window, cx,
+                ))
             }
-            (Load::Ready(Opened::Binary), None) => (
-                Load::Failed("Git couldn't read both of its sides".into()),
-                None,
-            ),
-            (opened, Some(Sides::Text(sides))) => (opened, Some(sides)),
-            (opened, None) => (opened, None),
+            Read::Binary(mut binary) => {
+                binary.settled = self.is_settled(worktree, cx);
+                Contents::Binary(binary)
+            }
         };
-        let document = opened.document().cloned();
-        let path = self.path.clone();
-        self.saves = document.as_ref().map(|document| {
-            cx.subscribe(document, move |screen, _, event, cx| {
-                if let DocumentEvent::Saved = event {
-                    screen.stage_again(&path, cx)
-                }
-            })
-        });
-        let settled = self.is_settled(worktree, cx);
-        let places = places(worktree, cx);
-        self.editor.update(cx, |editor, cx| {
-            editor.set_side_places(places, cx);
-            editor.set_document(document, cx);
-            editor.set_conflicted(!settled, cx);
-            editor.set_conflict_sides(sides, cx);
-        });
-        self.opened = Some(opened);
     }
 }
 

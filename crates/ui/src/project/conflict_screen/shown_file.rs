@@ -5,13 +5,11 @@ use std::{path::Path, time::Duration};
 
 use components::{Animate as _, Breadcrumb, Button, ButtonStyle, IconName, PanelMessage};
 use gpui::{Animation, AnyElement, Context, SharedString, Window, div, ease_out_quint, prelude::*};
-use model::{Load, Opened};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use super::{
     ConflictScreen,
-    binary_file::BinaryFile,
-    file::{ConflictFile, Left},
+    file::{ConflictFile, Contents, Left},
 };
 use crate::{editor::ConflictStep, project::wording::Wording, view_callback};
 
@@ -90,17 +88,15 @@ impl ConflictScreen {
                     does(this, &path, cx)
                 }))
         };
-        // Someone's own picture settles the conflict as well as either side does.
-        let own = file.binary.as_ref().is_some_and(BinaryFile::is_own);
         let resolve = match left {
             Some(Left::Missing) => Some((IconName::Trash2, "Delete it")),
-            Some(Left::Marking) => Some((IconName::Check, "Mark resolved")),
-            Some(Left::Conflicts(_)) if own => Some((IconName::Check, "Mark resolved")),
+            Some(Left::Marking | Left::Own) => Some((IconName::Check, "Mark resolved")),
             _ => None,
         };
         let resolve =
             resolve.map(|(icon, label)| button("mark-resolved", icon, label, Self::mark_resolved));
-        let start_over = file.starts_over(cx).then(|| {
+        let starts_over = file.text().is_some_and(|text| text.starts_over(cx));
+        let start_over = starts_over.then(|| {
             button(
                 "start-over",
                 IconName::Undo2,
@@ -128,22 +124,21 @@ impl ConflictScreen {
     }
 
     fn panes(&self, file: &ConflictFile, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(binary) = &file.binary {
-            return self.binary_panes(file, binary, window, cx);
-        }
-        match &file.opened {
-            Some(Load::Failed(why)) => {
+        match &file.contents {
+            Contents::Unread | Contents::Reading => div().into_any_element(),
+            Contents::Failed(why) => {
                 let title = format!("Couldn't open {}", file.label(&self.round.files));
                 PanelMessage::failed("conflict-file-message", title, why.clone())
-                    .on_retry(view_callback(cx, |this: &mut Self, _, cx| {
+                    .on_retry(view_callback(cx, |this: &mut Self, window, cx| {
                         let shown = this.round.shown;
-                        this.round.files[shown].opened = None;
+                        this.round.files[shown].contents = Contents::Unread;
                         this.show_file(shown, cx);
-                        this.read_files(cx);
+                        this.read_files(window, cx);
                     }))
                     .into_any_element()
             }
-            Some(Load::Ready(Opened::Document(_))) if file.is_missing(cx) => {
+            Contents::Binary(binary) => self.binary_panes(file, binary, window, cx),
+            Contents::Text(text) if text.is_missing(cx) => {
                 let changes = self.worktree.changes(cx);
                 let settled = file.is_settled(&self.worktree, cx);
                 let in_progress = changes.in_progress.as_ref().filter(|_| settled);
@@ -160,8 +155,7 @@ impl ConflictScreen {
                     .child(says)
                     .into_any_element()
             }
-            Some(Load::Ready(Opened::Document(_))) => file.editor.clone().into_any_element(),
-            Some(Load::Ready(Opened::Binary) | Load::Loading) | None => div().into_any_element(),
+            Contents::Text(text) => text.editor.clone().into_any_element(),
         }
     }
 }
@@ -174,7 +168,7 @@ fn state(left: &Left) -> (SharedString, ColorRole) {
         Left::Saving => return ("No conflicts left".into(), |colors| colors.text_muted),
         Left::Marking => "No conflicts left".into(),
         Left::Missing => "Not on disk".into(),
-        Left::Conflicts(1) => "1 conflict".into(),
+        Left::Conflicts(1) | Left::Own => "1 conflict".into(),
         Left::Conflicts(left) => format!("{left} conflicts").into(),
         Left::Markers(1) => "1 marker left".into(),
         Left::Markers(left) => format!("{left} markers left").into(),

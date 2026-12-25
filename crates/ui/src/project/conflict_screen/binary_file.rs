@@ -10,10 +10,11 @@ use model::{BinaryConflict, ConflictSide, Rope, Version, conflicts};
 
 use super::{
     ConflictScreen,
+    file::Left,
     picture::{let_go, preview},
     settling::Given,
 };
-use crate::editor::other;
+use crate::editor::accepted_side;
 
 pub(super) struct BinaryFile {
     conflict: BinaryConflict,
@@ -21,6 +22,8 @@ pub(super) struct BinaryFile {
     theirs: Option<Preview>,
     on_disk: Option<Preview>,
     holds: Holds,
+    /// As Git had it when its changes were last read, like the text of a file.
+    pub settled: bool,
     /// What was on disk before an answer went over it, when neither side has it: someone's own, or
     /// text Git merged.
     replaced: Option<Version>,
@@ -60,6 +63,7 @@ impl BinaryFile {
             theirs: preview(&conflict.theirs),
             on_disk: preview(&conflict.on_disk),
             holds: Holds::of(&conflict),
+            settled: false,
             replaced: None,
             following: None,
             conflict,
@@ -73,15 +77,25 @@ impl BinaryFile {
         }
     }
 
-    /// What the result has: the file once it's `settled`, and before that only someone's own, since
+    pub fn left(&self) -> Left {
+        match self.holds {
+            Holds::Nothing => Left::Missing,
+            Holds::Own => Left::Own,
+            Holds::Side(_) | Holds::Markers => Left::Conflicts(1),
+        }
+    }
+
+    /// What the result has: the file once it's settled, and before that only someone's own, since
     /// what's there otherwise is as the merge left it.
-    pub fn result(&self, settled: bool) -> Option<&Preview> {
-        self.on_disk.as_ref().filter(|_| settled || self.is_own())
+    pub fn result(&self) -> Option<&Preview> {
+        self.on_disk
+            .as_ref()
+            .filter(|_| self.settled || self.is_own())
     }
 
     /// Someone's own file dismisses both sides.
-    pub fn answer(&self, side: ConflictSide, settled: bool) -> Option<Answer> {
-        settled.then(|| match self.holds == Holds::Side(side) {
+    pub fn answer(&self, side: ConflictSide) -> Option<Answer> {
+        self.settled.then(|| match self.holds == Holds::Side(side) {
             true => Answer::Accepted,
             false => Answer::Dismissed,
         })
@@ -95,8 +109,13 @@ impl BinaryFile {
         matches!(self.holds, Holds::Own | Holds::Markers)
     }
 
-    pub fn is_missing(&self) -> bool {
-        self.holds == Holds::Nothing
+    /// How the file came out: accepted when there is one, and dismissed when it's deleted. `None`
+    /// until it's settled.
+    pub fn outcome(&self) -> Option<Answer> {
+        self.settled.then(|| match self.result() {
+            Some(_) => Answer::Accepted,
+            None => Answer::Dismissed,
+        })
     }
 
     pub fn was_deleted_on(&self, side: ConflictSide) -> bool {
@@ -171,10 +190,7 @@ impl ConflictScreen {
                 projects.reopen_conflict(&worktree, path, Some(had), cx)
             });
         };
-        let taken = match answer {
-            Answer::Accepted => side,
-            Answer::Dismissed => other(side),
-        };
+        let taken = accepted_side(side, answer);
         binary.take(taken, cx);
         self.round
             .given
@@ -192,7 +208,7 @@ impl ConflictScreen {
         let worktree = self.worktree.clone();
         for file in &mut self.round.files {
             let path = file.path.clone();
-            let Some(binary) = &mut file.binary else {
+            let Some(binary) = file.binary_mut() else {
                 continue;
             };
             let read = (worktree.projects).update(cx, |projects, cx| {

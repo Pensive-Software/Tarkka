@@ -92,7 +92,7 @@ impl ConflictScreen {
             .filter(|answered| !**answered)
             .count();
         row.leading(ring)
-            .when(left > 0 && file.opened.is_some(), |row| {
+            .when(left > 0 && !file.is_unread(), |row| {
                 row.trailing(
                     div()
                         .typeset(density.small)

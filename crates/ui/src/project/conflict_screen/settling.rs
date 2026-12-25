@@ -7,24 +7,22 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, Entity, Window};
 use model::{ConflictSide, Document, Version};
 
-use super::{ConflictScreen, TakeBack, starting_over::Before, stops::Stop};
-use crate::editor::{ConflictAnswered, ConflictsSettled, Editor};
+use super::{ConflictScreen, TakeBack, file::Contents, starting_over::Before, stops::Stop};
+use crate::editor::ConflictAnswered;
 
 impl ConflictScreen {
     /// Answering hands the keyboard back to the steps, wherever it was.
     pub(super) fn answered(
         &mut self,
-        editor: &Entity<Editor>,
+        path: &Path,
         answered: &ConflictAnswered,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(file) = self.round.files.iter().find(|file| file.editor == *editor) {
-            let answer = Given::Answer(file.path.clone(), answered.conflict, answered.side);
-            self.round.given.retain(|given| *given != answer);
-            if answered.given {
-                self.round.given.push(answer);
-            }
+        let answer = Given::Answer(path.to_path_buf(), answered.conflict, answered.side);
+        self.round.given.retain(|given| *given != answer);
+        if answered.given {
+            self.round.given.push(answer);
         }
         window.focus(&self.focus_handle, cx);
         cx.notify();
@@ -44,29 +42,19 @@ impl ConflictScreen {
             let Some(file) = self.round.position(&path) else {
                 continue;
             };
-            if self.round.files[file].binary.is_some() {
-                if self.round.files[file].is_settled(&self.worktree, cx) {
-                    self.go_to(Stop { file, conflict }, cx);
+            let stop = Stop { file, conflict };
+            match &self.round.files[file].contents {
+                Contents::Text(text) if text.editor.read(cx).has_answer(conflict, side) => {
+                    let editor = text.editor.clone();
+                    self.go_to(stop, cx);
+                    return editor.update(cx, |editor, cx| editor.answer(conflict, side, None, cx));
+                }
+                Contents::Binary(binary) if binary.settled => {
+                    self.go_to(stop, cx);
                     return self.answer_binary(&path, side, None, cx);
                 }
-                continue;
+                _ => {}
             }
-            let editor = self.round.files[file].editor.clone();
-            if editor.read(cx).has_answer(conflict, side) {
-                self.go_to(Stop { file, conflict }, cx);
-                return editor.update(cx, |editor, cx| editor.answer(conflict, side, None, cx));
-            }
-        }
-    }
-
-    pub(super) fn conflicts_settled(
-        &mut self,
-        editor: Entity<Editor>,
-        _: &ConflictsSettled,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(file) = self.round.files.iter().find(|file| file.editor == editor) {
-            self.follow_answers(&file.path.clone(), cx);
         }
     }
 
@@ -80,20 +68,18 @@ impl ConflictScreen {
         let Some(file) = self.round.file_mut(path) else {
             return;
         };
-        let editor = file.editor.read(cx);
-        let answered = editor.answered_conflicts();
-        let done = !answered.is_empty()
-            && answered.iter().all(|answered| *answered)
-            && editor.stray_marker_count() == 0;
-        if answered.is_empty() {
+        let settled = file.is_settled(&self.worktree, cx);
+        let Some(text) = file.text_mut() else {
+            return;
+        };
+        if text.editor.read(cx).answered_conflicts().is_empty() {
             return;
         }
+        let done = text.answered(cx).into_iter().all(|answered| answered);
         if !done {
-            file.settling = None;
+            text.settling = None;
         }
-        let settled = file.is_settled(&self.worktree, cx);
-        let unsaved = file.editor.read(cx).document();
-        let unsaved = unsaved.is_some_and(|document| document.read(cx).is_dirty());
+        let unsaved = text.document.read(cx).is_dirty();
         if done == settled && !(done && unsaved) {
             return;
         }
@@ -107,14 +93,13 @@ impl ConflictScreen {
         if done {
             return self.settle(path, cx);
         }
-        let had = file.deleted.take().map(Version::Text);
+        let had = text.deleted.take().map(Version::Text);
+        let document = text.document.clone();
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
             projects.reopen_conflict(&worktree, path, had, cx)
         });
-        if let Some(document) = self.document_at(path, cx) {
-            document.update(cx, |document, cx| document.save(cx));
-        }
+        document.update(cx, |document, cx| document.save(cx));
     }
 
     /// Settles a file that has no conflict to answer. One that's gone is settled as deleted.
@@ -131,7 +116,7 @@ impl ConflictScreen {
     /// Staging or deleting the file is how Git records its conflicts as settled. When that fails,
     /// it's tried again the next time the file shows.
     pub(super) fn settle(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let document = self.document_at(path, cx);
+        let document = self.document_at(path);
         let Some(document) = document.filter(|document| document.read(cx).is_dirty()) else {
             return self.record(path, cx);
         };
@@ -142,24 +127,22 @@ impl ConflictScreen {
                 this.update(cx, |this, cx| this.record(&of, cx)).ok();
             }
         });
-        if let Some(file) = self.round.file_mut(path) {
-            file.settling = Some(settling);
+        if let Some(text) = self.round.text_mut(path) {
+            text.settling = Some(settling);
         }
     }
 
     fn record(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(file) = self.round.file_mut(path) else {
-            return;
-        };
-        let editor = file.editor.read(cx);
-        let deletes = editor.deletes_file();
-        let document = editor.document().map(|document| document.read(cx));
-        // One that's gone already comes back as Git has it.
-        file.deleted = document
-            .filter(|document| deletes && document.is_editable())
-            .map(|document| document.text().to_string());
-        // One kept after another program deleted it, which staging would take for deleting it.
-        let gone = !deletes && editor.keeps_missing_file(cx);
+        let (mut deletes, mut gone) = (false, false);
+        if let Some(text) = self.round.text_mut(path) {
+            let (editor, document) = (text.editor.read(cx), text.document.read(cx));
+            deletes = editor.deletes_file();
+            // One that's gone already comes back as Git has it.
+            let had = deletes && document.is_editable();
+            text.deleted = had.then(|| document.text().to_string());
+            // One kept after another program deleted it, which staging would take for deleting it.
+            gone = !deletes && editor.keeps_missing_file(cx);
+        }
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
             if deletes {
@@ -178,7 +161,7 @@ impl ConflictScreen {
         let Some(file) = self.round.file(path) else {
             return;
         };
-        let kept = !file.editor.read(cx).deletes_file();
+        let kept = (file.text()).is_some_and(|text| !text.editor.read(cx).deletes_file());
         if kept && file.is_settled(&self.worktree, cx) && self.worktree.trusted(cx) {
             let worktree = self.worktree.path.clone();
             self.worktree.projects.update(cx, |projects, cx| {
@@ -187,9 +170,8 @@ impl ConflictScreen {
         }
     }
 
-    pub(super) fn document_at(&self, path: &Path, cx: &Context<Self>) -> Option<Entity<Document>> {
-        let file = self.round.file(path)?;
-        file.editor.read(cx).document().cloned()
+    pub(super) fn document_at(&self, path: &Path) -> Option<Entity<Document>> {
+        Some(self.round.file(path)?.text()?.document.clone())
     }
 }
 
