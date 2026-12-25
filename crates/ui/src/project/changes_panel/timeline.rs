@@ -180,7 +180,9 @@ impl ChangesPanel {
         };
         let (list, scroll) = (&self.timeline.list, &self.timeline.scroll);
         let page = list.viewport_bounds();
-        let height = cx.density().row_height.to_pixels(window.rem_size());
+        let height = theme::WindowTheme::density(window, cx)
+            .row_height
+            .to_pixels(window.rem_size());
         let from_top = match list.bounds_for_item(row) {
             Some(bounds) => bounds.top() - page.top(),
             // It's out of view, past rows that are nearly all this tall.

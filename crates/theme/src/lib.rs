@@ -5,6 +5,7 @@ mod appearance;
 mod colors;
 mod density;
 mod dp;
+mod drawing;
 mod fonts;
 mod shadow;
 mod theme;
@@ -19,6 +20,7 @@ pub use appearance::{
 pub use colors::{ColorRole, Role, SyntaxColors, SyntaxRole, ThemeColors, faded, program_color};
 pub use density::{Density, DensityPreset, IconSize, TextRole, TextSize, Typeset};
 pub use dp::{CARET, Dp, HAIRLINE, dp};
+pub use drawing::{begin_draw, check_reads};
 pub use fonts::{ThemeFonts, ThemeFontsRefinement};
 pub use shadow::Shadow;
 /// Lists every value of `DensityPreset` and `TextRole`, for galleries.
@@ -38,18 +40,22 @@ pub fn init(cx: &mut App) {
 
 /// Reads the theme and density of the window drawing. Implemented for `App`, so every `cx` has
 /// it. Between draws they're the last window's to draw, so code that runs then, such as an event
-/// handler, asks its own window through [`WindowTheme`].
+/// handler, asks its own window through [`WindowTheme`], and a flow fails if it doesn't.
 pub trait ActiveTheme {
+    #[track_caller]
     fn theme(&self) -> &Theme;
+    #[track_caller]
     fn density(&self) -> &Density;
 }
 
 impl ActiveTheme for App {
     fn theme(&self) -> &Theme {
-        self.global::<Theme>()
+        drawing::check(self);
+        self.global()
     }
 
     fn density(&self) -> &Density {
-        self.global::<Density>()
+        drawing::check(self);
+        self.global()
     }
 }

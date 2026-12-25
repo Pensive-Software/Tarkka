@@ -3,7 +3,7 @@ use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext};
 use super::*;
 
 fn overlay(cx: &mut TestAppContext) -> (Entity<NoticeOverlay>, AnyWindowHandle) {
-    cx.update(theme::init);
+    crate::test_support::init(cx);
     let window = cx.add_window(NoticeOverlay::new);
     (window.root(cx).unwrap(), window.into())
 }
@@ -91,7 +91,7 @@ fn closing_a_window_lets_go_of_the_toast_it_held(cx: &mut TestAppContext) {
 fn an_errors_timer_runs_down_by_the_executors_clock_and_holds_under_the_pointer(
     cx: &mut TestAppContext,
 ) {
-    cx.update(theme::init);
+    crate::test_support::init(cx);
     let (overlay, cx) = cx.add_window_view(NoticeOverlay::new);
     fetch_failed(cx);
     cx.run_until_parked();
