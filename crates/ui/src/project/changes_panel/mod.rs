@@ -32,6 +32,7 @@ use model::{Claim, FileKey, Load};
 use settings::Settings;
 use theme::ActiveTheme;
 
+pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
 use super::{Control, TrustWanted, shown_worktree::ShownWorktree};
