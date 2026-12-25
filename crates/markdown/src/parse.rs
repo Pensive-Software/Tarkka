@@ -80,12 +80,30 @@ enum Kind {
     },
 }
 
+/// What the words being read go in.
+#[derive(Default)]
+enum Reading {
+    /// Paragraphs and headings.
+    #[default]
+    Blocks,
+    Code(Code),
+    /// A markdown table, whose cells hold text and nothing else.
+    Table {
+        table: Table,
+        /// The ones read of its row.
+        cells: Vec<Text>,
+    },
+    /// The title of the section on top.
+    Summary,
+}
+
 #[derive(Default)]
 struct Builder {
     comment: bool,
     layers: Vec<Layer>,
     code: Vec<Code>,
     sections: usize,
+    reading: Reading,
     /// The words since the last block.
     text: Text,
     /// How many of each style are open around them.
@@ -96,13 +114,8 @@ struct Builder {
     /// The links open around them, with nothing for one that can't be followed.
     links: Vec<Option<Link>>,
     heading: Option<u8>,
-    in_code: bool,
     /// The image's description and address.
     image: Option<(String, Option<String>)>,
-    /// A markdown table's cells hold text and nothing else.
-    table: Option<Table>,
-    cells: Vec<Text>,
-    summary: bool,
 }
 
 impl Builder {
@@ -117,7 +130,7 @@ impl Builder {
                 self.mono -= 1;
             }
             Event::InlineHtml(html) => self.html(&html),
-            Event::SoftBreak => self.words(match self.comment || self.in_code {
+            Event::SoftBreak => self.words(match self.comment || self.in_code() {
                 true => "\n",
                 false => " ",
             }),
@@ -139,7 +152,7 @@ impl Builder {
     fn start(&mut self, tag: Tag) {
         match tag {
             // Markdown reads on in a `<pre>` after an empty line.
-            Tag::Paragraph | Tag::Heading { .. } if self.in_code => {
+            Tag::Paragraph | Tag::Heading { .. } if self.in_code() => {
                 self.break_text();
                 self.words("\n");
             }
@@ -170,10 +183,13 @@ impl Builder {
             }
             Tag::Table(columns) => {
                 self.finish_text();
-                self.table = Some(Table {
-                    columns: columns.into_iter().map(align).collect(),
-                    ..Table::default()
-                });
+                self.reading = Reading::Table {
+                    table: Table {
+                        columns: columns.into_iter().map(align).collect(),
+                        ..Table::default()
+                    },
+                    cells: Vec::new(),
+                };
             }
             Tag::Strong => self.strong += 1,
             Tag::Emphasis => self.emphasis += 1,
@@ -188,7 +204,7 @@ impl Builder {
 
     fn end(&mut self, tag: TagEnd) {
         match tag {
-            TagEnd::Paragraph | TagEnd::Heading(_) if self.in_code => self.heading = None,
+            TagEnd::Paragraph | TagEnd::Heading(_) if self.in_code() => self.heading = None,
             TagEnd::Paragraph => self.finish_text(),
             TagEnd::Heading(_) => {
                 self.finish_text();
@@ -201,29 +217,30 @@ impl Builder {
                     self.close();
                 }
             }
-            TagEnd::CodeBlock => self.end_code(),
+            TagEnd::CodeBlock => self.finish_text(),
             TagEnd::Table => {
-                if let Some(table) = self.table.take() {
+                if let Reading::Table { table, .. } = mem::take(&mut self.reading) {
                     self.push(Block::Table(table));
                 }
             }
             TagEnd::TableHead => {
-                let titles = mem::take(&mut self.cells);
-                if let Some(table) = &mut self.table
-                    && titles.iter().any(|title| !title.is_empty())
-                {
-                    table.titles = titles;
+                if let Reading::Table { table, cells } = &mut self.reading {
+                    let titles = mem::take(cells);
+                    if titles.iter().any(|title| !title.is_empty()) {
+                        table.titles = titles;
+                    }
                 }
             }
             TagEnd::TableRow => {
-                let cells = mem::take(&mut self.cells);
-                if let Some(table) = &mut self.table {
-                    table.rows.push(cells);
+                if let Reading::Table { table, cells } = &mut self.reading {
+                    table.rows.push(mem::take(cells));
                 }
             }
             TagEnd::TableCell => {
                 let cell = self.take_text();
-                self.cells.push(cell);
+                if let Reading::Table { cells, .. } = &mut self.reading {
+                    cells.push(cell);
+                }
             }
             TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
             TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
@@ -257,7 +274,7 @@ impl Builder {
                 ("s" | "del" | "strike", _) => count(&mut self.struck),
                 ("code" | "kbd" | "samp" | "tt", closes) => {
                     count(&mut self.mono);
-                    if self.in_code && !closes {
+                    if !closes {
                         self.name_code(tag.attribute("class").as_deref().and_then(class_language));
                     }
                 }
@@ -274,7 +291,11 @@ impl Builder {
                     self.image = Some((tag.attribute("alt").unwrap_or_default(), source));
                     self.end_image();
                 }
-                ("hr" | "details" | "summary", _) if self.table.is_some() => self.break_text(),
+                ("hr" | "details" | "summary", _)
+                    if matches!(self.reading, Reading::Table { .. }) =>
+                {
+                    self.break_text()
+                }
                 ("hr", _) => self.add(Block::Rule),
                 ("details", false) => {
                     self.open_tag(Kind::Section {
@@ -289,7 +310,9 @@ impl Builder {
                 }
                 ("summary", false) => {
                     self.finish_text();
-                    self.summary = self.wants_title();
+                    if self.wants_title() {
+                        self.reading = Reading::Summary;
+                    }
                 }
                 ("summary", true) => self.finish_text(),
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", closes) => {
@@ -356,16 +379,18 @@ impl Builder {
         matches!(top, Some(Kind::Section { summary, .. }) if summary.is_empty())
     }
 
+    fn in_code(&self) -> bool {
+        matches!(self.reading, Reading::Code(_))
+    }
+
     /// Whether what's being read is one text, whatever blocks its tags would make.
     fn holds_text(&self) -> bool {
-        self.table.is_some() || self.summary
+        matches!(self.reading, Reading::Table { .. } | Reading::Summary)
     }
 
     fn words(&mut self, text: &str) {
-        if self.in_code {
-            return (self.code.last_mut().expect("the code being read"))
-                .text
-                .push_str(text);
+        if let Reading::Code(code) = &mut self.reading {
+            return code.text.push_str(text);
         }
         if let Some((alt, _)) = &mut self.image {
             return alt.push_str(text);
@@ -400,10 +425,9 @@ impl Builder {
 
     /// Adds text from HTML, where any amount of space is one outside a `<pre>`.
     fn spaced(&mut self, text: &str) {
-        if self.in_code {
-            let starts = self.code.last().is_some_and(|code| code.text.is_empty());
-            let first = text.strip_prefix('\n').filter(|_| starts);
-            return self.words(first.unwrap_or(text));
+        if let Reading::Code(code) = &mut self.reading {
+            let first = text.strip_prefix('\n').filter(|_| code.text.is_empty());
+            return code.text.push_str(first.unwrap_or(text));
         }
         let before = &self.text.text;
         let mut after_space =
@@ -422,38 +446,31 @@ impl Builder {
     /// Ends the block before or after a tag, which in a cell or a section's title only starts a
     /// line, since those hold one text whatever it's made of. So does code.
     fn break_text(&mut self) {
-        if self.in_code {
-            let code = &self.code.last().expect("the code being read").text;
-            if !code.is_empty() && !code.ends_with('\n') {
-                self.words("\n");
-            }
-            return;
-        }
-        if !self.holds_text() {
-            return self.finish_text();
-        }
-        if !self.text.text.is_empty() && !self.text.text.ends_with('\n') {
-            self.text.push("\n", Style::default(), None);
+        let text = match &mut self.reading {
+            Reading::Blocks => return self.finish_text(),
+            Reading::Code(code) => &mut code.text,
+            Reading::Table { .. } | Reading::Summary => &mut self.text.text,
+        };
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
         }
     }
 
     /// Ends the block that the words since the last one make, if there are any.
     fn finish_text(&mut self) {
-        if self.in_code {
-            return self.end_code();
-        }
-        if self.table.is_some() {
-            return self.break_text();
-        }
-        if self.summary {
-            return self.end_summary();
-        }
-        let text = self.take_text();
-        if !text.is_empty() {
-            self.push(match self.heading {
-                Some(level) => Block::Heading(level, text),
-                None => Block::Paragraph(text),
-            });
+        match &self.reading {
+            Reading::Blocks => {
+                let text = self.take_text();
+                if !text.is_empty() {
+                    self.push(match self.heading {
+                        Some(level) => Block::Heading(level, text),
+                        None => Block::Paragraph(text),
+                    });
+                }
+            }
+            Reading::Code(_) => self.end_code(),
+            Reading::Table { .. } => self.break_text(),
+            Reading::Summary => self.end_summary(),
         }
     }
 
@@ -613,8 +630,7 @@ impl Builder {
 
     fn start_code(&mut self, language: Option<String>) {
         self.finish_text();
-        self.in_code = true;
-        self.code.push(Code {
+        self.reading = Reading::Code(Code {
             language,
             text: String::new(),
         });
@@ -622,28 +638,31 @@ impl Builder {
 
     /// Gives the code in a `<pre>` the language a tag names. Only a fence can suggest a change.
     fn name_code(&mut self, language: Option<String>) {
-        let code = self.code.last_mut().expect("the code being read");
-        if let Some(language) = language.filter(|language| language != "suggestion") {
+        if let Reading::Code(code) = &mut self.reading
+            && let Some(language) = language.filter(|language| language != "suggestion")
+        {
             code.language = Some(language);
         }
     }
 
     fn end_code(&mut self) {
-        self.in_code = false;
-        let code = self.code.last_mut().expect("the code being read");
+        let Reading::Code(mut code) = mem::take(&mut self.reading) else {
+            return;
+        };
         // A suggestion of one empty line isn't one of no lines.
         if !code.is_suggestion() {
             let text = code.text.trim_end_matches(['\n', '\r']);
             code.text.truncate(text.len());
         }
-        self.push(Block::Code(self.code.len() - 1));
+        self.push(Block::Code(self.code.len()));
+        self.code.push(code);
     }
 
     fn end_image(&mut self) {
         let Some((alt, source)) = self.image.take() else {
             return;
         };
-        if self.holds_text() || self.in_code {
+        if !matches!(self.reading, Reading::Blocks) {
             return self.words(&alt);
         }
         // What it links to, when that's something else.
@@ -656,12 +675,11 @@ impl Builder {
     }
 
     fn end_summary(&mut self) {
-        if mem::take(&mut self.summary) {
-            let title = self.take_text();
-            let top = self.layers.last_mut().expect("the document stays open");
-            if let Kind::Section { summary, .. } = &mut top.kind {
-                *summary = title;
-            }
+        self.reading = Reading::Blocks;
+        let title = self.take_text();
+        let top = self.layers.last_mut().expect("the document stays open");
+        if let Kind::Section { summary, .. } = &mut top.kind {
+            *summary = title;
         }
     }
 
