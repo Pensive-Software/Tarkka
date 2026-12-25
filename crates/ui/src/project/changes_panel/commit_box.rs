@@ -11,7 +11,7 @@ use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
-    project::{CommitStaged, Control},
+    project::{CommitStaged, Control, wording::Wording},
     shortcut::shortcut,
 };
 
@@ -90,19 +90,18 @@ impl ChangesPanel {
         let density = cx.density();
         let staged = changes.staged_count();
         let committing = self.worktree.is_running(Control::Commit, cx);
-        let rebasing = changes.rebasing();
-        let label = match staged {
-            _ if committing && rebasing.is_some() => "Continuing…".to_string(),
+        let unfinished = changes.in_progress.as_ref().map(Wording::of);
+        let label = match (unfinished, staged) {
+            (Some(wording), _) if committing => wording.finishing.to_string(),
+            (Some(wording), _) => wording.finish.to_string(),
             _ if committing && amending.is_some() => "Amending…".to_string(),
             _ if committing => "Committing…".to_string(),
-            _ if rebasing.is_some() => "Continue rebase".to_string(),
-            0 if amending.is_some() => "Amend message".to_string(),
-            1 if amending.is_some() => "Amend with 1 file".to_string(),
-            staged if amending.is_some() => format!("Amend with {staged} files"),
-            _ if changes.merging().is_some() => "Commit merge".to_string(),
-            0 => "Nothing staged".to_string(),
-            1 => "Commit 1 file".to_string(),
-            staged => format!("Commit {staged} files"),
+            (_, 0) if amending.is_some() => "Amend message".to_string(),
+            (_, 1) if amending.is_some() => "Amend with 1 file".to_string(),
+            (_, staged) if amending.is_some() => format!("Amend with {staged} files"),
+            (_, 0) => "Nothing staged".to_string(),
+            (_, 1) => "Commit 1 file".to_string(),
+            (_, staged) => format!("Commit {staged} files"),
         };
         let shown = self.notice_on(Control::Commit, cx).is_some();
         let ready = changes.offers_commit() || changes.can_finish();
@@ -130,7 +129,7 @@ impl ChangesPanel {
                     .border_color(colors.border_subtle)
                     .typeset(density.body)
                     // Continuing a rebase keeps the commit's own message, so there's none to type.
-                    .map(|message| match rebasing {
+                    .map(|message| match changes.rebasing() {
                         Some(rebasing) => message.text_color(colors.text_muted).child(
                             div()
                                 .h(density.body.line_height * *ROWS.start() as f32)

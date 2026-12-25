@@ -7,7 +7,11 @@ use model::InProgress;
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{ConflictScreen, Leave, ScreenEvent, finishing::Ending};
-use crate::{shortcut::shortcut, view_callback};
+use crate::{
+    project::wording::{Wording, title},
+    shortcut::shortcut,
+    view_callback,
+};
 
 impl ConflictScreen {
     pub fn title(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -52,22 +56,7 @@ impl ConflictScreen {
         let branch = head.and_then(|head| head.held().cloned());
         let branch = branch.unwrap_or_else(|| "HEAD".into());
         let doing = changes.in_progress.as_ref().map(|in_progress| {
-            let (icon, doing, from, to, onto) = match in_progress {
-                InProgress::Merge(merging) => (
-                    IconName::GitMerge,
-                    "Merging",
-                    merging.from.clone(),
-                    "into",
-                    branch,
-                ),
-                InProgress::Rebase(rebasing) => (
-                    IconName::GitCommitHorizontal,
-                    "Rebasing",
-                    branch,
-                    "onto",
-                    rebasing.onto.clone(),
-                ),
-            };
+            let [doing, from, to, onto] = title(in_progress, branch);
             let says = format!("{doing} {from} {to} {onto}");
             div()
                 .debug_selector(|| format!("conflict-title:{says}"))
@@ -77,7 +66,7 @@ impl ConflictScreen {
                 .items_center()
                 .gap_1p5()
                 .child(
-                    Icon::new(icon)
+                    Icon::new(Wording::of(in_progress).icon)
                         .size(IconSize::Medium)
                         .color(colors.diff_modified),
                 )

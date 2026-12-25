@@ -18,6 +18,7 @@ mod resolving;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod trust_wanted;
+mod wording;
 pub(crate) mod worktree_folder;
 
 use std::path::{Path, PathBuf};

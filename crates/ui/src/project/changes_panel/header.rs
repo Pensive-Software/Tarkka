@@ -10,7 +10,10 @@ use model::{Changes, InProgress, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
-use crate::{project::Control, view_callback, view_callback_with};
+use crate::{
+    project::{Control, wording::Wording},
+    view_callback, view_callback_with,
+};
 
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
 
@@ -225,25 +228,8 @@ impl ChangesPanel {
 pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
-    let (icon, doing, ready, name, stopped) = match unfinished {
-        InProgress::Merge(merging) => (
-            IconName::GitMerge,
-            "Merging",
-            "Ready to commit",
-            merging.from.clone(),
-            None,
-        ),
-        InProgress::Rebase(rebasing) => {
-            let title = rebasing.message.lines().next().unwrap_or_default();
-            (
-                IconName::GitCommitHorizontal,
-                "Rebasing onto",
-                "Ready to continue",
-                rebasing.onto.clone(),
-                Some(format!("{} · {title}", rebasing.place())),
-            )
-        }
-    };
+    let wording = Wording::of(unfinished);
+    let stopped = (wording.stopped).map(|[place, title]| format!("{place} · {title}"));
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
     let faded = |text: SharedString| FadeText::new(text, |colors| colors.surface_raised);
     div()
@@ -267,11 +253,11 @@ pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoEl
                 .gap_2()
                 .text_color(colors.diff_modified)
                 .child(
-                    Icon::new(icon)
+                    Icon::new(wording.icon)
                         .size(IconSize::Small)
                         .color(colors.diff_modified),
                 )
-                .child(doing)
+                .child(wording.doing)
                 .child(
                     div()
                         .id("left-to-finish")
@@ -281,7 +267,7 @@ pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoEl
                         .ml_auto()
                         .flex_none()
                         .text_color(colors.text_faint)
-                        .tooltip(text_tooltip(ready.into()))
+                        .tooltip(text_tooltip(wording.ready.into()))
                         .child(
                             Icon::new(IconName::Check)
                                 .size(IconSize::Small)
@@ -293,7 +279,7 @@ pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoEl
             under_the_name()
                 .font_family(theme.fonts.code.clone())
                 .text_color(colors.text_strong)
-                .child(faded(name)),
+                .child(faded(wording.name)),
         )
         .children(stopped.map(|stopped| {
             under_the_name()

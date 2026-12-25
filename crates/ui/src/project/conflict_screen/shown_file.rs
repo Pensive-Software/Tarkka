@@ -13,7 +13,7 @@ use super::{
     binary_file::BinaryFile,
     file::{ConflictFile, Left},
 };
-use crate::{editor::ConflictStep, view_callback};
+use crate::{editor::ConflictStep, project::wording::Wording, view_callback};
 
 /// How far a file's panes come in from on a step to another file, and how long they take.
 const TURN: Dp = dp(28.);
@@ -144,12 +144,13 @@ impl ConflictScreen {
                     .into_any_element()
             }
             Some(Load::Ready(Opened::Document(_))) if file.is_missing(cx) => {
-                let rebasing = self.worktree.changes(cx).rebasing().is_some();
-                let says = match file.is_settled(&self.worktree, cx) {
-                    true if rebasing => "Deleted in this commit",
-                    true => "Deleted in this merge",
-                    false => "Something outside Tarkka deleted this file.",
-                };
+                let changes = self.worktree.changes(cx);
+                let settled = file.is_settled(&self.worktree, cx);
+                let in_progress = changes.in_progress.as_ref().filter(|_| settled);
+                let says = in_progress
+                    .map_or("Something outside Tarkka deleted this file.", |it| {
+                        Wording::of(it).deleted
+                    });
                 div()
                     .debug_selector(|| format!("conflict-file:{says}"))
                     .p_6()
