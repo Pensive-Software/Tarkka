@@ -399,8 +399,8 @@ impl Projects {
     }
 
     /// Brings an upstream `worktree`'s branch has diverged from into it, by a merge or a rebase.
-    /// Stopping on conflicts isn't a failure: it's posted as a warning, and the changes then show
-    /// what's left to finish.
+    /// Stopping on conflicts isn't a failure, and the changes then show what's left to finish. A
+    /// rebase that does is posted as a warning. A merge is the caller's to show.
     pub fn pull_with(
         &mut self,
         worktree: &Path,
@@ -408,7 +408,7 @@ impl Projects {
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
         let stopped = move |merged: &Merged| {
-            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(how))
+            (how == Reconcile::Rebase && *merged == Merged::Conflicted).then(rebase_stopped)
         };
         self.write_work_saying(
             worktree,
@@ -426,9 +426,7 @@ impl Projects {
         worktree: &Path,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        let stopped = |merged: &Merged| {
-            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(Reconcile::Rebase))
-        };
+        let stopped = |merged: &Merged| (*merged == Merged::Conflicted).then(rebase_stopped);
         let work = GitWork::ContinueRebase;
         self.write_work_saying(worktree, work, stopped, cx, |git, worktree, trust| {
             git.continue_rebase(worktree, trust)
@@ -683,23 +681,13 @@ impl Projects {
     }
 }
 
-/// The warning that a pull stopped on conflicts, with a merge or a rebase left to finish.
-pub fn stopped_on_conflicts(how: Reconcile) -> Notice {
-    let (title, detail) = match how {
-        Reconcile::Merge => (
-            "Merge stopped on conflicts",
-            "Settle each file's conflicts, then commit the merge",
-        ),
-        Reconcile::Rebase => (
-            "Rebase stopped on conflicts",
-            "Settle each file's conflicts, then continue",
-        ),
-    };
+/// The warning that a rebase stopped on conflicts, with the rest of it left to do.
+fn rebase_stopped() -> Notice {
     Notice {
         severity: Severity::Warning,
         origin: Origin::Git,
-        title: title.into(),
-        detail: Some(detail.into()),
+        title: "Rebase stopped on conflicts".into(),
+        detail: Some("Settle each file's conflicts, then continue".into()),
     }
 }
 

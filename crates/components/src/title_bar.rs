@@ -78,6 +78,7 @@ pub struct TitleBar {
     activity: Option<AnyElement>,
     terminal: Option<AnyElement>,
     run: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     settings_open: bool,
 }
 
@@ -109,6 +110,7 @@ impl TitleBar {
             activity: None,
             terminal: None,
             run: None,
+            trailing: None,
             settings_open: false,
         }
     }
@@ -200,6 +202,12 @@ impl TitleBar {
     /// The Run button, between the badge and the window controls.
     pub fn run(mut self, run: impl IntoElement) -> Self {
         self.run = Some(run.into_any_element());
+        self
+    }
+
+    /// What a screen that isn't a project shows where Run stands on one.
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
         self
     }
 }
@@ -494,6 +502,7 @@ impl RenderOnce for TitleBar {
                     .children(badge)
                     .children(self.terminal)
                     .children(self.run)
+                    .children(self.trailing)
                     .children(controls),
             )
     }

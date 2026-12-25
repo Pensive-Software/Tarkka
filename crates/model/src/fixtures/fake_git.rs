@@ -171,6 +171,19 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Has the worktree at `root` follow `upstream`, which has a commit it lacks, so pulling brings
+    /// in what merging that branch does.
+    pub fn fall_behind(&self, root: &Path, upstream: &str) {
+        self.in_worktree(root, |state| {
+            state.upstream = Some(Upstream {
+                remote: upstream.to_owned().into(),
+                behind: 1,
+            });
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Takes the file at `path` off the disk and leaves the index alone, as another program does.
     pub fn lose_file(&self, root: &Path, path: &str) {
         self.in_worktree(root, |state| Ok(state.disk.remove(Path::new(path))))
@@ -844,7 +857,11 @@ impl GitBackend for FakeGit {
                 bail!("the branch has no upstream to pull from");
             };
             upstream.behind = 0;
-            Ok(Merged::Done)
+            let branch = upstream.remote.clone();
+            match how {
+                Reconcile::Merge => state.merge(&branch),
+                Reconcile::Rebase => Ok(Merged::Done),
+            }
         })
     }
 

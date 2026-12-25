@@ -108,6 +108,8 @@ pub(crate) struct ChangesPanel {
     copied: Option<Task<()>>,
 
     message: Entity<TextInput>,
+    /// What was typed there when a merge stopped, which is for another commit.
+    typed_before_merge: SharedString,
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
     /// The warning about changing a pushed commit, while it waits for an answer.
@@ -184,6 +186,7 @@ impl ChangesPanel {
             message,
             amending: None,
             warning: Popover::default(),
+            typed_before_merge: SharedString::default(),
             abort_armed: false,
             pull_menu: false,
             pull_menu_highlighted: None,

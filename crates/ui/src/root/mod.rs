@@ -1004,7 +1004,11 @@ impl Tarkka {
             .conflict_screen()
             .filter(|_| !settings_open);
         if let Some(screen) = resolving.cloned() {
-            return title_bar.location(screen.update(cx, |screen, cx| screen.title(window, cx)));
+            return screen.update(cx, |screen, cx| {
+                title_bar
+                    .location(screen.title(window, cx))
+                    .trailing(screen.abort_button(cx))
+            });
         }
         let restricted =
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();

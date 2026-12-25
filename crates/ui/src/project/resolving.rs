@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use gpui::{Context, Entity, Focusable, Subscription, Window, prelude::*};
 
 use super::{
-    ProjectView, TrustWanted,
-    conflict_screen::{ConflictScreen, Left},
+    Panel, ProjectView, TrustWanted,
+    conflict_screen::{ConflictScreen, ScreenEvent},
 };
 
 /// The screen of the merge left to finish, once it's been opened.
@@ -39,24 +39,24 @@ impl ProjectView {
         let worktree = self.worktree.clone();
         let resolving = self.resolving.get_or_insert_with(|| {
             let screen = cx.new(|cx| ConflictScreen::new(worktree, window, cx));
-            let left = cx.subscribe_in(&screen, window, |this, _, _: &Left, window, cx| {
-                this.leave_conflicts(cx);
-                window.focus(&this.focus_handle, cx);
-            });
+            let happened = cx.subscribe_in(&screen, window, Self::follow_screen);
             let trust = cx.subscribe(&screen, |_, _, wanted: &TrustWanted, cx| {
                 cx.emit(wanted.clone())
             });
             Resolving {
                 screen,
                 open: false,
-                _subscriptions: [left, trust],
+                _subscriptions: [happened, trust],
             }
         });
         resolving.open = true;
         let screen = resolving.screen.clone();
         screen.update(cx, |screen, cx| screen.open(path.as_deref(), cx));
         (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
-        window.focus(&screen.focus_handle(cx), cx);
+        // It can open by itself, while the palette or Settings has the keyboard over the project.
+        if self.focus_handle.contains_focused(window, cx) {
+            window.focus(&screen.focus_handle(cx), cx);
+        }
         cx.notify();
     }
 
@@ -68,11 +68,37 @@ impl ProjectView {
         }
     }
 
-    /// Lets the screen go once its merge has ended.
-    pub(super) fn follow_merge(&mut self, cx: &mut Context<Self>) {
-        if self.resolving.is_some() && self.worktree.changes(cx).merging().is_none() {
-            self.resolving = None;
-            cx.notify();
+    fn follow_screen(
+        &mut self,
+        _: &Entity<ConflictScreen>,
+        event: &ScreenEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ScreenEvent::Left => {
+                self.show_panel(Panel::Changes, cx);
+                window.focus(&self.focus_handle, cx);
+            }
+            ScreenEvent::CommitWanted => {
+                (self.changes_panel).update(cx, |panel, cx| panel.commit_merge(cx))
+            }
+            ScreenEvent::AbortWanted => self.abort(cx),
         }
+    }
+
+    /// Lets the screen go once its merge has ended, and shows Changes where it was.
+    pub(super) fn follow_merge(&mut self, cx: &mut Context<Self>) {
+        if self.worktree.changes(cx).merging().is_some() {
+            return;
+        }
+        let Some(resolving) = self.resolving.take() else {
+            return;
+        };
+        (resolving.screen).update(cx, |screen, cx| screen.merge_ended(cx));
+        if resolving.open {
+            self.show_panel(Panel::Changes, cx);
+        }
+        cx.notify();
     }
 }
