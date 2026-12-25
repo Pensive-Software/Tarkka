@@ -779,7 +779,8 @@ impl Editor {
     }
 
     /// Gives a side of the `conflict`th conflict that shows its answer, or takes back the one it
-    /// has, with what [`ACCEPTS_ONE`] adds. Settling a conflict, and bringing a settled one back, is one undo step.
+    /// has, with what [`ACCEPTS_ONE`] adds. Settling a conflict, and bringing a settled one back,
+    /// is one undo step.
     pub(crate) fn answer(
         &mut self,
         conflict: usize,
