@@ -18,10 +18,12 @@ pub struct ListRow {
     id: ElementId,
     depth: usize,
     guides: bool,
+    narrow: bool,
     disclosure: Option<Disclosure>,
     leading: Option<AnyElement>,
     label: SharedString,
     field: Option<Field>,
+    detail: Option<SharedString>,
     label_color: Option<ColorRole>,
     muted: bool,
     dimmed: bool,
@@ -61,10 +63,12 @@ impl ListRow {
             id: id.into(),
             depth: 0,
             guides: true,
+            narrow: false,
             disclosure: None,
             leading: None,
             label: label.into(),
             field: None,
+            detail: None,
             label_color: None,
             muted: false,
             dimmed: false,
@@ -104,6 +108,12 @@ impl ListRow {
         self
     }
 
+    /// Steps each level in by less and brightens the guides, for a list in a narrow sidebar.
+    pub fn narrow(mut self) -> Self {
+        self.narrow = true;
+        self
+    }
+
     /// An arrow before the leading mark, pointing down when `open`.
     pub fn disclosure(mut self, open: bool) -> Self {
         self.disclosure = Some(Disclosure::Arrow { open });
@@ -129,6 +139,12 @@ impl ListRow {
             field: field.into_any_element(),
             tone,
         });
+        self
+    }
+
+    /// Said after the label in faint text, such as the folder a file is in.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
         self
     }
 
@@ -229,8 +245,12 @@ impl RenderOnce for ListRow {
             None if self.muted => colors.text_muted,
             None => colors.text,
         };
+        let (level, guide) = match self.narrow {
+            true => (step - dp(4.), colors.control_outline),
+            false => (step, colors.border_subtle),
+        };
         let slots = usize::from(self.disclosure.is_some()) + usize::from(self.leading.is_some());
-        let label_start = step * (self.depth + slots) as f32;
+        let label_start = level * self.depth as f32 + step * slots as f32;
         let slot = || div().flex().flex_none().items_center().w(step);
 
         let named = self.label.clone();
@@ -259,16 +279,16 @@ impl RenderOnce for ListRow {
                     .relative()
                     .flex_none()
                     .self_stretch()
-                    .w(step * self.depth as f32)
+                    .w(level * self.depth as f32)
                     .when(self.guides, |indent| {
-                        indent.children((0..self.depth).map(|level| {
+                        indent.children((0..self.depth).map(|nth| {
                             div()
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
-                                .left(step * level as f32 + mark / 2.)
+                                .left(level * nth as f32 + mark / 2.)
                                 .w(HAIRLINE)
-                                .bg(colors.border_subtle)
+                                .bg(guide)
                         }))
                     }),
             )
@@ -337,14 +357,21 @@ impl RenderOnce for ListRow {
                                 .text_color(colors.text_strong)
                                 .child(field),
                         ),
-                        None => label.child(FadeText::new(
-                            self.label,
-                            match (selected, hovered) {
+                        None => {
+                            let end = self.label.len();
+                            let text: SharedString = match self.detail {
+                                Some(detail) => format!("{}  {detail}", self.label).into(),
+                                None => self.label,
+                            };
+                            let detail = (end < text.len())
+                                .then(|| (end..text.len(), colors.faint_text(selected).into()));
+                            let background: ColorRole = match (selected, hovered) {
                                 (true, _) => |colors| colors.surface_selected,
                                 (false, true) => |colors| colors.surface_hover,
                                 (false, false) => |colors| colors.surface_panel,
-                            },
-                        )),
+                            };
+                            label.child(FadeText::new(text, background).highlights(detail))
+                        }
                     }),
             )
             .children(

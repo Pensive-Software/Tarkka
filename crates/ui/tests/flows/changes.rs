@@ -9,7 +9,10 @@ use model::{
     fixtures::{self, FailingRead, FakeGit, HARBOR, TARKKA, TARKKA_ROOT},
 };
 
-use crate::driver::{App, Key};
+use crate::driver::{App, Key, Window};
+
+/// How many steps the page of the tarkka sample's uncommitted changes has.
+const CHANGES: usize = 11;
 
 /// Stash, Pull and Pop show while nothing is conflicted, and leave once a conflict is, as after a
 /// stash that popped with conflicts, since Git refuses each of them then.
@@ -172,7 +175,7 @@ fn the_file_layout_picked_in_one_window_shows_in_every_other(cx: &mut TestAppCon
     let mut harbor = app.open_changes(HARBOR);
     assert!(!harbor.shows("row:src/gui"));
     tarkka.click("segment:Tree");
-    assert!(tarkka.shows("row:crates"));
+    assert!(tarkka.shows("row:theme/src"));
     assert!(harbor.shows("selected:Tree"));
     assert!(harbor.shows("row:src/gui"));
 }
@@ -188,4 +191,46 @@ fn the_file_layout_a_project_sets_changes_for_that_project_alone(cx: &mut TestAp
     tarkka.click("segment:Tree");
     assert!(tarkka.shows("selected:Tree"));
     assert!(harbor.shows("selected:Flat"));
+}
+
+#[gpui::test]
+fn only_the_folders_down_to_the_file_being_read_stay_open(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.click("segment:Tree");
+    assert!(window.shows("row-selected:palette.rs"));
+    assert!(!window.shows("row:colors.rs"));
+
+    window.click("row:theme/src");
+    assert!(window.shows("row:palette.rs"), "opening one closed another");
+    window.click("row:colors.rs");
+    assert!(window.shows("row-selected:colors.rs"));
+    assert!(!window.shows("row:palette.rs"));
+
+    window.click("row:theme/src");
+    assert!(!window.shows("row:colors.rs"));
+    assert!(window.shows("row-selected:theme/src"));
+}
+
+#[gpui::test]
+fn the_list_follows_the_file_being_read_in_a_short_window(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.resize(1000., 400.);
+    let in_view = |window: &mut Window, row: &str| {
+        let row = window.bounds(row);
+        let (header, message) = (window.bounds("Push"), window.bounds("commit-message:"));
+        row.top() >= header.bottom() && row.bottom() <= message.top()
+    };
+    assert!(!window.shows("row:design.md"));
+    let step = |window: &mut Window, key| {
+        window.press(key);
+        window.wait(Duration::from_millis(400));
+    };
+    for _ in 0..CHANGES {
+        step(&mut window, Key::StepForward);
+    }
+    assert!(in_view(&mut window, "row-selected:design.md"));
+    for _ in 0..CHANGES {
+        step(&mut window, Key::StepBack);
+    }
+    assert!(in_view(&mut window, "row-selected:palette.rs"));
 }

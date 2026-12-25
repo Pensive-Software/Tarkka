@@ -20,24 +20,29 @@ mod undo_line;
 
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     path::PathBuf,
 };
 
-use components::PanelMessage;
+use components::{PanelMessage, after_layout};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{Claim, FileKey, Load};
+use model::{Claim, FileKey, Load, Source};
 use settings::Settings;
 use theme::ActiveTheme;
 
 pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
-use self::{menu::ChangesMenu, timeline::Timeline};
+use self::{files::index_in, menu::ChangesMenu, timeline::Timeline};
 use super::{Control, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
-    control_notice::ControlNotice, editor::Mode, popover::Popover, text_input::TextInput,
+    changed_files::{FileLayout, Toggled, outline},
+    control_notice::ControlNotice,
+    editor::Mode,
+    popover::Popover,
+    text_input::TextInput,
     view_callback,
 };
 
@@ -78,6 +83,8 @@ pub(crate) struct ChangesPanel {
 
     /// The file the main view shows, which the view tells it whenever it changes.
     selected: Option<FileKey>,
+    /// The folders opened or closed by hand in each list.
+    toggled: HashMap<Source, Toggled>,
 
     uncommitted_open: bool,
     /// Shows every earlier commit read, rather than the first few.
@@ -156,6 +163,7 @@ impl ChangesPanel {
             notice,
             focus_handle,
             selected: None,
+            toggled: HashMap::new(),
             uncommitted_open: true,
             earlier_expanded: false,
             open_commit: None,
@@ -181,7 +189,17 @@ impl ChangesPanel {
     }
 
     pub(super) fn set_selected(&mut self, selected: Option<FileKey>, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        for (source, toggled) in &mut self.toggled {
+            let files = changes.files(source);
+            let paths = files.iter().map(|file| file.path.as_path());
+            let entries = outline::entries(FileLayout::Tree, paths);
+            let [from, to] =
+                [&self.selected, &selected].map(|key| index_in(source, files, key.as_ref()));
+            outline::moved(&entries, from, to, toggled);
+        }
         self.selected = selected;
+        self.timeline.follow = true;
         cx.notify();
     }
 
@@ -225,6 +243,14 @@ impl Render for ChangesPanel {
         self.claiming.set(window.is_window_active());
         let changes = self.worktree.changes(cx);
         self.update_timeline(&changes, window, cx);
+        if std::mem::take(&mut self.timeline.follow) {
+            // Once the rows that are new have been measured.
+            let this = cx.weak_entity();
+            after_layout(window, move |window, cx| {
+                this.update(cx, |this, cx| this.follow_reading(window, cx))
+                    .ok();
+            });
+        }
         let colors = &cx.theme().colors;
         div()
             .flex()

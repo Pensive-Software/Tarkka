@@ -16,7 +16,6 @@ mod measure;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod moving;
-mod outline;
 mod page;
 mod page_file;
 mod paging;

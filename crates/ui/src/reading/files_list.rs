@@ -9,12 +9,13 @@ use gpui::{AnyElement, Bounds, Context, Div, ElementId, Pixels, Task, Window, di
 use model::FileStatus;
 use theme::{ActiveTheme, Typeset};
 
-use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
-    outline::{self, Entry, Folder, Toggled},
-};
+use super::{FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds};
 use crate::{
-    clear_after, file_icon::file_icon, search_field::search_field, shortcut::shortcut,
+    changed_files::{Entry, FileLayout, Folder, Toggled, outline},
+    clear_after,
+    file_icon::file_icon,
+    search_field::search_field,
+    shortcut::shortcut,
     view_callback,
 };
 
@@ -55,7 +56,7 @@ pub(super) struct FilesList {
 impl FilesList {
     pub fn new(paths: &[PathBuf]) -> Self {
         Self {
-            entries: outline::entries(paths),
+            entries: outline::entries(FileLayout::Tree, paths.iter().map(PathBuf::as_path)),
             toggled: Toggled::new(),
             scroll: SmoothScroll::new(),
             bounds: Rc::default(),
@@ -70,7 +71,7 @@ impl FilesList {
 
     /// Keeps the folders that were opened or closed as they are.
     pub fn set_files(&mut self, paths: &[PathBuf]) {
-        self.entries = outline::entries(paths);
+        self.entries = outline::entries(FileLayout::Tree, paths.iter().map(PathBuf::as_path));
         self.slide = None;
     }
 
@@ -79,7 +80,7 @@ impl FilesList {
         if from == to {
             return;
         }
-        outline::moved(&self.entries, from, to, &mut self.toggled);
+        outline::moved(&self.entries, Some(from), Some(to), &mut self.toggled);
         self.moves += 1;
         self.follow = true;
         self.slide = self.at.map(|from| Slide {
@@ -128,8 +129,7 @@ impl ReadingView {
     }
 
     fn is_open(&self, folder: &Folder) -> bool {
-        let reading = self.current_file();
-        outline::is_open(folder, reading, &self.list.toggled)
+        folder.is_open(Some(self.current_file()), &self.list.toggled)
     }
 
     pub(super) fn files_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -310,7 +310,7 @@ impl ReadingView {
     fn entry_row(&self, entry: usize, cx: &mut Context<Self>) -> FileNavRow {
         let reading = self.current_file();
         match &self.list.entries[entry] {
-            Entry::File { index, depth } => self.file_row(*index, cx).depth(*depth),
+            Entry::File { index, depth, .. } => self.file_row(*index, cx).depth(*depth),
             Entry::Folder(folder) => {
                 let open = self.is_open(folder);
                 let files = folder.files.clone();
