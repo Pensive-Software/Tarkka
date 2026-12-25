@@ -1,6 +1,7 @@
 //! Markdown as blocks of styled text, for a view to draw. Independent of GPUI.
 
 mod brief;
+mod emoji;
 mod html;
 mod links;
 mod parse;
@@ -18,8 +19,8 @@ pub struct Document {
 }
 
 impl Document {
-    /// Reads a comment or a description as GitHub does: a line break stays one, and `#12` is a
-    /// link.
+    /// Reads a comment or a description as GitHub does: a line break stays one, `#12` is a link and
+    /// `:tada:` is an emoji.
     pub fn comment(markdown: &str) -> Self {
         parse::parse(markdown, true)
     }

@@ -147,6 +147,43 @@ fn constants_and_numbers_take_their_own_roles() {
             ],
         ),
         ("ferry.ron", "(decks: 12)\n", &[("12", TokenRole::Number)]),
+        (
+            "Vault.sol",
+            "import {ERC721} from \"./ERC721.sol\";\n\
+             uint256 constant Q96 = 2 ** 96;\n\
+             contract WETH9 is ERC20, EIP712 {\n\
+                 uint256 constant MAX_UINT256 = 1;\n\
+                 error E404();\n\
+                 constructor() ERC1155(KEY_1) {}\n\
+                 function PERMIT2(uint256 A1) external returns (IERC4626) {\n\
+                     if (A1 > LIMIT_64) revert E405();\n\
+                     emit LOG4(FEE_2.mul(CAP3));\n\
+                     return IERC165(ERC777.owner(Pool({ID6: B7})));\n\
+                 }\n\
+             }\n",
+            &[
+                ("ERC721", TokenRole::Variable),
+                ("Q96", TokenRole::Constant),
+                ("WETH9", TokenRole::Type),
+                ("ERC20", TokenRole::Type),
+                ("EIP712", TokenRole::Type),
+                ("MAX_UINT256", TokenRole::Constant),
+                ("E404", TokenRole::Type),
+                ("ERC1155", TokenRole::Function),
+                ("KEY_1", TokenRole::Constant),
+                ("PERMIT2", TokenRole::Function),
+                ("A1", TokenRole::Parameter),
+                ("IERC4626", TokenRole::Type),
+                ("LIMIT_64", TokenRole::Constant),
+                ("E405", TokenRole::Type),
+                ("LOG4", TokenRole::Type),
+                ("FEE_2", TokenRole::Constant),
+                ("CAP3", TokenRole::Constant),
+                ("IERC165", TokenRole::Function),
+                ("ERC777", TokenRole::Variable),
+                ("B7", TokenRole::Constant),
+            ],
+        ),
     ] {
         let input = snapshot(source);
         let spans = SyntaxState::default()

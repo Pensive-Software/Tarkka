@@ -75,7 +75,8 @@ impl MainView {
                 title: changes.commit(sha)?.title.to_string(),
             },
         };
-        let page = cx.new(|cx| ReadingView::still_reading(subject, cx).listed_beside());
+        let projects = self.worktree.projects.clone();
+        let page = cx.new(|cx| ReadingView::still_reading(subject, projects, cx).listed_beside());
         let of = source.clone();
         cx.subscribe(&page, move |this, page, event: &ReadingEvent, cx| {
             this.follow_page(&of, &page, event, cx)
