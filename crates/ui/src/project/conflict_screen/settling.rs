@@ -146,6 +146,21 @@ impl ConflictScreen {
         });
     }
 
+    /// Stages the settled file at `path` again once more of it is saved, so the merge takes the
+    /// file as it shows.
+    pub(super) fn stage_again(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(file) = self.files.iter().find(|file| file.path == path) else {
+            return;
+        };
+        let kept = !file.editor.read(cx).deletes_file();
+        if kept && file.is_settled(&self.worktree, cx) && self.worktree.trusted(cx) {
+            let worktree = self.worktree.path.clone();
+            self.worktree.projects.update(cx, |projects, cx| {
+                projects.mark_resolved(&worktree, path, cx)
+            });
+        }
+    }
+
     fn document_at(&self, path: &Path, cx: &Context<Self>) -> Option<Entity<Document>> {
         let file = self.files.iter().find(|file| file.path == path)?;
         file.editor.read(cx).document().cloned()

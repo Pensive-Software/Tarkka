@@ -8,6 +8,9 @@ use model::{
 
 use crate::driver::{App, Area, Key, Window};
 
+/// The files merging laptop stops on.
+const STOPPED_ON: [&str; 3] = [".gitconfig", ".tmux.conf", ".wezterm.lua"];
+
 /// The dotfiles with laptop merging into main, stopped on two conflicts in .gitconfig, one in
 /// .tmux.conf and a .wezterm.lua that laptop deleted, showing the Changes panel.
 fn merging(cx: &mut TestAppContext) -> (App, Window) {
@@ -42,6 +45,32 @@ fn is_conflicted(app: &App, file: &str) -> bool {
     let changes = app.changes(DOTFILES_ROOT);
     let file = changes.file(Path::new(file));
     file.is_some_and(FileChange::is_conflicted)
+}
+
+/// Settles all three files, which leaves the last of them showing.
+fn settle_all(window: &mut Window) {
+    window.click("row:.gitconfig");
+    accept_both(window, 0);
+    accept_both(window, 1);
+    window.click("row:.tmux.conf");
+    accept_both(window, 0);
+    window.click("row:.wezterm.lua");
+    window.click("accept:answer-0-theirs");
+}
+
+/// Whether the merge ended with every file it stopped on in its commit.
+fn is_committed(app: &App) -> bool {
+    let changes = app.changes(DOTFILES_ROOT);
+    let left = |file| changes.file(Path::new(file)).is_some();
+    changes.in_progress.is_none() && !STOPPED_ON.into_iter().any(left)
+}
+
+/// Types `text` at the top of the result.
+fn type_in_result(window: &mut Window, text: &str) {
+    window.press(Key::GoToLine);
+    window.type_text("1");
+    window.press(Key::Confirm);
+    window.type_text(text);
 }
 
 /// Clicks the ring that stages `file`, in the Changes panel.
@@ -229,7 +258,7 @@ fn no_ring_stages_or_unstages_a_file_the_merge_stopped_on(cx: &mut TestAppContex
     window.press(Key::Dismiss);
     window.click("ring:stage-all");
     window.click("ring:stage-all");
-    let conflicted = [".gitconfig", ".tmux.conf", ".wezterm.lua"].map(|it| is_conflicted(&app, it));
+    let conflicted = STOPPED_ON.map(|it| is_conflicted(&app, it));
     assert_eq!(conflicted, [true, false, true]);
     let changes = app.changes(DOTFILES_ROOT);
     let settled = changes.file(Path::new(".tmux.conf")).unwrap();
@@ -350,4 +379,158 @@ fn keeping_a_file_thats_gone_from_the_disk_brings_it_back(cx: &mut TestAppContex
     window.click("accept:answer-0-ours");
     assert!(!is_conflicted(&app, ".wezterm.lua"));
     assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), kept);
+}
+
+#[gpui::test]
+fn a_pull_that_stops_opens_the_screen(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    git.fall_behind(Path::new(DOTFILES_ROOT), LAPTOP);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("Pull");
+    window.click("menu-item:Merge 1 commit from laptop in");
+    assert!(is_open(&mut window));
+    assert!(window.shows("editor:.gitconfig"));
+    assert!(window.focus_is_in(Area::ConflictScreen));
+}
+
+/// It opens by itself, so it can come while the palette is typed in.
+#[gpui::test]
+fn the_screen_opening_leaves_the_palette_the_keyboard(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    git.fall_behind(Path::new(DOTFILES_ROOT), LAPTOP);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("Pull");
+    app.before_git_answers(|| {
+        window.click("menu-item:Merge 1 commit from laptop in");
+        window.press(Key::OpenPalette);
+    });
+    assert!(is_open(&mut window));
+    window.press(Key::Dismiss);
+    assert!(window.focus_is_in(Area::ConflictScreen));
+}
+
+#[gpui::test]
+fn the_last_step_commits_the_merge_but_never_on_space(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    settle_all(&mut window);
+    assert!(window.shows("next:Commit merge"));
+    window.press(Key::StepForward);
+    assert!(app.changes(DOTFILES_ROOT).merging().is_some());
+
+    window.press(Key::Commit);
+    let changes = app.changes(DOTFILES_ROOT);
+    assert_eq!(changes.commits[0].title, "Merge branch 'laptop'");
+    assert!(is_committed(&app));
+    assert!(!is_open(&mut window));
+    assert!(window.shows("button:Committed"));
+    assert!(window.focus_is_in(Area::Project));
+}
+
+/// The box doesn't show on the screen, so nobody would see it go in the merge.
+#[gpui::test]
+fn a_message_typed_before_the_merge_isnt_the_merges(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("input:Commit message");
+    window.type_text("Speed up the prompt");
+    window.pick_in_palette("merge into");
+    window.type_text(LAPTOP);
+    window.press(Key::Confirm);
+    settle_all(&mut window);
+    window.click("next:Commit merge");
+    let changes = app.changes(DOTFILES_ROOT);
+    assert_eq!(changes.commits[0].title, "Merge branch 'laptop'");
+    assert!(window.shows("commit-message:Speed up the prompt"));
+}
+
+#[gpui::test]
+fn a_message_typed_for_the_merge_is_the_merges(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    window.click("input:Commit message");
+    window.type_text("Bring the laptop's settings over");
+    settle_all(&mut window);
+    window.click("next:Commit merge");
+    let changes = app.changes(DOTFILES_ROOT);
+    assert_eq!(changes.commits[0].title, "Bring the laptop's settings over");
+    assert!(window.shows("commit-message:"));
+}
+
+#[gpui::test]
+fn whats_typed_after_a_file_settled_is_in_the_merge(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    settle_all(&mut window);
+    window.click("row:.gitconfig");
+    type_in_result(&mut window, "# saved here\n");
+    window.deactivate();
+    window.activate();
+    let changes = app.changes(DOTFILES_ROOT);
+    let saved = changes.file(Path::new(".gitconfig")).unwrap();
+    assert_eq!(saved.staging(), Staging::Staged);
+
+    app.user_settings("editor.save = \"manual\"\n");
+    window.click("row:.tmux.conf");
+    type_in_result(&mut window, "# saved by the commit\n");
+    window.press(Key::Commit);
+    assert!(is_committed(&app));
+    assert!(
+        app.file(DOTFILES_ROOT, ".tmux.conf")
+            .starts_with("# saved by the commit")
+    );
+}
+
+#[gpui::test]
+fn a_file_that_cant_be_saved_stops_the_commit(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    app.user_settings("editor.save = \"manual\"\n");
+    settle_all(&mut window);
+    window.click("row:.tmux.conf");
+    type_in_result(&mut window, "# more\n");
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
+    window.click("next:Commit merge");
+    assert!(app.changes(DOTFILES_ROOT).merging().is_some());
+    assert!(window.shows("next:Commit merge"), "it never came back");
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.click("next:Commit merge");
+    assert!(app.changes(DOTFILES_ROOT).merging().is_none());
+}
+
+#[gpui::test]
+fn abort_asks_and_esc_takes_the_question_back_before_it_leaves(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    window.click("confirm:Abort merge");
+    assert!(window.shows("confirm:Abort merge?"));
+    window.press(Key::Dismiss);
+    assert!(window.shows("confirm:Abort merge"));
+    window.click("accept:answer-0-ours");
+    window.click("confirm:Abort merge");
+    assert!(window.shows("confirm:Abort and lose your answers?"));
+
+    window.click("confirm:Abort and lose your answers?");
+    assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+    assert!(!is_open(&mut window));
+    assert!(window.shows("confirm:Aborted"));
+    assert!(window.focus_is_in(Area::Project));
+}
+
+/// Its tab has the same text, with the answers in it.
+#[gpui::test]
+fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(DOTFILES, ".gitconfig");
+    let before = app.file(DOTFILES_ROOT, ".gitconfig");
+    window.pick_in_palette("merge into");
+    window.type_text(LAPTOP);
+    window.press(Key::Confirm);
+    // One of two, before auto-save's delay passes.
+    accept_both(&mut window, 0);
+    window.click("confirm:Abort merge");
+    window.click("confirm:Abort and lose your answers?");
+    assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+
+    window.deactivate();
+    window.activate();
+    assert_eq!(app.file(DOTFILES_ROOT, ".gitconfig"), before);
+    assert!(!window.shows("toast"));
 }

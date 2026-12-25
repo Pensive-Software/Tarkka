@@ -5,6 +5,7 @@
 
 mod file;
 mod files_list;
+mod finishing;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod settling;
@@ -22,17 +23,18 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window,
     actions, div, prelude::*,
 };
-use model::{Load, WorktreeState};
+use model::WorktreeState;
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
 pub(super) use self::mocks::mocks;
 use self::{
     file::ConflictFile,
+    finishing::Ending,
     settling::GivenAnswer,
     stops::{Stop, Stops},
 };
-use super::{TrustWanted, shown_worktree::ShownWorktree};
+use super::{CommitStaged, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
     editor::{ConflictStep, ConflictsPassed, Editor},
     key_binding,
@@ -54,11 +56,19 @@ pub(super) fn bind_keys(cx: &mut App) {
         key_binding("shift-space", StepBack, Some(&stepping), cx),
         key_binding("secondary-z", TakeBack, Some(&stepping), cx),
         key_binding("escape", Leave, Some(CONTEXT), cx),
+        key_binding("secondary-enter", CommitStaged, Some(CONTEXT), cx),
     ]);
 }
 
-/// The user went back to the project, with the merge as they left it.
-pub(super) struct Left;
+/// What the user asked for that the project does.
+pub(super) enum ScreenEvent {
+    /// To go back to the project, with the merge as they left it.
+    Left,
+    /// To commit the merge, with every file settled and saved.
+    CommitWanted,
+    /// To abort the merge.
+    AbortWanted,
+}
 
 pub(crate) struct ConflictScreen {
     worktree: ShownWorktree,
@@ -74,12 +84,13 @@ pub(crate) struct ConflictScreen {
     reading: Option<Task<()>>,
     /// The answers that stand, in the order they were given.
     given: Vec<GivenAnswer>,
+    ending: Ending,
     focus_handle: FocusHandle,
     _editors: Vec<Subscription>,
-    _worktree: Subscription,
+    _followed: [Subscription; 2],
 }
 
-impl EventEmitter<Left> for ConflictScreen {}
+impl EventEmitter<ScreenEvent> for ConflictScreen {}
 
 impl EventEmitter<TrustWanted> for ConflictScreen {}
 
@@ -92,7 +103,10 @@ impl Focusable for ConflictScreen {
 impl ConflictScreen {
     /// The screen of the merge left to finish in `worktree`, on the first file it has left.
     pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let followed = cx.observe_in(&worktree.state, window, Self::follow_worktree);
+        let followed = [
+            cx.observe_in(&worktree.state, window, Self::follow_worktree),
+            cx.observe(&worktree.projects, |_, _, cx| cx.notify()),
+        ];
         let mut screen = Self {
             worktree,
             files: Vec::new(),
@@ -101,9 +115,10 @@ impl ConflictScreen {
             arriving: true,
             reading: None,
             given: Vec::new(),
+            ending: Ending::default(),
             focus_handle: cx.focus_handle(),
             _editors: Vec::new(),
-            _worktree: followed,
+            _followed: followed,
         };
         screen.list_files(window, cx);
         screen
@@ -210,8 +225,9 @@ impl ConflictScreen {
 
     /// Whether the shown file has been read.
     fn is_read(&self) -> bool {
-        let shown = self.files.get(self.shown);
-        shown.is_some_and(|file| !matches!(file.opened, None | Some(Load::Loading)))
+        self.files
+            .get(self.shown)
+            .is_some_and(ConflictFile::is_read)
     }
 
     fn mark(&mut self, stop: Stop, cx: &mut Context<Self>) {
@@ -254,14 +270,11 @@ impl ConflictScreen {
     }
 
     /// Steps to the conflict to answer next, or back to the one before. With none left to answer,
-    /// a step forward goes back to the project, where the merge is committed.
+    /// a step forward goes nowhere, so Space held down never commits.
     fn step(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let (stops, at) = (self.stops(cx), self.at(cx));
         let to = match step {
-            ConflictStep::Next => match stops.after(at) {
-                None => return cx.emit(Left),
-                to => to,
-            },
+            ConflictStep::Next => stops.after(at),
             ConflictStep::Previous => stops.before(at),
         };
         if let Some(to) = to.filter(|to| *to != at) {
@@ -284,11 +297,15 @@ impl ConflictScreen {
         self.step(ConflictStep::Previous, cx);
     }
 
-    /// Esc stops typing first, and then goes back to the project.
+    /// Esc takes back the question Abort asks first, then stops typing, and then goes back to the
+    /// project.
     fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disarm_abort(cx) {
+            return;
+        }
         match self.is_typing(window, cx) {
             true => window.focus(&self.focus_handle, cx),
-            false => cx.emit(Left),
+            false => cx.emit(ScreenEvent::Left),
         }
     }
 
@@ -339,6 +356,7 @@ impl Render for ConflictScreen {
             .on_action(cx.listener(Self::step_back))
             .on_action(cx.listener(Self::take_back))
             .on_action(cx.listener(Self::leave))
+            .on_action(cx.listener(Self::commit_staged))
             .flex()
             .flex_1()
             .min_h_0()

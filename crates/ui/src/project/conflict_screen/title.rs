@@ -1,11 +1,11 @@
-//! What the title bar says while the conflict screen shows: the way back to the project, and what's
-//! being merged into what.
+//! What the title bar says while the conflict screen shows: the way back to the project, what's
+//! being merged into what, and Abort.
 
-use components::{ClosingKbd, Icon, IconName};
+use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName};
 use gpui::{Context, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
-use super::{ConflictScreen, Leave, Left, file::places};
+use super::{ConflictScreen, Leave, ScreenEvent, file::places, finishing::Ending};
 use crate::{shortcut::shortcut, view_callback};
 
 impl ConflictScreen {
@@ -19,7 +19,7 @@ impl ConflictScreen {
                 .text_color(colors.text_strong)
                 .child(name)
         };
-        let back = view_callback(cx, |_: &mut Self, _, cx| cx.emit(Left));
+        let back = view_callback(cx, |_: &mut Self, _, cx| cx.emit(ScreenEvent::Left));
         let hovered = colors.surface_hover;
         let keys = shortcut(&Leave, cx)
             .map(|keys| ClosingKbd::new("leave-keys", keys).closed(self.is_typing(window, cx)));
@@ -71,5 +71,32 @@ impl ConflictScreen {
             .child(back)
             .child(div().w(HAIRLINE).h(dp(16.)).bg(colors.border))
             .children(merging)
+    }
+
+    /// Ends the merge without what was answered. The first click asks.
+    pub fn abort_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let question = match self.has_answers(cx) {
+            true => "Abort and lose your answers?",
+            false => "Abort merge?",
+        };
+        let state = match self.ending {
+            _ if self.is_aborting(cx) => ConfirmState::Running("Aborting…".into()),
+            Ending::AbortArmed => ConfirmState::Armed,
+            _ => ConfirmState::Idle,
+        };
+        let button = ConfirmButton::new("abort-merge", IconName::Undo2, question)
+            .label("Abort merge")
+            .icon_color(|colors| colors.diff_removed)
+            .bordered()
+            .state(state)
+            .on_arm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.arm_abort(cx)
+            }))
+            .on_confirm(view_callback(cx, |this: &mut Self, _, cx| this.abort(cx)))
+            .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.disarm_abort(cx);
+            }));
+        // The title bar under it moves the window.
+        div().occlude().mr_1().child(button)
     }
 }

@@ -212,8 +212,8 @@ impl ChangesPanel {
         true
     }
 
-    /// Brings the upstream in by `how`. A merge that stops on conflicts offers Git's message to
-    /// commit it with.
+    /// Brings the upstream in by `how`. A merge that stops on conflicts opens the screen that
+    /// settles them.
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {
         self.pull_menu = false;
         self.run_git(
@@ -221,7 +221,9 @@ impl ChangesPanel {
             move |projects, worktree, cx| projects.pull_with(worktree, how, cx),
             |this, merged, cx| {
                 if merged == Merged::Conflicted {
-                    this.offer_merge_message(cx);
+                    // Pull would say it pulled if the merge is aborted at once.
+                    (this.notice).update(cx, |notice, _| notice.clear(Control::Pull));
+                    this.merge_stopped(cx);
                 }
             },
             cx,

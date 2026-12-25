@@ -127,7 +127,8 @@ fn a_merge_that_stops_commits_with_gits_message_once_its_conflicts_are_settled(
     window.type_text(LAPTOP);
     window.press(Key::Confirm);
     assert_eq!(app.changes(DOTFILES_ROOT).conflicted_count(), 3);
-    assert!(window.shows("row:.gitconfig"));
+    assert!(window.shows("leave-conflicts"));
+    window.press(Key::Dismiss);
 
     put_right_outside(&mut app, DOTFILES_ROOT, true, &mut window);
     window.click("button:Commit merge");

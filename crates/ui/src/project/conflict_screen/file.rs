@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use components::StepBar;
-use gpui::{App, AppContext, Context, Entity, SharedString, Task, Window};
-use model::{ConflictDocuments, ConflictSide, FileKey, Load, Opened, Source};
+use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
+use model::{ConflictDocuments, ConflictSide, DocumentEvent, FileKey, Load, Opened, Source};
 use theme::ActiveTheme;
 
 use super::{BAR_ROOM, ConflictScreen};
@@ -18,6 +18,8 @@ pub(super) struct ConflictFile {
     pub editor: Entity<Editor>,
     /// Stages it once it's saved, after its last answer.
     pub settling: Option<Task<()>>,
+    /// Follows its document's saves.
+    saves: Option<Subscription>,
     /// Its text from before its answer deleted it, to come back with.
     pub deleted: Option<String>,
 }
@@ -42,8 +44,13 @@ impl ConflictFile {
             opened: None,
             editor,
             settling: None,
+            saves: None,
             deleted: None,
         }
+    }
+
+    pub fn is_read(&self) -> bool {
+        !matches!(self.opened, None | Some(Load::Loading))
     }
 
     /// Its name, after the folder it's in when `others` include one of the same name.
@@ -109,9 +116,17 @@ impl ConflictFile {
     }
 
     /// Shows what was `read`.
-    pub fn show(&mut self, read: Read, worktree: &ShownWorktree, cx: &mut App) {
+    pub fn show(&mut self, read: Read, worktree: &ShownWorktree, cx: &mut Context<ConflictScreen>) {
         let Read(opened, sides) = read;
         let document = opened.document().cloned();
+        let path = self.path.clone();
+        self.saves = document.as_ref().map(|document| {
+            cx.subscribe(document, move |screen, _, event, cx| {
+                if let DocumentEvent::Saved = event {
+                    screen.stage_again(&path, cx)
+                }
+            })
+        });
         let settled = self.is_settled(worktree, cx);
         let places = places(worktree, cx);
         self.editor.update(cx, |editor, cx| {

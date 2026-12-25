@@ -15,7 +15,7 @@ That record outlives the merge commit, so it only means something while a merge 
 
 ## The conflict screen
 
-`project/conflict_screen` in `ui` shows the files a merge stopped on, in place of the whole window. The card in Changes opens it, and so does picking one of those files there. Esc goes back, and the screen keeps what was answered until the merge ends.
+`project/conflict_screen` in `ui` shows the files a merge stopped on, in place of the whole window. A merge or a pull that stops opens it. Opening a repository that's already mid-merge shows Changes instead, where the card opens the screen, and so does picking one of those files. Esc goes back, and the screen keeps what was answered until the merge ends.
 
 - **A conflict is answered once both of its sides are.** Each side is accepted or dismissed, so leaving one out is always a choice someone made.
 - **The last answer settles its file.** Tarkka saves the file, then stages it. Taking an answer back makes the file conflicted in Git again, with the conflict as Git left it. Cmd Z takes back the last answer, whichever file it's in.
@@ -23,6 +23,9 @@ That record outlives the merge commit, so it only means something while a merge 
 - **Nothing moves on by itself.** The next step gets a green border once its file is settled, and waits to be taken. Space takes it and Shift Space goes back.
 - **A step finishes its file before it leaves it.** From an answered conflict it goes to one left in the same file, even one above. A conflict that isn't answered can be skipped, and comes round again.
 - **Keys mean text while the result has the keyboard.** Space types a space there. Esc hands the keys back to the steps, and a second Esc leaves.
+- **The last step commits the merge.** It takes Cmd Enter or a click, never Space, so holding Space down can't commit. It never pushes. The message is Git's, unless one was typed in the commit box for this merge. One that was there before the merge stopped is for another commit, and stays.
+- **The commit takes the files as they show.** A settled file is staged again each time it's saved, and the commit saves what's left first. If a file can't be saved, nothing is committed.
+- **Abort asks before it throws answers away.** It drops the edits that weren't saved too, so a late save can't write them over the files Git put back.
 
 No ring in Changes stages or unstages a file the merge stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
 

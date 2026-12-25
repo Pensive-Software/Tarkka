@@ -260,17 +260,6 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("project", "merge_stopped", |window, cx| {
-            framed_on(
-                fixtures::projects(cx),
-                HARBOR,
-                |view, _, cx| {
-                    (view.changes_panel).update(cx, |panel, cx| panel.merge_stopped(cx));
-                },
-                window,
-                cx,
-            )
-        }),
         // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {

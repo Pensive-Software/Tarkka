@@ -10,7 +10,7 @@ use model::{
 };
 use theme::Theme;
 
-use super::ConflictScreen;
+use super::{ConflictScreen, file::ConflictFile};
 use crate::{
     mock_window,
     project::{ProjectView, mocks::framed_on},
@@ -22,6 +22,23 @@ impl ConflictScreen {
         if let Some(editor) = self.editor() {
             editor.update(cx, |editor, cx| {
                 editor.answer(conflict, side, Some(answer), cx);
+                editor.land_lines();
+            });
+        }
+    }
+
+    /// Accepts both sides of every conflict, but for the file theirs deletes, which it deletes.
+    fn settle_all(&mut self, cx: &mut Context<Self>) {
+        let editors: Vec<_> = self.files.iter().map(|file| file.editor.clone()).collect();
+        for (at, editor) in editors.into_iter().enumerate() {
+            let deleted = self.files[at].path.ends_with(".wezterm.lua");
+            editor.update(cx, |editor, cx| {
+                for conflict in 0..editor.answered_conflicts().len() {
+                    editor.answer(conflict, ConflictSide::Theirs, Some(Answer::Accepted), cx);
+                    if !deleted {
+                        editor.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
+                    }
+                }
                 editor.land_lines();
             });
         }
@@ -66,6 +83,17 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             on_screen(".wezterm.lua", answer, window, cx)
         }),
+        // Every file settled, so the last step commits the merge.
+        mock_window::mock("conflict_screen", "ready_to_commit", |window, cx| {
+            on_screen(".gitconfig", |screen, cx| screen.settle_all(cx), window, cx)
+        }),
+        mock_window::mock("conflict_screen", "abort_armed", |window, cx| {
+            let arm = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+                screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
+                screen.arm_abort(cx);
+            };
+            on_screen(".gitconfig", arm, window, cx)
+        }),
     ]
 }
 
@@ -81,7 +109,7 @@ fn on_screen(
         let screen = view.conflict_screen().expect("the merge stopped").clone();
         let mut done = false;
         cx.observe(&screen, move |_, screen, cx| {
-            let read = screen.read(cx).is_read();
+            let read = screen.read(cx).files.iter().all(ConflictFile::is_read);
             if read && !done {
                 done = true;
                 screen.update(cx, then);

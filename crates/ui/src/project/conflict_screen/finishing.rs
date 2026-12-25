@@ -1,0 +1,139 @@
+//! Ends the merge from the conflict screen: commits it once every file is settled, or aborts it
+//! once that's asked twice. The project does the Git work, since it outlives the screen.
+
+use gpui::{Context, Entity, Task, Window};
+use model::{Document, GitWork, Operation};
+
+use super::{ConflictScreen, ScreenEvent, file::ConflictFile};
+use crate::project::CommitStaged;
+
+/// How the merge is being ended.
+#[derive(Default)]
+pub(super) enum Ending {
+    #[default]
+    Not,
+    /// Abort was pressed once, and asks before it aborts.
+    AbortArmed,
+    /// Saving what was typed since the files settled, before the commit takes them.
+    Saving { _task: Task<()> },
+}
+
+impl ConflictScreen {
+    /// Whether Git is committing the merge, or about to.
+    pub(super) fn is_committing(&self, cx: &Context<Self>) -> bool {
+        matches!(self.ending, Ending::Saving { .. }) || self.is_running(GitWork::Commit, cx)
+    }
+
+    pub(super) fn is_aborting(&self, cx: &Context<Self>) -> bool {
+        self.is_running(GitWork::AbortMerge, cx)
+    }
+
+    fn is_running(&self, work: GitWork, cx: &Context<Self>) -> bool {
+        let operation = Operation::git(&self.worktree.path, work);
+        self.worktree.projects.read(cx).running(&operation)
+    }
+
+    pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
+        self.worktree.changes(cx).can_commit() && !self.is_committing(cx) && !self.is_aborting(cx)
+    }
+
+    pub(super) fn commit_staged(
+        &mut self,
+        _: &CommitStaged,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit(cx);
+    }
+
+    /// Commits the merge as its files show, saving any typed in since they settled. One that can't
+    /// be saved says so, and nothing is committed.
+    pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+        if !self.can_commit(cx) {
+            return;
+        }
+        let editors = self.files.iter().map(|file| file.editor.read(cx));
+        let unsaved: Vec<_> = editors
+            .filter(|editor| !editor.deletes_file())
+            .filter_map(|editor| editor.document().cloned())
+            .filter(|document| document.read(cx).is_dirty())
+            .collect();
+        let saves: Vec<_> = unsaved
+            .iter()
+            .map(|document| document.update(cx, Document::saved))
+            .collect();
+        let task = cx.spawn(async move |this, cx| {
+            let mut saved = true;
+            for save in saves {
+                saved &= save.await;
+            }
+            this.update(cx, |this, cx| {
+                this.ending = Ending::Not;
+                if saved {
+                    cx.emit(ScreenEvent::CommitWanted);
+                }
+                cx.notify();
+            })
+            .ok();
+        });
+        self.ending = Ending::Saving { _task: task };
+        cx.notify();
+    }
+
+    pub(super) fn arm_abort(&mut self, cx: &mut Context<Self>) {
+        if !self.is_committing(cx) {
+            self.ending = Ending::AbortArmed;
+            cx.notify();
+        }
+    }
+
+    /// Takes back the question Abort asks, and says whether it was asking.
+    pub(super) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
+        let armed = matches!(self.ending, Ending::AbortArmed);
+        if armed {
+            self.ending = Ending::Not;
+            cx.notify();
+        }
+        armed
+    }
+
+    /// Aborts the merge. Edits waiting to be saved wait on, so none lands on the files Git puts
+    /// back.
+    pub(super) fn abort(&mut self, cx: &mut Context<Self>) {
+        self.disarm_abort(cx);
+        for document in self.documents(cx) {
+            document.update(cx, |document, _| document.cancel_pending_save());
+        }
+        cx.emit(ScreenEvent::AbortWanted);
+    }
+
+    /// Whether aborting loses an answer given here, now or before a restart.
+    pub(super) fn has_answers(&self, cx: &Context<Self>) -> bool {
+        let settled = |file: &ConflictFile| file.is_settled(&self.worktree, cx);
+        !self.given.is_empty() || self.files.iter().any(settled)
+    }
+
+    /// Lets go of the answers that weren't saved once an abort put the files back, so they never
+    /// overwrite those.
+    pub fn merge_ended(&mut self, cx: &mut Context<Self>) {
+        // The abort counts as running until the changes it left are read, which is now.
+        if !self.is_aborting(cx) {
+            return;
+        }
+        for document in self.documents(cx) {
+            document.update(cx, |document, cx| {
+                if document.is_dirty() {
+                    document.discard_edits(cx);
+                    document.reload(cx);
+                }
+            });
+        }
+    }
+
+    fn documents(&self, cx: &Context<Self>) -> Vec<Entity<Document>> {
+        let files = self.files.iter();
+        files
+            .filter_map(|file| file.editor.read(cx).document().cloned())
+            .collect()
+    }
+}
