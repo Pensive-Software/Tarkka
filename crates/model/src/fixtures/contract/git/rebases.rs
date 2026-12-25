@@ -90,6 +90,9 @@ pub fn a_rebase_that_stops_twice(
     settle(last);
     assert_eq!(go_on().unwrap(), Merged::Done);
 
+    let reopened = backend.reopen_conflict(worktree, Trusted, path);
+    assert!(reopened.is_err(), "it's committed");
+
     let after = changes(backend, worktree);
     assert_eq!(after.in_progress, None);
     assert!(after.uncommitted.is_empty());

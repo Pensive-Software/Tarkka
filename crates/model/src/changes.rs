@@ -232,19 +232,32 @@ pub enum InProgress {
 }
 
 impl InProgress {
-    /// Where each side of a conflict it left comes from, ours then theirs, as a branch's name or a
-    /// commit's short SHA. A merge is into the worktree's `branch`, or HEAD when it's on none. A
-    /// rebase replays a commit onto a branch, so ours is that branch and theirs the commit.
+    /// What it's called, as in "Abort merge".
+    pub fn name(&self) -> &'static str {
+        match self {
+            InProgress::Merge(_) => "merge",
+            InProgress::Rebase(_) => "rebase",
+        }
+    }
+
+    /// Every file it stopped on, settled or not.
+    pub fn conflicted(&self) -> &[PathBuf] {
+        match self {
+            InProgress::Merge(merging) => &merging.conflicted,
+            InProgress::Rebase(rebasing) => &rebasing.conflicted,
+        }
+    }
+
+    /// Where each side of a conflict it left comes from, ours then theirs. A merge is into the
+    /// worktree's `branch`, or HEAD when it's on none. A rebase makes the user's own commits again
+    /// on top of a branch, so ours is that branch and theirs the commit.
     pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
         match self {
             InProgress::Merge(merging) => [
                 branch.cloned().unwrap_or_else(|| "HEAD".into()),
                 merging.from.clone(),
             ],
-            InProgress::Rebase(rebasing) => {
-                let commit = rebasing.stopped().map(|commit| commit.sha.clone());
-                [rebasing.onto.clone(), commit.unwrap_or_default()]
-            }
+            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), "your commit".into()],
         }
     }
 }
@@ -283,6 +296,16 @@ impl Rebasing {
     /// before its first commit.
     pub fn stopped(&self) -> Option<&Replayed> {
         self.commits.get(self.step.checked_sub(1)?)
+    }
+
+    /// Where that is among them, as in "Commit 1 of 3".
+    pub fn place(&self) -> String {
+        format!("Commit {} of {}", self.step, self.commits.len())
+    }
+
+    /// Whether no commit comes after the one that stopped.
+    pub fn is_last(&self) -> bool {
+        self.step >= self.commits.len()
     }
 }
 
@@ -347,16 +370,17 @@ impl Changes {
         }
     }
 
-    /// Whether the merge left to finish stopped on the file at `path`, settled since or not.
-    pub fn merge_stopped_on(&self, path: &Path) -> bool {
-        let merging = self.merging();
-        merging.is_some_and(|merging| merging.conflicted.iter().any(|it| it == path))
+    /// Whether the merge or the rebase left to finish stopped on the file at `path`, settled since
+    /// or not.
+    pub fn stopped_on(&self, path: &Path) -> bool {
+        let in_progress = self.in_progress.as_ref();
+        in_progress.is_some_and(|it| it.conflicted().iter().any(|it| it == path))
     }
 
     /// Whether every file is staged and belongs to the merge left to finish, so none of them can be
     /// unstaged.
     pub fn is_held_by_merge(&self) -> bool {
-        let held = |file: &FileChange| file.merged_in || self.merge_stopped_on(&file.path);
+        let held = |file: &FileChange| file.merged_in || self.stopped_on(&file.path);
         self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
     }
 

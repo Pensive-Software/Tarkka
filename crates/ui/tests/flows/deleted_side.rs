@@ -3,19 +3,16 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     FileChange, FileStatus, GitBackend as _, Staging, Trust,
-    fixtures::{
-        self, DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite,
-    },
+    fixtures::{DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite},
 };
 
 use crate::driver::{App, Key, Window};
 
-/// Harbor partway through a rebase that left a file deleted on each side: hidpi.rs, which the
-/// commit it replays deleted, and font_cache.rs, which ours did. layout.rs, after both, has a
-/// conflict.
+/// Harbor with a file deleted on each side of the conflicts a stash left: hidpi.rs, which the stash
+/// deleted, and font_cache.rs, which ours did. layout.rs, after both, has a conflict.
 fn deleted_on_each_side() -> FakeGit {
     let git = FakeGit::default();
-    git.start_rebase(Path::new(HARBOR_ROOT), fixtures::rebasing());
+    git.leave_only_conflicts(Path::new(HARBOR_ROOT));
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     git
 }
@@ -49,7 +46,7 @@ fn delete(window: &mut Window) {
 #[gpui::test]
 fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "hidpi.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on a3f19c2"));
+    assert!(window.shows("deleted-on:Deleted on theirs"));
     let kept = app.file(HARBOR_ROOT, DELETED_ON_THEIRS);
 
     window.click("button:Keep");
@@ -62,7 +59,7 @@ fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppC
 #[gpui::test]
 fn delete_with_nothing_to_lose_deletes_at_once_and_goes_on(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "font_cache.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on origin/morgan/ui-scaling"));
+    assert!(window.shows("deleted-on:Deleted on ours"));
 
     window.click("confirm:Delete file");
     assert!(!app.on_disk(HARBOR_ROOT, DELETED_ON_OURS));

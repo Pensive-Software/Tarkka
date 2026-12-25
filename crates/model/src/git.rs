@@ -57,7 +57,8 @@ pub trait GitBackend: Send + Sync + Debug {
 
     /// Makes the file at `path` conflicted again if it was settled, and leaves its text on disk.
     /// One that a side deleted, and that's gone from the disk, comes back as the other side has
-    /// it. Fails when it had no conflict, or Git no longer keeps its sides.
+    /// it. Fails when it had no conflict, when Git no longer keeps its sides, and once the merge
+    /// or the rebase that left it has gone on.
     fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
     /// Puts the file at `path` back as the merge left it, on disk and conflicted, whatever became

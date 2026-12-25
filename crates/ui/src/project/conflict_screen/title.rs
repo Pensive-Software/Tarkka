@@ -1,11 +1,12 @@
 //! What the title bar says while the conflict screen shows: the way back to the project, what's
-//! being merged into what, and Abort.
+//! being merged into what or rebased onto what, and Abort.
 
 use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName, fade_cut};
 use gpui::{Context, SharedString, Window, div, prelude::*};
+use model::InProgress;
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
-use super::{ConflictScreen, Leave, ScreenEvent, file::places, finishing::Ending};
+use super::{ConflictScreen, Leave, ScreenEvent, finishing::Ending};
 use crate::{shortcut::shortcut, view_callback};
 
 impl ConflictScreen {
@@ -46,22 +47,44 @@ impl ConflictScreen {
             )
             .child("Changes")
             .children(keys);
-        let merging = places(&self.worktree, cx).map(|[ours, theirs]| {
+        let changes = self.worktree.changes(cx);
+        let head = self.worktree.head(cx);
+        let branch = head.and_then(|head| head.held().cloned());
+        let branch = branch.unwrap_or_else(|| "HEAD".into());
+        let doing = changes.in_progress.as_ref().map(|in_progress| {
+            let (icon, doing, from, to, onto) = match in_progress {
+                InProgress::Merge(merging) => (
+                    IconName::GitMerge,
+                    "Merging",
+                    merging.from.clone(),
+                    "into",
+                    branch,
+                ),
+                InProgress::Rebase(rebasing) => (
+                    IconName::GitCommitHorizontal,
+                    "Rebasing",
+                    branch,
+                    "onto",
+                    rebasing.onto.clone(),
+                ),
+            };
+            let says = format!("{doing} {from} {to} {onto}");
             div()
+                .debug_selector(|| format!("conflict-title:{says}"))
                 .relative()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap_1p5()
                 .child(
-                    Icon::new(IconName::GitMerge)
+                    Icon::new(icon)
                         .size(IconSize::Medium)
                         .color(colors.diff_modified),
                 )
-                .child("Merging")
-                .child(named(theirs))
-                .child("into")
-                .child(named(ours))
+                .child(doing)
+                .child(named(from))
+                .child(to)
+                .child(named(onto))
                 .child(fade_cut(|colors| colors.surface_panel, cx))
         });
         div()
@@ -75,22 +98,24 @@ impl ConflictScreen {
             .text_color(colors.text)
             .child(back)
             .child(div().flex_none().w(HAIRLINE).h(dp(16.)).bg(colors.border))
-            .children(merging)
+            .children(doing)
     }
 
-    /// Ends the merge without what was answered. The first click asks.
+    /// Ends the merge or the rebase without what was answered. The first click asks.
     pub fn abort_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let changes = self.worktree.changes(cx);
+        let name = changes.in_progress.as_ref().map_or("it", InProgress::name);
         let question = match self.has_answers(cx) {
-            true => "Abort and lose your answers?",
-            false => "Abort merge?",
+            true => "Abort and lose your answers?".to_owned(),
+            false => format!("Abort {name}?"),
         };
         let state = match self.ending {
             _ if self.is_aborting(cx) => ConfirmState::Running("Aborting…".into()),
             Ending::AbortArmed => ConfirmState::Armed,
             _ => ConfirmState::Idle,
         };
-        let button = ConfirmButton::new("abort-merge", IconName::Undo2, question)
-            .label("Abort merge")
+        let button = ConfirmButton::new("abort-conflicts", IconName::Undo2, question)
+            .label(format!("Abort {name}"))
             .icon_color(|colors| colors.diff_removed)
             .bordered()
             .state(state)

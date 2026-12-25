@@ -4,13 +4,13 @@
 
 mod amend;
 mod commit_box;
+mod conflict_card;
 mod controls;
 mod description;
 mod discarded;
 mod files;
 mod header;
 mod menu;
-mod merge_card;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
@@ -28,7 +28,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{Claim, FileKey, InProgress, Load};
+use model::{Claim, FileKey, Load};
 use theme::ActiveTheme;
 
 pub(crate) use self::{
@@ -263,11 +263,10 @@ impl Render for ChangesPanel {
             .bg(colors.surface_panel)
             .child(self.header(&changes, cx))
             .children(changes.in_progress.as_ref().map(|unfinished| {
-                match unfinished {
-                    InProgress::Merge(merging) if !merging.conflicted.is_empty() => {
-                        self.merge_card(merging, &changes, cx).into_any_element()
-                    }
-                    _ => header::unfinished_strip(unfinished, changes.conflicted_count(), cx)
+                match unfinished.conflicted().is_empty() {
+                    true => header::unfinished_strip(unfinished, cx).into_any_element(),
+                    false => self
+                        .conflict_card(unfinished, &changes, cx)
                         .into_any_element(),
                 }
             }))

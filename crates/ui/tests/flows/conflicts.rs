@@ -3,7 +3,7 @@ use std::{path::Path, time::Duration};
 use gpui::TestAppContext;
 use model::{
     FileChange, Staging,
-    fixtures::{self, CONFLICTED_SAMPLE, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite},
+    fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite},
 };
 
 use crate::driver::{App, Key, Window};
@@ -11,11 +11,11 @@ use crate::driver::{App, Key, Window};
 /// The conflicted file that sorts first, with one conflict, and the one after, with two.
 const OTHER: &str = "src/gui/layout.rs";
 
-/// Harbor stopped partway through a rebase on conflicts in layout.rs and scale.rs, which show
-/// `layout`, inline or in three panes, with layout.rs shown in the editor.
-fn rebasing(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
+/// Harbor with conflicts in layout.rs and scale.rs that a stash left, which show `layout`, inline
+/// or in three panes, with layout.rs shown in the editor.
+fn conflicted(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
-    git.start_rebase(Path::new(HARBOR_ROOT), fixtures::rebasing());
+    git.leave_only_conflicts(Path::new(HARBOR_ROOT));
     let mut app = App::on_git(git, cx);
     app.user_settings(&format!("editor.conflict_layout = \"{layout}\"\n"));
     let mut window = app.open_changes(HARBOR);
@@ -45,7 +45,7 @@ fn steps_through_both_files(
     [only, first, second]: [usize; 3],
     cx: &mut TestAppContext,
 ) {
-    let (_, mut window) = rebasing(layout, cx);
+    let (_, mut window) = conflicted(layout, cx);
     go_to_line(&mut window, 1);
     window.press(Key::NextConflict);
     assert!(at(&mut window, "layout.rs", 1, only));
@@ -78,7 +78,7 @@ fn steps_in_the_three_panes_land_past_each_conflict(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_cursor_and_edits_stay_out_of_a_conflict_in_the_three_panes(cx: &mut TestAppContext) {
-    let (app, mut window) = rebasing("panes", cx);
+    let (app, mut window) = conflicted("panes", cx);
     let conflicted = app.file(HARBOR_ROOT, OTHER);
     go_to_line(&mut window, 1);
     window.press(Key::NextConflict);
@@ -99,7 +99,7 @@ fn the_cursor_and_edits_stay_out_of_a_conflict_in_the_three_panes(cx: &mut TestA
 
 #[gpui::test]
 fn marking_a_file_resolved_saves_its_edits_and_stages_it(cx: &mut TestAppContext) {
-    let (mut app, mut window) = rebasing("panes", cx);
+    let (mut app, mut window) = conflicted("panes", cx);
     // Saving by hand, so it's Mark resolved that saves.
     app.user_settings("editor.save = \"manual\"\n");
     let settled = "pub fn row_height(metrics: &Metrics) -> f32 {\n    metrics.row_height\n}\n";
@@ -183,7 +183,7 @@ fn retype(window: &mut Window, text: &str) {
 fn a_marker_left_behind_is_stepped_to_and_asked_about_before_its_file_is_resolved(
     cx: &mut TestAppContext,
 ) {
-    let (app, mut window) = rebasing("inline", cx);
+    let (app, mut window) = conflicted("inline", cx);
     retype(&mut window, "fn a() {}\n>>>>>>> master\nfn b() {}\n");
     assert!(window.shows("markers-left:1"));
     go_to_line(&mut window, 1);
@@ -201,7 +201,7 @@ fn a_marker_left_behind_is_stepped_to_and_asked_about_before_its_file_is_resolve
 
 /// Marks layout.rs resolved with a save that fails, then saves it with `text`.
 fn save_after_a_failed_resolve(text: &str, cx: &mut TestAppContext) {
-    let (mut app, mut window) = rebasing("inline", cx);
+    let (mut app, mut window) = conflicted("inline", cx);
     app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
     retype(&mut window, "fn row_height() {}\n");
     window.click("button:Mark resolved");
@@ -233,7 +233,7 @@ fn click_ring(window: &mut Window, path: &str) {
 
 #[gpui::test]
 fn staging_a_file_with_conflicts_from_the_panel_opens_it_at_the_first_one(cx: &mut TestAppContext) {
-    let (app, mut window) = rebasing("inline", cx);
+    let (app, mut window) = conflicted("inline", cx);
     window.click("row:scale.rs");
     go_to_line(&mut window, 19);
     click_ring(&mut window, CONFLICTED_SAMPLE);
@@ -247,7 +247,7 @@ fn staging_a_file_with_conflicts_from_the_panel_opens_it_at_the_first_one(cx: &m
 
 #[gpui::test]
 fn staging_a_file_from_the_panel_waits_for_its_last_marker_to_go(cx: &mut TestAppContext) {
-    let (app, mut window) = rebasing("inline", cx);
+    let (app, mut window) = conflicted("inline", cx);
     let mut stage_with = |text| {
         retype(&mut window, text);
         // Leaving the window saves the file.
@@ -262,7 +262,7 @@ fn staging_a_file_from_the_panel_waits_for_its_last_marker_to_go(cx: &mut TestAp
 
 #[gpui::test]
 fn staging_everything_skips_the_files_with_conflicts_and_says_so(cx: &mut TestAppContext) {
-    let (app, mut window) = rebasing("inline", cx);
+    let (app, mut window) = conflicted("inline", cx);
     window.click("ring:stage-all");
     let changes = app.changes(HARBOR_ROOT);
     for file in &changes.uncommitted {
@@ -277,7 +277,7 @@ fn staging_everything_skips_the_files_with_conflicts_and_says_so(cx: &mut TestAp
 fn the_header_offers_the_modes_once_the_window_is_too_narrow_for_the_panes(
     cx: &mut TestAppContext,
 ) {
-    let (_, mut window) = rebasing("panes", cx);
+    let (_, mut window) = conflicted("panes", cx);
     let mut offers_modes_at = |width| {
         window.resize(width, 900.);
         window.wait(Duration::from_millis(100));

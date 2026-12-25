@@ -19,6 +19,7 @@ mod mocks;
 mod palette;
 mod panels;
 mod reading;
+mod rebase_screen;
 mod removal;
 mod runs;
 mod settings;

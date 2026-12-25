@@ -145,12 +145,19 @@ impl FakeWorktree {
 
     /// Commits the commit that stopped as the index has it, and goes on to the rest.
     pub fn continue_rebase(&mut self) -> Result<Merged> {
+        self.commit_stopped()?;
+        self.replay_rest()
+    }
+
+    /// Commits the commit that stopped as the index has it, and leaves the rest.
+    pub fn commit_stopped(&mut self) -> Result<()> {
         if let Some(InProgress::Rebase(rebasing)) = &self.in_progress {
             let sha = rebasing.stopped().map(|commit| commit.sha.clone());
             let message = rebasing.message.clone();
             self.commit_replayed(sha.unwrap_or_default(), &message)?;
         }
-        self.replay_rest()
+        self.settled.clear();
+        Ok(())
     }
 
     fn replay_rest(&mut self) -> Result<Merged> {

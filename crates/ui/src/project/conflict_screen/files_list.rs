@@ -1,5 +1,5 @@
-//! The files a merge stopped on, down the left of the conflict screen: how many Git has as settled,
-//! and what each has left.
+//! The files a merge or a rebase stopped on, down the left of the conflict screen: how many Git has
+//! as settled, and what each has left.
 
 use components::{Icon, IconName, ListRow, RingFill, StatusRing};
 use gpui::{Context, ElementId, SharedString, div, prelude::*};
@@ -43,6 +43,7 @@ impl ConflictScreen {
             .border_r_1()
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
+            .children(self.commits_list(cx))
             .child(
                 small(says.into())
                     .pt_1()
@@ -100,8 +101,8 @@ impl ConflictScreen {
             })
     }
 
-    /// How many files the merge brought in without a conflict. Git starts no merge over staged
-    /// files, so the ones staged beside the files it stopped on are the merge's.
+    /// How many files came in without a conflict. Git starts no merge or rebase over staged files, so
+    /// the ones staged beside the files it stopped on are what it brought in.
     fn merged_cleanly(&self, cx: &Context<Self>) -> Option<SharedString> {
         let changes = self.worktree.changes(cx);
         let clean = changes.uncommitted.iter().filter(|file| {

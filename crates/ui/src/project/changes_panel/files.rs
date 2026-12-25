@@ -95,11 +95,11 @@ pub(super) fn file_rows(
 
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
-    /// that still has markers opens to be resolved instead, and so does one a merge stopped on,
-    /// settled or not. One the merge holds stays staged.
+    /// that still has markers opens to be resolved instead, and so does one a merge or a rebase
+    /// stopped on, settled or not. One the merge holds stays staged.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        if changes.merge_stopped_on(path) {
+        if changes.stopped_on(path) {
             return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
         }
         let Some(file) = changes.file(path).filter(|file| !file.is_held_by_merge()) else {

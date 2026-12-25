@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
@@ -132,14 +132,14 @@ fn click_ring(window: &mut Window, file: &str) {
 #[gpui::test]
 fn the_merge_card_opens_the_screen_and_esc_goes_back(cx: &mut TestAppContext) {
     let (_, mut window) = merging(cx);
-    window.click("merge-card:0 of 3 settled");
+    window.click("conflict-card:0 of 3 settled");
     assert!(window.shows("editor:.gitconfig"));
     assert!(window.focus_is_in(Area::ConflictScreen));
     assert!(!window.shows("rail:Changes"), "the project still shows");
 
     window.press(Key::Dismiss);
     assert!(!is_open(&mut window));
-    assert!(window.shows("merge-card:0 of 3 settled"));
+    assert!(window.shows("conflict-card:0 of 3 settled"));
     assert!(window.focus_is_in(Area::Project));
 }
 
@@ -181,7 +181,7 @@ fn answers_are_there_to_come_back_to(cx: &mut TestAppContext) {
     assert!(window.shows("conflict-file:1 conflict"));
     window.press(Key::Dismiss);
 
-    window.click("merge-card:0 of 3 settled");
+    window.click("conflict-card:0 of 3 settled");
     assert!(window.shows("conflict-file:1 conflict"));
     // It's at the one left, so answering that leaves none in the file.
     assert!(window.shows("next:Next: .tmux.conf"));
@@ -747,6 +747,29 @@ fn the_last_step_commits_the_merge_but_never_on_space(cx: &mut TestAppContext) {
     assert!(!is_open(&mut window));
     assert!(window.shows("button:Committed"));
     assert!(window.focus_is_in(Area::Project));
+}
+
+/// A slow commit hook leaves time for it.
+#[gpui::test]
+fn no_answer_changes_while_git_commits(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    settle_all(&mut window);
+    // Its answer is the last one given, so it's what undo takes back.
+    window.click("row:.tmux.conf");
+    window.click("undo:answer-0-ours");
+    window.click("accept:answer-0-ours");
+    let settled = app.file(DOTFILES_ROOT, ".tmux.conf");
+    app.before_git_answers(|| {
+        window.press(Key::Commit);
+        window.click("undo:answer-0-ours");
+        window.press(Key::Undo);
+        type_in_result(&mut window, "# too late");
+    });
+    // Longer than auto-save waits.
+    window.wait(Duration::from_secs(5));
+    assert!(is_committed(&app));
+    assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), settled);
+    assert!(!window.shows("toast"));
 }
 
 /// The box doesn't show on the screen, so nobody would see it go in the merge.

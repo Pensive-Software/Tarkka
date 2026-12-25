@@ -1,5 +1,6 @@
 //! The conflict screen's mocks, on the dotfiles sample: merging its work-setup branch stops on two
-//! conflicts in one file, one in another, and a file work-setup deleted.
+//! conflicts in one file, one in another, and a file work-setup deleted. Rebasing it stops on one
+//! file at a time.
 
 use std::path::Path;
 
@@ -198,6 +199,26 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             on_screen(".gitconfig", arm, window, cx)
         }),
+        // A rebase stopped on the first of the branch's three commits.
+        mock_window::mock("conflict_screen", "rebase", |window, cx| {
+            let rebasing = fixtures::rebasing_work_setup_projects(|_, _| {}, cx);
+            screen_of(rebasing, ".gitconfig", |_, _, _| {}, window, cx)
+        }),
+        // The first commit settled and made again, the second made without stopping, and the last
+        // one settled, so the last step finishes the rebase.
+        mock_window::mock("conflict_screen", "rebase_ready_to_finish", |window, cx| {
+            let go_on = |git: &FakeGit, root: &Path| {
+                let (trusted, theirs) = (Trust::Trusted, ConflictSide::Theirs);
+                git.take_side(root, trusted, Path::new(".gitconfig"), theirs)
+                    .and_then(|()| git.continue_rebase(root, trusted))
+                    .expect("it's a sample");
+            };
+            let rebasing = fixtures::rebasing_work_setup_projects(go_on, cx);
+            let settle = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
+                screen.settle_all(cx)
+            };
+            screen_of(rebasing, ".tmux.conf", settle, window, cx)
+        }),
     ]
 }
 
@@ -258,7 +279,7 @@ fn screen_of(
 ) -> AnyView {
     let setup = move |view: &mut ProjectView, window: &mut Window, cx: &mut Context<_>| {
         view.resolve_conflicts(Some(path.into()), window, cx);
-        let screen = view.conflict_screen().expect("the merge stopped").clone();
+        let screen = view.conflict_screen().expect("Git stopped").clone();
         let mut done = false;
         cx.observe_in(&screen, window, move |_, screen, window, cx| {
             let read = screen.read(cx).files.iter().all(ConflictFile::is_read);
