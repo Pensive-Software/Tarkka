@@ -54,7 +54,7 @@ impl<'a> Layout<'a> {
         };
         let conflict = &self.conflicts[at];
         match row - conflict.rows.start {
-            0 => pane != RESULT,
+            0 => pane != RESULT || conflict.result_bar,
             nth => nth <= conflict.lines[pane],
         }
     }
@@ -82,6 +82,7 @@ impl<'a> Layout<'a> {
             lines = lines + overlap(&rows, &own) - overlap(&rows, &(start..end));
             if rows.contains(&start) {
                 tops += match pane {
+                    RESULT if conflict.result_bar => self.bar,
                     RESULT if conflict.lines[RESULT] == 0 => self.edge,
                     RESULT => Pixels::ZERO,
                     _ => self.bar,

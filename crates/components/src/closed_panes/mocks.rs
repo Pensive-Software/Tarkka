@@ -56,6 +56,7 @@ impl RenderOnce for Sample {
         let conflict = ClosedConflict {
             rows: 1..5,
             lines: [OURS.len(), usize::from(taken), THEIRS.len()],
+            result_bar: false,
             answers: [ours, None, None],
         };
         let rows = list(panes.clone(), move |row, _, _| {

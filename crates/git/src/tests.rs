@@ -1391,6 +1391,37 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), LAPTOP, &laptop());
 }
 
+/// Deleting it takes its folder too, and its permissions are only in Git by then.
+#[cfg(unix)]
+#[test]
+fn a_file_settled_by_deleting_it_comes_back_as_the_side_that_kept_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repo = Repo::new();
+    let script = repo.path().join("bin/run");
+    let executable = fs::Permissions::from_mode(0o755);
+    repo.write("bin/run", "base\n");
+    fs::set_permissions(&script, executable).unwrap();
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", "other"]);
+    repo.write("bin/run", "theirs\n");
+    repo.commit_all("theirs");
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["rm", "-q", "bin/run"]);
+    repo.commit_all("ours");
+    let (git, path) = (GitCli::from_env(), Path::new("bin/run"));
+    let merged = git.merge(&repo.path(), Trust::Trusted, "other");
+    assert_eq!(merged.unwrap(), Merged::Conflicted);
+
+    let deleted = git.delete_file(&repo.path(), Trust::Trusted, path);
+    deleted.unwrap();
+    assert!(!repo.path().join("bin").exists());
+    let reopened = git.reopen_conflict(&repo.path(), Trust::Trusted, path);
+    reopened.unwrap();
+    assert_eq!(fs::read_to_string(&script).unwrap(), "theirs\n");
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111);
+}
+
 #[test]
 fn a_pop_that_conflicts_leaves_the_conflict_and_keeps_the_stash() {
     let repo = Repo::new();

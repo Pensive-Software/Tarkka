@@ -266,3 +266,88 @@ fn a_file_put_right_in_another_program_is_marked_resolved(cx: &mut TestAppContex
     assert!(!is_conflicted(&app, ".tmux.conf"));
     assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), "set -g mouse on\n");
 }
+
+#[gpui::test]
+fn keeping_a_file_one_side_deleted_settles_it_in_one_answer(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".wezterm.lua", cx);
+    let kept = app.file(DOTFILES_ROOT, ".wezterm.lua");
+    window.click("dismiss:answer-0-theirs");
+    assert!(window.shows("conflict-file:Settled"));
+    assert!(!is_conflicted(&app, ".wezterm.lua"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), kept);
+
+    window.click("undo:answer-0-theirs");
+    assert!(is_conflicted(&app, ".wezterm.lua"));
+    assert!(
+        window.shows("accept:answer-0-ours"),
+        "it took back one side"
+    );
+}
+
+#[gpui::test]
+fn deleting_a_file_one_side_deleted_is_taken_back_with_its_edits(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    window.deactivate();
+    let edited = "return { font_size = 15 }\n";
+    app.outside_tarkka(|git| {
+        let file = Path::new(".wezterm.lua");
+        git.write_file(Path::new(DOTFILES_ROOT), file, edited)
+            .unwrap();
+    });
+    window.activate();
+    window.click("row:.wezterm.lua");
+    assert!(!window.shows("result-note:Deletes the file"));
+    window.click("accept:answer-0-theirs");
+    assert!(window.shows("result-note:Deletes the file"));
+    assert!(window.shows("conflict-file:Settled"));
+    assert!(!app.on_disk(DOTFILES_ROOT, ".wezterm.lua"));
+
+    window.press(Key::StepForward);
+    window.press(Key::Undo);
+    assert!(window.shows("conflict-file:Changed on main, deleted on laptop"));
+    assert!(is_conflicted(&app, ".wezterm.lua"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), edited);
+    window.click("accept:answer-0-ours");
+    assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), edited);
+}
+
+#[gpui::test]
+fn a_file_that_couldnt_be_deleted_is_tried_again_when_its_shown(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving(".wezterm.lua", cx);
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Delete)));
+    window.click("accept:answer-0-theirs");
+    assert!(is_conflicted(&app, ".wezterm.lua"));
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.press(Key::Dismiss);
+    window.click("row:.wezterm.lua");
+    assert!(!is_conflicted(&app, ".wezterm.lua"));
+    assert!(!app.on_disk(DOTFILES_ROOT, ".wezterm.lua"));
+}
+
+/// Its text is still behind the answer, and saving that would write the file back.
+#[gpui::test]
+fn nothing_typed_or_undone_brings_a_deleted_file_back(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".wezterm.lua", cx);
+    window.click("accept:answer-0-theirs");
+    window.press(Key::GoToLine);
+    window.type_text("1");
+    window.press(Key::Confirm);
+    window.press(Key::Undo);
+    window.type_text("x");
+    window.deactivate();
+    assert!(!app.on_disk(DOTFILES_ROOT, ".wezterm.lua"));
+}
+
+#[gpui::test]
+fn keeping_a_file_thats_gone_from_the_disk_brings_it_back(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    let kept = app.file(DOTFILES_ROOT, ".wezterm.lua");
+    window.deactivate();
+    app.outside_tarkka(|git| git.lose_file(Path::new(DOTFILES_ROOT), ".wezterm.lua"));
+    window.activate();
+    window.click("row:.wezterm.lua");
+    window.click("accept:answer-0-ours");
+    assert!(!is_conflicted(&app, ".wezterm.lua"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), kept);
+}

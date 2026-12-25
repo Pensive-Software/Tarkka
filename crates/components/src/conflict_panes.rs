@@ -229,6 +229,7 @@ pub struct AnswerBar {
     pane: Pane,
     answer: Option<Answer>,
     buttons: AnswerButtons,
+    note: Option<SharedString>,
 }
 
 impl AnswerBar {
@@ -237,16 +238,24 @@ impl AnswerBar {
             pane,
             answer,
             buttons: buttons.answer(answer).mirrored(pane == Pane::Ours),
+            note: None,
         }
+    }
+
+    /// What the side did, on the far side of the buttons from the result.
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
+        self
     }
 }
 
 impl RenderOnce for AnswerBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        answer_bar(self.answer, cx)
-            .px(dp(6.))
-            .when(self.pane == Pane::Ours, |bar| bar.justify_end())
-            .child(self.buttons)
+        let bar = answer_bar(self.answer, cx).px(dp(6.));
+        match self.pane {
+            Pane::Ours => bar.justify_end().children(self.note).child(self.buttons),
+            Pane::Theirs => bar.child(self.buttons).children(self.note),
+        }
     }
 }
 
@@ -254,18 +263,33 @@ impl RenderOnce for AnswerBar {
 #[derive(IntoElement)]
 pub struct ResultBar {
     outcome: Option<Answer>,
+    note: Option<SharedString>,
 }
 
 impl ResultBar {
     /// `outcome` is dismissed when neither side went in, and None until the conflict is settled.
     pub fn new(outcome: Option<Answer>) -> Self {
-        Self { outcome }
+        Self {
+            outcome,
+            note: None,
+        }
+    }
+
+    /// What the result can't show by its lines, such as that there's no file.
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
+        self
     }
 }
 
 impl RenderOnce for ResultBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        answer_bar(self.outcome, cx)
+        let note = self.note.map(|note| {
+            div()
+                .debug_selector(|| format!("result-note:{note}"))
+                .child(note)
+        });
+        answer_bar(self.outcome, cx).px_3().children(note)
     }
 }
 

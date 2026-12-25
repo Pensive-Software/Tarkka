@@ -138,17 +138,44 @@ impl Projects {
             .spawn(async move { left.await.unwrap_or_default() })
     }
 
+    /// Settles the conflicted file at `path` by deleting it, for one that a side deleted.
+    pub fn resolve_by_deleting(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
+        let deleted = path.to_path_buf();
+        self.write_index(
+            worktree,
+            format!("Couldn't delete {}", path.display()),
+            |changes| changes.delete_file(path),
+            move |git, worktree, trust| git.delete_file(worktree, trust, &deleted),
+            cx,
+        );
+    }
+
     /// Makes the file at `path` conflicted again after it was settled, in a merge that's left to
-    /// finish. Its text stays as it is.
-    pub fn reopen_conflict(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
-        let path = path.to_path_buf();
+    /// finish. Its text stays as it is, or comes back as `deleted` for one that
+    /// [`Self::resolve_by_deleting`] settled.
+    pub fn reopen_conflict(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        deleted: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let reopened = path.to_path_buf();
         self.write_index(
             worktree,
             "Couldn't reopen the conflict",
-            |changes| changes.reopen_conflict(&path),
-            {
-                let path = path.clone();
-                move |git, worktree, trust| git.reopen_conflict(worktree, trust, &path)
+            |changes| changes.reopen_conflict(path),
+            move |git, worktree, trust| {
+                git.reopen_conflict(worktree, trust, &reopened)?;
+                // Git brings back its own copy, without edits no commit has.
+                match deleted {
+                    Some(text)
+                        if git.read_file(worktree, &reopened)? != Version::Text(text.clone()) =>
+                    {
+                        git.write_file(worktree, &reopened, &text)
+                    }
+                    _ => Ok(()),
+                }
             },
             cx,
         );
@@ -185,7 +212,7 @@ impl Projects {
     fn write_index(
         &mut self,
         worktree: &Path,
-        title: &'static str,
+        failure: impl Into<Failure>,
         show: impl FnOnce(&mut Changes),
         write: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
@@ -203,11 +230,11 @@ impl Projects {
         }
         // Deleting the worktree drops its state, and one added there since counts its own writes.
         let state = state.downgrade();
-        let worktree = worktree.to_path_buf();
+        let (worktree, failure) = (worktree.to_path_buf(), failure.into());
         self.writes.push(
             async move |this, cx| {
                 let Ok(write) =
-                    this.update(cx, |this, cx| this.call_git(&worktree, title, write, cx))
+                    this.update(cx, |this, cx| this.call_git(&worktree, failure, write, cx))
                 else {
                     return;
                 };

@@ -113,7 +113,11 @@ pub fn a_merge_that_stops(
         assert_eq!(reopened.conflicted_count(), left);
         assert!(reopened.file(&file.path).unwrap().is_conflicted());
         let on_disk = backend.read_file(worktree, &file.path).unwrap();
-        assert_eq!(on_disk, file.theirs, "reopening changed the file");
+        let reopened = match &file.theirs {
+            Version::Missing => &file.ours,
+            settled => settled,
+        };
+        assert_eq!(on_disk, *reopened, "{}", file.path.display());
 
         settle(file);
         let settled = changes(backend, worktree);

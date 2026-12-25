@@ -164,6 +164,13 @@ fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
     editor
 }
 
+impl Editor {
+    /// Lands an accepted side's lines at once, since a mock is the state at rest.
+    pub(crate) fn land_lines(&mut self) {
+        self.panes.stop_sliding();
+    }
+}
+
 /// [`conflicted`], in three panes, after the first conflict's sides got `answers`.
 fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &mut App) -> AnyView {
     open(
@@ -186,8 +193,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
                     for &(side, answer) in answers {
                         editor.answer(0, side, Some(answer), cx);
                     }
-                    // A mock is the state at rest, after an accepted side's lines have landed.
-                    editor.panes.stop_sliding();
+                    editor.land_lines();
                 })
             })
             .detach();

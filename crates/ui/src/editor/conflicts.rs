@@ -2,12 +2,15 @@
 //! answer or taking it back, stepping from one to the next, and keeping the cursor and edits off
 //! the marker lines.
 
+mod whole_file;
+
 use std::ops::Range;
 
 use components::Answer;
 use gpui::{App, Context, EventEmitter, ListOffset, Pixels, Window, actions};
 use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 
+use self::whole_file::WholeFile;
 use super::{
     Editor, Mode,
     given::{Given, Settled},
@@ -58,6 +61,8 @@ pub(crate) struct Framed {
     pub(crate) conflict: Conflict,
     /// The lines of the text it covers, markers included until it's settled.
     pub(crate) lines: Range<usize>,
+    /// Those of them that show as its result, which are none until it's settled.
+    pub(crate) result: Range<usize>,
     /// The lines of the text each accepted side left, ours then theirs, once it's settled.
     pub(crate) landed: Option<[Option<Range<usize>>; 2]>,
     /// Which of the answers given is its.
@@ -79,6 +84,8 @@ pub(crate) struct Conflicts {
     unsettled: Rope,
     /// From the top, as `framed` is.
     given: Vec<Given>,
+    /// A file one side deleted, where it shows as one conflict in place of any in its text.
+    whole: Option<WholeFile>,
     /// What the edit about to happen leaves of the conflict it replaces, and its place in `given`.
     arriving: Option<(usize, Given)>,
     /// Which had both their answers when [`ConflictsSettled`] last said that changed.
@@ -98,7 +105,23 @@ impl Conflicts {
 
     /// Whether the file has conflicts to show, or ones settled that can still be taken back.
     pub(super) fn has_any(&self) -> bool {
-        self.conflicted || !self.given.is_empty()
+        let whole = self.whole.as_ref().and_then(WholeFile::accepted);
+        self.conflicted || !self.given.is_empty() || whole.is_some()
+    }
+
+    /// The file one side deleted, where it shows as one conflict.
+    pub(super) fn whole(&self) -> Option<&WholeFile> {
+        self.whole.as_ref()
+    }
+
+    /// Whether the answer to a file one side deleted is to delete it.
+    pub(super) fn deletes_file(&self) -> bool {
+        self.whole.as_ref().is_some_and(WholeFile::is_deleted)
+    }
+
+    /// Whether the text doesn't show, as in a file one side deleted until it's kept.
+    pub(super) fn hides_text(&self) -> bool {
+        self.whole.as_ref().is_some_and(|whole| !whole.is_kept())
     }
 
     /// Says whether Git has the file as conflicted, and returns whether that changed. Once it
@@ -145,6 +168,11 @@ impl Conflicts {
         let Some(text) = text.filter(|_| shown && self.has_any()) else {
             return;
         };
+        if let Some(whole) = &self.whole {
+            self.unsettled = whole.unsettled.clone();
+            self.framed = vec![whole.framed(text)];
+            return;
+        }
         let found: Vec<_> = (self.found.iter())
             .map(|conflict| bytes(text, conflict.lines()))
             .collect();
@@ -194,9 +222,11 @@ impl Conflicts {
             .map(|(conflict, (bytes, given))| {
                 let answers = given.map(|nth| &self.given[nth]);
                 let settled = answers.filter(|given| given.settled.is_some());
+                let lines_of = lines(&bytes);
                 Framed {
                     conflict,
-                    lines: lines(&bytes),
+                    result: settled.map_or(0..0, |_| lines_of.clone()),
+                    lines: lines_of,
                     landed: settled
                         .map(|given| SIDES.map(|side| given.landed(side).as_ref().map(lines))),
                     given,
@@ -268,25 +298,30 @@ impl Conflicts {
 
     /// The answer `side` of the `conflict`th that shows has.
     pub(crate) fn answer(&self, conflict: usize, side: ConflictSide) -> Option<Answer> {
-        let given = self.framed.get(conflict)?.given?;
-        self.given[given].answer(side)
+        let framed = self.framed.get(conflict)?;
+        if let Some(whole) = &self.whole {
+            return whole.answer(side);
+        }
+        self.given[framed.given?].answer(side)
     }
 
     /// The sides of the `conflict`th that shows that were accepted, in the order they were.
     pub(crate) fn accepted(&self, conflict: usize) -> impl Iterator<Item = ConflictSide> {
         let given = self.framed.get(conflict).and_then(|it| it.given);
         let answers = given.into_iter().flat_map(|nth| &self.given[nth].answers);
-        answers
+        let accepted = answers
             .filter(|(_, answer)| *answer == Answer::Accepted)
-            .map(|(side, _)| *side)
+            .map(|(side, _)| *side);
+        accepted.chain(self.whole.as_ref().and_then(WholeFile::accepted))
     }
 
-    /// How the `conflict`th that shows came out: accepted when either side went into the result.
+    /// How the `conflict`th that shows came out: accepted when either side went into the result,
+    /// and dismissed when nothing did, as in a file that's deleted.
     /// None until it's settled.
     pub(crate) fn outcome(&self, conflict: usize) -> Option<Answer> {
         self.framed.get(conflict)?.landed.as_ref()?;
         let taken = self.accepted(conflict).next().is_some();
-        Some(if taken {
+        Some(if taken && !self.deletes_file() {
             Answer::Accepted
         } else {
             Answer::Dismissed
@@ -309,7 +344,7 @@ impl Conflicts {
 
     /// Whether `line` is in a conflict left to settle.
     pub(crate) fn holds(&self, line: usize) -> bool {
-        self.at(line).is_some()
+        self.hides_text() || self.at(line).is_some()
     }
 
     /// Whether `line` is one of a conflict's marker lines, which a label stands in for.
@@ -407,7 +442,9 @@ impl Editor {
     /// the three panes whatever the mode, and inline outside Plain mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
         let inline = self.mode != Mode::Plain && self.editable(cx);
-        let shown = inline || self.wants_panes(cx);
+        // A file one side deleted has no markers to show it by, so it takes the panes.
+        let whole = self.conflicts.whole().is_some();
+        let shown = (inline && !whole) || self.wants_panes(cx);
         self.conflicts.find(self.text(cx), shown);
     }
 
@@ -421,10 +458,49 @@ impl Editor {
         self.conflicts.follow(changes, revision);
         // A search leaves out what a conflict hides, as the text now has it.
         self.find_conflicts(cx);
+        self.say_settled(cx);
+    }
+
+    fn say_settled(&mut self, cx: &mut Context<Self>) {
         let settled = self.answered_conflicts();
         if settled != self.conflicts.settled {
             self.conflicts.settled = settled;
             cx.emit(ConflictsSettled);
+        }
+    }
+
+    /// Shows a file one side deleted as one conflict over all of it, or stops when neither did.
+    pub(super) fn find_whole_file(&mut self, cx: &App) {
+        let deleted = self.panes.deleted_side(cx);
+        let kept = deleted.and_then(|deleted| {
+            let kept = WholeFile::taken(deleted, Answer::Dismissed);
+            Some((deleted, self.panes.side_text(kept, cx)?))
+        });
+        self.conflicts.whole = kept
+            .filter(|_| self.on_conflict_screen)
+            .map(|(deleted, kept)| WholeFile::new(deleted, kept));
+    }
+
+    /// Whether the answer to a file one side deleted is to delete it.
+    pub fn deletes_file(&self) -> bool {
+        self.conflicts.deletes_file()
+    }
+
+    /// Whether the answer to a file one side deleted is to keep it, though it's gone from the disk.
+    pub fn keeps_missing_file(&self, cx: &App) -> bool {
+        self.conflicts.whole().is_some_and(WholeFile::is_kept) && !self.editable(cx)
+    }
+
+    /// Keeps or deletes a file one side deleted, or takes that answer back. The text stays as it
+    /// is, so only the rows change.
+    fn answer_whole_file(&mut self, accepted: Option<ConflictSide>, cx: &mut Context<Self>) {
+        if let Some(whole) = &mut self.conflicts.whole {
+            whole.accept(accepted);
+            // Git is about to have it as conflicted again.
+            self.conflicts.conflicted |= accepted.is_none();
+            self.panes.line_up_again();
+            self.update_rows(cx);
+            self.say_settled(cx);
         }
     }
 
@@ -642,6 +718,12 @@ impl Editor {
             return;
         };
         self.mark_conflict(Some(conflict));
+        let whole = self.conflicts.whole().is_some();
+        // Dismissing one side of a whole file is accepting the other.
+        let (side, answer) = match answer.filter(|_| whole) {
+            Some(answer) => (WholeFile::taken(side, answer), Some(Answer::Accepted)),
+            None => (side, answer),
+        };
         // An accepted side's lines land after the other's, when those were accepted first.
         let first = self.conflicts.accepted(conflict).find(|it| *it != side);
         let framed = self.conflicts.framed().get(conflict);
@@ -656,8 +738,14 @@ impl Editor {
             }
         });
         let landing = rows.map(|rows| Landing { conflict, rows });
-        let text = document.read(cx).text();
-        match self.conflicts.give(conflict, side, answer, text) {
+        let edit = if whole {
+            self.answer_whole_file(answer.map(|_| side), cx);
+            None
+        } else {
+            let text = document.read(cx).text();
+            self.conflicts.give(conflict, side, answer, text)
+        };
+        match edit {
             Some((range, with)) => {
                 document.update(cx, |document, _| document.break_undo_group());
                 self.edit(range, &with, cx);

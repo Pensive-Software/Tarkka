@@ -275,11 +275,17 @@ impl FakeWorktree {
     }
 
     /// Makes the settled file at `path` conflicted again. The index then has ours of it, which
-    /// HEAD has.
+    /// HEAD has. One that's gone from the disk comes back as the side that kept it has it.
     pub fn reopen_conflict(&mut self, path: &Path) -> Result<()> {
-        let Some(kept) = self.settled.remove_entry(path) else {
-            bail!("{} has no settled conflict", path.display());
+        let settled = self.settled.remove_entry(path);
+        let Some(kept) = settled.or_else(|| self.conflicts.remove_entry(path)) else {
+            bail!("{} has no conflict in the index", path.display());
         };
+        if !self.disk.contains_key(path) {
+            let theirs = Some(&kept.1.theirs).filter(|theirs| **theirs != Version::Missing);
+            let side = self.head.get(path).or(theirs).cloned();
+            set(&mut self.disk, path, side);
+        }
         self.conflicts.extend([kept]);
         set(&mut self.index, path, self.head.get(path).cloned());
         Ok(())

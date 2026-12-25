@@ -1,6 +1,7 @@
 //! Has Git follow the answers: a file is saved and staged once its last conflict has both of its
 //! own, and is conflicted again when one is taken back. Taking back goes through every answer
-//! given, the latest first, whichever file it's in.
+//! given, the latest first, whichever file it's in. A file one side deleted is deleted in place of
+//! being staged when that side was accepted, and comes back when it's taken back.
 
 use std::path::{Path, PathBuf};
 
@@ -79,9 +80,10 @@ impl ConflictScreen {
         if done {
             return self.settle(path, cx);
         }
+        let deleted = file.deleted.take();
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
-            projects.reopen_conflict(&worktree, path, cx)
+            projects.reopen_conflict(&worktree, path, deleted, cx)
         });
         if let Some(document) = self.document_at(path, cx) {
             document.update(cx, |document, cx| document.save(cx));
@@ -99,18 +101,19 @@ impl ConflictScreen {
         }
     }
 
-    /// Saves the file at `path`, then stages it as it is on disk, which is how Git records its
-    /// conflicts as settled. When the save fails, it's tried again the next time the file shows.
+    /// Saves the file at `path`, then stages it as it is on disk, or deletes it, which is how Git
+    /// records its conflicts as settled. When that fails, it's tried again the next time the file
+    /// shows.
     fn settle(&mut self, path: &Path, cx: &mut Context<Self>) {
         let document = self.document_at(path, cx);
         let Some(document) = document.filter(|document| document.read(cx).is_dirty()) else {
-            return self.stage(path, cx);
+            return self.record(path, cx);
         };
         let of = path.to_path_buf();
         let saved = document.update(cx, |document, cx| document.saved(cx));
         let settling = cx.spawn(async move |this, cx| {
             if saved.await {
-                this.update(cx, |this, cx| this.stage(&of, cx)).ok();
+                this.update(cx, |this, cx| this.record(&of, cx)).ok();
             }
         });
         if let Some(file) = self.files.iter_mut().find(|file| file.path == path) {
@@ -118,9 +121,27 @@ impl ConflictScreen {
         }
     }
 
-    fn stage(&mut self, path: &Path, cx: &mut Context<Self>) {
+    fn record(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
+            return;
+        };
+        let editor = file.editor.read(cx);
+        let deletes = editor.deletes_file();
+        let document = editor.document().map(|document| document.read(cx));
+        // One that's gone already comes back as Git has it.
+        file.deleted = document
+            .filter(|document| deletes && document.is_editable())
+            .map(|document| document.text().to_string());
+        // One kept after another program deleted it, which staging would take for deleting it.
+        let gone = !deletes && editor.keeps_missing_file(cx);
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
+            if deletes {
+                return projects.resolve_by_deleting(&worktree, path, cx);
+            }
+            if gone {
+                projects.reopen_conflict(&worktree, path, None, cx);
+            }
             projects.mark_resolved(&worktree, path, cx)
         });
     }

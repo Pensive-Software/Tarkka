@@ -107,6 +107,7 @@ impl Editor {
             .map(|document| cx.observe(document, |_, _, cx| cx.notify()))
             .collect();
         self.panes.set_sides(opened, colored, cx);
+        self.find_whole_file(cx);
         self.update_rows(cx);
     }
 
@@ -147,7 +148,7 @@ impl Editor {
     /// read, the setting or [`Self::on_conflict_screen`] asks for panes, and there's room.
     pub(super) fn wants_panes(&self, cx: &App) -> bool {
         self.conflicts.has_any()
-            && self.editable(cx)
+            && (self.editable(cx) || self.conflicts.whole().is_some())
             && self.panes.can_show()
             && (self.on_conflict_screen
                 || CONFLICT_LAYOUT.get_in(self.scope, cx) == ConflictLayout::Panes)
@@ -319,7 +320,8 @@ impl Editor {
         window: &Window,
         cx: &App,
     ) -> AnyElement {
-        if index == 0 && self.deleted_side(cx) == Some(side) {
+        let whole = self.conflicts.whole();
+        if index == 0 && whole.is_none() && self.deleted_side(cx) == Some(side) {
             return self.render_deleted_note(side, cx);
         }
         let Some((Row::Bar { conflict }, _)) = self.panes.row(index) else {
@@ -327,7 +329,13 @@ impl Editor {
         };
         let answer = self.conflicts.answer(*conflict, side);
         let buttons = self.answer_buttons(*conflict, side, this);
-        read_only(AnswerBar::new(pane(side), answer, buttons))
+        let did = whole
+            .filter(|_| answer.is_none())
+            .map(|whole| match whole.deleted() == side {
+                true => "Deleted",
+                false => "Changed",
+            });
+        read_only(AnswerBar::new(pane(side), answer, buttons).note(did))
     }
 
     /// What ours or theirs shows on the `index`th row: its line there, if it has one.
@@ -361,7 +369,9 @@ impl Editor {
 
     /// The result's part of the bar over a conflict.
     pub(super) fn render_result_bar(&self, conflict: usize) -> AnyElement {
-        read_only(ResultBar::new(self.conflicts.outcome(conflict)))
+        let deletes = self.conflicts.deletes_file();
+        let bar = ResultBar::new(self.conflicts.outcome(conflict));
+        read_only(bar.note(deletes.then_some("Deletes the file")))
     }
 
     /// The result's part of a conflict on the `nth` row under its bar, where the text has no

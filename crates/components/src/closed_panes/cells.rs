@@ -82,7 +82,8 @@ impl Heights for Cells<'_> {
             return natural;
         }
         let conflict = &self.layout.conflicts[at];
-        let own = match row == conflict.rows.start && conflict.lines[RESULT] == 0 {
+        let closed = conflict.lines[RESULT] == 0 && !conflict.result_bar;
+        let own = match row == conflict.rows.start && closed {
             true => self.layout.edge,
             false => natural,
         };

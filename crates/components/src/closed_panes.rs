@@ -41,6 +41,8 @@ pub struct ClosedConflict {
     pub rows: Range<usize>,
     /// How many lines each pane has under the bar: ours, the result, theirs.
     pub lines: [usize; 3],
+    /// Whether the result has a bar, for something its lines can't say.
+    pub result_bar: bool,
     /// The hue of each pane's frame.
     pub answers: [Option<Answer>; 3],
 }

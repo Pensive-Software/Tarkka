@@ -22,6 +22,7 @@ impl Render for Tall {
         let conflict = ClosedConflict {
             rows: TALL,
             lines: [2, 0, TALL.len() - 1],
+            result_bar: false,
             answers: [None; 3],
         };
         let made = self.made.clone();
