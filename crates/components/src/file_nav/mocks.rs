@@ -5,10 +5,14 @@ use super::{
     FileNavRow,
     highlight::{FileNavHighlight, NavPlace},
 };
-use crate::gallery::Panel;
+use crate::{FileIcon, gallery::Panel};
+
+fn file_in(language: &str, name: &'static str) -> FileNavRow {
+    FileNavRow::file(name, FileIcon::file(name, language), name)
+}
 
 fn tree() -> Vec<AnyElement> {
-    let file = |name: &'static str, depth| FileNavRow::file(name, name).depth(depth);
+    let file = |name: &'static str, depth| file_in("rust", name).depth(depth);
     let folder = |name: &'static str, depth, open, files| {
         FileNavRow::folder(name, name, open, files).depth(depth)
     };
@@ -38,14 +42,15 @@ fn tree() -> Vec<AnyElement> {
 }
 
 fn matches() -> Vec<AnyElement> {
-    let found =
-        |name: &'static str, folder: &'static str| FileNavRow::file(name, name).in_folder(folder);
+    let found = |name: &'static str, folder: &'static str| file_in("rust", name).in_folder(folder);
     [
         found("late_train.rs", "rules")
             .lines(83, 263)
             .current(true)
             .filled(true),
-        found("trains.toml", "config").lines(2, 2),
+        file_in("toml", "trains.toml")
+            .in_folder("config")
+            .lines(2, 2),
         found("old_train.rs", "trains").lines(0, 31).deleted(true),
         found("connecting_train_alert.rs", "notices").note("Moved"),
     ]
