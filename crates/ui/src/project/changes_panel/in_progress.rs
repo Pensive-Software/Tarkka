@@ -33,13 +33,18 @@ impl ChangesPanel {
     pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
         if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
             self.typed_before_merge = self.message.read(cx).text().to_string().into();
-            if self.typed_before_merge.is_empty() {
-                (self.message).update(cx, |message, cx| {
-                    message.set_text_from_top(merging.message.clone(), cx)
-                });
-            }
+            self.offer_message(merging.message, cx);
         }
         cx.emit(ChangesEvent::ResolvePicked(None));
+    }
+
+    /// Has `message` ready to commit with, unless something else is typed.
+    fn offer_message(&mut self, offered: SharedString, cx: &mut Context<Self>) {
+        self.message.update(cx, |message, cx| {
+            if message.text().to_string().is_empty() {
+                message.set_text_from_top(offered, cx)
+            }
+        });
     }
 
     /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. A merge takes
@@ -94,10 +99,15 @@ impl ChangesPanel {
     }
 
     fn end_settling(&mut self, restore: Restore, cx: &mut Context<Self>) {
+        let picked = self.worktree.changes(cx).picked().cloned();
         self.run_git(
             Control::Commit,
             move |projects, worktree, cx| projects.end_settling(worktree, restore, cx),
-            |_, (), _| {},
+            move |this, (), cx| {
+                if let Some(picked) = picked {
+                    this.offer_message(picked.message, cx);
+                }
+            },
             cx,
         );
     }

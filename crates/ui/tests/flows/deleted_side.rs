@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    FileChange, FileStatus, GitBackend as _, Staging, Trust,
+    FileChange, FileStatus, GitBackend as _, LeftBy, Staging, Trust,
     fixtures::{DELETED_ON_OURS, DELETED_ON_THEIRS, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite},
 };
 
@@ -12,7 +12,7 @@ use crate::driver::{App, Key, Window};
 /// deleted, and font_cache.rs, which ours did. layout.rs, after both, has a conflict.
 fn deleted_on_each_side() -> FakeGit {
     let git = FakeGit::default();
-    git.leave_only_conflicts(Path::new(HARBOR_ROOT));
+    git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::Stash);
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     git
 }

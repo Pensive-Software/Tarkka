@@ -9,7 +9,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
     FileKey, Notice, Notices, ProjectId, Projects, RunKind, Source,
-    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
+    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, DOTFILES, FailingRead, HARBOR, TARKKA},
 };
 use theme::DensityPreset;
 
@@ -84,6 +84,10 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("project", "stash_popped_with_conflicts", |window, cx| {
             let projects = fixtures::stash_popped_projects(cx);
             framed_on(projects, TARKKA, untouched, window, cx)
+        }),
+        mock_window::mock("project", "cherry_pick_stopped", |window, cx| {
+            let projects = fixtures::cherry_picking_projects(cx);
+            framed_on(projects, DOTFILES, untouched, window, cx)
         }),
         mock_window::mock("project", "discarded", |window, cx| {
             let projects = fixtures::discarded_projects(|file| file.name() == "palette.rs", cx);

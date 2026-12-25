@@ -40,7 +40,7 @@ pub use backend::{Backend, Failure};
 pub use binary_conflict::BinaryConflict;
 pub use changes::{
     Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Joining, LeftBy, Merging,
-    Rebasing, Replayed, Settling, Source, Staging, Stash, Upstream, git_order, list_order,
+    Picked, Rebasing, Replayed, Settling, Source, Staging, Stash, Upstream, git_order, list_order,
     short_sha,
 };
 pub use claims::{Claim, Claims};
