@@ -103,6 +103,7 @@ impl AnswerButtons {
         let (hover, strong) = (colors.surface_selected, colors.text_strong);
         half()
             .id(child_id(&self.id, part))
+            .debug_selector(|| format!("{part}:{}", self.id))
             .text_color(color)
             .hover(move |half| half.bg(hover).text_color(strong))
             .child(icon)

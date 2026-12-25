@@ -368,11 +368,9 @@ impl Tarkka {
         let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
         let shown = self.shown_worktree(cx);
         let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
-        let main_view = self
-            .project_view()
-            .map(|view| view.read(cx).main_view().read(cx));
-        let open_file = main_view.and_then(|main_view| main_view.shown_uncommitted(cx));
-        let editor = main_view.map(|main_view| main_view.editor().downgrade());
+        let view = self.project_view().map(|view| view.read(cx));
+        let open_file = view.and_then(|view| view.shown_uncommitted(cx));
+        let editor = view.map(|view| view.shown_editor(cx).downgrade());
         self.palette.update(cx, |palette, cx| {
             palette.reset(shown, editor, tab, overlay, cx);
             palette.set_open_file(open_file);
@@ -1000,6 +998,14 @@ impl Tarkka {
         let Some(shown) = self.screen.project().filter(|_| has_project) else {
             return title_bar;
         };
+        let resolving = shown
+            .view
+            .read(cx)
+            .conflict_screen()
+            .filter(|_| !settings_open);
+        if let Some(screen) = resolving.cloned() {
+            return title_bar.location(screen.update(cx, |screen, cx| screen.title(window, cx)));
+        }
         let restricted =
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();
         let title_bar = title_bar

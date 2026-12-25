@@ -45,8 +45,11 @@ use gpui::{
 use hover::HoverState;
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
+use theme::{Dp, dp};
 
-pub use conflicts::{ConflictStep, ConflictsPassed, NextConflict, PreviousConflict};
+pub use conflicts::{
+    ConflictAnswered, ConflictStep, ConflictsPassed, NextConflict, PreviousConflict,
+};
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use display_line::local_range;
@@ -97,6 +100,10 @@ pub struct Editor {
     /// outside Plain mode.
     conflicts: Conflicts,
     panes: PaneView,
+    /// Whether the panes show whatever the layout setting says.
+    always_panes: bool,
+    /// Kept under the last line, for what's over the editor there.
+    room_below: Dp,
     rows: Vec<Row>,
     /// A syntax completion leaves it unchanged, so it only repaints the rows.
     rows_from: Option<LinesStamp>,
@@ -146,6 +153,8 @@ impl Editor {
             revealed: Vec::new(),
             conflicts: Conflicts::default(),
             panes: PaneView::default(),
+            always_panes: false,
+            room_below: dp(0.),
             rows: Vec::new(),
             rows_from: None,
             scroll: SmoothScroll::of(list.clone()),
