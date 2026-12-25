@@ -1,5 +1,5 @@
-//! Finding the pull request to look at: a panel of filters beside the rail, and the page that
-//! lists what the picked one matches.
+//! Finding the pull request to look at, with a panel of filters and the page that lists what the
+//! picked one matches.
 
 mod columns;
 mod filter;
@@ -25,7 +25,7 @@ pub(crate) use mocks::mocks;
 use self::panel::FiltersPanel;
 pub(crate) use self::{filter_bar::bind_keys, finder::Finder, page::Page};
 
-/// The two views that show what `finder` finds: the panel beside the rail, then the page.
+/// Both show what `finder` finds.
 pub(crate) fn views(
     finder: Entity<Finder>,
     projects: Entity<Projects>,

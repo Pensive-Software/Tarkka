@@ -11,8 +11,7 @@ use crate::palette::Tab;
 
 const ROOT: &str = "~/code/harbor";
 
-/// What `menu` lists in harbor's window with `text` typed: each section's name, or none for
-/// the rule, and its rows' labels.
+/// What `menu` lists in harbor's window with `text` typed. The rule has no name.
 fn listed(
     projects: &Projects,
     cx: &App,

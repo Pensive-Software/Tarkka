@@ -105,7 +105,7 @@ impl RunTable {
         self
     }
 
-    /// Draws a row as hovered, for a mock. The pointer does the same.
+    /// Draws a row as hovered, for a mock.
     pub fn hovered(mut self, hovered: Option<usize>) -> Self {
         self.hovered = hovered;
         self

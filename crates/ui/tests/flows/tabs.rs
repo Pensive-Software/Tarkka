@@ -12,7 +12,6 @@ use crate::driver::{App, Key, Window};
 const FILES: [&str; 5] = ["palette.rs", "row.rs", "scope.rs", "colors.rs", "README.md"];
 const PALETTE: &str = "crates/components/src/palette.rs";
 
-/// The tabs open, left to right.
 fn tabs(window: &mut Window) -> Vec<&'static str> {
     let [tabs, _] = window.tab_rows(&FILES);
     tabs

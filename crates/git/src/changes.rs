@@ -129,7 +129,6 @@ fn log(
         .collect())
 }
 
-/// Each changed file with its line counts against HEAD, staged and unstaged together.
 fn uncommitted(cli: &Runner<'_>, has_head: bool) -> Result<Vec<FileChange>> {
     let submodules = cli.submodule_args();
     let mut files = parse::uncommitted(&cli.git(&[parse::UNCOMMITTED, submodules].concat())?);
@@ -169,7 +168,6 @@ fn untracked_lines(path: &Path) -> usize {
     }
 }
 
-/// The remote branch `branch` tracks.
 struct Tracking {
     remote: String,
     /// Its full ref, such as `refs/remotes/origin/main`.
@@ -260,14 +258,12 @@ fn base_refs(cli: &Runner<'_>, remote: &str, name: &str) -> Option<(String, Vec<
     (!references.is_empty()).then(|| (name.to_owned(), references))
 }
 
-/// `reference` if it exists.
 pub(crate) fn resolve(cli: &Runner<'_>, reference: &str) -> Option<String> {
     cli.git(&["rev-parse", "-q", "--verify", reference])
         .is_ok()
         .then(|| reference.to_owned())
 }
 
-/// The lines of a command's output.
 pub(crate) fn lines(output: &[u8]) -> impl Iterator<Item = String> + '_ {
     output
         .split(|&byte| byte == b'\n')
@@ -275,7 +271,6 @@ pub(crate) fn lines(output: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(|line| String::from_utf8_lossy(line).into_owned())
 }
 
-/// The first line of a command's output, if it printed one.
 fn text(output: Option<Vec<u8>>) -> Option<String> {
     lines(&output?).next()
 }

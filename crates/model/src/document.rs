@@ -317,7 +317,6 @@ impl Document {
             .map_or("", |range| &self.base.text[range])
     }
 
-    /// Whether it has edits that aren't on disk yet.
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }
@@ -528,7 +527,6 @@ impl Document {
         Some((self.revision, write))
     }
 
-    /// Follows a finished write of `revision`.
     fn written(&mut self, revision: usize, result: Written, cx: &mut Context<Self>) {
         match result {
             Ok(Ok(text)) => {

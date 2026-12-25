@@ -14,7 +14,6 @@ fn themes(files: &[(&str, &str)]) -> (UserThemes, Vec<String>) {
     (themes, problems)
 }
 
-/// The theme a single file named `theme` makes, with no problems loading or building it.
 fn theme(source: &str) -> Theme {
     let (themes, problems) = themes(&[("theme", source)]);
     assert_eq!(problems, Vec::<String>::new());

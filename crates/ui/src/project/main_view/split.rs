@@ -23,7 +23,6 @@ const NARROWEST: Dp = dp(240.);
 /// The shortest a half drags to above or below the other.
 const SHORTEST: Dp = dp(160.);
 
-/// Where a new half goes beside the one it's split from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::project) enum Side {
     Left,
@@ -45,8 +44,7 @@ pub(in crate::project) struct Split {
 }
 
 impl MainView {
-    /// Moves the tab at `at` into a new half on `side` of this one, and uses that half. A half's
-    /// only tab stays, since the half it left would be empty.
+    /// A half's only tab stays, since the half it left would be empty.
     pub(in crate::project) fn split_tab(
         &mut self,
         at: usize,
@@ -69,8 +67,8 @@ impl MainView {
         self.show_mode(cx);
     }
 
-    /// Moves the tab at `at` to the other half, at `to` in its row or else at the row's end, and
-    /// uses that half. Moving a half's only tab gives the other half the whole main view.
+    /// Goes to `to` in the other row, or else to its end. Moving a half's only tab gives the other
+    /// half the whole main view.
     pub(in crate::project) fn move_to_other_half(
         &mut self,
         at: usize,
@@ -95,13 +93,11 @@ impl MainView {
         self.join_emptied_half();
     }
 
-    /// Makes the other half the one used last.
     fn use_other_half(&mut self, cx: &mut Context<Self>) {
         self.swap_halves();
         cx.notify();
     }
 
-    /// Makes the half `editor` is in the one used last.
     pub(in crate::project) fn use_half_of(&mut self, editor: &Entity<Editor>) {
         if self
             .split
@@ -112,14 +108,13 @@ impl MainView {
         }
     }
 
-    /// Makes the half with the tab `id` the one used last.
     pub(in crate::project) fn use_half_with(&mut self, id: &TabId) {
         if self.in_other_half_only(id) {
             self.swap_halves();
         }
     }
 
-    /// Runs `f` on the half with the tab `id`, or on the half used last if neither has it.
+    /// Runs on the half used last if neither has it.
     pub(in crate::project) fn in_half_with<R>(
         &mut self,
         id: &TabId,
@@ -132,7 +127,7 @@ impl MainView {
         }
     }
 
-    /// Runs `f` on each half, the other one first.
+    /// Runs on the other half first.
     pub(in crate::project) fn in_each_half(&mut self, mut f: impl FnMut(&mut Self)) {
         self.in_other_half(&mut f);
         f(self);
@@ -143,8 +138,7 @@ impl MainView {
         self.half.tabs.position(id).is_none() && self.split.as_ref().is_some_and(in_other)
     }
 
-    /// Runs `f` on the other half, then goes back to the half used last, unless the view isn't
-    /// split.
+    /// `None` when the view isn't split.
     fn in_other_half<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         self.split.as_ref()?;
         let used = self.half.editor.clone();
@@ -156,8 +150,6 @@ impl MainView {
         Some(result)
     }
 
-    /// Lets the other half take the whole main view once the half used last has no tabs, or
-    /// keeps this one once the other has none.
     pub(in crate::project) fn join_emptied_half(&mut self) {
         let Some(split) = &self.split else {
             return;
@@ -171,8 +163,7 @@ impl MainView {
         }
     }
 
-    /// Moves the other half's tabs to the end of this half's row, and lets this half take the
-    /// whole main view.
+    /// The other half's tabs go at the end of this half's row.
     fn join_halves(&mut self) {
         let Some(split) = self.split.take() else {
             return;
@@ -181,7 +172,7 @@ impl MainView {
         self.joined = true;
     }
 
-    /// Joins the halves once tabs are turned off, since only one half shows without them.
+    /// Only one half shows without tabs.
     pub(in crate::project) fn join_when_tabs_off(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<Settings>(|this, cx| {
             if this.split.is_some() && TABS.get_in(this.worktree.scope(), cx) == TabsMode::Off {
@@ -191,7 +182,6 @@ impl MainView {
         })
     }
 
-    /// Gives the focus to what the main view shows once the half that held it was joined away.
     pub(in crate::project) fn refocus_after_join(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -211,19 +201,17 @@ impl MainView {
         split.other_first = !split.other_first;
     }
 
-    /// The tabs of the half used last, then those of the other half.
+    /// The half used last comes first.
     pub(in crate::project) fn tabs_of_both_halves(&self) -> impl Iterator<Item = &Tab> {
         let other = self.split.iter().flat_map(|split| split.other.tabs.iter());
         self.half.tabs.iter().chain(other)
     }
 
-    /// Whether the view is split, as a tab's menu asks.
     pub(in crate::project) fn is_split(&self) -> bool {
         self.split.is_some()
     }
 
-    /// The two halves with the edge between them, the other one quiet and used on any click in
-    /// it. `half` draws the half used last.
+    /// The other half is quiet, and any click in it makes it the one used last.
     pub(in crate::project) fn render_halves(
         &mut self,
         half: impl Fn(&Self, bool, &mut Context<Self>) -> AnyElement,
@@ -285,7 +273,7 @@ impl MainView {
         Some(halves.into_any_element())
     }
 
-    /// Moves the edge to `by` past where it was drawn, keeping each half from getting too small.
+    /// Measures from where the edge was drawn, and keeps each half from getting too small.
     fn drag_edge(&mut self, by: Pixels, window: &mut Window, cx: &mut Context<Self>) {
         let Some(split) = &mut self.split else {
             return;

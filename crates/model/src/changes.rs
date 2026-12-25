@@ -112,7 +112,6 @@ impl FileChange {
         matches!(self.status(), FileStatus::Added | FileStatus::Untracked)
     }
 
-    /// Whether it has a conflict left to resolve.
     pub fn is_conflicted(&self) -> bool {
         self.status() == FileStatus::Conflicted
     }
@@ -368,23 +367,19 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// How many commits the branch has over its base.
     pub fn ahead_of_base(&self) -> usize {
         self.commits.len()
     }
 
-    /// How many commits the upstream doesn't have yet.
     pub fn ahead_of_upstream(&self) -> usize {
         self.commits.iter().filter(|commit| !commit.pushed).count()
     }
 
-    /// Files with a conflict left to resolve.
     pub fn conflicted_count(&self) -> usize {
         let uncommitted = self.uncommitted.iter();
         uncommitted.filter(|file| file.is_conflicted()).count()
     }
 
-    /// The merge left to finish, if that's what's in progress.
     pub fn merging(&self) -> Option<&Merging> {
         match &self.in_progress {
             Some(InProgress::Merge(merging)) => Some(merging),
@@ -406,7 +401,6 @@ impl Changes {
         self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
     }
 
-    /// The rebase left to finish, if that's what's in progress.
     pub fn rebasing(&self) -> Option<&Rebasing> {
         match &self.in_progress {
             Some(InProgress::Rebase(rebasing)) => Some(rebasing),
@@ -444,7 +438,6 @@ impl Changes {
         self.conflicted_count() == 0
     }
 
-    /// Whether there's a merge for Git to abort.
     pub fn can_abort_merge(&self) -> bool {
         self.merging().is_some()
     }
@@ -489,7 +482,6 @@ impl Changes {
         self.rebasing().is_some() && self.conflicted_count() == 0
     }
 
-    /// Whether there's a rebase for Git to abort.
     pub fn can_abort_rebase(&self) -> bool {
         self.rebasing().is_some()
     }
@@ -518,7 +510,6 @@ impl Changes {
         self.uncommitted.iter().find(|file| file.path == path)
     }
 
-    /// Stages or unstages all of one uncommitted file.
     pub fn set_staged(&mut self, path: &Path, staged: bool) {
         if let Some(file) = self.uncommitted.iter_mut().find(|file| file.path == path) {
             file.set_staged(staged);
@@ -599,7 +590,6 @@ impl Changes {
             .find(|commit| commit.sha == sha)
     }
 
-    /// The file `key` names, in the uncommitted list or its commit.
     pub fn find(&self, key: &FileKey) -> Option<&FileChange> {
         let mut files = self.files(&key.source).iter();
         files.find(|file| file.path == key.path)

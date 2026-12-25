@@ -1,6 +1,4 @@
-//! What the editor keeps of a conflicted file's sides: the sides, what they started from and
-//! where they come from, and for the three panes, the rows lined up with them, the names over
-//! them and whether there's room for them.
+//! What the editor keeps of a conflicted file's sides, and how the three panes line up with them.
 
 mod slide;
 
@@ -29,7 +27,7 @@ use crate::text_editing::movement;
 /// too slim to read code in.
 pub(super) const NARROW: Dp = dp(900.);
 
-/// The lines of its own among those a side shows in a conflict, and where each is there.
+/// Each comes with where it is among `lines`.
 fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
     let own = |(_, line): &(usize, SideLine)| matches!(line, SideLine::Own { .. });
     lines.iter().copied().enumerate().filter(own)
@@ -38,12 +36,11 @@ fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
 /// Where the sides' document holds ours and theirs, in the panes' order.
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
 
-/// Where `side` is in the panes' order, ours then theirs.
+/// Ours then theirs.
 pub(super) fn nth_side(side: ConflictSide) -> usize {
     usize::from(side != ConflictSide::Ours)
 }
 
-/// The text's lines and its conflicts as they show.
 type SidedFrom = (LinesStamp, Vec<Framed>);
 
 #[derive(Default)]
@@ -59,9 +56,9 @@ pub(super) struct PaneView {
     viewport: SyntaxViewport,
     /// What each side shows in the conflicts, and what it was worked out from.
     sided: Option<(SidedFrom, Rc<Sided>)>,
-    /// The rows, and what they were lined up from, while the panes show.
+    /// `None` while the panes don't show.
     aligned: Option<(Rc<Sided>, Panes)>,
-    /// What Git calls ours and theirs, kept once the last conflict that says so is settled.
+    /// Kept once the last conflict that names them is settled.
     names: [String; 2],
     /// Whether the editor is too slim for three panes, so the conflicts show inline.
     pub(super) narrow: bool,
@@ -75,8 +72,7 @@ pub(super) struct PaneView {
 }
 
 impl PaneView {
-    /// Takes a conflicted file's sides, as `Projects::open_conflict_sides` reads them, and what
-    /// repaints the editor when their colors arrive. None takes them away.
+    /// `colored` repaints the editor when the sides' colors arrive. `None` takes the sides away.
     pub(super) fn set_sides(
         &mut self,
         opened: Option<ConflictDocuments>,
@@ -98,7 +94,6 @@ impl PaneView {
         self.sided = None;
     }
 
-    /// Forgets the file's sides, for another file.
     pub(super) fn forget_sides(&mut self) {
         *self = Self {
             narrow: self.narrow,
@@ -111,22 +106,20 @@ impl PaneView {
         self.sides.is_some()
     }
 
-    /// Takes where each side comes from, as `InProgress::sides` gives them. Whether that
-    /// changed them.
+    /// Returns whether they changed.
     pub(super) fn set_places(&mut self, places: Option<[SharedString; 2]>) -> bool {
         let changed = self.places != places;
         self.places = places;
         changed
     }
 
-    /// Where `side` comes from, such as a branch or a commit, when Git says.
+    /// Such as a branch or a commit. `None` when Git doesn't say.
     pub(super) fn place(&self, side: ConflictSide) -> Option<&SharedString> {
         let place = &self.places.as_ref()?[nth_side(side)];
         (!place.is_empty()).then_some(place)
     }
 
-    /// The side Git has no copy of the file on, when the other has one, which is the side that
-    /// deleted it.
+    /// `None` unless exactly one side has a copy of the file.
     pub(super) fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
         let sides = self.sides.as_ref()?.read(cx);
         match SIDES.map(|side| sides.source_snapshot(side).present) {
@@ -136,7 +129,6 @@ impl PaneView {
         }
     }
 
-    /// The whole text of `side`'s file.
     pub(super) fn side_text<'a>(&self, side: ConflictSide, cx: &'a App) -> Option<&'a Rope> {
         Some(
             self.sides
@@ -146,18 +138,15 @@ impl PaneView {
         )
     }
 
-    /// Whether the panes have the sides to show and the room to show them in.
     pub(super) fn can_show(&self) -> bool {
         self.sides.is_some() && !self.narrow
     }
 
-    /// Whether the panes are what's showing.
     pub(super) fn shows(&self) -> bool {
         self.aligned.is_some()
     }
 
-    /// What each side shows in the `conflicts` of `document`, worked out again only when its lines
-    /// or how a conflict shows changed.
+    /// Works them out again only when the document's lines or how a conflict shows changed.
     pub(super) fn sided(
         &mut self,
         document: &Document,
@@ -186,7 +175,7 @@ impl PaneView {
         sided
     }
 
-    /// The `nth` line of its own that `side` shows in the `conflict`th.
+    /// `nth` counts only the lines of the side's own.
     pub(super) fn own_line(
         &self,
         conflict: usize,
@@ -198,8 +187,7 @@ impl PaneView {
         own_lines(lines).nth(nth).map(|(_, line)| line)
     }
 
-    /// The panes' rows for `document` and its `conflicts` as they are now, lined up again only
-    /// when its lines or how a conflict shows changed.
+    /// Lines them up again only when the document's lines or how a conflict shows changed.
     pub(super) fn rows(
         &mut self,
         document: &Document,
@@ -227,13 +215,12 @@ impl PaneView {
         Some(self.aligned.as_ref()?.1.rows.clone())
     }
 
-    /// Stops showing the panes.
     pub(super) fn leave(&mut self) {
         self.aligned = None;
     }
 
-    /// Keeps what Git calls each side, which the `conflicts`' marker lines say while there are
-    /// any.
+    /// Only the conflicts' marker lines say what Git calls each side, so the names are kept once
+    /// there are none.
     pub(super) fn remember_names(&mut self, conflicts: &[Framed]) {
         if let Some(first) = conflicts.first() {
             let name = |side| first.conflict.label(side).to_owned();
@@ -241,8 +228,8 @@ impl PaneView {
         }
     }
 
-    /// What ours and theirs are called, while the panes show: where ours comes from, since Git only
-    /// ever calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
+    /// `None` while the panes don't show. Ours is named by where it comes from, since Git only ever
+    /// calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
     /// that was started over only say `theirs`.
     pub(super) fn names(&self) -> Option<[String; 2]> {
         self.aligned.as_ref().map(|_| self.called())
@@ -259,31 +246,29 @@ impl PaneView {
         ]
     }
 
-    /// The `index`th row and what ours and theirs show beside it.
+    /// Returns what ours and theirs show beside the row too.
     pub(super) fn row(&self, index: usize) -> Option<(&Row, [SideCell; 2])> {
         let (_, panes) = self.aligned.as_ref()?;
         Some((panes.rows.get(index)?, *panes.sides.get(index)?))
     }
 
-    /// The rows each conflict takes in the panes, its bar first.
+    /// Each conflict's bar comes first.
     pub(super) fn bands(&self) -> &[Range<usize>] {
         let panes = self.aligned.as_ref().map(|(_, panes)| panes);
         panes.map_or(&[], |panes| &panes.bands)
     }
 
-    /// How many lines ours and theirs show in the `conflict`th.
     pub(super) fn shown_lines(&self, conflict: usize) -> [usize; 2] {
         let sided = self.sided.as_ref().map(|(_, sided)| sided);
         let conflict = sided.and_then(|sided| sided.conflicts.get(conflict));
         conflict.map_or([0; 2], |it| it.sides.each_ref().map(Vec::len))
     }
 
-    /// Where the `index`th row is in a conflict, if it's in one.
     pub(super) fn in_band(&self, index: usize) -> Option<InBand> {
         self.aligned.as_ref()?.1.in_band(index)
     }
 
-    /// Line `line` of `side`'s file, from the byte it starts at, and the spans that color it.
+    /// Returns the spans that color the line, the byte it starts at, and its text.
     pub(super) fn side_line<'a>(
         &self,
         side: ConflictSide,
@@ -296,7 +281,7 @@ impl PaneView {
         Some((sides.syntax_spans(&self.viewport, held), start, text))
     }
 
-    /// Line `line` of what both sides started from, as [`Self::side_line`] gives a side's.
+    /// Does what [`Self::side_line`] does, for what both sides started from.
     pub(super) fn base_line<'a>(
         &self,
         line: usize,
@@ -308,8 +293,8 @@ impl PaneView {
         Some((spans, start, text))
     }
 
-    /// The lines of `file`, which is a side's or what both started from, that the sides' cells of
-    /// ours' `rows` and theirs show.
+    /// The lines of `file` that the sides' cells show in ours' `rows` and theirs. `file` is a
+    /// side's or what both started from.
     pub(super) fn lines_beside(&self, file: ConflictSide, rows: [Range<usize>; 2]) -> Vec<usize> {
         let Some((_, panes)) = &self.aligned else {
             return Vec::new();
@@ -329,9 +314,8 @@ impl PaneView {
             .collect()
     }
 
-    /// What to ask the documents of the sides and of what they started from for: the colors of
-    /// the rows `in_view` and those around them, when the ones in view aren't colored yet.
-    /// `lines` gives the lines of a file that some rows show.
+    /// Asks for the rows around those `in_view` too, but only when the ones in view aren't colored
+    /// yet. `lines` gives the lines of a file that some rows show.
     pub(super) fn syntax_requests(
         &self,
         lines: impl Fn(ConflictSide, &PaneRows) -> Vec<usize>,

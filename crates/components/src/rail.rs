@@ -213,12 +213,10 @@ pub struct RailItem {
 pub struct Rail {
     items: Vec<RailItem>,
     selected: usize,
-    /// The category the fill slides from, when it just changed.
     previous: Option<usize>,
     hovered: Option<usize>,
     notice: Option<(usize, Tone, AnyElement)>,
     named: bool,
-    /// Tells one toggle of the names from the next, while the rail slides to its new width.
     names_toggled: Option<usize>,
     tools: Vec<AnyElement>,
     on_select: Option<Callback<usize>>,

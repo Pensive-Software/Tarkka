@@ -112,7 +112,6 @@ impl Args {
     }
 }
 
-/// Where renders go, and the copies they're compared with.
 struct Folders {
     mocks: PathBuf,
     baseline: PathBuf,
@@ -134,14 +133,12 @@ impl Folders {
     }
 }
 
-/// How one render compares with its baseline.
 enum Comparison {
     Same,
     Changed(String),
     New,
 }
 
-/// What happens to each render besides saving it.
 #[derive(Clone, Copy)]
 enum Keep {
     Save,
@@ -310,7 +307,6 @@ fn read_in_order(
     Ok(())
 }
 
-/// What rendering one subject printed and found.
 #[derive(Default)]
 struct Report {
     lines: Vec<Line>,
@@ -354,7 +350,6 @@ fn print(lines: Vec<Line>) -> gpui::Result<usize> {
     Ok(changed)
 }
 
-/// Renders a subject's mocks, then its atlas, and hands each image to `writer` to save.
 fn render_subject(
     subject: &Subject,
     folders: &Arc<Folders>,
@@ -407,7 +402,6 @@ fn render_subject(
     Ok(report)
 }
 
-/// Saves a mock's render, and saves it to or compares it with the baseline as `keep` says.
 /// Returns the line reporting how it changed from its baseline, if it did.
 fn save_mock(
     image: &RgbaImage,
@@ -553,7 +547,7 @@ fn remove(path: &Path) -> gpui::Result<()> {
     }
 }
 
-/// Runs `f`, turning a panic into an error so the mocks after it still render.
+/// Keeps one mock's panic from stopping the ones after it.
 fn catching_panics<T>(f: impl FnOnce() -> gpui::Result<T>) -> gpui::Result<T> {
     catch_unwind(AssertUnwindSafe(f))
         .unwrap_or_else(|panic| Err(anyhow!("panicked: {}", panic_message(&*panic))))

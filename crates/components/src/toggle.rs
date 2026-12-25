@@ -36,7 +36,7 @@ impl Toggle {
         }
     }
 
-    /// Draws the outline as hovered, for a mock. The pointer does the same.
+    /// Draws the outline as hovered, for a mock.
     pub fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
         self

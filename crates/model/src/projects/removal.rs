@@ -21,8 +21,8 @@ impl Projects {
         self.project_state(project)?.unmerged.as_ref()
     }
 
-    /// Counts the commits the base lacks of each of `project`'s branches, off the UI thread,
-    /// against the base branch picked for the project, else the one its project file names.
+    /// Counts the commits the base lacks of each of `project`'s branches, against the base branch
+    /// picked for the project, else the one its project file names.
     pub fn read_unmerged(
         &mut self,
         project: ProjectId,

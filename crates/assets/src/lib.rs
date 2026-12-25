@@ -143,8 +143,7 @@ pub fn app_icon() -> Arc<RgbaImage> {
     ICON.clone()
 }
 
-/// Serves the bundled files. The app and the mock renderer both install it, so `svg()` can load
-/// icons by path.
+/// Installed by the app and the mock renderer, so `svg()` can load icons by path.
 pub struct Assets;
 
 impl AssetSource for Assets {

@@ -14,7 +14,7 @@ use image::RgbaImage;
 /// How many frames a view gets to settle, for one that asks for the next in every frame.
 const MOST_FRAMES: usize = 10;
 
-/// Opens a window of `size` on the headless renderer and captures it at twice its size.
+/// Captures the window at twice its size.
 pub(crate) fn render_headless<V: Render>(
     size: Size<Pixels>,
     build_root: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
@@ -51,7 +51,7 @@ pub(crate) fn render_headless<V: Render>(
     cx.capture_screenshot(window.into()).map(Some)
 }
 
-/// Holds a mock's view so the window has a concrete root type.
+/// Gives the window a concrete root type.
 pub(crate) struct Frame(pub AnyView);
 
 impl Render for Frame {

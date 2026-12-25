@@ -29,7 +29,6 @@ const LONG: &str = "I ran this against last week's timetable. Two rows are wrong
 /// A page's width of cards.
 const WIDTH: Dp = dp(860.);
 
-/// A card on a page.
 #[derive(IntoElement)]
 struct Sample {
     id: &'static str,

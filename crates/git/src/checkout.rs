@@ -11,8 +11,7 @@ use model::Checkout;
 
 use crate::{command::Runner, parse};
 
-/// Switches the worktree to the branch. Git checks a new branch's name, and refuses rather than
-/// overwrite uncommitted changes.
+/// Git checks a new branch's name, and refuses rather than overwrite uncommitted changes.
 pub(crate) fn check_out(cli: &Runner<'_>, checkout: &Checkout) -> Result<()> {
     let args: &[&str] = match checkout {
         Checkout::Existing(branch) => &["--no-guess", branch],
@@ -24,9 +23,9 @@ pub(crate) fn check_out(cli: &Runner<'_>, checkout: &Checkout) -> Result<()> {
         .map(drop)
 }
 
-/// Adds a worktree at `folder` with the branch checked out, and returns its path as Git lists it.
-/// A new branch starts where the worktree `cli` runs in is. Git creates a new branch before it
-/// finds `folder` taken, so a folder with files in it is refused first.
+/// Returns the new worktree's path as Git lists it. A new branch starts where the worktree `cli`
+/// runs in is. Git creates a new branch before it finds `folder` taken, so a folder with files in
+/// it is refused first.
 pub(crate) fn add_worktree(
     cli: &Runner<'_>,
     folder: &Path,

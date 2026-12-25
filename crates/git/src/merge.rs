@@ -29,14 +29,11 @@ pub(crate) fn abort(cli: &Runner<'_>) -> Result<()> {
     cli.git(&["merge", "--abort"]).map(drop)
 }
 
-/// What Git stopped partway through in the worktree, if anything.
 pub(crate) fn in_progress(cli: &Runner<'_>) -> Option<InProgress> {
     let merging = merging(cli).map(InProgress::Merge);
     merging.or_else(|| rebase::rebasing(cli).map(InProgress::Rebase))
 }
 
-/// The merge left to finish in the worktree, if any, named as Git's message for it names it, with
-/// the files it stopped on.
 fn merging(cli: &Runner<'_>) -> Option<Merging> {
     let head = text(
         &cli.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])

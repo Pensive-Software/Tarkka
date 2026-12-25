@@ -67,7 +67,6 @@ pub(crate) fn configuration(item: &Value) -> Value {
     }
 }
 
-/// The protocol's name for a language from the registry.
 pub(crate) fn language_id<'a>(language: &'a str, path: &str) -> &'a str {
     match language {
         "tsx" => "typescriptreact",
@@ -134,7 +133,7 @@ pub(crate) fn range(rope: &Rope, value: &Value) -> Option<Range<usize>> {
     (start <= end).then_some(start..end)
 }
 
-/// The diagnostics in `items`, leaving out any whose range doesn't fit the text.
+/// Leaves out any whose range doesn't fit the text.
 pub(crate) fn diagnostics(rope: &Rope, items: &Value) -> Vec<Diagnostic> {
     items
         .as_array()
@@ -271,7 +270,6 @@ const TOKEN_TYPES: [&str; 20] = [
     "decorator",
 ];
 
-/// The modifiers that change a token's role.
 const TOKEN_MODIFIERS: [&str; 3] = ["declaration", "static", "abstract"];
 
 /// What a server's token type means here, given whether the token `has` each modifier, when it
@@ -311,7 +309,6 @@ fn token_role(kind: &str, has: impl Fn(&str) -> bool) -> Option<TokenRole> {
     })
 }
 
-/// A server's names for its token types and modifiers, by their index in its tokens.
 struct Legend<'a> {
     types: Vec<&'a str>,
     modifiers: Vec<&'a str>,
@@ -333,7 +330,6 @@ impl<'a> Legend<'a> {
         }
     }
 
-    /// The role of a token of type `kind` with the modifiers whose bits are set in `modifiers`.
     fn role(&self, kind: u64, modifiers: u64) -> Option<TokenRole> {
         let kind = self.types.get(usize::try_from(kind).ok()?)?;
         token_role(kind, |name| {
@@ -346,9 +342,7 @@ impl<'a> Legend<'a> {
     }
 }
 
-/// The spans in a semantic tokens answer on the lines `range` touches, in `text`, read with the
-/// server's `legend`. Tokens with no role, or that don't fit their line or follow the one before,
-/// are left out.
+/// Tokens with no role, or that don't fit their line or follow the one before, are left out.
 pub(crate) fn semantic_tokens(
     text: &TextSnapshot,
     legend: &Value,
@@ -407,7 +401,7 @@ pub(crate) fn semantic_tokens(
     spans
 }
 
-/// The bytes of `length` UTF-16 units from `character` on `line`, when they're all on it.
+/// `None` unless the characters are all on `line`.
 fn token_bytes(rope: &Rope, line: usize, character: u64, length: u64) -> Option<Range<usize>> {
     let units = utf16_line(rope, line)?;
     let start = units.start.checked_add(usize::try_from(character).ok()?)?;

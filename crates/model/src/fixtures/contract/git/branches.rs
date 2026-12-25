@@ -7,8 +7,7 @@ use Trust::Trusted;
 
 use super::support::{as_ruled, branch_upstream, changes, resolved};
 
-/// A new branch is checked out where it starts, and switching back returns to the first one. A
-/// taken name and a branch checked out in another worktree are refused, and so is any change of
+/// A taken name and a branch checked out in another worktree are refused, and so is any change of
 /// branch the changes don't allow.
 pub(super) fn a_new_branch_is_checked_out_and_switched_back_from(
     backend: &dyn GitBackend,
@@ -47,9 +46,8 @@ pub(super) fn a_new_branch_is_checked_out_and_switched_back_from(
     assert!(branches.iter().any(|branch| branch.name == "contract/new"));
 }
 
-/// After a fetch and a push, the branch has an upstream with every commit. A pull then leaves
-/// nothing behind, when the changes allow a merge. A fetch right after another moves no remote
-/// branch.
+/// A pull after the push leaves nothing behind, when the changes allow a merge. A fetch right after
+/// another moves no remote branch.
 pub(super) fn the_upstream_has_every_commit_after_a_push(
     backend: &dyn GitBackend,
     worktree: &Path,

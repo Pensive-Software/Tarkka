@@ -147,7 +147,6 @@ fn on_page(
     (view.main_view).update(cx, |main_view, cx| main_view.on_page(then, window, cx));
 }
 
-/// Goes to the uncommitted file named `name`, as clicking it in the Changes panel does.
 fn show(view: &mut ProjectView, name: &str, cx: &mut Context<ProjectView>) {
     let changes = view.worktree.changes(cx);
     let mut files = changes.uncommitted.iter();
@@ -159,7 +158,7 @@ fn show(view: &mut ProjectView, name: &str, cx: &mut Context<ProjectView>) {
     (view.main_view).update(cx, |main_view, cx| main_view.show_change(key, None, cx));
 }
 
-/// Has the page show the uncommitted files as `reading` them goes, until it reads them again.
+/// Makes the page show what `reading` gives for each file, until it reads them again.
 fn read(
     view: &mut ProjectView,
     reading: fn(&FileChange, Opening, &mut App) -> Task<Load<Opened>>,
@@ -169,7 +168,7 @@ fn read(
     read_files(view, files, reading, cx);
 }
 
-/// Has the page show `files` in place of the uncommitted ones they're read from, in order.
+/// Like [`read`], but with `files` in place of the uncommitted ones.
 fn read_files(
     view: &mut ProjectView,
     files: Vec<FileChange>,
@@ -198,7 +197,6 @@ fn slowly(_: &FileChange, opening: Opening, cx: &mut App) -> Task<Load<Opened>> 
     })
 }
 
-/// Gives the first file a name too long for its title.
 fn on_long_name(view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>) {
     let mut files = view.worktree.changes(cx).uncommitted.clone();
     files[0].path = "crates/components/src/command_palette_keyboard_navigation_and_selection_integration_tests.rs".into();
@@ -207,7 +205,6 @@ fn on_long_name(view: &mut ProjectView, _: &mut Window, cx: &mut Context<Project
     read_files(view, files, reading, cx);
 }
 
-/// Shows row.rs, which couldn't be read.
 fn on_failed(view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>) {
     let reading = |file: &FileChange, opening: Opening, cx: &mut App| match &*file.name() {
         "row.rs" => Task::ready(Load::Failed("fatal: unable to read 8c1f04e".into())),

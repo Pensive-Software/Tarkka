@@ -12,7 +12,6 @@ use super::{
 };
 use crate::{shortcut::shortcut, view_callback};
 
-/// Between the step bar and the bottom of the page.
 const BAR_MARGIN: Dp = dp(12.);
 
 /// How much of the bottom of the page it covers.
@@ -20,7 +19,7 @@ pub(super) fn room(density: &Density) -> Dp {
     StepBar::height(density) + BAR_MARGIN
 }
 
-/// `count` as people write it, with a comma between thousands.
+/// `count` with a comma between thousands.
 fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut text = String::new();
@@ -45,13 +44,11 @@ pub(super) struct Along {
     pub label: SharedString,
     pub short: &'static str,
     pub count: [String; 2],
-    /// Whether there's a step back, and one on.
     pub back: bool,
     pub more: bool,
 }
 
 impl ReadingView {
-    /// What the bar says about the changes.
     fn change_steps(&self, window: &Window, cx: &App) -> Along {
         let next = self.next_step(window, cx);
         let unsent = self.comments.unsent().next().is_some();
@@ -123,7 +120,7 @@ impl ReadingView {
 }
 
 impl ReadingView {
-    /// Every key of the page, or of the list of comments while it's over it, as the keymap has them.
+    /// Every key of the page, or of the list of comments while it's over it.
     fn key_list(&self, cx: &App) -> KeyList {
         let finds = !self.listed_beside;
         let stages = self.subject.is_uncommitted();

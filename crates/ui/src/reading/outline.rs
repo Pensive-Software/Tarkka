@@ -1,5 +1,4 @@
-//! The changed files as a tree of folders: the order they're read in, the start that nearly all
-//! of their paths share left out, and which folders show open.
+//! The changed files as a tree of folders, in the order they're read.
 
 use std::{
     collections::HashMap,
@@ -37,7 +36,6 @@ impl Entry {
         }
     }
 
-    /// The files it stands for.
     pub fn files(&self) -> Range<usize> {
         match self {
             Entry::Folder(folder) => folder.files.clone(),
@@ -49,7 +47,7 @@ impl Entry {
 /// Folders the user opened or closed, which stay so until reading gets to them or leaves them.
 pub(super) type Toggled = HashMap<PathBuf, bool>;
 
-/// Puts `items` in the order they're read: a folder's own files by name, then its folders.
+/// Puts a folder's own files first, by name, then its folders.
 pub(super) fn sort<T>(items: &mut [T], path: impl Fn(&T) -> &Path) {
     items.sort_by_cached_key(|item| {
         let path = path(item);
@@ -178,8 +176,7 @@ fn tree(paths: &[PathBuf], left_out: &Path, start: usize) -> Vec<Entry> {
     entries
 }
 
-/// Whether `folder` shows open while file `reading` is being read: only the folders down to it do,
-/// as the settings list shows only what's under the page being read.
+/// Whether `folder` shows open while file `reading` is being read: only the folders down to it do.
 pub(super) fn is_open(folder: &Folder, reading: usize, toggled: &Toggled) -> bool {
     let toggled = toggled.get(&folder.path).copied();
     toggled.unwrap_or_else(|| folder.files.contains(&reading))

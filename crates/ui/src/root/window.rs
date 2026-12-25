@@ -80,7 +80,6 @@ fn windowed_bounds(display: Option<DisplayId>, cx: &App) -> Bounds<Pixels> {
     Bounds::centered(display.map(|display| display.id()), size, cx)
 }
 
-/// A Tarkka window that opens at `bounds`.
 pub(crate) fn window_options(bounds: WindowBounds) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),

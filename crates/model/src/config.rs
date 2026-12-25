@@ -55,7 +55,6 @@ pub enum ConfigEvent {
 pub struct ConfigFiles {
     pub settings: String,
     pub themes: Vec<TomlFile>,
-    /// Each project's settings file.
     pub projects: Vec<TomlFile>,
     /// The text of `trusted.toml`, once read.
     pub trusted: Option<String>,
@@ -97,7 +96,6 @@ impl ConfigFiles {
             .map(|files| files.0.clone())
     }
 
-    /// Makes `files` the app's, for the views that open them.
     pub fn set_global(files: Entity<Self>, cx: &mut App) {
         cx.set_global(GlobalConfigFiles(files));
     }
@@ -166,7 +164,6 @@ impl ConfigFiles {
         .detach();
     }
 
-    /// Reads the files again, off the UI thread.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let settings = self.backend.call(
             "Couldn't read settings.toml",
@@ -222,7 +219,6 @@ impl ConfigFiles {
         }
     }
 
-    /// Keeps the project files read, unless the read failed.
     fn read_projects(&mut self, projects: Option<Vec<TomlFile>>, cx: &mut Context<Self>) {
         if let Some(projects) = projects
             && projects != self.projects
@@ -232,7 +228,6 @@ impl ConfigFiles {
         }
     }
 
-    /// Keeps the trusted repositories read, unless the read failed.
     fn read_trusted(&mut self, trusted: Option<String>, cx: &mut Context<Self>) {
         if trusted.is_some() && trusted != self.trusted {
             self.trusted = trusted;
@@ -240,7 +235,6 @@ impl ConfigFiles {
         }
     }
 
-    /// Writes `text` as `trusted.toml`, off the UI thread.
     pub fn save_trusted(&mut self, text: String, cx: &mut Context<Self>) {
         if self.trusted.as_ref() == Some(&text) {
             return;
@@ -255,7 +249,6 @@ impl ConfigFiles {
             .detach();
     }
 
-    /// Writes the project settings file called `name`, off the UI thread.
     pub fn save_project(&mut self, name: String, text: String, cx: &mut Context<Self>) {
         match self.projects.iter_mut().find(|taken| taken.name == name) {
             Some(kept) if kept.text == text => return,
@@ -275,8 +268,8 @@ impl ConfigFiles {
             .detach();
     }
 
-    /// Adds a theme file called `name`, off the UI thread, then reads the themes again. Fails,
-    /// leaving the theme alone, when one by that name exists.
+    /// Adds a theme file called `name`, then reads the themes again. Fails, leaving the theme
+    /// alone, when one by that name exists.
     pub fn add_theme(
         &mut self,
         name: String,
@@ -297,8 +290,8 @@ impl ConfigFiles {
         })
     }
 
-    /// Writes `text` as `settings.toml`, off the UI thread. If the file changed on disk since it
-    /// was last read, the user's edit wins: it's read instead and `text` is dropped.
+    /// Writes `text` as `settings.toml`. If the file changed on disk since it was last read, the
+    /// user's edit wins: it's read instead and `text` is dropped.
     pub fn save_settings(&mut self, text: String, cx: &mut Context<Self>) {
         // While a write runs, `settings` is about to change, so the same text still needs writing.
         if text == self.settings && !self.writes.is_busy() {

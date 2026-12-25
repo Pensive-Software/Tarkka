@@ -1,4 +1,4 @@
-//! Fuzzy matching for a search, whatever its case, returning the matched letters as byte ranges.
+//! Fuzzy matching for a search, whatever its case.
 
 use std::ops::Range;
 
@@ -20,7 +20,7 @@ impl Fuzzy {
         }
     }
 
-    /// The match's score and the byte ranges of `text` it matched, or `None` if it doesn't match.
+    /// Returns the score and the byte ranges of `text` that matched.
     pub fn score(&mut self, text: &str) -> Option<(u32, Vec<Range<usize>>)> {
         let mut buffer = Vec::new();
         let mut indices = Vec::new();

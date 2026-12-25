@@ -35,10 +35,10 @@ pub(crate) enum Listed {
     Searched,
 }
 
-/// The commands available with this project open, or on the landing screen without one. Most
-/// answer with a notice until their feature lands. Git's commands are listed when the worktree's
-/// `changes` allow them, or before they're read. While merging, Merge gives way to Abort.
-/// Discard is offered for `open_file`, the uncommitted file the window shows, and for every file.
+/// Most commands answer with a notice until their feature lands. Git's are listed when the
+/// worktree's `changes` allow them, or before they're read. While something is left to finish,
+/// Merge gives way to Abort. Discard is offered for `open_file`, the uncommitted file the window
+/// shows, and for every file.
 pub(crate) fn commands(
     current_branch: Option<&SharedString>,
     changes: Option<&Changes>,

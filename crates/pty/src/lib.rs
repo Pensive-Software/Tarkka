@@ -76,7 +76,6 @@ impl PtyBackend for Shells {
 /// Where cmd finds the command a run gives it.
 const COMMAND_VARIABLE: &str = "TARKKA_RUN";
 
-/// Starts `command` in `folder` with a terminal of `size`.
 fn start(mut command: CommandBuilder, folder: &Path, size: GridSize) -> Result<Pty> {
     // portable-pty would start it in the home folder instead.
     if !folder.is_dir() {

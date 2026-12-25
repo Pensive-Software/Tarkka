@@ -16,7 +16,6 @@ use model::{ConfigBackend, TomlFile};
 use notify::{RecursiveMode, Watcher};
 pub use recent::RecentFile;
 
-/// Tarkka's folder in each of the user's folders, such as `~/.config/tarkka`.
 const FOLDER: &str = if cfg!(windows) { "Tarkka" } else { "tarkka" };
 
 #[derive(Debug)]

@@ -1,12 +1,12 @@
 //! The language servers started for each worktree, and the documents each one analyzes.
 //!
-//! A server starts the first time a document in its language opens in a trusted repository, so
-//! a review of files no server covers never starts one. One that fails to start, or stops, isn't tried again until
-//! Tarkka restarts, so a broken server can't flood the notices.
+//! A server starts the first time a document in its language opens in a trusted repository, so a
+//! review of files no server covers never starts one. One that fails to start, or stops, isn't
+//! tried again until Tarkka restarts, so a broken server can't flood the notices.
 //!
-//! Each project chooses which of a language group's servers runs, if any, and the options it
-//! starts with. Changing either stops the servers no longer wanted, which also gives one that
-//! failed another try.
+//! Each project chooses which of a language group's servers runs, if any, and the options it starts
+//! with. Changing either stops the servers no longer wanted, which also gives one that failed
+//! another try.
 
 use std::{
     collections::HashMap,
@@ -148,7 +148,6 @@ impl Projects {
         chosen
     }
 
-    /// The options `provider` starts with in `worktree`'s project.
     fn server_options(&self, worktree: &Path, provider: &str) -> ServerOptions {
         let known = self
             .language_servers
@@ -217,7 +216,6 @@ impl Projects {
         self.attach_language_servers(cx);
     }
 
-    /// Opens every open document that wants a server in it.
     pub(super) fn attach_language_servers(&mut self, cx: &mut Context<Self>) {
         let documents: Vec<_> = self
             .open_documents(cx)

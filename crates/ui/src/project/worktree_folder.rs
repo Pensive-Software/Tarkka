@@ -25,7 +25,7 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare_per_project(page, [&WORKTREE_FOLDER as &dyn AnySetting], cx);
 }
 
-/// The folder `project`'s new worktrees go in, when one is picked.
+/// `None` when no folder is picked.
 pub(crate) fn worktree_parent(project: ProjectId, cx: &App) -> Option<PathBuf> {
     let parent = WORKTREE_FOLDER.get_in(Scope::Project(project.0), cx);
     parent.map(|parent| parent.path().to_path_buf())

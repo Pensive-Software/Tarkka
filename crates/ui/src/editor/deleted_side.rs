@@ -1,6 +1,4 @@
-//! A conflicted file that one side deleted and the other kept: which side deleted it and where,
-//! the line its empty pane shows, and whether deleting the file too would lose work Git has no
-//! copy of.
+//! A conflicted file that one side deleted and the other kept.
 
 use components::DiffRow;
 use gpui::{AnyElement, App, SharedString, div, prelude::*};
@@ -10,7 +8,7 @@ use theme::{ActiveTheme, Typeset};
 use super::Editor;
 
 impl Editor {
-    /// The side that deleted the conflicted file, once its sides are read, when the other kept it.
+    /// `None` until the sides are read, or when neither deleted the file.
     pub fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
         self.conflicts
             .conflicted()
@@ -18,8 +16,8 @@ impl Editor {
             .flatten()
     }
 
-    /// Where `side` deleted the file, such as "Deleted on master": a branch's name, a commit's
-    /// short SHA, or the side's own name when Git isn't partway through anything.
+    /// Such as "Deleted on master". Names the branch, a commit's short SHA, or the side itself when
+    /// Git isn't partway through anything.
     pub fn deleted_on(&self, side: ConflictSide) -> SharedString {
         let name = match side {
             ConflictSide::Ours => "ours",
@@ -29,8 +27,7 @@ impl Editor {
         format!("Deleted on {place}").into()
     }
 
-    /// Whether deleting the file would lose work Git has no copy of: edits that aren't saved,
-    /// or a file on disk other than the side that kept it.
+    /// True with edits that aren't saved, or with a file on disk other than the side that kept it.
     pub fn deleting_loses_work(&self, cx: &App) -> bool {
         let Some(document) = self.document.as_ref().map(|document| document.read(cx)) else {
             return false;
@@ -43,7 +40,7 @@ impl Editor {
         document.is_dirty() || kept != Some(document.text())
     }
 
-    /// What the deleted side shows inline in place of lines, and what accepting it does.
+    /// Shows inline in place of the deleted side's lines.
     pub(super) fn render_deleting(&self, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let density = cx.density();
@@ -64,7 +61,7 @@ impl Editor {
             .into_any_element()
     }
 
-    /// The line the deleted side's pane shows in place of the file.
+    /// Shows in the deleted side's pane in place of the file.
     pub(super) fn render_deleted_note(&self, side: ConflictSide, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let density = cx.density();

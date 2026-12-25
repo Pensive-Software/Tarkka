@@ -13,7 +13,6 @@ use crate::{
     tree::{Entry, Open, Row, Shape, Sort},
 };
 
-/// What decides which rows show, read from the panel's settings.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeOptions {
     pub dotfiles: bool,
@@ -22,8 +21,7 @@ pub(crate) struct TreeOptions {
     pub sort: Sort,
 }
 
-/// The rows for `files`, opening the folders in `open`. A non-empty `filter` keeps only files
-/// whose path contains it, ignoring case, and opens every folder above them.
+/// A `filter` matches the whole path, ignoring case, and opens every folder above a match.
 pub(crate) fn rows<'a>(
     files: &'a WorktreeFiles,
     open: &HashSet<PathBuf>,
@@ -76,7 +74,6 @@ pub(crate) fn rows<'a>(
     crate::tree::rows(entries, &shape)
 }
 
-/// Every folder that holds one of `files`, so opening them all shows the whole tree.
 pub(crate) fn folders(files: &WorktreeFiles) -> HashSet<PathBuf> {
     files
         .files
@@ -86,7 +83,6 @@ pub(crate) fn folders(files: &WorktreeFiles) -> HashSet<PathBuf> {
         .collect()
 }
 
-/// Every folder above `path`, so opening them all shows it.
 pub(crate) fn ancestors(path: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     path.ancestors()
         .skip(1)

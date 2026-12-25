@@ -1,6 +1,5 @@
-//! The root view's mocks: the first window waiting at launch, the landing screen, a project, and
-//! what opens over them: the command palette, the title bar's menus and the trust dialog. Then a
-//! terminal and a run's log in the main view.
+//! The root view's mocks: the window at launch, the landing screen, a project, and what opens over
+//! them.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -28,7 +27,6 @@ impl Tarkka {
         Some(self.settings.as_ref()?.view.clone())
     }
 
-    /// Shows zed-industries' `name` cloning into ~/Projects, as if a clone had just started.
     fn show_cloning(&mut self, name: &str, cx: &mut App) {
         let operation = Operation::Clone {
             url: format!("https://github.com/zed-industries/{name}.git"),
@@ -38,7 +36,6 @@ impl Tarkka {
             .update(cx, |projects, _| projects.show_running(operation));
     }
 
-    /// Shows Git refusing to clone `url` with `error`, as if it just had.
     fn show_clone_failed(&mut self, url: &str, error: &str) {
         // Only the URL shows in the notice.
         let operation = Operation::Clone {
@@ -50,12 +47,10 @@ impl Tarkka {
     }
 }
 
-/// The tarkka project's window on the sample projects.
 fn project(window: &mut Window, cx: &mut App) -> AnyView {
     mock_window::tarkka(Some(TARKKA), window, cx).into()
 }
 
-/// [`project`] with the palette open over it.
 fn palette(window: &mut Window, cx: &mut App) -> AnyView {
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     view.update(cx, |tarkka, cx| {
@@ -220,7 +215,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// The main view of the project `tarkka` shows.
 fn main_view(tarkka: &Tarkka, cx: &App) -> Entity<MainView> {
     let project = tarkka
         .project_view()

@@ -46,8 +46,7 @@ pub(super) struct NewFileRow {
 }
 
 impl FilesPanel {
-    /// Opens a row to name a new file in `folder`, relative to the root, or at the root when the
-    /// tree doesn't show `folder` or the files aren't listed yet.
+    /// Goes at the root when the tree doesn't show `folder` or the files aren't listed yet.
     pub(in crate::project) fn new_file_in(
         &mut self,
         folder: PathBuf,
@@ -79,8 +78,8 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// Creates the file named in the row, for the view to open. A name that can't be used, or a
-    /// file that couldn't be created, keeps the row open and says why.
+    /// A name that can't be used, or a file that couldn't be created, keeps the row open and says
+    /// why.
     pub(super) fn create_file(&mut self, _: &CreateFile, _: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = &self.new_file else {
             return;
@@ -124,14 +123,12 @@ impl FilesPanel {
         self.creating_file = Some(task);
     }
 
-    /// Shows the file just created at `path` in the tree, and tells the view to open it.
     fn created(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.new_file = None;
         self.locate(&path, cx);
         cx.emit(FilesEvent::Created(path));
     }
 
-    /// Outlines the row and shows `notice` on it.
     fn refuse_new_file(&mut self, notice: Notice, cx: &mut Context<Self>) {
         if let Some(row) = &mut self.new_file {
             row.refused = notices::tone(notice.severity);
@@ -154,7 +151,6 @@ impl FilesPanel {
         self.cancel_new_file(cx);
     }
 
-    /// The row's field, `depth` levels in, with the icon of the name typed so far.
     pub(super) fn new_file_row(
         &self,
         index: usize,
@@ -213,7 +209,6 @@ fn new_path(folder: &Path, name: &str) -> Result<PathBuf, &'static str> {
     Ok(folder.join(path))
 }
 
-/// Whether a file or folder is listed at `path`.
 fn taken(files: &WorktreeFiles, path: &Path) -> bool {
     files
         .files

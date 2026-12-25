@@ -13,9 +13,8 @@ use crate::{
     view_callback, view_callback_with,
 };
 
-/// The menu that's open in the Changes panel.
 pub(crate) struct ChangesMenu {
-    /// Where it was opened, in the window.
+    /// Relative to the window.
     position: Point<Pixels>,
     on: MenuOn,
 }
@@ -69,7 +68,6 @@ impl ChangesMenu {
         }
     }
 
-    /// The file whose row it's open on, if it's on one.
     fn file(&self) -> Option<&Path> {
         match &self.on {
             MenuOn::File { path, .. } => Some(path),
@@ -85,8 +83,7 @@ impl PopoverHost<ChangesMenu> for ChangesPanel {
 }
 
 impl ChangesPanel {
-    /// Opens the menu at `position` on the row of the uncommitted file at `path`, in place of
-    /// the path that shows while the pointer rests there.
+    /// Takes the place of the path that shows while the pointer rests on the row.
     pub(super) fn open_file_menu(
         &mut self,
         path: PathBuf,
@@ -105,7 +102,6 @@ impl ChangesPanel {
         self.open_popover(ChangesMenu { position, on }, window, cx);
     }
 
-    /// Opens the More button's menu at `position`, while there's something to stash or discard.
     pub(super) fn open_more_menu(
         &mut self,
         position: Point<Pixels>,
@@ -118,8 +114,6 @@ impl ChangesPanel {
         }
     }
 
-    /// Opens the menu at `position` on the row of the branch's newest commit, while Git can
-    /// amend it or take it off.
     pub(super) fn open_commit_menu(
         &mut self,
         position: Point<Pixels>,
@@ -133,13 +127,13 @@ impl ChangesPanel {
         }
     }
 
-    /// Whether the menu is open on the newest commit, whose row stays filled meanwhile.
+    /// The row stays filled meanwhile.
     pub(super) fn commit_menu_open(&self) -> bool {
         let menu = self.menu.key();
         menu.is_some_and(|menu| matches!(menu.on, MenuOn::NewestCommit { .. }))
     }
 
-    /// Whether the menu is open on the file at `path`, whose row stays filled meanwhile.
+    /// The row stays filled meanwhile.
     pub(super) fn file_menu_on(&self, path: &Path) -> bool {
         let menu = self.menu.key();
         menu.is_some_and(|menu| menu.file() == Some(path))
@@ -171,7 +165,6 @@ impl ChangesPanel {
         }
     }
 
-    /// The menu at the place it was opened, drawn above every pane.
     pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
         let items = menu
@@ -189,8 +182,7 @@ impl ChangesPanel {
         Some(menu.into_any_element())
     }
 
-    /// The More button on the Uncommitted row while there's something to stash or discard, which
-    /// opens the menu with both. A stash's notices show on it, the palette's too.
+    /// A stash's notices show on it, the palette's too.
     pub(super) fn more_button(
         &self,
         offered: bool,

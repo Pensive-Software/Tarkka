@@ -30,7 +30,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([key_binding("enter", PickFound, Some(&menu), cx)]);
 }
 
-/// Whether `by` has more choices for `open` than its menu lists, so it has a field to find in.
+/// A longer list has a field to find in.
 fn has_long_list(by: By, open: &[PullRequest]) -> bool {
     Value::choices(by, open).len() > LISTED
 }
@@ -136,7 +136,7 @@ impl Page {
             .on_close(popover::dismiss::<Menu, _>(cx))
     }
 
-    /// The choices the menu under `by` has room for, out of those that hold what's typed in it.
+    /// Lists the choices that hold what's typed in the menu, as many as it has room for.
     fn listed_choices(
         &self,
         by: By,
@@ -155,7 +155,7 @@ impl Page {
         values
     }
 
-    /// The choice Enter picks: the first that holds what's typed in the open menu.
+    /// Enter picks the first choice that holds what's typed in the open menu.
     fn found_choice(&self, cx: &App) -> Option<Value> {
         let Some(&Menu::Filter(by)) = self.menu.key() else {
             return None;
@@ -178,7 +178,7 @@ impl Page {
         }
     }
 
-    /// Opens the menu under `by`, ready to type in when it has a long list to find in.
+    /// Focuses the field to find in when the list is long.
     pub(super) fn open_filter(&mut self, by: By, window: &mut Window, cx: &mut Context<Self>) {
         self.find.update(cx, |find, cx| find.set_text("", cx));
         self.open_popover(Menu::Filter(by), window, cx);
@@ -187,7 +187,6 @@ impl Page {
         }
     }
 
-    /// The range of sizes shown, over how many pull requests there are of each.
     fn custom_size(&self, size: Option<Size>, open: &[PullRequest], cx: &Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let shown = size.unwrap_or(Size::ANY);
@@ -226,7 +225,6 @@ impl Page {
     }
 }
 
-/// What `value` looks like in the list, so its choice can be told by it.
 fn choice_mark(value: &Value, open: &[PullRequest], cx: &App) -> Option<AnyElement> {
     let colors = &cx.theme().colors;
     let icon = |name, color| {

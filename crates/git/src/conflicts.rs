@@ -1,6 +1,4 @@
-//! What Git's index keeps of conflicts: whether a command stopped on any, the files a merge stopped
-//! on, each side of one, making a settled one conflicted again, putting one back as it was, and
-//! taking all of one from a side.
+//! Reads what Git's index keeps of conflicts, and settles or reopens them.
 
 use std::{
     ffi::OsString,
@@ -16,7 +14,6 @@ use crate::{
     versions::{Blob, blobs},
 };
 
-/// Whether the index has a conflict left to resolve.
 pub(crate) fn any(cli: &Runner<'_>) -> Result<bool> {
     Ok(!cli.git(&["ls-files", "--unmerged"])?.is_empty())
 }
@@ -71,7 +68,7 @@ pub(crate) fn reopen(cli: &Runner<'_>, path: &Path) -> Result<()> {
     }
 }
 
-/// [`reopen`], and writes the file as the merge left it over whatever is on disk: with its conflict
+/// [`reopen`], and writes the file as Git left it over whatever is on disk: with its conflict
 /// in it, or as the side that kept it has it. Git calls the sides `ours` and `theirs` in it, since
 /// it no longer knows what was merged.
 pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
@@ -81,8 +78,7 @@ pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
     }
 }
 
-/// Settles the file at `path` as `side` has it, whatever is on disk: checked out and staged, or
-/// deleted when that side deleted it.
+/// Settles the file as `side` has it, whatever is on disk.
 pub(crate) fn take(cli: &Runner<'_>, path: &Path, side: ConflictSide) -> Result<()> {
     let only_side = put_back(cli, path)?;
     let stage = match side {
@@ -97,9 +93,8 @@ pub(crate) fn take(cli: &Runner<'_>, path: &Path, side: ConflictSide) -> Result<
     staging::set_staged(cli, &[path.to_path_buf()], true)
 }
 
-/// Puts back the index's entries for the conflict of the file at `path`, and says which one it has
-/// alone, as an argument, when a side deleted it. Git keeps the entries of a settled file past the
-/// commit, where they no longer are a conflict.
+/// Returns the stage left alone when a side deleted the file, as an argument. Git keeps the entries
+/// of a settled file past the commit, where they no longer are a conflict.
 fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<&'static str>> {
     let which = match merge::in_progress(cli) {
         Some(_) => LEFT_AND_SETTLED,
@@ -127,7 +122,6 @@ fn check_out(cli: &Runner<'_>, command: &[&str], path: &Path) -> Result<()> {
 
 const LEFT_AND_SETTLED: &[&str] = &["--unmerged", "--resolve-undo"];
 
-/// Lists what `which` asks for of the file at `path`.
 fn list(cli: &Runner<'_>, which: &[&str], path: &Path) -> Result<Vec<u8>> {
     let args = [parse::CONFLICTS, which, &["--"]].concat();
     let args = args.into_iter().map(OsString::from);

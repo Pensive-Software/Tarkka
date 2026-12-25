@@ -7,7 +7,6 @@ use gpui::Context;
 
 use super::{ConflictScreen, settling::Given, stops::Stop};
 
-/// A file as it was before it was started over.
 #[derive(PartialEq, Eq)]
 pub(super) struct Before {
     path: PathBuf,
@@ -17,8 +16,7 @@ pub(super) struct Before {
 }
 
 impl ConflictScreen {
-    /// Puts the file at `path` back as the merge left it, and goes to its first conflict. Taking
-    /// that back returns the text it had.
+    /// Taking this back returns the text the file had.
     pub(super) fn start_over(&mut self, path: &Path, cx: &mut Context<Self>) {
         let again = path.to_path_buf();
         let trusted = self
@@ -73,7 +71,6 @@ impl ConflictScreen {
         cx.notify();
     }
 
-    /// Puts back what a file had `before` it was started over, settled again if it was.
     pub(super) fn take_back_start_over(&mut self, before: Before, cx: &mut Context<Self>) {
         let Before {
             path,

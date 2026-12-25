@@ -21,7 +21,6 @@ use crate::{
 };
 
 impl ConflictScreen {
-    /// Gives a side of the shown file's `conflict`th conflict its answer, as clicking it does.
     fn answer(&self, conflict: usize, side: ConflictSide, answer: Answer, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor() {
             editor.update(cx, |editor, cx| {
@@ -31,8 +30,6 @@ impl ConflictScreen {
         }
     }
 
-    /// Types `text` in the empty result of the shown file's `conflict`th conflict, as clicking there
-    /// first does.
     fn type_in_result(
         &mut self,
         conflict: usize,
@@ -46,7 +43,7 @@ impl ConflictScreen {
         }
     }
 
-    /// Accepts both sides of every conflict, but for the file theirs deletes, which it deletes.
+    /// Accepts both sides of every conflict, and deletes the file that theirs deletes.
     fn settle_all(&mut self, cx: &mut Context<Self>) {
         let editors: Vec<_> = self.files.iter().map(|file| file.editor.clone()).collect();
         for (at, editor) in editors.into_iter().enumerate() {
@@ -96,7 +93,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         // One click settled the first conflict, and theirs keeps its arrow to go in too.
         mock_window::mock("conflict_screen", "accepting_settles", |window, cx| {
             let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
-                // Opening the window put the settings back to their defaults.
+                // Opening the window reset the settings.
                 Settings::load("editor.accepting_dismisses_other_side = true\n", cx);
                 screen.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
             };
@@ -199,7 +196,6 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             on_screen(".gitconfig", arm, window, cx)
         }),
-        // A rebase stopped on the first of the branch's three commits.
         mock_window::mock("conflict_screen", "rebase", |window, cx| {
             let rebasing = fixtures::rebasing_work_setup_projects(|_, _| {}, cx);
             screen_of(rebasing, ".gitconfig", |_, _, _| {}, window, cx)
@@ -222,7 +218,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// Writes .tmux.conf with both sides in it by hand, and what's `between` and `after` theirs.
+/// Settles .tmux.conf by hand, with both sides in it.
 fn write_tmux_conf(git: &FakeGit, root: &Path, between: &str, after: &str) {
     let text = format!(
         "# Number windows from 1, like the keyboard.\nset -g base-index 1\nset -g mouse on\n\
@@ -232,8 +228,6 @@ fn write_tmux_conf(git: &FakeGit, root: &Path, between: &str, after: &str) {
         .expect("it's a sample");
 }
 
-/// The screen of work-setup's merge into main, on the file at `path`, once `then` has been done
-/// there.
 fn on_screen(
     path: &'static str,
     then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
@@ -243,7 +237,7 @@ fn on_screen(
     screen_of(fixtures::merging_projects(cx), path, then, window, cx)
 }
 
-/// The same screen opened after another program has done `outside` to the dotfiles.
+/// Does `outside` first, as another program would.
 fn after_outside(
     path: &'static str,
     outside: fn(&FakeGit, &Path),
@@ -254,7 +248,6 @@ fn after_outside(
     screen_of(projects, path, |_, _, _| {}, window, cx)
 }
 
-/// The screen on the picture a merge stopped on, after another program has done `outside`.
 fn on_icon(
     outside: fn(&FakeGit, &Path),
     then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),

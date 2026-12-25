@@ -6,7 +6,6 @@ use model::fixtures;
 
 use super::*;
 
-/// The palette alone in a window, on the sample projects, with its input focused.
 fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, &mut VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));

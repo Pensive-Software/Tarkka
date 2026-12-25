@@ -12,7 +12,6 @@ pub(crate) struct Hit {
     pub category: usize,
     pub page: usize,
     pub setting: &'static dyn AnySetting,
-    /// Where the setting is on its page.
     pub index: usize,
     /// Byte ranges of the setting's name that matched, empty when something else did.
     pub matches: Vec<Range<usize>>,

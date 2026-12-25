@@ -16,7 +16,6 @@ use crate::{
     view_callback,
 };
 
-/// The tabs picked to close, while the dialog asks about the unsaved edits in some of them.
 pub(crate) struct UnsavedClose {
     pub(super) tabs: Vec<TabId>,
 }
@@ -28,8 +27,7 @@ impl PopoverHost<UnsavedClose> for MainView {
 }
 
 impl MainView {
-    /// Closes the tabs `close` picks, as the user asked, leaving the main view empty once none is
-    /// left. Under Manual saving, asks first if any of their files has unsaved edits.
+    /// Under Manual saving, asks first if any of the files has unsaved edits.
     pub(in crate::project) fn close_tabs_by_hand(
         &mut self,
         close: impl Fn(&Tab, &App) -> bool,
@@ -48,7 +46,6 @@ impl MainView {
         }
     }
 
-    /// The documents among `tabs` that have unsaved edits, by their tab.
     fn unsaved_in(&self, tabs: &[TabId], cx: &App) -> Vec<(TabId, Entity<Document>)> {
         let files = self.half.tabs.iter().filter_map(|tab| match tab {
             Tab::File(file) if tabs.contains(&tab.id()) && file.unsaved(cx) => {
@@ -59,7 +56,7 @@ impl MainView {
         files.collect()
     }
 
-    /// Closes `tabs`. When what the half showed had the focus, what it shows next takes it.
+    /// When what the half showed had the focus, what it shows next takes it.
     fn close_now(&mut self, tabs: &[TabId], window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_focus(cx);
         let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
@@ -72,15 +69,14 @@ impl MainView {
         }
     }
 
-    /// Closes the dialog, and gives back the tabs it asked about.
+    /// Gives back the tabs the dialog asked about.
     fn answered(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Vec<TabId>> {
         let tabs = self.unsaved_close.key()?.tabs.clone();
         PopoverHost::<UnsavedClose>::close_popover(self, window, cx);
         Some(tabs)
     }
 
-    /// Closes the saved tabs at once, and each unsaved one once its file is saved. One whose save
-    /// fails stays open, and the failure is reported as any failed save is.
+    /// A tab whose save fails stays open, and the failure is reported as any failed save is.
     fn save_and_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tabs) = self.answered(window, cx) else {
             return;
@@ -102,7 +98,6 @@ impl MainView {
         }
     }
 
-    /// Throws away the unsaved edits, so each file is as it is on disk, then closes the tabs.
     fn close_without_saving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tabs) = self.answered(window, cx) else {
             return;
@@ -117,8 +112,6 @@ impl MainView {
         self.close_now(&tabs, window, cx);
     }
 
-    /// The dialog over the window while it asks. Cancel, Escape or a click beside it keeps every
-    /// tab open.
     pub(in crate::project) fn unsaved_close_dialog(
         &self,
         window: &Window,

@@ -57,7 +57,6 @@ impl ConflictScreen {
             .child(self.step_bar(window, cx))
     }
 
-    /// Its folders and name, then what it has left.
     fn file_header(&self, file: &ConflictFile, cx: &Context<Self>) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -166,10 +165,8 @@ impl ConflictScreen {
     }
 }
 
-/// What a button in the header does to the file that shows.
 type Does = fn(&mut ConflictScreen, &Path, &mut Context<ConflictScreen>);
 
-/// What a file has left, and the color that goes with it.
 fn state(left: &Left) -> (SharedString, ColorRole) {
     let says = match left {
         Left::Nothing => return ("Settled".into(), |colors| colors.diff_added),

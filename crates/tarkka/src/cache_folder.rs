@@ -27,7 +27,6 @@ static FOLDER: Setting<Option<Folder>> = Setting {
     },
 };
 
-/// The folder used when the setting is unset, shown as its choice.
 struct DefaultFolder(Option<SharedString>);
 
 impl Global for DefaultFolder {}
@@ -46,7 +45,7 @@ pub fn default() -> Option<PathBuf> {
     cache.map(|cache| cache.join("Tarkka"))
 }
 
-/// Declares the setting, and points each cache at its folder in the one it names, from now on.
+/// From here on, each cache follows its folder in the one the setting names.
 pub fn init(servers: Arc<lsp::LanguageServers>, cx: &mut App) {
     let default = default();
     cx.set_global(DefaultFolder(
@@ -70,7 +69,6 @@ pub fn init(servers: Arc<lsp::LanguageServers>, cx: &mut App) {
     cx.observe_global::<Settings>(apply).detach();
 }
 
-/// Where language servers are installed.
 fn language_servers(cache: &Path) -> PathBuf {
     cache.join("language-servers")
 }

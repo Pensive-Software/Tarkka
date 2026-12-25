@@ -9,9 +9,8 @@ use crate::root::{
     window::{first_window_bounds, window_options},
 };
 
-/// A window `size` big, or opened like the app's first window without one. It shows the landing
-/// screen, or the mock whose id is `mock` as if opened from the mock browser. Fails, naming the
-/// id, when no mock has it.
+/// Without a `size`, opens like the app's first window. Without a `mock`, shows the landing screen.
+/// Fails when no mock has the id.
 #[expect(
     clippy::disallowed_methods,
     reason = "the demo is the whole app on sample data"
@@ -40,7 +39,7 @@ pub fn open_demo_window(
     Ok(())
 }
 
-/// The mock with `id`, and whether it's a component's.
+/// Returns the mock, and whether it's a component's.
 fn find(id: &str) -> Result<(Mock, bool), String> {
     let views = crate::mocks().into_iter().map(|mock| (mock, false));
     let components = components::mocks().into_iter().map(|mock| (mock, true));

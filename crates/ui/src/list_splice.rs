@@ -5,8 +5,8 @@ use std::{collections::HashSet, hash::Hash, ops::Range};
 
 use gpui::ListState;
 
-/// Splices the rows of `list` between the longest run that `old` and `new` share at the start
-/// and the longest they share at the end, where `same` says two rows keep the same height.
+/// Splices everything between the rows `old` and `new` share at the start and the ones they share
+/// at the end. `same` says whether two rows keep the same height.
 pub(crate) fn splice_changed<T>(
     list: &ListState,
     old: &[T],
@@ -31,10 +31,10 @@ pub(crate) fn splice_changed<T>(
     }
 }
 
-/// Splices each run of rows that changed between `old` and `new` on its own, for rows that each
-/// say what they are and how tall they'll be, so no two rows are the same. A list moves its
-/// scroll position to the start of any run spliced around it, so one splice from the first
-/// change to the last would jump the list away from a row between them.
+/// Splices each run of rows that changed on its own. Each row must say what it is and how tall
+/// it'll be, so no two rows are the same. A list moves its scroll position to the start of any run
+/// spliced around it, so one splice from the first change to the last would jump the list away from
+/// a row between them.
 pub(crate) fn splice_keyed<T: Eq + Hash>(list: &ListState, old: &[T], new: &[T]) {
     // From the last, so the runs before stay where they were.
     for (range, count) in changed_runs(old, new).into_iter().rev() {
@@ -42,7 +42,7 @@ pub(crate) fn splice_keyed<T: Eq + Hash>(list: &ListState, old: &[T], new: &[T])
     }
 }
 
-/// Each run of `old` that's gone or replaced, with how many rows of `new` take its place.
+/// Returns each run of `old` that's gone or replaced, with how many rows of `new` take its place.
 fn changed_runs<T: Eq + Hash>(old: &[T], new: &[T]) -> Vec<(Range<usize>, usize)> {
     let in_old: HashSet<&T> = old.iter().collect();
     let in_new: HashSet<&T> = new.iter().collect();

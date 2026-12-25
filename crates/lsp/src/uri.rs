@@ -38,7 +38,6 @@ pub(crate) fn folder_uri(path: &Path) -> Result<String> {
     ))
 }
 
-/// The URI of the file at `path`, relative to the folder at `root`.
 pub(crate) fn file_uri(root: &str, path: &Path) -> Result<String> {
     let Some(text) = path.to_str() else {
         bail!("{} isn't valid UTF-8", path.display());
@@ -50,7 +49,6 @@ pub(crate) fn file_uri(root: &str, path: &Path) -> Result<String> {
     ))
 }
 
-/// The path of the file at `uri` relative to the folder at `root`, or `None` outside it.
 pub(crate) fn relative(root: &str, uri: &str) -> Option<PathBuf> {
     let root = key(root);
     let inside = key(uri);
@@ -98,7 +96,7 @@ pub(crate) fn key(uri: &str) -> String {
     decoded
 }
 
-/// `text` with its percent escapes decoded. One that isn't an escape stays as it is.
+/// Leaves anything that isn't an escape as it is.
 pub(crate) fn decode(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut input = text.bytes();

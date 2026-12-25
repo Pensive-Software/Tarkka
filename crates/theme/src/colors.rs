@@ -157,7 +157,6 @@ pub struct SyntaxColors {
     pub tag_value: Hsla,
 }
 
-/// A role's name and color, for showing every role at once.
 pub struct Role {
     pub group: &'static str,
     pub name: &'static str,
@@ -173,7 +172,7 @@ impl ThemeColors {
         }
     }
 
-    /// Every role in field order, with the group the theme gallery lists it under.
+    /// Lists them in field order, with the group the theme gallery puts each under.
     pub fn roles(&self) -> Vec<Role> {
         let role = |group, name, color| Role { group, name, color };
         let mut roles = vec![
@@ -285,7 +284,7 @@ impl ThemeColors {
 }
 
 impl SyntaxColors {
-    /// Every role in field order, listed under Syntax.
+    /// Lists them in field order.
     pub fn roles(&self) -> Vec<Role> {
         let role = |name, color| Role {
             group: "Syntax",

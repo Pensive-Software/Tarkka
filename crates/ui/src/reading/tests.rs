@@ -545,7 +545,6 @@ fn a_draft_stays_on_its_lines_while_the_keys_move_on_the_page(cx: &mut TestAppCo
     assert_eq!(unsent(&view, cx), [written]);
 }
 
-/// What's typed where a comment is being written, and the lines that's on.
 fn written(
     view: &Entity<ReadingView>,
     cx: &mut VisualTestContext,
@@ -676,7 +675,6 @@ fn number(
     bounds.expect("the line isn't on screen").origin + point(px(20.), px(8.))
 }
 
-/// The first and last of the lines that are picked.
 fn picked(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(DiffLine, DiffLine)> {
     view.read_with(cx, |view, _| view.pick_lines(view.pick?))
 }

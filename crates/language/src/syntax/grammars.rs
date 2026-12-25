@@ -44,7 +44,6 @@ pub(super) fn grammar(language: &str) -> Option<&'static CompiledGrammar> {
 }
 
 pub(super) fn highlights<'a>(language: &str, upstream: &'a str) -> Cow<'a, str> {
-    // Keep upstream rules while specializing language-specific token roles.
     let with = |ours: &str| format!("{upstream}\n{ours}").into();
     match language {
         // Upstream only looks for a name that starts in capitals, such as `HTTPClient`.

@@ -11,7 +11,6 @@ use super::MainView;
 use crate::{editor::ConflictStep, view_callback};
 
 impl MainView {
-    /// Where `side` deleted the selected file, with Keep and Delete.
     pub(in crate::project) fn render_deleted_side(
         &self,
         side: ConflictSide,
@@ -58,9 +57,8 @@ impl MainView {
             .into_any_element()
     }
 
-    /// Delete's first press: it asks when deleting would lose work Git has no copy of, and
-    /// otherwise deletes. Trust comes before the question, which asks about the file as it is by
-    /// then.
+    /// Asks first when deleting would lose work Git has no copy of. Trust comes before the
+    /// question, which asks about the file as it is by then.
     pub fn press_delete(&mut self, cx: &mut Context<Self>) {
         let trusted = self.worktree.trusted_or_ask(cx, |this, _, cx| {
             // Something else may have settled the file since.
@@ -79,7 +77,7 @@ impl MainView {
         }
     }
 
-    /// Takes back the question Delete asks. Says whether it was asking.
+    /// Returns whether Delete was asking.
     pub(super) fn disarm_delete(&mut self, cx: &mut Context<Self>) -> bool {
         if self.half.delete_file != ConfirmState::Armed {
             return false;
@@ -89,8 +87,6 @@ impl MainView {
         true
     }
 
-    /// Deletes the selected file, edits and all, which settles its conflict, then shows the next
-    /// conflicted file.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.selected().cloned() else {
             return;

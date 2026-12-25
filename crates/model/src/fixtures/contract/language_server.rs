@@ -19,7 +19,6 @@ pub struct Sample<'a> {
     pub edited: &'a str,
 }
 
-/// A check of the language server contract, run on a backend and its sample.
 pub type Check = fn(&dyn LanguageServerBackend, &Sample);
 
 /// Writes the module `$module` with a test for each check of the language server contract.
@@ -127,8 +126,6 @@ fn providers_are_distinct(backend: &dyn LanguageServerBackend, sample: &Sample) 
     }
 }
 
-/// Hints, tokens, hovers and definitions are stamped with `latest`. Hints', tokens' and hovers'
-/// offsets are in it, and a definition is in the worktree.
 fn answers_are_for_the_latest_text(file: &dyn SessionFile, latest: &TextSnapshot) {
     tokens_are_ordered_and_on_the_lines_asked_for(file, latest);
     let rope = latest.rope();
@@ -153,8 +150,6 @@ fn answers_are_for_the_latest_text(file: &dyn SessionFile, latest: &TextSnapshot
     }
 }
 
-/// Tokens are in order without overlapping, each has a color, and asking for one line gives only
-/// tokens on that line.
 fn tokens_are_ordered_and_on_the_lines_asked_for(file: &dyn SessionFile, latest: &TextSnapshot) {
     let rope = latest.rope();
     let tokens = block_on(file.semantic_tokens(0..rope.len_bytes())).unwrap();

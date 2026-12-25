@@ -24,16 +24,13 @@ pub(super) struct ConflictFile {
     pub settling: Option<Task<()>>,
     /// Puts it back as the merge left it.
     pub starting_over: Option<Task<()>>,
-    /// Follows its document's saves.
     saves: Option<Subscription>,
     /// Its text from before its answer deleted it, to come back with.
     pub deleted: Option<String>,
 }
 
-/// What has to be done to settle a file.
 pub(super) enum Left {
     Nothing,
-    /// To answer this many conflicts.
     Conflicts(usize),
     /// To delete this many markers left behind.
     Markers(usize),
@@ -45,7 +42,7 @@ pub(super) enum Left {
     Saving,
 }
 
-/// A file as it was read: its text, then both of its sides unless Git couldn't give them.
+/// What reading a file gave. The sides are missing when Git couldn't give them.
 pub(super) struct Read(Load<Opened>, Option<Sides>);
 
 enum Sides {
@@ -81,7 +78,7 @@ impl ConflictFile {
         !matches!(self.opened, None | Some(Load::Loading))
     }
 
-    /// Its name, after the folder it's in when `others` include one of the same name.
+    /// Adds its folder when `others` include one of the same name.
     pub fn label<'a>(&self, others: impl IntoIterator<Item = &'a ConflictFile>) -> SharedString {
         let name = self.path.file_name();
         let same = others.into_iter().filter(|it| it.path.file_name() == name);
@@ -97,7 +94,6 @@ impl ConflictFile {
         starting_over.is_some_and(|restart| !restart.is_ready())
     }
 
-    /// Whether Git still has it as conflicted.
     pub fn is_settled(&self, worktree: &ShownWorktree, cx: &App) -> bool {
         let changes = worktree.changes(cx);
         // A settled file that ended up as the branch had it isn't among them.
@@ -116,7 +112,7 @@ impl ConflictFile {
         }
     }
 
-    /// What has to be done to settle it. None until it's read.
+    /// `None` until it's read.
     pub fn left(&self, worktree: &ShownWorktree, cx: &App) -> Option<Left> {
         if self.is_settled(worktree, cx) {
             return Some(Left::Nothing);
@@ -155,7 +151,6 @@ impl ConflictFile {
             && (editor.answered_conflicts().is_empty() || editor.stray_marker_count() > 0)
     }
 
-    /// Reads its text and both of its sides.
     pub fn read(&mut self, worktree: &ShownWorktree, cx: &mut App) -> Task<Read> {
         self.opened = Some(Load::Loading);
         let key = FileKey {
@@ -181,7 +176,6 @@ impl ConflictFile {
         })
     }
 
-    /// Shows what was `read`.
     pub fn show(&mut self, read: Read, worktree: &ShownWorktree, cx: &mut Context<ConflictScreen>) {
         let Read(opened, sides) = read;
         let (opened, sides) = match (opened, sides) {
@@ -218,7 +212,7 @@ impl ConflictFile {
     }
 }
 
-/// Where each side of a conflict comes from, ours then theirs.
+/// Where ours comes from, then theirs.
 pub(super) fn places(worktree: &ShownWorktree, cx: &App) -> Option<[SharedString; 2]> {
     let in_progress = worktree.changes(cx).in_progress.clone()?;
     Some(in_progress.sides(worktree.branch(cx).as_ref()))

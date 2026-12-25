@@ -2,8 +2,6 @@ use std::ops::Range;
 
 use text::{InvalidOffset, TextSnapshot};
 
-/// Theme-independent roles shared by syntax and semantic providers.
-/// Source coordinates follow Tarkka's UTF-8 byte contract.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TokenRole {
     Keyword,
@@ -34,8 +32,7 @@ pub enum TokenRole {
     CapturedVariable,
 }
 
-/// A validated half-open UTF-8 byte range in a particular input snapshot.
-/// The producer must retain that snapshot's stamp with its result.
+/// The producer must keep the snapshot's stamp with its result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenSpan {
     bytes: Range<usize>,

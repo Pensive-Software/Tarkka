@@ -19,7 +19,6 @@ use crate::{GitCli, command};
 /// with every command. Installing Git takes longer than this, so nobody waits on it.
 const RECHECK: Duration = Duration::from_secs(10);
 
-/// A Git new enough for Tarkka's commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Git {
     pub path: PathBuf,
@@ -27,25 +26,22 @@ pub struct Git {
 }
 
 impl GitCli {
-    /// Looks for Git on this process's `PATH`, then in the folders Git usually installs to.
     pub fn from_env() -> Self {
         Self::looking_in(candidates(&env::var_os("PATH").unwrap_or_default()))
     }
 
-    /// Looks for Git only at `candidates`, in order.
     pub(crate) fn looking_in(candidates: Vec<PathBuf>) -> Self {
         Self {
             finder: Finder::new(candidates),
         }
     }
 
-    /// The Git every call runs, or why there isn't one. It blocks while it looks.
+    /// Blocks while it looks.
     pub fn installed(&self) -> Result<Git, GitProblem> {
         self.finder.git()
     }
 }
 
-/// Where to look for Git, and what the last look found.
 #[derive(Debug)]
 pub(crate) struct Finder {
     candidates: Vec<PathBuf>,
@@ -130,8 +126,8 @@ fn find(candidates: &[PathBuf]) -> Result<Git, GitProblem> {
     )
 }
 
-/// The first Git that's new enough. Failing that, the first one's problem, since that's the Git
-/// the user's terminal runs. It stops at the first that's new enough, so later ones never run.
+/// The first Git that's new enough. Failing that, the first one's problem, since that's the Git the
+/// user's terminal runs.
 fn first_usable(
     checked: impl IntoIterator<Item = Result<Git, GitProblem>>,
 ) -> Result<Git, GitProblem> {
@@ -161,7 +157,6 @@ fn runnable(path: &Path) -> bool {
     metadata.is_file()
 }
 
-/// Runs `git version` on the file at `path`.
 fn check(path: PathBuf) -> Result<Git, GitProblem> {
     let output = match command::clean(&path).arg("version").output() {
         Ok(output) => output,
@@ -179,7 +174,6 @@ fn check(path: PathBuf) -> Result<Git, GitProblem> {
     judge(path, &String::from_utf8_lossy(&output.stdout))
 }
 
-/// Whether the Git at `path`, which printed `printed` for `git version`, is new enough.
 fn judge(path: PathBuf, printed: &str) -> Result<Git, GitProblem> {
     let Some(version) = parse_version(printed) else {
         return Err(broken(path, format!("it printed `{}`", printed.trim())));

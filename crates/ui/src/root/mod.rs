@@ -1,6 +1,6 @@
-//! The view that fills each window: the title bar over the landing screen with no project open,
-//! otherwise over the project, or over Settings in place of either, with the command palette over
-//! them when Ctrl K opens it, or under the title bar as a menu.
+//! The view that fills each window: the title bar over the landing screen or a project, or over
+//! Settings in place of either, with the command palette over them or under the title bar as a
+//! menu.
 
 mod making;
 mod menus;
@@ -123,9 +123,7 @@ pub struct Tarkka {
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
     run_notice: ControlNotice<RunControl>,
-    /// Redraws the window each second while the Run button shows a run going.
     run_clock: Ticking,
-    /// The Terminal button's menu or the Run button's picker.
     button_menu: Popover<ButtonMenu>,
     made_notice: ControlNotice<Made>,
     /// New repositories this window asked for, until Git has made them.
@@ -137,7 +135,6 @@ pub struct Tarkka {
     trust_focus: FocusHandle,
     /// What the trust dialog gives the focus back to once it stops asking.
     trust_back: Option<FocusBack>,
-    /// What to do once the project's repository is trusted, while the trust dialog asks.
     awaiting_trust: Option<AwaitingTrust>,
     /// Set while the window shows the mock browser, or a mock opened from it.
     #[cfg(feature = "mocks")]
@@ -251,7 +248,6 @@ impl Tarkka {
         }
     }
 
-    /// Shows Settings in place of the project or the landing screen.
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_mocks(cx);
         self.land();
@@ -284,7 +280,6 @@ impl Tarkka {
         cx.notify();
     }
 
-    /// Shows Settings at `place`.
     pub(crate) fn open_settings_at(
         &mut self,
         place: Place,
@@ -506,8 +501,7 @@ impl Tarkka {
         }
     }
 
-    /// Opens the trust dialog again after Not now, as the Restricted crumb, Run and Settings' Run
-    /// page do, closing Settings to show it.
+    /// Opens the trust dialog again after Not now, closing Settings to show it.
     fn ask_trust(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The dialog takes the place of Settings, and gives the focus back to what Settings would
         // have.
@@ -556,7 +550,6 @@ impl Tarkka {
         });
     }
 
-    /// Does what waited for trust, if the project shown is now trusted.
     fn act_once_trusted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.project_id();
         let waiting = (self.awaiting_trust.take()).filter(|it| shown == Some(it.project));
@@ -677,8 +670,7 @@ impl Tarkka {
         .detach();
     }
 
-    /// Closes the palette over the project. The focus goes back to what had it before it opened,
-    /// or to what the window shows when that's no longer drawn there.
+    /// Closes the palette over the project and gives the focus back.
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen.project().is_none() {
             return;
@@ -744,7 +736,6 @@ impl Tarkka {
         }
     }
 
-    /// The focus of Settings or the project, whichever the window shows.
     fn content_focus(&self, cx: &App) -> Option<FocusHandle> {
         match (&self.settings, &self.screen) {
             (Some(settings), _) => Some(settings.view.focus_handle(cx)),
@@ -862,8 +853,6 @@ impl Tarkka {
         }
     }
 
-    /// Checks out a branch in the worktree shown, or in `project`'s main worktree, which it shows,
-    /// when another project is shown.
     fn check_out(
         &mut self,
         project: ProjectId,
@@ -951,7 +940,6 @@ impl Tarkka {
         Some((shown.id, shown.view.read(cx).worktree()))
     }
 
-    /// The branch checked out in the worktree shown.
     fn shown_branch(&self, cx: &App) -> Option<SharedString> {
         let (project, worktree) = self.shown_worktree(cx)?;
         self.projects.read(cx).branch(project, worktree).cloned()

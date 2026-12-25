@@ -45,7 +45,6 @@ fn guides(depth: usize, colors: &ThemeColors) -> impl Iterator<Item = Div> + use
     })
 }
 
-/// What a row stands for.
 enum Kind {
     Folder {
         open: bool,

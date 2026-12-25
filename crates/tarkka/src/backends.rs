@@ -9,7 +9,6 @@ use model::{ConfigBackend, LanguageServerBackend, Notice, Projects, PtyBackend, 
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
 use model::{GitProblem, Platform};
 
-/// What the app opens with.
 pub struct Startup {
     pub projects: Box<dyn FnOnce(&mut App) -> Projects>,
     /// Repositories to open on top of the ones `projects` already has, before those remembered.
@@ -18,7 +17,6 @@ pub struct Startup {
     pub recent: Option<Arc<dyn RecentBackend>>,
     /// Where settings and themes are read and saved. Without one, every setting keeps its default.
     pub config: Option<Arc<dyn ConfigBackend>>,
-    /// Starts the servers that analyze open files.
     pub language_servers: Arc<dyn LanguageServerBackend>,
     /// Runs the user's shell in a terminal. Without one, Tarkka offers no terminal.
     pub pty: Option<Arc<dyn PtyBackend>>,
@@ -60,7 +58,6 @@ pub fn startup() -> Startup {
     }
 }
 
-/// An error for a Git Tarkka can't use, with this platform's instructions.
 #[cfg(not(any(target_family = "wasm", feature = "demo")))]
 fn problems(found: Result<git::Git, GitProblem>) -> Vec<Notice> {
     let problem = found.err();

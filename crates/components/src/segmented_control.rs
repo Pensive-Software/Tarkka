@@ -109,7 +109,7 @@ impl SegmentedControl {
         self
     }
 
-    /// Draws an option as hovered, for a mock. The pointer does the same.
+    /// Draws an option as hovered, for a mock.
     pub fn hovered(mut self, hovered: Option<usize>) -> Self {
         self.hovered = hovered;
         self

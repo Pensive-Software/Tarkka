@@ -57,7 +57,6 @@ impl Snapshot {
     }
 }
 
-/// The changes at `worktree`, read trusted, without any of the base's commits.
 pub(super) fn changes(backend: &dyn GitBackend, worktree: &Path) -> Changes {
     let changes = backend.changes(worktree, Trusted, Earlier::up_to(0), None);
     changes.unwrap()
@@ -88,7 +87,6 @@ pub(super) fn branch_upstream(backend: &dyn GitBackend, worktree: &Path) -> Opti
     branch.expect("the branch is listed").upstream
 }
 
-/// Both versions of each of `files`, read together.
 pub(super) fn versions(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -180,7 +178,6 @@ pub(super) fn as_ruled<T>(result: anyhow::Result<T>, allowed: bool, what: &str) 
     allowed
 }
 
-/// Each file is all staged when `staged` says so, and else all unstaged.
 pub(super) fn assert_staged(files: &[FileChange], staged: impl Fn(&FileChange) -> bool) {
     for file in files {
         let expected = if staged(file) {

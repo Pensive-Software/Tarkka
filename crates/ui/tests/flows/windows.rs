@@ -106,7 +106,6 @@ fn a_line_that_isnt_a_number_keeps_the_palette_open(cx: &mut TestAppContext) {
     assert!(window.shows("palette"));
 }
 
-/// Types `line` after Ctrl-G and presses Enter.
 fn go_to_line(window: &mut Window, line: &str) {
     window.press(Key::GoToLine);
     window.type_text(line);

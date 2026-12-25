@@ -77,7 +77,6 @@ fn offsets_follow_ordered_edits_and_lose_their_place_inside_a_replacement() {
         rope.insert(old.start, inserted);
         edit
     };
-    // Type after `value`, then replace the `1`, which the first edit moved along.
     let typed = edit(9..9, "s");
     let replaced = edit(13..14, "2.0");
     let change = TextChange {
@@ -105,7 +104,6 @@ fn offsets_follow_ordered_edits_and_lose_their_place_inside_a_replacement() {
     assert_eq!(wide.map_point(3, Bias::After), None);
     assert_eq!(wide.map_point(5, Bias::After), Some(2));
     assert_eq!(wide.map_point(1, Bias::Before), Some(1));
-    // A range grows over the replacement it overlapped.
     assert_eq!(change.map_range(&(4..14)), 4..17);
     assert_eq!(wide.map_range(&(2..6)), 1..3);
 }

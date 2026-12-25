@@ -172,7 +172,6 @@ fn a_file_in_plain_mode_too_narrow_for_the_panes_counts_its_conflicts(cx: &mut T
     assert!(!window.shows("button:Mark resolved"));
 }
 
-/// Replaces all of the shown file's text.
 fn retype(window: &mut Window, text: &str) {
     go_to_line(window, 1);
     window.press(Key::SelectAll);
@@ -226,7 +225,6 @@ fn a_file_that_got_a_marker_after_its_save_failed_stays_conflicted(cx: &mut Test
     save_after_a_failed_resolve(">>>>>>> master", cx);
 }
 
-/// Clicks the ring that stages the file at `path`.
 fn click_ring(window: &mut Window, path: &str) {
     window.click(&format!("ring:uncommitted-{path}-ring"));
 }

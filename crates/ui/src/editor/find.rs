@@ -22,12 +22,9 @@ use crate::{
     view_callback,
 };
 
-/// The open find field and what its query matches.
 pub(super) struct Find {
     pub(super) input: Entity<TextInput>,
-    /// Where the query is in the text, in order.
     text: Vec<Range<usize>>,
-    /// Where it is in the removed lines that show, in the order they show.
     removed: Vec<RemovedMatch>,
     /// Where typing a query looks on from: the cursor when the field opened, or the match last
     /// stepped to.
@@ -50,7 +47,7 @@ pub(super) struct RemovedMatch {
     /// The line's index in the committed text.
     line: usize,
     before: usize,
-    /// Where it is in the committed text.
+    /// In the committed text.
     range: Range<usize>,
 }
 
@@ -78,7 +75,7 @@ impl Found {
         }
     }
 
-    /// An empty place where it starts, which a step forward takes it from.
+    /// Lets a step forward land on this match again.
     fn collapsed(self) -> Found {
         match self {
             Found::Text(range) => Found::Text(range.start..range.start),
@@ -90,7 +87,6 @@ impl Found {
     }
 }
 
-/// The text's matches and the removed lines', merged top to bottom as they show.
 fn in_order<'a>(
     text: &'a [Range<usize>],
     removed: &'a [RemovedMatch],
@@ -104,8 +100,8 @@ fn in_order<'a>(
     })
 }
 
-/// Where `query` is in `text`, in order and apart. Capitals in the text match a query that has
-/// none, and a query with one matches only as it's written.
+/// In order and apart. Capitals in the text match a query that has none, and a query with one
+/// matches only as it's written.
 fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     if query.is_empty() {
         return Vec::new();
@@ -122,8 +118,7 @@ fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     found.map(|(start, _)| start..start + query.len()).collect()
 }
 
-/// The match to step to from `from`: the next one after it, or the one before it, going around
-/// at either end.
+/// Goes around at either end.
 fn step(matches: &[Found], from: &Found, forward: bool) -> Option<Found> {
     let found = if forward {
         let after = matches.iter().find(|found| found.start() >= from.end());
@@ -139,8 +134,7 @@ fn step(matches: &[Found], from: &Found, forward: bool) -> Option<Found> {
 }
 
 impl Editor {
-    /// Opens the find field on the selected text, or on the query it had, and focuses it with
-    /// the query selected to type over.
+    /// Searches for the selected text, or for the query it had, and selects the query to type over.
     pub(super) fn open_find(&mut self, _: &OpenFind, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
@@ -174,8 +168,7 @@ impl Editor {
         cx.notify();
     }
 
-    /// Closes the find field and goes back to the text, with the match still selected. Without
-    /// an open field, Escape is someone else's.
+    /// Keeps the match selected in the text. Without an open field, Escape is someone else's.
     pub(super) fn close_find(
         &mut self,
         _: &CloseFind,
@@ -216,8 +209,7 @@ impl Editor {
         self.select_match(found, cx);
     }
 
-    /// Searches for the query as it's typed, and selects its first match from where the search
-    /// started.
+    /// Selects the first match from where the search started.
     pub(super) fn find_typed(&mut self, cx: &mut Context<Self>) {
         self.search(cx);
         let Some(find) = &self.find else {
@@ -229,7 +221,7 @@ impl Editor {
         }
     }
 
-    /// Finds the query's matches again, as the text changing under an open field needs.
+    /// Call it when the text changes under an open field.
     pub(super) fn search(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &self.find else {
             return;
@@ -247,8 +239,8 @@ impl Editor {
         self.search_removed(cx);
     }
 
-    /// Finds the query in the removed lines the rows show, as the rows changing needs. Each
-    /// removed line shows above the first text line after it, or above the end of the text.
+    /// Call it when the rows change. Each removed line shows above the first text line after it, or
+    /// above the end of the text.
     pub(super) fn search_removed(&mut self, cx: &mut Context<Self>) {
         let (Some(find), Some(document)) = (&mut self.find, &self.document) else {
             return;
@@ -285,8 +277,8 @@ impl Editor {
         cx.notify();
     }
 
-    /// Selects `found` and scrolls to it, opening a fold over it. A removed line has nothing to
-    /// select, so the cursor goes to the start of the text line under it.
+    /// Opens a fold over the match. A removed line has nothing to select, so the cursor goes to the
+    /// start of the text line under it.
     fn select_match(&mut self, found: Found, cx: &mut Context<Self>) {
         let (selected, removed) = match found {
             Found::Text(range) => (range, None),
@@ -307,8 +299,7 @@ impl Editor {
         }
     }
 
-    /// The match the editor is on, or else where it is: the removed match last stepped to while
-    /// the cursor stays below it, or the selection.
+    /// The removed match last stepped to while the cursor stays below it, or else the selection.
     fn find_here(&self) -> Found {
         let on_removed = self.find.as_ref().and_then(|find| find.on_removed.as_ref());
         match on_removed {
@@ -319,9 +310,9 @@ impl Editor {
         }
     }
 
-    /// The fills behind find's matches in `bytes`, a line of the text, or of the committed text
-    /// for a removed line. The current match is the selection, which paints itself in the text
-    /// and takes its color in a removed line.
+    /// `bytes` is a line of the text, or of the committed text for a removed line. The current
+    /// match is the selection, which paints itself in the text and takes its color in a removed
+    /// line.
     pub(super) fn find_fills(
         &self,
         side: DocumentSide,
@@ -363,7 +354,6 @@ impl Editor {
         }
     }
 
-    /// Which match is selected and how many there are, as the field says it.
     pub(super) fn find_count(&self, find: &Find, cx: &App) -> Option<SharedString> {
         if find.input.read(cx).text().is_empty() {
             return None;
@@ -379,7 +369,6 @@ impl Editor {
         })
     }
 
-    /// The find field, floating over the code's top right corner, when it's open.
     pub(super) fn find_field(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         let find = self.find.as_ref()?;
         let theme = cx.theme();

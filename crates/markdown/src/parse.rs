@@ -20,8 +20,6 @@ use crate::{
 /// the blocks runs out of stack.
 const DEEPEST: usize = 16;
 
-/// Reads `markdown`. In a `comment`, a line break stays one, `#12` is a link and `:tada:` is an
-/// emoji.
 pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -44,7 +42,6 @@ pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
     builder.finish()
 }
 
-/// What's open around the text being read.
 #[derive(Default)]
 struct Layer {
     kind: Kind,
@@ -79,7 +76,6 @@ enum Kind {
     Table(Rows),
     Cell {
         cell: Cell,
-        /// How many blocks of code come before it.
         code: usize,
     },
 }
@@ -100,15 +96,12 @@ struct Builder {
     /// The links open around them, with nothing for one that can't be followed.
     links: Vec<Option<Link>>,
     heading: Option<u8>,
-    /// Whether the last block of code is still being read.
     in_code: bool,
-    /// What the image being read says it shows, and its address.
+    /// The image's description and address.
     image: Option<(String, Option<String>)>,
-    /// The markdown table being read, whose cells hold text and nothing else.
+    /// A markdown table's cells hold text and nothing else.
     table: Option<Table>,
-    /// The cells of its row being read.
     cells: Vec<Text>,
-    /// Whether a section's title is being read.
     summary: bool,
 }
 
@@ -357,7 +350,7 @@ impl Builder {
         }
     }
 
-    /// Whether a `<summary>` here is a section's title, which only the first one is.
+    /// Only a section's first `<summary>` is its title.
     fn wants_title(&self) -> bool {
         let top = self.layers.last().map(|layer| &layer.kind);
         matches!(top, Some(Kind::Section { summary, .. }) if summary.is_empty())
@@ -368,7 +361,6 @@ impl Builder {
         self.table.is_some() || self.summary
     }
 
-    /// Adds text as it's written.
     fn words(&mut self, text: &str) {
         if self.in_code {
             return (self.code.last_mut().expect("the code being read"))
@@ -485,7 +477,6 @@ impl Builder {
         }
     }
 
-    /// Adds `block` after the words before it.
     fn add(&mut self, block: Block) {
         self.finish_text();
         self.push(block);
@@ -559,7 +550,6 @@ impl Builder {
         }
     }
 
-    /// Closes the innermost layer.
     fn close(&mut self) {
         let layer = self.layers.pop().expect("a layer to close");
         let around = self.layers.last_mut().expect("the document stays open");
