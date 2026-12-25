@@ -9,7 +9,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
     FileKey, Notice, Notices, ProjectId, Projects, RunKind, Source,
-    fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, DOTFILES, FailingRead, HARBOR, TARKKA},
+    fixtures::{self, DOTFILES, FailingRead, HARBOR, TARKKA},
 };
 use theme::DensityPreset;
 
@@ -21,7 +21,7 @@ use super::{
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
 use crate::{
-    editor::{CONFLICT_LAYOUT, ConflictLayout, Mode, SAVE, SaveMode},
+    editor::{Mode, SAVE, SaveMode},
     mock_window,
     pull_requests::{self, Finder},
 };
@@ -236,56 +236,15 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("project", "no_conflicts_left", |window, cx| {
-            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.select_uncommitted(0, cx);
-                main_view.settle_when_open(false, cx);
+        // Its conflicts are there to read, and Resolve goes to the conflict screen.
+        mock_window::mock("project", "conflicted_file", |window, cx| {
+            let setup = |view: &mut ProjectView, _: &mut Window, cx: &mut Context<ProjectView>| {
+                view.show_panel(Panel::Files, cx);
+                (view.main_view).update(cx, |main_view, cx| {
+                    main_view.select_uncommitted_path(fixtures::CONFLICTED_SAMPLE.as_ref(), cx)
+                });
             };
-            framed_on(
-                fixtures::projects(cx),
-                HARBOR,
-                in_main_view(setup),
-                window,
-                cx,
-            )
-        }),
-        // Every conflict settled, but a marker of one was left behind, so Mark resolved asks.
-        mock_window::mock("project", "marker_left", |window, cx| {
-            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.select_uncommitted(0, cx);
-                main_view.leave_marker_when_open(cx);
-            };
-            framed_on(
-                fixtures::projects(cx),
-                HARBOR,
-                in_main_view(setup),
-                window,
-                cx,
-            )
-        }),
-        // Marked resolved, which staged it. The same spot leads to the next conflicted file.
-        mock_window::mock("project", "marked_resolved", |window, cx| {
-            let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
-                main_view.select_uncommitted(0, cx);
-                main_view.settle_when_open(true, cx);
-            };
-            framed_on(
-                fixtures::projects(cx),
-                HARBOR,
-                in_main_view(setup),
-                window,
-                cx,
-            )
-        }),
-        mock_window::mock("project", "deleted_on_theirs", |window, cx| {
-            deleted_side(DELETED_ON_THEIRS, window, cx)
-        }),
-        mock_window::mock("project", "deleted_on_theirs_inline", |window, cx| {
-            CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
-            deleted_side(DELETED_ON_THEIRS, window, cx)
-        }),
-        mock_window::mock("project", "deleted_on_ours", |window, cx| {
-            deleted_side(DELETED_ON_OURS, window, cx)
+            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
         }),
         mock_window::fixed("project", "some_staged_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
@@ -421,20 +380,6 @@ fn new_file_named(
         true => panel.create_new_file(name, window, cx),
         false => panel.name_new_file(name, cx),
     });
-}
-
-fn deleted_side(path: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
-    framed_on(
-        fixtures::deleted_side_projects(cx),
-        HARBOR,
-        |view, _, cx| {
-            (view.main_view).update(cx, |main_view, cx| {
-                main_view.select_uncommitted_path(path.as_ref(), cx)
-            })
-        },
-        window,
-        cx,
-    )
 }
 
 /// Reads its changes from `projects` as the app does.

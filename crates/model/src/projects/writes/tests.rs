@@ -1,6 +1,6 @@
 use std::{cell::Cell, path::Path, rc::Rc};
 
-use gpui::{App, TestAppContext};
+use gpui::{App, AppContext as _, TestAppContext};
 
 use super::*;
 use crate::{
@@ -55,7 +55,7 @@ async fn staging_is_written_to_git_and_survives_the_next_read(cx: &mut TestAppCo
     });
 
     projects.update(cx, |projects, cx| {
-        projects.set_staged(&root, &path, true, cx).detach()
+        projects.set_staged(&root, &path, true, cx)
     });
     assert_eq!(staging(cx, &path), Staging::Staged);
     cx.run_until_parked();
@@ -82,8 +82,8 @@ async fn a_commit_waits_for_the_staging_before_it(cx: &mut TestAppContext) {
         unstaged.unwrap().path.clone()
     });
     projects.update(cx, |projects, cx| {
-        projects.set_all_staged(&root, false, cx).detach();
-        projects.set_staged(&root, &path, true, cx).detach();
+        projects.set_all_staged(&root, false, cx);
+        projects.set_staged(&root, &path, true, cx);
     });
     let commit = projects.update(cx, |projects, cx| {
         projects.commit(&root, "Stage, then commit".into(), cx)

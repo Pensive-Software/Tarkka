@@ -17,7 +17,7 @@ use settings::Scope;
 use theme::{ActiveTheme, DensityPreset, Theme, dp};
 
 use super::{
-    CONFLICT_LAYOUT, ConflictLayout, Editor, Mode,
+    Editor, Mode,
     hover::word_at,
     keys::{FindPrevious, OpenFind},
     pane_render::{EMPTY_RESULT, EmptyResult},
@@ -49,14 +49,6 @@ impl Editor {
     pub fn show_link(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.link = self.text(cx).map(|text| word_at(text, offset));
         cx.notify();
-    }
-
-    /// Accepts ours and dismisses theirs in each.
-    pub fn settle_conflicts(&mut self, cx: &mut Context<Self>) {
-        while let Some(conflict) = self.conflicts.framed_at(0) {
-            self.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
-            self.answer(conflict, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
-        }
     }
 }
 
@@ -100,9 +92,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             language(Some(Then::HoldsCtrl("shorten(&greeting)")), window, cx)
         })
         .size(760., 620.),
-        // A conflicted file: each conflict as its two sides, waiting for their answers.
+        // A conflicted file outside the conflict screen: each conflict as its two sides, to read.
         Mock::new("editor", "conflicts", conflicted).size(712., 440.),
-        // The same file wide enough for three panes: ours, the result and theirs.
+        // The same file on the conflict screen, in three panes: ours, the result and theirs.
         Mock::new("editor", "panes", |window, cx| panes(&[], window, cx)).size(940., 480.),
         Mock::new("editor", "panes_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());
@@ -159,9 +151,14 @@ fn editor(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
-    let editor = panes(&[], window, cx);
-    CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
-    editor
+    open(
+        HARBOR_ROOT,
+        CONFLICTED_SAMPLE,
+        Mode::File,
+        |editor, _, _, cx| editor.set_conflicted(true, cx),
+        window,
+        cx,
+    )
 }
 
 impl Editor {
@@ -178,6 +175,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
         CONFLICTED_SAMPLE,
         Mode::File,
         move |editor, projects, _, cx| {
+            editor.on_conflict_screen = true;
             editor.set_conflicted(true, cx);
             let (root, path) = (Path::new(HARBOR_ROOT), Path::new(CONFLICTED_SAMPLE));
             let read = projects.update(cx, |projects, cx| {

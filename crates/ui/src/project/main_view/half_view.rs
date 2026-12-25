@@ -244,29 +244,24 @@ impl MainView {
         file: &FileChange,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let editor = self.half.editor.read(cx);
-        let (mode, panes) = (editor.mode(), editor.shows_panes());
+        let mode = self.half.editor.read(cx).mode();
         let mut controls = Vec::new();
-        controls.extend(self.render_conflict_controls(key, file, cx));
-        controls.extend(self.render_conflict_layout(cx));
-        // The three panes show the whole file whatever the mode.
-        if !panes {
-            controls.push(
-                SegmentedControl::icons(
-                    "editor-mode",
-                    Mode::VARIANTS.iter().map(|mode| mode.icon()),
-                    Mode::VARIANTS.iter().position(|&each| each == mode),
-                )
-                .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
-                .on_select(view_callback_with(
-                    cx,
-                    move |this: &mut Self, index: usize, _, cx| {
-                        this.pick_mode(Mode::VARIANTS[index], cx)
-                    },
-                ))
-                .into_any_element(),
-            );
-        }
+        controls.extend(self.render_conflicts(key, file, cx));
+        controls.push(
+            SegmentedControl::icons(
+                "editor-mode",
+                Mode::VARIANTS.iter().map(|mode| mode.icon()),
+                Mode::VARIANTS.iter().position(|&each| each == mode),
+            )
+            .tooltips(Mode::VARIANTS.iter().map(|mode| mode.label()))
+            .on_select(view_callback_with(
+                cx,
+                move |this: &mut Self, index: usize, _, cx| {
+                    this.pick_mode(Mode::VARIANTS[index], cx)
+                },
+            ))
+            .into_any_element(),
+        );
         controls.push(DiffStat::new(file.added, file.removed).into_any_element());
         controls
     }

@@ -110,7 +110,7 @@ async fn conflicted_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut Vis
     (editor, cx)
 }
 
-/// Reads the file's two sides too, so the editor shows three panes.
+/// As the conflict screen shows the file, with its two sides beside the result.
 async fn three_panes_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut VisualTestContext) {
     let source = Source::Uncommitted;
     let (editor, git, cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
@@ -121,6 +121,7 @@ async fn three_panes_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut Vi
     });
     let sides = read.await.unwrap();
     editor.update(cx, |editor, cx| {
+        editor.on_conflict_screen = true;
         editor.set_conflicted(true, cx);
         editor.set_conflict_sides(sides.documents(), cx);
     });

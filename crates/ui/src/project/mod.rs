@@ -180,7 +180,7 @@ impl ProjectView {
         }
         let changes_happened = cx.subscribe_in(&changes_panel, window, Self::follow_changes_panel);
         let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
-        let main_view_happened = cx.subscribe(&main_view, Self::follow_main_view);
+        let main_view_happened = cx.subscribe_in(&main_view, window, Self::follow_main_view);
         let changes_trust = cx.subscribe(&changes_panel, |_, _, wanted: &TrustWanted, cx| {
             cx.emit(wanted.clone())
         });
@@ -461,8 +461,9 @@ impl ProjectView {
 
     fn follow_main_view(
         &mut self,
-        _: Entity<MainView>,
+        _: &Entity<MainView>,
         event: &MainViewEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -479,6 +480,9 @@ impl ProjectView {
                     .map(|key| key.path.clone());
                 (self.changes_panel).update(cx, |panel, cx| panel.set_selected(file, cx));
                 (self.files_panel).update(cx, |panel, cx| panel.set_selected(uncommitted, cx));
+            }
+            MainViewEvent::ResolvePicked(path) => {
+                self.resolve_conflicts(Some(path.clone()), window, cx)
             }
             MainViewEvent::ModePicked(mode) => self.keep_editor_mode(*mode, cx),
             MainViewEvent::ToggleStaged(path) => {
@@ -517,9 +521,6 @@ impl ProjectView {
     }
 
     fn disarm(&mut self, _: &Disarm, _: &mut Window, cx: &mut Context<Self>) {
-        if (self.main_view).update(cx, |main_view, cx| main_view.disarm(cx)) {
-            return;
-        }
         if !(self.changes_panel).update(cx, |panel, cx| panel.disarm_abort(cx)) {
             cx.propagate();
         }

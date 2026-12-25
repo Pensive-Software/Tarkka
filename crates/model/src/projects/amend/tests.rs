@@ -52,7 +52,7 @@ async fn an_amend_cant_be_undone_once_undo_for_passes_or_after_another_commit(
         files[0].path.clone()
     });
     projects.update(cx, |projects, cx| {
-        projects.set_staged(&root, &unstaged, true, cx).detach()
+        projects.set_staged(&root, &unstaged, true, cx)
     });
     let commit = projects.update(cx, |projects, cx| projects.commit(&root, "Next".into(), cx));
     commit.await.unwrap();

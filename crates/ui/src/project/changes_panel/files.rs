@@ -46,7 +46,9 @@ impl ChangesPanel {
     }
 
     fn set_staged(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
-        if self.worktree.changes(cx).file(&path).is_none() {
+        // Trusting the repository can come long after the click.
+        let changes = self.worktree.changes(cx);
+        if changes.file(&path).is_none() || changes.stages_by_settling(&path) {
             return;
         }
         let again = path.clone();
@@ -57,10 +59,9 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        let staging = self.worktree.projects.update(cx, |projects, cx| {
+        self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, &path, staged, cx)
         });
-        staging.detach();
     }
 
     /// Needed when the panel is hidden, where no row hears the pointer leave.

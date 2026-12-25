@@ -296,7 +296,8 @@ impl Editor {
         }
     }
 
-    /// The base both sides started from has no buttons and no answer.
+    /// The base both sides started from has no buttons and no answer. Neither has any side outside
+    /// the conflict screen.
     fn render_side_label(
         &self,
         index: usize,
@@ -323,7 +324,10 @@ impl Editor {
         let label = SideLabel::new(name, called, edge);
         let label = match side {
             ConflictSide::Base => label.muted(true),
-            _ => label.trailing(self.answer_buttons(index, side, this, cx)),
+            _ if self.on_conflict_screen => {
+                label.trailing(self.answer_buttons(index, side, this, cx))
+            }
+            _ => label,
         };
         let whole = self.conflicts.whole();
         let deleted = whole.is_some_and(|whole| whole.deleted() == side);

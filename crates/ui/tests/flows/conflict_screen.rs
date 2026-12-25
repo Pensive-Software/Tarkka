@@ -553,6 +553,17 @@ fn markers_left_behind_are_stepped_to_and_keep_their_file_from_settling(cx: &mut
     assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), "set -g mouse on");
 }
 
+/// It has no markers, so nothing in the text says there's a conflict.
+#[gpui::test]
+fn a_file_one_side_deleted_opens_the_screen_from_the_editor_too(cx: &mut TestAppContext) {
+    let (_, mut window) = merging(cx);
+    window.open_in_editor(".wezterm.lua");
+    assert!(!is_open(&mut window));
+    window.click("button:Resolve");
+    assert!(is_open(&mut window));
+    assert!(window.shows("editor:.wezterm.lua"));
+}
+
 /// They may be lines of the file's own.
 #[gpui::test]
 fn markers_left_behind_are_asked_about_before_their_file_is_marked_resolved(

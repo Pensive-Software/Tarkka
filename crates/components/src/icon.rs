@@ -45,8 +45,6 @@ pub enum IconName {
     Cloud,
     #[strum(serialize = "columns-2")]
     Columns2,
-    #[strum(serialize = "columns-3")]
-    Columns3,
     Command,
     Copy,
     CornerDownRight,

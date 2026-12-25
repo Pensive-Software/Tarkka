@@ -12,9 +12,9 @@ A cherry-pick or a revert that another program started is in progress until it's
 
 Git doesn't record which side was picked. Tarkka remembers answers only while it runs, so a text file settled before that has Start over instead.
 
-## Two places to settle
+## One place to settle
 
-The conflict screen takes every conflict: a merge's, a rebase's, and those left by a stash, a cherry-pick or a revert. The main view can also settle a file opened there, where Mark resolved stages it.
+The conflict screen takes every conflict: a merge's, a rebase's, and those left by a stash, a cherry-pick or a revert. The main view shows a file's conflicts to read and edit around, and Resolve there opens the screen at that file. It could settle a file itself once, which meant two sets of answers to keep the same.
 
 ## Choices
 

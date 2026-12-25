@@ -85,10 +85,6 @@ impl PaneView {
         };
     }
 
-    pub(super) fn has_sides(&self) -> bool {
-        self.files.is_some()
-    }
-
     /// Returns whether they changed.
     pub(super) fn set_places(&mut self, places: Option<[SharedString; 2]>) -> bool {
         let changed = self.places != places;
