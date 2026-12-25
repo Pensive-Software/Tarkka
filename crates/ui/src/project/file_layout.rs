@@ -19,7 +19,7 @@ static FILE_LAYOUT: Setting<FileLayout> = Setting {
     name: "Changed files",
     description: "Flat lists them one under the other. Tree puts them in their folders",
     default: FileLayout::Flat,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         FileLayout::VARIANTS
             .iter()
             .map(|layout| Choice::new(*layout, layout.label()))

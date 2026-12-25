@@ -18,7 +18,7 @@ pub static THEME: Setting<SharedString> = Setting {
     name: "Theme",
     description: "The colors, and the fonts unless they're set below",
     default: SharedString::new_static(BUILT_IN[0].key),
-    control: Control::Select(|scope, cx| {
+    control: Control::OpenSelect(&|scope, cx| {
         themes(scope, cx)
             .into_iter()
             .map(|theme| {
@@ -45,7 +45,7 @@ pub(crate) static CODE_COLORS: Setting<Option<SharedString>> = Setting {
     name: "Code colors",
     description: "Syntax colors from another theme. Follows Theme until it's set",
     default: None,
-    control: Control::Select(code_colors),
+    control: Control::OpenSelect(&code_colors),
 };
 
 /// A new theme that extends another, to save as a file.
@@ -190,7 +190,7 @@ pub(crate) static DENSITY: Setting<DensityPreset> = Setting {
     name: "Density",
     description: "Calm has larger text and 30 px rows",
     default: DensityPreset::Calm,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         DensityPreset::VARIANTS
             .iter()
             .map(|preset| Choice::new(*preset, <&str>::from(preset)))
@@ -205,7 +205,7 @@ pub(crate) static ZOOM: Setting<u32> = Setting {
     name: "Zoom",
     description: "Everything in the window",
     default: 100,
-    control: Control::Stepper(|_, _| {
+    control: Control::Stepper(&|_, _| {
         ZOOM_LEVELS
             .iter()
             .map(|zoom| Choice::new(*zoom, format!("{zoom}%")))
@@ -220,7 +220,7 @@ pub(crate) static CODE_SIZE: Setting<Option<u32>> = Setting {
     name: "Code size",
     description: "Code and diffs at 100% zoom. Follows Density until it's set",
     default: None,
-    control: Control::Stepper(|scope, cx| {
+    control: Control::Stepper(&|scope, cx| {
         let from_density = DENSITY.get_in(scope, cx).density().code.size.0 as u32;
         (10..=24)
             .map(|size| {
@@ -240,7 +240,7 @@ pub(crate) static UI_FONT: Setting<Option<SharedString>> = Setting {
     name: "Interface font",
     description: "Menus, labels and body text",
     default: None,
-    control: Control::Select(|_, _| fonts(["Inter", "Geist"])),
+    control: Control::OpenSelect(&|_, _| fonts(["Inter", "Geist"])),
 };
 
 pub(crate) static CODE_FONT: Setting<Option<SharedString>> = Setting {
@@ -248,7 +248,7 @@ pub(crate) static CODE_FONT: Setting<Option<SharedString>> = Setting {
     name: "Code font",
     description: "Code and diffs",
     default: None,
-    control: Control::Select(|_, _| fonts(["JetBrains Mono", "Geist Mono"])),
+    control: Control::OpenSelect(&|_, _| fonts(["JetBrains Mono", "Geist Mono"])),
 };
 
 /// The theme's font, then the bundled ones. Any installed font works when written in the file.

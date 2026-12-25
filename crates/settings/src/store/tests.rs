@@ -20,7 +20,7 @@ static DAYS: Setting<u32> = Setting {
     name: "Active",
     description: "",
     default: 7,
-    control: Control::Select(|_, _| vec![Choice::new(7, "7 days")]),
+    control: Control::OpenSelect(&|_, _| vec![Choice::new(7, "7 days")]),
 };
 
 static SCRIM: Setting<u32> = Setting {
@@ -28,7 +28,7 @@ static SCRIM: Setting<u32> = Setting {
     name: "Scrim",
     description: "",
     default: 50,
-    control: Control::Segmented(|_, _| vec![Choice::new(0, "None"), Choice::new(50, "50%")]),
+    control: Control::Segmented(&|_, _| vec![Choice::new(0, "None"), Choice::new(50, "50%")]),
 };
 
 static OPACITY: Setting<u32> = Setting {
@@ -36,7 +36,7 @@ static OPACITY: Setting<u32> = Setting {
     name: "Opacity",
     description: "",
     default: 100,
-    control: Control::Stepper(|_, _| vec![Choice::new(70, "70%"), Choice::new(100, "100%")]),
+    control: Control::Stepper(&|_, _| vec![Choice::new(70, "70%"), Choice::new(100, "100%")]),
 };
 
 static DENSITY: Setting<String> = Setting {
@@ -44,7 +44,7 @@ static DENSITY: Setting<String> = Setting {
     name: "Density",
     description: "",
     default: String::new(),
-    control: Control::Select(|_, _| Vec::new()),
+    control: Control::OpenSelect(&|_, _| Vec::new()),
 };
 
 fn settings(source: &str, cx: &App) -> (Settings, Vec<String>) {

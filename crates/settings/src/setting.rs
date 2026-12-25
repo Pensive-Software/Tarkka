@@ -107,29 +107,27 @@ pub struct Setting<T: 'static> {
     pub control: Control<T>,
 }
 
-/// How a setting is changed, and which values the file can give it. Its choices are listed for a
-/// scope, so a project can offer its own, such as the themes it shares.
+/// Lists a control's choices for a scope, so a project can offer its own, such as the themes it
+/// shares.
 ///
-/// Every control except [`Control::Select`] and [`Control::Folder`] only accepts its choices. `Settings::load` reads those
-/// lists while other settings still read as their defaults, so the values a list accepts can't
-/// depend on another setting. Its labels and order can.
+/// `Settings::load` calls it while other settings still read as their defaults, so the values it
+/// lists can't depend on another setting. Their labels and order can.
+pub type Choices<T> = &'static (dyn Fn(Scope, &App) -> Vec<Choice<T>> + Sync);
+
+/// How a setting is changed, and which values the file can give it: only the control's choices,
+/// except for [`Control::OpenSelect`] and [`Control::Folder`].
 pub enum Control<T: 'static> {
     /// Two values to flip between, off first. [`Control::Toggle`] is this for a `bool`.
     Switch(fn(Scope, &App) -> [Choice<T>; 2]),
     /// Two to four short choices side by side.
-    Segmented(fn(Scope, &App) -> Vec<Choice<T>>),
-    /// A longer list of choices, or one only known at runtime. The file can hold a value that
-    /// isn't listed, such as an installed font, and the control shows it as written.
-    Select(fn(Scope, &App) -> Vec<Choice<T>>),
+    Segmented(Choices<T>),
+    /// A longer list of choices.
+    Select(Choices<T>),
+    /// A select whose list can't name every value. The file can hold one that isn't listed, such
+    /// as an installed font, and the control shows it as written.
+    OpenSelect(Choices<T>),
     /// Ordered choices stepped through one at a time, stopping at either end.
-    Stepper(fn(Scope, &App) -> Vec<Choice<T>>),
-    /// [`Control::Segmented`] with choices known when a setting is made at runtime, such as one
-    /// for each value a server's option takes.
-    SegmentedList(Vec<Choice<T>>),
-    /// [`Control::Select`] with choices known when a setting is made at runtime, such as one for
-    /// each server a language has. Since every choice is known, the file can only hold one of
-    /// them.
-    SelectList(Vec<Choice<T>>),
+    Stepper(Choices<T>),
     /// A folder, picked with the system's folder dialog. `pick` makes the value for the folder
     /// picked, and `unset` names what the default stands for in a scope, such as the folder it
     /// falls back to. The file can hold any value of the setting's type.
@@ -354,10 +352,10 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
     fn choices(&self, scope: Scope, cx: &App) -> Vec<Choice<T>> {
         match &self.control {
             Control::Switch(choices) => choices(scope, cx).into(),
-            Control::Segmented(choices) | Control::Select(choices) | Control::Stepper(choices) => {
-                choices(scope, cx)
-            }
-            Control::SegmentedList(choices) | Control::SelectList(choices) => choices.clone(),
+            Control::Segmented(choices)
+            | Control::Select(choices)
+            | Control::OpenSelect(choices)
+            | Control::Stepper(choices) => choices(scope, cx),
             Control::Folder { .. } => Vec::new(),
         }
     }
@@ -518,11 +516,11 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
         let selected = choices.iter().position(|choice| choice.holds(&value));
         match self.control {
             Control::Switch(_) => ControlState::Toggle(selected == Some(1)),
-            Control::Segmented(_) | Control::SegmentedList(_) => ControlState::Segmented {
+            Control::Segmented(_) => ControlState::Segmented {
                 labels: choices.into_iter().map(|choice| choice.label).collect(),
                 selected,
             },
-            Control::Select(_) | Control::SelectList(_) => ControlState::Select {
+            Control::Select(_) | Control::OpenSelect(_) => ControlState::Select {
                 label: self.label(&value, scope, cx),
                 sections: sections(&choices),
                 options: choices.into_iter().map(|choice| choice.label).collect(),
@@ -608,7 +606,10 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             .clone()
             .try_into()
             .map_err(|error: toml::de::Error| error.message().to_string())?;
-        if matches!(self.control, Control::Select(_) | Control::Folder { .. }) {
+        if matches!(
+            self.control,
+            Control::OpenSelect(_) | Control::Folder { .. }
+        ) {
             return Ok(());
         }
         let choices = self.choices(scope, cx);

@@ -10,7 +10,7 @@ static BASE_BRANCH: Setting<Option<SharedString>> = Setting {
     name: "Base branch",
     description: "The branch this project's work starts from. Changes lists the commits since it",
     default: None,
-    control: Control::Select(choices),
+    control: Control::OpenSelect(&choices),
 };
 
 struct OpenProjects(Entity<Projects>);

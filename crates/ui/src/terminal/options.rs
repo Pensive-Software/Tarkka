@@ -23,7 +23,7 @@ pub(crate) static CTRL_KEYS: Setting<CtrlKeys> = Setting {
                   terminal on its own would. Tarkka first keeps Tarkka's shortcuts, and the shell \
                   gets the rest. Ctrl Shift keys stay with Tarkka either way",
     default: CtrlKeys::Shell,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(CtrlKeys::Shell, "Shell first"),
             Choice::new(CtrlKeys::Tarkka, "Tarkka first"),

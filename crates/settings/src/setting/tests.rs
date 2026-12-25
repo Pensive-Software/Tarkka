@@ -10,7 +10,7 @@ static STEPS: Setting<u32> = Setting {
     name: "Steps",
     description: "",
     default: 2,
-    control: Control::Stepper(|_, _| {
+    control: Control::Stepper(&|_, _| {
         (1..=3)
             .map(|step| Choice::new(step, step.to_string()))
             .collect()
@@ -22,7 +22,7 @@ static FONT: Setting<Option<SharedString>> = Setting {
     name: "Font",
     description: "",
     default: None,
-    control: Control::Select(|_, _| vec![Choice::new(None, "From the theme")]),
+    control: Control::OpenSelect(&|_, _| vec![Choice::new(None, "From the theme")]),
 };
 
 #[test]
@@ -63,7 +63,7 @@ static LOCAL: Setting<u32> = Setting {
     name: "Local",
     description: "",
     default: 1,
-    control: Control::Select(|_, _| {
+    control: Control::OpenSelect(&|_, _| {
         vec![
             Choice::new(1, "One"),
             Choice::new(2, "Two").only_in(Scope::Project(3)),
@@ -94,7 +94,7 @@ static SWATCH: Setting<u32> = Setting {
     name: "Swatch",
     description: "",
     default: 1,
-    control: Control::Select(|_, _| {
+    control: Control::OpenSelect(&|_, _| {
         vec![
             Choice::new(1, "Ink"),
             Choice::new(2, "Moss").section("Faint"),
@@ -206,10 +206,12 @@ fn a_listed_select_takes_only_its_choices_and_shows_while_told(cx: &mut TestAppC
         name: "Server",
         description: "",
         default: "one".into(),
-        control: Control::SelectList(vec![
-            Choice::new("one".into(), "One"),
-            Choice::new("two".into(), "Two"),
-        ]),
+        control: Control::Select(&|_, _| {
+            vec![
+                Choice::new("one".into(), "One"),
+                Choice::new("two".into(), "Two"),
+            ]
+        }),
     }));
     let listed = ShownWhen {
         setting: server,
@@ -259,7 +261,7 @@ static LIMIT: Setting<Option<u32>> = Setting {
     name: "Limit",
     description: "",
     default: Some(3),
-    control: Control::Stepper(|_, _| vec![Choice::new(None, "None"), Choice::new(Some(3), "3")]),
+    control: Control::Stepper(&|_, _| vec![Choice::new(None, "None"), Choice::new(Some(3), "3")]),
 };
 
 #[gpui::test]
@@ -277,7 +279,7 @@ static SIZE: Setting<Option<u32>> = Setting {
     name: "Size",
     description: "",
     default: None,
-    control: Control::Stepper(|_, _| {
+    control: Control::Stepper(&|_, _| {
         vec![
             Choice::new(Some(1), "1 px"),
             Choice::new(None, "2 px").also(Some(2)),

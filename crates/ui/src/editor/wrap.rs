@@ -52,7 +52,7 @@ pub(crate) static WRAP_INDENT: Setting<WrapIndent> = Setting {
     name: "Continuation indent",
     description: "Where the rows after a wrapped line's first start",
     default: WrapIndent::Hanging,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(WrapIndent::Hanging, "Indent + 4"),
             Choice::new(WrapIndent::Indent, "Indent"),
@@ -66,7 +66,7 @@ pub(crate) static WRAP_GUTTER: Setting<WrapGutter> = Setting {
     name: "Continuation gutter",
     description: "What the line numbers show beside the rows after a wrapped line's first",
     default: WrapGutter::Blank,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(WrapGutter::Blank, "Blank"),
             Choice::new(WrapGutter::Mark, "Mark"),

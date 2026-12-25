@@ -10,7 +10,7 @@ mod store;
 
 pub use scope::Scope;
 pub use setting::{
-    AnySetting, Category, Choice, Control, ControlState, Folder, Note, Page, Scopes, Setting,
-    ShownWhen,
+    AnySetting, Category, Choice, Choices, Control, ControlState, Folder, Note, Page, Scopes,
+    Setting, ShownWhen,
 };
 pub use store::{PROJECT_TABLE, SelectAction, Settings, bad_value};
