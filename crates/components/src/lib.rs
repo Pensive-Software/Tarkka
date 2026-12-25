@@ -30,6 +30,7 @@ mod diff_stat;
 mod fade_text;
 mod file_icon;
 mod file_nav;
+mod file_preview;
 mod filter_menu;
 mod fix;
 mod fold_row;
@@ -131,6 +132,7 @@ pub use diff_stat::DiffStat;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
+pub use file_preview::{FilePreview, Picture, Preview};
 pub use filter_menu::{FilterChoice, FilterMenu};
 pub use fix::Fix;
 pub use fold_row::FoldRow;
@@ -248,6 +250,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
+        file_preview::mocks(),
         file_nav::mocks(),
         avatar::mocks(),
         kbd::mocks(),
