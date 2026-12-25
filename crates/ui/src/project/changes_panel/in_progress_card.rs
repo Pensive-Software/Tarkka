@@ -1,7 +1,7 @@
 //! The card over the timeline while a merge or a rebase is left to finish: how many of the files it
 //! stopped on are settled, and the way to the screen that settles them.
 
-use components::{Button, ButtonStyle, FadeText, Icon, fade_cut};
+use components::{Button, ButtonStyle, FadeText, Icon, fade_cut, text_tooltip};
 use gpui::{Context, div, prelude::*};
 use model::{Changes, InProgress};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
@@ -75,23 +75,30 @@ impl ChangesPanel {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div().flex().overflow_hidden().child(
-                            div()
-                                .relative()
-                                .flex()
-                                .flex_none()
-                                .gap_1p5()
-                                .typeset(density.body)
-                                .text_color(hue)
-                                .child(wording.doing)
-                                .child(
-                                    div()
-                                        .font_family(theme.fonts.code.clone())
-                                        .text_color(colors.text_strong)
-                                        .child(wording.name),
-                                )
-                                .child(fade_cut(|colors| colors.surface_raised, cx)),
-                        ),
+                        div()
+                            .id("in-progress-title")
+                            .debug_selector(|| "in-progress-title".into())
+                            // The name may be cut off, all of it in a narrow panel.
+                            .tooltip(text_tooltip(wording.name.clone()))
+                            .flex()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_none()
+                                    .gap_1p5()
+                                    .typeset(density.body)
+                                    .text_color(hue)
+                                    .child(wording.doing)
+                                    .child(
+                                        div()
+                                            .font_family(theme.fonts.code.clone())
+                                            .text_color(colors.text_strong)
+                                            .child(wording.name),
+                                    )
+                                    .child(fade_cut(|colors| colors.surface_raised, cx)),
+                            ),
                     )
                     .children(wording.stopped.map(small))
                     .child(small(says)),

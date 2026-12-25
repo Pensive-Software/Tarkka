@@ -139,6 +139,10 @@ fn the_merge_card_opens_the_screen_and_esc_goes_back(cx: &mut TestAppContext) {
     assert!(!is_open(&mut window));
     assert!(window.shows("in-progress-card:0 of 3 settled"));
     assert!(window.focus_is_in(Area::Project));
+
+    // The title has a tooltip, which leaves the click to the card.
+    window.click("in-progress-title");
+    assert!(is_open(&mut window));
 }
 
 #[gpui::test]
