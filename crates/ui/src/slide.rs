@@ -44,6 +44,10 @@ impl<T: Copy + 'static> Slide<T> {
         self.under_way.as_ref().map(|(from, _)| *from)
     }
 
+    pub fn start_mut(&mut self) -> Option<&mut T> {
+        self.under_way.as_mut().map(|(from, _)| from)
+    }
+
     /// Names the animation of the slide under way.
     pub fn nth(&self) -> Option<usize> {
         self.under_way.as_ref().map(|_| self.count)

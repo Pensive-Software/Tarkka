@@ -5,9 +5,7 @@ mod find;
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
 use components::{DiffStat, Icon, IconName, ListRow, ListRowHighlight, RowPlace, SmoothScroll};
-use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Pixels, Task, Window, div, prelude::*,
-};
+use gpui::{AnyElement, App, Bounds, Context, Div, ElementId, Pixels, Window, div, prelude::*};
 use model::FileStatus;
 use settings::Scope;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
@@ -15,10 +13,10 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 use super::{FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds};
 use crate::{
     changed_files::{Entry, FileLayout, Folder, Toggled, count, folder_row, outline},
-    clear_after,
     file_icon::file_icon,
     search_field::search_field,
     shortcut::shortcut,
+    slide::Slide,
     view_callback_with,
 };
 
@@ -28,13 +26,13 @@ const FOLLOW: Duration = Duration::from_millis(150);
 /// How many rows of room are under the last one, to scroll it clear of the edge.
 const ROWS_UNDER: usize = 2;
 
-/// A slide of the highlight, which starts where it was on screen. That file's own row won't do:
-/// its folder may have closed, and the rows under it moved up.
-struct Slide {
-    from: RowPlace,
+/// Where a slide of the highlight starts, which is where it was on screen. That file's own row
+/// won't do: its folder may have closed, and the rows under it moved up.
+#[derive(Clone, Copy)]
+struct Start {
+    place: RowPlace,
     /// How far the list was scrolled then, until a frame shows how far that has moved it.
     scrolled: Option<Pixels>,
-    _done: Task<()>,
 }
 
 pub(super) struct FilesList {
@@ -47,9 +45,7 @@ pub(super) struct FilesList {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the highlight was drawn last, or is sliding to.
     at: Option<RowPlace>,
-    slide: Option<Slide>,
-    /// Counts the highlight's moves, so each one's slide starts over.
-    moves: usize,
+    sliding: Slide<Start>,
     /// Brings the file being read into view.
     follow: bool,
     /// The rows it had in the last frame.
@@ -69,8 +65,7 @@ impl FilesList {
             scroll: SmoothScroll::new(),
             bounds: Rc::default(),
             at: None,
-            slide: None,
-            moves: 0,
+            sliding: Slide::default(),
             follow: true,
             rows: Vec::new(),
             picked: 0,
@@ -85,7 +80,7 @@ impl FilesList {
 
     fn list_again(&mut self) {
         self.entries = outline::entries(self.layout, self.paths.iter().map(PathBuf::as_path));
-        self.slide = None;
+        self.sliding.stop();
     }
 
     fn show_as(&mut self, layout: FileLayout) {
@@ -105,19 +100,18 @@ impl FilesList {
             return;
         }
         outline::moved(&self.entries, Some(from), Some(to), &mut self.toggled);
-        self.moves += 1;
         self.follow = true;
-        self.slide = self.at.map(|from| Slide {
-            from,
-            scrolled: Some(self.scrolled()),
-            _done: clear_after(SLIDE, |view: &mut ReadingView| view.list.slide = None, cx),
-        });
+        if let Some(place) = self.at {
+            let scrolled = Some(self.scrolled());
+            let start = Start { place, scrolled };
+            (self.sliding).start(start, SLIDE, |view| &mut view.list.sliding, cx);
+        }
     }
 
     /// Goes back to the first match, as when what's searched for changed.
     pub fn find_again(&mut self) {
         self.picked = 0;
-        self.slide = None;
+        self.sliding.stop();
         self.follow = true;
         self.scroll.jump_to(Pixels::ZERO);
     }
@@ -137,7 +131,7 @@ impl ReadingView {
 
     fn toggle_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
         self.list.toggled.insert(folder.path.clone(), !folder.open);
-        self.list.slide = None;
+        self.list.sliding.stop();
         cx.notify();
     }
 
@@ -296,12 +290,13 @@ impl ReadingView {
         let height = cx.density().row_height.to_pixels(window.rem_size());
         let scrolled = self.list.scrolled();
         self.list.at = place;
-        let from = self.list.slide.as_mut().map(|slide| {
-            if let Some(before) = slide.scrolled.take() {
-                slide.from.row += (scrolled - before) / height;
+        let from = self.list.sliding.start_mut().map(|start| {
+            if let Some(before) = start.scrolled.take() {
+                start.place.row += (scrolled - before) / height;
             }
-            (slide.from, self.list.moves)
+            start.place
         });
+        let from = from.zip(self.list.sliding.nth());
         let drawn = rows[shown.clone()]
             .iter()
             .map(|row| {
