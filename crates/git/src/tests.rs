@@ -1276,7 +1276,7 @@ fn staging_a_path_git_doesnt_know_fails_with_gits_reason() {
 #[test]
 fn keeps_the_table_of_states() {
     use model::fixtures::states::Step;
-    model::fixtures::contract::git::states(&mut |state, check| {
+    model::fixtures::contract::git::states(&|state, check| {
         let repo = Repo::new();
         for step in state.recipe() {
             match step {

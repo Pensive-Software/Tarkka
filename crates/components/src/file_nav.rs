@@ -52,6 +52,7 @@ enum Kind {
         files: usize,
     },
     File {
+        icon: FileIcon,
         added: usize,
         removed: usize,
         deleted: bool,
@@ -75,11 +76,12 @@ pub struct FileNavRow {
 }
 
 impl FileNavRow {
-    pub fn file(id: impl Into<ElementId>, name: impl Into<SharedString>) -> Self {
+    pub fn file(id: impl Into<ElementId>, icon: FileIcon, name: impl Into<SharedString>) -> Self {
         Self::new(
             id.into(),
             name.into(),
             Kind::File {
+                icon,
                 added: 0,
                 removed: 0,
                 deleted: false,
@@ -250,16 +252,12 @@ impl RenderOnce for FileNavRow {
                     .color(colors.text_muted);
                 (arrow.into_any_element(), false, color)
             }
-            Kind::File { deleted, .. } => {
+            Kind::File { icon, deleted, .. } => {
                 let color = match self.current {
                     true => colors.text_strong,
                     false => colors.text,
                 };
-                (
-                    FileIcon::file(&self.name).into_any_element(),
-                    *deleted,
-                    color,
-                )
+                (icon.clone().into_any_element(), *deleted, color)
             }
         };
         let trailing = match self.kind {
