@@ -16,6 +16,7 @@ use futures::{
     future::{self, Shared},
 };
 use gpui::{App, AppContext as _, Context, Entity, EntityId, Task, WeakEntity};
+use language::LanguageId;
 
 use super::{Projects, WorktreeState};
 use crate::{
@@ -260,6 +261,11 @@ impl Projects {
         .detach();
         self.update_worktree(worktree, cx, |state, cx| state.keep(key, &document, cx));
         Load::Ready(Opened::Document(document))
+    }
+
+    /// The language the file at `path` in a worktree is highlighted as.
+    pub fn language(&self, path: &Path) -> LanguageId {
+        self.languages.resolve(&path.to_string_lossy()).language
     }
 
     /// Replaces the programmatic catalog for existing and future documents,

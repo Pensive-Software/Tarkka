@@ -3,9 +3,7 @@
 
 use std::{collections::HashMap, path::Path};
 
-use components::{
-    Breadcrumb, DiffStat, FileIcon, Icon, IconName, PanelMessage, SegmentedControl, TabBar,
-};
+use components::{Breadcrumb, DiffStat, Icon, IconName, PanelMessage, SegmentedControl, TabBar};
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::{FileChange, FileKey, Load, Opened, Source, short_sha};
 use strum::VariantArray;
@@ -16,7 +14,7 @@ use super::{
     tabs::{FileTab, Tab, TabId},
 };
 use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
-use crate::{editor::Mode, view_callback, view_callback_with};
+use crate::{editor::Mode, file_icon::file_icon, view_callback, view_callback_with};
 
 impl MainView {
     /// The halves, once the view is split, or else the one main view.
@@ -164,8 +162,8 @@ impl MainView {
             .worktree
             .file(&tab.key, cx)
             .is_some_and(|file| file.is_conflicted());
-        components::Tab::new(name.clone())
-            .leading(FileIcon::file(&name))
+        components::Tab::new(name)
+            .leading(file_icon(path, &self.worktree.projects, cx))
             .unsaved(tab.unsaved(cx))
             .when_some(folder.filter(|_| shared), components::Tab::detail)
             .when_some(

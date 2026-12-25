@@ -45,7 +45,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
-use model::{Document, ReviewThread, Source, SyntaxViewport};
+use model::{Document, Projects, ReviewThread, Source, SyntaxViewport};
 use theme::ActiveTheme;
 
 use self::{
@@ -156,6 +156,7 @@ pub(crate) enum ReadingEvent {
 
 pub(crate) struct ReadingView {
     subject: Subject,
+    projects: Entity<Projects>,
     loading: Loading,
     /// Waits for the files that take the place of the ones on the page.
     incoming: Option<Task<()>>,
@@ -216,10 +217,11 @@ impl ReadingView {
         subject: Subject,
         mut files: Vec<ReadFile>,
         threads: Vec<ReviewThread>,
+        projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
         outline::sort(&mut files, |file| &file.change.path);
-        Self::in_order(subject, files, threads, cx)
+        Self::in_order(subject, files, threads, projects, cx)
     }
 
     /// The view with `files` in the order they came.
@@ -227,6 +229,7 @@ impl ReadingView {
         subject: Subject,
         files: Vec<ReadFile>,
         threads: Vec<ReviewThread>,
+        projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
         let paths: Vec<PathBuf> = files.iter().map(|file| file.change.path.clone()).collect();
@@ -255,6 +258,7 @@ impl ReadingView {
         });
         let mut view = Self {
             subject,
+            projects,
             loading: Loading::Done {
                 after_spinner: false,
             },

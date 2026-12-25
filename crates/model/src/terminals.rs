@@ -1,15 +1,16 @@
 //! The terminals open in each worktree. Each keeps running while something else is shown, until
-//! it's ended or Tarkka quits.
+//! it's ended, its worktree is deleted or Tarkka quits.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use gpui::{App, AppContext, Context, Entity, Global};
+use anyhow::Result;
+use gpui::{App, AppContext, Context, Entity, Global, Task};
 
-use crate::{Backend, Countdown, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR};
+use crate::{Backend, Countdown, Failure, GridSize, Origin, PtyBackend, Terminal, UNDO_FOR};
 
 #[derive(Default)]
 pub struct Terminals {
@@ -202,6 +203,41 @@ impl Terminals {
         self.take(terminal, cx);
         self.stop_closing(terminal, cx);
         terminal.update(cx, |terminal, cx| terminal.end(cx));
+    }
+
+    /// Ends every terminal in the worktree at `folder` now, those closing too.
+    pub(crate) fn end_in(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let closing = self.closing_in(folder, cx).map(Closing::terminal);
+        let ending: Vec<_> = closing.chain(self.in_worktree(folder)).cloned().collect();
+        for terminal in ending {
+            self.end(&terminal, cx);
+        }
+    }
+
+    /// The folders with a terminal, those with only closing ones too.
+    pub(crate) fn folders(&self, cx: &App) -> HashSet<PathBuf> {
+        let closing = self.closing.iter().map(|it| it.terminal.read(cx).folder());
+        let open = self.open.keys().map(PathBuf::as_path);
+        open.chain(closing).map(Path::to_path_buf).collect()
+    }
+
+    /// Which of `folders` a deleted worktree left behind, asked off the UI thread.
+    pub(crate) fn left_behind(
+        &self,
+        folders: HashSet<PathBuf>,
+        cx: &mut App,
+    ) -> Task<Result<Vec<PathBuf>>> {
+        let Some(backend) = &self.backend else {
+            return Task::ready(Ok(Vec::new()));
+        };
+        backend.call(
+            Failure::quiet("Couldn't look for deleted worktrees"),
+            move |backend| {
+                let folders = folders.into_iter();
+                Ok(folders.filter(|it| backend.left_behind(it)).collect())
+            },
+            cx,
+        )
     }
 
     /// Takes `terminal` off the closing list, returning whether it was there.
