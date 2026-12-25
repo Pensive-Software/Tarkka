@@ -101,7 +101,8 @@ impl Editor {
         self.selecting = false;
     }
 
-    /// Scrolls sideways only, unless the text wraps. The wheel layer glides it up and down.
+    /// Scrolls sideways, which wrapped text never does. The wheel layer glides the text up and
+    /// down.
     pub(super) fn on_scroll(
         &mut self,
         event: &ScrollEvent,

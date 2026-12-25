@@ -149,8 +149,9 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Takes the last change above the top of the page, in the last file whose header has passed
-    /// `TRACKING_LINE`. Does nothing after a step.
+    /// Makes a change current as the page scrolls: the last one at or above where a step lands one,
+    /// or the file's first when none has got that far. The file is the last whose header has passed
+    /// `TRACKING_LINE`. Does nothing while the current change is one that was stepped to.
     pub(super) fn track(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.pinned || self.geometry.rows() == 0 {
             return;
