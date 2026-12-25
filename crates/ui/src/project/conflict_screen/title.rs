@@ -97,7 +97,7 @@ impl ConflictScreen {
             true => "Abort and lose your answers?".to_owned(),
             false => format!("Abort {name}?"),
         };
-        let state = match self.ending {
+        let state = match self.round.ending {
             _ if self.is_aborting(cx) => ConfirmState::Running("Aborting…".into()),
             Ending::AbortArmed => ConfirmState::Armed,
             _ => ConfirmState::Idle,

@@ -11,7 +11,10 @@ use model::{
 use theme::ActiveTheme;
 
 use super::{BAR_ROOM, ConflictScreen, binary_file::BinaryFile};
-use crate::{editor::Editor, project::shown_worktree::ShownWorktree};
+use crate::{
+    editor::{ConflictsPassed, Editor},
+    project::shown_worktree::ShownWorktree,
+};
 
 pub(super) struct ConflictFile {
     pub path: PathBuf,
@@ -27,6 +30,7 @@ pub(super) struct ConflictFile {
     saves: Option<Subscription>,
     /// Its text from before its answer deleted it, to come back with.
     pub deleted: Option<String>,
+    _editor_happened: [Subscription; 4],
 }
 
 pub(super) enum Left {
@@ -62,6 +66,14 @@ impl ConflictFile {
             let room = StepBar::height(density) + BAR_ROOM;
             Editor::new(worktree.scope(), window, cx).on_conflict_screen(room)
         });
+        let editor_happened = [
+            cx.observe(&editor, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&editor, window, ConflictScreen::answered),
+            cx.subscribe(&editor, ConflictScreen::conflicts_settled),
+            cx.subscribe(&editor, |screen, _, ConflictsPassed(step), cx| {
+                screen.step(*step, cx)
+            }),
+        ];
         Self {
             path,
             opened: None,
@@ -71,6 +83,7 @@ impl ConflictFile {
             starting_over: None,
             saves: None,
             deleted: None,
+            _editor_happened: editor_happened,
         }
     }
 

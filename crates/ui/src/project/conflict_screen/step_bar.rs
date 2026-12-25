@@ -39,7 +39,7 @@ impl ConflictScreen {
             Some(next) if next == at => ("Last conflict".into(), "Last"),
             Some(next) if next.file == at.file => ("Next conflict".into(), "Next"),
             Some(next) => {
-                let name = self.files[next.file].label(&self.files);
+                let name = self.round.files[next.file].label(&self.round.files);
                 (format!("Next: {name}").into(), "Next")
             }
         };
@@ -50,10 +50,10 @@ impl ConflictScreen {
                 .ready(self.can_commit(cx)),
             Some(next) => Step::new(label, shortcut(&StepForward, cx).filter(|_| next != at))
                 .enabled(next != at)
-                .ready(self.files[at.file].is_settled(&self.worktree, cx)),
+                .ready(self.round.files[at.file].is_settled(&self.worktree, cx)),
         };
         // Until every file is read, there's no telling how many conflicts there are.
-        let read = self.files.iter().all(|file| file.opened.is_some());
+        let read = self.round.files.iter().all(|file| file.opened.is_some());
         let place = stops.position(at).filter(|_| read).map(|place| place + 1);
         let [count, short_count] = place.map_or_else(Default::default, |place| {
             let all = stops.count();

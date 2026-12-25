@@ -1,4 +1,4 @@
-//! Which conflict a step goes to, among every conflict of the files a merge stopped on.
+//! Which conflict a step goes to, among every conflict of the files Git stopped on.
 
 /// A conflict's place. Both indices count from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

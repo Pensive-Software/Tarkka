@@ -1,9 +1,9 @@
-//! Draws the pictures a merge stopped on: takes the bytes of one apart into an image GPUI shows.
+//! Draws the pictures Git stopped on: takes the bytes of one apart into an image GPUI shows.
 
 use std::{io::Cursor, sync::Arc};
 
 use components::{Picture, Preview};
-use gpui::RenderImage;
+use gpui::{App, RenderImage};
 use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, metadata::Orientation};
 use model::Version;
 
@@ -41,4 +41,10 @@ fn picture(bytes: &[u8]) -> Option<Picture> {
         width,
         height,
     })
+}
+
+/// GPUI keeps a picture until it's told to let go of it.
+pub(super) fn let_go(image: Arc<RenderImage>, cx: &mut App) {
+    // Later, since the window being updated isn't there to let go of it until then.
+    cx.defer(move |cx| cx.drop_image(image, None));
 }

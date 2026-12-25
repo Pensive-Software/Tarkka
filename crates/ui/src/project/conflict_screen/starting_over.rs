@@ -25,7 +25,7 @@ impl ConflictScreen {
         let Some(document) = self.document_at(path, cx).filter(|_| trusted) else {
             return;
         };
-        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
+        let Some(file) = self.round.file_mut(path) else {
             return;
         };
         let was = document.read(cx);
@@ -61,12 +61,12 @@ impl ConflictScreen {
 
     fn started_over(&mut self, before: Before, cx: &mut Context<Self>) {
         if self.shown_path() == Some(&before.path) {
-            self.arriving = true;
+            self.round.arriving = true;
             self.arrive(cx);
         }
         // One that another program deleted had nothing to bring back.
         if before.text.is_some() || before.settled {
-            self.given.push(Given::StartOver(before));
+            self.round.given.push(Given::StartOver(before));
         }
         cx.notify();
     }
@@ -77,7 +77,7 @@ impl ConflictScreen {
             text,
             settled,
         } = before;
-        let Some(file) = self.files.iter().position(|file| file.path == path) else {
+        let Some(file) = self.round.position(&path) else {
             return;
         };
         self.go_to(Stop { file, conflict: 0 }, cx);
