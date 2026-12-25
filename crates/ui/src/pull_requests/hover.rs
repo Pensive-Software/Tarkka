@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use components::Tooltip;
 use gpui::{Context, Div, Stateful, Task, Window, deferred, div, prelude::*};
-use theme::{ActiveTheme, Dp, dp};
+use theme::{ActiveTheme, Dp, WindowTheme, dp};
 
 use super::{columns::Column, page::Page, row::RowId};
 use crate::{clear_after, view_callback_with};
@@ -80,7 +80,7 @@ impl Page {
     fn point_at(&mut self, spot: Spot, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if on {
             let under_pointer = window.viewport_size().height - window.mouse_position().y;
-            let needed = CARD_ROOM + Self::row_height(cx);
+            let needed = CARD_ROOM + Self::row_height(window.density(cx));
             self.hovered = Some(Hovered {
                 spot,
                 above: under_pointer < needed.to_pixels(window.rem_size()),

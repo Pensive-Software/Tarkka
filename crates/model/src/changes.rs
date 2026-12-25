@@ -139,6 +139,19 @@ pub fn git_order(path: &Path) -> &[u8] {
     path.as_os_str().as_encoded_bytes()
 }
 
+/// What sorts files the way they're listed and read: a folder's own files first, by name, then the
+/// folders in it, so the files in a folder are never apart.
+pub fn list_order(path: &Path) -> impl Ord + use<> {
+    let mut parts: Vec<_> = path
+        .iter()
+        .map(|part| (true, part.to_string_lossy().to_lowercase(), part.to_owned()))
+        .collect();
+    if let Some((is_folder, ..)) = parts.last_mut() {
+        *is_folder = false;
+    }
+    parts
+}
+
 /// Which list a file is in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
@@ -270,8 +283,8 @@ pub struct Merging {
     pub from: SharedString,
     /// Git's message for the merge commit.
     pub message: SharedString,
-    /// Every file it stopped on, settled or not, in the order Git lists files. A settled one that
-    /// ends up as the branch had it isn't among the uncommitted files.
+    /// Every file it stopped on, settled or not, in [`list_order`] once they're read. A settled one
+    /// that ends up as the branch had it isn't among the uncommitted files.
     pub conflicted: Vec<PathBuf>,
 }
 
@@ -495,6 +508,22 @@ impl Changes {
         self.uncommitted.iter().find(|file| file.path == path)
     }
 
+    /// Puts every list of files in [`list_order`], where Git's own has new files last.
+    pub(crate) fn sort_files(&mut self) {
+        let by_path = |file: &FileChange| list_order(&file.path);
+        self.uncommitted.sort_by_cached_key(by_path);
+        for commit in self.commits.iter_mut().chain(&mut self.earlier) {
+            Arc::make_mut(&mut commit.files).sort_by_cached_key(by_path);
+        }
+        if let Some(in_progress) = &mut self.in_progress {
+            let conflicted = match in_progress {
+                InProgress::Merge(merging) => &mut merging.conflicted,
+                InProgress::Rebase(rebasing) => &mut rebasing.conflicted,
+            };
+            conflicted.sort_by_cached_key(|path| list_order(path));
+        }
+    }
+
     pub fn set_staged(&mut self, path: &Path, staged: bool) {
         if let Some(file) = self.uncommitted.iter_mut().find(|file| file.path == path) {
             file.set_staged(staged);
@@ -523,7 +552,7 @@ impl Changes {
         let at = match self.uncommitted.iter().position(|file| file.path == path) {
             Some(at) => at,
             None => {
-                let after = |file: &FileChange| git_order(&file.path) < git_order(path);
+                let after = |file: &FileChange| list_order(&file.path) < list_order(path);
                 let at = self.uncommitted.partition_point(after);
                 self.uncommitted
                     .insert(at, FileChange::at(path.to_path_buf()));

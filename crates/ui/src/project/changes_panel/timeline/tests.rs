@@ -18,6 +18,8 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
             amended: None,
             merges,
             layout: FileLayout::Flat,
+            reading: None,
+            toggled: HashMap::new(),
             uncommitted_open: false,
             earlier_expanded: true,
             open_commit: None,

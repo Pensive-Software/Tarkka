@@ -8,7 +8,7 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
-use theme::ActiveTheme;
+use theme::WindowTheme;
 
 use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
 
@@ -98,14 +98,14 @@ impl Wrap {
 
 /// For a line made outside the element that sets the code style.
 pub(crate) fn code_style(window: &Window, cx: &App) -> TextStyle {
-    let code = cx.density().code;
+    let code = window.density(cx).code;
     let mut style = window.text_style();
     style.refine(&TextStyleRefinement {
-        font_family: Some(cx.theme().fonts.code.clone()),
+        font_family: Some(window.theme(cx).fonts.code.clone()),
         font_size: Some(code.size.into()),
         font_weight: Some(code.weight),
         line_height: Some(code.line_height.into()),
-        color: Some(cx.theme().colors.text),
+        color: Some(window.theme(cx).colors.text),
         ..TextStyleRefinement::default()
     });
     style
@@ -146,7 +146,7 @@ impl Editor {
             start,
             &text,
             &base,
-            &cx.theme().colors,
+            &window.theme(cx).colors,
         );
         let display = DisplayLine::compose(start, text, vec![base], &hints);
         Some(line::wrapped_line(

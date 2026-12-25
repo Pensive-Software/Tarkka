@@ -11,11 +11,12 @@ use model::{
     ConflictSide, GitBackend as _, Projects, Trust,
     fixtures::{self, DOTFILES, FakeGit},
 };
-use settings::Settings;
+use settings::{Scope, Settings};
 use theme::Theme;
 
 use super::{ConflictScreen, file::ConflictFile};
 use crate::{
+    changed_files::FileLayout,
     mock_window,
     project::{ProjectView, mocks::framed_on},
 };
@@ -74,6 +75,13 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("conflict_screen", "opened", |window, cx| {
             on_screen(".gitconfig", |_, _, _| {}, window, cx)
+        }),
+        // Two files called init.lua say which folder each is in.
+        mock_window::mock("conflict_screen", "files_flat", |window, cx| {
+            in_folders(FileLayout::Flat, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "files_as_a_tree", |window, cx| {
+            in_folders(FileLayout::Tree, window, cx)
         }),
         // The first conflict answered with theirs, the next one waiting for ours.
         mock_window::mock("conflict_screen", "partway", |window, cx| {
@@ -256,8 +264,21 @@ fn on_icon(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let projects = fixtures::merging_icon_projects(outside, cx);
+    let projects = fixtures::merging_more_projects(vec![fixtures::icon()], outside, cx);
     screen_of(projects, "icon.png", then, window, cx)
+}
+
+/// Stopped on files in folders too, the first conflict of one of them answered.
+fn in_folders(layout: FileLayout, window: &mut Window, cx: &mut App) -> AnyView {
+    let projects = fixtures::merging_more_projects(fixtures::in_folders(), |_, _| {}, cx);
+    let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
+        screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
+        screen.answer(0, ConflictSide::Ours, Answer::Dismissed, cx);
+    };
+    let view = screen_of(projects, ".config/nvim/init.lua", answer, window, cx);
+    // Opening the window reset the settings.
+    layout.show_in(Scope::Everywhere, cx);
+    view
 }
 
 fn take_theirs(screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<ConflictScreen>) {

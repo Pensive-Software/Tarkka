@@ -159,14 +159,24 @@ pub(super) enum Made {
     Create(PathBuf),
 }
 
-/// An operation finished, with what it says about how it went.
+/// An operation ended, with what it says about how it went, if that's anything.
 #[derive(Clone, Debug)]
 pub struct Finished {
     pub operation: Operation,
-    pub notice: Notice,
+    pub notice: Option<Notice>,
 }
 
 impl EventEmitter<Finished> for Projects {}
+
+/// What an operation that didn't fail says.
+pub(super) enum Says {
+    /// [`Operation::done`].
+    Done,
+    /// Nothing, since it stopped partway, and the changes show what's left to finish.
+    Nothing,
+    /// This, which is posted too.
+    Warning(Notice),
+}
 
 impl Projects {
     pub fn running(&self, operation: &Operation) -> bool {
@@ -182,13 +192,13 @@ impl Projects {
 
     /// Starts `operation` with `start`, which gets how to report a failure, unless it's already
     /// running, or it's a clone and another is. A refused start fails without a report, since the
-    /// operation already running reports how it went. Once it's done, what `said` gives for the
-    /// result is posted, and [`Finished`] carries it, or else the operation's success or failure.
+    /// operation already running reports how it went. Once it ends, [`Finished`] carries what
+    /// `says` gives for the result, or else the failure.
     pub(super) fn run<T: Send + 'static>(
         &mut self,
         operation: Operation,
         start: impl FnOnce(&mut Self, Failure, &mut Context<Self>) -> Task<Result<T>>,
-        said: impl FnOnce(&T) -> Option<Notice> + 'static,
+        says: impl FnOnce(&T) -> Says + 'static,
         cx: &mut Context<Self>,
     ) -> Task<Result<T>> {
         if let Some(refused) = self.refuse(&operation) {
@@ -201,17 +211,18 @@ impl Projects {
         let (done, result) = oneshot::channel();
         cx.spawn(async move |this, cx| {
             let result = work.await;
-            let said = result.as_ref().ok().and_then(said);
-            let notice = match (&said, &result) {
-                (Some(said), _) => said.clone(),
-                (None, Ok(_)) => operation.done(),
-                (None, Err(error)) => operation.failed(error),
-            };
+            let says = result.as_ref().map(says);
             this.update(cx, |this, cx| {
                 this.running.remove(&operation);
-                if let Some(said) = said {
-                    Notices::post(said, cx);
-                }
+                let notice = match says {
+                    Ok(Says::Done) => Some(operation.done()),
+                    Ok(Says::Nothing) => None,
+                    Ok(Says::Warning(warning)) => {
+                        Notices::post(warning.clone(), cx);
+                        Some(warning)
+                    }
+                    Err(error) => Some(operation.failed(error)),
+                };
                 cx.emit(Finished { operation, notice });
                 cx.notify();
             })

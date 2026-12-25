@@ -170,6 +170,7 @@ impl ReadingView {
                         .into_any_element(),
                     // As the Changes panel marks it.
                     false => StatusRing::new(("partly", file), RingFill::Half)
+                        .size(dp(10.))
                         .color(|colors| colors.text_faint)
                         .into_any_element(),
                 })

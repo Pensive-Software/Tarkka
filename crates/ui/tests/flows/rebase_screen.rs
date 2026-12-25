@@ -61,7 +61,7 @@ fn a_pull_that_rebases_is_settled_commit_by_commit(cx: &mut TestAppContext) {
     window.press(Key::Commit);
     assert!(at_commit(&mut window, 3, 3));
     assert!(window.shows("editor:.tmux.conf"));
-    assert!(window.shows("conflict-files:0 of 1 file settled"));
+    assert!(window.shows("conflict-files:0 of 1 settled"));
     assert!(window.focus_is_in(Area::ConflictScreen));
 
     settle(&mut window);
@@ -76,6 +76,24 @@ fn a_pull_that_rebases_is_settled_commit_by_commit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_second_window_says_rebased_once_its_done_and_not_when_it_stops(cx: &mut TestAppContext) {
+    let (mut app, mut window) = diverged(work_setup_commits(), cx);
+    let mut second = app.open_changes(DOTFILES);
+    rebase(&mut window, 3);
+    assert!(at_commit(&mut window, 1, 3));
+    assert!(!second.shows("button:Pulled"));
+
+    settle(&mut window);
+    window.press(Key::Commit);
+    assert!(at_commit(&mut window, 3, 3));
+    assert!(!second.shows("button:Rebased"));
+
+    settle(&mut window);
+    window.press(Key::Commit);
+    assert!(second.shows("button:Rebased"));
+}
+
+#[gpui::test]
 fn the_commit_that_stopped_is_scrolled_to_in_a_short_window(cx: &mut TestAppContext) {
     let (_, mut window) = stopped(cx);
     window.resize(900., 300.);
@@ -83,7 +101,7 @@ fn the_commit_that_stopped_is_scrolled_to_in_a_short_window(cx: &mut TestAppCont
     window.press(Key::Commit);
     assert!(at_commit(&mut window, 3, 3));
     let commit = window.bounds("conflict-commit:Keep more history");
-    let files = window.bounds("conflict-files:0 of 1 file settled");
+    let files = window.bounds("conflict-files:0 of 1 settled");
     assert!(commit.bottom() <= files.top(), "it's under the files");
 }
 

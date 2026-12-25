@@ -32,10 +32,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
             };
             crate::Gallery::new("StatusRing")
                 .matrix(
-                    "File, 10 px",
+                    "File, 12 px",
                     RingFill::VARIANTS,
                     Status::VARIANTS,
-                    |fill, status| ring(status, fill, 10.),
+                    |fill, status| ring(status, fill, 12.),
                 )
                 .matrix(
                     "Node, 14 px",
@@ -46,12 +46,12 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "Locked",
                     [("Has to stay staged", {
-                        let locked = StatusRing::new("ring", RingFill::Full).locked(true);
+                        let locked = StatusRing::new("ring", RingFill::Checked).locked(true);
                         locked.color(Status::Added.color()).into_any_element()
                     })],
                 )
                 .into_any_element()
         })
-        .size(640., 520.),
+        .size(640., 560.),
     ]
 }

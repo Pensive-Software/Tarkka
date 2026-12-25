@@ -10,7 +10,7 @@ use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
 use gpui::{AppContext as _, Context, SharedString, Task};
 
-use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
+use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
     Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
     Prompts, Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
@@ -445,9 +445,13 @@ impl Projects {
         how: Reconcile,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        self.write_work(worktree, GitWork::Pull, cx, move |git, at, trust| {
-            git.pull_with(at, trust, how)
-        })
+        self.write_work_saying(
+            merge_says,
+            worktree,
+            GitWork::Pull,
+            cx,
+            move |git, at, trust| git.pull_with(at, trust, how),
+        )
     }
 
     /// Goes on with the rebase left to finish in `worktree`. Stopping again on the next commit
@@ -457,7 +461,8 @@ impl Projects {
         worktree: &Path,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        self.write_work(
+        self.write_work_saying(
+            merge_says,
             worktree,
             GitWork::ContinueRebase,
             cx,
@@ -589,16 +594,13 @@ impl Projects {
             Restore::Pop => GitWork::PopStash,
             Restore::Apply => GitWork::ApplyStash,
         };
-        self.run(
-            Operation::git(worktree, work),
-            |this, failure, cx| {
-                this.write(worktree, failure, cx, move |git, worktree, trust| {
-                    git.restore_stash(worktree, trust, &sha, restore)
-                })
-            },
-            move |restored| (*restored == Restored::Conflicted).then(|| stash_conflicted(restore)),
-            cx,
-        )
+        let restored = move |restored: &Restored| match restored {
+            Restored::Clean => Says::Done,
+            Restored::Conflicted => Says::Warning(stash_conflicted(restore)),
+        };
+        self.write_work_saying(restored, worktree, work, cx, move |git, worktree, trust| {
+            git.restore_stash(worktree, trust, &sha, restore)
+        })
     }
 
     pub fn drop_stash(
@@ -625,13 +627,26 @@ impl Projects {
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
+        self.write_work_saying(|_| Says::Done, worktree, work, cx, git_work)
+    }
+
+    /// [`Self::write_work`] that Git can leave unfinished without failing, so what it says is up to
+    /// its result.
+    fn write_work_saying<T: Send + 'static>(
+        &mut self,
+        says: impl FnOnce(&T) -> Says + 'static,
+        worktree: &Path,
+        work: GitWork,
+        cx: &mut Context<Self>,
+        git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
         let project = self.project_at(worktree).filter(|_| work.reaches_remote());
         let state = project.and_then(|project| self.project_states.get(&project));
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
             |this, failure, cx| this.write_after(fetching, worktree, failure, cx, git_work),
-            |_| None,
+            says,
             cx,
         )
     }
@@ -696,6 +711,13 @@ impl Projects {
         if rebasing || self.branch(project, worktree).is_none() {
             self.read_repository(project, cx).detach();
         }
+    }
+}
+
+fn merge_says(merged: &Merged) -> Says {
+    match merged {
+        Merged::Done => Says::Done,
+        Merged::Conflicted => Says::Nothing,
     }
 }
 

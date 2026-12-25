@@ -3,14 +3,17 @@
 //! long for the row fades into. Every level of a tree steps in by one arrow
 //! and its gap, so a child starts one slot in from its parent.
 
+mod highlight;
+
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ElementId, HoverListenerMode, MouseButton, Pixels, Point, SharedString,
-    Window, deferred, div, prelude::*,
+    AnyElement, App, ElementId, HighlightStyle, HoverListenerMode, MouseButton, Pixels, Point,
+    SharedString, StrikethroughStyle, Window, deferred, div, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Density, Dp, HAIRLINE, Typeset, dp};
 
+pub use self::highlight::{ListRowHighlight, RowPlace};
 use crate::{Callback, FadeText, Icon, IconName, Tone, callback, hover::hover_state};
 
 #[derive(IntoElement)]
@@ -18,10 +21,13 @@ pub struct ListRow {
     id: ElementId,
     depth: usize,
     guides: bool,
+    narrow: bool,
     disclosure: Option<Disclosure>,
     leading: Option<AnyElement>,
     label: SharedString,
     field: Option<Field>,
+    detail: Option<SharedString>,
+    crossed_out: bool,
     label_color: Option<ColorRole>,
     muted: bool,
     dimmed: bool,
@@ -29,6 +35,7 @@ pub struct ListRow {
     trailing: Option<AnyElement>,
     below: Option<AnyElement>,
     selected: bool,
+    without_fill: bool,
     hovered: bool,
     on_click: Option<Callback<usize>>,
     on_secondary_click: Option<Callback<Point<Pixels>>>,
@@ -61,10 +68,13 @@ impl ListRow {
             id: id.into(),
             depth: 0,
             guides: true,
+            narrow: false,
             disclosure: None,
             leading: None,
             label: label.into(),
             field: None,
+            detail: None,
+            crossed_out: false,
             label_color: None,
             muted: false,
             dimmed: false,
@@ -72,6 +82,7 @@ impl ListRow {
             trailing: None,
             below: None,
             selected: false,
+            without_fill: false,
             hovered: false,
             on_click: None,
             on_secondary_click: None,
@@ -92,6 +103,17 @@ impl ListRow {
         density.row_height - dp(8.)
     }
 
+    /// How far each level of a [`Self::narrow`] list steps in.
+    fn narrow_level(density: &Density) -> Dp {
+        Self::step(density) - dp(4.)
+    }
+
+    /// Where the guide nearest a row `depth` levels into a narrow list is, from the row's edge.
+    fn innermost_guide(depth: usize, density: &Density) -> Dp {
+        let outside = depth.saturating_sub(1) as f32;
+        dp(8.) + Self::narrow_level(density) * outside + Self::mark(density) / 2.
+    }
+
     /// How many levels in, each one step.
     pub fn depth(mut self, depth: usize) -> Self {
         self.depth = depth;
@@ -101,6 +123,12 @@ impl ListRow {
     /// A line under each ancestor's arrow. On by default.
     pub fn guides(mut self, guides: bool) -> Self {
         self.guides = guides;
+        self
+    }
+
+    /// Steps each level in by less and brightens the guides, for a list in a narrow sidebar.
+    pub fn narrow(mut self) -> Self {
+        self.narrow = true;
         self
     }
 
@@ -129,6 +157,18 @@ impl ListRow {
             field: field.into_any_element(),
             tone,
         });
+        self
+    }
+
+    /// Said after the label in faint text, such as the folder a file is in.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+
+    /// Draws a line through the label, such as for a deleted file.
+    pub fn crossed_out(mut self, crossed_out: bool) -> Self {
+        self.crossed_out = crossed_out;
         self
     }
 
@@ -169,6 +209,12 @@ impl ListRow {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
+        self
+    }
+
+    /// Leaves the selected row's fill to a [`ListRowHighlight`] under it, which slides.
+    pub fn without_fill(mut self) -> Self {
+        self.without_fill = true;
         self
     }
 
@@ -229,8 +275,12 @@ impl RenderOnce for ListRow {
             None if self.muted => colors.text_muted,
             None => colors.text,
         };
+        let (level, guide) = match self.narrow {
+            true => (Self::narrow_level(density), colors.control_outline),
+            false => (step, colors.border_subtle),
+        };
         let slots = usize::from(self.disclosure.is_some()) + usize::from(self.leading.is_some());
-        let label_start = step * (self.depth + slots) as f32;
+        let label_start = level * self.depth as f32 + step * slots as f32;
         let slot = || div().flex().flex_none().items_center().w(step);
 
         let named = self.label.clone();
@@ -247,7 +297,7 @@ impl RenderOnce for ListRow {
             .rounded(density.radius_md)
             .map(|row| {
                 if self.selected {
-                    row.bg(colors.surface_selected)
+                    row.when(!self.without_fill, |row| row.bg(colors.surface_selected))
                 } else if self.hovered {
                     row.bg(colors.surface_hover)
                 } else {
@@ -259,16 +309,16 @@ impl RenderOnce for ListRow {
                     .relative()
                     .flex_none()
                     .self_stretch()
-                    .w(step * self.depth as f32)
+                    .w(level * self.depth as f32)
                     .when(self.guides, |indent| {
-                        indent.children((0..self.depth).map(|level| {
+                        indent.children((0..self.depth).map(|nth| {
                             div()
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
-                                .left(step * level as f32 + mark / 2.)
+                                .left(level * nth as f32 + mark / 2.)
                                 .w(HAIRLINE)
-                                .bg(colors.border_subtle)
+                                .bg(guide)
                         }))
                     }),
             )
@@ -337,14 +387,33 @@ impl RenderOnce for ListRow {
                                 .text_color(colors.text_strong)
                                 .child(field),
                         ),
-                        None => label.child(FadeText::new(
-                            self.label,
-                            match (selected, hovered) {
+                        None => {
+                            let end = self.label.len();
+                            let text: SharedString = match self.detail {
+                                Some(detail) => format!("{}  {detail}", self.label).into(),
+                                None => self.label,
+                            };
+                            let detail = (end < text.len())
+                                .then(|| (end..text.len(), colors.faint_text(selected).into()));
+                            let crossed_out = self.crossed_out.then(|| {
+                                let line = StrikethroughStyle {
+                                    thickness: HAIRLINE,
+                                    color: None,
+                                };
+                                let style = HighlightStyle {
+                                    strikethrough: Some(line),
+                                    ..HighlightStyle::default()
+                                };
+                                (0..end, style)
+                            });
+                            let highlights = crossed_out.into_iter().chain(detail);
+                            let background: ColorRole = match (selected, hovered) {
                                 (true, _) => |colors| colors.surface_selected,
                                 (false, true) => |colors| colors.surface_hover,
                                 (false, false) => |colors| colors.surface_panel,
-                            },
-                        )),
+                            };
+                            label.child(FadeText::new(text, background).highlights(highlights))
+                        }
                     }),
             )
             .children(
