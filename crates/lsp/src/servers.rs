@@ -14,6 +14,18 @@ pub(crate) struct ServerCommand {
     pub args: Vec<String>,
 }
 
+/// The languages a server analyzes.
+pub(crate) struct Languages {
+    /// Their IDs in the registry.
+    pub ids: &'static [&'static str],
+    /// The key of their page in Settings, which servers for the same languages share.
+    pub group: &'static str,
+    /// The name of their page in Settings.
+    pub group_name: &'static str,
+    /// For what the user reads, such as "Couldn't set up JavaScript/TypeScript support".
+    pub label: &'static str,
+}
+
 impl ServerKind {
     pub const ALL: [Self; 2] = [Self::RustAnalyzer, Self::TsGo];
 
@@ -29,35 +41,20 @@ impl ServerKind {
         Self::ALL.into_iter().find(|kind| kind.program() == id)
     }
 
-    /// The registry's IDs for the languages it analyzes.
-    pub fn languages(self) -> &'static [&'static str] {
+    pub fn languages(self) -> &'static Languages {
         match self {
-            Self::RustAnalyzer => &["rust"],
-            Self::TsGo => &["typescript", "tsx", "javascript"],
-        }
-    }
-
-    /// The key of the languages' page in Settings, which servers for the same languages share.
-    pub fn group(self) -> &'static str {
-        match self {
-            Self::RustAnalyzer => "rust",
-            Self::TsGo => "typescript",
-        }
-    }
-
-    /// The name of the languages' page in Settings.
-    pub fn group_name(self) -> &'static str {
-        match self {
-            Self::RustAnalyzer => "Rust",
-            Self::TsGo => "JavaScript and TypeScript",
-        }
-    }
-
-    /// For what the user reads, such as "Setting up JavaScript/TypeScript support".
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::RustAnalyzer => "Rust",
-            Self::TsGo => "JavaScript/TypeScript",
+            Self::RustAnalyzer => &Languages {
+                ids: &["rust"],
+                group: "rust",
+                group_name: "Rust",
+                label: "Rust",
+            },
+            Self::TsGo => &Languages {
+                ids: &["typescript", "tsx", "javascript"],
+                group: "typescript",
+                group_name: "JavaScript and TypeScript",
+                label: "JavaScript/TypeScript",
+            },
         }
     }
 

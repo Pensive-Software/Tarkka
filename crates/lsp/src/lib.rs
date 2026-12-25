@@ -56,15 +56,18 @@ impl LanguageServerBackend for LanguageServers {
     fn providers(&self) -> Vec<ServerProvider> {
         ServerKind::ALL
             .into_iter()
-            .map(|kind| ServerProvider {
-                id: kind.program().into(),
-                label: kind.program().into(),
-                languages: kind.languages().iter().map(|&id| id.into()).collect(),
-                group: LanguageGroup {
-                    id: kind.group().into(),
-                    name: kind.group_name().into(),
-                },
-                options: Vec::new(),
+            .map(|kind| {
+                let languages = kind.languages();
+                ServerProvider {
+                    id: kind.program().into(),
+                    label: kind.program().into(),
+                    languages: languages.ids.iter().map(|&id| id.into()).collect(),
+                    group: LanguageGroup {
+                        id: languages.group.into(),
+                        name: languages.group_name.into(),
+                    },
+                    options: Vec::new(),
+                }
             })
             .collect()
     }
@@ -114,7 +117,7 @@ fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<ServerCommand> {
     };
     Installs::new(folder)
         .install_for(kind)
-        .with_context(|| format!("Couldn't set up {} support", kind.label()))
+        .with_context(|| format!("Couldn't set up {} support", kind.languages().label))
 }
 
 fn run(kind: ServerKind, worktree: &Path, command: ServerCommand) -> Result<Started> {
