@@ -1,0 +1,122 @@
+//! Starts a merge, and finishes or aborts the merge or the rebase that Git stopped partway through.
+
+use gpui::{Context, SharedString};
+use model::{InProgress, Merged, Projects};
+
+use super::{ChangesEvent, ChangesPanel};
+use crate::project::Control;
+
+impl ChangesPanel {
+    pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
+        let again = branch.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, |this, _, cx| this.merge(again, cx));
+        if !trusted {
+            return;
+        }
+        let worktree = self.worktree.path.clone();
+        let merge = self
+            .worktree
+            .projects
+            .update(cx, |projects, cx| projects.merge(&worktree, branch, cx));
+        cx.spawn(async move |this, cx| {
+            if merge.await.ok() != Some(Merged::Conflicted) {
+                return;
+            }
+            this.update(cx, |this, cx| this.stopped(cx)).ok();
+        })
+        .detach();
+    }
+
+    /// A merge has Git's message ready here to commit it with, unless something else is typed.
+    pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
+        if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
+            self.typed_before_merge = self.message.read(cx).text().to_string().into();
+            if self.typed_before_merge.is_empty() {
+                (self.message).update(cx, |message, cx| {
+                    message.set_text_from_top(merging.message.clone(), cx)
+                });
+            }
+        }
+        cx.emit(ChangesEvent::ResolvePicked(None));
+    }
+
+    /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. A merge takes
+    /// the message typed here, or else Git's. Without the `box_shows`, as on the conflict screen,
+    /// what was typed before the merge is for another commit.
+    pub(crate) fn finish(&mut self, box_shows: bool, cx: &mut Context<Self>) {
+        let again = move |this: &mut Self, cx: &mut Context<Self>| this.finish(box_shows, cx);
+        let merging = match self.trusted_in_progress(again, cx) {
+            None => return,
+            Some(InProgress::Merge(merging)) => merging,
+            Some(InProgress::Rebase(_)) => {
+                return self.run_git(
+                    Control::Commit,
+                    Projects::continue_rebase,
+                    |this, merged, cx| {
+                        cx.emit(ChangesEvent::UncommittedTaken);
+                        if merged == Merged::Conflicted {
+                            // Commit would say the branch is rebased.
+                            (this.notice).update(cx, |notice, _| notice.clear(Control::Commit));
+                            this.stopped(cx);
+                        }
+                    },
+                    cx,
+                );
+            }
+        };
+        let typed = self.message.read(cx).text().to_string();
+        let for_another = !box_shows && typed == self.typed_before_merge;
+        let message = match for_another || typed.trim().is_empty() {
+            true => merging.message.to_string(),
+            false => typed,
+        };
+        self.run_git(
+            Control::Commit,
+            |projects, worktree, cx| projects.commit(worktree, message, cx),
+            move |this, (), cx| match for_another {
+                true => cx.emit(ChangesEvent::UncommittedTaken),
+                false => this.committed(cx),
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
+        self.abort_armed = false;
+        let Some(in_progress) = self.trusted_in_progress(Self::abort, cx) else {
+            return;
+        };
+        let abort = match in_progress {
+            InProgress::Merge(_) => Projects::abort_merge,
+            InProgress::Rebase(_) => Projects::abort_rebase,
+        };
+        let merging = self.worktree.changes(cx).merging().cloned();
+        let done = move |this: &mut Self, (), cx: &mut Context<Self>| {
+            // The message a merge offered goes with it.
+            match merging.is_some_and(|it| it.message == *this.message.read(cx).text()) {
+                true => this.committed(cx),
+                false => cx.emit(ChangesEvent::UncommittedTaken),
+            }
+        };
+        self.run_git(Control::Abort, abort, done, cx);
+    }
+
+    /// What's left to finish, or `None` when there's nothing or the window has to ask for trust
+    /// first. It then does `again`, unless something else took its place, which wasn't asked about.
+    fn trusted_in_progress(
+        &self,
+        again: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<InProgress> {
+        let in_progress = self.worktree.changes(cx).in_progress.clone()?;
+        let asked = in_progress.clone();
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
+            if this.worktree.changes(cx).in_progress.as_ref() == Some(&asked) {
+                again(this, cx)
+            }
+        });
+        trusted.then_some(in_progress)
+    }
+}

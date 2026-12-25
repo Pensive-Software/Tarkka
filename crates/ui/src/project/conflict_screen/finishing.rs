@@ -2,10 +2,10 @@
 //! does the Git work, since it outlives the screen.
 
 use gpui::{Context, Entity, Task, Window};
-use model::{Document, GitWork};
+use model::Document;
 
 use super::{ConflictScreen, ScreenEvent, binary_file::BinaryFile, file::ConflictFile};
-use crate::project::CommitStaged;
+use crate::project::{CommitStaged, Control};
 
 #[derive(Default)]
 pub(super) enum Ending {
@@ -20,18 +20,12 @@ pub(super) enum Ending {
 impl ConflictScreen {
     /// True from the save just before the commit.
     pub(super) fn is_committing(&self, cx: &Context<Self>) -> bool {
-        let works = [GitWork::Commit, GitWork::ContinueRebase];
         matches!(self.ending, Ending::Saving { .. })
-            || works
-                .into_iter()
-                .any(|work| self.worktree.is_running(work, cx))
+            || self.worktree.is_running(Control::Commit, cx)
     }
 
     pub(super) fn is_aborting(&self, cx: &Context<Self>) -> bool {
-        let works = [GitWork::AbortMerge, GitWork::AbortRebase];
-        works
-            .into_iter()
-            .any(|work| self.worktree.is_running(work, cx))
+        self.worktree.is_running(Control::Abort, cx)
     }
 
     /// While this is true, nothing here may change the files.
@@ -47,8 +41,7 @@ impl ConflictScreen {
     }
 
     pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
-        let changes = self.worktree.changes(cx);
-        (changes.can_commit() || changes.can_continue_rebase())
+        self.worktree.changes(cx).can_finish()
             && !self.is_ending(cx)
             && !self.files.iter().any(ConflictFile::is_starting_over)
     }

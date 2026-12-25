@@ -1,5 +1,5 @@
-//! The panel's header: how far the branch is from its base, the buttons that sync, continue or
-//! abort, and the strip that says what's left to finish.
+//! The panel's header: how far the branch is from its base, the buttons that sync or abort, and the
+//! strip that says what's left to finish.
 
 use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
@@ -9,7 +9,7 @@ use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 use model::{Changes, InProgress, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{ChangesEvent, ChangesPanel};
+use super::ChangesPanel;
 use crate::{project::Control, view_callback, view_callback_with};
 
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
@@ -53,7 +53,7 @@ impl ChangesPanel {
                     Control::Fetch,
                     IconButton::new("fetch", IconName::RefreshCw)
                         .tooltip("Fetch")
-                        .busy(self.is_running(Control::Fetch, cx))
+                        .busy(self.worktree.is_running(Control::Fetch, cx))
                         .outcome(self.notice.read(cx).tone(Control::Fetch))
                         .on_click(self.on_sync(Control::Fetch, cx)),
                     cx,
@@ -71,7 +71,7 @@ impl ChangesPanel {
                             self.result_button("push", Control::Push, ahead.to_string(), cx)
                                 .icon(IconName::ArrowUpFromLine)
                                 .small()
-                                .busy(self.is_running(Control::Push, cx))
+                                .busy(self.worktree.is_running(Control::Push, cx))
                                 .on_click(self.on_sync(Control::Push, cx)),
                             cx,
                         ),
@@ -110,7 +110,7 @@ impl ChangesPanel {
             .result_button("pull", Control::Pull, behind.to_string(), cx)
             .icon(IconName::ArrowDownToLine)
             .small()
-            .busy(self.is_running(Control::Pull, cx))
+            .busy(self.worktree.is_running(Control::Pull, cx))
             // While it's open, a click here is outside the menu, which closes it.
             .when(!menu_open, |button| {
                 button.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
@@ -162,7 +162,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let what = changes.in_progress.as_ref().map(InProgress::name);
-        let aborting = self.is_running(Control::Abort, cx);
+        let aborting = self.worktree.is_running(Control::Abort, cx);
         // It stays while its outcome shows, though nothing is left to abort by then.
         if what.is_none() && !aborting && self.notice_on(Control::Abort, cx).is_none() {
             return None;
@@ -214,71 +214,6 @@ impl ChangesPanel {
                     (this.notice).update(cx, |notice, _| notice.clear(Control::Pull));
                     this.stopped(cx);
                 }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
-        self.run_git(
-            Control::Commit,
-            |projects, worktree, cx| projects.continue_rebase(worktree, cx),
-            |this, merged, cx| {
-                cx.emit(ChangesEvent::UncommittedTaken);
-                if merged == Merged::Conflicted {
-                    // Commit would say the branch is rebased.
-                    (this.notice).update(cx, |notice, _| notice.clear(Control::Commit));
-                    this.stopped(cx);
-                }
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed = false;
-        let in_progress = self.worktree.changes(cx).in_progress.clone();
-        if in_progress.is_none() {
-            return;
-        }
-        let asked = in_progress.clone();
-        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
-            // What took its place since wasn't asked about.
-            if this.worktree.changes(cx).in_progress == asked {
-                this.abort(cx)
-            }
-        });
-        if !trusted {
-            return;
-        }
-        match in_progress {
-            Some(InProgress::Merge(_)) => self.abort_merge(cx),
-            Some(InProgress::Rebase(_)) => self.run_git(
-                Control::Abort,
-                |projects, worktree, cx| projects.abort_rebase(worktree, cx),
-                |_, (), cx| cx.emit(ChangesEvent::UncommittedTaken),
-                cx,
-            ),
-            None => {}
-        }
-    }
-
-    fn abort_merge(&mut self, cx: &mut Context<Self>) {
-        let merge_message = self
-            .worktree
-            .changes(cx)
-            .merging()
-            .map(|it| it.message.clone());
-        self.run_git(
-            Control::Abort,
-            |projects, worktree, cx| projects.abort_merge(worktree, cx),
-            move |this, (), cx| {
-                // The message it offered goes with the merge.
-                this.message.update(cx, |message, cx| {
-                    if Some(message.text()) == merge_message.as_ref() {
-                        message.set_text("", cx);
-                    }
-                })
             },
             cx,
         );

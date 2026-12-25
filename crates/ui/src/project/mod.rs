@@ -201,7 +201,7 @@ impl ProjectView {
         });
         let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_conflicts(cx));
         let went_on = cx.subscribe(&projects, |this, _, finished: &Finished, cx| {
-            if this.worktree.went_on(finished) {
+            if this.worktree.finished(finished) == Some(Control::Commit) {
                 this.follow_conflicts(cx)
             }
         });

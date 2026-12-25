@@ -10,7 +10,7 @@ use model::{
 };
 use settings::Scope;
 
-use super::trust_wanted::TrustWanted;
+use super::{Control, trust_wanted::TrustWanted};
 
 #[derive(Clone)]
 pub(crate) struct ShownWorktree {
@@ -58,15 +58,24 @@ impl ShownWorktree {
         state.changes().cloned().unwrap_or_default()
     }
 
-    /// Whether Git is at `work` in the worktree, which lasts until its changes are read again.
-    pub fn is_running(&self, work: GitWork, cx: &App) -> bool {
-        let operation = Operation::git(&self.path, work);
-        self.projects.read(cx).running(&operation)
+    /// Whether Git is at work here that `control` starts, from any window. It lasts until the
+    /// changes are read again.
+    pub fn is_running(&self, control: Control, cx: &App) -> bool {
+        let projects = self.projects.read(cx);
+        GitWork::ALL.into_iter().any(|work| {
+            Control::starting(work) == control
+                && projects.running(&Operation::git(&self.path, work))
+        })
     }
 
-    /// Whether `finished` is a rebase here that Git went on with, as far as it could.
-    pub fn went_on(&self, finished: &Finished) -> bool {
-        finished.operation == Operation::git(&self.path, GitWork::ContinueRebase)
+    /// The control that starts the work that `finished`, if it ran here.
+    pub fn finished(&self, finished: &Finished) -> Option<Control> {
+        match &finished.operation {
+            Operation::Git { worktree, work } if *worktree == self.path => {
+                Some(Control::starting(*work))
+            }
+            _ => None,
+        }
     }
 
     /// `None` until they've been read.

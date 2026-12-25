@@ -193,7 +193,7 @@ impl ChangesPanel {
         shown.then(|| {
             let button = IconButton::new("more", IconName::Ellipsis)
                 .tooltip("More")
-                .busy(self.is_running(Control::Stash, cx))
+                .busy(self.worktree.is_running(Control::Stash, cx))
                 .outcome(self.notice.read(cx).tone(Control::Stash))
                 .on_click(view_callback(cx, |this: &mut Self, window, cx| {
                     this.open_more_menu(window.mouse_position(), window, cx)
