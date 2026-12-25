@@ -67,7 +67,8 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "Every kind of line",
                     [(
-                        "Context, added, and a removed line paired with the one that replaced it",
+                        "Context, added, a removed line paired with the one that replaced it, and a \
+                         marker left behind by a conflict",
                         div()
                             .w(dp(640.))
                             .py_1()
@@ -104,6 +105,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                     "            .gap(density.row_gap)",
                                     None,
                                 ),
+                                Sample(LineKind::Marker, Some(26), ">>>>>>> work-setup", None),
                             ])
                             .into_any_element(),
                     )],

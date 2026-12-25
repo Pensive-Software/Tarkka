@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use components::StepBar;
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
-use model::{ConflictDocuments, ConflictSide, DocumentEvent, FileKey, Load, Opened, Source};
+use model::{ConflictDocuments, Document, DocumentEvent, FileKey, Load, Opened, Source};
 use theme::ActiveTheme;
 
 use super::{BAR_ROOM, ConflictScreen};
@@ -18,10 +18,27 @@ pub(super) struct ConflictFile {
     pub editor: Entity<Editor>,
     /// Stages it once it's saved, after its last answer.
     pub settling: Option<Task<()>>,
+    /// Puts it back as the merge left it.
+    pub starting_over: Option<Task<()>>,
     /// Follows its document's saves.
     saves: Option<Subscription>,
     /// Its text from before its answer deleted it, to come back with.
     pub deleted: Option<String>,
+}
+
+/// What has to be done to settle a file.
+pub(super) enum Left {
+    Nothing,
+    /// To answer this many conflicts.
+    Conflicts(usize),
+    /// To delete this many markers left behind.
+    Markers(usize),
+    /// To say that it's settled, for one with nothing left in it to answer.
+    Marking,
+    /// To say whether it's meant to be gone, for one that another program deleted.
+    Missing,
+    /// To save it and stage it, which happens by itself.
+    Saving,
 }
 
 /// A file as it was read: its text, then both of its sides unless Git couldn't give them.
@@ -44,6 +61,7 @@ impl ConflictFile {
             opened: None,
             editor,
             settling: None,
+            starting_over: None,
             saves: None,
             deleted: None,
         }
@@ -71,28 +89,51 @@ impl ConflictFile {
         !(changes.file(&self.path)).is_some_and(|file| file.is_conflicted())
     }
 
-    /// Whether each of its conflicts has its answers. One with none to answer one at a time counts
-    /// as one, answered once it's `settled`.
+    /// Whether each of its conflicts has its answers, and then each marker left behind, which never
+    /// does. One with neither counts as one, answered once it's `settled`.
     pub fn answered(&self, settled: bool, cx: &App) -> Vec<bool> {
-        let answered = self.editor.read(cx).answered_conflicts();
+        let editor = self.editor.read(cx);
+        let mut answered = editor.answered_conflicts();
+        answered.resize(answered.len() + editor.stray_marker_count(), false);
         match answered.is_empty() {
             true => vec![settled],
             false => answered,
         }
     }
 
-    /// Whether it's conflicted without a conflict to answer, such as one put right in another
-    /// program.
-    pub fn nothing_to_answer(&self, cx: &App) -> bool {
+    /// What has to be done to settle it. None until it's read.
+    pub fn left(&self, worktree: &ShownWorktree, cx: &App) -> Option<Left> {
+        if self.is_settled(worktree, cx) {
+            return Some(Left::Nothing);
+        }
+        if let Opened::Binary = self.opened.as_ref()?.ready()? {
+            return Some(Left::Conflicts(1));
+        }
         let editor = self.editor.read(cx);
-        self.opened.as_ref().is_some_and(|it| it.ready().is_some())
-            && editor.answered_conflicts().is_empty()
-            && editor.deleted_side(cx).is_none()
+        let answered = editor.answered_conflicts();
+        let waiting = answered.iter().filter(|answered| !**answered).count();
+        Some(match (waiting, editor.stray_marker_count()) {
+            (0, 0) if self.is_missing(cx) => Left::Missing,
+            (0, 0) if self.settling.is_some() => Left::Saving,
+            (0, 0) => Left::Marking,
+            (0, markers) => Left::Markers(markers),
+            (waiting, _) => Left::Conflicts(waiting),
+        })
     }
 
-    /// The side that deleted it, while the other kept it.
-    pub fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
-        self.editor.read(cx).deleted_side(cx)
+    /// Whether it's gone from the disk, and that's no answer to one of its sides deleting it.
+    pub fn is_missing(&self, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        let gone = |document: &Entity<Document>| !document.read(cx).is_editable();
+        editor.document().is_some_and(gone) && editor.answered_conflicts().is_empty()
+    }
+
+    /// Whether it can be started over: some of it, or all of it, was settled without an answer that
+    /// can be taken back.
+    pub fn starts_over(&self, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        editor.document().is_some()
+            && (editor.answered_conflicts().is_empty() || editor.stray_marker_count() > 0)
     }
 
     /// Reads its text and both of its sides.

@@ -55,6 +55,8 @@ pub(crate) struct ConflictStages {
     /// What both sides started from.
     pub base: Version,
     pub theirs: Version,
+    /// The file as the merge left it.
+    pub on_disk: Version,
 }
 
 /// A commit, with each of its files' old and new versions in the order it lists them.
@@ -291,6 +293,14 @@ impl FakeWorktree {
         Ok(())
     }
 
+    /// [`Self::reopen_conflict`], with the file on disk as the merge left it.
+    pub fn restart_conflict(&mut self, path: &Path) -> Result<()> {
+        self.reopen_conflict(path)?;
+        let on_disk = self.conflicts[path].on_disk.clone();
+        set(&mut self.disk, path, Some(on_disk));
+        Ok(())
+    }
+
     /// Deletes the file at `path` from the disk and the index, which resolves its conflict.
     pub fn delete(&mut self, path: &Path) -> Result<()> {
         let known = [&self.disk, &self.index];
@@ -483,9 +493,12 @@ impl FakeWorktree {
         for file in files.clone() {
             let merged = (file.merged != Version::Missing).then_some(file.merged);
             set(&mut self.disk, &file.path, merged.clone());
-            if file.conflicted {
-                let (base, theirs) = (file.base, file.theirs);
-                let left = ConflictStages { base, theirs };
+            if let Some(on_disk) = merged.clone().filter(|_| file.conflicted) {
+                let left = ConflictStages {
+                    base: file.base,
+                    theirs: file.theirs,
+                    on_disk,
+                };
                 self.conflicts.insert(file.path, left);
             } else {
                 set(&mut self.index, &file.path, merged);

@@ -1,12 +1,14 @@
-//! The conflict screen's mocks, on the dotfiles sample: merging its laptop branch stops on two
-//! conflicts in one file, one in another, and a file laptop deleted.
+//! The conflict screen's mocks, on the dotfiles sample: merging its work-setup branch stops on two
+//! conflicts in one file, one in another, and a file work-setup deleted.
+
+use std::path::Path;
 
 use components::Answer;
 use gpui::{AnyView, App, Context, Focusable, Window};
 use mock::Mock;
 use model::{
-    ConflictSide,
-    fixtures::{self, DOTFILES},
+    ConflictSide, GitBackend as _, Projects, Trust,
+    fixtures::{self, DOTFILES, FakeGit},
 };
 use settings::Settings;
 use theme::Theme;
@@ -123,6 +125,31 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             on_screen(".wezterm.lua", answer, window, cx)
         }),
+        // Its conflicts are gone and Git still waits, so it's marked resolved or started over.
+        mock_window::mock("conflict_screen", "put_right_elsewhere", |window, cx| {
+            let fix = |git: &FakeGit, root: &Path| write_tmux_conf(git, root, "", "");
+            after_outside(".tmux.conf", fix, window, cx)
+        }),
+        // The step went to the first of the markers.
+        mock_window::mock("conflict_screen", "markers_left_behind", |window, cx| {
+            let leave = |git: &FakeGit, root: &Path| {
+                write_tmux_conf(git, root, "=======\n", ">>>>>>> work-setup\n")
+            };
+            after_outside(".tmux.conf", leave, window, cx)
+        }),
+        // Settled before the screen opened, so there's no answer to take back.
+        mock_window::mock("conflict_screen", "settled_earlier", |window, cx| {
+            let settle = |git: &FakeGit, root: &Path| {
+                write_tmux_conf(git, root, "", "");
+                git.set_staged(root, Trust::Trusted, &[".tmux.conf".into()], true)
+                    .expect("it's a sample");
+            };
+            after_outside(".tmux.conf", settle, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "not_on_disk", |window, cx| {
+            let lose = |git: &FakeGit, root: &Path| git.lose_file(root, ".tmux.conf");
+            after_outside(".tmux.conf", lose, window, cx)
+        }),
         // Every file settled, so the last step commits the merge.
         mock_window::mock("conflict_screen", "ready_to_commit", |window, cx| {
             on_screen(
@@ -142,8 +169,40 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// The screen of laptop's merge into main, on the file at `path`, once `then` has been done there.
+/// Writes .tmux.conf with both sides in it by hand, and what's `between` and `after` theirs.
+fn write_tmux_conf(git: &FakeGit, root: &Path, between: &str, after: &str) {
+    let text = format!(
+        "# Number windows from 1, like the keyboard.\nset -g base-index 1\nset -g mouse on\n\
+         {between}set -g history-limit 50000\n{after}bind r source-file ~/.tmux.conf\n"
+    );
+    git.write_file(root, Path::new(".tmux.conf"), &text)
+        .expect("it's a sample");
+}
+
+/// The screen of work-setup's merge into main, on the file at `path`, once `then` has been done
+/// there.
 fn on_screen(
+    path: &'static str,
+    then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    screen_of(fixtures::merging_projects(cx), path, then, window, cx)
+}
+
+/// The same screen opened after another program has done `outside` to the dotfiles.
+fn after_outside(
+    path: &'static str,
+    outside: fn(&FakeGit, &Path),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let projects = fixtures::merging_projects_after(outside, cx);
+    screen_of(projects, path, |_, _, _| {}, window, cx)
+}
+
+fn screen_of(
+    projects: Projects,
     path: &'static str,
     then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
     window: &mut Window,
@@ -162,5 +221,5 @@ fn on_screen(
         })
         .detach();
     };
-    framed_on(fixtures::merging_projects(cx), DOTFILES, setup, window, cx)
+    framed_on(projects, DOTFILES, setup, window, cx)
 }

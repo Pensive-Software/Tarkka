@@ -1,5 +1,5 @@
 //! What Git's index keeps of conflicts: whether a command stopped on any, the files a merge stopped
-//! on, each side of one, and making a settled one conflicted again.
+//! on, each side of one, making a settled one conflicted again, and putting one back as it was.
 
 use std::{
     ffi::OsString,
@@ -62,22 +62,44 @@ pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
 /// entries Git kept when the file was settled, since before Git 2.43 `git update-index --unresolve`
 /// can't bring back a file that was settled by deleting it.
 pub(crate) fn reopen(cli: &Runner<'_>, path: &Path) -> Result<()> {
+    let only_side = put_back(cli, path)?;
+    let gone = cli.dir().join(path).symlink_metadata().is_err();
+    match only_side.filter(|_| gone) {
+        Some(stage) => check_out(cli, &["checkout-index", stage], path),
+        None => Ok(()),
+    }
+}
+
+/// [`reopen`], and writes the file as the merge left it over whatever is on disk: with its conflict
+/// in it, or as the side that kept it has it. Git calls the sides `ours` and `theirs` in it, since
+/// it no longer knows what was merged.
+pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
+    match put_back(cli, path)? {
+        Some(stage) => check_out(cli, &["checkout-index", "--force", stage], path),
+        None => check_out(cli, &["--literal-pathspecs", "checkout", "--merge"], path),
+    }
+}
+
+/// Puts back the index's entries for the conflict of the file at `path`, and says which one it has
+/// alone, as an argument, when a side deleted it.
+fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<&'static str>> {
     let kept = list(cli, LEFT_AND_SETTLED, path)?;
     let Some(input) = parse::put_back(&kept) else {
         bail!("{} has no conflict in the index", path.display());
     };
     cli.git_with_input(&["update-index", "-z", "--index-info"], Some(&input))?;
     let sides: Vec<_> = parse::conflicts(&kept).map(|it| it.side).collect();
-    let stage = match [ConflictSide::Ours, ConflictSide::Theirs].map(|side| sides.contains(&side)) {
-        [true, false] => "--stage=2",
-        [false, true] => "--stage=3",
-        _ => return Ok(()),
-    };
-    if cli.dir().join(path).symlink_metadata().is_ok() {
-        return Ok(());
-    }
-    let args = ["checkout-index", stage, "--"].map(OsString::from);
-    cli.git(&args.into_iter().chain([path.into()]).collect::<Vec<_>>())
+    let has = [ConflictSide::Ours, ConflictSide::Theirs].map(|side| sides.contains(&side));
+    Ok(match has {
+        [true, false] => Some("--stage=2"),
+        [false, true] => Some("--stage=3"),
+        _ => None,
+    })
+}
+
+fn check_out(cli: &Runner<'_>, command: &[&str], path: &Path) -> Result<()> {
+    let args = command.iter().chain(&["--"]).map(OsString::from);
+    cli.git(&args.chain([path.into()]).collect::<Vec<_>>())
         .map(drop)
 }
 

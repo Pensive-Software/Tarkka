@@ -106,7 +106,7 @@ async fn a_settled_file_shows_as_conflicted_again_at_once_and_once_git_has_it(
     let path = Path::new(".wezterm.lua");
     projects
         .update(cx, |projects, cx| {
-            projects.merge(&root, fixtures::LAPTOP.into(), cx)
+            projects.merge(&root, fixtures::WORK_SETUP.into(), cx)
         })
         .await
         .unwrap();

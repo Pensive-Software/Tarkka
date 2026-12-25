@@ -242,12 +242,13 @@ impl PaneView {
     }
 
     /// What ours and theirs are called, while the panes show: where ours comes from, since Git only
-    /// ever calls it HEAD, and theirs as the marker lines say, or as they would.
+    /// ever calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
+    /// that was started over only say `theirs`.
     pub(super) fn names(&self) -> Option<[String; 2]> {
         self.aligned.as_ref()?;
         let [ours, theirs] = self.names.clone();
         let place = |side| self.place(side).map(SharedString::to_string);
-        let theirs = Some(theirs).filter(|theirs| !theirs.is_empty());
+        let theirs = Some(theirs).filter(|theirs| !["", "theirs"].contains(&theirs.as_str()));
         Some([
             place(ConflictSide::Ours).unwrap_or(ours),
             theirs.or(place(ConflictSide::Theirs)).unwrap_or_default(),

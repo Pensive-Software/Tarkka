@@ -3,7 +3,8 @@
 use std::path::Path;
 
 use crate::{
-    ConflictSides, FileStatus, GitBackend, Merged, Staging, Trust, Version, fixtures::Incoming,
+    ConflictSide, ConflictSides, FileStatus, GitBackend, Merged, Staging, Trust, Version,
+    fixtures::Incoming, taking,
 };
 use Trust::Trusted;
 
@@ -37,7 +38,7 @@ pub fn merge_commit(backend: &dyn GitBackend, worktree: &Path) {
 ///
 /// Edits the merge would overwrite are refused. The merge leaves each file as `files` say, and
 /// aborting it puts the worktree back as it was, though a file is settled by then. A settled file
-/// can be made conflicted again. Once every conflict is settled the merge commits, and merging the
+/// can be made conflicted again, and any of them put back as the merge left it. Once every conflict is settled the merge commits, and merging the
 /// branch again brings nothing in.
 pub fn a_merge_that_stops(
     backend: &dyn GitBackend,
@@ -56,6 +57,18 @@ pub fn a_merge_that_stops(
             backend.set_staged(worktree, Trusted, &paths, true).unwrap();
         }
         _ => backend.delete_file(worktree, Trusted, &file.path).unwrap(),
+    };
+
+    // Whether Git has it conflicted, with each side in its markers whatever they call them.
+    let is_as_merged = |file: &Incoming| {
+        let sides = |version: &Version| match version {
+            Version::Text(text) => [ConflictSide::Ours, ConflictSide::Theirs]
+                .map(|side| Version::Text(taking(&text.as_str().into(), side))),
+            other => [other.clone(), other.clone()],
+        };
+        let on_disk = backend.read_file(worktree, &file.path).unwrap();
+        let changes = changes(backend, worktree);
+        changes.file(&file.path).unwrap().is_conflicted() && sides(&on_disk) == sides(&file.merged)
     };
 
     let own = [changes(backend, worktree).uncommitted[0].path.clone()];
@@ -102,6 +115,7 @@ pub fn a_merge_that_stops(
 
     assert_eq!(merge().unwrap(), Merged::Conflicted);
     let reopen = |path: &Path| backend.reopen_conflict(worktree, Trusted, path);
+    let restart = |path: &Path| backend.restart_conflict(worktree, Trusted, path);
     for (settled, file) in conflicted.iter().enumerate() {
         let commit = backend.commit(worktree, Trusted, "Too early");
         assert!(commit.is_err(), "committed over a conflict");
@@ -119,6 +133,12 @@ pub fn a_merge_that_stops(
         };
         assert_eq!(on_disk, *reopened, "{}", file.path.display());
 
+        restart(&file.path).unwrap();
+        assert!(is_as_merged(file), "{}, conflicted", file.path.display());
+        settle(file);
+        restart(&file.path).unwrap();
+        assert!(is_as_merged(file), "{}, settled", file.path.display());
+
         settle(file);
         let settled = changes(backend, worktree);
         assert_eq!(settled.conflicted_count(), left - 1);
@@ -127,7 +147,9 @@ pub fn a_merge_that_stops(
         let sides = backend.conflict_sides(worktree, Trusted, &file.path);
         assert_eq!(sides.unwrap().theirs, file.theirs);
     }
-    assert!(reopen(&clean.path).is_err(), "it had no conflict");
+    for had_none in [reopen(&clean.path), restart(&clean.path)] {
+        assert!(had_none.is_err(), "it had no conflict");
+    }
     backend.commit(worktree, Trusted, &merging.message).unwrap();
     let after = changes(backend, worktree);
     assert_eq!(after.in_progress, None);

@@ -181,6 +181,21 @@ impl Projects {
         );
     }
 
+    /// Puts the file at `path` back as the merge left it, conflicted, over what's on disk now. The
+    /// task ends once the changes are read again.
+    pub fn restart_conflict(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let title = format!("Couldn't start {} over", path.display());
+        let path = path.to_path_buf();
+        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
+            git.restart_conflict(worktree, trust, &path)
+        })
+    }
+
     fn write_staging(
         &mut self,
         worktree: &Path,

@@ -562,8 +562,13 @@ impl Document {
 
     /// Reloads an uncommitted file from disk as one undo step and clears its conflict.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reloaded(cx).detach();
+    }
+
+    /// [`Self::reload`], as a task that ends once that's done.
+    pub fn reloaded(&mut self, cx: &mut Context<Self>) -> Task<()> {
         if self.key.source != Source::Uncommitted {
-            return;
+            return Task::ready(());
         }
         self.reloads.advance();
         let stamp = self.reload_stamp();
@@ -579,7 +584,6 @@ impl Document {
             this.update(cx, |this, cx| this.finish_reload(stamp, on_disk, cx))
                 .ok();
         })
-        .detach();
     }
 
     fn reload_stamp(&self) -> ReloadStamp {

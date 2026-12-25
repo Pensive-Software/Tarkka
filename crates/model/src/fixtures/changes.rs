@@ -47,7 +47,7 @@ pub(crate) fn worktree(worktree: &Path, changed: bool) -> Option<FakeWorktree> {
     };
     let mut state = samples.state(listed, changed);
     if worktree == Path::new(super::DOTFILES_ROOT) {
-        state.start_behind(super::LAPTOP, super::laptop());
+        state.start_behind(super::WORK_SETUP, super::work_setup());
     }
     Some(state)
 }
@@ -294,6 +294,7 @@ impl Sample {
             let left = ConflictStages {
                 base: self.merge_base,
                 theirs: Version::Text(theirs),
+                on_disk: new.clone(),
             };
             state.conflicts.insert(path.clone(), left);
         }

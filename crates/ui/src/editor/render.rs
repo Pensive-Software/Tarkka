@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use components::{
-    ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, FoldRow, LineKind, PaneGap, SideLabel,
+    ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, FoldRow, LineKind, PaneGap, Picked, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -141,8 +141,10 @@ impl Editor {
                 scroll_x: self.scroll_x,
                 wrap: self.wrap_indent(),
             };
+            let stepped_to = self.conflicts.current_stray() == Some(line);
             let row = DiffRow::new(kind, number, element)
                 .caret(cursor.is_some())
+                .picked(stepped_to.then_some(Picked::Next))
                 .narrow(panes)
                 .marks(self.marks_rows());
             let Some((x, row_below, card)) = self.hover_card(line, cx) else {
@@ -183,6 +185,14 @@ impl Editor {
                 .into_any_element()
         };
         match row.clone() {
+            Row::Line { line, .. } if self.conflicts.is_stray(line) => {
+                let len = movement::line(document.text(), line).1.len();
+                let style = TextStyle {
+                    foregrounds: Some(vec![(0..len, colors.diff_modified)]),
+                    ..TextStyle::default()
+                };
+                text_line(line, LineKind::Marker, style)
+            }
             Row::Line { line, added, pair } => {
                 let kind = if added && marks {
                     LineKind::Added

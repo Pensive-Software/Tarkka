@@ -1,12 +1,12 @@
-//! The dotfiles sample's laptop branch, whose merge stops on conflicts: each file it brings in, as
-//! both branches have it and as Git leaves it on disk.
+//! The dotfiles sample's work-setup branch, whose merge stops on conflicts: each file it brings
+//! in, as both branches have it and as Git leaves it on disk.
 
 use std::path::PathBuf;
 
 use crate::{ConflictSide, Version, taking};
 
 /// The branch that conflicts with main in [`super::DOTFILES_ROOT`].
-pub const LAPTOP: &str = "laptop";
+pub const WORK_SETUP: &str = "work-setup";
 
 /// A file a merge changes.
 #[derive(Clone, Debug)]
@@ -21,9 +21,9 @@ pub struct Incoming {
     pub conflicted: bool,
 }
 
-/// What merging [`LAPTOP`] brings in, in the order Git lists it: two files it merges cleanly, one
-/// with two conflicts, one with one, and one that laptop deleted and main changed.
-pub fn laptop() -> Vec<Incoming> {
+/// What merging [`WORK_SETUP`] brings in, in the order Git lists it: two files it merges cleanly,
+/// one with two conflicts, one with one, and one that work-setup deleted and main changed.
+pub fn work_setup() -> Vec<Incoming> {
     let text = |text: &str| Version::Text(text.to_owned());
     vec![
         Incoming::clean(
@@ -91,7 +91,7 @@ const GITCONFIG: &str = "\
     email = sam@example.com
 =======
     email = sam@work.example
->>>>>>> laptop
+>>>>>>> work-setup
 [init]
     defaultBranch = main
 [push]
@@ -103,7 +103,7 @@ const GITCONFIG: &str = "\
     rebase = false
 =======
     ff = only
->>>>>>> laptop
+>>>>>>> work-setup
 [alias]
     st = status --short
 ";
@@ -116,6 +116,6 @@ set -g mouse on
 |||||||
 =======
 set -g history-limit 50000
->>>>>>> laptop
+>>>>>>> work-setup
 bind r source-file ~/.tmux.conf
 ";

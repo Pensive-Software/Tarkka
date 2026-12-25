@@ -123,7 +123,7 @@ pub(crate) struct Conflicts {
     followed: usize,
     /// Which of [`Self::stops`] the last step went to, until the cursor moves again.
     stepped_to: Option<usize>,
-    /// Which of `framed` is marked as the one being settled, where one is.
+    /// Which of `framed`, and then of `strays`, is marked as the one being settled, where one is.
     current: Option<usize>,
 }
 
@@ -194,6 +194,7 @@ impl Conflicts {
         self.found = conflicted.map(conflicts).unwrap_or_default();
         self.strays = conflicted.map(stray_markers).unwrap_or_default();
         self.framed = Vec::new();
+        self.unsettled = text.cloned().unwrap_or_default();
         let Some(text) = text.filter(|_| shown != Shown::Text && self.has_any()) else {
             return;
         };
@@ -226,7 +227,6 @@ impl Conflicts {
         }));
         spans.sort_by_key(|(bytes, _)| (bytes.start, bytes.end));
 
-        self.unsettled = text.clone();
         for (bytes, given) in spans.iter().rev() {
             let Some(given) = given.map(|nth| &self.given[nth]) else {
                 continue;
@@ -328,10 +328,28 @@ impl Conflicts {
         &self.framed
     }
 
-    /// Which of those that show is marked as the one being settled.
+    /// Which of those that show, and then of the markers left behind, is marked as the one being
+    /// settled.
     pub(crate) fn current(&self) -> Option<usize> {
-        let last = self.framed.len().checked_sub(1)?;
+        let last = (self.framed.len() + self.strays.len()).checked_sub(1)?;
         self.current.map(|current| current.min(last))
+    }
+
+    /// The line of the `nth` one [`Self::current`] counts, when that's a marker left behind.
+    fn stray_at(&self, nth: usize) -> Option<usize> {
+        self.strays
+            .get(nth.checked_sub(self.framed.len())?)
+            .copied()
+    }
+
+    /// The line of the marker left behind that's marked as the one to settle.
+    pub(super) fn current_stray(&self) -> Option<usize> {
+        self.stray_at(self.current()?)
+    }
+
+    /// Whether `line` has a marker that's in no whole conflict.
+    pub(super) fn is_stray(&self, line: usize) -> bool {
+        self.strays.binary_search(&line).is_ok()
     }
 
     /// The text as it would be with no conflict settled, whose lines [`Framed::conflict`] counts.
@@ -492,6 +510,7 @@ impl Editor {
     pub fn set_conflicted(&mut self, conflicted: bool, cx: &mut Context<Self>) {
         let kept = self.on_conflict_screen;
         if self.conflicts.set_conflicted(conflicted, kept) {
+            self.follow_settled_file(cx);
             self.update_rows(cx);
         }
     }
@@ -547,6 +566,17 @@ impl Editor {
         self.conflicts.whole = kept
             .filter(|_| self.on_conflict_screen)
             .map(|(deleted, kept)| WholeFile::new(deleted, kept));
+        self.follow_settled_file(cx);
+    }
+
+    /// Takes the answer to a file one side deleted from whether it's there, for one that was
+    /// settled before this showed it or outside Tarkka.
+    fn follow_settled_file(&mut self, cx: &App) {
+        let present = self.editable(cx);
+        let settled = !self.conflicts.conflicted;
+        if let Some(whole) = self.conflicts.whole.as_mut().filter(|_| settled) {
+            whole.settled_with(present);
+        }
     }
 
     /// Whether the answer to a file one side deleted is to delete it.
@@ -732,18 +762,19 @@ impl Editor {
     }
 
     /// Which conflict is marked as the one being settled, by where it is from the top, once
-    /// [`Self::show_conflict`] has marked one.
+    /// [`Self::show_conflict`] has marked one. Markers left behind count on from the conflicts.
     pub fn current_conflict(&self) -> Option<usize> {
         self.conflicts.current()
     }
 
-    /// Marks the `nth` conflict from the top as the one being settled, and scrolls to it unless
-    /// all of it is in view.
+    /// Marks the `nth` conflict from the top as the one being settled, as [`Self::current_conflict`]
+    /// counts them, and scrolls to it unless all of it is in view.
     pub fn show_conflict(&mut self, nth: usize, cx: &mut Context<Self>) {
         self.conflicts.current = Some(nth);
+        let stray = self.conflicts.stray_at(nth);
         let shows = |row: &Row| match row {
             Row::SideLabel { conflict, .. } | Row::ConflictEnd { conflict, .. } => *conflict == nth,
-            _ => false,
+            row => stray.is_some() && row.text_line() == stray,
         };
         let inline = || {
             let first = self.rows.iter().position(shows)?;

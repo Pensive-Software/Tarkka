@@ -160,6 +160,10 @@ impl GitBackend for GitCli {
         conflicts::reopen(&self.writing(worktree, trust)?, path)
     }
 
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        conflicts::restart(&self.writing(worktree, trust)?, path)
+    }
+
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         files::files(&self.at(worktree, trust)?)
     }

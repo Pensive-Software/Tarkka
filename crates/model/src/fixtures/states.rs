@@ -228,8 +228,15 @@ impl State {
             conflicted: Vec::new(),
         }));
         let conflicts = self.sides().map(|[base, _, theirs]| {
-            let (base, theirs) = (text(base), text(theirs));
-            ("f.txt".into(), ConflictStages { base, theirs })
+            let left = ConflictStages {
+                base: text(base),
+                theirs: text(theirs),
+                on_disk: text(match self {
+                    RebaseStopped | RebaseResolved => CONFLICTED_REBASE,
+                    _ => CONFLICTED,
+                }),
+            };
+            ("f.txt".into(), left)
         });
         let files = match self {
             ConflictsResolved | RebaseResolved => &mut worktree.settled,
