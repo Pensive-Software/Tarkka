@@ -124,8 +124,7 @@ fn fill(striped: bool, hovered: bool) -> ColorRole {
 
 impl Page {
     /// Every row is this tall.
-    pub(super) fn row_height(cx: &Context<Self>) -> Dp {
-        let density = cx.density();
+    pub(super) fn row_height(density: &Density) -> Dp {
         match has_two_lines(density) {
             true => density.body.line_height + density.small.line_height + dp(22.),
             false => density.row_height + dp(2.),
@@ -166,7 +165,7 @@ impl Page {
             .flex_none()
             .items_center()
             .w_full()
-            .h(Self::row_height(cx))
+            .h(Self::row_height(cx.density()))
             // A page too narrow for every column cuts the last ones off at the table's edge.
             .overflow_hidden()
             .pl_6()

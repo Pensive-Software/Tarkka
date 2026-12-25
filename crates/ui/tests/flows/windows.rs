@@ -8,6 +8,9 @@ use crate::driver::{App, Key, Window};
 /// How long a launch waits before it shows a spinner.
 const SLOW_LAUNCH: Duration = Duration::from_millis(300);
 
+/// Longer than a step takes to scroll the page.
+const GLIDE: Duration = Duration::from_millis(300);
+
 /// A changed file of each sample.
 const TARKKA_FILE: &str = "crates/components/src/palette.rs";
 const HARBOR_FILE: &str = "src/gui/layout.rs";
@@ -45,6 +48,58 @@ fn each_window_draws_with_its_own_projects_theme(cx: &mut TestAppContext) {
     assert_eq!(harbor.theme(), "Tarkka Paper");
     assert_eq!(tarkka.theme(), "Tarkka Dark");
     assert_eq!(harbor.theme(), "Tarkka Paper");
+}
+
+/// Harbor's window, whose rows and code are other sizes than tarkka's.
+fn other_sizes(app: &mut App) -> Window {
+    app.project_settings(HARBOR, "density = \"dense\"\ncode_size = 24\n");
+    app.open(HARBOR)
+}
+
+#[gpui::test]
+fn the_page_scrolls_to_each_step_after_a_window_with_other_sizes_draws(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(TARKKA);
+    let mut other = other_sizes(&mut app);
+    let mut stops_at = |before_each: &mut dyn FnMut()| {
+        window.click("row:palette.rs");
+        window.wait(GLIDE);
+        for _ in 0..3 {
+            before_each();
+            window.press(Key::StepForward);
+            window.wait(GLIDE);
+        }
+        window.bounds("reading-file:row.rs").top()
+    };
+    let alone = stops_at(&mut || {});
+    let beside = stops_at(&mut || {
+        other.theme();
+    });
+    assert_eq!(beside, alone);
+}
+
+#[gpui::test]
+fn down_goes_by_the_rows_drawn_after_a_window_with_other_sizes_draws(cx: &mut TestAppContext) {
+    const DOWNS: usize = 10;
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "palette.rs");
+    // Narrow enough that lines wrap.
+    window.resize(520., 600.);
+    let mut other = other_sizes(&mut app);
+    let mut lands_on = |before_each: &mut dyn FnMut()| {
+        go_to_line(&mut window, "1");
+        for _ in 0..DOWNS {
+            before_each();
+            window.press(Key::Down);
+        }
+        (1..=DOWNS).find(|line| window.shows(&format!("caret-line:{line}")))
+    };
+    let alone = lands_on(&mut || {});
+    assert!(alone.is_some(), "no line wraps");
+    let beside = lands_on(&mut || {
+        other.theme();
+    });
+    assert_eq!(beside, alone);
 }
 
 #[gpui::test]

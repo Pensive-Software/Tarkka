@@ -209,8 +209,6 @@ impl ChangesPanel {
             move |projects, worktree, cx| projects.pull_with(worktree, how, cx),
             |this, merged, cx| {
                 if merged == Merged::Conflicted {
-                    // Pull would say it pulled if the merge is aborted at once.
-                    (this.notice).update(cx, |notice, _| notice.clear(Control::Pull));
                     this.stopped(cx);
                 }
             },

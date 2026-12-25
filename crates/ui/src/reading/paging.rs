@@ -2,7 +2,7 @@
 //! open over it.
 
 use gpui::{Context, Pixels, Window};
-use theme::ActiveTheme;
+use theme::WindowTheme;
 
 use super::{
     GoToEnd, GoToTop, PageDown, PageUp, ReadingView, measure::header_height, moving::GLIDE,
@@ -48,12 +48,13 @@ impl ReadingView {
     }
 
     fn page_to(&mut self, to: To, window: &Window, cx: &mut Context<Self>) {
+        let density = window.density(cx);
         // A line already read stays in view, unless there's only room for the next one.
-        let line = cx.density().code.line_height.to_pixels(window.rem_size());
+        let line = density.code.line_height.to_pixels(window.rem_size());
         if self.comment_list.is_open() {
             let scroll = self.comment_list.shown_scroll();
             // The title that stays at the top covers some of it.
-            let title = header_height(cx.density()).to_pixels(window.rem_size());
+            let title = header_height(density).to_pixels(window.rem_size());
             let rows = scroll.handle().bounds().size.height - title;
             let page = (rows - line).max(line);
             let end = scroll.handle().max_offset().y;

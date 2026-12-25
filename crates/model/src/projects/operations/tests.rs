@@ -90,7 +90,7 @@ async fn finishing_says_how_it_went_after_the_changes_are_read(cx: &mut TestAppC
     let said = said.borrow();
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].operation, Operation::git(&root, GitWork::Push));
-    assert_eq!(said[0].notice.title, "Pushed");
+    assert_eq!(said[0].notice.as_ref().unwrap().title, "Pushed");
     assert_eq!(ahead.get(), Some(0));
     projects.read_with(cx, |projects, _| {
         assert!(!projects.running(&Operation::git(&root, GitWork::Push)))

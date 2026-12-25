@@ -57,8 +57,6 @@ impl ChangesPanel {
                     |this, merged, cx| {
                         cx.emit(ChangesEvent::UncommittedTaken);
                         if merged == Merged::Conflicted {
-                            // Commit would say the branch is rebased.
-                            (this.notice).update(cx, |notice, _| notice.clear(Control::Commit));
                             this.stopped(cx);
                         }
                     },

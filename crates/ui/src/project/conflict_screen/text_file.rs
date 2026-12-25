@@ -6,7 +6,7 @@ use std::path::Path;
 use components::StepBar;
 use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use model::{ConflictDocuments, Document, DocumentEvent};
-use theme::ActiveTheme;
+use theme::WindowTheme;
 
 use super::{
     BAR_ROOM, ConflictScreen,
@@ -41,7 +41,7 @@ impl TextFile {
         cx: &mut Context<ConflictScreen>,
     ) -> Self {
         let editor = cx.new(|cx| {
-            let room = StepBar::height(cx.density()) + BAR_ROOM;
+            let room = StepBar::height(window.density(cx)) + BAR_ROOM;
             Editor::new(worktree.scope(), window, cx).on_conflict_screen(room)
         });
         let [answered, passed, saved] = [(); 3].map(|()| path.to_path_buf());
