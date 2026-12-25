@@ -605,3 +605,22 @@ fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestApp
     assert_eq!(app.file(DOTFILES_ROOT, ".gitconfig"), before);
     assert!(!window.shows("toast"));
 }
+
+/// The mock people are shown, from the pull to the merge commit.
+#[cfg(feature = "mocks")]
+#[gpui::test]
+fn the_working_demo_plays_to_the_merge_commit(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app
+        .open_demo("conflict_screen/working_demo")
+        .expect("the demo exists");
+    window.resize(1920., 1080.);
+    window.click("Pull");
+    window.click("menu-item:Merge 1 commit from laptop in");
+    assert!(is_open(&mut window));
+    settle_all(&mut window);
+    window.press(Key::Commit);
+    assert!(!is_open(&mut window));
+    assert!(window.shows("button:Committed"));
+    assert!(!window.shows("row:.gitconfig"));
+}
