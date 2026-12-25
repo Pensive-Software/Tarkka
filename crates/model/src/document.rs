@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{Context, EventEmitter, Task};
 use language::{Comment, Registry, Selection};
@@ -23,6 +24,7 @@ use text::{Rope, SourceId, SourceStamp, TextChange, TextEdit, TextSnapshot};
 use crate::{
     Backend, FileKey, FileSource, FileVersions, GitBackend, LineDiff, Notice, Notices, Origin,
     Severity, Source, Ticket, Version, diff::line_ranges, generation::Generation, queue::Queue,
+    save::Save,
 };
 use diff::DocumentDiff;
 use history::{Edit, History};
@@ -62,10 +64,6 @@ pub struct Document {
     save_timer: Option<Task<()>>,
     git: Backend<dyn GitBackend>,
 }
-
-/// What a save wrote, or the file as it was on disk when it changed since it was read, so nothing
-/// was written.
-type Written = anyhow::Result<Result<String, Version>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentSide {
@@ -504,7 +502,7 @@ impl Document {
 
     /// Starts writing the text, unless it's saved or the file changed on disk. Returns the
     /// revision it writes.
-    fn write(&mut self, cx: &mut Context<Self>) -> Option<(usize, Task<Written>)> {
+    fn write(&mut self, cx: &mut Context<Self>) -> Option<(usize, Task<Result<Save<Version>>>)> {
         if !self.is_dirty() || self.conflict.is_some() {
             return None;
         }
@@ -515,28 +513,28 @@ impl Document {
         let write = self.git.call(
             title,
             move |git| {
-                let current = git.read_file(&worktree, &path)?;
-                if current != expected {
-                    return Ok(Err(current));
+                let on_disk = git.read_file(&worktree, &path)?;
+                if on_disk != expected {
+                    return Ok(Save::ChangedOnDisk(on_disk));
                 }
                 git.write_file(&worktree, &path, text.as_bytes())?;
-                Ok(Ok(text))
+                Ok(Save::Written(text))
             },
             cx,
         );
         Some((self.revision, write))
     }
 
-    fn written(&mut self, revision: usize, result: Written, cx: &mut Context<Self>) {
+    fn written(&mut self, revision: usize, result: Result<Save<Version>>, cx: &mut Context<Self>) {
         match result {
-            Ok(Ok(text)) => {
+            Ok(Save::Written(text)) => {
                 self.set_on_disk(Version::Text(text));
                 self.saved_revision = revision;
                 self.semantic_saved();
                 cx.emit(DocumentEvent::Saved);
             }
-            Ok(Err(current)) => {
-                self.conflict = Some(current);
+            Ok(Save::ChangedOnDisk(on_disk)) => {
+                self.conflict = Some(on_disk);
                 Notices::post(self.conflict_notice(), cx);
             }
             // The backend reported it.
