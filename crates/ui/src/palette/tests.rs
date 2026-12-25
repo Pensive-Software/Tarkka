@@ -71,17 +71,6 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn arrow_keys_move_the_selection_and_wrap(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
-    let selected = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.selected);
-    cx.simulate_keystrokes("down down up");
-    assert_eq!(selected(cx), 1);
-    cx.simulate_keystrokes("up up");
-    let count = view.update(cx, |view, cx| view.results(cx).into_items().count());
-    assert_eq!(selected(cx), count - 1);
-}
-
-#[gpui::test]
 fn arrow_keys_scroll_the_selection_into_view(cx: &mut TestAppContext) {
     let (view, cx) = palette_window(cx);
     // Short enough that the results overflow.

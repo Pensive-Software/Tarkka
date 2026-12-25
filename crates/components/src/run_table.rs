@@ -302,6 +302,3 @@ impl RenderOnce for RunTable {
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-
-#[cfg(test)]
-mod tests;

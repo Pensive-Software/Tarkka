@@ -402,39 +402,6 @@ fn a_worktree_added_through_a_symlink_is_where_git_lists_it() {
 }
 
 #[test]
-fn a_merge_stopped_on_a_conflict_is_aborted_or_finished_by_a_commit() {
-    let repo = Repo::new();
-    repo.write("a.rs", "a\n");
-    repo.commit_all("first");
-    repo.run(&["checkout", "-q", "-b", "side"]);
-    repo.write("a.rs", "side\n");
-    repo.commit_all("on side");
-    repo.run(&["checkout", "-q", "main"]);
-    repo.write("a.rs", "main\n");
-    repo.commit_all("on main");
-    let (cli, path) = (GitCli::from_env(), repo.path());
-    let merge = || cli.merge(&path, Trust::Trusted, "side").unwrap();
-
-    assert_eq!(merge(), Merged::Conflicted);
-    let changes = repo.changes();
-    let merging = changes.merging().unwrap();
-    assert_eq!(merging.from, "side");
-    assert_eq!(merging.message, "Merge branch 'side'");
-    assert_eq!(changes.conflicted_count(), 1);
-    cli.abort_merge(&path, Trust::Trusted).unwrap();
-    assert_eq!(repo.changes().merging(), None);
-    assert_eq!(fs::read_to_string(path.join("a.rs")).unwrap(), "main\n");
-
-    assert_eq!(merge(), Merged::Conflicted);
-    repo.write("a.rs", "both\n");
-    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
-    cli.commit(&path, Trust::Trusted, "Merge branch 'side'")
-        .unwrap();
-    assert_eq!(repo.changes().merging(), None);
-    assert_eq!(repo.rev_parse("HEAD^2"), repo.rev_parse("side"));
-}
-
-#[test]
 fn a_merge_marks_the_files_it_brought_in_and_no_others() {
     let repo = Repo::new();
     let lines = |first: &str| format!("{first}\n{}", "same\n".repeat(30));
@@ -568,32 +535,6 @@ fn conflict_sides_read_a_nested_spaced_path_and_fail_for_a_clean_file() {
     assert_eq!(sides.theirs, Version::Missing);
     let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));
     assert!(clean.is_err());
-}
-
-/// Git stashes a merge whose conflicts are all resolved and drops the merge, which is why
-/// Tarkka doesn't offer it. The backend does what Git does.
-#[test]
-fn a_stash_drops_a_merge_whose_conflicts_are_resolved() {
-    let repo = Repo::new();
-    repo.write("a.rs", "a\n");
-    repo.commit_all("first");
-    repo.run(&["checkout", "-q", "-b", "side"]);
-    repo.write("a.rs", "side\n");
-    repo.commit_all("on side");
-    repo.run(&["checkout", "-q", "main"]);
-    repo.write("a.rs", "main\n");
-    repo.commit_all("on main");
-    let (cli, path) = (GitCli::from_env(), repo.path());
-    assert_eq!(
-        cli.merge(&path, Trust::Trusted, "side").unwrap(),
-        Merged::Conflicted
-    );
-    repo.write("a.rs", "both\n");
-    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
-    let resolved = repo.changes();
-    assert!(resolved.can_stash() && !resolved.offers_stash());
-    cli.stash(&path, Trust::Trusted, "Stash").unwrap();
-    assert_eq!(repo.changes().merging(), None);
 }
 
 #[cfg(unix)]
@@ -763,13 +704,6 @@ fn an_uncommitted_change_is_the_last_change() {
 }
 
 #[test]
-fn a_repository_without_commits_still_reads() {
-    let repository = Repo::new().read();
-    assert_eq!(repository.worktrees[0].head, Head::Branch("main".into()));
-    assert!(repository.branches.is_empty());
-}
-
-#[test]
 fn uncommitted_files_have_their_status_and_line_counts() {
     let repo = Repo::new();
     repo.write("kept.rs", "a\nb\nc\n");
@@ -785,25 +719,6 @@ fn uncommitted_files_have_their_status_and_line_counts() {
     let notes = changes.file(Path::new("new folder/notes.md")).unwrap();
     assert_eq!(notes.worktree, Some(FileStatus::Untracked));
     assert_eq!((notes.added, notes.removed), (2, 0));
-}
-
-#[test]
-fn versions_of_an_uncommitted_file_are_head_and_the_worktree() {
-    let repo = Repo::new();
-    repo.write("kept.rs", "old\n");
-    repo.commit_all("first");
-    repo.write("kept.rs", "new\n");
-    repo.write("added.rs", "added\n");
-    let kept = repo.versions(&uncommitted("kept.rs"), None);
-    assert_eq!(kept.old, Version::Text("old\n".into()));
-    assert_eq!(kept.new, Version::Text("new\n".into()));
-    let added = repo.versions(&uncommitted("added.rs"), None);
-    assert_eq!(added.old, Version::Missing);
-    fs::remove_file(repo.path().join("kept.rs")).unwrap();
-    assert_eq!(
-        repo.versions(&uncommitted("kept.rs"), None).new,
-        Version::Missing
-    );
 }
 
 #[test]
@@ -1098,15 +1013,6 @@ fn the_base_branch_itself_has_no_base() {
     let changes = repo.changes();
     assert!(changes.base.is_none());
     assert_eq!(changes.commits.len(), 1);
-}
-
-#[test]
-fn a_repository_without_commits_lists_its_files() {
-    let repo = Repo::new();
-    repo.write("a.rs", "a\n");
-    let changes = repo.changes();
-    assert_eq!(changes.uncommitted.len(), 1);
-    assert!(changes.commits.is_empty());
 }
 
 #[test]

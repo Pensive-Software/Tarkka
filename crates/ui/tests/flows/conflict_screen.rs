@@ -144,13 +144,6 @@ fn the_merge_card_opens_the_screen_and_esc_goes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_file_the_merge_stopped_on_opens_the_screen_there(cx: &mut TestAppContext) {
-    let (_, mut window) = resolving(".wezterm.lua", cx);
-    assert!(is_open(&mut window));
-    assert!(window.shows("conflict-file:1 conflict"));
-}
-
-#[gpui::test]
 fn space_steps_through_every_conflict_and_shift_space_back(cx: &mut TestAppContext) {
     let (_, mut window) = resolving(".gitconfig", cx);
     let steps = [

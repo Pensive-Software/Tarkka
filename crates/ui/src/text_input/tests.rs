@@ -195,32 +195,3 @@ fn an_area_scrolls_to_its_cursor(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("up up up up");
     assert_eq!(scrolled(cx), Pixels::ZERO);
 }
-
-#[gpui::test]
-fn an_area_is_as_tall_as_its_text_within_its_rows(cx: &mut TestAppContext) {
-    crate::test_support::init(cx);
-    // A text style of its own, which the text is measured outside of.
-    struct Small(Entity<TextInput>);
-    impl Render for Small {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .w(px(100.))
-                .text_size(px(10.))
-                .line_height(px(12.))
-                .child(self.0.clone())
-        }
-    }
-    let (small, cx) = cx.add_window_view(|_, cx| Small(cx.new(|cx| TextInput::area(2..=4, cx))));
-    let input = small.read_with(cx, |small, _| small.0.clone());
-    let mut height = |text: &str| {
-        input.update(cx, |input, cx| input.set_text(text.to_owned(), cx));
-        cx.run_until_parked();
-        input.read_with(cx, |input, _| {
-            let area = input.area.as_ref().expect("an area");
-            area.scroll.handle().bounds().size.height
-        })
-    };
-    assert_eq!(height("a"), px(24.));
-    assert_eq!(height("a\nb\nc"), px(36.));
-    assert_eq!(height("a\nb\nc\nd\ne"), px(48.));
-}

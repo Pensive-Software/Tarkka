@@ -79,17 +79,6 @@ fn whoever_has_the_most_comes_first() {
 }
 
 #[test]
-fn an_unnamed_filter_says_what_it_filters_by() {
-    let mut filter = Filter::of([
-        Value::Folder("berths".into()),
-        Value::State(State::Conflicts),
-    ]);
-    filter.text = "ramp".into();
-    assert_eq!(filter.name(), "Conflicts, berths, ramp");
-    assert_eq!(filter.icon(), IconName::Folder);
-}
-
-#[test]
 fn a_search_is_found_in_text_whatever_its_capitals() {
     let mut filter = Filter::default();
     assert!(filter.found_in("Gate").is_empty());

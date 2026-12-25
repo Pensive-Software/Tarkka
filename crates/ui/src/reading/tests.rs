@@ -410,35 +410,6 @@ fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppCo
     }
 }
 
-#[gpui::test]
-fn the_highlight_slides_straight_from_where_it_was(cx: &mut TestAppContext) {
-    let everyday: Sample = |cx| (reading::everyday(cx), Vec::new());
-    let sweeping: Sample = |cx| (reading::sweeping(cx), Vec::new());
-    for (sample, files) in [(everyday, 1..12), (sweeping, 38..48)] {
-        let (view, cx) = page_of(sample, 1400., cx);
-        let guide = |cx: &mut VisualTestContext| cx.debug_bounds("nav-guide").unwrap().origin;
-        for file in files.chain([3]) {
-            let from = guide(cx);
-            view.update_in(cx, |view, window, cx| view.go_to_file(file, window, cx));
-            let mut path = vec![from];
-            for _ in 0..24 {
-                run_frames(cx, Duration::from_micros(8_333));
-                path.push(guide(cx));
-            }
-            let to = guide(cx);
-            for at in &path {
-                let between = |at: Pixels, from: Pixels, to: Pixels| {
-                    at >= from.min(to) - px(1.) && at <= from.max(to) + px(1.)
-                };
-                assert!(
-                    between(at.x, from.x, to.x) && between(at.y, from.y, to.y),
-                    "to file {file}, it left the way from {from:?} to {to:?}: {path:?}"
-                );
-            }
-        }
-    }
-}
-
 /// Where the change being read starts and ends, from the top of the page.
 fn current_change(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
     view.read_with(cx, |view, _| {

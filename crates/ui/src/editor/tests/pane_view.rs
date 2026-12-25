@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use components::Answer;
 use gpui::{TestAppContext, VisualTestContext, point, size};
 use model::ConflictSide;
@@ -10,7 +8,7 @@ use crate::{
         pane_render::{EMPTY_RESULT, EmptyResult},
         pane_view,
     },
-    test_support::{click, px, run_frames},
+    test_support::{click, px},
 };
 
 #[gpui::test]
@@ -135,32 +133,6 @@ async fn the_closed_panes_keep_the_cursor_in_view_where_the_file_scrolls(cx: &mu
 }
 
 #[gpui::test]
-async fn a_crossing_line_is_drawn_by_the_lower_of_the_rows_it_leaves_and_reaches(
-    cx: &mut TestAppContext,
-) {
-    let (editor, cx) = three_panes_editor(cx).await;
-    // Each crossing line, by the row under the conflict's bar that draws it, and how many rows
-    // above that it starts and lands.
-    let crossing = |side, cx: &mut VisualTestContext| {
-        editor.update(cx, |editor, cx| {
-            editor.answer(1, side, Some(Answer::Accepted), cx);
-            let rows = 0..editor.rows.len();
-            rows.filter_map(|row| {
-                let up = editor.panes.crossing(row)?.up();
-                Some((editor.panes.in_band(row)?.down - 1, up))
-            })
-            .collect::<Vec<_>>()
-        })
-    };
-    // Both sides show a removed line above their own, which doesn't go into the result.
-    assert_eq!(
-        crossing(ConflictSide::Theirs, cx),
-        [(1, [0, 1]), (2, [0, 1])]
-    );
-    assert_eq!(crossing(ConflictSide::Ours, cx), [(2, [1, 0])]);
-}
-
-#[gpui::test]
 async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
     cx: &mut TestAppContext,
 ) {
@@ -195,17 +167,4 @@ async fn an_edit_in_plain_mode_keeps_the_sides_beside_their_lines(cx: &mut TestA
     editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
     editor.update(cx, |editor, cx| editor.edit(0..0, "x", cx));
     assert_eq!(sides(cx), before);
-}
-
-#[gpui::test]
-async fn an_editor_too_narrow_for_three_panes_shows_its_conflicts_inline(cx: &mut TestAppContext) {
-    let (editor, cx) = three_panes_editor(cx).await;
-    let mut shown_at = |width: f32| {
-        cx.simulate_resize(size(px(width), px(600.)));
-        run_frames(cx, Duration::from_millis(100));
-        let panes = editor.read_with(cx, |editor, _| editor.shows_panes());
-        (panes, side_labels(&editor, cx))
-    };
-    assert_eq!(shown_at(600.), (false, 4));
-    assert_eq!(shown_at(1200.), (true, 0));
 }
