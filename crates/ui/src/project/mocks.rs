@@ -17,6 +17,7 @@ use theme::DensityPreset;
 use super::{
     Control, Panel, ProjectView, StashVerb,
     files_options::{FileIcons, ICONS},
+    files_panel::Clicked,
     main_view::{MainView, split::Side},
     tab_options::{PATH_ROW, TABS, TabsMode},
 };
@@ -367,7 +368,13 @@ fn window_mocks() -> Vec<Mock> {
                     view.show_panel(Panel::Files, cx);
                     let at = at(window, 190., 182.);
                     (view.files_panel).update(cx, |panel, cx| {
-                        panel.show_tree_menu("crates", true, at, Some(0), window, cx)
+                        panel.show_tree_menu(
+                            Clicked::Folder("crates".into()),
+                            at,
+                            Some(0),
+                            window,
+                            cx,
+                        )
                     })
                 },
                 window,
@@ -381,7 +388,7 @@ fn window_mocks() -> Vec<Mock> {
                     let at = at(window, 240., 362.);
                     let path = "crates/components/src/palette.rs";
                     (view.files_panel).update(cx, |panel, cx| {
-                        panel.show_tree_menu(path, false, at, None, window, cx)
+                        panel.show_tree_menu(Clicked::File(path.into()), at, None, window, cx)
                     })
                 },
                 window,

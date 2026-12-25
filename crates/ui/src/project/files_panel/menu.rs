@@ -15,10 +15,33 @@ use crate::{
 pub(crate) struct TreeMenu {
     /// Relative to the window.
     position: Point<Pixels>,
-    /// The row clicked, or empty for the space under the rows.
-    pub path: PathBuf,
-    /// Where a new file goes: the folder clicked, or the folder of the file clicked.
-    folder: PathBuf,
+    pub clicked: Clicked,
+}
+
+#[derive(Clone)]
+pub(crate) enum Clicked {
+    File(PathBuf),
+    Folder(PathBuf),
+    /// The space under the rows.
+    Space,
+}
+
+impl Clicked {
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::File(path) | Self::Folder(path) => Some(path),
+            Self::Space => None,
+        }
+    }
+
+    /// Where a new file goes.
+    fn folder(&self) -> &Path {
+        match self {
+            Self::File(path) => path.parent().unwrap_or(Path::new("")),
+            Self::Folder(path) => path,
+            Self::Space => Path::new(""),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -30,7 +53,7 @@ enum Item {
 impl TreeMenu {
     fn items(&self) -> Vec<(IconName, &'static str, Item)> {
         let mut items = vec![(IconName::File, "New file", Item::NewFile)];
-        if !self.path.as_os_str().is_empty() {
+        if self.clicked.path().is_some() {
             items.push((IconName::Copy, "Copy path", Item::CopyPath));
         }
         items
@@ -44,41 +67,31 @@ impl PopoverHost<TreeMenu> for FilesPanel {
 }
 
 impl FilesPanel {
-    /// `path` is empty for the space under the rows, and is a folder's when `folder`.
     pub(super) fn open_tree_menu(
         &mut self,
-        path: PathBuf,
-        folder: bool,
+        clicked: Clicked,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = if folder {
-            path.clone()
-        } else {
-            path.parent().map(Path::to_path_buf).unwrap_or_default()
-        };
-        let menu = TreeMenu {
-            position,
-            path,
-            folder,
-        };
-        self.open_popover(menu, window, cx);
+        self.open_popover(TreeMenu { position, clicked }, window, cx);
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.menu.key().and_then(|menu| {
+        let Some((item, clicked)) = self.menu.key().and_then(|menu| {
             let item = menu.items().get(index).map(|(_, _, item)| *item)?;
-            Some((item, menu.path.clone(), menu.folder.clone()))
+            Some((item, menu.clicked.clone()))
         }) else {
             return;
         };
         PopoverHost::<TreeMenu>::close_popover(self, window, cx);
         match item {
-            (Item::NewFile, _, folder) => self.new_file_in(folder, window, cx),
-            (Item::CopyPath, path, _) => {
-                let path = path.display().to_string();
-                cx.write_to_clipboard(ClipboardItem::new_string(path));
+            Item::NewFile => self.new_file_in(clicked.folder().to_path_buf(), window, cx),
+            Item::CopyPath => {
+                if let Some(path) = clicked.path() {
+                    let path = path.display().to_string();
+                    cx.write_to_clipboard(ClipboardItem::new_string(path));
+                }
             }
         }
     }
