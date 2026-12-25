@@ -47,21 +47,6 @@ impl Entry {
 /// Folders the user opened or closed, which stay so until reading gets to them or leaves them.
 pub(super) type Toggled = HashMap<PathBuf, bool>;
 
-/// Puts a folder's own files first, by name, then its folders.
-pub(super) fn sort<T>(items: &mut [T], path: impl Fn(&T) -> &Path) {
-    items.sort_by_cached_key(|item| {
-        let path = path(item);
-        let mut parts: Vec<_> = path
-            .iter()
-            .map(|part| (true, part.to_string_lossy().to_lowercase()))
-            .collect();
-        if let Some((is_folder, _)) = parts.last_mut() {
-            *is_folder = false;
-        }
-        parts
-    });
-}
-
 /// The deepest folder that holds nearly all of `paths`.
 fn shared_folder(paths: &[PathBuf]) -> PathBuf {
     let mut shared = PathBuf::new();
@@ -93,7 +78,7 @@ enum Group {
     Under(PathBuf),
 }
 
-/// `paths`, sorted by [`sort`], as a tree with every folder in it.
+/// `paths`, in [`model::list_order`], as a tree with every folder in it.
 pub(super) fn entries(paths: &[PathBuf]) -> Vec<Entry> {
     let shared = shared_folder(paths);
     let group = |path: &Path| {

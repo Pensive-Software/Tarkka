@@ -44,7 +44,7 @@ use gpui::{
     AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
     Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
-use model::{Document, Projects, ReviewThread, Source, SyntaxViewport};
+use model::{Document, Projects, ReviewThread, Source, SyntaxViewport, list_order};
 use theme::ActiveTheme;
 
 use self::{
@@ -217,18 +217,7 @@ impl ReadingView {
         projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
-        outline::sort(&mut files, |file| &file.change.path);
-        Self::in_order(subject, files, threads, projects, cx)
-    }
-
-    /// Keeps `files` in the order they came.
-    fn in_order(
-        subject: Subject,
-        files: Vec<ReadFile>,
-        threads: Vec<ReviewThread>,
-        projects: Entity<Projects>,
-        cx: &mut Context<Self>,
-    ) -> Self {
+        files.sort_by_cached_key(|file| list_order(&file.change.path));
         let paths: Vec<PathBuf> = files.iter().map(|file| file.change.path.clone()).collect();
         let mut files: Vec<_> = files
             .into_iter()

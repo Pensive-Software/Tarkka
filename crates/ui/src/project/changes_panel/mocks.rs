@@ -75,13 +75,10 @@ impl ChangesPanel {
         self.focus_message(window, cx);
     }
 
-    pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(file) = self.worktree.changes(cx).uncommitted.get(index).cloned() else {
-            return;
-        };
+    pub fn show_path(&mut self, path: &str, cx: &mut Context<Self>) {
         let key = FileKey {
             source: Source::Uncommitted,
-            path: file.path,
+            path: path.into(),
         };
         self.hovered = Some(key.clone());
         self.tooltip = Some(key);
@@ -138,7 +135,11 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             sample(|_, _, _| {}, window, cx)
         }),
         mock("hovering_a_file", |window, cx| {
-            sample(|panel, _, cx| panel.show_path(1, cx), window, cx)
+            sample(
+                |panel, _, cx| panel.show_path("crates/components/src/palette/row.rs", cx),
+                window,
+                cx,
+            )
         }),
         mock("file_menu", |window, cx| {
             let open = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
@@ -245,7 +246,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             let merging = fixtures::merging_projects_after(stage, cx);
             let point = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
-                panel.show_path(6, cx)
+                panel.show_path("Brewfile", cx)
             };
             panel(merging, DOTFILES, PANEL, point, window, cx)
         }),
