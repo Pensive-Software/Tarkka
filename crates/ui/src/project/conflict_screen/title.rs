@@ -29,6 +29,7 @@ impl ConflictScreen {
             // The title bar under it moves the window.
             .occlude()
             .flex()
+            .flex_none()
             .items_center()
             .h(dp(28.))
             .px_2()
@@ -48,8 +49,8 @@ impl ConflictScreen {
         let merging = places(&self.worktree, cx).map(|[ours, theirs]| {
             div()
                 .flex()
+                .flex_none()
                 .items_center()
-                .min_w_0()
                 .gap_1p5()
                 .child(
                     Icon::new(IconName::GitMerge)
@@ -65,11 +66,13 @@ impl ConflictScreen {
             .flex()
             .items_center()
             .min_w_0()
+            .overflow_hidden()
+            .mr_3()
             .gap_3()
             .typeset(density.body)
             .text_color(colors.text)
             .child(back)
-            .child(div().w(HAIRLINE).h(dp(16.)).bg(colors.border))
+            .child(div().flex_none().w(HAIRLINE).h(dp(16.)).bg(colors.border))
             .children(merging)
     }
 

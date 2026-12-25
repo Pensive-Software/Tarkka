@@ -496,8 +496,11 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .justify_end()
                     .gap_1p5()
-                    .flex_1()
-                    .min_w_0()
+                    .map(|right| match self.trailing {
+                        // What the screen says on the left takes all the room this leaves.
+                        Some(_) => right.flex_none(),
+                        None => right.flex_1().min_w_0(),
+                    })
                     .children(self.activity)
                     .children(badge)
                     .children(self.terminal)
