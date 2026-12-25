@@ -47,7 +47,6 @@ use model::{Document, Projects, ReviewThread, Source, SyntaxViewport, list_order
 use theme::ActiveTheme;
 
 use self::{
-    cards::CardHeights,
     comments::{CommentId, Comments},
     comments_list::CommentsList,
     dropped::Dropped,
@@ -190,7 +189,6 @@ pub(crate) struct ReadingView {
     find: Entity<TextInput>,
     keys_open: bool,
     comments: Comments,
-    card_heights: CardHeights,
     comment_list: CommentsList,
     /// A comment would go on these lines.
     pick: Option<Pick>,
@@ -228,8 +226,6 @@ impl ReadingView {
             }
             comments.add_thread(file, thread);
         }
-        let lines = Lines::new(files.iter().map(|file| &file.body), comments.rows());
-        comments.put_in_order(&lines);
         let find = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Find a file", cx);
@@ -250,7 +246,7 @@ impl ReadingView {
             listed_beside: false,
             list: FilesList::new(paths, cx),
             files,
-            lines,
+            lines: Lines::default(),
             geometry: Geometry::default(),
             measured: None,
             bounds: Rc::default(),
@@ -267,7 +263,6 @@ impl ReadingView {
             find,
             keys_open: false,
             comments,
-            card_heights: CardHeights::default(),
             comment_list: CommentsList::default(),
             pick: None,
             picked_by: PickedBy::default(),
@@ -277,6 +272,7 @@ impl ReadingView {
             focus_handle: cx.focus_handle(),
             _find: typed,
         };
+        view.lay_out();
         view.pick_change(0);
         view
     }

@@ -1,7 +1,5 @@
 //! The comments under the code they're on: each one's card, and opening, coloring or deleting it.
 
-use std::collections::HashMap;
-
 use components::{CommentCard, Part};
 use gpui::{App, Context, Pixels, Window, prelude::*};
 use model::DiffLine;
@@ -11,36 +9,15 @@ use super::{
     comments::{Coloring, Comment, CommentId, Status},
     dropped::What,
     lines::RowKind,
-    measure::Measured,
     picking::Pick,
 };
 use crate::{view_callback, view_callback_with, written::Replaced};
 
-/// Only drawing a card tells how tall it is.
-#[derive(Default)]
-pub(super) struct CardHeights {
-    /// What the known heights were measured from.
-    measured: Option<Measured>,
-    known: HashMap<CommentId, Pixels>,
-}
-
-impl CardHeights {
-    pub fn get(&self, id: CommentId) -> Option<Pixels> {
-        self.known.get(&id).copied()
-    }
-
-    /// Has a card measured again, as when some of it opened.
-    fn forget(&mut self, id: CommentId) {
-        self.known.remove(&id);
-    }
-}
-
 impl ReadingView {
     pub(super) fn toggle_thread(&mut self, id: CommentId, cx: &mut Context<Self>) {
         if let Some(comment) = self.comments.get_mut(id) {
-            comment.open = !comment.open;
+            comment.toggle();
         }
-        self.card_heights.forget(id);
         cx.notify();
     }
 
@@ -48,31 +25,29 @@ impl ReadingView {
         if let Some(comment) = self.comments.get_mut(id) {
             comment.turn(part);
         }
-        self.card_heights.forget(id);
         cx.notify();
     }
 
-    /// Skips cards that were measured as they are now, and has the page measured with the rest.
-    /// Only for while the page draws.
+    /// Only drawing a card tells how tall it is. Skips those that were measured as they are now, and
+    /// has the page measured with the rest. Only for while the page draws.
     pub(super) fn measure_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(measured) = self.measurements(window, cx) else {
             return;
         };
-        if self.card_heights.measured != Some(measured) {
-            self.card_heights = CardHeights {
-                measured: Some(measured),
-                known: HashMap::new(),
+        let cards = self.comments.rows().filter_map(|row| {
+            let RowKind::Comment(id) = row.kind else {
+                return None;
             };
-        }
-        let cards = self.comments.rows().filter_map(|row| match row.kind {
-            RowKind::Comment(id) if self.card_heights.get(id).is_none() => {
-                Some((id, self.comment_card(id, measured.width, cx)?))
-            }
-            _ => None,
+            let height = self.comments.get(id)?.height;
+            let known = height.is_some_and(|(from, _)| from == measured);
+            let card = (!known).then(|| self.comment_card(id, measured.width, cx));
+            Some((id, card.flatten()?))
         });
         for (id, card) in cards.collect::<Vec<_>>() {
             let height = card.height(window, cx);
-            self.card_heights.known.insert(id, height);
+            if let Some(comment) = self.comments.get_mut(id) {
+                comment.height = Some((measured, height));
+            }
             self.measured = None;
         }
     }
@@ -121,7 +96,7 @@ impl ReadingView {
                 _task: task,
             });
             // A suggestion may take more lines than before, or fewer.
-            self.card_heights.forget(id);
+            comment.height = None;
         }
     }
 
@@ -145,7 +120,7 @@ impl ReadingView {
     }
 
     pub(super) fn delete_comment(&mut self, id: CommentId, cx: &mut Context<Self>) {
-        let Some(comment) = self.comments.remove(id) else {
+        let Some(comment) = self.comments.remove(id).map(Box::new) else {
             return;
         };
         match comment.file.zip(comment.lines()) {

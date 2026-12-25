@@ -259,13 +259,10 @@ impl ReadingView {
                 None => false,
             },
         });
-        for &file in followed.moves.keys() {
-            self.comments.color_again(file);
-        }
     }
 
     /// Takes the comments you haven't sent off lines that no longer show, and notes the code the
-    /// others are on. Call it once the page is laid out.
+    /// others are on, as the page is laid out now.
     fn judge_comments(&mut self, followed: &Followed, cx: &App) {
         let placed: Vec<_> = (self.comments.unsent())
             .filter_map(|comment| Some((comment.id, comment.file?, comment.lines()?)))
