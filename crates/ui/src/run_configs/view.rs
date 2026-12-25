@@ -87,9 +87,14 @@ struct OpenRow {
 
 #[derive(Debug, PartialEq)]
 struct Refusal {
-    /// Whether it's about the command, rather than the name.
-    command: bool,
+    field: Field,
     why: SharedString,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Field {
+    Name,
+    Command,
 }
 
 impl RunConfigsView {
@@ -300,7 +305,7 @@ impl RunConfigsView {
     /// hides it from its first frame there.
     fn write(&mut self, lists: Lists, moved: Option<String>, cx: &mut Context<Self>) {
         let refusal = |why: SharedString| Refusal {
-            command: false,
+            field: Field::Name,
             why,
         };
         let Some(open) = &mut self.open else { return };
@@ -385,9 +390,9 @@ impl RunConfigsView {
     fn open_row(&self, open: &OpenRow, window: &Window, cx: &mut Context<Self>) -> RunRow {
         let colors = &cx.theme().colors;
         let refused = open.refused.as_ref();
-        let field = |input: &Entity<TextInput>, command: bool| RunField {
+        let row_field = |input: &Entity<TextInput>, field: Field| RunField {
             focused: input.focus_handle(cx).is_focused(window),
-            refused: refused.is_some_and(|refusal| refusal.command == command),
+            refused: refused.is_some_and(|refusal| refusal.field == field),
             input: input.clone().into_any_element(),
         };
         let note = refused.map(|refusal| {
@@ -459,8 +464,8 @@ impl RunConfigsView {
             },
         };
         RunRow::Open {
-            name: field(&open.name, false),
-            command: field(&open.command, true),
+            name: row_field(&open.name, Field::Name),
+            command: row_field(&open.command, Field::Command),
             below: below.into_any_element(),
         }
     }
@@ -493,17 +498,17 @@ fn check(
     all: &[RunConfig],
 ) -> Result<RunConfig, Refusal> {
     let (name, command) = (name.trim(), command.trim());
-    let refuse = |command, why: String| {
+    let refuse = |field, why: String| {
         Err(Refusal {
-            command,
+            field,
             why: why.into(),
         })
     };
     if name.is_empty() {
-        return refuse(false, "Give it a name".into());
+        return refuse(Field::Name, "Give it a name".into());
     }
     if command.is_empty() {
-        return refuse(true, "Give it a command to run".into());
+        return refuse(Field::Command, "Give it a command to run".into());
     }
     let taken = all
         .iter()
@@ -511,7 +516,7 @@ fn check(
     let table = editing.map_or(kind, |(kind, _)| kind);
     if let Some(other) = taken {
         return refuse(
-            false,
+            Field::Name,
             match (other.kind == table, other.kind) {
                 (true, _) => format!("There's already one called {name}"),
                 (false, RunKind::Project) => format!("The project has one called {name}"),
