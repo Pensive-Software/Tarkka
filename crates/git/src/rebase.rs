@@ -6,9 +6,9 @@ use std::{
 };
 
 use anyhow::Result;
-use model::{Merged, Rebasing, short_sha};
+use model::{Merged, Rebasing, Replayed, short_sha};
 
-use crate::{command::Runner, conflicts, merge::message};
+use crate::{command::Runner, conflicts, merge::message, parse};
 
 /// Commits the commit that stopped as it's now resolved, with its own message, and goes on.
 /// Stopping again, on the next commit that conflicts, isn't a failure. Git refuses while the
@@ -38,17 +38,50 @@ pub(crate) fn branch(cli: &Runner<'_>) -> Option<String> {
 /// The rebase left to finish in the worktree, if any.
 pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
     let folder = folder(cli)?;
-    let read = |name| read(&folder, name);
-    let step = read("msgnum")?.parse().ok()?;
-    let total = read("end")?.parse().ok()?;
-    let onto = read("onto")?;
+    let onto = read(&folder, "onto")?;
+    let read = |name| read(&folder, name).unwrap_or_default();
+    let (done, left) = (read("done"), read("git-rebase-todo"));
+    let commits: Vec<&str> = [&done, &left]
+        .into_iter()
+        .flat_map(|it| replayed(it))
+        .collect();
     Some(Rebasing {
         onto: named(cli, &onto).into(),
-        commit: short_sha(&read("stopped-sha").unwrap_or_default()).into(),
-        step,
-        total,
-        message: message(&read("message").unwrap_or_default()).into(),
+        commits: titled(cli, &commits),
+        step: replayed(&done).count(),
+        message: message(&read("message")).into(),
+        conflicted: conflicts::files(cli).unwrap_or_default(),
     })
+}
+
+/// The commits that the lines of a rebase's `list` make again. Its other lines run a command, drop
+/// a commit or move HEAD.
+fn replayed(list: &str) -> impl Iterator<Item = &str> {
+    list.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let command = words.next()?;
+        let picks = ["pick", "reword", "edit", "squash", "fixup"];
+        let mut commit = words.next()?;
+        // `fixup -C` takes the commit's message too, and only `merge -C` takes a merge there was.
+        let flagged = commit.starts_with('-');
+        if flagged {
+            commit = words.next()?;
+        }
+        (picks.contains(&command) || command == "merge" && flagged).then_some(commit)
+    })
+}
+
+fn titled(cli: &Runner<'_>, commits: &[&str]) -> Vec<Replayed> {
+    if commits.is_empty() {
+        return Vec::new();
+    }
+    let titles = cli.git(&[parse::COMMIT_TITLES, commits].concat());
+    let titles = parse::commit_titles(&titles.unwrap_or_default());
+    let titled = commits.iter().map(|sha| Replayed {
+        sha: short_sha(sha).into(),
+        title: titles.get(*sha).cloned().unwrap_or_default().into(),
+    });
+    titled.collect()
 }
 
 /// Where Git keeps the state of a rebase in the worktree, whether or not one is left to finish.

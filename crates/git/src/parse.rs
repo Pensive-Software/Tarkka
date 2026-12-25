@@ -106,6 +106,25 @@ pub(crate) const COMMIT_TIMES: &[&str] = &[
     "--end-of-options",
 ];
 
+/// Followed by the commits to look up.
+pub(crate) const COMMIT_TITLES: &[&str] = &[
+    "log",
+    "--no-walk=unsorted",
+    "--format=%H%x00%s",
+    // As in `LOG`.
+    "--no-show-signature",
+    "--end-of-options",
+];
+
+/// Reads `COMMIT_TITLES`: each commit's title, by its SHA.
+pub(crate) fn commit_titles(output: &[u8]) -> HashMap<String, String> {
+    let listed = String::from_utf8_lossy(output);
+    let named = listed.lines().filter_map(|line| line.split_once('\0'));
+    named
+        .map(|(sha, title)| (sha.to_owned(), title.to_owned()))
+        .collect()
+}
+
 /// Reads `REMOTE_BRANCHES` and `COMMIT_TIMES`: a name and a Unix time on each line.
 pub(crate) fn named_times(output: &[u8]) -> impl Iterator<Item = (String, SystemTime)> {
     output.split(|&byte| byte == b'\n').filter_map(|line| {

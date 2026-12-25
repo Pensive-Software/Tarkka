@@ -76,6 +76,11 @@ fn a_write_goes_ahead_as_the_table_says(
         Err(error) => {
             assert!(!allowed, "{at} was refused, though Git allows it: {error}");
             let after = Snapshot::of(backend, worktree, Trusted);
+            // `git merge` forgets the settled conflicts before it refuses to start.
+            let [after, before] = match action {
+                states::Action::Merge => [after, before].map(Snapshot::without_settled),
+                _ => [after, before],
+            };
             assert_eq!(after, before, "{at} was refused, but changed the worktree");
         }
     }

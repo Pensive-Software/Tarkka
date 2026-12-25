@@ -241,7 +241,10 @@ impl InProgress {
                 branch.cloned().unwrap_or_else(|| "HEAD".into()),
                 merging.from.clone(),
             ],
-            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), rebasing.commit.clone()],
+            InProgress::Rebase(rebasing) => {
+                let commit = rebasing.stopped().map(|commit| commit.sha.clone());
+                [rebasing.onto.clone(), commit.unwrap_or_default()]
+            }
         }
     }
 }
@@ -265,14 +268,30 @@ pub struct Rebasing {
     /// What the branch's commits are being put on top of: a branch's name, or a short SHA when
     /// no branch is there.
     pub onto: SharedString,
-    /// The short SHA of the commit that stopped, which Git calls theirs.
-    pub commit: SharedString,
-    /// Which of the branch's commits stopped, counted from 1.
+    /// The branch's commits, in the order the rebase puts them there.
+    pub commits: Vec<Replayed>,
+    /// How many of `commits` it got to, the one that stopped included.
     pub step: usize,
-    /// How many commits the rebase moves.
-    pub total: usize,
     /// The message of the commit that stopped, which continuing keeps.
     pub message: SharedString,
+    /// Every file that commit stopped on, settled or not, as in [`Merging::conflicted`].
+    pub conflicted: Vec<PathBuf>,
+}
+
+impl Rebasing {
+    /// The commit that stopped, which Git calls theirs. A rebase someone edited by hand can stop
+    /// before its first commit.
+    pub fn stopped(&self) -> Option<&Replayed> {
+        self.commits.get(self.step.checked_sub(1)?)
+    }
+}
+
+/// A commit a rebase makes again on top of another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replayed {
+    /// Its short SHA on the branch.
+    pub sha: SharedString,
+    pub title: SharedString,
 }
 
 /// The remote branch this one tracks.

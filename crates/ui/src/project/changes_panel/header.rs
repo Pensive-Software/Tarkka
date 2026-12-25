@@ -314,7 +314,11 @@ pub(super) fn unfinished_strip(
         ),
         InProgress::Rebase(rebasing) => {
             let title = rebasing.message.lines().next().unwrap_or_default();
-            let stopped = format!("Commit {} of {} · {title}", rebasing.step, rebasing.total);
+            let stopped = format!(
+                "Commit {} of {} · {title}",
+                rebasing.step,
+                rebasing.commits.len()
+            );
             (
                 IconName::GitCommitHorizontal,
                 "Rebasing onto",

@@ -2,13 +2,14 @@
 //! versions Git reads from them.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Result, bail};
 use gpui::SharedString;
 
+use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
     FileStatus, FileVersions, Head, InProgress, LineDiff, Merged, Merging, Source, Tracking,
@@ -38,9 +39,11 @@ pub(crate) struct FakeWorktree {
     pub settled: BTreeMap<PathBuf, ConflictStages>,
     /// The branch with work this one lacks, and each file merging it changes.
     pub incoming: Option<(SharedString, Vec<Incoming>)>,
-    /// The files as the branch had them before the rebase left to finish, which aborting it
-    /// brings back.
-    pub before_rebase: Option<Tree>,
+    /// The branch's commits and its upstream's, when each lacks the other's.
+    pub diverged: Option<Diverged>,
+    /// The commits the rebase left to finish hasn't got to.
+    pub replaying: VecDeque<Replay>,
+    pub before_rebase: Option<BeforeRebase>,
     /// The commit the last amend replaced, and HEAD's files as they were with it.
     pub replaced: Option<(Recorded, Tree)>,
     /// Folders `.gitignore` leaves out whole.
@@ -60,7 +63,7 @@ pub(crate) struct ConflictStages {
 }
 
 /// A commit, with each of its files' old and new versions in the order it lists them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Recorded {
     pub commit: Commit,
     pub versions: Vec<(Version, Version)>,
@@ -107,14 +110,17 @@ impl FakeWorktree {
         }
     }
 
-    /// What's in progress, with the files a merge stopped on, settled or not.
+    /// What's in progress, with the files it stopped on, settled or not.
     fn in_progress_now(&self) -> Option<InProgress> {
         let mut in_progress = self.in_progress.clone();
-        if let Some(InProgress::Merge(merging)) = &mut in_progress {
-            let files = self.conflicts.keys().chain(self.settled.keys());
-            merging.conflicted = files.cloned().collect();
-            (merging.conflicted).sort_by(|a, b| git_order(a).cmp(git_order(b)));
-        }
+        let conflicted = match &mut in_progress {
+            Some(InProgress::Merge(merging)) => &mut merging.conflicted,
+            Some(InProgress::Rebase(rebasing)) => &mut rebasing.conflicted,
+            None => return None,
+        };
+        let files = self.conflicts.keys().chain(self.settled.keys());
+        *conflicted = files.cloned().collect();
+        conflicted.sort_by(|a, b| git_order(a).cmp(git_order(b)));
         in_progress
     }
 
@@ -421,7 +427,7 @@ impl FakeWorktree {
 
     /// The commit `sha` that takes the index over the files in `from`, with `message`'s first
     /// line as its title.
-    fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
+    pub(super) fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
         let message = message.trim();
         let (title, description) = message.split_once('\n').unwrap_or((message, ""));
         if title.trim().is_empty() {
@@ -459,35 +465,6 @@ impl FakeWorktree {
         if matches!(self.in_progress, Some(InProgress::Merge(_))) {
             self.in_progress = None;
         }
-    }
-
-    /// Commits the stopped commit as the index has it, and ends the rebase: the samples' only
-    /// stop on one commit.
-    pub fn continue_rebase(&mut self) {
-        self.head = self.index.clone();
-        self.before_rebase = None;
-        self.in_progress = None;
-    }
-
-    /// Puts every file back as the branch had it before the rebase, and ends it.
-    pub fn abort_rebase(&mut self) {
-        let before = self.before_rebase.take().unwrap_or_default();
-        for path in self
-            .head
-            .keys()
-            .chain(self.index.keys())
-            .cloned()
-            .collect::<Vec<_>>()
-        {
-            set(&mut self.disk, &path, before.get(&path).cloned());
-        }
-        for (path, version) in &before {
-            self.disk.insert(path.clone(), version.clone());
-        }
-        self.index = before.clone();
-        self.head = before;
-        self.conflicts.clear();
-        self.in_progress = None;
     }
 
     /// Commits what `files` have before `branch` is merged, which has the rest of their changes.
