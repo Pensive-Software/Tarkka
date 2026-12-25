@@ -194,6 +194,19 @@ impl Runs {
         }
     }
 
+    /// Stops every run in the worktree at `folder` and forgets them, output and all.
+    pub(crate) fn end_in(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        for run in self.runs.extract_if(.., |run| run.folder == folder) {
+            run.terminal.update(cx, |terminal, cx| terminal.end(cx));
+            cx.notify();
+        }
+    }
+
+    /// The folders something ran in.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = PathBuf> {
+        self.runs.iter().map(|run| run.folder.clone())
+    }
+
     /// Notices that `terminal`'s run changed how it's going, such as on exiting.
     fn follow(&mut self, terminal: Entity<Terminal>, cx: &mut Context<Self>) {
         let now = self.now();

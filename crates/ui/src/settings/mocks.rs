@@ -154,6 +154,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             cx.set_global(model::Desktop {
                 home: Some("~".into()),
                 file_manager: "Files".into(),
+                ..model::Desktop::default()
             });
             let theme = ("team-dusk".to_string(), SAMPLE_PROJECT_THEME.to_string());
             let folder = Path::new(TARKKA_ROOT).join(model::PROJECT_THEMES);

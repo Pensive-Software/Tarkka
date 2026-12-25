@@ -23,6 +23,11 @@ pub trait PtyBackend: Send + Sync + Debug {
     /// Has the user's shell run `command` in `folder`, as [`Self::shell`] starts it, and exit
     /// with the command's exit code.
     fn run(&self, folder: &Path, command: &str, size: GridSize) -> Result<Pty>;
+
+    /// Whether the worktree at `folder` was deleted, even if the empty folder is still there, as
+    /// Windows keeps one a program runs in. False when it might only be out of reach, such as on
+    /// a drive that was unplugged.
+    fn left_behind(&self, folder: &Path) -> bool;
 }
 
 /// A program running with a terminal of its own.
