@@ -3,7 +3,10 @@
 
 use std::{path::Path, time::Duration};
 
-use components::{Animate as _, Breadcrumb, Button, ButtonStyle, IconName, PanelMessage};
+use components::{
+    Animate as _, Breadcrumb, Button, ButtonStyle, ConfirmButton, ConfirmState, IconName,
+    PanelMessage,
+};
 use gpui::{Animation, AnyElement, Context, SharedString, Window, div, ease_out_quint, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
@@ -95,6 +98,10 @@ impl ConflictScreen {
         };
         let resolve =
             resolve.map(|(icon, label)| button("mark-resolved", icon, label, Self::mark_resolved));
+        let resolve_anyway = match left {
+            Some(Left::Markers(markers)) => Some(self.resolve_anyway(&file.path, markers, cx)),
+            _ => None,
+        };
         let starts_over = file.text().is_some_and(|text| text.starts_over(cx));
         let start_over = starts_over.then(|| {
             button(
@@ -121,6 +128,33 @@ impl ConflictScreen {
             .children(state)
             .children(start_over)
             .children(resolve)
+            .children(resolve_anyway)
+    }
+
+    /// Markers left behind may be lines of the file's own, so it asks before leaving them in.
+    fn resolve_anyway(&self, path: &Path, markers: usize, cx: &Context<Self>) -> ConfirmButton {
+        let path = path.to_path_buf();
+        // An edit that changes how many there are takes the question back.
+        let state = match self.round.leaving_markers == Some(markers) {
+            true => ConfirmState::Armed,
+            false => ConfirmState::Idle,
+        };
+        ConfirmButton::new("resolve-anyway", IconName::Check, "Mark resolved anyway?")
+            .label("Mark resolved")
+            .icon_color(|colors| colors.text)
+            .bordered()
+            .state(state)
+            .on_arm(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.round.leaving_markers = Some(markers);
+                cx.notify();
+            }))
+            .on_confirm(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.disarm_resolve(cx);
+                this.mark_resolved(&path, cx)
+            }))
+            .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
+                this.disarm_resolve(cx);
+            }))
     }
 
     fn panes(&self, file: &ConflictFile, window: &Window, cx: &mut Context<Self>) -> AnyElement {

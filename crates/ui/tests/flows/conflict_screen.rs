@@ -536,7 +536,6 @@ fn markers_left_behind_are_stepped_to_and_keep_their_file_from_settling(cx: &mut
     accept_both(&mut window, 0);
     assert!(window.shows("conflict-file:2 markers left"));
     assert!(is_conflicted(&app, ".tmux.conf"));
-    assert!(!window.shows("button:Mark resolved"));
     window.press(Key::StepForward);
     window.press(Key::StepForward);
     assert!(
@@ -552,6 +551,41 @@ fn markers_left_behind_are_stepped_to_and_keep_their_file_from_settling(cx: &mut
     window.click("button:Mark resolved");
     assert!(!is_conflicted(&app, ".tmux.conf"));
     assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), "set -g mouse on");
+}
+
+/// They may be lines of the file's own.
+#[gpui::test]
+fn markers_left_behind_are_asked_about_before_their_file_is_marked_resolved(
+    cx: &mut TestAppContext,
+) {
+    let (mut app, mut window) = merging(cx);
+    let one = app.file(DOTFILES_ROOT, ".tmux.conf");
+    write_outside(
+        &mut app,
+        &mut window,
+        ".tmux.conf",
+        &format!(">>>>>>> a quote\n{one}"),
+    );
+    window.click("row:.tmux.conf");
+    assert!(!window.shows("confirm:Mark resolved"), "a conflict is left");
+    accept_both(&mut window, 0);
+    window.click("confirm:Mark resolved");
+    window.press(Key::Dismiss);
+    assert!(window.shows("confirm:Mark resolved"), "it still asks");
+
+    window.click("confirm:Mark resolved");
+    window.press(Key::StepBack);
+    assert!(window.shows("editor:.gitconfig"));
+    window.press(Key::StepForward);
+    assert!(window.shows("editor:.tmux.conf"));
+    assert!(window.shows("confirm:Mark resolved"), "it still asks");
+    window.click("confirm:Mark resolved");
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    window.click("confirm:Mark resolved anyway?");
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+    assert!(window.shows("conflict-file:Settled"));
+    let resolved = app.file(DOTFILES_ROOT, ".tmux.conf");
+    assert!(resolved.starts_with(">>>>>>> a quote\n") && !resolved.contains("<<<<<<<"));
 }
 
 #[gpui::test]

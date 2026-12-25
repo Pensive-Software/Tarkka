@@ -39,6 +39,8 @@ pub(super) struct Round {
     /// What Cmd Z takes back, the latest last.
     pub given: Vec<Given>,
     pub ending: Ending,
+    /// How many markers Mark resolved asks about leaving in the shown file, until its second click.
+    pub leaving_markers: Option<usize>,
 }
 
 impl Round {
@@ -55,6 +57,7 @@ impl Round {
             reading: None,
             given: Vec::new(),
             ending: Ending::default(),
+            leaving_markers: None,
         }
     }
 
@@ -116,6 +119,7 @@ impl Round {
             Ordering::Less => ConflictStep::Previous,
         };
         self.turned = Some((way, turns + 1));
+        self.leaving_markers = None;
         let entries = outline::entries(FileLayout::Tree, self.paths());
         let (from, to) = (Some(self.shown), Some(file));
         outline::moved(&entries, from, to, &mut self.toggled);
