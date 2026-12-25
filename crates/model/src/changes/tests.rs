@@ -66,3 +66,24 @@ fn unstaging_a_rename_also_unstages_the_path_it_came_from() {
         [from, paths[0].clone()]
     );
 }
+
+#[test]
+fn the_files_in_a_folder_are_listed_together() {
+    let mut changes = fixtures::changes();
+    // As Git lists them, with a new file after the rest.
+    let files = [
+        "docs/a.md",
+        "src/UI/d.rs",
+        "src/b.rs",
+        "src/ui/c.rs",
+        "src/ui/e.rs",
+        "src/z.rs",
+        "src/new.rs",
+    ];
+    changes.uncommitted = files.map(|it| FileChange::at(it.into())).into();
+    changes.sort_files();
+    let paths = changes.uncommitted.iter().map(|file| file.path.as_path());
+    let folders: Vec<_> = paths.filter_map(Path::parent).collect();
+    let folders: Vec<_> = folders.chunk_by(PartialEq::eq).map(|it| it[0]).collect();
+    assert_eq!(folders, ["docs", "src", "src/UI", "src/ui"].map(Path::new));
+}

@@ -4,13 +4,12 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{App, Context, Entity, Pixels};
-use model::{DiffLine, Document};
+use model::{DiffLine, Document, list_order};
 
 use super::{
     ReadFile, ReadingView,
     comments::Code,
     dropped::What,
-    outline,
     page_file::PageFile,
     picking::{Pick, PickedBy},
     snippet::{diff_text, snippet},
@@ -64,9 +63,7 @@ impl ReadingView {
     /// Replaces the files on the page. One with the path of a file that's there, or that Git says
     /// was renamed from it, counts as that file.
     pub fn set_files(&mut self, mut files: Vec<ReadFile>, cx: &mut Context<Self>) {
-        if !self.listed_beside {
-            outline::sort(&mut files, |file| &file.change.path);
-        }
+        files.sort_by_cached_key(|file| list_order(&file.change.path));
         self.follow(files, cx);
         cx.notify();
     }

@@ -107,14 +107,6 @@ fn files_read_in_time_never_show_a_spinner(cx: &mut TestAppContext) {
     assert_eq!(loading(&view, cx), Loading::Done { after_spinner });
 }
 
-#[gpui::test]
-fn files_keep_the_order_they_have_beside_the_page(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(Subject::Uncommitted, cx);
-    load(&view, |files| files.reverse(), cx);
-    let first = view.read_with(cx, |view, _| view.reading().map(ToOwned::to_owned));
-    assert_eq!(first, Some(PathBuf::from("crates/ferry/tests/holds.rs")));
-}
-
 /// The page never shows its top on the way, nor glides down from there.
 #[gpui::test]
 fn a_page_asked_for_a_file_while_it_reads_opens_there(cx: &mut TestAppContext) {

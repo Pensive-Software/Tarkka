@@ -1,9 +1,11 @@
+use model::list_order;
+
 use super::*;
 
 /// `paths` sorted, as the list draws them with every folder open.
 fn drawn(paths: &[&str]) -> Vec<String> {
     let mut paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
-    sort(&mut paths, |path| path);
+    paths.sort_by_cached_key(|path| list_order(path));
     entries(&paths)
         .iter()
         .map(|entry| {
@@ -85,7 +87,7 @@ fn a_closed_folder_hides_what_is_in_it() {
         .map(PathBuf::from)
         .into();
     let mut paths = paths;
-    sort(&mut paths, |path| path);
+    paths.sort_by_cached_key(|path| list_order(path));
     let entries = entries(&paths);
     let shown = shown(&entries, |folder| folder.path != Path::new("a"));
     let names: Vec<_> = shown
@@ -104,7 +106,7 @@ fn only_the_folders_down_to_the_file_being_read_are_open() {
         .map(PathBuf::from)
         .into();
     let mut paths = paths;
-    sort(&mut paths, |path| path);
+    paths.sort_by_cached_key(|path| list_order(path));
     let entries = entries(&paths);
     let file = |name: &str| paths.iter().position(|path| path.ends_with(name)).unwrap();
     let open = |reading: &str, toggled: &Toggled| -> Vec<String> {
