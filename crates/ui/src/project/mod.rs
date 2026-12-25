@@ -446,14 +446,12 @@ impl ProjectView {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ChangesEvent::ResolvePicked => self.resolve_conflicts(None, window, cx),
+            ChangesEvent::ResolvePicked(path) => self.resolve_conflicts(path.clone(), window, cx),
             ChangesEvent::Picked { key, .. }
-                if key.source == Source::Uncommitted && self.merge_stopped_on(&key.path, cx) =>
+                if key.source == Source::Uncommitted
+                    && self.worktree.changes(cx).merge_stopped_on(&key.path) =>
             {
                 self.resolve_conflicts(Some(key.path.clone()), window, cx)
-            }
-            ChangesEvent::MarkersLeft(path) if self.merge_stopped_on(path, cx) => {
-                self.resolve_conflicts(Some(path.clone()), window, cx)
             }
             ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
                 main_view.show_change(key.clone(), *symbol, cx)

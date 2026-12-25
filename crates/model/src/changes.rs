@@ -319,6 +319,12 @@ impl Changes {
         }
     }
 
+    /// Whether the merge left to finish stopped on the file at `path`, settled since or not.
+    pub fn merge_stopped_on(&self, path: &Path) -> bool {
+        let merging = self.merging();
+        merging.is_some_and(|merging| merging.conflicted.iter().any(|it| it == path))
+    }
+
     /// The rebase left to finish, if that's what's in progress.
     pub fn rebasing(&self) -> Option<&Rebasing> {
         match &self.in_progress {

@@ -26,7 +26,6 @@ impl ConflictScreen {
         };
         let more = next != Some(at);
         let file = &self.files[at.file];
-        let answered = file.answered(file.is_settled(&self.worktree, cx), cx);
         // Until every file is read, there's no telling how many conflicts there are.
         let read = self.files.iter().all(|file| file.opened.is_some());
         let place = stops.position(at).filter(|_| read).map(|place| place + 1);
@@ -42,7 +41,7 @@ impl ConflictScreen {
             Step::new(label, shortcut(&StepForward, cx).filter(|_| more))
                 .short(short)
                 .enabled(more)
-                .ready(answered.iter().all(|answered| *answered)),
+                .ready(file.is_settled(&self.worktree, cx)),
             count,
         )
         .short_count(short_count)

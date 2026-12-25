@@ -7,6 +7,7 @@ mod file;
 mod files_list;
 #[cfg(feature = "mocks")]
 mod mocks;
+mod settling;
 mod shown_file;
 mod step_bar;
 mod stops;
@@ -28,16 +29,17 @@ use theme::{ActiveTheme, Dp, dp};
 pub(super) use self::mocks::mocks;
 use self::{
     file::ConflictFile,
+    settling::GivenAnswer,
     stops::{Stop, Stops},
 };
 use super::{TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
-    editor::{ConflictAnswered, ConflictStep, ConflictsPassed, Editor},
+    editor::{ConflictStep, ConflictsPassed, Editor},
     key_binding,
     slow_load::fade_in,
 };
 
-actions!(conflict_screen, [StepForward, StepBack, Leave]);
+actions!(conflict_screen, [StepForward, StepBack, TakeBack, Leave]);
 
 const CONTEXT: &str = "ConflictScreen";
 /// Set beside [`CONTEXT`] while the result has the keyboard, where a space is only a space.
@@ -50,6 +52,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         key_binding("space", StepForward, Some(&stepping), cx),
         key_binding("shift-space", StepBack, Some(&stepping), cx),
+        key_binding("secondary-z", TakeBack, Some(&stepping), cx),
         key_binding("escape", Leave, Some(CONTEXT), cx),
     ]);
 }
@@ -69,6 +72,8 @@ pub(crate) struct ConflictScreen {
     arriving: bool,
     /// Reads the files one after another, the shown one first.
     reading: Option<Task<()>>,
+    /// The answers that stand, in the order they were given.
+    given: Vec<GivenAnswer>,
     focus_handle: FocusHandle,
     _editors: Vec<Subscription>,
     _worktree: Subscription,
@@ -95,6 +100,7 @@ impl ConflictScreen {
             turned: None,
             arriving: true,
             reading: None,
+            given: Vec::new(),
             focus_handle: cx.focus_handle(),
             _editors: Vec::new(),
             _worktree: followed,
@@ -140,6 +146,7 @@ impl ConflictScreen {
                 [
                     cx.observe(&file.editor, |_, _, cx| cx.notify()),
                     cx.subscribe_in(&file.editor, window, Self::answered),
+                    cx.subscribe(&file.editor, Self::conflicts_settled),
                     cx.subscribe(&file.editor, |this, _, ConflictsPassed(step), cx| {
                         this.step(*step, cx)
                     }),
@@ -163,18 +170,6 @@ impl ConflictScreen {
             let settled = file.is_settled(&self.worktree, cx);
             (file.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx));
         }
-        cx.notify();
-    }
-
-    /// Answering hands the keyboard back to the steps, wherever it was.
-    fn answered(
-        &mut self,
-        _: &Entity<Editor>,
-        _: &ConflictAnswered,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.focus_handle, cx);
         cx.notify();
     }
 
@@ -208,6 +203,8 @@ impl ConflictScreen {
             self.arriving = false;
             let stop = self.stops(cx).first_in(self.shown);
             self.mark(stop, cx);
+            // One that couldn't be saved or staged when it was answered gets another try.
+            self.follow_answers(&self.files[self.shown].path.clone(), cx);
         }
     }
 
@@ -268,11 +265,15 @@ impl ConflictScreen {
             ConflictStep::Previous => stops.before(at),
         };
         if let Some(to) = to.filter(|to| *to != at) {
-            self.turn_to(to.file);
-            self.arriving = false;
-            self.mark(to, cx);
-            cx.notify();
+            self.go_to(to, cx);
         }
+    }
+
+    fn go_to(&mut self, stop: Stop, cx: &mut Context<Self>) {
+        self.turn_to(stop.file);
+        self.arriving = false;
+        self.mark(stop, cx);
+        cx.notify();
     }
 
     fn step_forward(&mut self, _: &StepForward, _: &mut Window, cx: &mut Context<Self>) {
@@ -336,6 +337,7 @@ impl Render for ConflictScreen {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::step_forward))
             .on_action(cx.listener(Self::step_back))
+            .on_action(cx.listener(Self::take_back))
             .on_action(cx.listener(Self::leave))
             .flex()
             .flex_1()

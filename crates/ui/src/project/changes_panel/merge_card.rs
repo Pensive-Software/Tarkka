@@ -53,7 +53,7 @@ impl ChangesPanel {
             .border_color(outline)
             .bg(colors.surface_raised)
             .hover(move |card| card.bg(hovered))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::ResolvePicked)))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::ResolvePicked(None))))
             .child(
                 Icon::new(IconName::GitMerge)
                     .size(IconSize::Medium)
