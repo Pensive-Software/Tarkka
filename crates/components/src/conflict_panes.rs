@@ -239,26 +239,22 @@ impl RenderOnce for AnswerBar {
     }
 }
 
-/// The bar over what a conflict leaves in the result, which says what went in.
+/// The bar over what a conflict leaves in the result.
 #[derive(IntoElement)]
 pub struct ResultBar {
     outcome: Option<Answer>,
-    taken: SharedString,
 }
 
 impl ResultBar {
     /// `outcome` is dismissed when neither side went in, and None until the conflict is settled.
-    pub fn new(outcome: Option<Answer>, taken: impl Into<SharedString>) -> Self {
-        Self {
-            outcome,
-            taken: taken.into(),
-        }
+    pub fn new(outcome: Option<Answer>) -> Self {
+        Self { outcome }
     }
 }
 
 impl RenderOnce for ResultBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        answer_bar(self.outcome, cx).px_3().child(self.taken)
+        answer_bar(self.outcome, cx)
     }
 }
 
