@@ -10,7 +10,7 @@ use model::{FileStatus, Staging};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height};
-use crate::{project::PART_OF_MERGE, shortcut::shortcut, view_callback};
+use crate::{shortcut::shortcut, view_callback};
 
 impl ReadingView {
     /// Whether staging `file` is up to this page. One with conflicts is staged by resolving them.
@@ -177,7 +177,7 @@ impl ReadingView {
                 })
                 .children((!narrow).then(|| SharedString::from(label)))
                 .when(held, |staged| {
-                    staged.tooltip(text_tooltip(PART_OF_MERGE.into()))
+                    staged.tooltip(text_tooltip(crate::project::PART_OF_MERGE.into()))
                 })
                 .when(whole && !held, |staged| {
                     staged
