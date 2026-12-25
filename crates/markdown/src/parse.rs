@@ -128,7 +128,7 @@ impl Builder {
     fn start(&mut self, tag: Tag) {
         match tag {
             Tag::Heading { level, .. } => {
-                self.finish_text();
+                self.break_text();
                 self.heading = Some(level as u8);
             }
             Tag::BlockQuote(kind) => self.open(match kind {
@@ -277,14 +277,14 @@ impl Builder {
                 }
                 ("summary", true) => self.end_summary(),
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", closes) => {
-                    self.finish_text();
+                    self.break_text();
                     self.heading = (!closes).then(|| tag.name.as_bytes()[1] - b'0');
                 }
                 (
                     "p" | "div" | "center" | "blockquote" | "pre" | "ul" | "ol" | "li" | "dl"
                     | "dt" | "dd" | "table" | "caption" | "tr" | "th" | "td",
                     _,
-                ) => self.finish_text(),
+                ) => self.break_text(),
                 _ => {}
             }
         }
@@ -327,9 +327,11 @@ impl Builder {
     /// Adds text from HTML, where any amount of space is one.
     fn spaced(&mut self, text: &str) {
         let before = &self.text.text;
-        let mut after_space = before.is_empty() || before.ends_with(char::is_whitespace);
+        let mut after_space =
+            before.is_empty() || before.ends_with(|c: char| c.is_ascii_whitespace());
         let kept = text.chars().filter_map(|c| {
-            let space = c.is_whitespace();
+            // The spaces HTML has names for, such as `&nbsp;`, stay as they are.
+            let space = c.is_ascii_whitespace();
             let kept = !(space && after_space);
             after_space = space;
             kept.then_some(if space { ' ' } else { c })
@@ -338,14 +340,21 @@ impl Builder {
         self.words(&spaced);
     }
 
+    /// Ends the block before or after a tag, which in a cell or a section's title only starts a
+    /// line, since those hold one text whatever it's made of.
+    fn break_text(&mut self) {
+        if self.table.is_none() && !self.summary {
+            return self.finish_text();
+        }
+        if !self.text.text.is_empty() && !self.text.text.ends_with('\n') {
+            self.text.push("\n", Style::default(), None);
+        }
+    }
+
     /// Ends the block that the words since the last one make, if there are any.
     fn finish_text(&mut self) {
         if self.table.is_some() {
-            // Whatever a cell's text is made of, it stays one text.
-            if !self.text.text.is_empty() && !self.text.text.ends_with('\n') {
-                self.text.push("\n", Style::default(), None);
-            }
-            return;
+            return self.break_text();
         }
         if self.summary {
             return self.end_summary();
