@@ -111,6 +111,28 @@ async fn a_worktree_being_deleted_isnt_deleted_twice(cx: &mut TestAppContext) {
     assert_eq!(toasts(cx), Vec::<String>::new());
 }
 
+#[gpui::test(iterations = 10)]
+async fn staging_left_to_write_when_its_worktree_is_deleted_ends_with_it(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    let file = create_file(&git, SEARCH);
+    let projects = harbor(git, cx);
+    let read = projects.update(cx, |projects, cx| projects.read_changes(SEARCH.into(), cx));
+    read.await.unwrap();
+    let removed = remove(&projects, SEARCH, Loss::Accept, cx);
+    projects.update(cx, |projects, cx| {
+        for staged in [true, false].repeat(6) {
+            let stage = projects.set_staged(Path::new(SEARCH), &file, staged, cx);
+            stage.detach();
+        }
+    });
+    removed.await.unwrap();
+    cx.run_until_parked();
+    projects.read_with(cx, |projects, cx| {
+        let left = projects.read_worktree(Path::new(SEARCH), cx);
+        assert!(left.is_none_or(|it| it.unwritten == 0));
+    });
+}
+
 #[gpui::test]
 async fn an_unmerged_branch_goes_only_when_losing_its_commits_is_accepted(cx: &mut TestAppContext) {
     let projects = harbor(FakeGit::default(), cx);
