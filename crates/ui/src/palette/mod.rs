@@ -139,64 +139,18 @@ impl Typed {
     }
 }
 
+/// What a row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Shows the project, at its linked worktree at `worktree` when there's one.
-    Open {
-        project: ProjectId,
-        worktree: Option<PathBuf>,
-        new_window: bool,
-    },
+    /// Has the window do it.
+    Emit(PaletteEvent),
     Narrow(Keyword),
     /// Drops the keyword and keeps the query, to search everywhere.
     ClearKeyword,
     /// Flips the setting with this key, or moves it to its next choice.
     Step(&'static str),
-    OpenSettings,
     /// Opens Settings at the setting with this key, where this window's project takes it from.
     ShowSetting(&'static str),
-    OpenFolder,
-    /// Checks out a branch that isn't checked out anywhere, or a new one named after the query.
-    CheckOut {
-        project: ProjectId,
-        checkout: Checkout,
-    },
-    /// Checks out a branch in a new worktree at `folder`, then shows it.
-    AddWorktree {
-        project: ProjectId,
-        folder: PathBuf,
-        checkout: Checkout,
-        new_window: bool,
-    },
-    /// Merges `branch` into the branch the window shows.
-    Merge {
-        project: ProjectId,
-        branch: SharedString,
-    },
-    /// Ends the merge or the rebase left to finish in the worktree the window shows.
-    AbortMerge,
-    /// Goes to the commit message.
-    Commit,
-    /// Starts amending the newest commit in the commit box.
-    Amend,
-    /// Takes the newest commit off the branch, keeping its changes.
-    UndoCommit,
-    /// Starts naming a new file in the Files panel.
-    NewFile,
-    /// Puts the editor's cursor on this line, counted from zero.
-    GoToLine(usize),
-    /// Fetches, pulls or pushes, as that button in the Changes panel does.
-    Sync(Control),
-    /// Stashes the uncommitted changes.
-    Stash,
-    /// Pops or applies the stash with this sha.
-    Stashed(StashVerb, SharedString),
-    /// Discards the uncommitted changes to the file at this path, which the window shows.
-    Discard(PathBuf),
-    /// Discards every uncommitted change.
-    DiscardAll,
-    /// Clones a repository or makes a new one.
-    MakeRepository(NewRepository),
     /// Nothing, for a row with no second action.
     None,
 }
@@ -211,6 +165,7 @@ pub struct NewRepository {
     pub into: Option<PathBuf>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaletteEvent {
     /// Shows the project, at its linked worktree at `worktree` when there's one.
     Open {
@@ -597,9 +552,10 @@ impl PaletteView {
     fn confirm_create(&mut self, _: &CreateBranch, _: &mut Window, cx: &mut Context<Self>) {
         let mut items = self.results(cx).into_items();
         let create = items.position(|item| match item.action {
-            Action::CheckOut { checkout, .. } | Action::AddWorktree { checkout, .. } => {
-                matches!(checkout, Checkout::New(_))
-            }
+            Action::Emit(
+                PaletteEvent::CheckOut { checkout, .. }
+                | PaletteEvent::AddWorktree { checkout, .. },
+            ) => matches!(checkout, Checkout::New(_)),
             _ => false,
         });
         if let Some(index) = create {
@@ -765,15 +721,7 @@ impl PaletteView {
             item.action
         };
         match action {
-            Action::Open {
-                project,
-                worktree,
-                new_window,
-            } => cx.emit(PaletteEvent::Open {
-                project,
-                worktree,
-                new_window,
-            }),
+            Action::Emit(event) => cx.emit(event),
             Action::Narrow(keyword) => {
                 let keeps_query = keyword.keeps_query();
                 self.set_keyword(Some(keyword), cx);
@@ -783,41 +731,12 @@ impl PaletteView {
             }
             Action::ClearKeyword => self.set_keyword(None, cx),
             Action::Step(key) => self.step_setting(key, 1, cx),
-            Action::OpenSettings => cx.emit(PaletteEvent::OpenSettings { at: None }),
             Action::ShowSetting(key) => {
                 let scope = cx.global::<Settings>().owner(self.scope(), key);
                 cx.emit(PaletteEvent::OpenSettings {
                     at: Some(Place::Setting { key, scope }),
                 })
             }
-            Action::OpenFolder => cx.emit(PaletteEvent::OpenFolder),
-            Action::CheckOut { project, checkout } => {
-                cx.emit(PaletteEvent::CheckOut { project, checkout })
-            }
-            Action::AddWorktree {
-                project,
-                folder,
-                checkout,
-                new_window,
-            } => cx.emit(PaletteEvent::AddWorktree {
-                project,
-                folder,
-                checkout,
-                new_window,
-            }),
-            Action::Merge { project, branch } => cx.emit(PaletteEvent::Merge { project, branch }),
-            Action::AbortMerge => cx.emit(PaletteEvent::AbortMerge),
-            Action::Commit => cx.emit(PaletteEvent::Commit),
-            Action::Amend => cx.emit(PaletteEvent::Amend),
-            Action::UndoCommit => cx.emit(PaletteEvent::UndoCommit),
-            Action::NewFile => cx.emit(PaletteEvent::NewFile),
-            Action::GoToLine(line) => cx.emit(PaletteEvent::GoToLine(line)),
-            Action::Sync(control) => cx.emit(PaletteEvent::Sync(control)),
-            Action::Stash => cx.emit(PaletteEvent::Stash),
-            Action::Stashed(verb, sha) => cx.emit(PaletteEvent::Stashed(verb, sha)),
-            Action::Discard(path) => cx.emit(PaletteEvent::Discard(Some(path))),
-            Action::DiscardAll => cx.emit(PaletteEvent::Discard(None)),
-            Action::MakeRepository(request) => cx.emit(PaletteEvent::MakeRepository(request)),
             Action::None => {}
         }
     }

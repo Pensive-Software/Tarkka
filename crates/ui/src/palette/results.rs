@@ -12,7 +12,7 @@ use model::{Changes, Checkout, Desktop, Document, ProjectId, Projects, Work};
 use settings::{AnySetting, ControlState};
 
 use super::{
-    Action, Confirm, ConfirmSecondary, CreateBranch, Keyword, NewRepository, Tab,
+    Action, Confirm, ConfirmSecondary, CreateBranch, Keyword, NewRepository, PaletteEvent, Tab,
     commands::{Command, Listed, commands},
     items::{Candidate, project_item, rank},
     leaving::Leaving,
@@ -372,10 +372,10 @@ fn create_branch_row(query: &Query, id: ProjectId) -> Option<Item> {
                 .icon(IconName::Plus),
             query.keys(&CreateBranch),
         ),
-        action: Action::CheckOut {
+        action: Action::Emit(PaletteEvent::CheckOut {
             project: id,
             checkout: Checkout::New(query.text.to_owned().into()),
-        },
+        }),
         secondary: Action::None,
         narrow: None,
     })
@@ -559,11 +559,11 @@ fn new_repository(query: &Query) -> Results {
         );
     }
     let request = |into: Option<PathBuf>| {
-        Action::MakeRepository(NewRepository {
+        Action::Emit(PaletteEvent::MakeRepository(NewRepository {
             url: None,
             name: name.to_string(),
             into,
-        })
+        }))
     };
     let create = Item {
         entry: PaletteEntry::new(format!("Create {name}"))
@@ -590,11 +590,11 @@ fn clone(query: &Query, repo: Repo) -> Results {
         None => "into a folder you pick".into(),
     };
     let request = |into: Option<PathBuf>| {
-        Action::MakeRepository(NewRepository {
+        Action::Emit(PaletteEvent::MakeRepository(NewRepository {
             url: Some(repo.url.clone()),
             name: repo.name.clone(),
             into,
-        })
+        }))
     };
     let clone = Item {
         entry: PaletteEntry::new(format!("Clone {}", repo.path))

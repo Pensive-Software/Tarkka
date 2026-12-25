@@ -6,7 +6,7 @@ use components::IconName;
 use gpui::{Keymap, SharedString};
 use model::Changes;
 
-use super::{Action, Keyword};
+use super::{Action, Keyword, PaletteEvent};
 use crate::{
     project::{Control, DiscardVerb},
     root::{GoToLine, OpenFolder, OpenSettings, SwitchBranch},
@@ -82,7 +82,7 @@ pub(crate) fn commands(
                     "Commit…",
                     None,
                     "Git",
-                    Action::Commit,
+                    Action::Emit(PaletteEvent::Commit),
                 ),
             ),
             (
@@ -92,7 +92,7 @@ pub(crate) fn commands(
                     "Amend last commit…",
                     None,
                     "Git",
-                    Action::Amend,
+                    Action::Emit(PaletteEvent::Amend),
                 ),
             ),
             (
@@ -102,7 +102,7 @@ pub(crate) fn commands(
                     "Undo last commit",
                     None,
                     "Git",
-                    Action::UndoCommit,
+                    Action::Emit(PaletteEvent::UndoCommit),
                 ),
             ),
             (
@@ -112,7 +112,7 @@ pub(crate) fn commands(
                     "Fetch",
                     None,
                     "Git",
-                    Action::Sync(Control::Fetch),
+                    Action::Emit(PaletteEvent::Sync(Control::Fetch)),
                 ),
             ),
             (
@@ -122,7 +122,7 @@ pub(crate) fn commands(
                     "Pull",
                     None,
                     "Git",
-                    Action::Sync(Control::Pull),
+                    Action::Emit(PaletteEvent::Sync(Control::Pull)),
                 ),
             ),
             (
@@ -132,7 +132,7 @@ pub(crate) fn commands(
                     "Push",
                     None,
                     "Git",
-                    Action::Sync(Control::Push),
+                    Action::Emit(PaletteEvent::Sync(Control::Push)),
                 ),
             ),
             (
@@ -143,7 +143,7 @@ pub(crate) fn commands(
                     // Ctrl N makes a branch while the palette is open, so it isn't shown here.
                     None,
                     "Files",
-                    Action::NewFile,
+                    Action::Emit(PaletteEvent::NewFile),
                 ),
             ),
             (
@@ -163,7 +163,7 @@ pub(crate) fn commands(
                     "Stash changes",
                     None,
                     "Git",
-                    Action::Stash,
+                    Action::Emit(PaletteEvent::Stash),
                 ),
             ),
             (
@@ -191,7 +191,7 @@ pub(crate) fn commands(
     let open_file = open_file.and_then(|path| changes?.file(path));
     if let Some(file) = open_file {
         let verb = DiscardVerb::of(file);
-        let discard = Action::Discard(file.path.clone());
+        let discard = Action::Emit(PaletteEvent::Discard(Some(file.path.clone())));
         let name = verb.command(&file.name());
         commands.push((
             Listed::Tab,
@@ -206,7 +206,7 @@ pub(crate) fn commands(
                 "Discard all changes",
                 None,
                 "Git",
-                Action::DiscardAll,
+                Action::Emit(PaletteEvent::Discard(None)),
             ),
         ));
     }
@@ -219,7 +219,7 @@ pub(crate) fn commands(
             &format!("Abort {}", unfinished.name()),
             None,
             "Git",
-            Action::AbortMerge,
+            Action::Emit(PaletteEvent::AbortMerge),
         );
         let merge = Action::Narrow(Keyword::Merge);
         match commands.iter().position(|(_, it)| it.action == merge) {
@@ -240,7 +240,7 @@ pub(crate) fn commands(
                 "Open folder…",
                 Some(&OpenFolder),
                 "Projects",
-                Action::OpenFolder,
+                Action::Emit(PaletteEvent::OpenFolder),
             ),
         ),
         (
@@ -274,17 +274,21 @@ pub(crate) fn commands(
                 "Settings",
                 Some(&OpenSettings),
                 "Tarkka",
-                Action::OpenSettings,
+                Action::Emit(PaletteEvent::OpenSettings { at: None }),
             ),
         ),
     ]);
     let allows = |rule: fn(&Changes) -> bool| changes.is_none_or(rule);
     commands.retain(|(_, command)| match command.action {
         Action::Narrow(Keyword::Branch) => allows(Changes::can_switch),
-        Action::Narrow(Keyword::Merge) | Action::Sync(Control::Pull) => allows(Changes::can_merge),
-        Action::Stash | Action::Discard(_) | Action::DiscardAll => allows(Changes::offers_stash),
-        Action::Amend => allows(Changes::can_rewrite),
-        Action::UndoCommit => allows(Changes::can_undo_commit),
+        Action::Narrow(Keyword::Merge) | Action::Emit(PaletteEvent::Sync(Control::Pull)) => {
+            allows(Changes::can_merge)
+        }
+        Action::Emit(PaletteEvent::Stash | PaletteEvent::Discard(_)) => {
+            allows(Changes::offers_stash)
+        }
+        Action::Emit(PaletteEvent::Amend) => allows(Changes::can_rewrite),
+        Action::Emit(PaletteEvent::UndoCommit) => allows(Changes::can_undo_commit),
         Action::Narrow(Keyword::Stash) => allows(Changes::can_apply_stash),
         _ => true,
     });

@@ -62,11 +62,11 @@ fn a_clone_goes_in_the_projects_folder_or_one_picked(cx: &mut gpui::App) {
     };
     let clone = results(&query).into_items().next().unwrap();
     let request = |into: Option<&str>| {
-        Action::MakeRepository(NewRepository {
+        Action::Emit(PaletteEvent::MakeRepository(NewRepository {
             url: Some(url.into()),
             name: "zed".into(),
             into: into.map(PathBuf::from),
-        })
+        }))
     };
     assert_eq!(clone.action, request(Some("/home/you/Projects")));
     assert_eq!(clone.secondary, request(None));
@@ -94,11 +94,11 @@ fn the_new_keyword_makes_a_repository_named_for_the_query(cx: &mut gpui::App) {
     assert!(typed("C:docs").empty.is_some());
     let create = typed(" lantern-docs ").into_items().next().unwrap();
     let request = |into: Option<&str>| {
-        Action::MakeRepository(NewRepository {
+        Action::Emit(PaletteEvent::MakeRepository(NewRepository {
             url: None,
             name: "lantern-docs".into(),
             into: into.map(PathBuf::from),
-        })
+        }))
     };
     assert_eq!(create.action, request(Some("/home/you/Projects")));
     assert_eq!(create.secondary, request(None));
@@ -168,7 +168,10 @@ fn a_stash_is_found_by_the_branch_it_shows(cx: &mut App) {
     let stash = &fixtures::stashes()[2];
     assert_eq!(
         actions,
-        [Action::Stashed(StashVerb::Pop, stash.sha.clone())]
+        [Action::Emit(PaletteEvent::Stashed(
+            StashVerb::Pop,
+            stash.sha.clone()
+        ))]
     );
 }
 
@@ -216,10 +219,10 @@ fn the_branch_keyword_offers_to_create_the_query_in_this_project(cx: &mut gpui::
         "fix",
     ));
     let create = results.into_items().find_map(|item| match item.action {
-        Action::CheckOut {
+        Action::Emit(PaletteEvent::CheckOut {
             project,
             checkout: Checkout::New(name),
-        } => Some((project, name)),
+        }) => Some((project, name)),
         _ => None,
     });
     assert_eq!(create, Some((TARKKA, "fix".into())));
@@ -231,17 +234,17 @@ fn worktree_actions(text: &str, cx: &mut App) -> Vec<Action> {
     let results = results(&query(&projects, cx, Tab::All, Some(&keyword), text));
     let actions = results.into_items().map(|item| item.action);
     actions
-        .filter(|action| matches!(action, Action::AddWorktree { .. }))
+        .filter(|action| matches!(action, Action::Emit(PaletteEvent::AddWorktree { .. })))
         .collect()
 }
 
 fn add_worktree(folder: &str, checkout: Checkout) -> Action {
-    Action::AddWorktree {
+    Action::Emit(PaletteEvent::AddWorktree {
         project: TARKKA,
         folder: folder.into(),
         checkout,
         new_window: false,
-    }
+    })
 }
 
 #[gpui::test]
@@ -284,10 +287,10 @@ fn a_new_worktree_branch_starts_here_or_from_the_newest_base(cx: &mut App) {
     assert!(
         !worktree_actions("master", cx).iter().any(|action| matches!(
             action,
-            Action::AddWorktree {
+            Action::Emit(PaletteEvent::AddWorktree {
                 checkout: Checkout::New(_),
                 ..
-            }
+            })
         )),
         "offered to create a branch that exists"
     );
@@ -336,7 +339,7 @@ fn the_merge_keyword_lists_every_other_local_branch_then_the_remote_ones(cx: &mu
     let merged: Vec<_> = results
         .into_items()
         .map(|item| match item.action {
-            Action::Merge { project, branch } => (project, branch.to_string()),
+            Action::Emit(PaletteEvent::Merge { project, branch }) => (project, branch.to_string()),
             action => panic!("{action:?} isn't a merge"),
         })
         .collect();
@@ -357,7 +360,7 @@ fn abort_merge_shows_on_a_detached_head(cx: &mut App) {
     let projects = fixtures::detached_projects(true, cx);
     let typed = query(&projects, cx, Tab::Commands, None, "");
     let mut items = results(&on_detached_head(typed, cx)).into_items();
-    assert!(items.any(|item| item.action == Action::AbortMerge));
+    assert!(items.any(|item| item.action == Action::Emit(PaletteEvent::AbortMerge)));
 }
 
 #[gpui::test]
@@ -372,11 +375,11 @@ fn a_remote_with_a_slash_in_its_name_is_split_off_whole(cx: &mut gpui::App) {
     let started: Vec<_> = results(&harbor)
         .into_items()
         .filter_map(|item| match item.action {
-            Action::AddWorktree {
+            Action::Emit(PaletteEvent::AddWorktree {
                 folder,
                 checkout: Checkout::Track { branch, upstream },
                 ..
-            } => Some((folder, branch, upstream)),
+            }) => Some((folder, branch, upstream)),
             _ => None,
         })
         .collect();
@@ -412,7 +415,7 @@ fn a_remote_with_a_slash_in_its_name_is_matched_and_merged_by_its_full_name(cx: 
     let mut merged: Vec<_> = results(&harbor)
         .into_items()
         .map(|item| match item.action {
-            Action::Merge { branch, .. } => branch.to_string(),
+            Action::Emit(PaletteEvent::Merge { branch, .. }) => branch.to_string(),
             action => panic!("{action:?} isn't a merge"),
         })
         .collect();
@@ -438,11 +441,11 @@ fn a_branch_checked_out_elsewhere_lists_its_worktree(cx: &mut gpui::App) {
         .into_items()
         .map(|item| item.action)
         .collect();
-    let worktree = Action::Open {
+    let worktree = Action::Emit(PaletteEvent::Open {
         project: TARKKA,
         worktree: Some("~/Projects/tarkka-wt/palette-scopes".into()),
         new_window: false,
-    };
+    });
     assert_eq!(actions, [worktree]);
 }
 
@@ -462,7 +465,7 @@ fn the_worktree_list_starts_with_the_one_shown_then_the_newest_change(cx: &mut g
     let folders: Vec<_> = results
         .into_items()
         .filter_map(|item| match item.action {
-            Action::Open { worktree, .. } => Some(worktree),
+            Action::Emit(PaletteEvent::Open { worktree, .. }) => Some(worktree),
             _ => None,
         })
         .collect();
@@ -489,19 +492,19 @@ fn only_worktrees_open_in_a_new_window(cx: &mut gpui::App) {
         .collect();
     let branch = items
         .iter()
-        .find(|item| matches!(item.action, Action::CheckOut { .. }))
+        .find(|item| matches!(item.action, Action::Emit(PaletteEvent::CheckOut { .. })))
         .expect("a branch that isn't checked out anywhere");
     assert_eq!(branch.secondary, Action::None);
     let worktree = items
         .iter()
-        .find(|item| matches!(item.action, Action::Open { .. }))
+        .find(|item| matches!(item.action, Action::Emit(PaletteEvent::Open { .. })))
         .expect("a worktree");
     assert!(matches!(
         worktree.secondary,
-        Action::Open {
+        Action::Emit(PaletteEvent::Open {
             new_window: true,
             ..
-        }
+        })
     ));
 }
 

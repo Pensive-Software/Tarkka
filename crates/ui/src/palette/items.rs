@@ -12,7 +12,7 @@ use settings::ControlState;
 use crate::{age::age, fuzzy::Fuzzy, project::StashVerb};
 
 use super::{
-    Action, Confirm, ConfirmSecondary, DeleteRow, Keyword,
+    Action, Confirm, ConfirmSecondary, DeleteRow, Keyword, PaletteEvent,
     commands::Command,
     merges::MergeFrom,
     results::{Item, Query, SettingRow, kbd},
@@ -101,10 +101,10 @@ impl Candidate<'_> {
                 let branch = ListedBranch::Remote(branch);
                 Item {
                     entry: branch_entry(query, project, branch, matches),
-                    action: Action::CheckOut {
+                    action: Action::Emit(PaletteEvent::CheckOut {
                         project,
                         checkout: branch.checkout(),
-                    },
+                    }),
                     secondary: Action::None,
                     narrow: None,
                 }
@@ -297,16 +297,16 @@ pub(super) fn project_item(query: &Query, project: &Project, matches: Vec<Range<
     }
     Item {
         entry,
-        action: Action::Open {
+        action: Action::Emit(PaletteEvent::Open {
             project: project.id,
             worktree: None,
             new_window: false,
-        },
-        secondary: Action::Open {
+        }),
+        secondary: Action::Emit(PaletteEvent::Open {
             project: project.id,
             worktree: None,
             new_window: true,
-        },
+        }),
         narrow: Some(Keyword::Project(Some(project.id))),
     }
 }
@@ -332,8 +332,8 @@ fn stash_item(
     }
     Item {
         entry,
-        action: Action::Stashed(StashVerb::Pop, stash.sha.clone()),
-        secondary: Action::Stashed(StashVerb::Apply, stash.sha.clone()),
+        action: Action::Emit(PaletteEvent::Stashed(StashVerb::Pop, stash.sha.clone())),
+        secondary: Action::Emit(PaletteEvent::Stashed(StashVerb::Apply, stash.sha.clone())),
         narrow: None,
     }
 }
@@ -367,18 +367,20 @@ fn work_item(
     detail: Option<SharedString>,
     matches: Vec<Range<usize>>,
 ) -> Item {
-    let open = |worktree: Option<PathBuf>, new_window| Action::Open {
-        project: work.project,
-        worktree,
-        new_window,
+    let open = |worktree: Option<PathBuf>, new_window| {
+        Action::Emit(PaletteEvent::Open {
+            project: work.project,
+            worktree,
+            new_window,
+        })
     };
     let (icon, action, secondary, hints) = match &work.kind {
         WorkKind::Branch => (
             IconName::GitBranch,
-            Action::CheckOut {
+            Action::Emit(PaletteEvent::CheckOut {
                 project: work.project,
                 checkout: Checkout::Existing(work.name.clone()),
-            },
+            }),
             Action::None,
             query.hint(&Confirm, "Switch").into_iter().collect(),
         ),

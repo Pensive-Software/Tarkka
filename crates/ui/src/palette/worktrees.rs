@@ -7,7 +7,7 @@ use gpui::SharedString;
 use model::{Branch, Checkout, Head, Project, ProjectId, Worktree};
 
 use super::{
-    Action, Confirm, ConfirmSecondary, CreateBranch, DeleteRow,
+    Action, Confirm, ConfirmSecondary, CreateBranch, DeleteRow, PaletteEvent,
     deletion::Deletion,
     items::{Candidate, ListedBranch, branch_entry, open_hints, rank, remote_only, upstream_marks},
     results::{Item, Query, Results, Section, kbd, section},
@@ -43,10 +43,12 @@ impl ListedWorktree<'_> {
             true => IconName::GitBranch,
             false => IconName::FolderGit2,
         };
-        let open = |new_window| Action::Open {
-            project,
-            worktree: (!main).then(|| worktree.path.clone()),
-            new_window,
+        let open = |new_window| {
+            Action::Emit(PaletteEvent::Open {
+                project,
+                worktree: (!main).then(|| worktree.path.clone()),
+                new_window,
+            })
         };
         let marks = match query.shown_worktree() == Some(&worktree.path) {
             true => vec![TrailingText::new("This window")],
@@ -332,11 +334,13 @@ fn add(
     folder: PathBuf,
     checkout: Checkout,
 ) -> Item {
-    let action = |new_window| Action::AddWorktree {
-        project,
-        folder: folder.clone(),
-        checkout: checkout.clone(),
-        new_window,
+    let action = |new_window| {
+        Action::Emit(PaletteEvent::AddWorktree {
+            project,
+            folder: folder.clone(),
+            checkout: checkout.clone(),
+            new_window,
+        })
     };
     let deletable = Deletion::of(query.projects, query.shown, &action(false)).is_some();
     let hints: [Option<KeyHint>; 3] = [
