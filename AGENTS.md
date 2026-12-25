@@ -2,12 +2,30 @@
 
 Tarkka is a review-first Git client written in Rust with GPUI.
 
-## Read first
+## What to read
 
-- [docs/glossary.md](docs/glossary.md): what view, component, mock and other terms mean here
-- [docs/architecture.md](docs/architecture.md): the crates and the rules between them
-- [docs/design.md](docs/design.md): the feel Tarkka aims for
-- [CONTRIBUTING.md](CONTRIBUTING.md): setup, and the checks CI runs
+Read a doc when the task needs it, not before every task.
+
+| When you're | Read |
+|---|---|
+| Changing code in `crates/` | [docs/architecture.md](docs/architecture.md) |
+| Changing how something looks or feels | [docs/design.md](docs/design.md) |
+| Changing how conflicts are settled | [docs/conflicts.md](docs/conflicts.md) |
+| Opening a pull request | "Before opening a pull request" in [CONTRIBUTING.md](CONTRIBUTING.md), for the labels that build other platforms |
+| Unsure what a word means here | [docs/glossary.md](docs/glossary.md) |
+
+A mock here is a view or component drawn in one state, not a test double. Those are called fakes.
+
+## What to write down
+
+Put what you know in the first of these places that fits:
+
+1. **A check.** If clippy or a script can enforce it, the message it prints is the documentation.
+2. **A comment or module header**, if one module owns it.
+3. **A doc**, if it spans modules and is a reason, a rule or an option we turned down.
+4. **The pull request**, if it says what a change does.
+
+If it fits none of them, leave it out. A new feature is no reason to edit a doc, and a Markdown file is never the spec for how Tarkka behaves. Flows and mocks show that.
 
 ## Checking your work
 
