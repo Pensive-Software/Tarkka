@@ -1,6 +1,8 @@
 //! Builds a document's blocks from what the markdown parser reads, and from the HTML people write
 //! in between.
 
+mod table;
+
 use std::mem;
 
 use pulldown_cmark::{
@@ -11,6 +13,7 @@ use crate::{
     Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text,
     html::{self, Part},
     links,
+    parse::table::{Cell, Rows},
 };
 
 /// How far blocks nest inside others. Deeper ones go in the last that fits, so nothing that walks
@@ -71,6 +74,13 @@ enum Kind {
         summary: Text,
         open: bool,
     },
+    /// An HTML table. What's in it but in no cell goes before it.
+    Table(Rows),
+    Cell {
+        cell: Cell,
+        /// How many blocks of code come before it.
+        code: usize,
+    },
 }
 
 #[derive(Default)]
@@ -93,7 +103,7 @@ struct Builder {
     in_code: bool,
     /// What the image being read says it shows, and its address.
     image: Option<(String, Option<String>)>,
-    /// The table being read, whose cells hold text and nothing else.
+    /// The markdown table being read, whose cells hold text and nothing else.
     table: Option<Table>,
     /// The cells of its row being read.
     cells: Vec<Text>,
@@ -270,7 +280,7 @@ impl Builder {
                     self.image = Some((tag.attribute("alt").unwrap_or_default(), source));
                     self.end_image();
                 }
-                ("hr" | "details" | "summary", _) if self.table.is_some() => {}
+                ("hr" | "details" | "summary", _) if self.table.is_some() => self.break_text(),
                 ("hr", _) => self.add(Block::Rule),
                 ("details", false) => {
                     self.open_tag(Kind::Section {
@@ -292,10 +302,10 @@ impl Builder {
                     self.break_text();
                     self.heading = (!closes).then(|| tag.name.as_bytes()[1] - b'0');
                 }
-                ("blockquote" | "dl" | "dt" | "dd" | "ul" | "ol" | "li" | "pre", _)
+                ("blockquote" | "dl" | "dt" | "dd" | "ul" | "ol" | "li" | "pre" | "table", _)
                     if self.holds_text() =>
                 {
-                    self.break_text();
+                    self.break_text()
                 }
                 ("blockquote", false) => self.open_tag(Kind::Quote),
                 ("blockquote", true) => self.close_tag(|kind| matches!(kind, Kind::Quote)),
@@ -327,9 +337,20 @@ impl Builder {
                     self.name_code(tag.attribute("lang").as_deref().and_then(language));
                 }
                 ("pre", true) => self.finish_text(),
-                ("p" | "div" | "center" | "table" | "caption" | "tr" | "th" | "td", _) => {
-                    self.break_text();
+                ("table", false) => self.open_tag(Kind::Table(Rows::default())),
+                ("table", true) => self.close_tag(|kind| matches!(kind, Kind::Table(_))),
+                ("caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td", closes) => {
+                    match (self.end_cell(), tag.name.as_str()) {
+                        (None, _) | (_, "caption") => {}
+                        (Some(_), "th" | "td") if closes => {}
+                        (Some(_), "th" | "td") => self.open_tag(Kind::Cell {
+                            cell: Cell::new(&tag),
+                            code: self.code.len(),
+                        }),
+                        (Some(rows), _) => rows.read(&tag),
+                    }
                 }
+                ("p" | "div" | "center", _) => self.break_text(),
                 _ => {}
             }
         }
@@ -508,6 +529,26 @@ impl Builder {
         }
     }
 
+    /// Closes the cell being read of the innermost table, whose end tag may be left out, and gives
+    /// that table's rows. Outside a table it only ends the text.
+    fn end_cell(&mut self) -> Option<&mut Rows> {
+        let inside = self
+            .tagged()
+            .position(|kind| matches!(kind, Kind::Table(_)));
+        let Some(inside) = inside.filter(|_| !self.holds_text()) else {
+            self.break_text();
+            return None;
+        };
+        self.finish_text();
+        for _ in 0..inside {
+            self.close();
+        }
+        match &mut self.layers.last_mut()?.kind {
+            Kind::Table(rows) => Some(rows),
+            _ => None,
+        }
+    }
+
     /// Closes the innermost layer.
     fn close(&mut self) {
         let layer = self.layers.pop().expect("a layer to close");
@@ -523,6 +564,18 @@ impl Builder {
                     self.extend(blocks);
                 }
                 return;
+            }
+            Kind::Cell { mut cell, code } => {
+                cell.text = table::cell_text(blocks, &self.code);
+                self.code.truncate(code);
+                if let Kind::Table(rows) = &mut around.kind {
+                    rows.push(cell);
+                }
+                return;
+            }
+            Kind::Table(rows) => {
+                self.extend(blocks);
+                return self.extend(rows.into_blocks());
             }
             Kind::Term => {
                 self.strong = self.strong.saturating_sub(1);
