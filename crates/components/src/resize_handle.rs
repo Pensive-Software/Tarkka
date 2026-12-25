@@ -49,12 +49,6 @@ impl ResizeHandle {
         self
     }
 
-    /// Lights the edge as the pointer does.
-    pub fn lit(mut self, lit: bool) -> Self {
-        self.lit = lit;
-        self
-    }
-
     /// Called while it's dragged, with how far past the edge the pointer is: right of it, or below
     /// it on the bottom edge. Negative is left or above.
     pub fn on_resize(mut self, handler: impl Fn(Pixels, &mut Window, &mut App) + 'static) -> Self {

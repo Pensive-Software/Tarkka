@@ -4,6 +4,13 @@ use theme::dp;
 use super::SegmentedControl;
 use crate::IconName;
 
+impl SegmentedControl {
+    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("segmented_control", "gallery", || {

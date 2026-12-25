@@ -105,12 +105,6 @@ impl RunTable {
         self
     }
 
-    /// Draws a row as hovered, for a mock.
-    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
     /// Called with the index of the saved row or the draft that was clicked.
     pub fn on_click(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(std::rc::Rc::new(handler));

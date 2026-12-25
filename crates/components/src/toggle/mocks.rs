@@ -2,6 +2,13 @@ use gpui::prelude::*;
 
 use super::Toggle;
 
+impl Toggle {
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("toggle", "gallery", || {
