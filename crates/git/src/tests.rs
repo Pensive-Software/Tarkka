@@ -1364,6 +1364,33 @@ fn keeps_the_contract_for_a_merge_commit() {
     );
 }
 
+/// The merge the sample's is a copy of, so the sample's texts are what Git writes.
+#[test]
+fn keeps_the_contract_for_a_merge_that_stops() {
+    use model::fixtures::{Incoming, LAPTOP, laptop};
+    let repo = Repo::new();
+    repo.run(&["config", "merge.conflictStyle", "merge"]);
+    let commit = |side: fn(&Incoming) -> &Version, message: &str| {
+        for file in laptop() {
+            let path = file.path.to_str().unwrap();
+            match side(&file) {
+                Version::Text(text) => repo.write(path, text),
+                _ => drop(fs::remove_file(repo.path().join(path))),
+            }
+        }
+        repo.commit_all(message);
+    };
+    repo.write("own", "base\n");
+    commit(|file| &file.base, "base");
+    repo.run(&["switch", "-q", "-c", LAPTOP]);
+    commit(|file| &file.theirs, "theirs");
+    repo.run(&["switch", "-q", "main"]);
+    commit(|file| &file.ours, "ours");
+    repo.write("own", "edited\n");
+    let git = GitCli::from_env();
+    model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), LAPTOP, &laptop());
+}
+
 #[test]
 fn a_pop_that_conflicts_leaves_the_conflict_and_keeps_the_stash() {
     let repo = Repo::new();

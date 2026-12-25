@@ -45,7 +45,11 @@ pub(crate) fn worktree(worktree: &Path, changed: bool) -> Option<FakeWorktree> {
             ..WorktreeFiles::default()
         }
     };
-    Some(samples.state(listed, changed))
+    let mut state = samples.state(listed, changed);
+    if worktree == Path::new(super::DOTFILES_ROOT) {
+        state.start_behind(super::LAPTOP, super::laptop());
+    }
+    Some(state)
 }
 
 /// Both versions of the editor sample at `path` in the tarkka sample. They're the one exception

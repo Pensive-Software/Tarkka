@@ -11,7 +11,8 @@ use gpui::SharedString;
 
 use crate::{
     Base, ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileSource, FileStatus,
-    FileVersions, Head, InProgress, LineDiff, Source, Tracking, Upstream, Version,
+    FileVersions, Head, InProgress, LineDiff, Merged, Merging, Source, Tracking, Upstream, Version,
+    fixtures::Incoming,
 };
 
 /// Each file's contents, by its path.
@@ -33,6 +34,8 @@ pub(crate) struct FakeWorktree {
     pub in_progress: Option<InProgress>,
     /// Files with a conflict left to resolve, until they're staged or unstaged.
     pub conflicts: BTreeMap<PathBuf, ConflictStages>,
+    /// The branch with work this one lacks, and each file merging it changes.
+    pub incoming: Option<(SharedString, Vec<Incoming>)>,
     /// The files as the branch had them before the rebase left to finish, which aborting it
     /// brings back.
     pub before_rebase: Option<Tree>,
@@ -274,6 +277,9 @@ impl FakeWorktree {
         let recorded = self.record(&self.head, sha, message)?;
         self.commits.insert(0, recorded);
         self.head = self.index.clone();
+        let merged = changes.merging().map(|merging| &merging.from);
+        self.incoming
+            .take_if(|(branch, _)| Some(&*branch) == merged);
         self.end_merge();
         Ok(())
     }
@@ -409,13 +415,51 @@ impl FakeWorktree {
         self.in_progress = None;
     }
 
-    /// Puts each conflicted file back as HEAD has it, and ends the merge.
-    pub fn abort_merge(&mut self) {
-        for path in std::mem::take(&mut self.conflicts).into_keys() {
-            let committed = self.head.get(&path).cloned();
-            set(&mut self.index, &path, committed.clone());
-            set(&mut self.disk, &path, committed);
+    /// Commits what `files` have before `branch` is merged, which has the rest of their changes.
+    pub fn start_behind(&mut self, branch: &str, files: Vec<Incoming>) {
+        for Incoming { path, ours, .. } in &files {
+            let ours = (*ours != Version::Missing).then_some(ours);
+            for tree in [&mut self.head, &mut self.index, &mut self.disk] {
+                set(tree, path, ours.cloned());
+            }
         }
+        self.incoming = Some((branch.to_owned().into(), files));
+    }
+
+    /// Merges `branch`, which stops on the conflicts it brings in, or is done when this branch has
+    /// all of it.
+    pub fn merge(&mut self, branch: &str) -> Result<Merged> {
+        let Some((from, files)) = self.incoming.as_ref().filter(|(from, _)| from == branch) else {
+            return Ok(Merged::Done);
+        };
+        let edited = |file: &Incoming| self.disk.get(&file.path) != self.head.get(&file.path);
+        if self.index != self.head || files.iter().any(edited) {
+            bail!("Your local changes to the following files would be overwritten by merge");
+        }
+        self.in_progress = Some(InProgress::Merge(Merging {
+            from: from.clone(),
+            message: format!("Merge branch '{from}'").into(),
+        }));
+        for file in files.clone() {
+            let merged = (file.merged != Version::Missing).then_some(file.merged);
+            set(&mut self.disk, &file.path, merged.clone());
+            if file.conflicted {
+                let (base, theirs) = (file.base, file.theirs);
+                let left = ConflictStages { base, theirs };
+                self.conflicts.insert(file.path, left);
+            } else {
+                set(&mut self.index, &file.path, merged);
+            }
+        }
+        Ok(Merged::Conflicted)
+    }
+
+    /// Puts each file the merge brought in back as HEAD has it, and ends the merge. The rest of
+    /// what's staged goes too, as Git has it.
+    pub fn abort_merge(&mut self) {
+        let mut merged = self.staged_paths();
+        merged.extend(std::mem::take(&mut self.conflicts).into_keys());
+        self.leave_as_committed(merged);
         self.in_progress = None;
     }
 
@@ -465,6 +509,13 @@ impl FakeWorktree {
             set(&mut self.disk, path, disk.clone());
         }
         Ok(())
+    }
+
+    /// Paths whose index differs from HEAD's.
+    fn staged_paths(&self) -> BTreeSet<PathBuf> {
+        let mut paths = self.changed_paths();
+        paths.retain(|path| self.index.get(path) != self.head.get(path));
+        paths
     }
 
     /// Paths whose index or disk differs from HEAD's.

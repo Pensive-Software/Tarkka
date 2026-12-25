@@ -8,6 +8,7 @@ mod fake_git;
 mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
+mod incoming;
 pub mod pull_requests;
 pub mod reading;
 pub mod states;
@@ -18,6 +19,7 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
+pub use incoming::{Incoming, LAPTOP, laptop};
 
 use std::{
     path::{Path, PathBuf},
@@ -60,6 +62,8 @@ pub const DELETED_ON_OURS: &str = "src/gui/font_cache.rs";
 pub const LANTERN: ProjectId = ProjectId(2);
 pub const GLYPH_UI: ProjectId = ProjectId(3);
 pub const DOTFILES: ProjectId = ProjectId(4);
+/// Where the sample dotfiles repository is. Merging [`LAPTOP`] into it stops on conflicts.
+pub const DOTFILES_ROOT: &str = "~/dotfiles";
 pub const ZED: ProjectId = ProjectId(5);
 
 /// Six projects with worktrees and branches of every age the palette groups by, read through
@@ -524,9 +528,9 @@ fn repositories() -> Vec<(Repository, SystemTime)> {
             2 * HOUR,
         ),
         repository(
-            "~/dotfiles",
-            vec![worktree("~/dotfiles", "main", 6 * WEEK)],
-            Vec::new(),
+            DOTFILES_ROOT,
+            vec![worktree(DOTFILES_ROOT, "main", 6 * WEEK)],
+            vec![branch(LAPTOP, 7 * WEEK)],
             Vec::new(),
             3 * DAY,
         ),
