@@ -8,14 +8,13 @@ use std::path::Path;
 use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    FileKey, Notice, Notices, ProjectId, Projects, Restore, RunKind, Source,
+    FileKey, Notice, Notices, ProjectId, Projects, RunKind, Source,
     fixtures::{self, DELETED_ON_OURS, DELETED_ON_THEIRS, FailingRead, HARBOR, TARKKA},
-    stash_conflicted,
 };
 use theme::DensityPreset;
 
 use super::{
-    Control, Panel, ProjectView, StashVerb,
+    Control, Panel, ProjectView,
     files_options::{FileIcons, ICONS},
     files_panel::Clicked,
     main_view::{MainView, split::Side},
@@ -83,16 +82,8 @@ fn window_mocks() -> Vec<Mock> {
             framed_on(projects, TARKKA, untouched, window, cx)
         }),
         mock_window::mock("project", "stash_popped_with_conflicts", |window, cx| {
-            framed_on(
-                fixtures::stash_popped_projects(cx),
-                TARKKA,
-                |view, _, cx| {
-                    let control = Control::Stashed(StashVerb::Pop);
-                    view.show_lasting(control, stash_conflicted(Restore::Pop), cx)
-                },
-                window,
-                cx,
-            )
+            let projects = fixtures::stash_popped_projects(cx);
+            framed_on(projects, TARKKA, untouched, window, cx)
         }),
         mock_window::mock("project", "discarded", |window, cx| {
             let projects = fixtures::discarded_projects(|file| file.name() == "palette.rs", cx);

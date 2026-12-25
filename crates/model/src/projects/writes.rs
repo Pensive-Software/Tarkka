@@ -13,7 +13,7 @@ use gpui::{AppContext as _, Context, SharedString, Task};
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
     Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
-    Prompts, Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
+    Prompts, Reconcile, Rope, Severity, Version, conflict::has_markers,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -567,18 +567,6 @@ impl Projects {
         })
     }
 
-    /// Ends the settled conflicts that no merge or rebase left in `worktree`, whose files stay as
-    /// they are.
-    pub fn end_settling(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
-        self.write_work_saying(
-            |()| Says::Nothing,
-            worktree,
-            GitWork::EndSettling,
-            cx,
-            |git, worktree, trust| git.end_settling(worktree, trust),
-        )
-    }
-
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
     /// after its files, unless the changes say Tarkka doesn't offer one.
     pub fn stash(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
@@ -591,28 +579,6 @@ impl Projects {
                 anyhow::bail!("Finish or abort the merge first");
             }
             git.stash(worktree, trust, &message)
-        })
-    }
-
-    /// Brings back the stash at `sha` into `worktree`, dropping it once it's back unless
-    /// `restore` keeps it or it conflicts, which is posted as a warning.
-    pub fn restore_stash(
-        &mut self,
-        worktree: &Path,
-        sha: SharedString,
-        restore: Restore,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Restored>> {
-        let work = match restore {
-            Restore::Pop => GitWork::PopStash,
-            Restore::Apply => GitWork::ApplyStash,
-        };
-        let restored = move |restored: &Restored| match restored {
-            Restored::Clean => Says::Done,
-            Restored::Conflicted => Says::Warning(stash_conflicted(restore)),
-        };
-        self.write_work_saying(restored, worktree, work, cx, move |git, worktree, trust| {
-            git.restore_stash(worktree, trust, &sha, restore)
         })
     }
 
@@ -645,7 +611,7 @@ impl Projects {
 
     /// [`Self::write_work`] that Git can leave unfinished without failing, so what it says is up to
     /// its result.
-    fn write_work_saying<T: Send + 'static>(
+    pub(super) fn write_work_saying<T: Send + 'static>(
         &mut self,
         says: impl FnOnce(&T) -> Says + 'static,
         worktree: &Path,
@@ -731,20 +697,6 @@ fn merge_says(merged: &Merged) -> Says {
     match merged {
         Merged::Done => Says::Done,
         Merged::Conflicted => Says::Nothing,
-    }
-}
-
-/// The warning that a stash came back with conflicts to resolve, and was kept.
-pub fn stash_conflicted(restore: Restore) -> Notice {
-    let title = match restore {
-        Restore::Pop => "Popped with conflicts",
-        Restore::Apply => "Applied with conflicts",
-    };
-    Notice {
-        severity: Severity::Warning,
-        origin: Origin::Git,
-        title: title.into(),
-        detail: Some("Resolve them, then drop the stash. It was kept.".into()),
     }
 }
 

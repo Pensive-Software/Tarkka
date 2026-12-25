@@ -65,8 +65,10 @@ pub(super) enum ScreenEvent {
     /// The user went back to the project, with everything as they left it.
     Left,
     /// Sent once every file is settled and saved. In a rebase this goes on to the next commit, and
-    /// a stash's conflicts just end.
+    /// a stash's conflicts just end, with the stash dropped.
     CommitWanted,
+    /// As [`Self::CommitWanted`], but the stash stays.
+    KeepStashWanted,
     AbortWanted,
 }
 

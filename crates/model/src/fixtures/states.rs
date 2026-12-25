@@ -227,11 +227,13 @@ impl State {
             disk: committed("main\n"),
             ..FakeWorktree::default()
         };
-        let kept = vec![(
-            "other.txt".into(),
-            Some(text("other\n")),
-            Some(text("stashed\n")),
-        )];
+        let stashed = |path: &str, base, disk| SetAside {
+            path: path.into(),
+            base: Some(text(base)),
+            index: Some(text(base)),
+            disk: Some(text(disk)),
+        };
+        let kept = vec![stashed("other.txt", "other\n", "stashed\n")];
         let mut stashes = vec![("Kept", kept)];
         let merging = Some(InProgress::Merge(Merging {
             from: "side".into(),
@@ -300,7 +302,7 @@ impl State {
                 worktree.index.insert("f.txt".into(), text("moved on\n"));
                 worktree.disk.insert("f.txt".into(), text(on_disk));
                 worktree.leave_as_popped();
-                let popped = ("f.txt".into(), Some(text("main\n")), Some(text("popped\n")));
+                let popped = stashed("f.txt", "main\n", "popped\n");
                 stashes.insert(0, ("Conflicting", vec![popped]));
             }
         }

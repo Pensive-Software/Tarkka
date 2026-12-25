@@ -1,7 +1,7 @@
 //! Starts a merge, and finishes or aborts what Git stopped partway through.
 
 use gpui::{Context, SharedString};
-use model::{InProgress, Merged, Projects};
+use model::{InProgress, Merged, Projects, Restore};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::project::Control;
@@ -45,13 +45,14 @@ impl ChangesPanel {
     /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. A merge takes
     /// the message typed here, or else Git's. Without the `box_shows`, as on the conflict screen,
     /// what was typed before the merge is for another commit. Conflicts left by anything else are
-    /// just ended, and committed from here when the user likes.
+    /// just ended, with the stash popped onto them dropped, and committed from here when the user
+    /// likes.
     pub(crate) fn finish(&mut self, box_shows: bool, cx: &mut Context<Self>) {
         let again = move |this: &mut Self, cx: &mut Context<Self>| this.finish(box_shows, cx);
         let merging = match self.trusted_in_progress(again, cx) {
             None => return,
             Some(InProgress::Settling(_)) => {
-                return self.run_git(Control::Commit, Projects::end_settling, |_, (), _| {}, cx);
+                return self.end_settling(Restore::Pop, cx);
             }
             Some(InProgress::Merge(merging)) => merging,
             Some(InProgress::Rebase(_)) => {
@@ -81,6 +82,22 @@ impl ChangesPanel {
                 true => cx.emit(ChangesEvent::UncommittedTaken),
                 false => this.committed(cx),
             },
+            cx,
+        );
+    }
+
+    /// Ends a stash's settled conflicts, and leaves it in the list.
+    pub(crate) fn keep_stash(&mut self, cx: &mut Context<Self>) {
+        if let Some(InProgress::Settling(_)) = self.trusted_in_progress(Self::keep_stash, cx) {
+            self.end_settling(Restore::Apply, cx)
+        }
+    }
+
+    fn end_settling(&mut self, restore: Restore, cx: &mut Context<Self>) {
+        self.run_git(
+            Control::Commit,
+            move |projects, worktree, cx| projects.end_settling(worktree, restore, cx),
+            |_, (), _| {},
             cx,
         );
     }

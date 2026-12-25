@@ -477,6 +477,13 @@ impl Changes {
         self.conflicted_count() == 0
     }
 
+    /// Whether Tarkka offers to bring back a stash: Git would, and no other stash's conflicts are
+    /// being settled. Git forgets those then, and the stash that left them would stay.
+    pub fn offers_stashed(&self) -> bool {
+        let settling = matches!(self.in_progress, Some(InProgress::Settling(_)));
+        self.can_apply_stash() && !settling
+    }
+
     pub fn can_abort_merge(&self) -> bool {
         self.merging().is_some()
     }

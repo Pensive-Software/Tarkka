@@ -9,7 +9,7 @@ use gpui::{AnyView, App, Context, Focusable, Window};
 use mock::Mock;
 use model::{
     ConflictSide, GitBackend as _, Projects, Trust,
-    fixtures::{self, DOTFILES, FakeGit},
+    fixtures::{self, DOTFILES, DOTFILES_ROOT, FakeGit},
 };
 use settings::{Scope, Settings};
 use theme::Theme;
@@ -270,7 +270,8 @@ fn restoring(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let projects = fixtures::merging_projects_after(FakeGit::leave_only_conflicts, cx);
+    let mut projects = fixtures::merging_projects_after(FakeGit::leave_only_conflicts, cx);
+    projects.show_popped(Path::new(DOTFILES_ROOT), "57a5", cx);
     screen_of(projects, ".gitconfig", then, window, cx)
 }
 

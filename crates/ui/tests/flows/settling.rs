@@ -1,14 +1,16 @@
 use std::path::Path;
 
-use gpui::TestAppContext;
+use gpui::{SharedString, TestAppContext};
 use model::{
-    FileChange, Staging,
-    fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR, HARBOR_ROOT},
+    Earlier, FileChange, GitBackend as _, Restore, Staging,
+    Trust::Trusted,
+    fixtures::{CONFLICTED_SAMPLE, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT},
 };
 
 use crate::driver::{App, Key, Window};
 
 const LAYOUT: &str = "src/gui/layout.rs";
+const NOTES: &str = "notes.md";
 
 /// Harbor with conflicts that a stash left, one in layout.rs and two in scale.rs, showing the
 /// Changes panel.
@@ -55,6 +57,80 @@ fn done_ends_a_stashs_conflicts_but_never_on_space(cx: &mut TestAppContext) {
     assert_eq!(changes.uncommitted.len(), settled);
     assert_eq!(changes.commits.len(), commits, "it made a commit");
     assert!(!window.shows("leave-conflicts"));
+}
+
+/// Dotfiles on the Changes panel, with a stash that conflicts with the newest commit, and an older
+/// one. Returns their shas.
+fn stashed(git: &FakeGit) -> [SharedString; 2] {
+    let (root, notes) = (Path::new(DOTFILES_ROOT), Path::new(NOTES));
+    let write = |text: &str| git.write_file(root, notes, text.as_bytes()).unwrap();
+    let commit = |text: &str| {
+        write(text);
+        git.set_staged(root, Trusted, &[notes.into()], true)
+            .unwrap();
+        git.commit(root, Trusted, "Notes").unwrap();
+    };
+    commit("base\n");
+    for stashed in ["older\n", "stashed\n"] {
+        write(stashed);
+        git.stash(root, Trusted, stashed).unwrap();
+    }
+    commit("committed\n");
+    let changes = git.changes(root, Trusted, Earlier::up_to(0), None).unwrap();
+    [0, 1].map(|at| changes.stashes[at].sha.clone())
+}
+
+fn stashes(app: &App) -> Vec<SharedString> {
+    let stashes = app.changes(DOTFILES_ROOT).stashes;
+    stashes.into_iter().map(|stash| stash.sha).collect()
+}
+
+#[gpui::test]
+fn a_pop_that_conflicts_opens_the_screen_which_drops_or_keeps_the_stash(cx: &mut TestAppContext) {
+    for (ending, keeps) in [("next:Done", false), ("button:Keep stash", true)] {
+        let git = FakeGit::default();
+        let [popped, older] = stashed(&git);
+        let mut app = App::on_git(git, cx);
+        let mut window = app.open_changes(DOTFILES);
+        window.click("button:Pop");
+        assert!(window.shows("leave-conflicts"), "the screen didn't open");
+        assert!(!window.shows("button:Keep stash"), "a conflict is left");
+        window.click("accept:answer-0-theirs");
+        window.click("dismiss:answer-0-ours");
+        window.click(ending);
+        assert!(!window.shows("leave-conflicts"));
+        assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+        assert_eq!(app.file(DOTFILES_ROOT, NOTES), "stashed\n");
+        let left = match keeps {
+            true => vec![popped, older],
+            false => vec![older],
+        };
+        assert_eq!(stashes(&app), left);
+    }
+}
+
+/// Tarkka can't tell a stash that was popped in a terminal, or before it last started, from one that
+/// was applied to be kept.
+#[gpui::test]
+fn done_keeps_a_stash_that_was_brought_back_elsewhere(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    let [popped, older] = stashed(&git);
+    git.restore_stash(Path::new(DOTFILES_ROOT), Trusted, &popped, Restore::Pop)
+        .unwrap();
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    assert!(!window.shows("button:Pop"), "Git would refuse another");
+    window.click("in-progress-card:0 of 1 settled");
+    window.click("accept:answer-0-theirs");
+    window.click("dismiss:answer-0-ours");
+    assert!(!window.shows("button:Keep stash"), "it's kept anyway");
+    window.press(Key::Dismiss);
+    assert!(!window.shows("button:Pop"), "it'd end these conflicts");
+    window.click("in-progress-card:All settled");
+    window.click("next:Done");
+    assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
+    assert_eq!(stashes(&app), [popped, older]);
+    assert!(window.shows("button:Pop"));
 }
 
 /// Unlike a merge's, whose commit needs every file.

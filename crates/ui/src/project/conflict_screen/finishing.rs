@@ -55,9 +55,18 @@ impl ConflictScreen {
         self.commit(window, cx);
     }
 
-    /// First saves any files typed in since they settled. When one can't be saved, nothing is
-    /// committed.
     pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_then(ScreenEvent::CommitWanted, window, cx);
+    }
+
+    /// First saves any files typed in since they settled. When one can't be saved, nothing is
+    /// ended.
+    pub(super) fn save_then(
+        &mut self,
+        ending: ScreenEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_commit(cx) {
             return;
         }
@@ -79,7 +88,7 @@ impl ConflictScreen {
             this.update(cx, |this, cx| {
                 this.round.ending = Ending::Not;
                 if saved {
-                    cx.emit(ScreenEvent::CommitWanted);
+                    cx.emit(ending);
                 }
                 cx.notify();
             })
