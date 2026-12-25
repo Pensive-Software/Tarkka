@@ -177,8 +177,6 @@ pub(crate) struct ReadingView {
     put_away: Option<FocusHandle>,
     /// Set when `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
-    /// Where to scroll once the page is laid out.
-    pending: Option<Pixels>,
     /// The file to go to once it's on the page and laid out.
     wanted: Option<Wanted>,
     /// The row to keep at the top and how far past it the page is, once a file above it has other
@@ -260,7 +258,6 @@ impl ReadingView {
             following: false,
             put_away: None,
             pinned: true,
-            pending: None,
             wanted: None,
             held: None,
             scroll: SmoothScroll::new(),
@@ -387,11 +384,8 @@ impl Render for ReadingView {
         self.measure_writing(window, cx);
         self.measure(window, cx);
         if self.scroll_ready() {
-            if let Some(scroll) = self.pending.take() {
-                self.scroll.jump_to(-scroll);
-            }
             self.go_to_wanted(window, cx);
-        } else if self.measured.is_some() && (self.pending.is_some() || self.wanted.is_some()) {
+        } else if self.measured.is_some() && self.wanted.is_some() {
             draw_again(window);
         }
         self.track(window, cx);

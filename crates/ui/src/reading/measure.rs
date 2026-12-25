@@ -155,9 +155,7 @@ impl ReadingView {
         });
         self.geometry = Geometry::new(heights);
         self.measured = Some(measured);
-        if let Some((row, past)) = at_top
-            && self.pending.is_none()
-        {
+        if let Some((row, past)) = at_top {
             let scroll = self.geometry.top(row) + past;
             if scroll != self.scroll_top() {
                 self.scroll.stop();
