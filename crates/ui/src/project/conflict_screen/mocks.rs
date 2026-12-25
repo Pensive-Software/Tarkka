@@ -2,7 +2,7 @@
 //! conflicts in one file, one in another, and a file laptop deleted.
 
 use components::Answer;
-use gpui::{AnyView, App, Context, Window};
+use gpui::{AnyView, App, Context, Focusable, Window};
 use mock::Mock;
 use model::{
     ConflictSide,
@@ -27,6 +27,21 @@ impl ConflictScreen {
         }
     }
 
+    /// Types `text` in the empty result of the shown file's `conflict`th conflict, as clicking there
+    /// first does.
+    fn type_in_result(
+        &mut self,
+        conflict: usize,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self.editor().cloned() {
+            window.focus(&editor.focus_handle(cx), cx);
+            editor.update(cx, |editor, cx| editor.type_in_result(conflict, text, cx));
+        }
+    }
+
     /// Accepts both sides of every conflict, but for the file theirs deletes, which it deletes.
     fn settle_all(&mut self, cx: &mut Context<Self>) {
         let editors: Vec<_> = self.files.iter().map(|file| file.editor.clone()).collect();
@@ -48,47 +63,60 @@ impl ConflictScreen {
 pub(in crate::project) fn mocks() -> Vec<Mock> {
     vec![
         mock_window::mock("conflict_screen", "opened", |window, cx| {
-            on_screen(".gitconfig", |_, _| {}, window, cx)
+            on_screen(".gitconfig", |_, _, _| {}, window, cx)
         }),
         // The first conflict answered with theirs, the next one waiting for ours.
         mock_window::mock("conflict_screen", "partway", |window, cx| {
-            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+            let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
                 screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
                 screen.answer(0, ConflictSide::Ours, Answer::Dismissed, cx);
                 screen.answer(1, ConflictSide::Theirs, Answer::Accepted, cx);
             };
             on_screen(".gitconfig", answer, window, cx)
         }),
+        // Text of the user's own in the first conflict's result, which answers neither side. While
+        // the result has the keyboard, the steps' keys are closed up.
+        mock_window::mock("conflict_screen", "typing_a_result", |window, cx| {
+            let typing = |screen: &mut ConflictScreen, window: &mut Window, cx: &mut Context<_>| {
+                screen.type_in_result(0, "    email = sam@doe.example", window, cx);
+            };
+            on_screen(".gitconfig", typing, window, cx)
+        }),
         // Its last answer settles the file, which marks the step to the next one.
         mock_window::mock("conflict_screen", "settled_light", |window, cx| {
             cx.set_global(Theme::tarkka_light());
-            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+            let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
                 screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
                 screen.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
             };
             on_screen(".tmux.conf", answer, window, cx)
         }),
         mock_window::mock("conflict_screen", "deleted_on_theirs", |window, cx| {
-            on_screen(".wezterm.lua", |_, _| {}, window, cx)
+            on_screen(".wezterm.lua", |_, _, _| {}, window, cx)
         }),
         mock_window::mock("conflict_screen", "deletes_the_file", |window, cx| {
-            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+            let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
                 screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
             };
             on_screen(".wezterm.lua", answer, window, cx)
         }),
         mock_window::mock("conflict_screen", "keeps_the_file", |window, cx| {
-            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+            let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
                 screen.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
             };
             on_screen(".wezterm.lua", answer, window, cx)
         }),
         // Every file settled, so the last step commits the merge.
         mock_window::mock("conflict_screen", "ready_to_commit", |window, cx| {
-            on_screen(".gitconfig", |screen, cx| screen.settle_all(cx), window, cx)
+            on_screen(
+                ".gitconfig",
+                |screen, _, cx| screen.settle_all(cx),
+                window,
+                cx,
+            )
         }),
         mock_window::mock("conflict_screen", "abort_armed", |window, cx| {
-            let arm = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+            let arm = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
                 screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
                 screen.arm_abort(cx);
             };
@@ -100,7 +128,7 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
 /// The screen of laptop's merge into main, on the file at `path`, once `then` has been done there.
 fn on_screen(
     path: &'static str,
-    then: fn(&mut ConflictScreen, &mut Context<ConflictScreen>),
+    then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -108,11 +136,11 @@ fn on_screen(
         view.resolve_conflicts(Some(path.into()), window, cx);
         let screen = view.conflict_screen().expect("the merge stopped").clone();
         let mut done = false;
-        cx.observe(&screen, move |_, screen, cx| {
+        cx.observe_in(&screen, window, move |_, screen, window, cx| {
             let read = screen.read(cx).files.iter().all(ConflictFile::is_read);
             if read && !done {
                 done = true;
-                screen.update(cx, then);
+                screen.update(cx, |screen, cx| then(screen, window, cx));
             }
         })
         .detach();

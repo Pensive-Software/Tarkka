@@ -219,12 +219,18 @@ impl Editor {
     }
 
     /// Applies `edits` as one undo step, and keeps the selection on the text it was on. Does
-    /// nothing in a read-only document.
+    /// nothing in a read-only document, or where one would change a conflict's line that doesn't
+    /// show.
     fn edit_lines(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else {
             return;
         };
-        if edits.is_empty() || !self.editable(cx) {
+        let text = document.read(cx).text();
+        let reaches = |(range, _): &Edit| {
+            let line = text.byte_to_line(range.start);
+            self.conflicts.blank_on(line).is_some() || self.hides(line, cx)
+        };
+        if edits.is_empty() || !self.editable(cx) || edits.iter().any(reaches) {
             return;
         }
         self.clear_hover(cx);

@@ -3,8 +3,8 @@ use SideCell::{Conflict as InConflict, Gap, Line};
 use super::*;
 use crate::editor::{
     conflicts::{
-        Conflicts,
-        tests::{found, settle},
+        Conflicts, Shown,
+        tests::{found, settle, type_over},
     },
     side_lines::Sided,
 };
@@ -111,6 +111,24 @@ fn a_settled_conflict_keeps_its_sides_beside_what_it_left() {
             "- 5 -"
         ]
     );
+}
+
+#[test]
+fn own_text_starts_the_band_and_keeps_the_lines_beside_it() {
+    use components::Answer::Accepted;
+    use model::ConflictSide::Ours;
+
+    let (ours, theirs) = ("a\nours\nb", "a\ntheirs\nb");
+    let merged = "a\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\nb";
+    let (mut conflicts, mut text) = found(merged);
+    type_over(&mut conflicts, &mut text, 0, "mine");
+    let rows = shown(ours, &conflicts, &text, theirs);
+    assert_eq!(rows, ["1 1 1", "bar 0", "[2=3] 2 [2=5]", "3 8 3"]);
+    // Ours goes under it, on a row of its own though no side has one there.
+    conflicts.give(0, Ours, Some(Accepted), &text);
+    conflicts.find(Some(&text), Shown::Sides);
+    let rows = shown(ours, &conflicts, &text, theirs);
+    assert_eq!(rows, ["1 1 1", "bar 0", "[2=3] 2 [2=5]", "- [] -", "3 8 3"]);
 }
 
 #[test]

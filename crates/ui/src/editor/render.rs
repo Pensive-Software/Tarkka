@@ -108,7 +108,8 @@ impl Editor {
             };
         // A line of the text, which the cursor can sit on.
         let text_line = |line: usize, kind, style: TextStyle| {
-            let (start, text) = movement::line(document.text(), line);
+            let (start, text) = self.shown_line(document.text(), line);
+            let number = self.conflicts.blank_on(line).is_none().then_some(line + 1);
             let end = start + text.len();
             let selected = &self.selection.range;
             let selection = (selected.start <= end
@@ -140,7 +141,7 @@ impl Editor {
                 scroll_x: self.scroll_x,
                 wrap: self.wrap_indent(),
             };
-            let row = DiffRow::new(kind, Some(line + 1), element)
+            let row = DiffRow::new(kind, number, element)
                 .caret(cursor.is_some())
                 .narrow(panes)
                 .marks(self.marks_rows());
@@ -441,10 +442,10 @@ pub(super) fn hints(
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_wrap(cx);
         self.follow_empty_result(cx);
-        let heads = self.render_pane_heads(cx);
+        let heads = self.render_pane_heads(window, cx);
         // Lines record where they're painted this frame.
         self.layouts.borrow_mut().clear();
         let theme = cx.theme();

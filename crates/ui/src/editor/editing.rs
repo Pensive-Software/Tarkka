@@ -9,9 +9,10 @@ use model::Document;
 use super::{
     Editor,
     keys::{Newline, Redo, Undo},
+    own_text::line_ending,
     saving::AUTO_SAVE_DELAY,
 };
-use crate::text_editing::{Selection, TextEditing, movement};
+use crate::text_editing::{Selection, TextEditing};
 
 /// How many times `document`'s text has changed, undoing and redoing included.
 pub(super) fn revision(document: &Document) -> usize {
@@ -29,7 +30,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let range = self.selection.replaced(range);
-        if self.editable(cx) && !self.reaches_marker(&range, cx) {
+        if self.editable(cx)
+            && !self.reaches_marker(&range, cx)
+            && !self.edit_own_text(&range, text, cx)
+        {
             self.edit(range, text, cx);
         }
     }
@@ -84,13 +88,9 @@ impl Editor {
             return;
         };
         let index = text.byte_to_line(self.selection.range.start);
-        let (_, line) = movement::line(text, index);
+        let (_, line) = self.shown_line(text, index);
         let indent = &line[..line.len() - line.trim_start().len()];
-        let ending = if text.line(index).to_string().ends_with("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
+        let ending = line_ending(text, index);
         self.insert(None, &format!("{ending}{indent}"), cx);
     }
 

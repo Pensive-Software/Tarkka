@@ -30,6 +30,14 @@ impl Editor {
         self.insert(Some(offset..offset), text, cx);
     }
 
+    /// Types `text` in the empty result of the `conflict`th conflict.
+    pub fn type_in_result(&mut self, conflict: usize, text: &str, cx: &mut Context<Self>) {
+        let line = self.conflicts.framed()[conflict].lines.start;
+        if let Some(offset) = self.text(cx).map(|it| it.line_to_byte(line)) {
+            self.type_at(offset, text, cx);
+        }
+    }
+
     /// Opens the find field on `query`, as typing it there does.
     fn find_text(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_find(&OpenFind, window, cx);

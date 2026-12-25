@@ -107,10 +107,13 @@ impl ConflictScreen {
         cx.emit(ScreenEvent::AbortWanted);
     }
 
-    /// Whether aborting loses an answer given here, now or before a restart.
+    /// Whether aborting loses an answer given here, now or before a restart, or text typed into
+    /// a conflict's result.
     pub(super) fn has_answers(&self, cx: &Context<Self>) -> bool {
-        let settled = |file: &ConflictFile| file.is_settled(&self.worktree, cx);
-        !self.given.is_empty() || self.files.iter().any(settled)
+        let worked_on = |file: &ConflictFile| {
+            file.is_settled(&self.worktree, cx) || file.editor.read(cx).has_own_text()
+        };
+        !self.given.is_empty() || self.files.iter().any(worked_on)
     }
 
     /// Lets go of the answers that weren't saved once an abort put the files back, so they never
