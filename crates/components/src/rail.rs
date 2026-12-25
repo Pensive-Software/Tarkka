@@ -184,6 +184,7 @@ impl RenderOnce for RailButton {
                     .or_else(|| tooltip.map(IntoElement::into_any_element))
                     .map(|tooltip| {
                         div()
+                            .debug_selector(|| format!("rail-tooltip:{name}"))
                             .absolute()
                             .top_0()
                             .bottom_0()

@@ -34,7 +34,6 @@ pub(crate) struct PanelRail {
     /// How wide its edge was dragged, before it's kept within the window.
     panel_width: Dp,
     hovered: Option<usize>,
-    gear_hovered: bool,
     _noticed: Subscription,
 }
 
@@ -58,7 +57,6 @@ impl PanelRail {
             panel: Panel::VARIANTS[0],
             panel_width: PANEL,
             hovered: None,
-            gear_hovered: false,
         }
     }
 
@@ -107,13 +105,7 @@ impl PanelRail {
         Rail::new(items, self.panel.index())
             .hovered(self.hovered)
             .notice(notice)
-            .tools([rail_gear(
-                false,
-                false,
-                self.gear_hovered,
-                |rail: &mut Self, hovered| rail.gear_hovered = hovered,
-                cx,
-            )])
+            .tools([rail_gear(false, false, cx)])
             .on_select(view_callback_with(cx, |_: &mut Self, index, _, cx| {
                 cx.emit(RailEvent::PanelPicked(Panel::VARIANTS[index]))
             }))
