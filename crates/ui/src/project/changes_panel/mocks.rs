@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    FileKey, GitBackend as _, Notice, Operation, Origin, ProjectId, Projects, Source, Trust,
+    Changes, FileKey, GitBackend as _, InProgress, Notice, Operation, Origin, ProjectId, Projects,
+    Source, Trust,
     fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
@@ -223,6 +224,17 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         mock("merge_settled", |window, cx| {
             let settled = fixtures::merge_settled_projects(cx);
             panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // A merge asked not to commit, which stopped on no conflict.
+        mock("merge_ready", |window, cx| {
+            let ready = fixtures::in_progress_projects(|_| fixtures::merging_master(vec![]), cx);
+            panel(ready, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // A rebase stopped to edit a commit.
+        mock("rebase_ready", |window, cx| {
+            let rebasing = |_: &Changes| InProgress::Rebase(fixtures::rebasing());
+            let ready = fixtures::in_progress_projects(rebasing, cx);
+            panel(ready, TARKKA, PANEL, |_, _, _| {}, window, cx)
         }),
         // The pointer on a file that work-setup brought in, over one of the user's own, staged.
         mock("part_of_the_merge", |window, cx| {

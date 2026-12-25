@@ -208,7 +208,7 @@ fn a_file_the_commit_brought_in_stays_staged(cx: &mut TestAppContext) {
     window.click(&format!("ring:uncommitted-{brought_in}-ring"));
     assert_eq!(staging(brought_in), Staging::Staged);
 
-    window.click("conflict-card:0 of 1 settled");
+    window.click("in-progress-card:0 of 1 settled");
     settle(&mut window);
     window.press(Key::Dismiss);
     window.click("ring:stage-all");
@@ -226,8 +226,8 @@ fn the_card_says_which_commit_and_opens_the_screen(cx: &mut TestAppContext) {
         .unwrap();
     let mut app = App::on_git(git, cx);
     let mut window = app.open_changes(DOTFILES);
-    assert!(window.shows("conflict-card-line:Commit 1 of 3"));
-    window.click("conflict-card:0 of 1 settled");
+    assert!(window.shows("in-progress-card-line:Commit 1 of 3"));
+    window.click("in-progress-card:0 of 1 settled");
     assert!(at_commit(&mut window, 1, 3));
     let changes = app.changes(DOTFILES_ROOT);
     assert!(changes.uncommitted.iter().any(FileChange::is_conflicted));

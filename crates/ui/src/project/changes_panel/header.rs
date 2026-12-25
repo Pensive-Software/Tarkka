@@ -1,19 +1,15 @@
-//! The panel's header: how far the branch is from its base, the buttons that sync or abort, and the
-//! strip that says what's left to finish.
+//! The panel's header: how far the branch is from its base, and the buttons that sync or abort.
 
 use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
-    Opened, Tone, text_tooltip,
+    Opened, Tone,
 };
-use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*};
 use model::{Changes, InProgress, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
-use crate::{
-    project::{Control, wording::Wording},
-    view_callback, view_callback_with,
-};
+use crate::{project::Control, view_callback, view_callback_with};
 
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
 
@@ -221,69 +217,4 @@ impl ChangesPanel {
             cx,
         );
     }
-}
-
-/// For a merge or a rebase that stopped on no conflict, such as a merge asked not to commit. The
-/// name gets its own line, since a remote branch's is often long.
-pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (colors, density) = (&theme.colors, cx.density());
-    let wording = Wording::of(unfinished);
-    let stopped = (wording.stopped).map(|[place, title]| format!("{place} · {title}"));
-    let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
-    let faded = |text: SharedString| FadeText::new(text, |colors| colors.surface_raised);
-    div()
-        .flex()
-        .flex_col()
-        .flex_none()
-        .gap_0p5()
-        .mx_2()
-        .mt_2()
-        .px_2()
-        .py_1p5()
-        .rounded(density.radius_md)
-        .border_1()
-        .border_color(colors.warning_outline)
-        .bg(colors.surface_raised)
-        .typeset(density.small)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_color(colors.diff_modified)
-                .child(
-                    Icon::new(wording.icon)
-                        .size(IconSize::Small)
-                        .color(colors.diff_modified),
-                )
-                .child(wording.doing)
-                .child(
-                    div()
-                        .id("left-to-finish")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .ml_auto()
-                        .flex_none()
-                        .text_color(colors.text_faint)
-                        .tooltip(text_tooltip(wording.ready.into()))
-                        .child(
-                            Icon::new(IconName::Check)
-                                .size(IconSize::Small)
-                                .color(colors.text_faint),
-                        ),
-                ),
-        )
-        .child(
-            under_the_name()
-                .font_family(theme.fonts.code.clone())
-                .text_color(colors.text_strong)
-                .child(faded(wording.name)),
-        )
-        .children(stopped.map(|stopped| {
-            under_the_name()
-                .text_color(colors.text_faint)
-                .child(faded(stopped.into()))
-        }))
 }

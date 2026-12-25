@@ -3,13 +3,13 @@
 
 mod amend;
 mod commit_box;
-mod conflict_card;
 mod controls;
 mod description;
 mod discarded;
 mod files;
 mod header;
 mod in_progress;
+mod in_progress_card;
 mod menu;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
@@ -234,14 +234,10 @@ impl Render for ChangesPanel {
             .border_color(colors.border_subtle)
             .bg(colors.surface_panel)
             .child(self.header(&changes, cx))
-            .children(changes.in_progress.as_ref().map(|unfinished| {
-                match unfinished.conflicted().is_empty() {
-                    true => header::unfinished_strip(unfinished, cx).into_any_element(),
-                    false => self
-                        .conflict_card(unfinished, &changes, cx)
-                        .into_any_element(),
-                }
-            }))
+            .children(
+                (changes.in_progress.as_ref())
+                    .map(|in_progress| self.in_progress_card(in_progress, &changes, cx)),
+            )
             .child(
                 div()
                     .relative()
