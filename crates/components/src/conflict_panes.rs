@@ -11,7 +11,7 @@ use theme::{ActiveTheme, HAIRLINE, dp};
 
 use crate::{
     Animate, Answer, AnswerButtons, ConflictEdge, DiffRow, LineKind, SideName,
-    conflict_row::answer_bar,
+    conflict_row::{answer_bar, current_mark},
 };
 
 /// Which of the side panes something is in.
@@ -93,6 +93,7 @@ pub struct PaneRow {
     bottom: [Option<ConflictEdge>; 3],
     crossing: Option<Crossing>,
     awaits: bool,
+    current: bool,
 }
 
 impl PaneRow {
@@ -110,6 +111,7 @@ impl PaneRow {
             bottom: [None, None, None],
             crossing: None,
             awaits: false,
+            current: false,
         }
     }
 
@@ -140,6 +142,12 @@ impl PaneRow {
             up,
             line: line.into_any_element(),
         });
+        self
+    }
+
+    /// Marks the row as part of the conflict a step went to.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
         self
     }
 
@@ -207,6 +215,9 @@ impl RenderOnce for PaneRow {
             .flex()
             .w_full()
             .children(panes)
+            .when(self.current, |row| {
+                row.child(current_mark(cx).absolute().top_0().left_0())
+            })
             .children(crossing)
     }
 }

@@ -71,7 +71,7 @@ impl Editor {
         };
         let state = self.panes.closed.clone();
         let panes = ClosedPanes::new(self.list.clone(), state, conflicts.collect(), cell);
-        Some(panes.opening(opening))
+        Some(panes.current(self.conflicts.current()).opening(opening))
     }
 
     /// What the `index`th row has in a pane, by where the pane is from the left. None where it has

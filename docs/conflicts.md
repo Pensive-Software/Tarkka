@@ -12,3 +12,14 @@ A file is settled when Git's index says so. Tarkka never works that out from wha
 Git keeps the sides of a settled file until the next merge starts. `Merging::conflicted` uses them to list every file the merge stopped on, so a settled file stays on that list even when it ends up as the branch had it and nothing about it is uncommitted. `GitBackend::reopen_conflict` puts them back, which makes the file conflicted again and leaves its text on disk alone.
 
 That record outlives the merge commit, so it only means something while a merge is in progress.
+
+## The conflict screen
+
+`project/conflict_screen` in `ui` shows the files a merge stopped on, in place of the whole window. The card in Changes opens it, and so does picking one of those files there. Esc goes back, and the screen keeps what was answered until the merge ends.
+
+- **A conflict is answered once both of its sides are.** Each side is accepted or dismissed, so leaving one out is always a choice someone made.
+- **Nothing moves on by itself.** The next step gets a green border once its file has nothing left to answer, and waits to be taken. Space takes it and Shift Space goes back.
+- **A step finishes its file before it leaves it.** From an answered conflict it goes to one left in the same file, even one above. A conflict that isn't answered can be skipped, and comes round again.
+- **Keys mean text while the result has the keyboard.** Space types a space there. Esc hands the keys back to the steps, and a second Esc leaves.
+
+Rebases, stashes and cherry-picks still settle their conflicts in the editor.

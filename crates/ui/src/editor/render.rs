@@ -522,7 +522,8 @@ impl Render for Editor {
                             };
                             editor.read(cx).render_row(index, &rows, window, cx)
                         })
-                        .size_full(),
+                        .size_full()
+                        .pb(self.room_below),
                     )
                     .children(closed_panes),
             )

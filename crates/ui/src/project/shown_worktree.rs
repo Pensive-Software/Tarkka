@@ -12,7 +12,7 @@ use settings::Scope;
 use super::trust_wanted::TrustWanted;
 
 #[derive(Clone)]
-pub(super) struct ShownWorktree {
+pub(crate) struct ShownWorktree {
     pub projects: Entity<Projects>,
     pub project: ProjectId,
     /// The project's main worktree or a linked one.

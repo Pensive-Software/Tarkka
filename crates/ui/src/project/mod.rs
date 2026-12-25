@@ -5,6 +5,7 @@ pub(crate) mod background_fetch;
 pub(crate) mod base_branch;
 mod changes_panel;
 mod closed_terminals;
+mod conflict_screen;
 mod discard;
 pub(crate) mod files_options;
 mod files_panel;
@@ -12,6 +13,7 @@ mod main_view;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod rail;
+mod resolving;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod trust_wanted;
@@ -34,11 +36,12 @@ use self::{
     files_panel::{FilesEvent, FilesPanel, new_file::NewFile},
     main_view::MainViewEvent,
     rail::{PanelRail, RailEvent},
+    resolving::Resolving,
     shown_worktree::ShownWorktree,
 };
 use crate::{
     control_notice::ControlNotice,
-    editor::{ConflictStep, Mode},
+    editor::{ConflictStep, Editor, Mode},
     key_binding,
     rail_gear::GearClicked,
 };
@@ -61,6 +64,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("escape", Disarm, Some(CONTEXT), cx),
     ]);
     files_panel::new_file::bind_keys(cx);
+    conflict_screen::bind_keys(cx);
 }
 
 /// How the Changes panel lays out files, for the uncommitted work and any commit that's open.
@@ -171,8 +175,9 @@ pub struct ProjectView {
     rail: Entity<PanelRail>,
     /// The page in place of the main view while Pull requests shows, once there are any.
     pull_requests: Option<AnyView>,
+    resolving: Option<Resolving>,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl ProjectView {
@@ -205,7 +210,7 @@ impl ProjectView {
                 })
                 .detach();
         }
-        let changes_happened = cx.subscribe(&changes_panel, Self::follow_changes_panel);
+        let changes_happened = cx.subscribe_in(&changes_panel, window, Self::follow_changes_panel);
         let files_happened = cx.subscribe_in(&files_panel, window, Self::follow_files_panel);
         let main_view_happened = cx.subscribe(&main_view, Self::follow_main_view);
         let changes_trust = cx.subscribe(&changes_panel, |_, _, wanted: &TrustWanted, cx| {
@@ -226,6 +231,7 @@ impl ProjectView {
                 new_window: gear.new_window,
             })
         });
+        let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_merge(cx));
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -250,6 +256,7 @@ impl ProjectView {
             main_view,
             rail,
             pull_requests: None,
+            resolving: None,
             focus_handle,
             _subscriptions: [
                 refocused,
@@ -260,6 +267,7 @@ impl ProjectView {
                 main_view_trust,
                 rail_picked,
                 gear_clicked,
+                merge_ended,
             ],
         };
         view.show_panel(Panel::VARIANTS[0], cx);
@@ -379,6 +387,7 @@ impl ProjectView {
 
     /// Shows `panel` beside the rail, or answers with a notice for one with nothing in it yet.
     pub fn show_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.leave_conflicts(cx);
         match panel {
             Panel::Changes | Panel::Files => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
@@ -431,11 +440,21 @@ impl ProjectView {
     /// Follows what happened in the Changes panel in the main view.
     fn follow_changes_panel(
         &mut self,
-        _: Entity<ChangesPanel>,
+        _: &Entity<ChangesPanel>,
         event: &ChangesEvent,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
+            ChangesEvent::ResolvePicked => self.resolve_conflicts(None, window, cx),
+            ChangesEvent::Picked { key, .. }
+                if key.source == Source::Uncommitted && self.merge_stopped_on(&key.path, cx) =>
+            {
+                self.resolve_conflicts(Some(key.path.clone()), window, cx)
+            }
+            ChangesEvent::MarkersLeft(path) if self.merge_stopped_on(path, cx) => {
+                self.resolve_conflicts(Some(path.clone()), window, cx)
+            }
             ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
                 main_view.show_change(key.clone(), *symbol, cx)
             }),
@@ -495,6 +514,7 @@ impl ProjectView {
     ) {
         match event {
             MainViewEvent::Picked(key) => {
+                self.leave_conflicts(cx);
                 if key.source == Source::Uncommitted {
                     (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
                 }
@@ -557,7 +577,27 @@ impl ProjectView {
     /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
     /// as the palette's `line:` does.
     pub(crate) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        (self.main_view).update(cx, |main_view, cx| main_view.go_to_line(line, window, cx));
+        match self.conflict_screen().cloned() {
+            Some(screen) => screen.update(cx, |screen, cx| screen.go_to_line(line, window, cx)),
+            None => {
+                (self.main_view).update(cx, |main_view, cx| main_view.go_to_line(line, window, cx))
+            }
+        }
+    }
+
+    /// The editor that shows, on the conflict screen or in the main view.
+    pub(crate) fn shown_editor<'a>(&'a self, cx: &'a App) -> &'a Entity<Editor> {
+        let screen = self.conflict_screen();
+        let editor = screen.and_then(|screen| screen.read(cx).editor());
+        editor.unwrap_or_else(|| self.main_view.read(cx).editor())
+    }
+
+    /// The path of the uncommitted file that shows, on the conflict screen or in the main view.
+    pub(crate) fn shown_uncommitted(&self, cx: &App) -> Option<PathBuf> {
+        match self.conflict_screen() {
+            Some(screen) => screen.read(cx).shown_path().map(Path::to_path_buf),
+            None => self.main_view.read(cx).shown_uncommitted(cx),
+        }
     }
 }
 
@@ -579,13 +619,26 @@ fn show_notice(
 }
 
 impl Focusable for ProjectView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.conflict_screen() {
+            Some(screen) => screen.focus_handle(cx),
+            None => self.focus_handle.clone(),
+        }
     }
 }
 
 impl Render for ProjectView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(screen) = self.conflict_screen().cloned() {
+            // None of the project's controls are drawn to claim, or to take keys.
+            self.release_claims(cx);
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(screen)
+                .into_any_element();
+        }
         div()
             .id("project")
             .key_context(CONTEXT)
@@ -610,6 +663,7 @@ impl Render for ProjectView {
                 _ => self.main_view.clone().into(),
             })
             .children(self.closed_terminals(cx))
+            .into_any_element()
     }
 }
 

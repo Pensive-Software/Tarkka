@@ -75,6 +75,7 @@ pub struct ClosedPanes {
     list: ListState,
     state: ClosedPanesState,
     conflicts: Vec<ClosedConflict>,
+    current: Option<usize>,
     cell: Cell,
     opening: Option<Opening>,
 }
@@ -96,9 +97,16 @@ impl ClosedPanes {
             list,
             state,
             conflicts,
+            current: None,
             cell: Rc::new(cell),
             opening: None,
         }
+    }
+
+    /// Which conflict to mark as the one a step went to.
+    pub fn current(mut self, current: Option<usize>) -> Self {
+        self.current = current;
+        self
     }
 
     pub fn opening(mut self, opening: Option<Opening>) -> Self {
@@ -200,6 +208,7 @@ impl Columns {
             list,
             state,
             conflicts,
+            current,
             cell,
             ..
         } = &self.0;
@@ -220,7 +229,7 @@ impl Columns {
         shield_sides(&layout, bounds.size.height, &mut drawing);
         made.place(&walks, &layout, moving.as_ref(), &mut drawing);
         divide(&walks, &layout, &mut drawing);
-        let results = frame_conflicts(&walks, &layout, &mut drawing);
+        let results = frame_conflicts(&walks, &layout, *current, &mut drawing);
         if let Some(moving) = moving {
             moving.place(&walks, &layout, &mut drawing);
         }

@@ -260,6 +260,18 @@ pub fn rebasing_projects(cx: &mut App) -> Projects {
     projects
 }
 
+/// The same projects with [`LAPTOP`] merging into the dotfiles' main, stopped on its conflicts.
+pub fn merging_projects(cx: &mut App) -> Projects {
+    let root = Path::new(DOTFILES_ROOT);
+    let git = FakeGit::default();
+    git.merge(root, Trust::Trusted, LAPTOP)
+        .expect("nothing is staged there");
+    let changes = all_changes(&git, root);
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_changes(root, Load::Ready(changes), cx);
+    projects
+}
+
 /// The same projects with tarkka's detached worktree read. It has the main worktree's changes,
 /// partway through merging master when `merging` is set.
 pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
