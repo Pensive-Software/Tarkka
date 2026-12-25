@@ -8,7 +8,7 @@ use model::{
 
 use super::*;
 use crate::{
-    reading::{retry::Retry, tests::read_again},
+    reading::{comments::Status, retry::Retry, tests::read_again},
     test_support::{click, init, px, run_frames, secondary},
 };
 
@@ -413,7 +413,7 @@ fn page_keys_go_the_right_way_in_the_smallest_window_at_200_percent(cx: &mut Tes
     cx.simulate_resize(size(px(65.), px(160.)));
     for list_open in [false, true] {
         if list_open {
-            view.update(cx, |view, cx| view.open_comments(false, cx));
+            view.update(cx, |view, cx| view.open_comments(Status::Unsent, cx));
         }
         let mut scrolled_after = |key: &str| {
             cx.simulate_keystrokes(key);

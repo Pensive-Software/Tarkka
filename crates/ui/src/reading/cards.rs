@@ -8,7 +8,7 @@ use model::DiffLine;
 
 use super::{
     ReadingView,
-    comments::{Coloring, Comment, CommentId},
+    comments::{Coloring, Comment, CommentId, Status},
     dropped::What,
     lines::RowKind,
     measure::Measured,
@@ -177,8 +177,8 @@ impl ReadingView {
                 cx,
                 move |this: &mut Self, part, _, cx| this.turn_part(id, part, cx),
             ));
-        Some(match comment.unsent {
-            true => card
+        Some(match comment.status {
+            Status::Unsent => card
                 .changeable(
                     view_callback(cx, move |this: &mut Self, window, cx| {
                         this.edit_comment(id, window, cx)
@@ -188,7 +188,7 @@ impl ReadingView {
                     }),
                 )
                 .when(self.subject.number().is_some(), CommentCard::not_sent),
-            false => card.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+            Status::OnForge => card.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.toggle_thread(id, cx)
             })),
         })

@@ -6,7 +6,10 @@ use components::{
 use gpui::{AnyElement, Context, Div, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, HAIRLINE, Shadow, Typeset, dp};
 
-use super::{super::ReadingView, Copying};
+use super::{
+    super::{ReadingView, comments::Status},
+    Copying,
+};
 use crate::{view_callback, view_callback_with};
 
 const WIDTH: Dp = dp(560.);
@@ -109,17 +112,17 @@ impl ReadingView {
             Some(number) => {
                 let sent = self.comments.unresolved().count();
                 let options = [format!("Not sent {unsent}"), format!("On #{number} {sent}")];
-                SegmentedControl::new(
-                    "whose-comments",
-                    options,
-                    usize::from(self.comment_list.sent),
-                )
-                .compact()
-                .on_select(view_callback_with(cx, |this: &mut Self, which, _, cx| {
-                    this.comment_list.person = None;
-                    this.open_comments(which == 1, cx);
-                }))
-                .into_any_element()
+                SegmentedControl::new("whose-comments", options, self.comment_list.lists as usize)
+                    .compact()
+                    .on_select(view_callback_with(cx, |this: &mut Self, which, _, cx| {
+                        this.comment_list.person = None;
+                        let status = match which {
+                            0 => Status::Unsent,
+                            _ => Status::OnForge,
+                        };
+                        this.open_comments(status, cx);
+                    }))
+                    .into_any_element()
             }
             None => div()
                 .text_color(colors.text_strong)

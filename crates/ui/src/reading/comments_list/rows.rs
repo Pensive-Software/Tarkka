@@ -12,7 +12,7 @@ use theme::{Density, dp};
 use super::{
     super::{
         ReadingView,
-        comments::{Comment, CommentId},
+        comments::{Comment, CommentId, Status},
         geometry::Geometry,
         noted_bounds,
         snippet::numbers,
@@ -233,7 +233,7 @@ impl ReadingView {
         };
         let width = self.comments_width(window)?;
         let row = CommentRow::new(("listed-comment", id), comment.said(), place, width)
-            .named(!comment.unsent)
+            .named(comment.status == Status::OnForge)
             .included(comment.included)
             .stripe(stripe)
             .on_turn(view_callback_with(

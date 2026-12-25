@@ -14,7 +14,10 @@ use theme::DensityPreset;
 
 use super::{
     AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendComments, ShowKeys, StepBack,
-    StepForward, Subject, WriteComment, comments::CommentId, lines::RowKind, loading::Loading,
+    StepForward, Subject, WriteComment,
+    comments::{CommentId, Status},
+    lines::RowKind,
+    loading::Loading,
     retry::Retry,
 };
 use crate::mock_window;
@@ -88,7 +91,7 @@ impl ReadingView {
             step(view, 1, window, cx);
             comment(view, 1, "Keep these in one place.", window, cx);
             view.add_comment(&AddComment, window, cx);
-            view.open_comments(false, cx);
+            view.open_comments(Status::Unsent, cx);
             step(view, 1, window, cx);
         };
         once_laid_out(cx.entity(), then, window);
@@ -317,7 +320,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "comments", |window, cx| {
             everyday(
                 |view, window, cx| {
-                    view.open_comments(true, cx);
+                    view.open_comments(Status::OnForge, cx);
                     step(view, 1, window, cx);
                 },
                 window,
@@ -327,7 +330,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::fixed("reading", "comments_resolved", |window, cx| {
             everyday(
                 |view, window, cx| {
-                    view.open_comments(true, cx);
+                    view.open_comments(Status::OnForge, cx);
                     view.show_resolved(cx);
                     step(view, 10, window, cx);
                 },
@@ -347,7 +350,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                     step(view, 4, window, cx);
                     comment(view, 7, "Could the pier be named here too?", window, cx);
                     view.add_comment(&AddComment, window, cx);
-                    view.open_comments(false, cx);
+                    view.open_comments(Status::Unsent, cx);
                     step(view, 2, window, cx);
                 },
                 window,
@@ -357,7 +360,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::fixed("reading", "comments_prompt", |window, cx| {
             everyday(
                 |view, _, cx| {
-                    view.open_comments(true, cx);
+                    view.open_comments(Status::OnForge, cx);
                     view.show_prompt(cx);
                 },
                 window,
@@ -370,7 +373,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 title: "Hold boats for late trains".into(),
             };
             let read = files(reading::everyday(cx));
-            let then: Then = |view, _, cx| view.open_comments(false, cx);
+            let then: Then = |view, _, cx| view.open_comments(Status::Unsent, cx);
             open(subject, read, Vec::new(), then, window, cx)
         }),
         mock_window::fixed("reading", "comments_uncommitted", |window, cx| {
@@ -379,7 +382,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 step(view, 3, window, cx);
                 comment(view, 2, "Keep these in one place.", window, cx);
                 view.add_comment(&AddComment, window, cx);
-                view.open_comments(false, cx);
+                view.open_comments(Status::Unsent, cx);
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),
@@ -390,7 +393,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 comment(view, 2, "Keep these in one place.", window, cx);
                 view.add_comment(&AddComment, window, cx);
                 view.set_files(Vec::new(), cx);
-                view.open_comments(false, cx);
+                view.open_comments(Status::Unsent, cx);
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),

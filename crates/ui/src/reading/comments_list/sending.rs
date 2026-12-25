@@ -7,7 +7,7 @@ use model::ReviewPlace;
 use super::{
     super::{
         ReadingView, SendComments,
-        comments::{Comment, CommentId},
+        comments::{Comment, CommentId, Status},
         prompt::{Asked, prompt},
         snippet::{diff_text, numbers, snippet},
     },
@@ -27,12 +27,12 @@ impl ReadingView {
     pub(crate) fn comments_sent(&mut self, ids: &[CommentId], cx: &mut Context<Self>) {
         for &id in ids {
             if let Some(comment) = self.comments.get_mut(id) {
-                comment.unsent = false;
+                comment.status = Status::OnForge;
                 comment.open = false;
             }
         }
         if self.comment_list.is_open() {
-            self.open_comments(true, cx);
+            self.open_comments(Status::OnForge, cx);
         }
         self.lay_out();
         cx.notify();
