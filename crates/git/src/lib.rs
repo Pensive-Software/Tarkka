@@ -39,8 +39,7 @@ const PROJECT_ID: &str = "tarkka.project";
 /// The key in a repository's Git config that holds the key Tarkka trusts it by.
 const TRUST_KEY: &str = "tarkka.trust";
 
-/// What tells the repository at `root` apart. Each part Git can't give is left out: a missing id,
-/// no commits yet, or no remotes.
+/// Each part Git can't give is left out: a missing id, no commits yet, or no remotes.
 fn identity(git: &Runner<'_>) -> Identity {
     let text = |args: &[&str]| {
         git.git(args)
@@ -71,7 +70,6 @@ fn identity(git: &Runner<'_>) -> Identity {
     }
 }
 
-/// The value the repository's own Git config gives `key`, unless it's unset or empty.
 fn local_config(git: &Runner<'_>, key: &str) -> Option<String> {
     let value = git.git(&["config", "--local", "--get", key]).ok()?;
     let value = String::from_utf8_lossy(&value).trim().to_string();

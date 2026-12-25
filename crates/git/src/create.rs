@@ -33,8 +33,7 @@ pub(crate) fn clone(cli: &GitCli, url: &str, path: &Path) -> Result<()> {
     cloned.map(drop)
 }
 
-/// Makes an empty repository at `path`, unless something's there already. When Git fails, the
-/// folders it made go.
+/// Makes an empty repository at `path`, unless something's there already.
 pub(crate) fn init(cli: &GitCli, path: &Path) -> Result<()> {
     let taken = fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some());
     if taken {
@@ -54,7 +53,7 @@ pub(crate) fn init(cli: &GitCli, path: &Path) -> Result<()> {
     initialized.map(drop)
 }
 
-/// Makes `folder` and the missing ones above it, and returns those it made, outermost first.
+/// Returns the folders it made, outermost first.
 fn make_folders(folder: &Path) -> Result<Vec<PathBuf>> {
     let mut missing: Vec<PathBuf> = folder
         .ancestors()
@@ -66,7 +65,7 @@ fn make_folders(folder: &Path) -> Result<Vec<PathBuf>> {
     Ok(missing)
 }
 
-/// Removes the folders `made` made, innermost first, leaving any that aren't empty.
+/// Leaves any folder that isn't empty.
 fn remove_made(made: &[PathBuf]) {
     for folder in made.iter().rev() {
         fs::remove_dir(folder).ok();

@@ -9,8 +9,6 @@ use super::support::{
     as_ruled, assert_staged, changes, checked_versions, paths, uncommitted_files,
 };
 
-/// A commit takes the staged file and leaves the others uncommitted. It's refused with an empty
-/// message, and whenever the changes say it can't be made, as with nothing staged outside a merge.
 pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree: &Path) {
     let uncommitted = changes(backend, worktree).uncommitted;
     backend
@@ -69,8 +67,7 @@ pub(super) fn committing_takes_what_is_staged(backend: &dyn GitBackend, worktree
     assert_staged(&after.uncommitted, |_| false);
 }
 
-/// A created file, once committed, is in the commit and no longer uncommitted, and another one
-/// created beside it is listed once, still untracked.
+/// Another file, created beside the committed one, is listed once, still untracked.
 pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -121,12 +118,9 @@ pub(super) fn a_committed_new_file_leaves_the_uncommitted_files(
     );
 }
 
-/// Amending replaces the branch's newest commit with one under the new message that also has
-/// what was staged, and says which commit it replaced. Undoing the amend puts that commit back
-/// with the same files staged again. Undoing the commit takes it off the branch and leaves its
-/// files staged, with any change made to them since left unstaged, as they are on disk. Each is
-/// refused whenever the changes say the commit can't be rewritten, and an amend with an empty
-/// message is too. The commit is made again at the end, from nothing staged but its own files.
+/// Amending, undoing the amend and undoing the commit are each refused whenever the changes say the
+/// commit can't be rewritten. The commit is made again at the end, from nothing staged but its own
+/// files.
 pub(super) fn the_newest_commit_is_amended_and_undone(backend: &dyn GitBackend, worktree: &Path) {
     let read = || changes(backend, worktree);
     let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);

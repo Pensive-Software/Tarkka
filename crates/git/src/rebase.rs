@@ -35,7 +35,6 @@ pub(crate) fn branch(cli: &Runner<'_>) -> Option<String> {
     name.strip_prefix("refs/heads/").map(str::to_owned)
 }
 
-/// The rebase left to finish in the worktree, if any.
 pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
     let folder = folder(cli)?;
     let onto = read(&folder, "onto")?;
@@ -93,7 +92,6 @@ fn titled(cli: &Runner<'_>, commits: &[&str]) -> Vec<Replayed> {
     titled.collect()
 }
 
-/// Where Git keeps the state of a rebase in the worktree, whether or not one is left to finish.
 fn folder(cli: &Runner<'_>) -> Option<PathBuf> {
     let folder = cli.git(&["rev-parse", "--git-path", "rebase-merge"]).ok()?;
     Some(cli.dir().join(text(&folder)))

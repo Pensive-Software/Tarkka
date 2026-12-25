@@ -80,7 +80,6 @@ pub struct FakeGit {
     /// The trust each worktree's changes, and each file's versions by its path, were last read
     /// with.
     read_with: Mutex<HashMap<(PathBuf, Option<PathBuf>), Trust>>,
-    /// Each fetch, pull and push, in the order they ran.
     reached_remote: Mutex<Vec<RemoteCall>>,
     /// What each branch's base lacks of it, apart from its worktree's commits.
     lacked: Mutex<removal::Lacked>,
@@ -362,7 +361,6 @@ impl FakeGit {
             .insert(read, trust);
     }
 
-    /// Both versions of one file.
     fn file_versions(
         &self,
         worktree: &Path,
@@ -1194,7 +1192,6 @@ impl GitBackend for FakeGit {
     }
 }
 
-/// The sample repository with a worktree at `worktree`.
 fn sample_mut<'a>(
     repositories: &'a mut [Repository],
     worktree: &Path,

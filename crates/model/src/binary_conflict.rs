@@ -19,7 +19,7 @@ impl BinaryConflict {
         }
     }
 
-    /// What the merge left on disk: ours, or theirs when ours deleted the file.
+    /// What Git left on disk: ours, or theirs when ours deleted the file.
     pub fn as_merged(&self) -> &Version {
         match &self.ours {
             Version::Missing => &self.theirs,

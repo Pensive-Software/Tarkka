@@ -11,7 +11,6 @@ pub enum Load<T> {
 }
 
 impl<T> Load<T> {
-    /// What was read, once it has been.
     pub fn ready(&self) -> Option<&T> {
         match self {
             Load::Ready(value) => Some(value),

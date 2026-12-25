@@ -190,8 +190,6 @@ pub fn a_merge_that_stops(
     assert_eq!(changes(backend, worktree).in_progress, None);
 }
 
-/// A merge goes ahead when the changes allow one. Aborting a merge left to finish leaves no
-/// conflict.
 /// Merging the branch the worktree is on brings nothing in, so it's done with no merge left, and
 /// aborting then fails.
 pub(super) fn a_merge_left_to_finish_is_aborted_and_a_merge_of_nothing_new_is_done(
