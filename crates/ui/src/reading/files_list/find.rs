@@ -1,9 +1,9 @@
 //! Finds a changed file by the words of its path, in place of the tree while there are any.
 
-use components::{FileNavHighlight, NavPlace};
 use gpui::{AnyElement, App, Context, Window, prelude::*};
 
 use super::super::{OpenMatch, ReadingView};
+use crate::changed_files::Entry;
 
 impl ReadingView {
     fn query(&self, cx: &App) -> String {
@@ -59,26 +59,23 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         self.list.at = None;
-        let picked = self.list.picked;
-        let shown = self.rows_on_screen(matches, Some(picked as f32), window, cx);
-        let drawn = shown
-            .clone()
-            .map(|row| {
-                let file = matches[row];
-                let path = &self.files[file].file.change.path;
-                let folder = path.parent().and_then(|folder| folder.file_name());
-                self.file_row(file, cx)
-                    .in_folder(folder.unwrap_or_default().to_string_lossy().into_owned())
-                    .current(row == picked)
-                    .into_any_element()
-            })
+        let picked = self.list.picked.min(matches.len().saturating_sub(1));
+        let found = matches.iter().map(|&index| {
+            let folder = self.files[index].file.change.path.parent();
+            let folder = folder.and_then(|folder| folder.file_name());
+            Entry::File {
+                index,
+                depth: 0,
+                place: folder.map(|folder| folder.to_string_lossy().into_owned().into()),
+            }
+        });
+        let rows: Vec<_> = found.collect();
+        let shown = self.rows_on_screen(&rows, Some(picked as f32), window, cx);
+        let drawn = rows[shown.clone()]
+            .iter()
+            .map(|row| self.list_row(row, matches[picked], cx).into_any_element())
             .collect();
-        let place = NavPlace {
-            row: picked as f32,
-            depth: 0,
-        };
-        let fill = (!matches.is_empty()).then(|| FileNavHighlight::fill(place).into_any_element());
-        self.list(matches.len(), shown, drawn, [fill, None], cx)
+        self.list(rows.len(), shown, drawn, [None, None], cx)
             .into_any_element()
     }
 }

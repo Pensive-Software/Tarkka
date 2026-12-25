@@ -1,8 +1,10 @@
-use gpui::{div, prelude::*};
+use gpui::{AnyElement, div, prelude::*};
 use theme::{IconSize, dp};
 
-use super::ListRow;
-use crate::{DiffStat, IconName, RingFill, StatusMark, StatusRing, Tone, Tooltip, gallery::Panel};
+use super::{ListRow, ListRowHighlight, RowPlace};
+use crate::{
+    DiffStat, FileIcon, IconName, RingFill, StatusMark, StatusRing, Tone, Tooltip, gallery::Panel,
+};
 
 fn tree() -> Vec<ListRow> {
     let folder = |id: &'static str, name: &'static str, depth, open| {
@@ -28,6 +30,32 @@ fn tree() -> Vec<ListRow> {
             .trailing(StatusMark::Letter('M', |colors| colors.diff_modified)),
         file("readme", "README.md", 0),
     ]
+}
+
+/// The selected row's fill and guide, drawn apart from it.
+fn sliding() -> AnyElement {
+    let at = RowPlace { row: 2., depth: 1 };
+    let file = |name: &'static str| {
+        ListRow::new(name, name)
+            .narrow()
+            .without_fill()
+            .leading(FileIcon::file(name, "rust"))
+            .trailing(DiffStat::new(12, 3))
+    };
+    div()
+        .relative()
+        .child(ListRowHighlight::fill(at))
+        .child(
+            ListRow::new("rules", "rules")
+                .narrow()
+                .disclosure(true)
+                .muted(),
+        )
+        .child(file("old_rules.rs").depth(1).crossed_out(true))
+        .child(file("late_train.rs").depth(1).selected(true))
+        .child(file("tides.rs"))
+        .child(ListRowHighlight::guide(at))
+        .into_any_element()
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -124,6 +152,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 file("w", "mod.rs", RingFill::Empty)
                                     .detail("project/changes_panel/timeline"),
                             ]),
+                        ),
+                        (
+                            "The highlight drawn apart, to slide",
+                            Panel::new(dp(256.), [sliding()]).into_any_element(),
                         ),
                     ],
                 )

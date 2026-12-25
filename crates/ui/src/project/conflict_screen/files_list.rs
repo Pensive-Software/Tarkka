@@ -8,7 +8,7 @@ use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ConflictScreen, file::ConflictFile};
 use crate::{
-    changed_files::{FileLayout, Row, count, folder_row, outline},
+    changed_files::{Entry, FileLayout, count, folder_row, outline},
     project::changes_panel::status_color,
     view_callback_with,
 };
@@ -20,7 +20,8 @@ impl ConflictScreen {
         let layout = FileLayout::shown_in(self.worktree.scope(), cx);
         let round = &mut self.round;
         let shown = round.shown;
-        let rows = outline::rows(layout, round.paths(), Some(shown), &round.toggled);
+        let entries = outline::entries(layout, round.paths());
+        let rows = outline::shown(&entries, Some(shown), &round.toggled);
         if round.followed.replace((shown, layout)) != Some((shown, layout))
             && let Some(row) = rows.iter().position(|row| row.stands_for(shown))
         {
@@ -82,20 +83,21 @@ impl ConflictScreen {
             .children(clean.map(|clean| clean.py_1().text_color(colors.text_faint)))
     }
 
-    fn row(&self, row: Row, cx: &Context<Self>) -> ListRow {
+    fn row(&self, row: Entry, cx: &Context<Self>) -> ListRow {
         match row {
-            Row::File {
+            Entry::File {
                 index,
                 depth,
                 place,
             } => (self.file_row(index, &self.round.files[index], cx))
                 .depth(depth)
                 .when_some(place, ListRow::detail),
-            Row::Folder { folder, open } => {
+            Entry::Folder(folder) => {
+                let open = folder.open;
                 let files = &self.round.files[folder.files.clone()];
                 let left = files.iter().map(|file| self.conflicts_left(file, cx)).sum();
                 let id = format!("conflict-folder-{}", folder.path.display());
-                folder_row(ElementId::Name(id.into()), &folder, open)
+                folder_row(ElementId::Name(id.into()), &folder)
                     .selected(!open && folder.holds(Some(self.round.shown)))
                     .when(!open, |row| with_conflicts(row, left, cx))
                     .on_click(view_callback_with(

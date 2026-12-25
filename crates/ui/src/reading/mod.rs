@@ -250,7 +250,7 @@ impl ReadingView {
             incoming: None,
             retry: Retry::default(),
             listed_beside: false,
-            list: FilesList::new(&paths),
+            list: FilesList::new(paths, cx),
             files,
             lines,
             geometry: Geometry::default(),

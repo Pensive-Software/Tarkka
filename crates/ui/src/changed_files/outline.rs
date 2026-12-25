@@ -35,6 +35,7 @@ pub(crate) struct Folder {
     pub depth: usize,
     /// The files in it and in the folders under it.
     pub files: Range<usize>,
+    pub open: bool,
 }
 
 impl Entry {
@@ -45,34 +46,11 @@ impl Entry {
         }
     }
 
-    pub fn files(&self) -> Range<usize> {
-        match self {
-            Entry::Folder(folder) => folder.files.clone(),
-            Entry::File { index, .. } => *index..index + 1,
-        }
-    }
-}
-
-/// An entry that shows, given which folders are open.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Row {
-    File {
-        index: usize,
-        depth: usize,
-        place: Option<SharedString>,
-    },
-    Folder {
-        folder: Folder,
-        open: bool,
-    },
-}
-
-impl Row {
     /// Whether it's the row for `file`, or for a closed folder that has it.
     pub fn stands_for(&self, file: usize) -> bool {
         match self {
-            Row::File { index, .. } => *index == file,
-            Row::Folder { folder, open } => !open && folder.holds(Some(file)),
+            Entry::File { index, .. } => *index == file,
+            Entry::Folder(folder) => !folder.open && folder.holds(Some(file)),
         }
     }
 }
@@ -176,6 +154,7 @@ fn folders(paths: &[&Path], shared: &Path) -> Vec<Entry> {
                     name,
                     depth: 0,
                     files: files.clone(),
+                    open: true,
                 }));
                 entries.extend(files.clone().map(|index| Entry::File {
                     index,
@@ -213,6 +192,7 @@ fn tree(paths: &[&Path], left_out: &Path, start: usize) -> Vec<Entry> {
                     name: row.name,
                     depth: row.depth,
                     files: start..start,
+                    open: true,
                 }));
             }
             tree::RowKind::File { index } => {
@@ -240,12 +220,6 @@ impl Folder {
     pub fn holds(&self, file: Option<usize>) -> bool {
         file.is_some_and(|file| self.files.contains(&file))
     }
-
-    /// Whether it shows open while file `reading` is being read: only the folders down to it do.
-    pub fn is_open(&self, reading: Option<usize>, toggled: &Toggled) -> bool {
-        let toggled = toggled.get(&self.path).copied();
-        toggled.unwrap_or_else(|| self.holds(reading))
-    }
 }
 
 /// Lets go of what the user did to the folders that reading goes into or out of, from file `from`
@@ -269,52 +243,23 @@ pub(crate) fn moved(
     }
 }
 
-/// The rows of `paths` that show while the one at `reading` is being read.
-pub(crate) fn rows<'a>(
-    layout: FileLayout,
-    paths: impl IntoIterator<Item = &'a Path>,
-    reading: Option<usize>,
-    toggled: &Toggled,
-) -> Vec<Row> {
-    let entries = entries(layout, paths);
-    let is_open = |folder: &Folder| folder.is_open(reading, toggled);
-    shown(&entries, is_open)
-        .into_iter()
-        .map(|entry| match entries[entry].clone() {
-            Entry::File {
-                index,
-                depth,
-                place,
-            } => Row::File {
-                index,
-                depth,
-                place,
-            },
-            Entry::Folder(folder) => Row::Folder {
-                open: is_open(&folder),
-                folder,
-            },
-        })
-        .collect()
-}
-
-/// The entries that show, by their places: every one whose folders are all open.
-pub(crate) fn shown(entries: &[Entry], is_open: impl Fn(&Folder) -> bool) -> Vec<usize> {
+/// The entries that show while the file at `reading` is being read: every one whose folders are all
+/// open. Only the folders down to that file are, but for the ones in `toggled`.
+pub(crate) fn shown(entries: &[Entry], reading: Option<usize>, toggled: &Toggled) -> Vec<Entry> {
     let mut shown = Vec::new();
-    let mut index = 0;
-    while let Some(entry) = entries.get(index) {
-        shown.push(index);
-        index += 1;
-        if let Entry::Folder(folder) = entry
-            && !is_open(folder)
-        {
-            while entries
-                .get(index)
-                .is_some_and(|inside| inside.depth() > folder.depth)
-            {
-                index += 1;
-            }
+    let mut closed_at = None;
+    for entry in entries {
+        if closed_at.is_some_and(|depth| entry.depth() > depth) {
+            continue;
         }
+        closed_at = None;
+        let mut entry = entry.clone();
+        if let Entry::Folder(folder) = &mut entry {
+            let toggled = toggled.get(&folder.path).copied();
+            folder.open = toggled.unwrap_or_else(|| folder.holds(reading));
+            closed_at = (!folder.open).then_some(folder.depth);
+        }
+        shown.push(entry);
     }
     shown
 }
