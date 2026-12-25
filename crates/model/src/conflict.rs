@@ -153,20 +153,27 @@ pub fn conflicts(text: &Rope) -> Vec<Conflict> {
 }
 
 /// The lines of `text` with a marker that's in no whole conflict, such as one left behind by
-/// settling a conflict by hand. A lone `=======` isn't one, since Markdown underlines headings
-/// with it.
+/// settling a conflict by hand. A `=======` is only one after another that starts a side or before
+/// one that ends a conflict, since Markdown underlines headings with it.
 pub fn stray_markers(text: &Rope) -> Vec<usize> {
     let mut conflicts = conflicts(text).into_iter().peekable();
-    let marked = text.lines().enumerate().filter_map(|(index, line)| {
-        let marker = marker(line.bytes())?;
-        (marker.kind != b'=').then_some(index)
-    });
-    marked
-        .filter(|line| {
+    let marked = text
+        .lines()
+        .enumerate()
+        .filter_map(|(index, line)| Some((index, marker(line.bytes())?.kind)));
+    let outside: Vec<_> = marked
+        .filter(|(line, _)| {
             while conflicts.next_if(|it| it.end < *line).is_some() {}
             conflicts.peek().is_none_or(|it| *line < it.start)
         })
-        .collect()
+        .collect();
+    let kind = |nth: Option<usize>| outside.get(nth?).map(|(_, kind)| *kind);
+    let strays = outside.iter().enumerate().filter(|(nth, (_, own))| {
+        *own != b'='
+            || matches!(kind(nth.checked_sub(1)), Some(b'<' | b'|'))
+            || kind(Some(nth + 1)) == Some(b'>')
+    });
+    strays.map(|(_, (line, _))| *line).collect()
 }
 
 /// Whether `text` has a conflict or a marker left behind by one.

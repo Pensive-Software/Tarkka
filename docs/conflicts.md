@@ -9,7 +9,7 @@ A file is settled when Git's index says so. Tarkka never works that out from wha
 - **Left to settle.** The index holds up to three sides of the file: what both branches started from, ours and theirs.
 - **Settled.** The index holds one version of it, which the merge commit takes. Staging the file settles it, and so does deleting it.
 
-Git keeps the sides of a settled file until the next merge starts. `Merging::conflicted` uses them to list every file the merge stopped on, so a settled file stays on that list even when it ends up as the branch had it and nothing about it is uncommitted. `GitBackend::reopen_conflict` puts them back, which makes the file conflicted again and leaves its text on disk alone.
+Git keeps the sides of a settled file until the next merge starts. `Merging::conflicted` uses them to list every file the merge stopped on, so a settled file stays on that list even when it ends up as the branch had it and nothing about it is uncommitted. `GitBackend::reopen_conflict` puts them back, which makes the file conflicted again and leaves its text on disk alone. `GitBackend::restart_conflict` puts the text back too, as the merge left it.
 
 That record outlives the merge commit, so it only means something while a merge is in progress.
 
@@ -30,5 +30,14 @@ That record outlives the merge commit, so it only means something while a merge 
 - **Abort asks before it throws answers away.** It drops the edits that weren't saved too, so a late save can't write them over the files Git put back.
 
 No ring in Changes stages or unstages a file the merge stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
+
+### Files with no answer to take back
+
+Tarkka only keeps answers while it runs, and other programs settle files too. Start over covers what's left: it puts the file back the way the merge left it, whatever became of it since. It doesn't ask first, because Cmd Z brings back what the file had, settled again if it was.
+
+- **Put right in another program.** The file has no conflict left and Git still waits. Mark resolved settles it as it is.
+- **Markers left behind.** They turn amber, count as stops for the steps, and keep the file from settling itself. Once they're deleted, Mark resolved shows. A lone `=======` isn't counted, since Markdown underlines headings with it.
+- **Settled earlier.** Git remembers that the file had a conflict and not which side was picked. A file one side deleted does say: it's there or it isn't, so its arrows show that answer.
+- **Gone from the disk.** The file might have been deleted by mistake, so the screen says so and settles nothing. Delete it makes that the merge's answer.
 
 Rebases, stashes and cherry-picks still settle their conflicts in the editor.

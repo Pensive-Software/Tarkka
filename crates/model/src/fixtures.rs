@@ -253,9 +253,15 @@ pub fn rebasing_projects(cx: &mut App) -> Projects {
 
 /// The same projects with [`WORK_SETUP`] merging into the dotfiles' main, stopped on its conflicts.
 pub fn merging_projects(cx: &mut App) -> Projects {
+    merging_projects_after(|_, _| {}, cx)
+}
+
+/// [`merging_projects`] once another program has done `then` in the dotfiles.
+pub fn merging_projects_after(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
     let merge = |git: &FakeGit, root: &Path| {
         git.merge(root, Trust::Trusted, WORK_SETUP)
             .expect("nothing is staged there");
+        then(git, root);
     };
     projects_after(DOTFILES_ROOT, merge, cx)
 }

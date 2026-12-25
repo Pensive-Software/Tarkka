@@ -206,7 +206,11 @@ impl Sided {
     ) -> Self {
         let files = files.map(|files| {
             [0, 1].map(|nth| {
-                let taken = taking(unsettled, SIDES[nth]);
+                // Markers in a file that's settled are lines of its own.
+                let taken = match framed.is_empty() {
+                    true => text.to_string(),
+                    false => taking(unsettled, SIDES[nth]),
+                };
                 SideFile(LineDiff::new(files[nth], &taken))
             })
         });

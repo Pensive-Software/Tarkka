@@ -10,6 +10,7 @@ mod finishing;
 mod mocks;
 mod settling;
 mod shown_file;
+mod starting_over;
 mod step_bar;
 mod stops;
 mod title;
@@ -31,7 +32,7 @@ pub(super) use self::mocks::mocks;
 use self::{
     file::ConflictFile,
     finishing::Ending,
-    settling::GivenAnswer,
+    settling::Given,
     stops::{Stop, Stops},
 };
 use super::{CommitStaged, TrustWanted, shown_worktree::ShownWorktree};
@@ -82,8 +83,8 @@ pub(crate) struct ConflictScreen {
     arriving: bool,
     /// Reads the files one after another, the shown one first.
     reading: Option<Task<()>>,
-    /// The answers that stand, in the order they were given.
-    given: Vec<GivenAnswer>,
+    /// What Cmd Z takes back, the latest last.
+    given: Vec<Given>,
     ending: Ending,
     focus_handle: FocusHandle,
     _editors: Vec<Subscription>,

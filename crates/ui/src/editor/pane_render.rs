@@ -156,9 +156,10 @@ impl Editor {
     }
 
     /// Whether the three panes should show: the file has conflicts, settled or not, its sides are
-    /// read, the setting or [`Self::on_conflict_screen`] asks for panes, and there's room.
+    /// read, the setting asks for panes, and there's room. On the conflict screen they show without
+    /// either, since every file there had one.
     pub(super) fn wants_panes(&self, cx: &App) -> bool {
-        self.conflicts.has_any()
+        (self.on_conflict_screen || self.conflicts.has_any())
             && (self.editable(cx) || self.conflicts.whole().is_some())
             && self.panes.can_show()
             && (self.on_conflict_screen

@@ -97,6 +97,8 @@ fn markers_outside_a_whole_conflict_are_strays_but_an_underline_isnt() {
     let whole = "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> side\n";
     let stray = |text: &str| stray_markers(&Rope::from_str(text));
     assert!(stray("Title\n=======\n").is_empty());
+    assert_eq!(stray("Title\n=======\ntheirs\n>>>>>>> side\n"), [1, 3]);
+    assert_eq!(stray("<<<<<<< HEAD\nours\n=======\n"), [0, 2]);
     assert_eq!(
         stray(&format!(
             ">>>>>>> side\n{whole}a\n||||||| base\n{whole}<<<<<<<< HEAD:b.txt"

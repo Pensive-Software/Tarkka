@@ -1,14 +1,17 @@
 //! The file being settled on the conflict screen: where it is and what it has left over its three
 //! panes, with the steps over their bottom.
 
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 
 use components::{Animate as _, Breadcrumb, Button, ButtonStyle, IconName, PanelMessage};
 use gpui::{Animation, AnyElement, Context, SharedString, Window, div, ease_out_quint, prelude::*};
 use model::{Load, Opened};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
-use super::{ConflictScreen, file::ConflictFile};
+use super::{
+    ConflictScreen,
+    file::{ConflictFile, Left},
+};
 use crate::{editor::ConflictStep, view_callback};
 
 /// How far a file's panes come in from on a step to another file, and how long they take.
@@ -67,24 +70,39 @@ impl ConflictScreen {
             };
             div().text_color(color).child(part)
         });
-        let state = self.state(file, cx).map(|(says, color)| {
+        let left = file.left(&self.worktree, cx);
+        let state = left.as_ref().map(state).map(|(says, color)| {
             div()
                 .debug_selector(|| format!("conflict-file:{says}"))
                 .text_color(color(colors))
                 .child(says)
         });
-        let resolvable = !file.is_settled(&self.worktree, cx)
-            && file.nothing_to_answer(cx)
-            && file.editor.read(cx).stray_marker_count() == 0;
-        let path = file.path.clone();
-        let resolve = resolvable.then(|| {
-            Button::new("mark-resolved", "Mark resolved")
-                .icon(IconName::Check)
+        let button = |id: &'static str, icon, label: &'static str, does: Does| {
+            let path = file.path.clone();
+            Button::new(id, label)
+                .icon(icon)
                 .style(ButtonStyle::Outline)
                 .small()
                 .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                    this.mark_resolved(&path, cx)
+                    does(this, &path, cx)
                 }))
+        };
+        let binary = matches!(file.opened, Some(Load::Ready(Opened::Binary)));
+        let resolve = match left {
+            Some(Left::Missing) => Some((IconName::Trash2, "Delete it")),
+            Some(Left::Marking) => Some((IconName::Check, "Mark resolved")),
+            Some(Left::Conflicts(_)) if binary => Some((IconName::Check, "Mark resolved")),
+            _ => None,
+        };
+        let resolve =
+            resolve.map(|(icon, label)| button("mark-resolved", icon, label, Self::mark_resolved));
+        let start_over = file.starts_over(cx).then(|| {
+            button(
+                "start-over",
+                IconName::Undo2,
+                "Start over",
+                Self::start_over,
+            )
         });
         div()
             .flex()
@@ -98,35 +116,8 @@ impl ConflictScreen {
             .typeset(density.small)
             .child(Breadcrumb::new(crumbs))
             .children(state)
+            .children(start_over)
             .children(resolve)
-    }
-
-    /// What `file` has left, and the color that goes with it. None until it's read.
-    fn state(&self, file: &ConflictFile, cx: &Context<Self>) -> Option<(SharedString, ColorRole)> {
-        let settled = file.is_settled(&self.worktree, cx);
-        if settled {
-            return Some(("Settled".into(), |colors| colors.diff_added));
-        }
-        file.opened.as_ref()?.ready()?;
-        let is_text = file.editor.read(cx).document().is_some();
-        if is_text && file.nothing_to_answer(cx) {
-            let says = match file.editor.read(cx).stray_marker_count() {
-                0 => "No conflicts left".into(),
-                1 => "1 marker left".into(),
-                left => format!("{left} markers left").into(),
-            };
-            return Some((says, |colors| colors.diff_modified));
-        }
-        let answered = file.answered(settled, cx);
-        Some(
-            match answered.iter().filter(|answered| !**answered).count() {
-                0 => ("No conflicts left".into(), |colors| colors.text_muted),
-                1 => ("1 conflict".into(), |colors| colors.diff_modified),
-                left => (format!("{left} conflicts").into(), |colors| {
-                    colors.diff_modified
-                }),
-            },
-        )
     }
 
     fn panes(&self, file: &ConflictFile, cx: &mut Context<Self>) -> AnyElement {
@@ -148,8 +139,40 @@ impl ConflictScreen {
                     }))
                     .into_any_element()
             }
+            Some(Load::Ready(Opened::Document(_))) if file.is_missing(cx) => {
+                let says = match file.is_settled(&self.worktree, cx) {
+                    true => "Deleted in this merge",
+                    false => "Something outside Tarkka deleted this file.",
+                };
+                div()
+                    .debug_selector(|| format!("conflict-file:{says}"))
+                    .p_6()
+                    .text_center()
+                    .typeset(cx.density().small)
+                    .text_color(cx.theme().colors.text_faint)
+                    .child(says)
+                    .into_any_element()
+            }
             Some(Load::Ready(Opened::Document(_))) => file.editor.clone().into_any_element(),
             Some(Load::Loading) | None => div().into_any_element(),
         }
     }
+}
+
+/// What a button in the header does to the file that shows.
+type Does = fn(&mut ConflictScreen, &Path, &mut Context<ConflictScreen>);
+
+/// What a file has left, and the color that goes with it.
+fn state(left: &Left) -> (SharedString, ColorRole) {
+    let says = match left {
+        Left::Nothing => return ("Settled".into(), |colors| colors.diff_added),
+        Left::Saving => return ("No conflicts left".into(), |colors| colors.text_muted),
+        Left::Marking => "No conflicts left".into(),
+        Left::Missing => "Not on disk".into(),
+        Left::Conflicts(1) => "1 conflict".into(),
+        Left::Conflicts(left) => format!("{left} conflicts").into(),
+        Left::Markers(1) => "1 marker left".into(),
+        Left::Markers(left) => format!("{left} markers left").into(),
+    };
+    (says, |colors| colors.diff_modified)
 }
