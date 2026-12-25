@@ -6,6 +6,7 @@ fn a_merge_names_its_sides_by_branch_and_a_rebase_its_commit_by_sha() {
     let merging = InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),
+        conflicted: Vec::new(),
     });
     let branch = SharedString::from("morgan/ui-scaling");
     assert_eq!(

@@ -134,11 +134,14 @@ impl WorktreeSamples {
 
     /// A sample with a conflict is partway through merging its base.
     fn merging(&self) -> Option<Merging> {
-        let conflicted = self.uncommitted.iter().any(|it| it.change.is_conflicted());
-        let base = self.base.as_ref().filter(|_| conflicted)?;
+        let changes = self.uncommitted.iter().map(|sample| &sample.change);
+        let conflicted = changes.filter(|change| change.is_conflicted());
+        let conflicted: Vec<_> = conflicted.map(|change| change.path.clone()).collect();
+        let base = self.base.as_ref().filter(|_| !conflicted.is_empty())?;
         Some(Merging {
             from: base.branch.clone(),
             message: format!("Merge branch '{}'", base.branch).into(),
+            conflicted,
         })
     }
 

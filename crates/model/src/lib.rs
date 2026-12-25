@@ -37,7 +37,7 @@ mod worktree_files;
 pub use backend::{Backend, Failure};
 pub use changes::{
     Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Merging, Rebasing, Source,
-    Staging, Stash, Symbol, SymbolKind, Upstream, short_sha,
+    Staging, Stash, Symbol, SymbolKind, Upstream, git_order, short_sha,
 };
 pub use claims::{Claim, Claims};
 pub use config::{ConfigBackend, ConfigEvent, ConfigFiles};

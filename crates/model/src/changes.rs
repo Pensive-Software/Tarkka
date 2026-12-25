@@ -67,6 +67,19 @@ pub struct FileChange {
 }
 
 impl FileChange {
+    /// A file at `path` with nothing changed yet.
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self {
+            path,
+            renamed_from: None,
+            index: None,
+            worktree: None,
+            added: 0,
+            removed: 0,
+            symbols: Vec::new(),
+        }
+    }
+
     pub fn name(&self) -> SharedString {
         self.path
             .file_name()
@@ -129,6 +142,11 @@ impl FileChange {
             self.index = None;
         }
     }
+}
+
+/// What Git sorts files by: their paths' bytes, so `a.rs` comes before `a/b.rs`.
+pub fn git_order(path: &Path) -> &[u8] {
+    path.as_os_str().as_encoded_bytes()
 }
 
 /// Which list a file is in.
@@ -226,6 +244,9 @@ pub struct Merging {
     pub from: SharedString,
     /// Git's message for the merge commit.
     pub message: SharedString,
+    /// Every file it stopped on, settled or not, in the order Git lists files. A settled one that
+    /// ends up as the branch had it isn't among the uncommitted files.
+    pub conflicted: Vec<PathBuf>,
 }
 
 /// A rebase Git stopped partway through, on a commit that conflicts with what it's rebased
@@ -425,6 +446,22 @@ impl Changes {
                 file.set_staged(staged);
             }
         }
+    }
+
+    /// Leaves the settled file at `path` conflicted, as Git lists it once its conflict is back.
+    pub fn reopen_conflict(&mut self, path: &Path) {
+        let at = match self.uncommitted.iter().position(|file| file.path == path) {
+            Some(at) => at,
+            None => {
+                let after = |file: &FileChange| git_order(&file.path) < git_order(path);
+                let at = self.uncommitted.partition_point(after);
+                self.uncommitted
+                    .insert(at, FileChange::at(path.to_path_buf()));
+                at
+            }
+        };
+        let file = &mut self.uncommitted[at];
+        (file.index, file.worktree) = (None, Some(FileStatus::Conflicted));
     }
 
     /// The pathspecs that stage or unstage each uncommitted file at `paths` in Git's index. A
