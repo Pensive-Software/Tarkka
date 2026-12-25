@@ -8,7 +8,9 @@ use std::collections::HashMap;
 
 use gpui::{App, Entity, Global};
 use model::{Projects, ServerChoices, ServerOption, ServerProvider};
-use settings::{AnySetting, Category, Choice, Control, Page, Scope, Setting, Settings, ShownWhen};
+use settings::{
+    AnySetting, Category, Choice, Choices, Control, Page, Scope, Setting, Settings, ShownWhen,
+};
 
 pub(crate) static CATEGORY: Category = Category::new(
     "Languages",
@@ -79,6 +81,8 @@ pub fn declare_settings(providers: &[ServerProvider], cx: &mut App) {
         });
         let mut listed: Vec<&'static dyn AnySetting> = vec![on];
         let server = (servers.len() > 1).then(|| {
+            let choices = servers.iter();
+            let choices = choices.map(|server| (server.id.clone(), server.label.clone()));
             let server = forever(Setting {
                 key: leak(format!("languages.{}.server", group.id)),
                 name: "Server",
@@ -87,12 +91,7 @@ pub fn declare_settings(providers: &[ServerProvider], cx: &mut App) {
                     group.name
                 )),
                 default: servers[0].id.clone(),
-                control: Control::SelectList(
-                    servers
-                        .iter()
-                        .map(|server| Choice::new(server.id.clone(), server.label.clone()))
-                        .collect(),
-                ),
+                control: Control::Select(listing(choices)),
             });
             listed.push(forever(ShownWhen {
                 setting: server,
@@ -133,19 +132,15 @@ pub fn declare_settings(providers: &[ServerProvider], cx: &mut App) {
 
 /// Shows two to four choices side by side, or more in a select.
 fn option_setting(provider: &ServerProvider, option: &ServerOption) -> &'static Setting<String> {
-    let choices: Vec<_> = option
-        .choices
-        .iter()
-        .map(|(value, label)| Choice::new(value.clone(), label.clone()))
-        .collect();
+    let choices = listing(option.choices.iter().cloned());
     forever(Setting {
         key: leak(format!("language_servers.{}.{}", provider.id, option.key)),
         name: leak(option.name.clone()),
         description: leak(option.description.clone()),
         default: option.default_value().to_owned(),
-        control: match choices.len() {
-            2..=4 => Control::SegmentedList(choices),
-            _ => Control::SelectList(choices),
+        control: match option.choices.len() {
+            2..=4 => Control::Segmented(choices),
+            _ => Control::Select(choices),
         },
     })
 }
@@ -192,9 +187,17 @@ pub fn apply(projects: &Entity<Projects>, cx: &mut App) {
         .read(cx)
         .projects
         .iter()
-        .map(|project| (project.id, made.choices(Scope::Project(project.id.0), cx)))
+        .map(|project| (project.id, made.choices(Scope::Project(project.id), cx)))
         .collect();
     projects.update(cx, |projects, cx| projects.set_server_choices(chosen, cx));
+}
+
+/// Lists `choices`, each a value and its label.
+fn listing(choices: impl Iterator<Item = (String, String)>) -> Choices<String> {
+    let choices: Vec<_> = choices
+        .map(|(value, label)| Choice::new(value, label))
+        .collect();
+    forever(move |_: Scope, _: &App| choices.clone())
 }
 
 /// A setting made at runtime needs its name for as long as the app runs.

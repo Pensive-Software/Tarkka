@@ -26,7 +26,7 @@ pub(crate) static TABS: Setting<TabsMode> = Setting {
                   opens a file in one tab that the next file replaces, until you type in it or \
                   double-click its tab. Off shows one thing at a time, with no tab row",
     default: TabsMode::PerFile,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(TabsMode::PerFile, "A tab per file"),
             Choice::new(TabsMode::Preview, "Preview"),

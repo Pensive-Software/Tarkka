@@ -8,7 +8,7 @@ use model::{
     ConfigBackend, ConfigEvent, ConfigFiles, Notice, Notices, Origin, PROJECT_THEMES, ProjectId,
     Projects, ProjectsEvent, Severity,
 };
-use settings::{Scope, SelectAction, Settings};
+use settings::{EditTarget, Scope, SelectAction, Settings};
 use theme::{ThemeCopy, UserThemes};
 
 /// Call it after every crate has declared its settings.
@@ -53,7 +53,7 @@ pub fn init(backend: Arc<dyn ConfigBackend>, projects: Entity<Projects>, cx: &mu
         label: |scope, cx| format!("Duplicate {}", theme::theme_name(scope, cx)).into(),
         run: Rc::new({
             let (files, projects) = (files.clone(), projects.clone());
-            move |scope, cx| duplicate_theme(scope, &files, &projects, cx)
+            move |target, cx| duplicate_theme(target, &files, &projects, cx)
         }),
     };
     Settings::add_action(theme::THEME.key, duplicate, cx);
@@ -67,10 +67,10 @@ pub fn init(backend: Arc<dyn ConfigBackend>, projects: Entity<Projects>, cx: &mu
     files.update(cx, |files, cx| files.load(cx));
 }
 
-/// Saves a theme file that extends the theme `shown` uses, then uses it: where edits go, or in the
-/// project whose theme it extends.
+/// Saves a theme file that extends the one the control shows, then uses it: where the control's
+/// edits go, or in the project whose theme it extends.
 fn duplicate_theme(
-    shown: Scope,
+    target: EditTarget,
     files: &Entity<ConfigFiles>,
     projects: &Entity<Projects>,
     cx: &mut App,
@@ -80,22 +80,22 @@ fn duplicate_theme(
         file,
         text,
         project,
-    } = theme::copy_of_theme(shown, cx);
+    } = theme::copy_of_theme(target.shown, cx);
     let (scope, added) = match project {
         Some(project) => {
             let added = projects.update(cx, |projects, cx| {
-                projects.add_theme(ProjectId(project), file, text, cx)
+                projects.add_theme(project, file, text, cx)
             });
             (Scope::Project(project), added)
         }
         None => {
             let added = files.update(cx, |files, cx| files.add_theme(file, text, cx));
-            (cx.global::<Settings>().editing(), added)
+            (target.edited, added)
         }
     };
     cx.spawn(async move |cx| {
         if added.await.is_ok() {
-            cx.update(|cx| Settings::edit_in(scope, cx, |cx| theme::use_theme(&key, cx)));
+            cx.update(|cx| theme::THEME.set_in(key, scope, cx));
         }
     })
     .detach();
@@ -114,7 +114,7 @@ fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App)
     let folder = project.repository.root.join(PROJECT_THEMES);
     let problems = cx
         .default_global::<UserThemes>()
-        .load_project(id.0, name, themes, folder);
+        .load_project(id, name, themes, folder);
     warn("Theme problem", problems, cx);
     apply_theme(cx);
 }

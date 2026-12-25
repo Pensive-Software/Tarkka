@@ -41,7 +41,7 @@ pub(crate) static CONFLICT_LAYOUT: Setting<ConflictLayout> = Setting {
                   editor is wide enough. Inline shows each conflict's sides one above the other \
                   in the file",
     default: ConflictLayout::Panes,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(ConflictLayout::Panes, "Panes"),
             Choice::new(ConflictLayout::Inline, "Inline"),
@@ -65,7 +65,7 @@ pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
     description: "In the panes, Closed shuts a conflict's result to a line until a side goes in. \
                   Open keeps it as tall as the sides, so lines stay level across the panes",
     default: EmptyResult::Closed,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         vec![
             Choice::new(EmptyResult::Closed, "Closed"),
             Choice::new(EmptyResult::Open, "Open"),

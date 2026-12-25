@@ -19,7 +19,7 @@ static FILE_LAYOUT: Setting<FileLayout> = Setting {
     name: "Changed files",
     description: "Flat lists them one under the other. Tree puts them in their folders",
     default: FileLayout::Flat,
-    control: Control::Segmented(|_, _| {
+    control: Control::Segmented(&|_, _| {
         FileLayout::VARIANTS
             .iter()
             .map(|layout| Choice::new(*layout, layout.label()))
@@ -37,7 +37,7 @@ impl FileLayout {
         let owner = cx
             .default_global::<Settings>()
             .owner(scope, FILE_LAYOUT.key);
-        Settings::edit_in(owner, cx, |cx| FILE_LAYOUT.set(self, cx));
+        FILE_LAYOUT.set_in(self, owner, cx);
     }
 
     /// The switch between the two, for the row over the list it changes.

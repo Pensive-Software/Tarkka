@@ -6,7 +6,7 @@ use components::{
 };
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*};
 use model::Desktop;
-use settings::{AnySetting, Note, Scope, Settings};
+use settings::{AnySetting, Note, Scope};
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{
@@ -132,14 +132,14 @@ impl SettingsView {
             setting.key(),
             setting.name(),
             setting.description(),
-            setting_control(setting, &setting.state(scope, cx), scope, scope, menus),
+            setting_control(setting, &setting.state(scope, cx), scope.into(), menus),
         )
         .matches(hit.map(|hit| hit.matches.clone()).unwrap_or_default())
         .note(note)
         .warning(warning)
         .tag(self.project_name(scope).filter(|_| changed.is_some()))
         .changed_from(changed)
-        .on_reset(move |_, cx| Settings::edit_in(scope, cx, |cx| setting.reset(cx)));
+        .on_reset(move |_, cx| setting.reset(scope, cx));
         match file {
             Some(path) => row.link(
                 desktop.shown(&path),

@@ -26,7 +26,7 @@ pub fn follow_merge_commits(projects: Entity<Projects>, cx: &mut App) {
     let apply = move |cx: &mut App| {
         let open: Vec<ProjectId> = projects.read(cx).projects.iter().map(|it| it.id).collect();
         for project in open {
-            let shown = SHOW_MERGE_COMMITS.get_in(Scope::Project(project.0), cx);
+            let shown = SHOW_MERGE_COMMITS.get_in(Scope::Project(project), cx);
             projects.update(cx, |projects, cx| {
                 projects.set_merges_shown(project, shown, cx)
             });

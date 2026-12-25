@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString, UpdateGlobal, Window};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 
-use crate::{Scope, Settings};
+use crate::{EditTarget, ProjectId, Scope, Settings};
 
 /// A group of pages, such as Appearance, declared as a `static` in the crate that owns it.
 #[derive(Debug, PartialEq, Eq)]
@@ -16,11 +16,10 @@ pub struct Category {
     scopes: Scopes,
 }
 
+/// Whose settings a category shows, or whose files can set a setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scopes {
-    /// Everyone's or a project's, whichever the settings view is switched to.
     Both,
-    /// Only a project's, whichever way the view is switched.
     ProjectOnly,
 }
 
@@ -63,7 +62,7 @@ impl Category {
 
     /// The scope the category shows while the settings view is switched to `chosen` in a window
     /// showing `project`, or `None` when it has nothing to show there.
-    pub fn shown_in(&self, chosen: Scope, project: Option<usize>) -> Option<Scope> {
+    pub fn shown_in(&self, chosen: Scope, project: Option<ProjectId>) -> Option<Scope> {
         match self.scopes {
             Scopes::Both => Some(chosen),
             Scopes::ProjectOnly => project.map(Scope::Project),
@@ -108,29 +107,27 @@ pub struct Setting<T: 'static> {
     pub control: Control<T>,
 }
 
-/// How a setting is changed, and which values the file can give it. Its choices are listed for a
-/// scope, so a project can offer its own, such as the themes it shares.
+/// Lists a control's choices for a scope, so a project can offer its own, such as the themes it
+/// shares.
 ///
-/// Every control except [`Control::Select`] and [`Control::Folder`] only accepts its choices. `Settings::load` reads those
-/// lists while other settings still read as their defaults, so the values a list accepts can't
-/// depend on another setting. Its labels and order can.
+/// `Settings::load` calls it while other settings still read as their defaults, so the values it
+/// lists can't depend on another setting. Their labels and order can.
+pub type Choices<T> = &'static (dyn Fn(Scope, &App) -> Vec<Choice<T>> + Sync);
+
+/// How a setting is changed, and which values the file can give it: only the control's choices,
+/// except for [`Control::OpenSelect`] and [`Control::Folder`].
 pub enum Control<T: 'static> {
     /// Two values to flip between, off first. [`Control::Toggle`] is this for a `bool`.
     Switch(fn(Scope, &App) -> [Choice<T>; 2]),
     /// Two to four short choices side by side.
-    Segmented(fn(Scope, &App) -> Vec<Choice<T>>),
-    /// A longer list of choices, or one only known at runtime. The file can hold a value that
-    /// isn't listed, such as an installed font, and the control shows it as written.
-    Select(fn(Scope, &App) -> Vec<Choice<T>>),
+    Segmented(Choices<T>),
+    /// A longer list of choices.
+    Select(Choices<T>),
+    /// A select whose list can't name every value. The file can hold one that isn't listed, such
+    /// as an installed font, and the control shows it as written.
+    OpenSelect(Choices<T>),
     /// Ordered choices stepped through one at a time, stopping at either end.
-    Stepper(fn(Scope, &App) -> Vec<Choice<T>>),
-    /// [`Control::Segmented`] with choices known when a setting is made at runtime, such as one
-    /// for each value a server's option takes.
-    SegmentedList(Vec<Choice<T>>),
-    /// [`Control::Select`] with choices known when a setting is made at runtime, such as one for
-    /// each server a language has. Since every choice is known, the file can only hold one of
-    /// them.
-    SelectList(Vec<Choice<T>>),
+    Stepper(Choices<T>),
     /// A folder, picked with the system's folder dialog. `pick` makes the value for the folder
     /// picked, and `unset` names what the default stands for in a scope, such as the folder it
     /// falls back to. The file can hold any value of the setting's type.
@@ -228,7 +225,7 @@ impl<T> Choice<T> {
     }
 
     /// Makes the choice only make sense in `scope`, such as a project's own theme, so picking it
-    /// always sets it there, wherever edits go otherwise.
+    /// always sets it there, whatever the control's target.
     pub fn only_in(mut self, scope: Scope) -> Self {
         self.only_in = Some(scope);
         self
@@ -321,13 +318,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
         }
     }
 
-    /// Changes the value where edits go. Setting what it would fall back to removes the key, so
-    /// each file only holds changes. A value TOML can't hold, such as `None`, removes it too.
+    /// Changes everyone's value, as [`Setting::set_in`] does.
     pub fn set(&self, value: T, cx: &mut App) {
-        let scope = cx.default_global::<Settings>().editing();
+        self.set_in(value, Scope::Everywhere, cx);
+    }
+
+    /// Changes the value in `scope`'s file. Setting what it would fall back to removes the key, so
+    /// each file only holds changes. A value TOML can't hold, such as `None`, removes it too.
+    pub fn set_in(&self, value: T, scope: Scope, cx: &mut App) {
         let value = (value != self.underneath(scope, cx))
             .then(|| toml::Value::try_from(value).ok())
             .flatten();
+        cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, _| settings.edit(scope, self.key, value));
     }
 
@@ -355,22 +357,22 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
     fn choices(&self, scope: Scope, cx: &App) -> Vec<Choice<T>> {
         match &self.control {
             Control::Switch(choices) => choices(scope, cx).into(),
-            Control::Segmented(choices) | Control::Select(choices) | Control::Stepper(choices) => {
-                choices(scope, cx)
-            }
-            Control::SegmentedList(choices) | Control::SelectList(choices) => choices.clone(),
+            Control::Segmented(choices)
+            | Control::Select(choices)
+            | Control::OpenSelect(choices)
+            | Control::Stepper(choices) => choices(scope, cx),
             Control::Folder { .. } => Vec::new(),
         }
     }
 
-    /// Moves `step` choices over from the value where edits go, among the choices its control
-    /// shows in `scope`, around the ends when `wrap` is set. It passes over choices that only make
-    /// sense in another scope, so stepping never moves where the setting is set.
-    fn move_by(&self, step: isize, wrap: bool, scope: Scope, cx: &mut App) {
-        let editing = cx.default_global::<Settings>().editing();
-        let value = self.get_in(editing, cx);
-        let mut choices = self.choices(scope, cx);
-        choices.retain(|choice| choice.only_in.is_none_or(|scope| scope == editing));
+    /// Moves `step` choices over, around the ends when `wrap` is set. It passes over choices that
+    /// only make sense in another scope than the edited one, so stepping never moves where the
+    /// setting is set.
+    fn move_by(&self, step: isize, wrap: bool, target: EditTarget, cx: &mut App) {
+        let EditTarget { shown, edited } = target;
+        let value = self.get_in(edited, cx);
+        let mut choices = self.choices(shown, cx);
+        choices.retain(|choice| choice.only_in.is_none_or(|scope| scope == edited));
         if choices.is_empty() {
             return;
         }
@@ -380,7 +382,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
             Some(index) => (index as isize + step).clamp(0, last),
             None => 0,
         };
-        self.set(choices.swap_remove(index as usize).value, cx);
+        self.set_in(choices.swap_remove(index as usize).value, edited, cx);
     }
 }
 
@@ -406,24 +408,23 @@ pub trait AnySetting: Sync {
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
     fn state(&self, scope: Scope, cx: &App) -> ControlState;
-    /// Flips a toggle, or moves `step` of the choices its control shows in `scope` over, where
-    /// edits go. A stepper stops at either end, and the others wrap around.
-    fn step(&self, step: isize, scope: Scope, cx: &mut App);
+    /// Flips a toggle, or moves `step` of the choices its control shows over. A stepper stops at
+    /// either end, and the others wrap around.
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App);
     /// Like [`AnySetting::step`], but every control stops at the first and last choice.
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App);
-    /// Picks the choice at `index` of those its control shows in `scope`.
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App);
-    /// Sets a folder control to `folder`. Other controls ignore it.
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App);
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App);
+    /// Picks the choice at `index` of those its control shows.
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App);
+    /// Sets a folder control to `folder` in `scope`. Other controls ignore it.
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App);
     /// What the value falls back to in `scope`, as a label, when that scope's own file changes it.
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString>;
     /// The note of the choice the setting holds in `scope`, if it has one.
     fn note(&self, scope: Scope, cx: &App) -> Option<Note>;
-    /// Runs the action at `index` at the foot of a select's menu, as its control shows in `scope`.
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App);
-    /// Goes back to what the value falls back to where edits go, which removes the key from that
-    /// file.
-    fn reset(&self, cx: &mut App);
+    /// Runs the action at `index` at the foot of a select's menu.
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App);
+    /// Goes back to what the value falls back to in `scope`, which removes the key from its file.
+    fn reset(&self, scope: Scope, cx: &mut App);
     /// Whether `scope`'s file can give this setting `value`, and why not.
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String>;
     /// Whether the settings view and the palette list it in `scope`, which a setting that only
@@ -459,20 +460,20 @@ impl<S: AnySetting> AnySetting for ShownWhen<S> {
         self.setting.state(scope, cx)
     }
 
-    fn step(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.setting.step(step, scope, cx)
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.setting.step(step, target, cx)
     }
 
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.setting.step_clamped(step, scope, cx)
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.setting.step_clamped(step, target, cx)
     }
 
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App) {
-        self.setting.choose(index, scope, cx)
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App) {
+        self.setting.choose(index, target, cx)
     }
 
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App) {
-        self.setting.pick_folder(folder, cx)
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
+        self.setting.pick_folder(folder, scope, cx)
     }
 
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString> {
@@ -483,12 +484,12 @@ impl<S: AnySetting> AnySetting for ShownWhen<S> {
         self.setting.note(scope, cx)
     }
 
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App) {
-        self.setting.run_action(index, scope, cx)
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App) {
+        self.setting.run_action(index, target, cx)
     }
 
-    fn reset(&self, cx: &mut App) {
-        self.setting.reset(cx)
+    fn reset(&self, scope: Scope, cx: &mut App) {
+        self.setting.reset(scope, cx)
     }
 
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String> {
@@ -519,11 +520,11 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
         let selected = choices.iter().position(|choice| choice.holds(&value));
         match self.control {
             Control::Switch(_) => ControlState::Toggle(selected == Some(1)),
-            Control::Segmented(_) | Control::SegmentedList(_) => ControlState::Segmented {
+            Control::Segmented(_) => ControlState::Segmented {
                 labels: choices.into_iter().map(|choice| choice.label).collect(),
                 selected,
             },
-            Control::Select(_) | Control::SelectList(_) => ControlState::Select {
+            Control::Select(_) | Control::OpenSelect(_) => ControlState::Select {
                 label: self.label(&value, scope, cx),
                 sections: sections(&choices),
                 options: choices.into_iter().map(|choice| choice.label).collect(),
@@ -547,28 +548,26 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
         }
     }
 
-    fn step(&self, step: isize, scope: Scope, cx: &mut App) {
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App) {
         let wrap = !matches!(self.control, Control::Stepper(_));
-        self.move_by(step, wrap, scope, cx);
+        self.move_by(step, wrap, target, cx);
     }
 
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.move_by(step, false, scope, cx);
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.move_by(step, false, target, cx);
     }
 
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App) {
-        let Some(choice) = self.choices(scope, cx).into_iter().nth(index) else {
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App) {
+        let Some(choice) = self.choices(target.shown, cx).into_iter().nth(index) else {
             return;
         };
-        match choice.only_in {
-            Some(scope) => Settings::edit_in(scope, cx, |cx| self.set(choice.value, cx)),
-            None => self.set(choice.value, cx),
-        }
+        let scope = choice.only_in.unwrap_or(target.edited);
+        self.set_in(choice.value, scope, cx);
     }
 
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App) {
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
         if let Control::Folder { pick, .. } = self.control {
-            self.set(pick(folder), cx);
+            self.set_in(pick(folder), scope, cx);
         }
     }
 
@@ -589,19 +588,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             .and_then(|choice| choice.note)
     }
 
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App) {
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App) {
         let run = cx
             .try_global::<Settings>()
             .and_then(|settings| settings.actions(self.key).get(index))
             .map(|action| action.run.clone());
         if let Some(run) = run {
-            run(scope, cx);
+            run(target, cx);
         }
     }
 
-    fn reset(&self, cx: &mut App) {
-        let scope = cx.default_global::<Settings>().editing();
-        self.set(self.underneath(scope, cx), cx);
+    fn reset(&self, scope: Scope, cx: &mut App) {
+        self.set_in(self.underneath(scope, cx), scope, cx);
     }
 
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String> {
@@ -609,7 +607,10 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             .clone()
             .try_into()
             .map_err(|error: toml::de::Error| error.message().to_string())?;
-        if matches!(self.control, Control::Select(_) | Control::Folder { .. }) {
+        if matches!(
+            self.control,
+            Control::OpenSelect(_) | Control::Folder { .. }
+        ) {
             return Ok(());
         }
         let choices = self.choices(scope, cx);

@@ -3,7 +3,7 @@
 
 use components::IconName;
 use gpui::App;
-use model::RunKind;
+use model::{ProjectId, RunKind};
 use settings::{AnySetting, Scope, Scopes, Settings};
 
 use crate::{editor, languages, notices, palette, project, run_configs, terminal};
@@ -118,7 +118,7 @@ fn lay_out_cards(page: &mut Page, mut settings: Vec<Carded>) {
 
 /// Every declared setting that can be set and is shown in the scope its category shows, by
 /// category and page, with the settings view switched to `chosen` in a window showing `project`.
-pub(crate) fn outline(chosen: Scope, project: Option<usize>, cx: &App) -> Vec<Category> {
+pub(crate) fn outline(chosen: Scope, project: Option<ProjectId>, cx: &App) -> Vec<Category> {
     let mut categories: Vec<Category> = Vec::new();
     let mut listed: Vec<(Listing, Vec<Carded>)> = Vec::new();
     let declared = cx

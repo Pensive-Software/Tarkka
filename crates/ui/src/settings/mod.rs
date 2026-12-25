@@ -18,8 +18,8 @@ use std::{
 use components::{Animate, NextCard, SmoothScroll, draw_again};
 use gpui::{
     Animation, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels,
-    Point, ScrollEvent, SharedString, Subscription, Task, Window, actions, canvas, div,
-    ease_out_quint, linear_color_stop, linear_gradient, prelude::*, relative,
+    Point, ScrollEvent, SharedString, Subscription, Window, actions, canvas, div, ease_out_quint,
+    linear_color_stop, linear_gradient, prelude::*, relative,
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -32,12 +32,13 @@ use settings::{Scope, Settings};
 use theme::{ActiveTheme, Density, Dp, dp};
 
 use crate::{
-    PANEL, clear_after,
+    PANEL,
     control_notice::ControlNotice,
     key_binding,
     popover::{self, Popover, PopoverHost},
     rail_gear::GearClicked,
     run_configs::{AskTrust, Moved, RunConfigsView},
+    slide::Slide,
     text_input::{Changed, TextInput},
     view_callback,
 };
@@ -154,8 +155,8 @@ enum Tool {
 
 pub(crate) struct SettingsView {
     focus_handle: FocusHandle,
-    /// The window's project, as its id and name, whose settings the view can show.
-    project: Option<(usize, SharedString)>,
+    /// The window's project and its name, whose settings the view can show.
+    project: Option<(ProjectId, SharedString)>,
     /// Whose settings the rows show and change.
     scope: Scope,
     /// The project's run configurations of each kind, which the Run pages list.
@@ -173,26 +174,20 @@ pub(crate) struct SettingsView {
     current: Spot,
     /// Which of the current page's settings is being read.
     reading: usize,
-    /// The page and setting that were current, which the list and the rail slide from, until
-    /// the slide is over.
-    previous: Option<(Spot, usize, Task<()>)>,
+    /// The list and the rail sliding from the page and setting that were current.
+    moving: Slide<(Spot, usize)>,
     /// The category fading out after a change, with where its page was scrolled to.
-    fading: Option<(usize, Pixels, Task<()>)>,
-    /// Counts category changes, so each one's fade starts over.
-    changes: usize,
+    fading: Slide<(usize, Pixels)>,
     pinned: Option<Pin>,
-    /// Whether the next card is docked, or `None` until the category's settings are measured.
+    /// Whether the next card is docked. `None` after a jump, until the category's settings are
+    /// measured, so it then shows without sliding.
     docked: Option<bool>,
-    /// Docks or hides the next card at once on its next change, as after a jump.
-    dock_snap: bool,
+    docking: Slide,
     /// Where the category's settings end as last painted, unscrolled, with the category.
     settings_end: Rc<Cell<Option<(usize, Pixels)>>>,
     /// Where each setting of the current category starts as last painted, unscrolled, by its
     /// page and its place on it.
     setting_tops: Rc<RefCell<HashMap<(Spot, usize), Pixels>>>,
-    docking: Option<Task<()>>,
-    /// Counts the next card's moves, so each one's slide starts over.
-    dock_moves: usize,
     pending: Option<Pending>,
     /// The category being read, and the scroll position, when a search started.
     search_from: Option<(usize, Point<Pixels>)>,
@@ -205,10 +200,8 @@ pub(crate) struct SettingsView {
     _open_file_claim: Claim,
     /// Whether the rail names its buttons, which fills the room beside a short list of pages.
     names: bool,
-    /// Counts the names' toggles, so each one's slide starts over.
-    names_toggles: usize,
-    /// The rail sliding to its new width, until it's done.
-    names_sliding: Option<Task<()>>,
+    /// The rail sliding to its new width.
+    names_sliding: Slide,
     _subscriptions: [Subscription; 2],
 }
 
@@ -219,7 +212,7 @@ impl SettingsView {
     /// Shows everyone's settings. The view can switch to those of `project`, the window's, which is
     /// one of `projects`.
     pub fn new(
-        project: Option<(usize, SharedString)>,
+        project: Option<(ProjectId, SharedString)>,
         projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -228,7 +221,7 @@ impl SettingsView {
             .flat_map(|(id, _)| {
                 RunKind::ALL.map(|kind| {
                     let projects = projects.clone();
-                    let view = cx.new(|cx| RunConfigsView::new(projects, ProjectId(*id), kind, cx));
+                    let view = cx.new(|cx| RunConfigsView::new(projects, *id, kind, cx));
                     (kind, view)
                 })
             })
@@ -288,16 +281,13 @@ impl SettingsView {
             anchors: Vec::new(),
             current: Spot::START,
             reading: 0,
-            previous: None,
-            fading: None,
-            changes: 0,
+            moving: Slide::default(),
+            fading: Slide::default(),
             pinned: None,
             docked: None,
-            dock_snap: true,
+            docking: Slide::default(),
             settings_end: Rc::default(),
             setting_tops: Rc::default(),
-            docking: None,
-            dock_moves: 0,
             pending: None,
             search_from: None,
             hovered: None,
@@ -307,8 +297,7 @@ impl SettingsView {
             open_file_claims,
             _open_file_claim: open_file_claim,
             names: true,
-            names_toggles: 0,
-            names_sliding: None,
+            names_sliding: Slide::default(),
             _subscriptions: [typed, changed],
         }
     }
@@ -370,30 +359,22 @@ impl SettingsView {
         if spot == self.current && reading == self.reading {
             return;
         }
-        if spot.category != self.current.category || !slide {
-            self.docked = None;
-            self.docking = None;
-        }
+        let from = (self.current, self.reading);
         if !slide {
-            self.previous = None;
-            self.fading = None;
-            self.dock_snap = true;
-            self.current = spot;
-            self.reading = reading;
-            return;
+            self.moving.stop();
+            self.fading.stop();
+            self.docking.stop();
+            self.docked = None;
+        } else {
+            if spot.category != self.current.category {
+                let gone = (self.current.category, self.scroll.handle().offset().y);
+                let lasts = CATEGORY_OUT + CATEGORY_IN;
+                (self.fading).start(gone, lasts, |view: &mut Self| &mut view.fading, cx);
+                self.docking.stop();
+                self.docked = Some(false);
+            }
+            (self.moving).start(from, SLIDE, |view: &mut Self| &mut view.moving, cx);
         }
-        if spot.category != self.current.category {
-            let gone = clear_after(
-                CATEGORY_OUT + CATEGORY_IN,
-                |view: &mut Self| view.fading = None,
-                cx,
-            );
-            let offset = self.scroll.handle().offset().y;
-            self.fading = Some((self.current.category, offset, gone));
-            self.changes += 1;
-        }
-        let done = clear_after(SLIDE, |view: &mut Self| view.previous = None, cx);
-        self.previous = Some((self.current, self.reading, done));
         self.current = spot;
         self.reading = reading;
     }
@@ -609,19 +590,14 @@ impl SettingsView {
         })
     }
 
-    /// Docks or hides the next card, sliding it unless the page just jumped. `None` leaves it
-    /// as it is until there's a measure.
+    /// Docks or hides the next card. `None` leaves it as it is until there's a measure.
     fn dock(&mut self, docked: Option<bool>, cx: &mut Context<Self>) {
         let Some(docked) = docked else {
             return;
         };
-        if self.dock_snap {
-            self.docking = None;
-        } else if docked != self.docked.unwrap_or(false) {
-            self.dock_moves += 1;
-            self.docking = Some(clear_after(DOCK, |view: &mut Self| view.docking = None, cx));
+        if self.docked == Some(!docked) {
+            (self.docking).start((), DOCK, |view: &mut Self| &mut view.docking, cx);
         }
-        self.dock_snap = false;
         self.docked = Some(docked);
     }
 
@@ -659,9 +635,12 @@ impl SettingsView {
             Tool::OpenFile => self.open_settings_file(cx),
             Tool::ShowNames => {
                 self.names = !self.names;
-                self.names_toggles += 1;
-                let done = clear_after(SLIDE, |view: &mut Self| view.names_sliding = None, cx);
-                self.names_sliding = Some(done);
+                (self.names_sliding).start(
+                    (),
+                    SLIDE,
+                    |view: &mut Self| &mut view.names_sliding,
+                    cx,
+                );
             }
         }
         cx.notify();
@@ -694,7 +673,7 @@ impl SettingsView {
 
     /// Whether the rail's buttons show their names, which they keep while the rail narrows.
     fn names_shown(&self) -> bool {
-        self.names || self.names_sliding.is_some()
+        self.names || self.names_sliding.nth().is_some()
     }
 
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
@@ -759,14 +738,14 @@ impl SettingsView {
                 gutter,
                 Some(self.end_marker()),
             ));
-        let fading = self.fading.as_ref().filter(|_| browsing);
+        let fading = self.fading.nth().filter(|_| browsing);
         let page = match fading {
-            Some(_) => {
+            Some(nth) => {
                 let total = (CATEGORY_OUT + CATEGORY_IN).as_secs_f32();
                 let out_share = CATEGORY_OUT.as_secs_f32() / total;
                 let ease = ease_out_quint();
                 page.animate(
-                    ("page-in", self.changes),
+                    ("page-in", nth),
                     Animation::new(CATEGORY_OUT + CATEGORY_IN),
                     move |page, delta| {
                         let shown = ease(((delta - out_share) / (1. - out_share)).max(0.));
@@ -777,8 +756,8 @@ impl SettingsView {
             }
             None => page.into_any_element(),
         };
-        let leaving = fading.map(|(from, offset, _)| {
-            let old = self.category_page(outline, *from, cx);
+        let leaving = fading.zip(self.fading.from()).map(|(nth, (from, offset))| {
+            let old = self.category_page(outline, from, cx);
             div()
                 .absolute()
                 .inset_0()
@@ -788,22 +767,23 @@ impl SettingsView {
                         .absolute()
                         .left_0()
                         .right_0()
-                        .top(*offset)
-                        .children(column(old, end(*from), gutter, None)),
+                        .top(offset)
+                        .children(column(old, end(from), gutter, None)),
                 )
                 .animate(
-                    ("page-out", self.changes),
+                    ("page-out", nth),
                     Animation::new(CATEGORY_OUT),
                     |layer, delta| layer.opacity(1. - delta),
                 )
         });
         let shown = self.docked == Some(true);
-        let dock = (has_next(category) && (shown || self.docking.is_some()))
+        let docking = self.docking.nth();
+        let dock = (has_next(category) && (shown || docking.is_some()))
             .then(|| self.next_card(&outline[category + 1], category + 1, gutter, cx))
-            .map(|dock| match self.docking {
-                Some(_) => dock
+            .map(|dock| match docking {
+                Some(nth) => dock
                     .animate(
-                        ("dock", self.dock_moves),
+                        ("dock", nth),
                         Animation::new(DOCK).with_easing(ease_out_quint()),
                         move |dock, delta| {
                             let seen = if shown { delta } else { 1. - delta };

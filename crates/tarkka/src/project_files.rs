@@ -73,8 +73,8 @@ fn load(files: &Entity<ConfigFiles>, projects: &Entity<Projects>, cx: &mut App) 
             files.save_project(name.clone(), text.clone(), cx)
         });
         cx.global_mut::<Loaded>().0.insert(project, name.clone());
-        if cx.global::<Settings>().project_source(project.0) != Some(text.as_str()) {
-            let problems = Settings::load_project(project.0, &text, cx)
+        if cx.global::<Settings>().project_source(project) != Some(text.as_str()) {
+            let problems = Settings::load_project(project, &text, cx)
                 .into_iter()
                 .map(|problem| format!("{name}.toml: {problem}"));
             crate::config_sync::warn("Setting ignored", problems, cx);
@@ -90,7 +90,7 @@ fn save(files: &Entity<ConfigFiles>, projects: &Entity<Projects>, cx: &mut App) 
         .projects()
         .filter_map(|project| {
             let source = cx.global::<Settings>().project_source(project)?.to_string();
-            Some((ProjectId(project), source))
+            Some((project, source))
         })
         .collect();
     for (project, source) in changed {
@@ -108,7 +108,7 @@ fn save(files: &Entity<ConfigFiles>, projects: &Entity<Projects>, cx: &mut App) 
                 let (id, text) = recorded(&source, &repository);
                 projects.update(cx, |projects, cx| projects.set_project_id(project, id, cx));
                 cx.global_mut::<Loaded>().0.insert(project, name.clone());
-                Settings::load_project(project.0, &text, cx);
+                Settings::load_project(project, &text, cx);
                 files.update(cx, |files, cx| files.save_project(name, text, cx));
                 continue;
             }

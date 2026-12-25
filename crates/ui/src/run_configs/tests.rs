@@ -9,7 +9,7 @@ fn the_users_own_configurations_follow_the_projects_as_local(cx: &mut TestAppCon
     cx.update(|cx| {
         declare_settings(cx);
         let local = "[[run]]\nname = \"tarkka\"\ncommand = \"echo mine\"\n";
-        assert!(Settings::load_project(TARKKA.0, local, cx).is_empty());
+        assert!(Settings::load_project(TARKKA, local, cx).is_empty());
         let configs = run_configs(projects.read(cx), TARKKA, cx);
         let last = configs.last().unwrap();
         assert_eq!(

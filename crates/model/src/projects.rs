@@ -31,6 +31,7 @@ use futures::future::Shared;
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
+pub use settings::ProjectId;
 pub use shared::PROJECT_THEMES;
 pub use trust::{Trust, TrustedRepositories};
 pub use writes::{skipped_conflicted, stash_conflicted};
@@ -40,9 +41,6 @@ use crate::{
     Repository, RunConfig, TomlFile, Unmerged, WorktreeFiles, clock, generation::Generation,
     queue::Queue,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectId(pub usize);
 
 /// A repository Tarkka has opened.
 #[derive(Clone, Debug)]
