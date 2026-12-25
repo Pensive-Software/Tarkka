@@ -6,7 +6,10 @@ use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Window};
 use mock::Mock;
 use model::{
     ReviewThread,
-    fixtures::reading::{self, ChangedFile},
+    fixtures::{
+        self,
+        reading::{self, ChangedFile},
+    },
 };
 use theme::DensityPreset;
 
@@ -105,7 +108,8 @@ fn open(
     cx: &mut App,
 ) -> AnyView {
     crate::declare_settings(cx);
-    let view = cx.new(|cx| ReadingView::new(subject, read, threads, cx));
+    let projects = cx.new(|_| fixtures::clean_projects());
+    let view = cx.new(|cx| ReadingView::new(subject, read, threads, projects, cx));
     let sending = view.downgrade();
     cx.subscribe(&view, move |_, SendComments(ids), cx| {
         sending
