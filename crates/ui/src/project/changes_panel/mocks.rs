@@ -9,12 +9,13 @@ use model::{
     fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
+use settings::Scope;
 use theme::{Dp, dp};
 
 use super::ChangesPanel;
 use crate::{
     PANEL, mock_window,
-    project::{Control, FileLayout, StashVerb, mocks::at, rail::NARROWEST},
+    project::{Control, StashVerb, file_layout::FileLayout, mocks::at, rail::NARROWEST},
 };
 
 /// Git's refusal of a push the remote is ahead of.
@@ -132,11 +133,8 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             )
         }),
         mock("tree_layout", |window, cx| {
-            sample(
-                |panel, _, cx| panel.set_layout(FileLayout::Tree, cx),
-                window,
-                cx,
-            )
+            FileLayout::Tree.show_in(Scope::Everywhere, cx);
+            sample(|_, _, _| {}, window, cx)
         }),
         mock("hovering_a_file", |window, cx| {
             sample(|panel, _, cx| panel.show_path(1, cx), window, cx)

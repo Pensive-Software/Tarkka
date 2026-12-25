@@ -6,7 +6,7 @@ use std::{
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Projects, Staging, Trust,
-    fixtures::{self, FailingRead, FakeGit, TARKKA, TARKKA_ROOT},
+    fixtures::{self, FailingRead, FakeGit, HARBOR, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Key};
@@ -163,4 +163,29 @@ fn the_more_button_offers_to_stash_or_discard_everything(cx: &mut TestAppContext
     window.click("menu-item:Discard all changes");
     assert_eq!(uncommitted(&app), Vec::<PathBuf>::new());
     assert!(window.shows("undo-discard"), "it stashed instead");
+}
+
+#[gpui::test]
+fn the_file_layout_picked_in_one_window_shows_in_every_other(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut tarkka = app.open_changes(TARKKA);
+    let mut harbor = app.open_changes(HARBOR);
+    assert!(!harbor.shows("row:src/gui"));
+    tarkka.click("segment:Tree");
+    assert!(tarkka.shows("row:crates"));
+    assert!(harbor.shows("selected:Tree"));
+    assert!(harbor.shows("row:src/gui"));
+}
+
+#[gpui::test]
+fn the_file_layout_a_project_sets_changes_for_that_project_alone(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    app.user_settings("changed_files = \"tree\"\n");
+    app.project_settings(TARKKA, "changed_files = \"flat\"\n");
+    let mut tarkka = app.open_changes(TARKKA);
+    let mut harbor = app.open_changes(HARBOR);
+    harbor.click("segment:Flat");
+    tarkka.click("segment:Tree");
+    assert!(tarkka.shows("selected:Tree"));
+    assert!(harbor.shows("selected:Flat"));
 }

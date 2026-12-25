@@ -58,7 +58,7 @@ fn uncommitted(view: &Entity<ProjectView>, index: usize, cx: &mut VisualTestCont
 
 fn select(view: &Entity<ProjectView>, key: &FileKey, cx: &mut VisualTestContext) {
     let main_view = view.read_with(cx, |view, _| view.main_view.clone());
-    main_view.update(cx, |main_view, cx| main_view.select(key.clone(), None, cx));
+    main_view.update(cx, |main_view, cx| main_view.select(key.clone(), cx));
     cx.run_until_parked();
 }
 

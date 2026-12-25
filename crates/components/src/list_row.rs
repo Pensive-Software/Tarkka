@@ -23,7 +23,6 @@ pub struct ListRow {
     label: SharedString,
     field: Option<Field>,
     label_color: Option<ColorRole>,
-    code: bool,
     muted: bool,
     dimmed: bool,
     size: Size,
@@ -45,7 +44,6 @@ struct Field {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Size {
-    Compact,
     Normal,
     Large,
 }
@@ -68,7 +66,6 @@ impl ListRow {
             label: label.into(),
             field: None,
             label_color: None,
-            code: false,
             muted: false,
             dimmed: false,
             size: Size::Normal,
@@ -138,18 +135,6 @@ impl ListRow {
     /// The label's color, such as a file's Git status, unless the row is dimmed.
     pub fn label_color(mut self, color: ColorRole) -> Self {
         self.label_color = Some(color);
-        self
-    }
-
-    /// Draws the label in the code font.
-    pub fn code(mut self) -> Self {
-        self.code = true;
-        self
-    }
-
-    /// Small text in a row 4 px shorter, for rows nested under another, such as symbols.
-    pub fn compact(mut self) -> Self {
-        self.size = Size::Compact;
         self
     }
 
@@ -230,7 +215,6 @@ impl RenderOnce for ListRow {
         let colors = &theme.colors;
         let density = cx.density();
         let (height, text) = match self.size {
-            Size::Compact => (density.row_height - dp(4.), density.small),
             Size::Normal => (density.row_height, density.body),
             Size::Large => (density.row_height + dp(6.), density.body),
         };
@@ -334,9 +318,6 @@ impl RenderOnce for ListRow {
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .when(self.code, |label| {
-                        label.font_family(theme.fonts.code.clone())
-                    })
                     .typeset(text)
                     .text_color(label_color)
                     .map(|label| match self.field {

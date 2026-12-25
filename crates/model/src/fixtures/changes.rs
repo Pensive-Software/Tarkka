@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     Base, Changes, Commit, FileChange, FileStatus, InProgress, Merging, PROJECT_FILE, ProjectId,
-    Staging, Symbol, SymbolKind, Upstream, Version, WorktreeFiles,
+    Staging, Upstream, Version, WorktreeFiles,
 };
 
 /// Tarkka's: seven uncommitted files, two staged and one partly staged, then two unpushed commits
@@ -80,7 +80,6 @@ pub(crate) fn pop_conflicting_stash(state: &mut FakeWorktree) {
         (5, 0),
         Staging::Unstaged,
     )
-    .symbol(SymbolKind::Function, "PaletteRow::render", (5, 0))
     .lines(POPPED_PALETTE_ROW)
     .merge_base(&stashed_on)
     .apply(state);
@@ -422,8 +421,6 @@ fn uncommitted() -> Vec<Sample> {
             (4, 1),
             Staging::Partly,
         )
-        .symbol(SymbolKind::Type, "PaletteRow", (2, 0))
-        .symbol(SymbolKind::Function, "PaletteRow::render", (2, 1))
         .lines(PALETTE_ROW),
         file(
             "crates/components/src/palette/row.rs",
@@ -431,8 +428,6 @@ fn uncommitted() -> Vec<Sample> {
             (38, 0),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Type, "Row", (24, 0))
-        .symbol(SymbolKind::Function, "Row::render", (14, 0))
         .added(&[
             "//! One result row in the palette.",
             "",
@@ -447,8 +442,6 @@ fn uncommitted() -> Vec<Sample> {
             (52, 0),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Type, "Scope", (18, 0))
-        .symbol(SymbolKind::Function, "Scope::parse", (34, 0))
         .added(&[
             "//! A keyword that narrows the palette to one kind of result.",
             "",
@@ -463,7 +456,6 @@ fn uncommitted() -> Vec<Sample> {
             (1, 1),
             Staging::Unstaged,
         )
-        .symbol(SymbolKind::Type, "ThemeColors", (1, 1))
         .lines(&[
             (' ', "    /// Window background and diff body."),
             (' ', "    pub surface_app: Hsla,"),
@@ -488,8 +480,6 @@ fn uncommitted() -> Vec<Sample> {
             (12, 3),
             Staging::Unstaged,
         )
-        .symbol(SymbolKind::Function, "Tarkka::render", (9, 2))
-        .symbol(SymbolKind::Function, "mocks", (3, 1))
         .lines(&root()),
         file(
             "docs/design.md",
@@ -497,8 +487,6 @@ fn uncommitted() -> Vec<Sample> {
             (6, 0),
             Staging::Unstaged,
         )
-        .symbol(SymbolKind::Heading, "Navigation", (4, 0))
-        .symbol(SymbolKind::Heading, "Command palette", (2, 0))
         .lines(&[
             (
                 ' ',
@@ -521,7 +509,6 @@ fn open_palette() -> Vec<Sample> {
             (2, 1),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Function, "PaletteRow::render", (2, 1))
         .lines(PALETTE_ROW),
         file(
             "crates/ui/src/lib.rs",
@@ -529,7 +516,6 @@ fn open_palette() -> Vec<Sample> {
             (4, 0),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Function, "init", (4, 0))
         .lines(&[
             (' ', "pub fn init(cx: &mut App) {"),
             ('+', "    text_input::bind_keys(cx);"),
@@ -544,8 +530,6 @@ fn open_palette() -> Vec<Sample> {
             (79, 0),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Type, "PaletteView", (61, 0))
-        .symbol(SymbolKind::Function, "PaletteView::reset", (18, 0))
         .added(&[
             "//! The palette's view: query, tab, keyword and selection.",
             "",
@@ -557,8 +541,6 @@ fn open_palette() -> Vec<Sample> {
             (21, 2),
             Staging::Staged,
         )
-        .symbol(SymbolKind::Function, "Tarkka::open_palette", (12, 0))
-        .symbol(SymbolKind::Function, "Tarkka::render", (9, 2))
         .lines(&[
             (' ', "impl Tarkka {"),
             (
@@ -582,7 +564,6 @@ fn add_projects() -> Vec<Sample> {
             Staging::Staged,
         )
         .renamed_from("crates/model/src/workspace.rs")
-        .symbol(SymbolKind::Type, "Project", (3, 1))
         .lines(&[
             ('-', "//! The workspaces Tarkka has open."),
             (
@@ -803,7 +784,6 @@ fn file(
 
 trait Build: Sized {
     fn renamed_from(self, path: &str) -> Self;
-    fn symbol(self, kind: SymbolKind, name: &str, counts: (usize, usize)) -> Self;
     /// Versions from lines marked `+` for added, `-` for removed or a space for unchanged.
     fn lines(self, lines: &[(char, impl AsRef<str>)]) -> Sample;
 
@@ -821,16 +801,6 @@ trait Build: Sized {
 impl Build for FileChange {
     fn renamed_from(mut self, path: &str) -> Self {
         self.renamed_from = Some(path.into());
-        self
-    }
-
-    fn symbol(mut self, kind: SymbolKind, name: &str, (added, removed): (usize, usize)) -> Self {
-        self.symbols.push(Symbol {
-            kind,
-            name: SharedString::from(name.to_string()),
-            added,
-            removed,
-        });
         self
     }
 

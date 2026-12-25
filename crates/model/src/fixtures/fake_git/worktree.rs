@@ -48,7 +48,7 @@ pub(crate) struct FakeWorktree {
     pub replaced: Option<(Recorded, Tree)>,
     /// Folders `.gitignore` leaves out whole.
     pub ignored_folders: Vec<PathBuf>,
-    /// Line counts and symbols for files whose versions are the ones they describe.
+    /// Line counts for files whose versions are the ones they describe.
     pub described: Vec<Described>,
 }
 
@@ -69,7 +69,7 @@ pub(crate) struct Recorded {
     pub versions: Vec<(Version, Version)>,
 }
 
-/// A change's line counts and symbols, which a file shows while its versions are `old` and `new`.
+/// A change's line counts, which a file shows while its versions are `old` and `new`.
 #[derive(Debug)]
 pub(crate) struct Described {
     pub change: FileChange,
@@ -197,7 +197,7 @@ impl FakeWorktree {
         brought_in.then(|| in_progress.joining())
     }
 
-    /// `file` with the line counts and symbols a sample gives its versions, or else its lines
+    /// `file` with the line counts a sample gives its versions, or else its lines
     /// counted.
     fn counted(&self, file: FileChange, old: &Version, new: &Version) -> FileChange {
         let described = self.described.iter().find(|described| {
@@ -209,7 +209,6 @@ impl FakeWorktree {
             return FileChange {
                 added: change.added,
                 removed: change.removed,
-                symbols: change.symbols.clone(),
                 ..file
             };
         }

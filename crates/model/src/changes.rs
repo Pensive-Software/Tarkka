@@ -33,24 +33,6 @@ pub enum Staging {
     Staged,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SymbolKind {
-    Function,
-    /// A struct, enum, trait or class.
-    Type,
-    /// A Markdown heading.
-    Heading,
-}
-
-/// A function, type or heading that a file's hunks touch.
-#[derive(Clone, Debug)]
-pub struct Symbol {
-    pub kind: SymbolKind,
-    pub name: SharedString,
-    pub added: usize,
-    pub removed: usize,
-}
-
 #[derive(Clone, Debug)]
 pub struct FileChange {
     /// Relative to the worktree's root.
@@ -63,7 +45,6 @@ pub struct FileChange {
     pub worktree: Option<FileStatus>,
     pub added: usize,
     pub removed: usize,
-    pub symbols: Vec<Symbol>,
     /// What brought it in without a conflict: the merge left to finish, or a rebase, in the commit
     /// it stopped on.
     pub merged_in: Option<Joining>,
@@ -79,7 +60,6 @@ impl FileChange {
             worktree: None,
             added: 0,
             removed: 0,
-            symbols: Vec::new(),
             merged_in: None,
         }
     }

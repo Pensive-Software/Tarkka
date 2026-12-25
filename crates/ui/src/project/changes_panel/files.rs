@@ -1,4 +1,4 @@
-//! The rows of a list of changed files, as a list, a tree or by symbol, and the path that shows
+//! The rows of a list of changed files, flat or as a tree, and the path that shows
 //! under the one the pointer rests on.
 
 use std::{
@@ -6,19 +6,17 @@ use std::{
     time::Duration,
 };
 
-use components::{
-    COPIED_FOR, DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip,
-};
+use components::{COPIED_FOR, DiffStat, ListRow, RingFill, StatusRing, Tone, Tooltip};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
 };
-use model::{FileChange, FileStatus, Joining, Staging, SymbolKind};
-use theme::{ActiveTheme, ColorRole, IconSize};
+use model::{FileChange, FileStatus, Joining, Staging};
+use theme::{ActiveTheme, ColorRole};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
     clear_after,
-    project::{CopyPath, FileKey, FileLayout, Source},
+    project::{CopyPath, FileKey, Source, file_layout::FileLayout},
     shortcut::shortcut,
     tree::{Entry, Open, RowKind, Shape, rows},
     view_callback, view_callback_with,
@@ -42,19 +40,11 @@ pub(super) enum FileRow {
         depth: usize,
         position: usize,
     },
-    /// A symbol of the file at index `file`.
-    Symbol { file: usize, symbol: usize },
 }
 
-/// Hides the symbols of files in `folded`.
-pub(super) fn file_rows(
-    layout: FileLayout,
-    folded: &[FileKey],
-    source: &Source,
-    files: &[FileChange],
-) -> Vec<FileRow> {
+pub(super) fn file_rows(layout: FileLayout, files: &[FileChange]) -> Vec<FileRow> {
     match layout {
-        FileLayout::List => (0..files.len())
+        FileLayout::Flat => (0..files.len())
             .map(|index| FileRow::File { index, depth: 0 })
             .collect(),
         FileLayout::Tree => {
@@ -78,19 +68,6 @@ pub(super) fn file_rows(
                     },
                 })
                 .collect()
-        }
-        FileLayout::Symbols => {
-            let mut rows = Vec::new();
-            for (index, file) in files.iter().enumerate() {
-                rows.push(FileRow::File { index, depth: 0 });
-                if !folded.contains(&file_key(source, file)) {
-                    rows.extend((0..file.symbols.len()).map(|symbol| FileRow::Symbol {
-                        file: index,
-                        symbol,
-                    }));
-                }
-            }
-            rows
         }
     }
 }
@@ -204,28 +181,8 @@ impl ChangesPanel {
                     return div().into_any_element();
                 };
                 let key = file_key(source, file);
-                let row = self.file_row(key.clone(), file, *depth, cx);
-                if self.layout != FileLayout::Symbols {
-                    return row.into_any_element();
-                }
-                let open = !self.is_folded(&key);
-                let toggle = view_callback(
-                    cx,
-                    move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                        this.toggle_folded(key.clone());
-                        cx.notify()
-                    },
-                );
-                row.disclosure(open)
-                    .on_disclosure(toggle)
-                    .into_any_element()
+                self.file_row(key, file, *depth, cx).into_any_element()
             }
-            FileRow::Symbol { file, symbol } => match files.get(*file) {
-                Some(file_change) if *symbol < file_change.symbols.len() => {
-                    self.symbol_row(&file_key(source, file_change), file_change, *symbol, cx)
-                }
-                _ => div().into_any_element(),
-            },
         }
     }
 
@@ -252,7 +209,7 @@ impl ChangesPanel {
         } else {
             ring
         };
-        let selected = self.selected.as_ref() == Some(&key) && self.selected_symbol.is_none();
+        let selected = self.selected.as_ref() == Some(&key);
         let uncommitted = key.source == Source::Uncommitted;
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let row = ListRow::new(element_id("file", &key), file.name())
@@ -274,7 +231,7 @@ impl ChangesPanel {
                 let key = key.clone();
                 move |_: &mut Self, _: usize, _: &mut Window, cx: &mut Context<Self>| {
                     let key = key.clone();
-                    cx.emit(ChangesEvent::Picked { key, symbol: None })
+                    cx.emit(ChangesEvent::Picked(key))
                 }
             }))
             .on_hover(view_callback_with(cx, {
@@ -299,49 +256,6 @@ impl ChangesPanel {
                     .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
             )
         }
-    }
-
-    fn symbol_row(
-        &self,
-        key: &FileKey,
-        file: &FileChange,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let symbol = &file.symbols[index];
-        let icon = match symbol.kind {
-            SymbolKind::Function => IconName::Braces,
-            SymbolKind::Type => IconName::Box,
-            SymbolKind::Heading => IconName::Hash,
-        };
-        let selected = self.selected.as_ref() == Some(key) && self.selected_symbol == Some(index);
-        ListRow::new(
-            ElementId::Name(format!("{}-symbol-{index}", element_name(key)).into()),
-            symbol.name.clone(),
-        )
-        // One step in, past the file's arrow, so the symbol's icon lines up under the file's ring.
-        .depth(1)
-        .compact()
-        .muted()
-        .when(symbol.kind != SymbolKind::Heading, ListRow::code)
-        .leading(
-            Icon::new(icon)
-                .size(IconSize::Small)
-                .color(cx.theme().colors.text_faint),
-        )
-        .trailing(DiffStat::new(symbol.added, symbol.removed))
-        .selected(selected)
-        .on_click(view_callback_with(cx, {
-            let key = key.clone();
-            move |_: &mut Self, _: usize, _: &mut Window, cx: &mut Context<Self>| {
-                let key = key.clone();
-                cx.emit(ChangesEvent::Picked {
-                    key,
-                    symbol: Some(index),
-                })
-            }
-        }))
-        .into_any_element()
     }
 }
 

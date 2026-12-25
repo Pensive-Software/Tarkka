@@ -287,7 +287,7 @@ impl MainView {
             path,
         };
         self.half.entering_conflicts = Some((key.clone(), step));
-        self.select(key, None, cx);
+        self.select(key, cx);
     }
 
     pub(in crate::project) fn select_uncommitted_path(
@@ -299,7 +299,7 @@ impl MainView {
             source: Source::Uncommitted,
             path: path.to_path_buf(),
         };
-        self.select(key, None, cx);
+        self.select(key, cx);
     }
 
     /// Saves the selected file and stages it, which is how Git records its conflicts as settled.

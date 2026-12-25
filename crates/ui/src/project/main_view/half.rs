@@ -13,7 +13,6 @@ pub(in crate::project) struct Half {
     pub tabs: Tabs,
     pub editor: Entity<Editor>,
     pub _editor_subscriptions: [Subscription; 3],
-    pub selected_symbol: Option<usize>,
     /// The conflicted file a step between conflicts is on its way into, and which end of it to
     /// land on once it's open.
     pub entering_conflicts: Option<(FileKey, ConflictStep)>,
@@ -37,7 +36,6 @@ impl Half {
             tabs: Tabs::default(),
             editor,
             _editor_subscriptions: editor_subscriptions,
-            selected_symbol: None,
             entering_conflicts: None,
             resolving: None,
             leaving_markers: None,

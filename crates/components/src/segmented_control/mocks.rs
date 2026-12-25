@@ -57,8 +57,8 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .section(
                     "Icons",
-                    [("List", 0), ("Tree", 1), ("Symbols", 2)].map(|(label, index)| {
-                        let icons = [IconName::List, IconName::ListTree, IconName::Braces];
+                    [("Flat", 0), ("Tree", 1)].map(|(label, index)| {
+                        let icons = [IconName::List, IconName::ListTree];
                         (
                             label,
                             SegmentedControl::icons(label, icons, index).into_any_element(),

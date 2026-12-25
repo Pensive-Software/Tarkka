@@ -7,6 +7,7 @@ mod changes_panel;
 mod closed_terminals;
 mod conflict_screen;
 mod discard;
+pub(crate) mod file_layout;
 pub(crate) mod files_options;
 mod files_panel;
 mod main_view;
@@ -65,32 +66,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
     files_panel::new_file::bind_keys(cx);
     conflict_screen::bind_keys(cx);
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray)]
-pub enum FileLayout {
-    List,
-    Tree,
-    /// Each file with the functions, types and headings its hunks touch.
-    Symbols,
-}
-
-impl FileLayout {
-    fn icon(self) -> IconName {
-        match self {
-            FileLayout::List => IconName::List,
-            FileLayout::Tree => IconName::ListTree,
-            FileLayout::Symbols => IconName::Braces,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            FileLayout::List => "List",
-            FileLayout::Tree => "Tree",
-            FileLayout::Symbols => "Symbols",
-        }
-    }
 }
 
 /// Listed in the rail's order. A project opens on the first.
@@ -430,24 +405,21 @@ impl ProjectView {
     ) {
         match event {
             ChangesEvent::ResolvePicked(path) => self.resolve_conflicts(path.clone(), window, cx),
-            ChangesEvent::Picked { key, .. }
+            ChangesEvent::Picked(key)
                 if key.source == Source::Uncommitted
                     && self.worktree.changes(cx).stopped_on(&key.path) =>
             {
                 self.resolve_conflicts(Some(key.path.clone()), window, cx)
             }
-            ChangesEvent::Picked { key, symbol } => (self.main_view).update(cx, |main_view, cx| {
-                main_view.show_change(key.clone(), *symbol, cx)
-            }),
+            ChangesEvent::Picked(key) => {
+                (self.main_view).update(cx, |main_view, cx| main_view.show_change(key.clone(), cx))
+            }
             ChangesEvent::MarkersLeft(path) => (self.main_view).update(cx, |main_view, cx| {
                 main_view.open_conflicts(path.clone(), ConflictStep::Next, cx)
             }),
             ChangesEvent::CommitOpened(sha) => (self.main_view).update(cx, |main_view, cx| {
                 main_view.open_page(&Source::Commit(sha.clone()), cx);
             }),
-            ChangesEvent::LayoutChanged => {
-                (self.main_view).update(cx, |main_view, cx| main_view.forget_symbol(cx))
-            }
             ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
             ChangesEvent::DiscardAllPicked => self.discard_all(cx),
             ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
@@ -497,12 +469,12 @@ impl ProjectView {
                     (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
                 }
             }
-            MainViewEvent::SelectionChanged { file, symbol } => {
-                let (file, symbol) = (file.clone(), *symbol);
+            MainViewEvent::SelectionChanged(file) => {
+                let file = file.clone();
                 let uncommitted = (file.as_ref())
                     .filter(|key| key.source == Source::Uncommitted)
                     .map(|key| key.path.clone());
-                (self.changes_panel).update(cx, |panel, cx| panel.set_selected(file, symbol, cx));
+                (self.changes_panel).update(cx, |panel, cx| panel.set_selected(file, cx));
                 (self.files_panel).update(cx, |panel, cx| panel.set_selected(uncommitted, cx));
             }
             MainViewEvent::ModePicked(mode) => self.keep_editor_mode(*mode, cx),

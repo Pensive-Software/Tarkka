@@ -15,7 +15,7 @@ use model::{
 use theme::DensityPreset;
 
 use super::{
-    Control, FileLayout, Panel, ProjectView, StashVerb,
+    Control, Panel, ProjectView, StashVerb,
     files_options::{FileIcons, ICONS},
     main_view::{MainView, split::Side},
     tab_options::{PATH_ROW, TABS, TabsMode},
@@ -96,22 +96,6 @@ fn window_mocks() -> Vec<Mock> {
         mock_window::mock("project", "discarded", |window, cx| {
             let projects = fixtures::discarded_projects(|file| file.name() == "palette.rs", cx);
             framed_on(projects, TARKKA, untouched, window, cx)
-        }),
-        mock_window::mock("project", "symbol_layout", |window, cx| {
-            framed(
-                |view, _, cx| {
-                    let panel = view.changes_panel.clone();
-                    panel.update(cx, |panel, cx| panel.set_layout(FileLayout::Symbols, cx));
-                    open_tabs(view, 1, 0, cx);
-                    // Once the view hears of the layout, which takes back any symbol picked.
-                    let main_view = view.main_view.clone();
-                    cx.defer(move |cx| {
-                        main_view.update(cx, |main_view, cx| main_view.select_symbol(1, cx))
-                    });
-                },
-                window,
-                cx,
-            )
         }),
         mock_window::mock("project", "no_changes", |window, cx| {
             reading(fixtures::clean_projects(), window, cx)
@@ -478,7 +462,7 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
                 for file in commit.files.iter() {
                     let source = Source::Commit(commit.sha.clone());
                     let path = file.path.clone();
-                    main_view.select(FileKey { source, path }, None, cx);
+                    main_view.select(FileKey { source, path }, cx);
                 }
             }
         }

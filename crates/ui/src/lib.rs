@@ -114,6 +114,7 @@ fn declare_settings(cx: &mut App) {
     project::tab_options::declare_settings(cx);
     project::base_branch::declare_settings(cx);
     project::merge_commits::declare_settings(cx);
+    project::file_layout::declare_settings(cx);
     project::worktree_folder::declare_settings(cx);
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);
