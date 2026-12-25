@@ -10,7 +10,7 @@ use gpui::{App, Global, SharedString, UpdateGlobal};
 use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{AnySetting, EditTarget, Page, Scope, Scopes};
+use crate::{AnySetting, EditTarget, Page, ProjectId, Scope, Scopes};
 
 #[derive(Default)]
 pub struct Settings {
@@ -21,8 +21,8 @@ pub struct Settings {
     project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
     user: File,
-    /// Each project's settings file, over the user's, by the project's id.
-    projects: HashMap<usize, File>,
+    /// Each project's settings file, over the user's.
+    projects: HashMap<ProjectId, File>,
     /// Keyed by the setting's key.
     actions: HashMap<&'static str, Vec<SelectAction>>,
 }
@@ -128,7 +128,7 @@ impl Settings {
 
     /// Returns false, writing nothing, while the file isn't valid TOML.
     pub fn set_project_table<T: Serialize>(
-        project: usize,
+        project: ProjectId,
         name: &'static str,
         value: &T,
         cx: &mut App,
@@ -149,7 +149,7 @@ impl Settings {
     }
 
     /// The table `name` in `project`'s file, when it has one that's a `T`.
-    pub fn project_table<T: DeserializeOwned>(&self, project: usize, name: &str) -> Option<T> {
+    pub fn project_table<T: DeserializeOwned>(&self, project: ProjectId, name: &str) -> Option<T> {
         let value = self.projects.get(&project)?.tables.get(name)?;
         T::deserialize(value.clone()).ok()
     }
@@ -193,7 +193,7 @@ impl Settings {
     }
 
     /// Includes any changes made in the app. `None` until the project has a file.
-    pub fn project_source(&self, project: usize) -> Option<&str> {
+    pub fn project_source(&self, project: ProjectId) -> Option<&str> {
         Some(&self.projects.get(&project)?.source)
     }
 
@@ -214,7 +214,7 @@ impl Settings {
     }
 
     /// Does what [`Settings::load`] does, for the project's file.
-    pub fn load_project(project: usize, source: &str, cx: &mut App) -> Vec<String> {
+    pub fn load_project(project: ProjectId, source: &str, cx: &mut App) -> Vec<String> {
         cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, cx| {
             let mut file = settings.projects.remove(&project).unwrap_or_default();
@@ -224,7 +224,7 @@ impl Settings {
         })
     }
 
-    pub fn projects(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn projects(&self) -> impl Iterator<Item = ProjectId> + '_ {
         self.projects.keys().copied()
     }
 

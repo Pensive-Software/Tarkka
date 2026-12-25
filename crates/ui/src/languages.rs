@@ -187,7 +187,7 @@ pub fn apply(projects: &Entity<Projects>, cx: &mut App) {
         .read(cx)
         .projects
         .iter()
-        .map(|project| (project.id, made.choices(Scope::Project(project.id.0), cx)))
+        .map(|project| (project.id, made.choices(Scope::Project(project.id), cx)))
         .collect();
     projects.update(cx, |projects, cx| projects.set_server_choices(chosen, cx));
 }

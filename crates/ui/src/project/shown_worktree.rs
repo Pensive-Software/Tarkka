@@ -38,7 +38,7 @@ impl ShownWorktree {
     }
 
     pub fn scope(&self) -> Scope {
-        Scope::Project(self.project.0)
+        Scope::Project(self.project)
     }
 
     /// `None` when its head is detached.

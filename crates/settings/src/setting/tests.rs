@@ -29,14 +29,14 @@ static FONT: Setting<Option<SharedString>> = Setting {
 fn a_project_only_category_shows_the_project_whichever_way_the_switch_is() {
     let both = Category::new("Both", "Either scope");
     let only = Category::new("Only", "A project's").project_only();
-    let project = Some(4);
+    let project = Some(ProjectId(4));
     assert_eq!(
         both.shown_in(Scope::Everywhere, project),
         Some(Scope::Everywhere)
     );
     assert_eq!(
         only.shown_in(Scope::Everywhere, project),
-        Some(Scope::Project(4))
+        Some(Scope::Project(ProjectId(4)))
     );
     assert_eq!(only.shown_in(Scope::Everywhere, None), None);
 }
@@ -66,7 +66,7 @@ static LOCAL: Setting<u32> = Setting {
     control: Control::OpenSelect(&|_, _| {
         vec![
             Choice::new(1, "One"),
-            Choice::new(2, "Two").only_in(Scope::Project(3)),
+            Choice::new(2, "Two").only_in(Scope::Project(ProjectId(3))),
             Choice::new(3, "Three"),
         ]
     }),
@@ -75,7 +75,7 @@ static LOCAL: Setting<u32> = Setting {
 #[gpui::test]
 fn stepping_passes_over_choices_for_another_scope(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let project = Scope::Project(3);
+        let project = Scope::Project(ProjectId(3));
         LOCAL.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(LOCAL.get_in(Scope::Everywhere, cx), 3);
         assert_eq!(
@@ -148,9 +148,9 @@ fn a_select_lists_and_runs_the_actions_added_for_it(cx: &mut TestAppContext) {
 fn a_project_reads_its_own_value_then_the_users(cx: &mut TestAppContext) {
     cx.update(|cx| {
         STEPS.set(1, cx);
-        STEPS.set_in(3, Scope::Project(7), cx);
-        assert_eq!(STEPS.get_in(Scope::Project(7), cx), 3);
-        assert_eq!(STEPS.get_in(Scope::Project(8), cx), 1);
+        STEPS.set_in(3, Scope::Project(ProjectId(7)), cx);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(7)), cx), 3);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(8)), cx), 1);
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 1);
     });
 }
@@ -159,16 +159,22 @@ fn a_project_reads_its_own_value_then_the_users(cx: &mut TestAppContext) {
 fn an_edit_in_a_project_keeps_only_what_differs_from_the_users(cx: &mut TestAppContext) {
     cx.update(|cx| {
         STEPS.set(1, cx);
-        STEPS.set_in(3, Scope::Project(7), cx);
+        STEPS.set_in(3, Scope::Project(ProjectId(7)), cx);
         let settings = cx.global::<Settings>();
-        assert_eq!(settings.project_source(7), Some("steps = 3\n"));
+        assert_eq!(settings.project_source(ProjectId(7)), Some("steps = 3\n"));
         assert_eq!(settings.source(), "steps = 1\n");
-        assert_eq!(STEPS.changed_from(Scope::Project(7), cx), Some("1".into()));
+        assert_eq!(
+            STEPS.changed_from(Scope::Project(ProjectId(7)), cx),
+            Some("1".into())
+        );
 
-        STEPS.reset(Scope::Project(7), cx);
-        assert_eq!(STEPS.get_in(Scope::Project(7), cx), 1);
-        assert_eq!(STEPS.changed_from(Scope::Project(7), cx), None);
-        assert_eq!(cx.global::<Settings>().project_source(7), Some(""));
+        STEPS.reset(Scope::Project(ProjectId(7)), cx);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(7)), cx), 1);
+        assert_eq!(STEPS.changed_from(Scope::Project(ProjectId(7)), cx), None);
+        assert_eq!(
+            cx.global::<Settings>().project_source(ProjectId(7)),
+            Some("")
+        );
     });
 }
 

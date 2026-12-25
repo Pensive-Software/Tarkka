@@ -108,26 +108,34 @@ fn a_project_keeps_a_declared_table_for_its_reader(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Settings::declare_project_table::<Vec<Entry>>("entry", cx);
         let text = "[[entry]]\nname = \"one\"\n";
-        assert!(Settings::load_project(1, text, cx).is_empty());
-        let entries = cx.global::<Settings>().project_table(1, "entry");
+        assert!(Settings::load_project(ProjectId(1), text, cx).is_empty());
+        let entries = cx.global::<Settings>().project_table(ProjectId(1), "entry");
         assert_eq!(entries, Some(vec![Entry { name: "one".into() }]));
 
         let written = [Entry { name: "two".into() }];
-        assert!(Settings::set_project_table(1, "entry", &written, cx));
+        assert!(Settings::set_project_table(
+            ProjectId(1),
+            "entry",
+            &written,
+            cx
+        ));
         let source = cx
             .global::<Settings>()
-            .project_source(1)
+            .project_source(ProjectId(1))
             .unwrap()
             .to_string();
-        assert_eq!(Settings::load_project(1, &source, cx), Vec::<String>::new());
-        let entries = cx.global::<Settings>().project_table(1, "entry");
+        assert_eq!(
+            Settings::load_project(ProjectId(1), &source, cx),
+            Vec::<String>::new()
+        );
+        let entries = cx.global::<Settings>().project_table(ProjectId(1), "entry");
         assert_eq!(entries, Some(Vec::from(written)));
 
-        let problems = Settings::load_project(1, "[[entry]]\nnumber = 1\n", cx);
+        let problems = Settings::load_project(ProjectId(1), "[[entry]]\nnumber = 1\n", cx);
         assert_eq!(problems.len(), 1, "{problems:?}");
         let entries = cx
             .global::<Settings>()
-            .project_table::<Vec<Entry>>(1, "entry");
+            .project_table::<Vec<Entry>>(ProjectId(1), "entry");
         assert_eq!(entries, None);
     });
 }
@@ -219,13 +227,16 @@ fn a_per_project_setting_only_applies_in_a_project(cx: &mut TestAppContext) {
             ["`palette.show_tabs` can only be set for a project"]
         );
         assert!(SHOW_TABS.get_in(Scope::Everywhere, cx));
-        Settings::load_project(1, "[palette]\nshow_tabs = false\n", cx);
-        assert!(!SHOW_TABS.get_in(Scope::Project(1), cx));
+        Settings::load_project(ProjectId(1), "[palette]\nshow_tabs = false\n", cx);
+        assert!(!SHOW_TABS.get_in(Scope::Project(ProjectId(1)), cx));
         let store = cx.global::<Settings>();
         assert!(!store.applies(&SHOW_TABS, Scope::Everywhere));
-        assert!(store.applies(&SHOW_TABS, Scope::Project(1)));
+        assert!(store.applies(&SHOW_TABS, Scope::Project(ProjectId(1))));
         let key = SHOW_TABS.key;
-        assert_eq!(store.owner(Scope::Project(2), key), Scope::Project(2));
+        assert_eq!(
+            store.owner(Scope::Project(ProjectId(2)), key),
+            Scope::Project(ProjectId(2))
+        );
     });
 }
 

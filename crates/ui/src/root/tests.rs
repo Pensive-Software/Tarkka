@@ -24,7 +24,7 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.update(|_, cx| {
-        settings::Settings::load_project(HARBOR.0, "palette.open_on = \"commands\"\n", cx);
+        settings::Settings::load_project(HARBOR, "palette.open_on = \"commands\"\n", cx);
     });
     let tab = view.update_in(cx, |tarkka, window, cx| {
         tarkka.show_project(HARBOR, window, cx);

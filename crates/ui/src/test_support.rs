@@ -49,7 +49,7 @@ pub(crate) fn settings_window(
     projects: Entity<Projects>,
     cx: &mut TestAppContext,
 ) -> (Entity<SettingsView>, &mut VisualTestContext) {
-    let project = Some((fixtures::TARKKA.0, "tarkka".into()));
+    let project = Some((fixtures::TARKKA, "tarkka".into()));
     let (view, cx) = cx.add_window_view(|_, cx| SettingsView::new(project, projects, cx));
     view.update_in(cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx)

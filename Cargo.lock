@@ -4504,6 +4504,7 @@ dependencies = [
  "imara-diff",
  "language",
  "serde",
+ "settings",
  "sha2",
  "text",
  "toml 1.2.1+spec-1.1.0",

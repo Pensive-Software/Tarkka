@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString, UpdateGlobal, Window};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 
-use crate::{EditTarget, Scope, Settings};
+use crate::{EditTarget, ProjectId, Scope, Settings};
 
 /// A group of pages, such as Appearance, declared as a `static` in the crate that owns it.
 #[derive(Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ impl Category {
 
     /// The scope the category shows while the settings view is switched to `chosen` in a window
     /// showing `project`, or `None` when it has nothing to show there.
-    pub fn shown_in(&self, chosen: Scope, project: Option<usize>) -> Option<Scope> {
+    pub fn shown_in(&self, chosen: Scope, project: Option<ProjectId>) -> Option<Scope> {
         match self.scopes {
             Scopes::Both => Some(chosen),
             Scopes::ProjectOnly => project.map(Scope::Project),

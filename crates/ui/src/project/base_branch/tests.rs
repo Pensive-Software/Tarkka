@@ -20,7 +20,7 @@ fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContex
         })
     };
     assert_eq!(base(cx).as_deref(), Some("master"));
-    let project = Scope::Project(TARKKA.0);
+    let project = Scope::Project(TARKKA);
     let pick = |branch: Option<&str>, cx: &mut TestAppContext| {
         cx.update(|cx| {
             let choices = choices(project, cx);
@@ -33,7 +33,7 @@ fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContex
     pick(Some("feat/command-palette"), cx);
     assert_eq!(base(cx), None);
     cx.update(|cx| {
-        let source = cx.global::<Settings>().project_source(TARKKA.0).unwrap();
+        let source = cx.global::<Settings>().project_source(TARKKA).unwrap();
         assert!(source.contains("base_branch"), "{source}");
     });
     pick(None, cx);

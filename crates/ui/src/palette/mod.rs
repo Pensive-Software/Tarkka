@@ -401,7 +401,7 @@ impl PaletteView {
     fn scope(&self) -> Scope {
         self.shown
             .as_ref()
-            .map_or(Scope::Everywhere, |(project, _)| Scope::Project(project.0))
+            .map_or(Scope::Everywhere, |(project, _)| Scope::Project(*project))
     }
 
     /// Shows the setting as this window's project reads it, and changes it where that value comes

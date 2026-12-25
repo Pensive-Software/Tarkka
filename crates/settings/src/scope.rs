@@ -4,12 +4,16 @@ use std::collections::HashMap;
 
 use gpui::{App, Global, Window, WindowId};
 
+/// A project open in the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProjectId(pub usize);
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scope {
     #[default]
     Everywhere,
-    /// A project's settings, by the id the app gives the project, over everyone's.
-    Project(usize),
+    /// A project's settings, over everyone's.
+    Project(ProjectId),
 }
 
 /// Where a control's edits go. The palette changes a setting wherever its value comes from, which

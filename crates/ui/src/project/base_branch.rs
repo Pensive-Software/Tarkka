@@ -29,7 +29,7 @@ pub fn follow_base_branches(projects: Entity<Projects>, cx: &mut App) {
     let apply = move |cx: &mut App| {
         let open: Vec<ProjectId> = projects.read(cx).projects.iter().map(|it| it.id).collect();
         for project in open {
-            let base = BASE_BRANCH.get_in(Scope::Project(project.0), cx);
+            let base = BASE_BRANCH.get_in(Scope::Project(project), cx);
             projects.update(cx, |projects, cx| {
                 projects.set_base_branch(project, base, cx)
             });
@@ -47,7 +47,7 @@ fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
 pub(super) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&Project>) {
     let projects = cx.try_global::<OpenProjects>().map(|open| open.0.read(cx));
     let project = match scope {
-        Scope::Project(id) => projects.and_then(|projects| projects.project(ProjectId(id))),
+        Scope::Project(id) => projects.and_then(|projects| projects.project(id)),
         Scope::Everywhere => None,
     };
     (projects, project)

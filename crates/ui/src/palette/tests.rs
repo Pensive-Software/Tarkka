@@ -22,7 +22,7 @@ fn a_setting_changes_where_the_windows_project_takes_it_from(cx: &mut TestAppCon
     let (view, cx) = palette_window(cx);
     let project = fixtures::TARKKA;
     cx.update(|_, cx| {
-        Settings::load_project(project.0, "density = \"dense\"\n", cx);
+        Settings::load_project(project, "density = \"dense\"\n", cx);
     });
     view.update(cx, |view, cx| {
         view.shown = Some((project, PathBuf::from(fixtures::TARKKA_ROOT)));
@@ -32,7 +32,7 @@ fn a_setting_changes_where_the_windows_project_takes_it_from(cx: &mut TestAppCon
     cx.update(|_, cx| {
         let settings = cx.global::<Settings>();
         // Calm is the user's value too, so the project no longer sets it.
-        assert_eq!(settings.project_source(project.0), Some(""));
+        assert_eq!(settings.project_source(project), Some(""));
         assert!(
             settings.source().contains("show_tabs"),
             "{}",
@@ -51,7 +51,7 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
     let (view, cx) = palette_window(cx);
     let project = fixtures::TARKKA;
     cx.update(|_, cx| {
-        Settings::load_project(project.0, "density = \"dense\"\n", cx);
+        Settings::load_project(project, "density = \"dense\"\n", cx);
     });
     let dense = theme::DensityPreset::Dense.density().code.size.0 as u32;
     view.update(cx, |view, cx| {
@@ -61,7 +61,7 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
     cx.update(|_, cx| {
         let state = find_setting("code_size", cx)
             .unwrap()
-            .state(Scope::Project(project.0), cx);
+            .state(Scope::Project(project), cx);
         let ControlState::Stepper { label, .. } = state else {
             panic!("code size shows {state:?}");
         };

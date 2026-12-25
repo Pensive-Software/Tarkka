@@ -65,7 +65,7 @@ fn run(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    Settings::load_project(TARKKA.0, LOCAL_RUNS, cx);
+    Settings::load_project(TARKKA, LOCAL_RUNS, cx);
     view.update(cx, |tarkka, cx| {
         tarkka.open_settings_at(Place::Category(&run_configs::CATEGORY), window, cx);
         let local = tarkka
@@ -79,7 +79,7 @@ fn run(
 }
 
 fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
-    view.show_scope(Scope::Project(TARKKA.0), cx);
+    view.show_scope(Scope::Project(TARKKA), cx);
 }
 
 fn untouched(_: &mut SettingsView, _: &mut Context<SettingsView>) {}
@@ -157,12 +157,12 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let theme = ("team-dusk".to_string(), SAMPLE_PROJECT_THEME.to_string());
             let folder = Path::new(TARKKA_ROOT).join(model::PROJECT_THEMES);
             cx.default_global::<theme::UserThemes>().load_project(
-                TARKKA.0,
+                TARKKA,
                 "tarkka".into(),
                 [theme],
                 folder,
             );
-            Settings::load_project(TARKKA.0, "theme = \"project/team-dusk\"\n", cx);
+            Settings::load_project(TARKKA, "theme = \"project/team-dusk\"\n", cx);
             theme::apply(cx);
             window(in_project, w, cx)
         }),

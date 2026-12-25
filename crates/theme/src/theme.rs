@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{Global, Hsla, SharedString};
 use refineable::Refineable;
-use settings::Scope;
+use settings::{ProjectId, Scope};
 
 use crate::{ThemeColors, ThemeFile, ThemeFonts};
 
@@ -242,7 +242,7 @@ impl UserThemes {
     /// Like [`Self::load`], for the themes `project` shares. `name` is what to call the project.
     pub fn load_project(
         &mut self,
-        project: usize,
+        project: ProjectId,
         name: SharedString,
         files: impl IntoIterator<Item = (String, String)>,
         folder: PathBuf,

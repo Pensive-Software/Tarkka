@@ -84,7 +84,7 @@ fn duplicate_theme(
     let (scope, added) = match project {
         Some(project) => {
             let added = projects.update(cx, |projects, cx| {
-                projects.add_theme(ProjectId(project), file, text, cx)
+                projects.add_theme(project, file, text, cx)
             });
             (Scope::Project(project), added)
         }
@@ -114,7 +114,7 @@ fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App)
     let folder = project.repository.root.join(PROJECT_THEMES);
     let problems = cx
         .default_global::<UserThemes>()
-        .load_project(id.0, name, themes, folder);
+        .load_project(id, name, themes, folder);
     warn("Theme problem", problems, cx);
     apply_theme(cx);
 }

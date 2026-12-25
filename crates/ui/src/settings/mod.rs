@@ -154,8 +154,8 @@ enum Tool {
 
 pub(crate) struct SettingsView {
     focus_handle: FocusHandle,
-    /// The window's project, as its id and name, whose settings the view can show.
-    project: Option<(usize, SharedString)>,
+    /// The window's project and its name, whose settings the view can show.
+    project: Option<(ProjectId, SharedString)>,
     /// Whose settings the rows show and change.
     scope: Scope,
     /// The project's run configurations of each kind, which the Run pages list.
@@ -219,7 +219,7 @@ impl SettingsView {
     /// Shows everyone's settings. The view can switch to those of `project`, the window's, which is
     /// one of `projects`.
     pub fn new(
-        project: Option<(usize, SharedString)>,
+        project: Option<(ProjectId, SharedString)>,
         projects: Entity<Projects>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -228,7 +228,7 @@ impl SettingsView {
             .flat_map(|(id, _)| {
                 RunKind::ALL.map(|kind| {
                     let projects = projects.clone();
-                    let view = cx.new(|cx| RunConfigsView::new(projects, ProjectId(*id), kind, cx));
+                    let view = cx.new(|cx| RunConfigsView::new(projects, *id, kind, cx));
                     (kind, view)
                 })
             })

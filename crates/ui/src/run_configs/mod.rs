@@ -21,14 +21,14 @@ pub(crate) fn declare_settings(cx: &mut App) {
 /// Makes `configs` the user's own for `project`. Returns false, saving nothing, while their file
 /// for the project isn't valid TOML.
 pub(crate) fn set_local(project: ProjectId, configs: &[RunConfig], cx: &mut App) -> bool {
-    Settings::set_project_table(project.0, LOCAL_TABLE, &configs, cx)
+    Settings::set_project_table(project, LOCAL_TABLE, &configs, cx)
 }
 
 /// `project`'s configurations: its file's, then the user's own.
 pub(crate) fn run_configs(projects: &Projects, project: ProjectId, cx: &App) -> Vec<RunConfig> {
     let local = cx
         .try_global::<Settings>()
-        .and_then(|settings| settings.project_table::<Vec<RunConfig>>(project.0, LOCAL_TABLE))
+        .and_then(|settings| settings.project_table::<Vec<RunConfig>>(project, LOCAL_TABLE))
         .unwrap_or_default()
         .into_iter()
         .map(|config| RunConfig {

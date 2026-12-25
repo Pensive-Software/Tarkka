@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use gpui::{App, Global, Pixels, SharedString, Window};
-use settings::{AnySetting, Category, Choice, Control, Page, Scope, Setting, Settings};
+use settings::{AnySetting, Category, Choice, Control, Page, ProjectId, Scope, Setting, Settings};
 use strum::VariantArray;
 
 use crate::{
@@ -57,7 +57,7 @@ pub struct ThemeCopy {
     pub text: String,
     /// The project whose repository shares the theme it extends. The copy belongs there with it,
     /// since only that project can use either.
-    pub project: Option<usize>,
+    pub project: Option<ProjectId>,
 }
 
 /// Names the copy something no theme is called yet.
