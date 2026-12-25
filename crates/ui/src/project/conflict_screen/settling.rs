@@ -71,7 +71,8 @@ impl ConflictScreen {
     }
 
     /// A file settled already is saved and staged again when an answer changed its text. Does
-    /// nothing once Git is ending the merge, when what's on disk may be the next commit's.
+    /// nothing once Git is ending the merge or the rebase, when what's on disk may be the next
+    /// commit's.
     pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.is_ending(cx) {
             return;
@@ -171,7 +172,8 @@ impl ConflictScreen {
         });
     }
 
-    /// Keeps the merge taking the file as it shows, once more of it is saved.
+    /// Without this, the merge or the rebase would take the file as it was when it settled, without
+    /// what's been saved since.
     pub(super) fn stage_again(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(file) = self.files.iter().find(|file| file.path == path) else {
             return;
