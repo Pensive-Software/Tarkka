@@ -389,6 +389,17 @@ fn a_file_the_merge_brought_in_stays_staged(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_the_user_staged_doesnt_count_as_merged(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    click_ring(&mut window, ".zshrc");
+    let changes = app.changes(DOTFILES_ROOT);
+    let own = changes.file(Path::new(".zshrc")).unwrap();
+    assert_eq!(own.staging(), Staging::Staged);
+    window.click("row:.tmux.conf");
+    assert!(window.shows("conflict-files:2 others merged cleanly"));
+}
+
+#[gpui::test]
 fn a_file_whose_save_failed_settles_when_its_shown_again(cx: &mut TestAppContext) {
     let (mut app, mut window) = resolving(".tmux.conf", cx);
     app.user_settings("editor.save = \"manual\"\n");

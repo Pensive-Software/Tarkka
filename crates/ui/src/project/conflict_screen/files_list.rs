@@ -3,7 +3,6 @@
 
 use components::{Icon, IconName, ListRow, RingFill, StatusRing};
 use gpui::{Context, ElementId, SharedString, div, prelude::*};
-use model::Staging;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{ConflictScreen, file::ConflictFile};
@@ -101,15 +100,12 @@ impl ConflictScreen {
             })
     }
 
-    /// Git starts no merge or rebase over staged files, so the ones staged beside the files it
-    /// stopped on are what it brought in.
     fn merged_cleanly(&self, cx: &Context<Self>) -> Option<SharedString> {
         let changes = self.worktree.changes(cx);
-        let clean = changes.uncommitted.iter().filter(|file| {
-            file.staging() != Staging::Unstaged
-                && !file.is_conflicted()
-                && !self.files.iter().any(|it| it.path == file.path)
-        });
+        let clean = changes
+            .uncommitted
+            .iter()
+            .filter(|file| file.merged_in.is_some());
         match clean.count() {
             0 => None,
             1 => Some("1 other merged cleanly".into()),
