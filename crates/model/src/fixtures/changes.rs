@@ -47,7 +47,7 @@ pub(crate) fn worktree(worktree: &Path, changed: bool) -> Option<FakeWorktree> {
     };
     let mut state = samples.state(listed, changed);
     if worktree == Path::new(super::DOTFILES_ROOT) {
-        state.start_behind(super::LAPTOP, super::laptop());
+        state.start_behind(super::WORK_SETUP, super::work_setup());
     }
     Some(state)
 }

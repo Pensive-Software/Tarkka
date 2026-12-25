@@ -3,19 +3,19 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     FileChange, GitBackend as _, Staging, Trust,
-    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, LAPTOP, RefusedWrite},
+    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, RefusedWrite, WORK_SETUP},
 };
 
 use crate::driver::{App, Area, Key, Window};
 
-/// The files merging laptop stops on.
+/// The files merging work-setup stops on.
 const STOPPED_ON: [&str; 3] = [".gitconfig", ".tmux.conf", ".wezterm.lua"];
 
-/// The dotfiles with laptop merging into main, stopped on two conflicts in .gitconfig, one in
-/// .tmux.conf and a .wezterm.lua that laptop deleted, showing the Changes panel.
+/// The dotfiles with work-setup merging into main, stopped on two conflicts in .gitconfig, one in
+/// .tmux.conf and a .wezterm.lua that work-setup deleted, showing the Changes panel.
 fn merging(cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
-    git.merge(Path::new(DOTFILES_ROOT), Trust::Trusted, LAPTOP)
+    git.merge(Path::new(DOTFILES_ROOT), Trust::Trusted, WORK_SETUP)
         .unwrap();
     let mut app = App::on_git(git, cx);
     let window = app.open_changes(DOTFILES);
@@ -110,7 +110,7 @@ fn the_merge_card_opens_the_screen_and_esc_goes_back(cx: &mut TestAppContext) {
 fn a_file_the_merge_stopped_on_opens_the_screen_there(cx: &mut TestAppContext) {
     let (_, mut window) = resolving(".wezterm.lua", cx);
     assert!(is_open(&mut window));
-    assert!(window.shows("conflict-file:Changed on main, deleted on laptop"));
+    assert!(window.shows("conflict-file:1 conflict"));
 }
 
 #[gpui::test]
@@ -308,7 +308,7 @@ fn undoing_the_text_that_settled_a_file_reopens_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn no_ring_stages_or_unstages_a_file_the_merge_stopped_on(cx: &mut TestAppContext) {
     let (app, mut window) = merging(cx);
-    // It has no markers to stop it: laptop deleted it.
+    // It has no markers to stop it: work-setup deleted it.
     click_ring(&mut window, ".wezterm.lua");
     assert!(window.shows("editor:.wezterm.lua"));
     window.click("row:.tmux.conf");
@@ -395,7 +395,7 @@ fn deleting_a_file_one_side_deleted_is_taken_back_with_its_edits(cx: &mut TestAp
 
     window.press(Key::StepForward);
     window.press(Key::Undo);
-    assert!(window.shows("conflict-file:Changed on main, deleted on laptop"));
+    assert!(window.shows("conflict-file:1 conflict"));
     assert!(is_conflicted(&app, ".wezterm.lua"));
     assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), edited);
     window.click("accept:answer-0-ours");
@@ -446,11 +446,11 @@ fn keeping_a_file_thats_gone_from_the_disk_brings_it_back(cx: &mut TestAppContex
 #[gpui::test]
 fn a_pull_that_stops_opens_the_screen(cx: &mut TestAppContext) {
     let git = FakeGit::default();
-    git.fall_behind(Path::new(DOTFILES_ROOT), LAPTOP);
+    git.fall_behind(Path::new(DOTFILES_ROOT), WORK_SETUP);
     let mut app = App::on_git(git, cx);
     let mut window = app.open_changes(DOTFILES);
     window.click("Pull");
-    window.click("menu-item:Merge 1 commit from laptop in");
+    window.click("menu-item:Merge 1 commit from work-setup in");
     assert!(is_open(&mut window));
     assert!(window.shows("editor:.gitconfig"));
     assert!(window.focus_is_in(Area::ConflictScreen));
@@ -460,12 +460,12 @@ fn a_pull_that_stops_opens_the_screen(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_screen_opening_leaves_the_palette_the_keyboard(cx: &mut TestAppContext) {
     let git = FakeGit::default();
-    git.fall_behind(Path::new(DOTFILES_ROOT), LAPTOP);
+    git.fall_behind(Path::new(DOTFILES_ROOT), WORK_SETUP);
     let mut app = App::on_git(git, cx);
     let mut window = app.open_changes(DOTFILES);
     window.click("Pull");
     app.before_git_answers(|| {
-        window.click("menu-item:Merge 1 commit from laptop in");
+        window.click("menu-item:Merge 1 commit from work-setup in");
         window.press(Key::OpenPalette);
     });
     assert!(is_open(&mut window));
@@ -483,7 +483,7 @@ fn the_last_step_commits_the_merge_but_never_on_space(cx: &mut TestAppContext) {
 
     window.press(Key::Commit);
     let changes = app.changes(DOTFILES_ROOT);
-    assert_eq!(changes.commits[0].title, "Merge branch 'laptop'");
+    assert_eq!(changes.commits[0].title, "Merge branch 'work-setup'");
     assert!(is_committed(&app));
     assert!(!is_open(&mut window));
     assert!(window.shows("button:Committed"));
@@ -498,12 +498,12 @@ fn a_message_typed_before_the_merge_isnt_the_merges(cx: &mut TestAppContext) {
     window.click("input:Commit message");
     window.type_text("Speed up the prompt");
     window.pick_in_palette("merge into");
-    window.type_text(LAPTOP);
+    window.type_text(WORK_SETUP);
     window.press(Key::Confirm);
     settle_all(&mut window);
     window.click("next:Commit merge");
     let changes = app.changes(DOTFILES_ROOT);
-    assert_eq!(changes.commits[0].title, "Merge branch 'laptop'");
+    assert_eq!(changes.commits[0].title, "Merge branch 'work-setup'");
     assert!(window.shows("commit-message:Speed up the prompt"));
 }
 
@@ -511,11 +511,11 @@ fn a_message_typed_before_the_merge_isnt_the_merges(cx: &mut TestAppContext) {
 fn a_message_typed_for_the_merge_is_the_merges(cx: &mut TestAppContext) {
     let (app, mut window) = merging(cx);
     window.click("input:Commit message");
-    window.type_text("Bring the laptop's settings over");
+    window.type_text("Bring the work setup over");
     settle_all(&mut window);
     window.click("next:Commit merge");
     let changes = app.changes(DOTFILES_ROOT);
-    assert_eq!(changes.commits[0].title, "Bring the laptop's settings over");
+    assert_eq!(changes.commits[0].title, "Bring the work setup over");
     assert!(window.shows("commit-message:"));
 }
 
@@ -592,7 +592,7 @@ fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestApp
     let mut window = app.open_editor(DOTFILES, ".gitconfig");
     let before = app.file(DOTFILES_ROOT, ".gitconfig");
     window.pick_in_palette("merge into");
-    window.type_text(LAPTOP);
+    window.type_text(WORK_SETUP);
     window.press(Key::Confirm);
     // One of two, before auto-save's delay passes.
     accept_both(&mut window, 0);
@@ -616,7 +616,7 @@ fn the_working_demo_plays_to_the_merge_commit(cx: &mut TestAppContext) {
         .expect("the demo exists");
     window.resize(1920., 1080.);
     window.click("Pull");
-    window.click("menu-item:Merge 1 commit from laptop in");
+    window.click("menu-item:Merge 1 commit from work-setup in");
     assert!(is_open(&mut window));
     settle_all(&mut window);
     window.press(Key::Commit);

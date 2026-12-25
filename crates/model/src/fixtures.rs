@@ -19,7 +19,7 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
-pub use incoming::{Incoming, LAPTOP, laptop};
+pub use incoming::{Incoming, WORK_SETUP, work_setup};
 
 use std::{
     path::{Path, PathBuf},
@@ -62,7 +62,7 @@ pub const DELETED_ON_OURS: &str = "src/gui/font_cache.rs";
 pub const LANTERN: ProjectId = ProjectId(2);
 pub const GLYPH_UI: ProjectId = ProjectId(3);
 pub const DOTFILES: ProjectId = ProjectId(4);
-/// Where the sample dotfiles repository is. Merging [`LAPTOP`] into it stops on conflicts.
+/// Where the sample dotfiles repository is. Merging [`WORK_SETUP`] into it stops on conflicts.
 pub const DOTFILES_ROOT: &str = "~/dotfiles";
 pub const ZED: ProjectId = ProjectId(5);
 
@@ -251,19 +251,23 @@ pub fn rebasing_projects(cx: &mut App) -> Projects {
     )
 }
 
-/// The same projects with [`LAPTOP`] merging into the dotfiles' main, stopped on its conflicts.
+/// The same projects with [`WORK_SETUP`] merging into the dotfiles' main, stopped on its conflicts.
 pub fn merging_projects(cx: &mut App) -> Projects {
     let merge = |git: &FakeGit, root: &Path| {
-        git.merge(root, Trust::Trusted, LAPTOP)
+        git.merge(root, Trust::Trusted, WORK_SETUP)
             .expect("nothing is staged there");
     };
     projects_after(DOTFILES_ROOT, merge, cx)
 }
 
-/// The same projects before that merge, with the dotfiles' main one commit behind [`LAPTOP`], so
-/// pulling is what stops on the conflicts.
+/// The same projects before that merge, with the dotfiles' main one commit behind [`WORK_SETUP`],
+/// so pulling is what stops on the conflicts.
 pub fn conflicting_pull_projects(cx: &mut App) -> Projects {
-    projects_after(DOTFILES_ROOT, |git, root| git.fall_behind(root, LAPTOP), cx)
+    projects_after(
+        DOTFILES_ROOT,
+        |git, root| git.fall_behind(root, WORK_SETUP),
+        cx,
+    )
 }
 
 /// The same projects with tarkka's detached worktree read. It has the main worktree's changes,
@@ -542,7 +546,7 @@ fn repositories() -> Vec<(Repository, SystemTime)> {
         repository(
             DOTFILES_ROOT,
             vec![worktree(DOTFILES_ROOT, "main", 6 * WEEK)],
-            vec![branch(LAPTOP, 7 * WEEK)],
+            vec![branch(WORK_SETUP, 7 * WEEK)],
             Vec::new(),
             3 * DAY,
         ),

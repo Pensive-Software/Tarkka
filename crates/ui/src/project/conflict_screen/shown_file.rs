@@ -5,13 +5,10 @@ use std::time::Duration;
 
 use components::{Animate as _, Breadcrumb, Button, ButtonStyle, IconName, PanelMessage};
 use gpui::{Animation, AnyElement, Context, SharedString, Window, div, ease_out_quint, prelude::*};
-use model::{ConflictSide, Load, Opened};
+use model::{Load, Opened};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
-use super::{
-    ConflictScreen,
-    file::{ConflictFile, places},
-};
+use super::{ConflictScreen, file::ConflictFile};
 use crate::{editor::ConflictStep, view_callback};
 
 /// How far a file's panes come in from on a step to another file, and how long they take.
@@ -111,16 +108,6 @@ impl ConflictScreen {
             return Some(("Settled".into(), |colors| colors.diff_added));
         }
         file.opened.as_ref()?.ready()?;
-        if let Some(deleted) = file.deleted_side(cx)
-            && let Some([ours, theirs]) = places(&self.worktree, cx)
-        {
-            let (kept, gone) = match deleted {
-                ConflictSide::Ours => (theirs, ours),
-                _ => (ours, theirs),
-            };
-            let says = format!("Changed on {kept}, deleted on {gone}");
-            return Some((says.into(), |colors| colors.diff_modified));
-        }
         let is_text = file.editor.read(cx).document().is_some();
         if is_text && file.nothing_to_answer(cx) {
             let says = match file.editor.read(cx).stray_marker_count() {

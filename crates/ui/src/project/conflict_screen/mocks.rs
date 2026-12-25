@@ -1,5 +1,5 @@
-//! The conflict screen's mocks, on the dotfiles sample: merging its laptop branch stops on two
-//! conflicts in one file, one in another, and a file laptop deleted.
+//! The conflict screen's mocks, on the dotfiles sample: merging its work-setup branch stops on two
+//! conflicts in one file, one in another, and a file work-setup deleted.
 
 use components::Answer;
 use gpui::{AnyView, App, Context, Focusable, Window};
@@ -142,7 +142,8 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// The screen of laptop's merge into main, on the file at `path`, once `then` has been done there.
+/// The screen of work-setup's merge into main, on the file at `path`, once `then` has been done
+/// there.
 fn on_screen(
     path: &'static str,
     then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),

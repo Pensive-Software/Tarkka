@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use components::StepBar;
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
-use model::{ConflictDocuments, ConflictSide, DocumentEvent, FileKey, Load, Opened, Source};
+use model::{ConflictDocuments, DocumentEvent, FileKey, Load, Opened, Source};
 use theme::ActiveTheme;
 
 use super::{BAR_ROOM, ConflictScreen};
@@ -88,11 +88,6 @@ impl ConflictFile {
         self.opened.as_ref().is_some_and(|it| it.ready().is_some())
             && editor.answered_conflicts().is_empty()
             && editor.deleted_side(cx).is_none()
-    }
-
-    /// The side that deleted it, while the other kept it.
-    pub fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
-        self.editor.read(cx).deleted_side(cx)
     }
 
     /// Reads its text and both of its sides.

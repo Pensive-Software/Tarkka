@@ -1367,11 +1367,11 @@ fn keeps_the_contract_for_a_merge_commit() {
 /// The merge the sample's is a copy of, so the sample's texts are what Git writes.
 #[test]
 fn keeps_the_contract_for_a_merge_that_stops() {
-    use model::fixtures::{Incoming, LAPTOP, laptop};
+    use model::fixtures::{Incoming, WORK_SETUP, work_setup};
     let repo = Repo::new();
     repo.run(&["config", "merge.conflictStyle", "merge"]);
     let commit = |side: fn(&Incoming) -> &Version, message: &str| {
-        for file in laptop() {
+        for file in work_setup() {
             let path = file.path.to_str().unwrap();
             match side(&file) {
                 Version::Text(text) => repo.write(path, text),
@@ -1382,13 +1382,18 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     };
     repo.write("own", "base\n");
     commit(|file| &file.base, "base");
-    repo.run(&["switch", "-q", "-c", LAPTOP]);
+    repo.run(&["switch", "-q", "-c", WORK_SETUP]);
     commit(|file| &file.theirs, "theirs");
     repo.run(&["switch", "-q", "main"]);
     commit(|file| &file.ours, "ours");
     repo.write("own", "edited\n");
     let git = GitCli::from_env();
-    model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), LAPTOP, &laptop());
+    model::fixtures::contract::git::a_merge_that_stops(
+        &git,
+        &repo.path(),
+        WORK_SETUP,
+        &work_setup(),
+    );
 }
 
 /// Deleting it takes its folder too, and its permissions are only in Git by then.

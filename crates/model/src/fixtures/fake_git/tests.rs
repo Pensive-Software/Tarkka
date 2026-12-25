@@ -2,8 +2,8 @@ use super::*;
 use crate::{
     PROJECT_FILE, PROJECT_THEMES,
     fixtures::{
-        DOTFILES_ROOT, LANGUAGE_SAMPLE, LAPTOP, SYNTAX_SAMPLE, TARKKA_ROOT, contract, laptop,
-        repositories,
+        DOTFILES_ROOT, LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA_ROOT, WORK_SETUP, contract,
+        repositories, work_setup,
     },
 };
 
@@ -51,7 +51,7 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     let zshrc = [PathBuf::from(".zshrc")];
     git.discard(dotfiles, Trust::Trusted, &zshrc, "one is enough")
         .unwrap();
-    contract::git::a_merge_that_stops(&git, dotfiles, LAPTOP, &laptop());
+    contract::git::a_merge_that_stops(&git, dotfiles, WORK_SETUP, &work_setup());
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Trust,
-    fixtures::{self, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT, LAPTOP},
+    fixtures::{self, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT, WORK_SETUP},
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -124,7 +124,7 @@ fn a_merge_that_stops_commits_with_gits_message_once_its_conflicts_are_settled(
     let mut app = App::new(cx);
     let mut window = app.open_changes(DOTFILES);
     window.pick_in_palette("merge into");
-    window.type_text(LAPTOP);
+    window.type_text(WORK_SETUP);
     window.press(Key::Confirm);
     assert_eq!(app.changes(DOTFILES_ROOT).conflicted_count(), 3);
     assert!(window.shows("leave-conflicts"));
@@ -133,7 +133,7 @@ fn a_merge_that_stops_commits_with_gits_message_once_its_conflicts_are_settled(
     put_right_outside(&mut app, DOTFILES_ROOT, true, &mut window);
     window.click("button:Commit merge");
     let changes = app.changes(DOTFILES_ROOT);
-    assert_eq!(changes.commits[0].title, "Merge branch 'laptop'");
+    assert_eq!(changes.commits[0].title, "Merge branch 'work-setup'");
     assert!(changes.commits[0].merge);
     assert!(changes.in_progress.is_none());
 }
