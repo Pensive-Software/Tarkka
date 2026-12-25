@@ -35,6 +35,7 @@ const FILES: &[(&str, &[u8])] = bundled![
     "icons/braces.svg",
     "icons/bug.svg",
     "icons/check.svg",
+    "icons/check-heavy.svg",
     "icons/chevron-down.svg",
     "icons/chevron-right.svg",
     "icons/chevron-up.svg",

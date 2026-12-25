@@ -1,12 +1,13 @@
 //! The files a merge or a rebase stopped on, down the left of the conflict screen: how many Git has
 //! as settled, and what each has left.
 
-use components::{Icon, IconName, ListRow, RingFill, StatusRing};
+use components::{ListRow, RingFill, StatusRing};
 use gpui::{Context, ElementId, SharedString, div, prelude::*};
-use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
+use model::{FileChange, FileStatus};
+use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ConflictScreen, file::ConflictFile};
-use crate::view_callback_with;
+use crate::{project::changes_panel::status_color, view_callback_with};
 
 pub(super) const WIDTH: Dp = dp(220.);
 
@@ -71,7 +72,20 @@ impl ConflictScreen {
         let density = cx.density();
         let id = |part: &str| ElementId::Name(format!("conflict-file-{part}-{at}").into());
         let settled = file.is_settled(&self.worktree, cx);
+        let answered = file.answered(settled, cx);
+        let left = answered.iter().filter(|answered| !**answered).count();
+        let fill = if settled {
+            RingFill::Checked
+        } else if left < answered.len() {
+            RingFill::Half
+        } else {
+            RingFill::Empty
+        };
+        let changes = self.worktree.changes(cx);
+        // Settled as the branch had it, it isn't among the changes.
+        let status = (changes.file(&file.path)).map_or(FileStatus::Modified, FileChange::status);
         let row = ListRow::new(id("row"), file.label(&self.round.files))
+            .leading(StatusRing::new(id("ring"), fill).color(status_color(status)))
             .selected(at == self.round.shown)
             .on_click(view_callback_with(
                 cx,
@@ -81,25 +95,16 @@ impl ConflictScreen {
                 },
             ));
         if settled {
-            let tick = Icon::new(IconName::Check).size(IconSize::Small);
-            return row.leading(tick.color(colors.diff_added)).muted();
+            return row.muted();
         }
-        let ring =
-            StatusRing::new(id("ring"), RingFill::Empty).color(|colors| colors.diff_modified);
-        let left = file
-            .answered(settled, cx)
-            .iter()
-            .filter(|answered| !**answered)
-            .count();
-        row.leading(ring)
-            .when(left > 0 && !file.is_unread(), |row| {
-                row.trailing(
-                    div()
-                        .typeset(density.small)
-                        .text_color(colors.diff_modified)
-                        .child(left.to_string()),
-                )
-            })
+        row.when(left > 0 && !file.is_unread(), |row| {
+            row.trailing(
+                div()
+                    .typeset(density.small)
+                    .text_color(colors.diff_removed)
+                    .child(left.to_string()),
+            )
+        })
     }
 
     fn merged_cleanly(&self, cx: &Context<Self>) -> Option<SharedString> {

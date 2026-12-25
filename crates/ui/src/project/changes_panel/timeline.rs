@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use components::{
-    Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
-    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line, text_tooltip,
+    Button, ButtonStyle, FadeText, Icon, IconName, SegmentedControl, SmoothScroll, StatusRing,
+    TimelineLine, TimelineNode, TimelineRow, on_line, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -20,7 +20,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, file_rows, part_of},
+    files::{FileRow, file_rows, part_of, ring_fill},
     menu::ChangesMenu,
 };
 use crate::{
@@ -247,12 +247,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let total = changes.uncommitted.len();
-        let fill = match changes.staging() {
-            Staging::Unstaged => RingFill::Empty,
-            Staging::Partly => RingFill::Half,
-            Staging::Staged => RingFill::Full,
-        };
-        let ring = StatusRing::new("stage-all", fill)
+        let ring = StatusRing::new("stage-all", ring_fill(changes.staging()))
             .color(|colors| colors.diff_modified)
             .size(on_line(dp(14.), window));
         let ring = if total > 0 {

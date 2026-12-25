@@ -11,7 +11,7 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
 };
 use model::{FileChange, FileStatus, Joining, Staging};
-use theme::{ActiveTheme, ColorRole};
+use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
@@ -193,29 +193,37 @@ impl ChangesPanel {
         depth: usize,
         cx: &mut Context<Self>,
     ) -> ListRow {
-        let fill = match file.staging() {
-            Staging::Unstaged => RingFill::Empty,
-            Staging::Partly => RingFill::Half,
-            Staging::Staged => RingFill::Full,
+        let uncommitted = key.source == Source::Uncommitted;
+        let fill = match uncommitted {
+            true => ring_fill(file.staging()),
+            false => RingFill::Full,
         };
-        let ring =
-            StatusRing::new(element_id("ring", &key), fill).color(status_color(file.status()));
-        let ring = ring.locked(file.is_held());
-        let ring = if key.source == Source::Uncommitted {
+        let ring = StatusRing::new(element_id("ring", &key), fill)
+            .color(status_color(file.status()))
+            .locked(file.is_held());
+        let ring = if uncommitted {
             let path = key.path.clone();
             ring.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.toggle_staged(&path, cx)
             }))
         } else {
-            ring
+            ring.size(dp(10.))
         };
         let selected = self.selected.as_ref() == Some(&key);
-        let uncommitted = key.source == Source::Uncommitted;
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let row = ListRow::new(element_id("file", &key), file.name())
             .depth(depth)
             .leading(ring)
-            .trailing(DiffStat::new(file.added, file.removed))
+            .when(fill == RingFill::Checked, ListRow::muted)
+            .map(|row| match file.is_conflicted() {
+                true => row.trailing(
+                    div()
+                        .typeset(cx.density().small)
+                        .text_color(cx.theme().colors.diff_removed)
+                        .child("Conflict"),
+                ),
+                false => row.trailing(DiffStat::new(file.added, file.removed)),
+            })
             .selected(selected)
             .hovered(menu_open || self.hovered.as_ref() == Some(&key))
             .when(uncommitted, |row| {
@@ -259,7 +267,15 @@ impl ChangesPanel {
     }
 }
 
-fn status_color(status: FileStatus) -> ColorRole {
+pub(super) fn ring_fill(staging: Staging) -> RingFill {
+    match staging {
+        Staging::Unstaged => RingFill::Empty,
+        Staging::Partly => RingFill::Half,
+        Staging::Staged => RingFill::Checked,
+    }
+}
+
+pub(in crate::project) fn status_color(status: FileStatus) -> ColorRole {
     match status {
         FileStatus::Added | FileStatus::Untracked => |colors| colors.diff_added,
         FileStatus::Modified | FileStatus::Renamed => |colors| colors.diff_modified,

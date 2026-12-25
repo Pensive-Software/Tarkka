@@ -3,10 +3,10 @@
 
 use std::cmp::Ordering;
 
-use components::{FadeText, Icon, IconName, RingFill, StatusRing};
+use components::{FadeText, RingFill, StatusRing};
 use gpui::{Context, Div, SharedString, div, prelude::*, relative};
 use model::Replayed;
-use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use super::ConflictScreen;
 
@@ -72,21 +72,15 @@ impl ConflictScreen {
 
 fn row(nth: usize, commit: &Replayed, progress: Progress, cx: &Context<ConflictScreen>) -> Div {
     let (colors, density) = (&cx.theme().colors, cx.density());
-    let ring = |color| {
-        StatusRing::new(("conflict-commit", nth), RingFill::Empty)
-            .color(color)
-            .into_any_element()
-    };
-    let (mark, color) = match progress {
-        Progress::Done => (
-            Icon::new(IconName::Check)
-                .size(IconSize::Small)
-                .color(colors.diff_added)
-                .into_any_element(),
-            colors.text_muted,
+    let ring = |fill| StatusRing::new(("conflict-commit", nth), fill);
+    let faint: ColorRole = |colors| colors.text_faint;
+    let (ring, color) = match progress {
+        Progress::Done => (ring(RingFill::Checked).color(faint), colors.text_muted),
+        Progress::Stopped => (
+            ring(RingFill::Empty).color(|colors| colors.diff_modified),
+            colors.text_strong,
         ),
-        Progress::Stopped => (ring(|colors| colors.diff_modified), colors.text_strong),
-        Progress::ToCome => (ring(|colors| colors.text_faint), colors.text_faint),
+        Progress::ToCome => (ring(RingFill::Empty).color(faint), colors.text_faint),
     };
     let stopped = progress == Progress::Stopped;
     let under: ColorRole = match stopped {
@@ -112,7 +106,7 @@ fn row(nth: usize, commit: &Replayed, progress: Progress, cx: &Context<ConflictS
                 .flex_none()
                 .justify_center()
                 .w(dp(14.))
-                .child(mark),
+                .child(ring),
         )
         .child(
             div()
