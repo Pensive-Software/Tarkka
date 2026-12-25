@@ -8,7 +8,6 @@ use model::{Comment, Rope};
 use super::{
     Editor,
     keys::{Indent, Outdent, ToggleComment},
-    saving::AUTO_SAVE_DELAY,
 };
 use crate::text_editing::{Selection, movement};
 
@@ -214,10 +213,9 @@ impl Editor {
     /// One undo step. Does nothing in a read-only document, or where an edit would change a
     /// conflict's line that doesn't show.
     fn edit_lines(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
-        let Some(document) = self.document.clone() else {
+        let Some(text) = self.text(cx) else {
             return;
         };
-        let text = document.read(cx).text();
         let reaches = |(range, _): &Edit| {
             let line = text.byte_to_line(range.start);
             self.conflicts.blank_on(line).is_some() || self.hides(line, cx)
@@ -225,24 +223,15 @@ impl Editor {
         if edits.is_empty() || !self.editable(cx) || edits.iter().any(reaches) {
             return;
         }
-        self.clear_hover(cx);
-        let auto_saves = self.auto_saves(cx);
-        document.update(cx, |document, cx| {
-            document.edit_all(&edits, cx);
-            if auto_saves {
-                document.save_after(AUTO_SAVE_DELAY, cx);
-            }
-        });
         let range = &self.selection.range;
         // A selection grows over text put in at its start. A cursor moves past it.
         let start = follow(range.start, &edits, range.is_empty());
-        self.selection = Selection {
+        let selection = Selection {
             range: start..follow(range.end, &edits, true),
             reversed: self.selection.reversed,
             marked: None,
         };
-        self.goal = None;
-        self.reveal_cursor(cx);
+        self.change_text(selection, |document, cx| document.edit_all(&edits, cx), cx);
     }
 }
 

@@ -163,7 +163,6 @@ impl Conflicts {
         changed
     }
 
-    /// Call it when the cursor moves or the text is edited.
     pub(crate) fn forget_step(&mut self) {
         self.stepped_to = None;
     }
@@ -281,10 +280,14 @@ impl Conflicts {
     }
 
     /// Moves each answer with its conflict through an edit that put `new` where `old` was. An edit
-    /// that changes what was answered for forgets the answer. An edit already followed is left out.
-    pub(crate) fn follow(&mut self, edits: &[(Range<usize>, Range<usize>)], revision: usize) {
+    /// that changes what was answered for forgets the answer. False for edits it already followed.
+    pub(crate) fn follow(
+        &mut self,
+        edits: &[(Range<usize>, Range<usize>)],
+        revision: usize,
+    ) -> bool {
         if revision <= self.followed {
-            return;
+            return false;
         }
         self.followed = revision;
         let arriving = self.arriving.take();
@@ -306,6 +309,7 @@ impl Conflicts {
         }
         // Undoing what settled a conflict brings it back, whatever Git has the file as by then.
         self.conflicted |= self.given.iter().any(|given| given.now.settled.is_none());
+        true
     }
 
     pub(crate) fn all(&self) -> &[Conflict] {
@@ -516,19 +520,7 @@ impl Editor {
         self.conflicts.find(self.text(cx), shown);
     }
 
-    pub(super) fn follow_edit(
-        &mut self,
-        changes: &[(Range<usize>, Range<usize>)],
-        revision: usize,
-        cx: &mut Context<Self>,
-    ) {
-        self.conflicts.follow(changes, revision);
-        // A search leaves out what a conflict hides, as the text now has it.
-        self.find_conflicts(cx);
-        self.say_settled(cx);
-    }
-
-    fn say_settled(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn say_settled(&mut self, cx: &mut Context<Self>) {
         let framed = self.conflicts.framed().iter().enumerate();
         let settled = framed.map(|(conflict, framed)| {
             let landed = framed.landed.as_ref();

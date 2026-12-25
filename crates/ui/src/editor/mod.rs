@@ -208,8 +208,6 @@ impl Editor {
         self.clear_hover(cx);
         self._document = document.as_ref().map(|document| {
             let observed = cx.observe(document, |this, _, cx| {
-                this.clamp_selection(cx);
-                this.follow_text_under_hover(cx);
                 if this.rows_from != this.lines_stamp(cx) {
                     this.update_rows(cx);
                 } else {
@@ -218,12 +216,7 @@ impl Editor {
             });
             let edited = cx.subscribe(document, |this, _, event, cx| {
                 if let DocumentEvent::Changed(change) = event {
-                    let edits = change.edits.iter();
-                    let edits: Vec<_> = edits
-                        .map(|edit| (edit.old.clone(), edit.new.clone()))
-                        .collect();
-                    this.follow_edit(&edits, change.after.revision, cx);
-                    this.search(cx);
+                    this.text_changed(change, cx);
                 }
             });
             [observed, edited]
@@ -258,12 +251,14 @@ impl Editor {
         self.rows_from = None;
         self.scroll.stop();
         self.list.reset(0);
-        match place.filter(|_| start.is_none()) {
-            Some(place) => self.return_to(place, cx),
-            None => {
-                self.search(cx);
-                self.reveal_cursor(cx);
-            }
+        let scroll_top = place
+            .filter(|_| start.is_none())
+            .and_then(|place| self.return_to(place, cx));
+        self.search_text(cx);
+        self.reveal_cursor(cx);
+        if let Some(scroll_top) = scroll_top {
+            self.list.scroll_to(scroll_top);
+            self.autoscroll = false;
         }
     }
 
@@ -280,20 +275,14 @@ impl Editor {
         }
     }
 
-    /// Scrolls to the cursor instead when the mode changed since.
-    fn return_to(&mut self, place: Place, cx: &mut Context<Self>) {
+    /// Returns where to scroll, unless the mode changed since.
+    fn return_to(&mut self, place: Place, cx: &App) -> Option<ListOffset> {
         self.selection = place.selection;
         self.clamp_selection(cx);
         self.goal = place.goal;
         self.revealed = place.revealed;
         self.scroll_x = place.scroll_x;
-        self.search(cx);
-        if place.mode != self.mode {
-            return self.reveal_cursor(cx);
-        }
-        self.update_rows(cx);
-        self.list.scroll_to(place.scroll_top);
-        self.autoscroll = false;
+        (place.mode == self.mode).then_some(place.scroll_top)
     }
 
     fn release_syntax_viewport(&mut self, cx: &mut App) {
@@ -324,7 +313,6 @@ impl Editor {
             .is_some_and(|document| document.read(cx).is_editable())
     }
 
-    /// Call it when the text changed without the editor, as reloading does.
     fn clamp_selection(&mut self, cx: &App) {
         if let Some(text) = self.text(cx) {
             self.selection.clamp(text);
