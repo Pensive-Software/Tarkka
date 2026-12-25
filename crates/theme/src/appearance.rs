@@ -1,13 +1,19 @@
 //! The appearance settings, and installing the theme, density and zoom they choose.
 
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fmt,
+    path::PathBuf,
+};
 
 use gpui::{App, Global, Pixels, SharedString, Window};
 use settings::{AnySetting, Category, Choice, Control, Page, Scope, Setting, Settings};
 use strum::VariantArray;
 
 use crate::{
-    ActiveTheme, BUILT_IN, Density, DensityPreset, Theme, UserThemes, dp,
+    ActiveTheme, BUILT_IN, Density, DensityPreset, Theme, UserThemes,
+    colors::MINIMUM_CONTRAST,
+    dp,
     theme::{BuiltIn, Folder, PROJECT_PREFIX, short_name},
 };
 
@@ -311,6 +317,67 @@ pub fn apply(cx: &mut App) -> Vec<String> {
     });
     install(installed, cx);
     problems.into_iter().collect()
+}
+
+/// A theme file in use with text below the contrast minimum.
+#[derive(Debug)]
+pub struct LowContrast {
+    /// Where the file is, or only its name when it isn't on disk.
+    pub file: PathBuf,
+    /// Each role below the minimum, as the file names it, and its contrast, from the lowest up.
+    roles: Vec<(String, f32)>,
+}
+
+/// Which file, and its worst roles.
+impl fmt::Display for LowContrast {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        const NAMED: usize = 3;
+        let file = self.file.file_name().unwrap_or_default().display();
+        write!(f, "{file} has text under {MINIMUM_CONTRAST}:1")?;
+        for (index, (role, contrast)) in self.roles.iter().take(NAMED).enumerate() {
+            let before = if index == 0 { ":" } else { "," };
+            // Rounded down, so one just under the minimum doesn't read as meeting it.
+            let contrast = (contrast * 100.).floor() / 100.;
+            write!(f, "{before} `{role}` at {contrast}:1")?;
+        }
+        match self.roles.len().saturating_sub(NAMED) {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
+/// The theme files among those `apply` built last that have text below the contrast minimum. Code
+/// colors picked from another theme aren't the file's own, and their setting has its own warning.
+pub fn low_contrast(cx: &App) -> Vec<LowContrast> {
+    let (Some(appearances), Some(user_themes)) = (
+        cx.try_global::<Appearances>(),
+        cx.try_global::<UserThemes>(),
+    ) else {
+        return Vec::new();
+    };
+    let mut files = BTreeMap::new();
+    for (scope, (theme, _)) in &appearances.built {
+        let mut folders = user_themes.folders(*scope);
+        let Some(folder) = folders.find(|folder| folder.themes.contains_key(&theme.name)) else {
+            continue;
+        };
+        let colors = &theme.colors;
+        let mut roles = colors.text_roles();
+        if CODE_COLORS.get_in(*scope, cx).is_none() {
+            roles.extend(colors.syntax.roles());
+        }
+        let low = colors.low_contrast(roles).into_iter();
+        let low: Vec<_> = low.map(|(role, contrast)| (role.key(), contrast)).collect();
+        if !low.is_empty() {
+            let file = (folder.path(&theme.name))
+                .unwrap_or_else(|| format!("{}.toml", short_name(&theme.name)).into());
+            files.insert(file, low);
+        }
+    }
+    (files.into_iter())
+        .map(|(file, roles)| LowContrast { file, roles })
+        .collect()
 }
 
 /// Installs the theme and density for `scope`. A window installs its project's as it draws, so

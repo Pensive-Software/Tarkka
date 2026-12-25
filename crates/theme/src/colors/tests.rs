@@ -15,36 +15,18 @@ fn terminal_colors_past_the_roles_follow_xterm() {
 fn text_meets_the_contrast_minimum_on_every_surface_it_sits_on() {
     for built_in in &crate::BUILT_IN {
         let colors = built_in.theme().colors;
-        let text = [
-            ("text", colors.text),
-            ("text_muted", colors.text_muted),
-            ("text_faint", colors.text_faint),
-            ("diff_added", colors.diff_added),
-            ("diff_removed", colors.diff_removed),
-            ("diff_modified", colors.diff_modified),
-            ("accent_fg", colors.accent_fg),
-        ]
-        .into_iter()
-        .chain(
-            colors
-                .syntax
-                .roles()
-                .into_iter()
-                .map(|role| (role.name, role.color)),
-        );
-        let surfaces = [
-            ("surface_app", colors.surface_app),
-            ("surface_panel", colors.surface_panel),
-        ];
-        for (text_name, text) in text {
-            for (surface_name, surface) in surfaces {
-                let ratio = contrast(text, surface);
-                assert!(
-                    ratio >= MINIMUM_CONTRAST,
-                    "{text_name} on {surface_name} is {ratio:.2}:1 in {}",
-                    built_in.name
-                );
-            }
-        }
+        let text = colors.text_roles().into_iter().chain(colors.syntax.roles());
+        let low = colors.low_contrast(text.collect()).into_iter();
+        let low: Vec<_> = low.map(|(role, contrast)| (role.name, contrast)).collect();
+        assert!(low.is_empty(), "{low:?} in {}", built_in.name);
     }
+}
+
+#[test]
+fn a_see_through_color_is_measured_over_the_surface() {
+    let mut colors = crate::BUILT_IN[0].theme().colors;
+    colors.text = faded(colors.text, 0.1);
+    let low = colors.low_contrast(colors.text_roles());
+    assert_eq!(low.len(), 1);
+    assert_eq!(low[0].0.name, "text");
 }

@@ -29,6 +29,14 @@ impl FakeConfig {
         }
     }
 
+    /// Adds or changes a theme file the way saving it in an editor would.
+    pub fn edit_theme(&self, name: &str, text: &str) {
+        let mut themes = self.themes.lock().unwrap();
+        themes.retain(|taken| taken.name != name);
+        themes.push(TomlFile::new(name, text));
+        themes.sort();
+    }
+
     /// Adds a project settings file, the way saving it in an editor would.
     pub fn edit_project(&self, name: &str, text: &str) {
         self.write_project(name, text).unwrap();

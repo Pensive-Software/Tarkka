@@ -1,15 +1,15 @@
 //! Keeps the settings and theme globals in step with the config files, and saves the settings
 //! changed in the app.
 
-use std::{rc::Rc, sync::Arc};
+use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
-use gpui::{App, AppContext, Entity};
+use gpui::{App, AppContext, Entity, Global};
 use model::{
     ConfigBackend, ConfigEvent, ConfigFiles, Notice, Notices, Origin, PROJECT_THEMES, ProjectId,
     Projects, ProjectsEvent, Severity,
 };
 use settings::{Scope, SelectAction, Settings};
-use theme::{ThemeCopy, UserThemes};
+use theme::{LowContrast, ThemeCopy, UserThemes};
 
 /// Loads the config files through `backend` and keeps them loaded. Call it after every crate has
 /// declared its settings.
@@ -121,10 +121,22 @@ fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App)
     apply_theme(cx);
 }
 
+/// The theme files warned about for their contrast since Tarkka started. Each gets one warning,
+/// so it doesn't come back each time the file is saved while someone edits it.
+#[derive(Default)]
+struct ContrastWarned(HashSet<PathBuf>);
+
+impl Global for ContrastWarned {}
+
 /// Installs the theme and density the settings ask for, and reports what went wrong.
 fn apply_theme(cx: &mut App) {
     let problems = theme::apply(cx);
     warn("Theme problem", problems, cx);
+    let mut low = theme::low_contrast(cx);
+    let warned = cx.default_global::<ContrastWarned>();
+    low.retain(|theme| warned.0.insert(theme.file.clone()));
+    let low = low.iter().map(LowContrast::to_string);
+    warn("Theme contrast might be harmed", low, cx);
     cx.refresh_windows();
 }
 

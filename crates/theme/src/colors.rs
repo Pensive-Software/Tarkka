@@ -164,6 +164,20 @@ pub struct Role {
     pub color: Hsla,
 }
 
+impl Role {
+    /// Its name with the table it's in, as a theme file's keys are written.
+    pub(crate) fn key(&self) -> String {
+        let table = match self.group {
+            SYNTAX => "syntax",
+            _ => "colors",
+        };
+        format!("{table}.{}", self.name)
+    }
+}
+
+/// The group the code's roles are in.
+const SYNTAX: &str = "Syntax";
+
 impl ThemeColors {
     /// `text_faint`, or `text_muted` on a selected row, whose fill leaves faint text hard to read.
     pub fn faint_text(&self, selected: bool) -> Hsla {
@@ -239,6 +253,49 @@ impl ThemeColors {
         roles
     }
 
+    /// Every role that text outside code is drawn in, but `text_disabled`, which has no contrast
+    /// minimum.
+    pub(crate) fn text_roles(&self) -> Vec<Role> {
+        const TEXT: [&str; 8] = [
+            "text_strong",
+            "text",
+            "text_muted",
+            "text_faint",
+            "diff_added",
+            "diff_removed",
+            "diff_modified",
+            "accent_fg",
+        ];
+        let mut roles = self.roles();
+        roles.retain(|role| TEXT.contains(&role.name));
+        roles
+    }
+
+    /// The ones of `roles` below the contrast minimum on a surface that text and code sit on, each
+    /// with its lowest contrast, from the lowest up.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a see-through color is measured as it's seen, over the surface"
+    )]
+    pub(crate) fn low_contrast(&self, roles: Vec<Role>) -> Vec<(Role, f32)> {
+        let lowest = |color: Hsla| {
+            [self.surface_app, self.surface_panel]
+                .map(|surface| contrast(surface.blend(color), surface))
+                .into_iter()
+                .fold(f32::INFINITY, f32::min)
+        };
+        let mut low: Vec<_> = roles
+            .into_iter()
+            .map(|role| {
+                let contrast = lowest(role.color);
+                (role, contrast)
+            })
+            .filter(|(_, contrast)| *contrast < MINIMUM_CONTRAST)
+            .collect();
+        low.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+        low
+    }
+
     /// The terminal color numbered `index`. The first 16 are roles. The rest are xterm's fixed
     /// 6×6×6 color cube, then 24 grays from dark to light.
     pub fn ansi(&self, index: u8) -> Hsla {
@@ -288,7 +345,7 @@ impl SyntaxColors {
     /// Every role in field order, listed under Syntax.
     pub fn roles(&self) -> Vec<Role> {
         let role = |name, color| Role {
-            group: "Syntax",
+            group: SYNTAX,
             name,
             color,
         };
@@ -323,11 +380,7 @@ impl SyntaxColors {
 
     /// Whether every role reaches the contrast minimum on the surfaces code sits on in `colors`.
     pub(crate) fn reads_on(&self, colors: &ThemeColors) -> bool {
-        self.roles().iter().all(|role| {
-            [colors.surface_app, colors.surface_panel]
-                .into_iter()
-                .all(|surface| contrast(role.color, surface) >= MINIMUM_CONTRAST)
-        })
+        colors.low_contrast(self.roles()).is_empty()
     }
 }
 
@@ -351,7 +404,7 @@ pub fn program_color(red: u8, green: u8, blue: u8) -> Hsla {
 }
 
 /// The WCAG contrast ratio body text needs.
-const MINIMUM_CONTRAST: f32 = 4.5;
+pub(crate) const MINIMUM_CONTRAST: f32 = 4.5;
 
 /// WCAG's contrast ratio, from 1 (none) to 21 (black on white).
 fn contrast(a: Hsla, b: Hsla) -> f32 {

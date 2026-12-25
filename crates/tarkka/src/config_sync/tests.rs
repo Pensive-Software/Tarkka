@@ -226,3 +226,54 @@ fn a_setting_the_file_gets_wrong_is_ignored_with_a_warning(cx: &mut TestAppConte
     });
     assert_eq!(config.settings(), "density = 3\n");
 }
+
+/// What the held warnings say.
+fn warnings(cx: &mut TestAppContext) -> Vec<String> {
+    let notices = cx.update(Notices::global);
+    notices.read_with(cx, |notices, _| {
+        let details = notices.held().into_iter().map(|held| {
+            assert_eq!(held.count, 1, "{held:?}");
+            held.notice.detail.as_ref().unwrap().to_string()
+        });
+        details.collect()
+    })
+}
+
+#[gpui::test]
+fn a_theme_with_low_contrast_is_warned_about_once_however_often_its_saved(cx: &mut TestAppContext) {
+    let dim = |color: &str| format!("[colors]\ntext_faint = \"{color}\"\n");
+    let config = Arc::new(FakeConfig::new(
+        "theme = \"dim\"\n",
+        &[("dim", &dim("#333333")), ("unused", &dim("#333333"))],
+    ));
+    synced(&config, cx);
+    let warned = warnings(cx);
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert!(warned[0].contains("dim.toml"), "{warned:?}");
+    assert!(warned[0].contains("`colors.text_faint`"), "{warned:?}");
+
+    let save = |color: &str, cx: &mut TestAppContext| {
+        config.edit_theme("dim", &dim(color));
+        let files = cx.update(|cx| ConfigFiles::global(cx).unwrap());
+        files.update(cx, |files, cx| files.reload(cx));
+        cx.run_until_parked();
+    };
+    save("#444444", cx);
+    assert_eq!(warnings(cx), warned);
+
+    let notices = cx.update(Notices::global);
+    notices.update(cx, |notices, cx| notices.clear(cx));
+    save("#ffffff", cx);
+    save("#333333", cx);
+    assert_eq!(warnings(cx), Vec::<String>::new());
+}
+
+#[gpui::test]
+fn a_theme_isnt_blamed_for_disabled_text_or_code_colors_it_doesnt_set(cx: &mut TestAppContext) {
+    let config = Arc::new(FakeConfig::new(
+        "theme = \"mine\"\ncode_colors = \"tarkka-light\"\n",
+        &[("mine", "[colors]\ntext_disabled = \"#111111\"\n")],
+    ));
+    synced(&config, cx);
+    assert_eq!(warnings(cx), Vec::<String>::new());
+}
