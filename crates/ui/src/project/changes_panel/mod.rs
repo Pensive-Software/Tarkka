@@ -47,8 +47,8 @@ pub(crate) enum ChangesEvent {
     /// A file was picked to show: a row clicked, at the symbol clicked under it, or the first file
     /// an undone discard brought back.
     Picked { key: FileKey, symbol: Option<usize> },
-    /// The way to settle the merge's conflicts was picked.
-    ResolvePicked,
+    /// The way to settle the merge's conflicts was picked, at this file or the first one left.
+    ResolvePicked(Option<PathBuf>),
     /// This uncommitted file was asked to be staged while it still has conflict markers, so it's
     /// left to resolve instead.
     MarkersLeft(PathBuf),

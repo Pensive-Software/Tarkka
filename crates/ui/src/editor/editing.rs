@@ -120,7 +120,10 @@ impl Editor {
             cursor
         });
         if let Some(cursor) = cursor {
-            self.move_cursor(cursor, false, window, cx);
+            // Once the conflicts have followed the edit, which laying the lines out again needs.
+            cx.defer_in(window, move |this, window, cx| {
+                this.move_cursor(cursor, false, window, cx)
+            });
         }
     }
 }

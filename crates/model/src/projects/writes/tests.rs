@@ -1,6 +1,6 @@
-use std::path::Path;
+use std::{cell::Cell, path::Path, rc::Rc};
 
-use gpui::{App, AppContext as _, TestAppContext};
+use gpui::{App, TestAppContext};
 
 use super::*;
 use crate::{
@@ -129,6 +129,37 @@ async fn a_settled_file_shows_as_conflicted_again_at_once_and_once_git_has_it(
     assert!(shown.contains(&(path.to_path_buf(), FileStatus::Conflicted)));
     cx.run_until_parked();
     assert_eq!(projects.read_with(cx, listed), shown);
+}
+
+/// Settling a file and taking that back at once leaves the first write to finish after both show.
+#[gpui::test]
+async fn a_read_between_two_writes_cant_show_what_the_second_undoes(cx: &mut TestAppContext) {
+    let root = PathBuf::from(fixtures::HARBOR_ROOT);
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    let path = Path::new(fixtures::CONFLICTED_SAMPLE);
+    projects
+        .update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
+        .await
+        .unwrap();
+    let state = projects.update(cx, |projects, cx| projects.worktree(&root, cx));
+    let is_conflicted = move |state: &WorktreeState| {
+        let file = state.changes().and_then(|changes| changes.file(path));
+        file.is_some_and(FileChange::is_conflicted)
+    };
+    projects.update(cx, |projects, cx| {
+        projects.mark_resolved(&root, path, cx);
+        projects.reopen_conflict(&root, path, cx);
+    });
+    let settled = Rc::new(Cell::new(false));
+    let _shown = cx.update(|cx| {
+        let settled = settled.clone();
+        cx.observe(&state, move |state, cx| {
+            settled.set(settled.get() || !is_conflicted(state.read(cx)))
+        })
+    });
+    cx.run_until_parked();
+    assert!(!settled.get(), "it showed as settled in between");
+    assert!(state.read_with(cx, |state, _| is_conflicted(state)));
 }
 
 #[gpui::test]

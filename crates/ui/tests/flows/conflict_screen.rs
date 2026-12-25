@@ -2,8 +2,8 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    GitBackend as _, Trust,
-    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, LAPTOP},
+    FileChange, GitBackend as _, Staging, Trust,
+    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, LAPTOP, RefusedWrite},
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -35,6 +35,18 @@ fn is_open(window: &mut Window) -> bool {
 fn accept_both(window: &mut Window, nth: usize) {
     window.click(&format!("accept:answer-{nth}-ours"));
     window.click(&format!("accept:answer-{nth}-theirs"));
+}
+
+/// Whether Git has `file` as conflicted.
+fn is_conflicted(app: &App, file: &str) -> bool {
+    let changes = app.changes(DOTFILES_ROOT);
+    let file = changes.file(Path::new(file));
+    file.is_some_and(FileChange::is_conflicted)
+}
+
+/// Clicks the ring that stages `file`, in the Changes panel.
+fn click_ring(window: &mut Window, file: &str) {
+    window.click(&format!("ring:uncommitted-{file}-ring"));
 }
 
 #[gpui::test]
@@ -94,7 +106,7 @@ fn answers_are_there_to_come_back_to(cx: &mut TestAppContext) {
     // It's at the one left, so answering that leaves none in the file.
     assert!(window.shows("next:Next: .tmux.conf"));
     accept_both(&mut window, 1);
-    assert!(window.shows("conflict-file:No conflicts left"));
+    assert!(window.shows("conflict-file:Settled"));
 }
 
 #[gpui::test]
@@ -135,4 +147,122 @@ fn the_screen_goes_when_the_merge_ends_outside_tarkka(cx: &mut TestAppContext) {
     window.activate();
     assert!(!is_open(&mut window));
     assert!(window.focus_is_in(Area::Project));
+}
+
+#[gpui::test]
+fn a_files_last_answer_saves_and_stages_it(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving(".gitconfig", cx);
+    // Nothing else saves it.
+    app.user_settings("editor.save = \"manual\"\n");
+    accept_both(&mut window, 0);
+    window.click("dismiss:answer-1-ours");
+    assert!(is_conflicted(&app, ".gitconfig"));
+    window.click("accept:answer-1-theirs");
+
+    assert!(!is_conflicted(&app, ".gitconfig"));
+    assert!(window.shows("conflict-file:Settled"));
+    assert!(window.shows("conflict-files:1 of 3 files settled"));
+    let text = app.file(DOTFILES_ROOT, ".gitconfig");
+    assert!(text.contains("ff = only") && !text.contains("rebase = true"));
+    assert!(!text.contains("<<<<<<<"));
+}
+
+#[gpui::test]
+fn taking_an_answer_back_leaves_its_file_conflicted_again(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    let conflicted = app.file(DOTFILES_ROOT, ".tmux.conf");
+    accept_both(&mut window, 0);
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+    window.click("undo:answer-0-ours");
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), conflicted);
+
+    window.click("accept:answer-0-ours");
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+}
+
+#[gpui::test]
+fn undo_takes_back_the_last_answer_from_whichever_file_shows(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".gitconfig", cx);
+    window.click("accept:answer-0-ours");
+    window.click("row:.tmux.conf");
+    accept_both(&mut window, 0);
+    window.press(Key::StepForward);
+    assert!(window.shows("editor:.wezterm.lua"));
+
+    window.press(Key::Undo);
+    assert!(window.shows("editor:.tmux.conf"));
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    assert!(window.shows("undo:answer-0-ours"), "it took back both");
+    window.press(Key::Undo);
+    window.press(Key::Undo);
+    assert!(window.shows("editor:.gitconfig"));
+    assert!(window.shows("accept:answer-0-ours"));
+}
+
+/// While the result has the keyboard, undo is the text's own.
+#[gpui::test]
+fn undoing_the_text_that_settled_a_file_reopens_it(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    accept_both(&mut window, 0);
+    window.press(Key::GoToLine);
+    window.type_text("1");
+    window.press(Key::Confirm);
+    window.press(Key::Undo);
+    assert!(window.focus_is_in(Area::Editor));
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    assert!(window.shows("conflict-file:1 conflict"));
+}
+
+#[gpui::test]
+fn no_ring_stages_or_unstages_a_file_the_merge_stopped_on(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    // It has no markers to stop it: laptop deleted it.
+    click_ring(&mut window, ".wezterm.lua");
+    assert!(window.shows("editor:.wezterm.lua"));
+    window.click("row:.tmux.conf");
+    accept_both(&mut window, 0);
+    window.press(Key::Dismiss);
+
+    click_ring(&mut window, ".tmux.conf");
+    assert!(window.shows("editor:.tmux.conf"));
+    window.press(Key::Dismiss);
+    window.click("ring:stage-all");
+    window.click("ring:stage-all");
+    let conflicted = [".gitconfig", ".tmux.conf", ".wezterm.lua"].map(|it| is_conflicted(&app, it));
+    assert_eq!(conflicted, [true, false, true]);
+    let changes = app.changes(DOTFILES_ROOT);
+    let settled = changes.file(Path::new(".tmux.conf")).unwrap();
+    assert_eq!(settled.staging(), Staging::Staged);
+}
+
+#[gpui::test]
+fn a_file_whose_save_failed_settles_when_its_shown_again(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving(".tmux.conf", cx);
+    app.user_settings("editor.save = \"manual\"\n");
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
+    accept_both(&mut window, 0);
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    assert!(window.shows("conflict-file:No conflicts left"));
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.press(Key::Dismiss);
+    window.click("row:.tmux.conf");
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+}
+
+#[gpui::test]
+fn a_file_put_right_in_another_program_is_marked_resolved(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let file = Path::new(".tmux.conf");
+        git.write_file(Path::new(DOTFILES_ROOT), file, "set -g mouse on\n")
+            .unwrap();
+    });
+    window.activate();
+    window.click("row:.tmux.conf");
+    window.click("button:Mark resolved");
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), "set -g mouse on\n");
 }

@@ -31,7 +31,7 @@ use gpui::App;
 
 use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, Load, Merging,
-    ProjectId, Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust,
+    ProjectId, Projects, Rebasing, RemoteBranch, Repository, Staging, Stash, Tracking, Trust,
     TrustedRepositories, Worktree, WorktreeFiles,
 };
 
@@ -278,26 +278,31 @@ pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    changes.in_progress = merging.then(merging_master);
+    changes.in_progress = merging.then(|| merging_master(Vec::new()));
     projects.insert_changes(Path::new(TARKKA_DETACHED), Load::Ready(changes), cx);
     projects
 }
 
-/// The samples with tarkka partway through merging master, and none of its files conflicted.
+/// The samples with tarkka partway through merging master, which stopped on two files that are
+/// settled now.
 pub fn merge_settled_projects(cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    changes.in_progress = Some(merging_master());
+    let staged = changes.uncommitted.iter();
+    let staged = staged.filter(|file| file.staging() == Staging::Staged);
+    let settled = staged.map(|file| file.path.clone()).collect();
+    changes.in_progress = Some(merging_master(settled));
     projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
-fn merging_master() -> InProgress {
+/// Merging master, which stopped on the files at `conflicted`.
+fn merging_master(conflicted: Vec<PathBuf>) -> InProgress {
     InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),
-        conflicted: Vec::new(),
+        conflicted,
     })
 }
 

@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
-use gpui::{Context, SharedString, Task};
+use gpui::{AppContext as _, Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
@@ -21,13 +21,14 @@ const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl WorktreeState {
     /// Runs `change` on the cached changes, ahead of a write that makes it in Git's index, or
-    /// returns false before they're read. A read already running finds the index as it was, so
-    /// it's dropped, and the read after the write takes its place.
+    /// returns false before they're read. Until that write is done a read finds the index as it
+    /// was, so it's dropped, and the one after the write takes its place.
     fn show(&mut self, change: impl FnOnce(&mut Changes)) -> bool {
         let Some(Load::Ready(changes)) = self.changes.as_mut() else {
             return false;
         };
         self.reads.advance();
+        self.unwritten += 1;
         change(Arc::make_mut(changes));
         true
     }
@@ -51,21 +52,26 @@ impl Projects {
         self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
     }
 
-    /// [`Self::set_staged`] for every uncommitted file.
+    /// [`Self::set_staged`] for every uncommitted file but the ones a merge stopped on, whose
+    /// conflicts are settled one by one. Returns those still conflicted with the ones left alone.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
         staged: bool,
         cx: &mut Context<Self>,
     ) -> Task<Vec<PathBuf>> {
-        let paths = self.changes(worktree, cx).map_or_else(Vec::new, |changes| {
-            changes
-                .uncommitted
-                .iter()
-                .map(|file| file.path.clone())
-                .collect()
-        });
-        self.stage_settled(worktree, paths, staged, cx)
+        let Some(changes) = self.changes(worktree, cx) else {
+            return Task::ready(Vec::new());
+        };
+        let (stopped_on, others): (Vec<_>, Vec<_>) =
+            (changes.uncommitted.iter()).partition(|file| changes.merge_stopped_on(&file.path));
+        let others = others.iter().map(|file| file.path.clone()).collect();
+        let conflicted = stopped_on
+            .iter()
+            .filter(|file| staged && file.is_conflicted());
+        let conflicted: Vec<_> = conflicted.map(|file| file.path.clone()).collect();
+        let left = self.stage_settled(worktree, others, staged, cx);
+        cx.background_spawn(async move { [conflicted, left.await].concat() })
     }
 
     /// Stages the conflicted file at `path` whatever is in it, which records its conflicts as
@@ -204,7 +210,11 @@ impl Projects {
                 };
                 // The backend reports a write Git refused. The read shows what Git has either way.
                 write.await.ok();
-                if let Ok(read) = this.update(cx, |this, cx| this.read_changes(worktree, cx)) {
+                let read = this.update(cx, |this, cx| {
+                    this.update_worktree(&worktree, cx, |state, _| state.unwritten -= 1);
+                    this.read_changes(worktree, cx)
+                });
+                if let Ok(read) = read {
                     read.await.ok();
                 }
             },
@@ -694,7 +704,7 @@ pub fn skipped_conflicted(paths: &[PathBuf]) -> Option<Notice> {
         severity: Severity::Warning,
         origin: Origin::Git,
         title,
-        detail: Some(format!("Conflict markers are left in {names}").into()),
+        detail: Some(format!("Left to settle: {names}").into()),
     })
 }
 

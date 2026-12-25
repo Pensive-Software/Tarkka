@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use components::{Animate as _, Breadcrumb, PanelMessage};
+use components::{Animate as _, Breadcrumb, Button, ButtonStyle, IconName, PanelMessage};
 use gpui::{Animation, AnyElement, Context, SharedString, Window, div, ease_out_quint, prelude::*};
 use model::{ConflictSide, Load, Opened};
 use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
@@ -76,6 +76,19 @@ impl ConflictScreen {
                 .text_color(color(colors))
                 .child(says)
         });
+        let resolvable = !file.is_settled(&self.worktree, cx)
+            && file.nothing_to_answer(cx)
+            && file.editor.read(cx).stray_marker_count() == 0;
+        let path = file.path.clone();
+        let resolve = resolvable.then(|| {
+            Button::new("mark-resolved", "Mark resolved")
+                .icon(IconName::Check)
+                .style(ButtonStyle::Outline)
+                .small()
+                .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                    this.mark_resolved(&path, cx)
+                }))
+        });
         div()
             .flex()
             .flex_none()
@@ -88,6 +101,7 @@ impl ConflictScreen {
             .typeset(density.small)
             .child(Breadcrumb::new(crumbs))
             .children(state)
+            .children(resolve)
     }
 
     /// What `file` has left, and the color that goes with it. None until it's read.
@@ -106,6 +120,15 @@ impl ConflictScreen {
             };
             let says = format!("Changed on {kept}, deleted on {gone}");
             return Some((says.into(), |colors| colors.diff_modified));
+        }
+        let is_text = file.editor.read(cx).document().is_some();
+        if is_text && file.nothing_to_answer(cx) {
+            let says = match file.editor.read(cx).stray_marker_count() {
+                0 => "No conflicts left".into(),
+                1 => "1 marker left".into(),
+                left => format!("{left} markers left").into(),
+            };
+            return Some((says, |colors| colors.diff_modified));
         }
         let answered = file.answered(settled, cx);
         Some(

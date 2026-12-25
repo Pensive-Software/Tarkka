@@ -1,0 +1,135 @@
+//! Has Git follow the answers: a file is saved and staged once its last conflict has both of its
+//! own, and is conflicted again when one is taken back. Taking back goes through every answer
+//! given, the latest first, whichever file it's in.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{Context, Entity, Window};
+use model::{ConflictSide, Document};
+
+use super::{ConflictScreen, TakeBack, stops::Stop};
+use crate::editor::{ConflictAnswered, ConflictsSettled, Editor};
+
+impl ConflictScreen {
+    /// Answering hands the keyboard back to the steps, wherever it was.
+    pub(super) fn answered(
+        &mut self,
+        editor: &Entity<Editor>,
+        answered: &ConflictAnswered,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(file) = self.files.iter().find(|file| file.editor == *editor) {
+            let answer = (file.path.clone(), answered.conflict, answered.side);
+            self.given.retain(|given| *given != answer);
+            if answered.given {
+                self.given.push(answer);
+            }
+        }
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Takes back the last answer given that still stands, and shows the conflict it's from.
+    pub(super) fn take_back(&mut self, _: &TakeBack, _: &mut Window, cx: &mut Context<Self>) {
+        while let Some((path, conflict, side)) = self.given.pop() {
+            let Some(file) = self.files.iter().position(|file| file.path == path) else {
+                continue;
+            };
+            let editor = self.files[file].editor.clone();
+            if editor.read(cx).has_answer(conflict, side) {
+                self.go_to(Stop { file, conflict }, cx);
+                return editor.update(cx, |editor, cx| editor.answer(conflict, side, None, cx));
+            }
+        }
+    }
+
+    pub(super) fn conflicts_settled(
+        &mut self,
+        editor: Entity<Editor>,
+        _: &ConflictsSettled,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(file) = self.files.iter().find(|file| file.editor == editor) {
+            self.follow_answers(&file.path.clone(), cx);
+        }
+    }
+
+    /// Settles the file at `path` in Git once every conflict it had has its answers, or leaves it
+    /// conflicted there again when one no longer does. Does nothing while the two agree.
+    pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
+            return;
+        };
+        let answered = file.editor.read(cx).answered_conflicts();
+        let done = !answered.is_empty() && answered.iter().all(|answered| *answered);
+        if !done {
+            file.settling = None;
+        }
+        if answered.is_empty() || done == file.is_settled(&self.worktree, cx) {
+            return;
+        }
+        let again = path.to_path_buf();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.follow_answers(&again, cx));
+        if !trusted {
+            return;
+        }
+        if done {
+            return self.settle(path, cx);
+        }
+        let worktree = self.worktree.path.clone();
+        self.worktree.projects.update(cx, |projects, cx| {
+            projects.reopen_conflict(&worktree, path, cx)
+        });
+        if let Some(document) = self.document_at(path, cx) {
+            document.update(cx, |document, cx| document.save(cx));
+        }
+    }
+
+    /// Settles the file at `path` as it is, for one with no conflict to answer.
+    pub(super) fn mark_resolved(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let again = path.to_path_buf();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.mark_resolved(&again, cx));
+        if trusted {
+            self.settle(path, cx);
+        }
+    }
+
+    /// Saves the file at `path`, then stages it as it is on disk, which is how Git records its
+    /// conflicts as settled. When the save fails, it's tried again the next time the file shows.
+    fn settle(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let document = self.document_at(path, cx);
+        let Some(document) = document.filter(|document| document.read(cx).is_dirty()) else {
+            return self.stage(path, cx);
+        };
+        let of = path.to_path_buf();
+        let saved = document.update(cx, |document, cx| document.saved(cx));
+        let settling = cx.spawn(async move |this, cx| {
+            if saved.await {
+                this.update(cx, |this, cx| this.stage(&of, cx)).ok();
+            }
+        });
+        if let Some(file) = self.files.iter_mut().find(|file| file.path == path) {
+            file.settling = Some(settling);
+        }
+    }
+
+    fn stage(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let worktree = self.worktree.path.clone();
+        self.worktree.projects.update(cx, |projects, cx| {
+            projects.mark_resolved(&worktree, path, cx)
+        });
+    }
+
+    fn document_at(&self, path: &Path, cx: &Context<Self>) -> Option<Entity<Document>> {
+        let file = self.files.iter().find(|file| file.path == path)?;
+        file.editor.read(cx).document().cloned()
+    }
+}
+
+/// An answer that stands: the file it's in, which of the conflicts there it's for, and its side.
+pub(super) type GivenAnswer = (PathBuf, usize, ConflictSide);
