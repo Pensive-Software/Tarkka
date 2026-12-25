@@ -11,7 +11,7 @@ mod project_files;
 mod trust_sync;
 
 use gpui::{App, AppContext};
-use model::{Notices, Runs, Terminals};
+use model::{Notices, Projects, Runs, Terminals};
 
 #[cfg(all(target_family = "wasm", not(feature = "demo")))]
 compile_error!("the browser build is a demo build: build it with `--features demo`");
@@ -55,6 +55,7 @@ fn main() {
             Runs::set_global(runs, cx);
             let terminals = cx.new(|_| Terminals::new(pty));
             Terminals::set_global(terminals, cx);
+            Projects::end_processes_with_worktrees(&projects, cx);
             match config {
                 Some(config) => config_sync::init(config, projects.clone(), cx),
                 // With nowhere to keep it, the list starts empty each launch.

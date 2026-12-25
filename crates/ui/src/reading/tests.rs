@@ -2,7 +2,10 @@ use std::time::Duration;
 
 use components::LineKind;
 use gpui::{Modifiers, MouseButton, Point, TestAppContext, VisualTestContext, point, size};
-use model::{DiffLine, ReviewComment, ReviewPlace, UNDO_FOR, fixtures::reading};
+use model::{
+    DiffLine, ReviewComment, ReviewPlace, UNDO_FOR,
+    fixtures::{self, reading},
+};
 
 use super::*;
 use crate::test_support::{click, init, px, run_frames, secondary};
@@ -36,7 +39,8 @@ fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
             number: 418,
             title: "Hold boats for late trains".into(),
         };
-        ReadingView::new(subject, files.collect(), threads, cx)
+        let projects = cx.new(|_| fixtures::clean_projects());
+        ReadingView::new(subject, files.collect(), threads, projects, cx)
     });
     cx.simulate_resize(size(px(width), px(900.)));
     view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));

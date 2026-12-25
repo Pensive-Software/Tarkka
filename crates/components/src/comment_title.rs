@@ -15,6 +15,7 @@ pub struct CommentTitle {
 
 enum TitleKind {
     File {
+        icon: FileIcon,
         name: SharedString,
         folder: SharedString,
     },
@@ -27,12 +28,14 @@ enum TitleKind {
 impl CommentTitle {
     /// Over the comments on a file.
     pub fn file(
+        icon: FileIcon,
         name: impl Into<SharedString>,
         folder: impl Into<SharedString>,
         count: usize,
     ) -> Self {
         Self {
             kind: TitleKind::File {
+                icon,
                 name: name.into(),
                 folder: folder.into(),
             },
@@ -71,10 +74,10 @@ impl RenderOnce for CommentTitle {
             .border_1()
             .text_color(colors.text_muted);
         let title = match self.kind {
-            TitleKind::File { name, folder } => title
+            TitleKind::File { icon, name, folder } => title
                 .border_color(colors.border)
                 .bg(colors.surface_panel)
-                .child(FileIcon::file(&name))
+                .child(icon)
                 .child(div().flex_none().text_color(colors.text_strong).child(name))
                 .child(
                     div()
