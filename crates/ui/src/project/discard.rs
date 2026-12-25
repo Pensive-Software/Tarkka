@@ -7,8 +7,8 @@ use gpui::Context;
 use super::{Panel, ProjectView};
 
 impl ProjectView {
-    /// Discards the uncommitted changes to the files at `paths`, and shows the Changes panel
-    /// with its files unfolded, where the line that offers Undo takes their place.
+    /// Shows the Changes panel with its files unfolded, where the line that offers Undo takes the
+    /// files' place.
     pub(crate) fn discard(&mut self, mut paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         paths.retain(|path| changes.file(path).is_some());
@@ -37,7 +37,6 @@ impl ProjectView {
         .detach();
     }
 
-    /// [`Self::discard`] for every uncommitted file.
     pub(crate) fn discard_all(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if changes.uncommitted.is_empty() {

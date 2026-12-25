@@ -11,7 +11,7 @@ use super::{
     conflict_screen::{ConflictScreen, ScreenEvent},
 };
 
-/// The screen of what's left to finish, once it's been opened.
+/// Kept once it's opened, so what was answered is there to come back to.
 pub(super) struct Resolving {
     screen: Entity<ConflictScreen>,
     /// Whether it shows in place of the project.
@@ -20,14 +20,13 @@ pub(super) struct Resolving {
 }
 
 impl ProjectView {
-    /// The conflict screen, while it shows in place of the project.
+    /// `None` while the project shows.
     pub(crate) fn conflict_screen(&self) -> Option<&Entity<ConflictScreen>> {
         let resolving = self.resolving.as_ref()?;
         resolving.open.then_some(&resolving.screen)
     }
 
-    /// Shows the conflicts of what's left to finish in place of the project, at the file at
-    /// `path` or the first one left. What was answered there before is as it was.
+    /// Opens at the file at `path`, or at the first one left.
     pub(super) fn resolve_conflicts(
         &mut self,
         path: Option<PathBuf>,
@@ -63,7 +62,7 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Shows the project again, and keeps the screen as it is to come back to.
+    /// Keeps the screen as it is to come back to.
     pub(super) fn leave_conflicts(&mut self, cx: &mut Context<Self>) {
         if let Some(resolving) = self.resolving.as_mut().filter(|it| it.open) {
             resolving.open = false;
@@ -94,9 +93,9 @@ impl ProjectView {
         }
     }
 
-    /// Lets the screen go once its merge or rebase has ended, and shows Changes where it was. It
-    /// shows Changes too when a rebase waits with nothing to settle, as when Git refused the next
-    /// commit. While Git is still making commits, the next one may stop.
+    /// Lets the screen go once its merge or rebase has ended, and shows Changes where it was, as it
+    /// does when a rebase waits with nothing to settle. While Git is still making commits, the next
+    /// one may stop.
     pub(super) fn follow_conflicts(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if let Some(in_progress) = &changes.in_progress {

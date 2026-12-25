@@ -1,7 +1,6 @@
-//! Has Git follow the answers: a file is saved and staged once its last conflict has both of its
-//! own, and is conflicted again when one is taken back. Taking back goes through every answer
-//! given, the latest first, whichever file it's in. A file one side deleted is deleted in place of
-//! being staged when that side was accepted, and comes back when it's taken back.
+//! Has Git follow the answers: a file is saved and staged once its last conflict is answered, or
+//! deleted when the side that deleted it was accepted, and is conflicted again when an answer is
+//! taken back.
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +30,8 @@ impl ConflictScreen {
         cx.notify();
     }
 
-    /// Takes back the last answer given that still stands, and shows the conflict it's from. A file
-    /// started over since goes back to what it was first.
+    /// Skips answers that no longer stand. A file started over since goes back to what it was
+    /// first.
     pub(super) fn take_back(&mut self, _: &TakeBack, _: &mut Window, cx: &mut Context<Self>) {
         if self.is_ending(cx) {
             return;
@@ -71,10 +70,8 @@ impl ConflictScreen {
         }
     }
 
-    /// Settles the file at `path` in Git once every conflict it had has its answers and no marker is
-    /// left behind, or leaves it conflicted there again when one no longer does. One settled already
-    /// is saved and staged again when an answer changed its text. Does nothing while the two agree,
-    /// or once Git is ending it, when what's on disk may be the next commit's.
+    /// A file settled already is saved and staged again when an answer changed its text. Does
+    /// nothing once Git is ending the merge, when what's on disk may be the next commit's.
     pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
         if self.is_ending(cx) {
             return;
@@ -119,8 +116,7 @@ impl ConflictScreen {
         }
     }
 
-    /// Settles the file at `path` as it is, or as deleted when it's gone, for one with no conflict to
-    /// answer.
+    /// Settles a file that has no conflict to answer. One that's gone is settled as deleted.
     pub(super) fn mark_resolved(&mut self, path: &Path, cx: &mut Context<Self>) {
         let again = path.to_path_buf();
         let trusted = self
@@ -131,9 +127,8 @@ impl ConflictScreen {
         }
     }
 
-    /// Saves the file at `path`, then stages it as it is on disk, or deletes it, which is how Git
-    /// records its conflicts as settled. When that fails, it's tried again the next time the file
-    /// shows.
+    /// Staging or deleting the file is how Git records its conflicts as settled. When that fails,
+    /// it's tried again the next time the file shows.
     pub(super) fn settle(&mut self, path: &Path, cx: &mut Context<Self>) {
         let document = self.document_at(path, cx);
         let Some(document) = document.filter(|document| document.read(cx).is_dirty()) else {
@@ -176,8 +171,7 @@ impl ConflictScreen {
         });
     }
 
-    /// Stages the settled file at `path` again once more of it is saved, so the merge takes the
-    /// file as it shows.
+    /// Keeps the merge taking the file as it shows, once more of it is saved.
     pub(super) fn stage_again(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(file) = self.files.iter().find(|file| file.path == path) else {
             return;

@@ -1,6 +1,5 @@
-//! The panel's header: how far the branch is from its base, then Fetch, Pull and Push, with the
-//! ways out of a branch that diverged from its upstream or stopped partway through bringing it in,
-//! and the strip under the header that says what's left to finish.
+//! The panel's header: how far the branch is from its base, the buttons that sync, continue or
+//! abort, and the strip that says what's left to finish.
 
 use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
@@ -13,11 +12,9 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 use super::{ChangesEvent, ChangesPanel};
 use crate::{project::Control, view_callback, view_callback_with};
 
-/// The ways the Pull menu offers, in the order it lists them.
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
 
 impl ChangesPanel {
-    /// How far the branch is from its base, then fetch, pull and push.
     pub(super) fn header(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -92,9 +89,8 @@ impl ChangesPanel {
         view_callback(cx, move |this: &mut Self, _, cx| this.sync(control, cx))
     }
 
-    /// The header's Pull button, with how far behind the upstream the branch is. A click moves
-    /// the branch up to it. When the branch has commits of its own too, a click opens a menu of
-    /// the ways to bring the upstream in.
+    /// A click moves the branch up to its upstream, or opens a menu of ways to bring it in when the
+    /// branch has commits of its own too.
     pub(super) fn render_pull(
         &self,
         changes: &Changes,
@@ -158,9 +154,8 @@ impl ChangesPanel {
         Some(pull.into_any_element())
     }
 
-    /// The header's Abort button, which stands where Pull does while a merge or a rebase is left
-    /// to finish. The first click asks, by name. The second aborts, and a click anywhere else or
-    /// Esc takes the question back.
+    /// Stands where Pull does while a merge or a rebase is left to finish. The first click asks and
+    /// the second aborts.
     pub(super) fn render_abort(
         &self,
         changes: &Changes,
@@ -198,7 +193,7 @@ impl ChangesPanel {
         )
     }
 
-    /// Takes back the question Abort asks, as Esc does, and says whether it was asking.
+    /// Returns whether Abort was asking.
     pub(crate) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.abort_armed {
             return false;
@@ -208,7 +203,6 @@ impl ChangesPanel {
         true
     }
 
-    /// Brings the upstream in by `how`. Stopping on conflicts opens the screen that settles them.
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {
         self.pull_menu = false;
         self.run_git(
@@ -225,8 +219,6 @@ impl ChangesPanel {
         );
     }
 
-    /// Goes on with the rebase left to finish, as the commit box's button does once its
-    /// conflicts are settled. Stopping again shows the conflicts of the next commit.
     pub(crate) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
         self.run_git(
             Control::Commit,
@@ -243,7 +235,6 @@ impl ChangesPanel {
         );
     }
 
-    /// Aborts the merge or the rebase left to finish.
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = false;
         let in_progress = self.worktree.changes(cx).in_progress.clone();
@@ -272,7 +263,6 @@ impl ChangesPanel {
         }
     }
 
-    /// Puts the worktree back as it was before the merge left to finish.
     fn abort_merge(&mut self, cx: &mut Context<Self>) {
         let merge_message = self
             .worktree
@@ -295,9 +285,8 @@ impl ChangesPanel {
     }
 }
 
-/// What a merge or a rebase left to finish is bringing together, when it stopped on no conflict,
-/// such as a merge asked not to commit. The name gets its own line, since a remote branch's is
-/// often long. A rebase also says which of the branch's commits it stopped on.
+/// For a merge or a rebase that stopped on no conflict, such as a merge asked not to commit. The
+/// name gets its own line, since a remote branch's is often long.
 pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());

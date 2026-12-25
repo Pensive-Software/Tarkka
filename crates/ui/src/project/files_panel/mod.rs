@@ -1,6 +1,5 @@
-//! The Files panel: a filter field and the worktree's tree, under a header with buttons that
-//! select the open file and collapse or expand every folder. The project view holds it, tells it
-//! which file shows, and follows what's picked in it through [`FilesEvent`].
+//! The Files panel: a filter field and the worktree's tree, under a header with buttons that act on
+//! the tree. The view around it follows what's picked here through [`FilesEvent`].
 
 mod file_tree;
 mod menu;
@@ -50,16 +49,11 @@ use crate::{
     view_callback, view_callback_with,
 };
 
-/// What happened in the panel that the view it's in follows.
 pub(crate) enum FilesEvent {
-    /// A file's row was clicked to show the file.
     Picked(PathBuf),
-    /// A file was created, and its row shows in the tree.
     Created(PathBuf),
 }
 
-/// The Files panel of the worktree a project view shows: its open folders, its filter and the
-/// rows laid out from them.
 pub(crate) struct FilesPanel {
     worktree: ShownWorktree,
     /// The notices on the view's controls and on the new file's row, one tooltip at a time
@@ -69,16 +63,12 @@ pub(crate) struct FilesPanel {
     focus_handle: FocusHandle,
     /// The uncommitted file the main view shows, which the view tells it whenever it changes.
     selected: Option<PathBuf>,
-    /// The open folders, by their paths.
     open: HashSet<PathBuf>,
     hovered: bool,
     filter: Entity<TextInput>,
     tree: FileTree,
-    /// The row a new file is being named in, if any.
     new_file: Option<NewFileRow>,
-    /// The file being created, while the backend makes it.
     creating_file: Option<Task<()>>,
-    /// The right-click menu, open or not.
     menu: Popover<TreeMenu>,
     /// How the editor shows files while this panel is shown: plain, until another mode is picked
     /// here.
@@ -109,7 +99,6 @@ impl FilesPanel {
         let _subscriptions = [
             cx.observe(&worktree.state, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
-            // Draws the panel again as the filter is typed in.
             cx.subscribe(&filter, |_, _, _: &Changed, cx| cx.notify()),
         ];
         Self {
@@ -129,7 +118,6 @@ impl FilesPanel {
         }
     }
 
-    /// Shows the row of the uncommitted file the view shows as selected.
     pub(super) fn set_selected(&mut self, selected: Option<PathBuf>, cx: &mut Context<Self>) {
         self.selected = selected;
         cx.notify();
@@ -190,7 +178,7 @@ impl FilesPanel {
         }
     }
 
-    /// Closes every folder, or opens them all when none is open.
+    /// Opens every folder when none is open.
     pub(super) fn fold_all(&mut self, cx: &mut Context<Self>) {
         if !self.open.is_empty() {
             self.open.clear();
@@ -204,7 +192,7 @@ impl FilesPanel {
         self.open.extend(ancestors(path));
     }
 
-    /// Where `path`'s row is in `files`' tree, unfiltered and with the folders open now.
+    /// Finds the row in the unfiltered tree, with the folders open now.
     fn row_index(
         &self,
         path: &Path,
@@ -224,16 +212,14 @@ impl FilesPanel {
             .scroll_to_item(index, ScrollStrategy::Nearest);
     }
 
-    /// Scrolls the tree to `path` in `files`, once the folders down to it are open.
     fn scroll_to(&mut self, path: &Path, files: &WorktreeFiles, scope: Scope, cx: &App) {
         if let Some(index) = self.row_index(path, files, scope, cx) {
             self.scroll_to_index(index);
         }
     }
 
-    /// Clears the filter and opens `folder` and the folders above it, then scrolls to where a
-    /// new file's row goes inside it. Returns `folder`, or the root when the tree doesn't show
-    /// it, such as a dotfile's folder with dotfiles hidden, or before `files` are listed.
+    /// Returns where the new file goes: `folder`, or the root when the tree doesn't show it, such
+    /// as a dotfile's folder with dotfiles hidden, or before `files` are listed.
     fn reveal_folder(
         &mut self,
         folder: PathBuf,
@@ -260,7 +246,7 @@ impl FilesPanel {
         }
     }
 
-    /// Where the new file's row sits among the tree's rows, and how deep: first in its folder.
+    /// Returns the new row's index and depth.
     fn new_file_at(&self) -> Option<(usize, usize)> {
         let folder = &self.new_file.as_ref()?.folder;
         let rows = &self.tree.rows;
@@ -280,7 +266,6 @@ impl FilesPanel {
 /// while they're on screen, so a worktree with tens of thousands of files stays quick.
 struct FileTree {
     scroll: UniformListScrollHandle,
-    /// Glides `scroll` for the wheel.
     glide: SmoothScroll,
     rows: Vec<Row>,
     /// The icons of the files drawn since the rows were laid out, by row, so that drawing one
@@ -288,7 +273,6 @@ struct FileTree {
     icons: HashMap<usize, FileIcon>,
     /// What `rows` came from.
     inputs: Option<TreeInputs>,
-    /// Each uncommitted file's status, by its path.
     statuses: HashMap<PathBuf, FileStatus>,
     /// Each folder's status, from the files inside it, by its path.
     folder_statuses: HashMap<PathBuf, FileStatus>,
@@ -385,7 +369,6 @@ impl Render for FilesPanel {
 }
 
 impl FilesPanel {
-    /// The worktree's name, then select the open file and collapse or expand all.
     fn files_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -448,8 +431,7 @@ impl FilesPanel {
             .pl(dp(7.))
     }
 
-    /// Notes the icons of the files in `range` of the list that weren't drawn since the last
-    /// layout.
+    /// Only looks up the ones that weren't drawn since the last layout.
     fn look_up_icons(&mut self, range: Range<usize>, cx: &App) {
         let FileTree { rows, icons, .. } = &mut self.tree;
         // A new file's row puts the ones under it a place further down.
@@ -462,7 +444,7 @@ impl FilesPanel {
         }
     }
 
-    /// Draws the tree's rows in `range`, which the list asks for only while they're on screen.
+    /// The list asks only for the rows on screen.
     fn tree_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         self.look_up_icons(range.clone(), cx);
         let tree = &self.tree;
@@ -564,19 +546,16 @@ impl FilesPanel {
             .collect()
     }
 
-    /// Shows the file at `path`, as clicking its row does.
     fn open_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         cx.emit(FilesEvent::Picked(path));
     }
 
-    /// Opens the folders down to the file the editor shows, and scrolls the tree to it.
     fn locate_open_file(&mut self, cx: &mut Context<Self>) {
         if let Some(path) = self.selected.clone() {
             self.locate(&path, cx);
         }
     }
 
-    /// Opens the folders down to `path`, and scrolls the tree to it.
     fn locate(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.open_to(path);
         let Some(files) = self.worktree.files(cx) else {
@@ -588,7 +567,7 @@ impl FilesPanel {
     }
 }
 
-/// Each uncommitted file's status, by its path: the worktree's side, or else the index's.
+/// Takes the worktree's side of each file, or else the index's.
 fn file_statuses(changes: &Changes) -> HashMap<PathBuf, FileStatus> {
     changes
         .uncommitted
@@ -597,7 +576,6 @@ fn file_statuses(changes: &Changes) -> HashMap<PathBuf, FileStatus> {
         .collect()
 }
 
-/// The tree's options, from the panel's settings in `scope`.
 fn tree_options(scope: Scope, cx: &App) -> TreeOptions {
     TreeOptions {
         dotfiles: DOTFILES.get_in(scope, cx),
@@ -607,9 +585,9 @@ fn tree_options(scope: Scope, cx: &App) -> TreeOptions {
     }
 }
 
-/// The status each folder with changes inside it shows: modified when any file changed, or
-/// added when every change is new. Worked out once per changes, since walking every change for
-/// each folder on screen took most of a frame with thousands of them.
+/// Modified when any file inside changed, or added when every change is new. Worked out once per
+/// changes, since walking every change for each folder on screen took most of a frame with
+/// thousands of them.
 fn folder_statuses(statuses: &HashMap<PathBuf, FileStatus>) -> HashMap<PathBuf, FileStatus> {
     let mut folders: HashMap<PathBuf, FileStatus> = HashMap::new();
     for (path, status) in statuses {
@@ -636,13 +614,12 @@ fn folder_statuses(statuses: &HashMap<PathBuf, FileStatus>) -> HashMap<PathBuf, 
     folders
 }
 
-/// How a status shows in the tree.
 enum TreeColor {
     Name(ColorRole),
     Letter(char, ColorRole),
 }
 
-/// How `status` shows in the tree, or nothing with Git status off.
+/// `None` with Git status off.
 fn status_color(status: FileStatus, style: GitStatus) -> Option<TreeColor> {
     let (letter, color): (char, ColorRole) = match status {
         FileStatus::Added => ('A', |colors| colors.diff_added),

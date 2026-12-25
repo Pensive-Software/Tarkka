@@ -1,6 +1,5 @@
 //! The main view beside the panel: its tabs, the editor that shows them, and its halves once it's
-//! split. The project view holds it, calls it to show files, and follows what's picked and shown
-//! in it through [`MainViewEvent`].
+//! split. The view around it follows what's picked and shown here through [`MainViewEvent`].
 
 pub(super) mod close_unsaved;
 mod conflicts;
@@ -44,20 +43,17 @@ use crate::{
     popover::Popover,
 };
 
-/// What happened in the main view that the view it's in follows.
 pub(crate) enum MainViewEvent {
-    /// A file was picked to show: in a panel, by its tab, at a definition, or a step between
-    /// conflicts.
+    /// A file was picked in a panel, by its tab, at a definition, or by a step between conflicts.
     Picked(FileKey),
-    /// The file the half used last shows, or that's read on its page, or the symbol picked in it
-    /// changed.
+    /// Follows the half used last. The file may be one that's read on a page.
     SelectionChanged {
         file: Option<FileKey>,
         symbol: Option<usize>,
     },
-    /// How files show was picked for the panel beside the main view, which keeps it.
+    /// Goes to the panel beside the main view, which keeps the mode.
     ModePicked(Mode),
-    /// Stage all of this uncommitted file, or unstage it once it's fully staged.
+    /// Unstages the file once it's fully staged.
     ToggleStaged(PathBuf),
 }
 
@@ -80,11 +76,10 @@ pub(crate) struct MainView {
     /// Whether the Changes panel shows beside it, which shows the uncommitted changes once no tab
     /// is left.
     changes_shown: bool,
-    /// How files show, as the panel beside the main view picked.
     mode: Mode,
     /// The changes whose uncommitted files their page shows, or is reading.
     followed: Arc<Changes>,
-    /// The file and symbol last reported as selected.
+    /// The file and symbol last reported.
     reported: (Option<FileKey>, Option<usize>),
     _subscriptions: [Subscription; 5],
 }
@@ -100,7 +95,6 @@ impl Focusable for MainView {
 }
 
 impl MainView {
-    /// The main view on `worktree`, with no tabs open.
     pub(super) fn new(
         worktree: ShownWorktree,
         focus_handle: FocusHandle,
@@ -133,8 +127,8 @@ impl MainView {
         }
     }
 
-    /// Follows what's read of the worktree and its project. Changes read after the view opened
-    /// show while the Changes panel does, as if they'd been there from the start.
+    /// Changes read after the view opened show while the Changes panel does, as if they'd been
+    /// there from the start.
     fn follow_worktree(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         self.in_each_half(|this| {
@@ -148,8 +142,7 @@ impl MainView {
         cx.notify()
     }
 
-    /// Reports the file the half used last shows and the symbol picked in it, whenever they're not
-    /// what was last reported.
+    /// Reports only when they're not what was last reported.
     fn report_selection(&mut self, cx: &mut Context<Self>) {
         let symbol = self.selected().and(self.half.selected_symbol);
         let shown = (self.shown_file(cx), symbol);
@@ -160,8 +153,8 @@ impl MainView {
         }
     }
 
-    /// Follows the panel shown beside the main view: files show the way it picked, and the
-    /// Changes panel shows the uncommitted changes once no tab is left.
+    /// The panel keeps the mode, and the Changes panel shows the uncommitted changes once no tab is
+    /// left.
     pub(super) fn follow_panel(&mut self, changes_shown: bool, mode: Mode, cx: &mut Context<Self>) {
         self.changes_shown = changes_shown;
         self.mode = mode;
@@ -170,14 +163,12 @@ impl MainView {
         cx.notify();
     }
 
-    /// Picks how files show, as the mode switcher does, for the panel beside the main view.
     fn pick_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.mode = mode;
         self.show_mode(cx);
         cx.emit(MainViewEvent::ModePicked(mode));
     }
 
-    /// Shows files in both halves the way the panel beside the main view picked.
     fn show_mode(&mut self, cx: &mut Context<Self>) {
         let mode = self.mode;
         self.in_each_half(|this| {
@@ -189,27 +180,22 @@ impl MainView {
         });
     }
 
-    /// Lets the uncommitted changes show again after the user closed every tab, as picking the
-    /// Changes panel on the rail does.
+    /// Lets the uncommitted changes show again after the user closed every tab.
     pub(super) fn stop_being_emptied(&mut self) {
         self.emptied = false;
     }
 
-    /// Drops the symbol picked in the selected file, as laying the Changes panel out another
-    /// way does.
     pub(super) fn forget_symbol(&mut self, cx: &mut Context<Self>) {
         self.half.selected_symbol = None;
         cx.notify();
     }
 
-    /// Shows the uncommitted changes when no file shows, as once a stash comes back.
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
         if self.shown_file(cx).is_none() {
             self.open_page(&Source::Uncommitted, cx);
         }
     }
 
-    /// Closes the page and the files from `commit`, which came off the branch.
     pub(super) fn close_commit_files(&mut self, commit: &Source, cx: &mut Context<Self>) {
         let undone =
             |tab: &Tab, _: &App| matches!(tab, Tab::File(tab) if &tab.key.source == commit);
@@ -219,8 +205,7 @@ impl MainView {
         cx.notify();
     }
 
-    /// Redraws the main view as `editor` changes, for whether its file has unsaved edits, and answers
-    /// what it asks of the half it's in.
+    /// Redraws as the editor changes, for whether its file has unsaved edits.
     fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
@@ -234,25 +219,23 @@ impl MainView {
         [editing, definition, conflicts]
     }
 
-    /// The editor of the half used last.
+    /// Returns the editor of the half used last.
     pub(crate) fn editor(&self) -> &Entity<Editor> {
         &self.half.editor
     }
 
-    /// The selected file, unless what's selected is a tab of another kind or nothing.
     pub(super) fn selected(&self) -> Option<&FileKey> {
         self.half.tabs.selected_file().map(|tab| &tab.key)
     }
 
-    /// The path of the file that shows, unless it's a commit's.
+    /// `None` for a commit's file.
     pub(crate) fn shown_uncommitted(&self, cx: &App) -> Option<PathBuf> {
         self.shown_file(cx)
             .filter(|key| key.source == Source::Uncommitted)
             .map(|key| key.path)
     }
 
-    /// Shows the file `key` names, in its tab if it has one, or in a new tab at the end of the
-    /// half used last.
+    /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
         self.emptied = false;
         self.use_half_with(&TabId::File(key.clone()));
@@ -294,8 +277,7 @@ impl MainView {
         cx.notify();
     }
 
-    /// Opens the file in `key`'s tab, or again after it failed to open. A failure shows in the
-    /// main view, and Projects reports it.
+    /// A failure shows in the main view, and Projects reports it.
     fn open(&mut self, key: FileKey, cx: &mut Context<Self>) {
         // A file that's open already shows at once. What opened it may not have had it analyzed.
         if let Some(document) = self.worktree.state.read(cx).document(&key) {
@@ -319,8 +301,7 @@ impl MainView {
         }
     }
 
-    /// Keeps how the file in `key`'s tab opened, unless the tab closed meanwhile, which lets the
-    /// document go.
+    /// Does nothing when the tab closed meanwhile, which lets the document go.
     fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
         let id = TabId::File(key.clone());
         self.in_half_with(&id, |this| this.opened_in_half(key, opened, cx));
@@ -353,19 +334,16 @@ impl MainView {
         cx.notify();
     }
 
-    /// How opening the selected file went.
     fn selected_opened(&self) -> Option<&Load<Opened>> {
         self.half.tabs.selected_file().map(|tab| &tab.opened)
     }
 
-    /// Shows the tab at `index` and focuses what it shows, as clicking it does.
     fn pick_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.select_tab(index, cx);
         window.focus(&self.shown_focus(cx), cx);
     }
 
-    /// What takes the keyboard for the tab this half shows: the editor for a file, or else what
-    /// the tab's item offers, or the view.
+    /// Returns the editor for a file, or else what the tab's item offers, or the view.
     fn shown_focus(&self, cx: &App) -> FocusHandle {
         match self.half.tabs.selected() {
             Some(Tab::File(_)) => self.half.editor.focus_handle(cx),
@@ -374,7 +352,6 @@ impl MainView {
         }
     }
 
-    /// Shows the tab at `index`.
     fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.half.tabs.get(index) {
             Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
@@ -387,8 +364,7 @@ impl MainView {
         }
     }
 
-    /// Keeps the tab at `index` from being taken by the next file opened, as double-clicking a
-    /// preview's tab does.
+    /// Keeps the next file opened from taking the tab.
     pub(in crate::project) fn keep_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(Tab::File(tab)) = self.half.tabs.get_mut(index) {
             tab.preview = false;
@@ -396,23 +372,20 @@ impl MainView {
         }
     }
 
-    /// Closes the tab at `index`, as its x does. Closing the selected tab shows the one selected
-    /// before it.
+    /// Closing the selected tab shows the one selected before it.
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.half.tabs.get(index).map(Tab::id) {
             self.close_tabs_by_hand(|tab, _| tab.id() == id, window, cx);
         }
     }
 
-    /// Closes every tab that `close` picks in either half. A half with none left gives the other
-    /// the whole main view.
+    /// Closes tabs in either half. A half with none left gives the other the whole main view.
     fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
         self.in_each_half(|this| this.close_tabs_in_half(&close, cx));
         self.join_emptied_half();
     }
 
-    /// Closes every tab of this half that `close` picks, then shows the tab selected before the
-    /// one that showed if that one closed, or else nothing.
+    /// Shows the tab selected before the one that showed, if that one closed.
     fn close_tabs_in_half(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
         let shown = self.half.tabs.selected().map(Tab::id);
         let closing: Vec<usize> = (self.half.tabs.iter().enumerate())
@@ -434,16 +407,14 @@ impl MainView {
         cx.notify();
     }
 
-    /// Shows the uncommitted changes once no tab is left, as after a commit took every open file,
-    /// unless the user closed them all or the panel isn't Changes.
+    /// Does nothing when the user closed them all or the panel isn't Changes.
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
         if self.changes_shown && self.half.tabs.selected().is_none() && !self.emptied {
             self.open_page(&Source::Uncommitted, cx);
         }
     }
 
-    /// Opens `item` in a tab of its own at the end of the row and shows it, or shows its tab if
-    /// it has one.
+    /// Shows the item's tab if it has one, or else opens one at the end of the row.
     pub(in crate::project) fn open_tab<T: TabItem>(
         &mut self,
         item: Entity<T>,
@@ -462,8 +433,6 @@ impl MainView {
         cx.notify();
     }
 
-    /// Puts the selected file's document in the editor, once it's open, and says whether its
-    /// conflicts are there to settle.
     fn show_selected(&mut self, cx: &mut Context<Self>) {
         let document = self.selected_opened().and_then(Load::document).cloned();
         let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
@@ -505,7 +474,6 @@ impl MainView {
             .map(|place| *place)
     }
 
-    /// Keeps where the editor is in the file it shows in that file's tab.
     fn keep_place(&mut self, cx: &App) {
         let editor = self.half.editor.read(cx);
         if let Some(shown) = editor.document()
@@ -515,8 +483,7 @@ impl MainView {
         }
     }
 
-    /// Closes the tabs of uncommitted files whose changes are gone, such as by a commit, unless
-    /// they have unsaved edits. A file that never had changes, opened from the Files panel,
+    /// Keeps a tab with unsaved edits. A file that never had changes, opened from the Files panel,
     /// stays.
     pub(super) fn close_gone_files(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
@@ -535,8 +502,7 @@ impl MainView {
         self.show_changes_if_none(cx);
     }
 
-    /// Puts the cursor on `line` of the editor's file, counted from zero, and focuses the editor,
-    /// as the palette's `line:` does.
+    /// `line` counts from zero.
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.half
             .editor

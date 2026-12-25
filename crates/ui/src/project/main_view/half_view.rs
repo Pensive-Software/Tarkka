@@ -17,14 +17,13 @@ use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
 use crate::{editor::Mode, file_icon::file_icon, view_callback, view_callback_with};
 
 impl MainView {
-    /// The halves, once the view is split, or else the one main view.
     pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.forget_ended_tab_drag(cx);
         let halves = self.render_halves(Self::render_half, cx);
         halves.unwrap_or_else(|| self.render_half(false, cx))
     }
 
-    /// The tabs and the selected tab's content, of the half used last unless `quiet`.
+    /// `quiet` is for the half that isn't the one used last.
     fn render_half(&self, quiet: bool, cx: &mut Context<Self>) -> AnyElement {
         let scope = self.worktree.scope();
         let mode = TABS.get_in(scope, cx);
@@ -146,8 +145,7 @@ impl MainView {
             ))
     }
 
-    /// A file's tab: its name, with its folder when another tab shares the name, and the commit
-    /// it's from.
+    /// Shows the folder too when another tab has the same name.
     fn file_tab(&self, tab: &FileTab, shared: bool, cx: &App) -> components::Tab {
         let FileKey { source, path } = &tab.key;
         let name = path.file_name().map_or_else(
@@ -178,8 +176,7 @@ impl MainView {
             })
     }
 
-    /// What resting on a file's tab shows while the path row doesn't: its path, then the symbol
-    /// picked in it when it's selected.
+    /// Shows only while the path row doesn't.
     fn tab_tooltip(&self, tab: &FileTab, cx: &App) -> String {
         let path = tab.key.path.display();
         let symbol = (self.selected() == Some(&tab.key))
@@ -192,7 +189,6 @@ impl MainView {
         }
     }
 
-    /// The selected file, under the path row unless `path_row` is off.
     fn render_file(
         &self,
         key: &FileKey,
@@ -253,7 +249,6 @@ impl MainView {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    /// What the file's conflicts are, how it's shown, and how much it changes.
     fn file_controls(
         &self,
         key: &FileKey,
@@ -287,8 +282,6 @@ impl MainView {
         controls
     }
 
-    /// The commit, if the file is in one, its folders, its name with whether it has unsaved
-    /// edits, then the selected symbol.
     fn crumbs(
         &self,
         source: &Source,

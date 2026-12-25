@@ -7,14 +7,13 @@ use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
 use crate::{popover::PopoverHost, reading::ReadingView};
 
 impl MainView {
-    /// Closes the shown tab, as its x does.
     pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.half.tabs.selected_index() {
             self.close_tab(index, window, cx);
         }
     }
 
-    /// Shows the `index`th uncommitted file in the editor, with the page of them all closed.
+    /// Also closes the page that shows every uncommitted file.
     pub(crate) fn select_uncommitted(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(file) = self.worktree.changes(cx).uncommitted.get(index) {
             self.select_uncommitted_path(&file.path, cx);
@@ -22,7 +21,7 @@ impl MainView {
         }
     }
 
-    /// Has the page that shows read `files`, in place of what it was told to read.
+    /// Replaces what the page was told to read.
     pub(crate) fn read_on_page(
         &mut self,
         files: Vec<(FileChange, Task<Load<Opened>>)>,
@@ -33,7 +32,6 @@ impl MainView {
         }
     }
 
-    /// Does something on the page that shows.
     pub(crate) fn on_page(
         &self,
         then: impl FnOnce(&mut ReadingView, &mut Window, &mut Context<ReadingView>),
@@ -45,14 +43,13 @@ impl MainView {
         }
     }
 
-    /// Shows the spinner of the page that shows, without the wait before it.
+    /// Skips the wait that comes before the spinner.
     pub(crate) fn show_page_spinner(&mut self, cx: &mut Context<Self>) {
         if let Some(page) = self.shown_page() {
             page.update(cx, |page, cx| page.show_spinner(cx));
         }
     }
 
-    /// Focuses the editor and types `text` at the start of the selected file once it's open.
     pub(crate) fn type_when_open(
         &mut self,
         text: &'static str,
@@ -70,15 +67,13 @@ impl MainView {
         .detach();
     }
 
-    /// Picks the `index`th symbol of the selected file, as clicking it in the symbol layout does.
     pub(crate) fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(key) = self.selected().cloned() {
             self.select(key, Some(index), cx);
         }
     }
 
-    /// Types in the files of the tabs at `typed` once they're open, then asks about closing the
-    /// tabs at `closing`, as closing them under Manual saving does.
+    /// Waits until the files are open.
     pub fn ask_to_close(
         &mut self,
         typed: &'static [usize],
@@ -97,7 +92,7 @@ impl MainView {
         .detach();
     }
 
-    /// [`Self::ask_to_close`], if the files are open yet.
+    /// Does nothing until the files are open.
     fn ask_once_open(
         &mut self,
         typed: &[usize],
@@ -124,8 +119,6 @@ impl MainView {
         true
     }
 
-    /// Settles the selected file's conflicts once it's open, as clicking through them does, and
-    /// then marks it resolved if `mark` is set.
     pub fn settle_when_open(&mut self, mark: bool, cx: &mut Context<Self>) {
         let mut settled = false;
         cx.observe(&self.half.editor, move |this, editor, cx| {
@@ -140,8 +133,6 @@ impl MainView {
         .detach();
     }
 
-    /// Replaces the selected file's first conflict with one of its markers once it's open, as
-    /// settling it by hand can, and presses Mark resolved.
     pub fn leave_marker_when_open(&mut self, cx: &mut Context<Self>) {
         let mut left = false;
         cx.observe(&self.half.editor, move |this, editor, cx| {
@@ -163,14 +154,10 @@ impl MainView {
         .detach();
     }
 
-    /// Shows the half a tab dropped on the main view's `side` would make, as if one were dragged
-    /// there.
     pub(in crate::project) fn show_split_zone(&mut self, side: Side) {
         self.tab_drag.zone = Some(side);
     }
 
-    /// Opens the menu on the tab at `index` with `highlighted` filled, as if it had been
-    /// right-clicked at `position` in the window.
     pub fn show_tab_menu(
         &mut self,
         index: usize,

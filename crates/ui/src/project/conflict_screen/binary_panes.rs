@@ -101,7 +101,7 @@ impl ConflictScreen {
             .child(shown.edges(none(), edges("bottom")).current(true))
     }
 
-    /// Ours over theirs, under someone's own file while it waits in place of either.
+    /// Someone's own file sits over both while it waits in place of either.
     fn stacked(
         &self,
         file: &ConflictFile,
@@ -166,7 +166,6 @@ fn edge(at: &str, pane: &str, answer: Option<Answer>) -> ConflictEdge {
     )
 }
 
-/// What `side` has of the file, or that it deleted it.
 fn side_shown(
     binary: &BinaryFile,
     side: ConflictSide,

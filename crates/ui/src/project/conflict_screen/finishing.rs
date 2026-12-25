@@ -1,6 +1,5 @@
-//! Ends the merge or the rebase from the conflict screen: commits once every file is settled, which
-//! takes a rebase on to its next commit, or aborts once that's asked twice. The project does the Git
-//! work, since it outlives the screen.
+//! Ends the merge or the rebase from the conflict screen, by committing or aborting. The project
+//! does the Git work, since it outlives the screen.
 
 use gpui::{Context, Entity, Task, Window};
 use model::{Document, GitWork};
@@ -8,7 +7,6 @@ use model::{Document, GitWork};
 use super::{ConflictScreen, ScreenEvent, binary_file::BinaryFile, file::ConflictFile};
 use crate::project::CommitStaged;
 
-/// How it's being ended.
 #[derive(Default)]
 pub(super) enum Ending {
     #[default]
@@ -20,7 +18,7 @@ pub(super) enum Ending {
 }
 
 impl ConflictScreen {
-    /// Whether Git is committing, or about to.
+    /// True from the save just before the commit.
     pub(super) fn is_committing(&self, cx: &Context<Self>) -> bool {
         let works = [GitWork::Commit, GitWork::ContinueRebase];
         matches!(self.ending, Ending::Saving { .. })
@@ -36,7 +34,7 @@ impl ConflictScreen {
             .any(|work| self.worktree.is_running(work, cx))
     }
 
-    /// Whether Git is ending it as the files are, so nothing here may change them.
+    /// While this is true, nothing here may change the files.
     pub(super) fn is_ending(&self, cx: &Context<Self>) -> bool {
         self.is_committing(cx) || self.is_aborting(cx)
     }
@@ -64,8 +62,8 @@ impl ConflictScreen {
         self.commit(window, cx);
     }
 
-    /// Commits the files as they show, saving any typed in since they settled. One that can't
-    /// be saved says so, and nothing is committed.
+    /// First saves any files typed in since they settled. When one can't be saved, nothing is
+    /// committed.
     pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_commit(cx) {
             return;
@@ -106,7 +104,7 @@ impl ConflictScreen {
         }
     }
 
-    /// Takes back the question Abort asks, and says whether it was asking.
+    /// Returns whether Abort was asking.
     pub(super) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
         let armed = matches!(self.ending, Ending::AbortArmed);
         if armed {
@@ -116,8 +114,7 @@ impl ConflictScreen {
         armed
     }
 
-    /// Aborts it. Edits waiting to be saved wait on, so none lands on the files Git puts
-    /// back.
+    /// Edits waiting to be saved wait on, so none lands on the files Git puts back.
     pub(super) fn abort(&mut self, cx: &mut Context<Self>) {
         self.disarm_abort(cx);
         for document in self.documents(cx) {

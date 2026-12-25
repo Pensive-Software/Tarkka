@@ -10,13 +10,12 @@ use crate::terminal::TerminalView;
 const STARTING_SIZE: GridSize = GridSize { rows: 24, cols: 80 };
 
 impl MainView {
-    /// The terminal the main view shows, if it shows one.
     pub(crate) fn shown_terminal(&self, cx: &App) -> Option<Entity<Terminal>> {
         let view = self.half.tabs.selected()?.item_view::<TerminalView>()?;
         Some(view.read(cx).terminal().clone())
     }
 
-    /// Shows the worktree's terminal used last, or starts one when it has none.
+    /// Starts one when the worktree has none.
     pub(crate) fn show_last_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let terminals = Terminals::global(cx);
         let last = terminals
@@ -30,7 +29,6 @@ impl MainView {
         }
     }
 
-    /// Starts a shell in the worktree and shows it.
     pub(crate) fn open_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         let terminal = Terminals::global(cx).update(cx, |terminals, cx| {
@@ -41,7 +39,6 @@ impl MainView {
         }
     }
 
-    /// Shows `terminal` in its tab, or in a new one, and focuses it.
     pub(crate) fn show_terminal(
         &mut self,
         terminal: Entity<Terminal>,
@@ -57,7 +54,6 @@ impl MainView {
         window.focus(&view.focus_handle(cx), cx);
     }
 
-    /// Ends `terminal`'s shell now, and closes its tab.
     pub(crate) fn end_terminal(&mut self, terminal: &Entity<Terminal>, cx: &mut Context<Self>) {
         Terminals::global(cx).update(cx, |terminals, cx| terminals.end(terminal, cx));
         let shows = |tab: &Tab, cx: &App| {
@@ -67,7 +63,6 @@ impl MainView {
         self.close_tabs(shows, cx);
     }
 
-    /// The view in the tab that shows `terminal`, if one does.
     fn terminal_tab(&self, terminal: &Entity<Terminal>, cx: &App) -> Option<Entity<TerminalView>> {
         (self.tabs_of_both_halves())
             .filter_map(Tab::item_view::<TerminalView>)

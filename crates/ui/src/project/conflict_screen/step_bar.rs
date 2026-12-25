@@ -9,7 +9,7 @@ use super::{BAR_ROOM, ConflictScreen, StepBack, StepForward, files_list};
 use crate::{editor::ConflictStep, project::CommitStaged, shortcut::shortcut, view_callback};
 
 impl ConflictScreen {
-    /// What the step after the last conflict says, and says where there's less room.
+    /// Returns the label, and a shorter one for where there's less room.
     fn last_step(&self, cx: &Context<Self>) -> (SharedString, &'static str) {
         let changes = self.worktree.changes(cx);
         let committing = self.is_committing(cx);

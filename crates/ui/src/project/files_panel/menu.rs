@@ -12,9 +12,8 @@ use crate::{
     view_callback_with,
 };
 
-/// What the menu is open on: a row, or the space under the rows.
 pub(crate) struct TreeMenu {
-    /// Where it was opened, in the window.
+    /// Relative to the window.
     position: Point<Pixels>,
     /// The row clicked, or empty for the space under the rows.
     pub path: PathBuf,
@@ -45,8 +44,7 @@ impl PopoverHost<TreeMenu> for FilesPanel {
 }
 
 impl FilesPanel {
-    /// Opens the menu at `position` on the row at `path`, a folder when `folder`, or on the space
-    /// under the rows when `path` is empty.
+    /// `path` is empty for the space under the rows, and is a folder's when `folder`.
     pub(super) fn open_tree_menu(
         &mut self,
         path: PathBuf,
@@ -85,7 +83,6 @@ impl FilesPanel {
         }
     }
 
-    /// The menu at the place it was opened, drawn above every pane.
     pub(super) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
         let items = menu
