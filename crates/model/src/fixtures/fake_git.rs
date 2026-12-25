@@ -23,7 +23,7 @@ use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
-    FileVersions, FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Popped, Prompts,
+    FileVersions, FixtureGap, GitBackend, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts,
     Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile,
     Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
@@ -249,7 +249,7 @@ impl FakeGit {
         let git = Self::default();
         let popped = git.in_worktree(Path::new(super::TARKKA_ROOT), |state| {
             changes::pop_conflicting_stash(state);
-            state.leave_as_popped();
+            state.leave_conflicts(LeftBy::Stash);
             Ok(())
         });
         popped.expect("a sample worktree");
@@ -426,11 +426,11 @@ impl FakeGit {
             .expect("a sample worktree");
     }
 
-    /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as bringing back
-    /// a stash that conflicts does.
-    pub fn leave_only_conflicts(&self, root: &Path) {
+    /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as `left_by`
+    /// does.
+    pub fn leave_only_conflicts(&self, root: &Path, left_by: LeftBy) {
         self.in_worktree(root, |state| {
-            state.leave_as_popped();
+            state.leave_conflicts(left_by);
             Ok(())
         })
         .expect("a sample worktree");

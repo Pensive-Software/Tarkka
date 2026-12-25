@@ -40,8 +40,7 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
         &cli.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
             .ok()?,
     );
-    let path = text(&cli.git(&["rev-parse", "--git-path", "MERGE_MSG"]).ok()?);
-    let message = message(&fs::read_to_string(cli.dir().join(path)).unwrap_or_default());
+    let message = prepared_message(cli)?;
     let from = message.lines().next().and_then(merged_from);
     let from = from.map_or_else(|| short_sha(&head).to_owned(), str::to_owned);
     Some(Merging {
@@ -49,6 +48,14 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
         message: message.into(),
         conflicted: conflicts::files(cli).unwrap_or_default(),
     })
+}
+
+/// What Git has ready for the next commit to say, partway through making it.
+pub(crate) fn prepared_message(cli: &Runner<'_>) -> Option<String> {
+    let path = text(&cli.git(&["rev-parse", "--git-path", "MERGE_MSG"]).ok()?);
+    Some(message(
+        &fs::read_to_string(cli.dir().join(path)).unwrap_or_default(),
+    ))
 }
 
 /// The files that what's `in_progress` brought in without a conflict, by the paths they have here:

@@ -8,7 +8,7 @@ use components::Answer;
 use gpui::{AnyView, App, Context, Focusable, Window};
 use mock::Mock;
 use model::{
-    ConflictSide, GitBackend as _, Projects, Trust,
+    ConflictSide, GitBackend as _, LeftBy, Projects, Trust,
     fixtures::{self, DOTFILES, DOTFILES_ROOT, FakeGit},
 };
 use settings::{Scope, Settings};
@@ -216,6 +216,10 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         mock_window::mock("conflict_screen", "stash_ready_to_finish", |window, cx| {
             restoring(|screen, _, cx| screen.settle_all(cx), window, cx)
         }),
+        mock_window::mock("conflict_screen", "cherry_picking", |window, cx| {
+            let projects = fixtures::cherry_picking_projects(cx);
+            screen_of(projects, ".gitconfig", |_, _, _| {}, window, cx)
+        }),
         // The first commit settled and made again, the second made without stopping, and the last
         // one settled, so the last step finishes the rebase.
         mock_window::mock("conflict_screen", "rebase_ready_to_finish", |window, cx| {
@@ -270,7 +274,8 @@ fn restoring(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    let mut projects = fixtures::merging_projects_after(FakeGit::leave_only_conflicts, cx);
+    let popped = |git: &FakeGit, root: &Path| git.leave_only_conflicts(root, LeftBy::Stash);
+    let mut projects = fixtures::merging_projects_after(popped, cx);
     projects.show_popped(Path::new(DOTFILES_ROOT), "57a5", cx);
     screen_of(projects, ".gitconfig", then, window, cx)
 }

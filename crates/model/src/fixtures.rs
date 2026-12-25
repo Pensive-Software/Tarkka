@@ -32,9 +32,9 @@ use std::{
 use gpui::App;
 
 use crate::{
-    Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, Load, Merging,
-    ProjectId, Projects, Rebasing, RemoteBranch, Replayed, Repository, Staging, Stash, Tracking,
-    Trust, TrustedRepositories, Worktree, WorktreeFiles,
+    Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, LeftBy, Load,
+    Merging, Picked, ProjectId, Projects, Rebasing, RemoteBranch, Replayed, Repository, Staging,
+    Stash, Tracking, Trust, TrustedRepositories, Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -275,6 +275,18 @@ pub fn merging_projects_after(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) 
         then(git, root);
     };
     projects_after(DOTFILES_ROOT, merge, cx)
+}
+
+/// The same conflicts, left by another program copying a commit there.
+pub fn cherry_picking_projects(cx: &mut App) -> Projects {
+    let copied = Picked {
+        sha: "9d2f6c1".into(),
+        message: "Set up for work".into(),
+    };
+    let pick = |git: &FakeGit, root: &Path| {
+        git.leave_only_conflicts(root, LeftBy::CherryPick(copied));
+    };
+    merging_projects_after(pick, cx)
 }
 
 /// [`merging_projects_after`] when the merge brings in `more` too.

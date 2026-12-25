@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
-    FileChange, Staging,
+    FileChange, LeftBy, Staging,
     fixtures::{CONFLICTED_SAMPLE, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite},
 };
 
@@ -15,7 +15,7 @@ const OTHER: &str = "src/gui/layout.rs";
 /// or in three panes, with layout.rs shown in the editor.
 fn conflicted(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
-    git.leave_only_conflicts(Path::new(HARBOR_ROOT));
+    git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::Stash);
     let mut app = App::on_git(git, cx);
     app.user_settings(&format!("editor.conflict_layout = \"{layout}\"\n"));
     let mut window = app.open_changes(HARBOR);

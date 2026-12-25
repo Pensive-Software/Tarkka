@@ -93,8 +93,7 @@ impl ChangesPanel {
                                     .child(wording.doing)
                                     .child(
                                         div()
-                                            // Only a merge or a rebase names a branch.
-                                            .when(in_progress.joining().is_some(), |name| {
+                                            .when(wording.names_ref, |name| {
                                                 name.font_family(theme.fonts.code.clone())
                                             })
                                             .text_color(colors.text_strong)

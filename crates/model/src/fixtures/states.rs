@@ -7,8 +7,8 @@
 
 use super::fake_git::{BeforeRebase, ConflictStages, FakeWorktree, SetAside};
 use crate::{
-    Changes, Checkout, FileStatus, GitBackend, InProgress, Merging, Rebasing, Replayed, Repository,
-    Restore, Staging, Version,
+    Changes, Checkout, FileStatus, GitBackend, InProgress, LeftBy, Merging, Picked, Rebasing,
+    Replayed, Repository, Restore, Staging, Version,
 };
 
 /// A worktree partway through something, or not.
@@ -23,6 +23,10 @@ pub enum State {
     StashPopConflicts,
     /// The same stash, with the conflicted file settled as the commit has it.
     StashPopSettled,
+    /// Copying `side`'s commit, which changed the same line as `main`.
+    PickStopped,
+    /// The same copy, with the conflicted file fixed and staged.
+    PickResolved,
     /// HEAD on `main`'s commit, on no branch.
     Detached,
     /// Rebasing `main`'s commit onto `side`, which changed the same line.
@@ -92,7 +96,7 @@ pub const ACTIONS: [Action; 11] = [
 
 /// Each state's outcome for each of [`ACTIONS`], in order.
 #[rustfmt::skip]
-pub const TABLE: [(State, [Outcome; 11]); 8] = [
+pub const TABLE: [(State, [Outcome; 11]); 10] = [
     //                  commit  stash   restore switch new     worktree full merge abort continue abort
     //                                                                              merge rebase   rebase
     (Clean,             [N,     N,      Y,      Y,     Y,      Y,       N,   Y,    N,    N,       N]),
@@ -100,6 +104,8 @@ pub const TABLE: [(State, [Outcome; 11]); 8] = [
     (ConflictsResolved, [Y,     Tarkka, Y,      N,     N,      Y,       N,   N,    Y,    N,       N]),
     (StashPopConflicts, [N,     N,      N,      N,     Tarkka, Y,       N,   N,    N,    N,       N]),
     (StashPopSettled,   [N,     N,      Y,      Y,     Y,      Y,       N,   Y,    N,    N,       N]),
+    (PickStopped,       [N,     N,      N,      N,     N,      Y,       N,   N,    N,    N,       N]),
+    (PickResolved,      [Y,     Tarkka, Y,      N,     N,      Y,       N,   N,    N,    N,       N]),
     (Detached,          [N,     N,      Y,      Y,     Y,      Y,       N,   Y,    N,    N,       N]),
     (RebaseStopped,     [N,     N,      N,      N,     N,      Y,       N,   N,    N,    N,       Y]),
     (RebaseResolved,    [Tarkka, Tarkka, Y,     N,     N,      Y,       N,   N,    N,    Y,       Y]),
@@ -128,12 +134,14 @@ const CONFLICTED: &str = "<<<<<<< HEAD\nmain\n=======\nside\n>>>>>>> side\n";
 const CONFLICTED_REBASE: &str = "<<<<<<< HEAD\nside\n=======\nmain\n>>>>>>> main\n";
 
 impl State {
-    pub const ALL: [State; 8] = [
+    pub const ALL: [State; 10] = [
         Clean,
         ConflictsLeft,
         ConflictsResolved,
         StashPopConflicts,
         StashPopSettled,
+        PickStopped,
+        PickResolved,
         Detached,
         RebaseStopped,
         RebaseResolved,
@@ -170,6 +178,12 @@ impl State {
                 Git(&["add", "f.txt"]),
             ],
             StashPopSettled => &[Write("f.txt", "moved on\n"), Git(&["add", "f.txt"])],
+            PickStopped => &[Stops(&["cherry-pick", "side"])],
+            PickResolved => &[
+                Stops(&["cherry-pick", "side"]),
+                Write("f.txt", "both\n"),
+                Git(&["add", "f.txt"]),
+            ],
             Detached => &[Git(&["switch", "-q", "--detach", "main"])],
             RebaseStopped => &[Stops(&["rebase", "-q", "side"])],
             RebaseResolved => &[
@@ -192,6 +206,8 @@ impl State {
             ConflictsResolved => (resolved, Unfinished::Merge),
             StashPopConflicts => (conflicted, Unfinished::Settling),
             StashPopSettled => (&[], Unfinished::Settling),
+            PickStopped => (conflicted, Unfinished::Settling),
+            PickResolved => (resolved, Unfinished::Settling),
             RebaseStopped => (conflicted, Unfinished::Rebase),
             RebaseResolved => (resolved, Unfinished::Rebase),
         }
@@ -201,7 +217,9 @@ impl State {
     /// what both sides started from, ours, then theirs.
     pub fn sides(self) -> Option<[&'static str; 3]> {
         match self {
-            ConflictsLeft | ConflictsResolved => Some(["base\n", "main\n", "side\n"]),
+            ConflictsLeft | ConflictsResolved | PickStopped | PickResolved => {
+                Some(["base\n", "main\n", "side\n"])
+            }
             StashPopConflicts | StashPopSettled => Some(["main\n", "moved on\n", "popped\n"]),
             // A rebase replays the branch's commit onto the other, so ours is what it's onto.
             RebaseStopped | RebaseResolved => Some(["base\n", "side\n", "main\n"]),
@@ -252,7 +270,9 @@ impl State {
             ("f.txt".into(), left)
         });
         let files = match self {
-            ConflictsResolved | StashPopSettled | RebaseResolved => &mut worktree.settled,
+            ConflictsResolved | StashPopSettled | RebaseResolved | PickResolved => {
+                &mut worktree.settled
+            }
             _ => &mut worktree.conflicts,
         };
         files.extend(conflicts);
@@ -293,6 +313,18 @@ impl State {
                 worktree.index.insert("f.txt".into(), text("both\n"));
                 worktree.in_progress = merging;
             }
+            PickStopped | PickResolved => {
+                let resolved = self == PickResolved;
+                let on_disk = if resolved { "both\n" } else { CONFLICTED };
+                worktree.disk.insert("f.txt".into(), text(on_disk));
+                if resolved {
+                    worktree.index.insert("f.txt".into(), text(on_disk));
+                }
+                worktree.leave_conflicts(LeftBy::CherryPick(Picked {
+                    sha: "0000000".into(),
+                    message: "side".into(),
+                }));
+            }
             StashPopConflicts | StashPopSettled => {
                 let on_disk = match self {
                     StashPopSettled => "moved on\n",
@@ -301,7 +333,7 @@ impl State {
                 worktree.head.insert("f.txt".into(), text("moved on\n"));
                 worktree.index.insert("f.txt".into(), text("moved on\n"));
                 worktree.disk.insert("f.txt".into(), text(on_disk));
-                worktree.leave_as_popped();
+                worktree.leave_conflicts(LeftBy::Stash);
                 let popped = stashed("f.txt", "main\n", "popped\n");
                 stashes.insert(0, ("Conflicting", vec![popped]));
             }

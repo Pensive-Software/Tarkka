@@ -13,7 +13,7 @@ use gpui::SharedString;
 use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
-    FileStatus, FileVersions, Head, InProgress, Joining, LeftBy, LineDiff, Merged, Merging,
+    FileStatus, FileVersions, Head, InProgress, Joining, LeftBy, LineDiff, Merged, Merging, Picked,
     Restored, Settling, Source, Tracking, Upstream, Version, fixtures::Incoming, git_order,
 };
 
@@ -485,17 +485,29 @@ impl FakeWorktree {
         }
     }
 
-    /// Makes the conflicts here ones a stash left, with the marker lines Git writes for those.
-    pub fn leave_as_popped(&mut self) {
+    /// Makes the conflicts here ones `left_by` left, with the marker lines Git writes for those.
+    pub fn leave_conflicts(&mut self, left_by: LeftBy) {
+        let names = match &left_by {
+            LeftBy::Stash => ["Updated upstream".to_owned(), "Stashed changes".to_owned()],
+            LeftBy::CherryPick(Picked { sha, message }) => {
+                let title = message.lines().next().unwrap_or_default();
+                ["HEAD".to_owned(), format!("{sha} ({title})")]
+            }
+            LeftBy::Revert(Picked { sha, message }) => {
+                let title = message.split('"').nth(1).unwrap_or_default();
+                ["HEAD".to_owned(), format!("parent of {sha} ({title})")]
+            }
+            LeftBy::Unknown => ["ours".to_owned(), "theirs".to_owned()],
+        };
         for (path, stages) in &mut self.conflicts {
             let on_disk = self.disk.get_mut(path);
             for version in on_disk.into_iter().chain([&mut stages.on_disk]) {
                 if let Version::Text(text) = version {
-                    *text = named_by_stash(text);
+                    *text = renamed(text, &names);
                 }
             }
         }
-        self.start_settling(LeftBy::Stash);
+        self.start_settling(left_by);
     }
 
     /// Leaves every file as HEAD has it and takes untracked ones away, as `git reset --hard` and
@@ -690,11 +702,12 @@ impl FakeWorktree {
     }
 }
 
-fn named_by_stash(text: &str) -> String {
-    let named = |line| match line {
-        line if str::starts_with(line, "<<<<<<< ") => "<<<<<<< Updated upstream\n",
-        line if str::starts_with(line, ">>>>>>> ") => ">>>>>>> Stashed changes\n",
-        line => line,
+/// `text` with its marker lines naming the sides `ours` and `theirs`.
+fn renamed(text: &str, [ours, theirs]: &[String; 2]) -> String {
+    let named = |line: &str| match line {
+        line if line.starts_with("<<<<<<< ") => format!("<<<<<<< {ours}\n"),
+        line if line.starts_with(">>>>>>> ") => format!(">>>>>>> {theirs}\n"),
+        line => line.to_owned(),
     };
     text.split_inclusive('\n').map(named).collect()
 }

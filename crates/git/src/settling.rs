@@ -4,21 +4,25 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
-use model::{ConflictSide, LeftBy, Popped, Settling};
+use model::{ConflictSide, LeftBy, Picked, Popped, Settling, short_sha};
 
-use crate::{command::Runner, conflicts, parse::Conflicting, stash};
+use crate::{command::Runner, conflicts, merge, parse::Conflicting, stash};
 
-/// `None` without conflicts, left or settled. Settled ones only count while a stash left them and
-/// the tree Git merged is there. Git remembers them past the commit, which takes that tree away. A
-/// rebase that drops its last commit leaves both behind.
+/// `None` without conflicts, left or settled. Settled ones only count while it's known what left
+/// them and the tree Git merged is there. Git remembers them past the commit, which takes that tree
+/// away. A rebase that drops its last commit leaves both behind.
 pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
     let kept = conflicts::kept(cli)?;
     if kept.is_empty() {
         return Ok(None);
     }
     let merged = merged(cli).map(Into::into);
-    let left_by = left_by(cli, &kept)?;
-    let kept_settled = left_by == LeftBy::Stash && merged.is_some();
+    let left_by = match picking(cli) {
+        Some(picking) => picking,
+        None if is_stashs(cli, &kept)? => LeftBy::Stash,
+        None => LeftBy::Unknown,
+    };
+    let kept_settled = left_by != LeftBy::Unknown && merged.is_some();
     if !kept_settled && !conflicts::any(cli)? {
         return Ok(None);
     }
@@ -54,9 +58,22 @@ pub(crate) fn end(cli: &Runner<'_>, popped: Option<&Popped>) -> Result<()> {
     }
 }
 
-/// A stash left them if one has, for one of the files, both versions Git kept: theirs, and in the
-/// commit it was made on, what both sides started from.
-fn left_by(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<LeftBy> {
+/// The commit Git is copying or undoing, which it names until the next commit.
+fn picking(cli: &Runner<'_>) -> Option<LeftBy> {
+    let picked = |head| {
+        let sha = cli.git(&["rev-parse", "-q", "--verify", head]).ok()?;
+        Some(Picked {
+            sha: short_sha(&text(&sha)).to_owned().into(),
+            message: merge::prepared_message(cli)?.into(),
+        })
+    };
+    let copied = picked("CHERRY_PICK_HEAD").map(LeftBy::CherryPick);
+    copied.or_else(|| picked("REVERT_HEAD").map(LeftBy::Revert))
+}
+
+/// Whether a stash has, for one of the files, both versions Git kept: theirs, and in the commit it
+/// was made on, what both sides started from.
+fn is_stashs(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<bool> {
     let mut files = BTreeMap::<_, [Option<&str>; 2]>::new();
     for Conflicting { path, side, id } in kept {
         // `cat-file` reads one object a line.
@@ -78,7 +95,7 @@ fn left_by(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<LeftBy> {
         .map(|(sha, path)| format!("{sha}^1:{path}\n{sha}:{path}\n"))
         .collect();
     if asked.is_empty() {
-        return Ok(LeftBy::Unknown);
+        return Ok(false);
     }
     let check = ["cat-file", "--batch-check=%(objectname)"];
     let found = text(&cli.git_with_input(&check, Some(asked.as_bytes()))?);
@@ -87,10 +104,7 @@ fn left_by(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<LeftBy> {
         .map(|line| Some(line).filter(|line| !line.ends_with(" missing")))
         .collect();
     let mut found = found.chunks(2).zip(files.values().cycle());
-    Ok(match found.any(|(found, versions)| found == versions) {
-        true => LeftBy::Stash,
-        false => LeftBy::Unknown,
-    })
+    Ok(found.any(|(found, versions)| found == versions))
 }
 
 fn text(output: &[u8]) -> String {
