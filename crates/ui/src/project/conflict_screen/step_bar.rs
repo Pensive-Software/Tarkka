@@ -6,21 +6,22 @@ use components::{Step, StepBar};
 use gpui::{Context, SharedString, Window, div, prelude::*};
 
 use super::{BAR_ROOM, ConflictScreen, StepBack, StepForward, files_list};
-use crate::{editor::ConflictStep, project::CommitStaged, shortcut::shortcut, view_callback};
+use crate::{
+    editor::ConflictStep,
+    project::{CommitStaged, wording::Wording},
+    shortcut::shortcut,
+    view_callback,
+};
 
 impl ConflictScreen {
     /// Returns the label, and a shorter one for where there's less room.
-    fn last_step(&self, cx: &Context<Self>) -> (SharedString, &'static str) {
+    fn last_step(&self, cx: &Context<Self>) -> Option<[&'static str; 2]> {
         let changes = self.worktree.changes(cx);
-        let committing = self.is_committing(cx);
-        let (label, short) = match changes.rebasing() {
-            None if committing => ("Committing…", "Committing…"),
-            None => ("Commit merge", "Commit"),
-            Some(_) if committing => ("Continuing…", "Continuing…"),
-            Some(rebasing) if rebasing.is_last() => ("Finish rebase", "Finish"),
-            Some(_) => ("Continue rebase", "Continue"),
-        };
-        (label.into(), short)
+        let wording = changes.in_progress.as_ref().map(Wording::of)?;
+        Some(match self.is_committing(cx) {
+            true => [wording.finishing; 2],
+            false => wording.last_step,
+        })
     }
 
     pub(super) fn step_bar(
@@ -31,7 +32,10 @@ impl ConflictScreen {
         let (stops, at) = (self.stops(cx), self.at(cx));
         let next = stops.after(at);
         let (label, short): (SharedString, _) = match next {
-            None => self.last_step(cx),
+            None => {
+                let [label, short] = self.last_step(cx).unwrap_or_default();
+                (label.into(), short)
+            }
             Some(next) if next == at => ("Last conflict".into(), "Last"),
             Some(next) if next.file == at.file => ("Next conflict".into(), "Next"),
             Some(next) => {

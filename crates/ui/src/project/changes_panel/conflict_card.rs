@@ -1,12 +1,13 @@
 //! The card over the timeline while a merge or a rebase that stopped on conflicts is left to
 //! finish: how many of its files are settled, and the way to the screen that settles them.
 
-use components::{Button, ButtonStyle, FadeText, Icon, IconName, fade_cut};
+use components::{Button, ButtonStyle, FadeText, Icon, fade_cut};
 use gpui::{Context, div, prelude::*};
 use model::{Changes, InProgress};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
+use crate::project::wording::Wording;
 
 impl ChangesPanel {
     pub(super) fn conflict_card(
@@ -37,17 +38,7 @@ impl ChangesPanel {
             0 => (format!("0 of {all} settled"), "Resolve"),
             settled => (format!("{settled} of {all} settled"), "Continue"),
         };
-        let (icon, doing, name, commit) = match unfinished {
-            InProgress::Merge(merging) => {
-                (IconName::GitMerge, "Merging", merging.from.clone(), None)
-            }
-            InProgress::Rebase(rebasing) => (
-                IconName::GitCommitHorizontal,
-                "Rebasing onto",
-                rebasing.onto.clone(),
-                Some(rebasing.place()),
-            ),
-        };
+        let wording = Wording::of(unfinished);
         let small = |says: String| {
             div()
                 .debug_selector(|| format!("conflict-card-line:{says}"))
@@ -72,7 +63,7 @@ impl ChangesPanel {
             .bg(colors.surface_raised)
             .hover(move |card| card.bg(hovered))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::ResolvePicked(None))))
-            .child(Icon::new(icon).size(IconSize::Medium).color(hue))
+            .child(Icon::new(wording.icon).size(IconSize::Medium).color(hue))
             .child(
                 div()
                     .flex()
@@ -88,17 +79,17 @@ impl ChangesPanel {
                                 .gap_1p5()
                                 .typeset(density.body)
                                 .text_color(hue)
-                                .child(doing)
+                                .child(wording.doing)
                                 .child(
                                     div()
                                         .font_family(theme.fonts.code.clone())
                                         .text_color(colors.text_strong)
-                                        .child(name),
+                                        .child(wording.name),
                                 )
                                 .child(fade_cut(|colors| colors.surface_raised, cx)),
                         ),
                     )
-                    .children(commit.map(small))
+                    .children(wording.stopped.map(|[place, _]| small(place)))
                     .child(small(says)),
             )
             .child(
