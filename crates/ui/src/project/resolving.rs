@@ -1,5 +1,5 @@
-//! Opens the conflict screen over the project while a merge is left to finish, and takes it away:
-//! when the user goes back, when something else is asked to show, and when the merge ends.
+//! Opens the conflict screen over the project while a merge or a rebase is left to finish, and
+//! takes it away: when the user goes back, when something else is asked to show, and when that ends.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,7 @@ use super::{
     conflict_screen::{ConflictScreen, ScreenEvent},
 };
 
-/// The screen of the merge left to finish, once it's been opened.
+/// The screen of what's left to finish, once it's been opened.
 pub(super) struct Resolving {
     screen: Entity<ConflictScreen>,
     /// Whether it shows in place of the project.
@@ -25,7 +25,7 @@ impl ProjectView {
         resolving.open.then_some(&resolving.screen)
     }
 
-    /// Shows the conflicts of the merge left to finish in place of the project, at the file at
+    /// Shows the conflicts of what's left to finish in place of the project, at the file at
     /// `path` or the first one left. What was answered there before is as it was.
     pub(super) fn resolve_conflicts(
         &mut self,
@@ -33,7 +33,9 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.worktree.changes(cx).merging().is_none() {
+        let changes = self.worktree.changes(cx);
+        let in_progress = changes.in_progress.as_ref();
+        if in_progress.is_none_or(|it| it.conflicted().is_empty()) {
             return;
         }
         let worktree = self.worktree.clone();
@@ -81,21 +83,31 @@ impl ProjectView {
                 window.focus(&self.focus_handle, cx);
             }
             ScreenEvent::CommitWanted => {
-                (self.changes_panel).update(cx, |panel, cx| panel.commit_merge(cx))
+                let rebasing = self.worktree.changes(cx).rebasing().is_some();
+                self.changes_panel.update(cx, |panel, cx| match rebasing {
+                    true => panel.continue_rebase(cx),
+                    false => panel.commit_merge(cx),
+                })
             }
             ScreenEvent::AbortWanted => self.abort(cx),
         }
     }
 
-    /// Lets the screen go once its merge has ended, and shows Changes where it was.
-    pub(super) fn follow_merge(&mut self, cx: &mut Context<Self>) {
-        if self.worktree.changes(cx).merging().is_some() {
+    /// Lets the screen go once its merge or rebase has ended, and shows Changes where it was. It
+    /// shows Changes too when nothing is left to settle, as when Git refuses the next commit.
+    pub(super) fn follow_conflicts(&mut self, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        if let Some(in_progress) = &changes.in_progress {
+            let open = self.resolving.as_ref().is_some_and(|it| it.open);
+            if open && in_progress.conflicted().is_empty() {
+                self.show_panel(Panel::Changes, cx);
+            }
             return;
         }
         let Some(resolving) = self.resolving.take() else {
             return;
         };
-        (resolving.screen).update(cx, |screen, cx| screen.merge_ended(cx));
+        (resolving.screen).update(cx, |screen, cx| screen.ended(cx));
         if resolving.open {
             self.show_panel(Panel::Changes, cx);
         }

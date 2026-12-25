@@ -287,6 +287,18 @@ pub fn merging_icon_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -
     projects_after(DOTFILES_ROOT, merge, cx)
 }
 
+/// The same projects with the dotfiles on [`WORK_SETUP`], whose pull rebases it onto main and stops
+/// on the first of its commits, once `then` has been done there.
+pub fn rebasing_work_setup_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let rebase = |git: &FakeGit, root: &Path| {
+        git.diverge(root, work_setup_commits());
+        git.pull_with(root, Trust::Trusted, crate::Reconcile::Rebase)
+            .expect("nothing is uncommitted there");
+        then(git, root);
+    };
+    projects_after(DOTFILES_ROOT, rebase, cx)
+}
+
 /// The same projects before that merge, with the dotfiles' main one commit behind [`WORK_SETUP`],
 /// so pulling is what stops on the conflicts.
 pub fn conflicting_pull_projects(cx: &mut App) -> Projects {

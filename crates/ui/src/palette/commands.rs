@@ -4,7 +4,7 @@ use std::path::Path;
 
 use components::IconName;
 use gpui::{Keymap, SharedString};
-use model::{Changes, InProgress};
+use model::Changes;
 
 use super::{Action, Keyword};
 use crate::{
@@ -216,10 +216,7 @@ pub(crate) fn commands(
     if let Some(unfinished) = unfinished {
         let abort = command(
             IconName::RotateCcw,
-            match unfinished {
-                InProgress::Merge(_) => "Abort merge",
-                InProgress::Rebase(_) => "Abort rebase",
-            },
+            &format!("Abort {}", unfinished.name()),
             None,
             "Git",
             Action::AbortMerge,

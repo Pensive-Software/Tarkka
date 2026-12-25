@@ -67,7 +67,7 @@ impl Projects {
         let files = changes.uncommitted.iter();
         let (stopped_on, others): (Vec<_>, Vec<_>) = files
             .filter(|file| staged || !file.merged_in)
-            .partition(|file| changes.merge_stopped_on(&file.path));
+            .partition(|file| changes.stopped_on(&file.path));
         let others = others.iter().map(|file| file.path.clone()).collect();
         let conflicted = stopped_on
             .iter()
@@ -437,38 +437,32 @@ impl Projects {
     }
 
     /// Brings an upstream `worktree`'s branch has diverged from into it, by a merge or a rebase.
-    /// Stopping on conflicts isn't a failure, and the changes then show what's left to finish. A
-    /// rebase that does is posted as a warning. A merge is the caller's to show.
+    /// Stopping on conflicts isn't a failure, and the changes then show what's left to finish, which
+    /// is the caller's to show.
     pub fn pull_with(
         &mut self,
         worktree: &Path,
         how: Reconcile,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        let stopped = move |merged: &Merged| {
-            (how == Reconcile::Rebase && *merged == Merged::Conflicted).then(rebase_stopped)
-        };
-        self.write_work_saying(
-            worktree,
-            GitWork::Pull,
-            stopped,
-            cx,
-            move |git, at, trust| git.pull_with(at, trust, how),
-        )
+        self.write_work(worktree, GitWork::Pull, cx, move |git, at, trust| {
+            git.pull_with(at, trust, how)
+        })
     }
 
     /// Goes on with the rebase left to finish in `worktree`. Stopping again on the next commit
-    /// that conflicts isn't a failure, and is posted as a warning.
+    /// that conflicts isn't a failure, as in [`Self::pull_with`].
     pub fn continue_rebase(
         &mut self,
         worktree: &Path,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        let stopped = |merged: &Merged| (*merged == Merged::Conflicted).then(rebase_stopped);
-        let work = GitWork::ContinueRebase;
-        self.write_work_saying(worktree, work, stopped, cx, |git, worktree, trust| {
-            git.continue_rebase(worktree, trust)
-        })
+        self.write_work(
+            worktree,
+            GitWork::ContinueRebase,
+            cx,
+            |git, worktree, trust| git.continue_rebase(worktree, trust),
+        )
     }
 
     /// Puts `worktree` and its branch back as they were before the rebase left to finish.
@@ -632,26 +626,13 @@ impl Projects {
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
-        self.write_work_saying(worktree, work, |_| None, cx, git_work)
-    }
-
-    /// [`Self::write_work`], posting what `said` gives for the result in place of the work's own
-    /// word for done.
-    fn write_work_saying<T: Send + 'static>(
-        &mut self,
-        worktree: &Path,
-        work: GitWork,
-        said: impl FnOnce(&T) -> Option<Notice> + 'static,
-        cx: &mut Context<Self>,
-        git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
-    ) -> Task<Result<T>> {
         let project = self.project_at(worktree).filter(|_| work.reaches_remote());
         let state = project.and_then(|project| self.project_states.get(&project));
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
             |this, failure, cx| this.write_after(fetching, worktree, failure, cx, git_work),
-            said,
+            |_| None,
             cx,
         )
     }
@@ -716,16 +697,6 @@ impl Projects {
         if rebasing || self.branch(project, worktree).is_none() {
             self.read_repository(project, cx).detach();
         }
-    }
-}
-
-/// The warning that a rebase stopped on conflicts, with the rest of it left to do.
-fn rebase_stopped() -> Notice {
-    Notice {
-        severity: Severity::Warning,
-        origin: Origin::Git,
-        title: "Rebase stopped on conflicts".into(),
-        detail: Some("Settle each file's conflicts, then continue".into()),
     }
 }
 

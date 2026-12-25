@@ -1,10 +1,12 @@
-//! The screen that settles a merge's conflicts, in place of the whole window: the files it stopped
-//! on, the one being settled with ours, the result and theirs side by side, and the steps through
-//! every conflict. It never moves on by itself. The project view opens it and takes it away, and
-//! keeps it while the merge lasts, so what was answered is there to come back to.
+//! The screen that settles the conflicts of a merge or a rebase, in place of the whole window: the
+//! files it stopped on, the one being settled with ours, the result and theirs side by side, and the
+//! steps through every conflict. It never moves on by itself. The project view opens it and takes it
+//! away, and keeps it until the merge or the rebase ends, so what was answered is there to come back
+//! to.
 
 mod binary_file;
 mod binary_panes;
+mod commits_list;
 mod file;
 mod files_list;
 mod finishing;
@@ -18,16 +20,13 @@ mod step_bar;
 mod stops;
 mod title;
 
-use std::{
-    cmp::Ordering,
-    path::{Path, PathBuf},
-};
+use std::{cmp::Ordering, path::Path};
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window,
-    actions, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
+    Window, actions, div, prelude::*,
 };
-use model::WorktreeState;
+use model::{InProgress, Rebasing, Replayed, WorktreeState};
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
@@ -66,17 +65,23 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 /// What the user asked for that the project does.
 pub(super) enum ScreenEvent {
-    /// To go back to the project, with the merge as they left it.
+    /// To go back to the project, with everything as they left it.
     Left,
-    /// To commit the merge, with every file settled and saved.
+    /// To commit the merge, or the commit the rebase stopped on and go on to the next, with every
+    /// file settled and saved.
     CommitWanted,
-    /// To abort the merge.
+    /// To abort the merge or the rebase.
     AbortWanted,
 }
 
 pub(crate) struct ConflictScreen {
     worktree: ShownWorktree,
-    /// Every file the merge stopped on, settled or not, in Git's order.
+    /// The commit the rebase stopped on, whose files these are. None in a merge.
+    commit: Option<Replayed>,
+    /// Whether this rebase went on from a commit settled here, which only aborting undoes.
+    went_on: bool,
+    commits_scroll: ScrollHandle,
+    /// Every file it stopped on, settled or not, in Git's order.
     files: Vec<ConflictFile>,
     /// Which file shows.
     shown: usize,
@@ -105,7 +110,7 @@ impl Focusable for ConflictScreen {
 }
 
 impl ConflictScreen {
-    /// The screen of the merge left to finish in `worktree`, on the first file it has left.
+    /// The screen of what's left to finish in `worktree`, on the first file it has left.
     pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let followed = [
             cx.observe_in(&worktree.state, window, Self::follow_worktree),
@@ -113,6 +118,9 @@ impl ConflictScreen {
         ];
         let mut screen = Self {
             worktree,
+            commit: None,
+            went_on: false,
+            commits_scroll: ScrollHandle::new(),
             files: Vec::new(),
             shown: 0,
             turned: None,
@@ -129,7 +137,7 @@ impl ConflictScreen {
         screen
     }
 
-    /// Shows the file at `path`, or without one the first the merge has left, at the first conflict
+    /// Shows the file at `path`, or without one the first that's left, at the first conflict
     /// that waits there.
     pub fn open(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
         let file = match path {
@@ -141,13 +149,13 @@ impl ConflictScreen {
         self.turned = None;
     }
 
-    /// Takes the files the merge stopped on, keeping what's open of those it has already.
+    /// Takes the files it stopped on, keeping what's open of those it has already. The next commit
+    /// a rebase stops on starts afresh, even with a file the last one had.
     fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        let paths: Vec<PathBuf> = changes
-            .merging()
-            .map(|merging| merging.conflicted.clone())
-            .unwrap_or_default();
+        let in_progress = changes.in_progress.as_ref();
+        let paths = in_progress.map_or(&[][..], InProgress::conflicted).to_vec();
+        self.follow_commit(changes.rebasing());
         if self.files.iter().map(|file| &file.path).eq(paths.iter()) {
             return;
         }
@@ -178,6 +186,24 @@ impl ConflictScreen {
         self.read_files(cx);
     }
 
+    /// Forgets the last commit's files and answers once the rebase has stopped on another.
+    fn follow_commit(&mut self, rebasing: Option<&Rebasing>) {
+        let commit = rebasing.and_then(Rebasing::stopped);
+        if self.commit.as_ref() == commit {
+            return;
+        }
+        self.went_on = self.commit.is_some();
+        self.commit = commit.cloned();
+        if let Some(rebasing) = rebasing {
+            (self.commits_scroll).scroll_to_item(rebasing.step.saturating_sub(1));
+        }
+        self.files.clear();
+        self.given.clear();
+        self.ending = Ending::default();
+        self.turned = None;
+        self.arriving = true;
+    }
+
     /// Follows what Git says of the files, such as one settled outside Tarkka.
     fn follow_worktree(
         &mut self,
@@ -194,7 +220,7 @@ impl ConflictScreen {
         cx.notify();
     }
 
-    /// Reads the files that haven't been, one at a time, so a merge with many doesn't start a Git
+    /// Reads the files that haven't been, one at a time, so having many doesn't start a Git
     /// for each at once.
     fn read_files(&mut self, cx: &mut Context<Self>) {
         self.reading = Some(cx.spawn(async move |this, cx| {
@@ -260,7 +286,7 @@ impl ConflictScreen {
         self.shown = file;
     }
 
-    /// Every conflict of the merge, with whether each has its answers.
+    /// Every conflict there is, with whether each has its answers.
     fn stops(&self, cx: &App) -> Stops {
         let files = self.files.iter();
         Stops::new(files.map(|file| file.answered(file.is_settled(&self.worktree, cx), cx)))

@@ -1,5 +1,5 @@
-//! A file a merge stopped on, as the conflict screen has it: how reading it went, and the editor
-//! that shows its two sides and its result.
+//! A file a merge or a rebase stopped on, as the conflict screen has it: how reading it went, and
+//! the editor that shows its two sides and its result.
 
 use std::path::PathBuf;
 
@@ -213,7 +213,7 @@ impl ConflictFile {
     }
 }
 
-/// Where each side of the merge comes from, ours then theirs.
+/// Where each side of a conflict comes from, ours then theirs.
 pub(super) fn places(worktree: &ShownWorktree, cx: &App) -> Option<[SharedString; 2]> {
     let in_progress = worktree.changes(cx).in_progress.clone()?;
     Some(in_progress.sides(worktree.branch(cx).as_ref()))

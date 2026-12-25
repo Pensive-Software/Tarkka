@@ -26,18 +26,15 @@ fn rebasing(cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// Has another program take the markers out of each conflicted file, and with `staged`, stage it,
-/// which settles it.
-fn put_right_outside(app: &mut App, root: &str, staged: bool, window: &mut Window) {
+/// Has another program take the markers out of each conflicted file and stage it, which settles it.
+fn put_right_outside(app: &mut App, root: &str, window: &mut Window) {
     let changes = app.changes(root);
     window.deactivate();
     app.outside_tarkka(|git| {
         for file in changes.uncommitted.iter().filter(|it| it.is_conflicted()) {
             let (root, paths) = (Path::new(root), [file.path.clone()]);
             git.write_file(root, &file.path, b"// Settled\n").unwrap();
-            if staged {
-                git.set_staged(root, Trust::Trusted, &paths, true).unwrap();
-            }
+            git.set_staged(root, Trust::Trusted, &paths, true).unwrap();
         }
     });
     window.activate();
@@ -86,9 +83,7 @@ fn the_commit_button_continues_a_rebase_once_its_conflicts_are_settled(cx: &mut 
     assert!(window.shows("notice-tooltip:Resolve the conflicts first"));
     assert!(app.changes(HARBOR_ROOT).rebasing().is_some());
 
-    put_right_outside(&mut app, HARBOR_ROOT, false, &mut window);
-    // Staging each conflicted file marks it resolved.
-    window.click("ring:stage-all");
+    put_right_outside(&mut app, HARBOR_ROOT, &mut window);
     assert!(app.changes(HARBOR_ROOT).can_continue_rebase());
     window.click("button:Continue rebase");
     assert!(app.changes(HARBOR_ROOT).in_progress.is_none());
@@ -130,7 +125,7 @@ fn a_merge_that_stops_commits_with_gits_message_once_its_conflicts_are_settled(
     assert!(window.shows("leave-conflicts"));
     window.press(Key::Dismiss);
 
-    put_right_outside(&mut app, DOTFILES_ROOT, true, &mut window);
+    put_right_outside(&mut app, DOTFILES_ROOT, &mut window);
     window.click("button:Commit merge");
     let changes = app.changes(DOTFILES_ROOT);
     assert_eq!(changes.commits[0].title, "Merge branch 'work-setup'");
@@ -142,7 +137,7 @@ fn a_merge_that_stops_commits_with_gits_message_once_its_conflicts_are_settled(
 #[gpui::test]
 fn a_merge_commit_offers_amend_but_not_undo(cx: &mut TestAppContext) {
     let (mut app, mut window) = merging(cx);
-    put_right_outside(&mut app, HARBOR_ROOT, true, &mut window);
+    put_right_outside(&mut app, HARBOR_ROOT, &mut window);
     window.click("input:Commit message");
     window.press(Key::SelectAll);
     window.type_text("Merge the other branch");

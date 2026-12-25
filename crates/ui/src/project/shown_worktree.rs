@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Window};
 use model::{
-    Changes, FileChange, FileKey, ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
+    Changes, FileChange, FileKey, Head, ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 
@@ -45,6 +45,12 @@ impl ShownWorktree {
     pub fn branch(&self, cx: &App) -> Option<SharedString> {
         let projects = self.projects.read(cx);
         projects.branch(self.project, &self.path).cloned()
+    }
+
+    /// What the worktree has checked out.
+    pub fn head(&self, cx: &App) -> Option<Head> {
+        let projects = self.projects.read(cx);
+        projects.head(self.project, &self.path).cloned()
     }
 
     /// The worktree's changes as cached, or none until they've been read. Shared with the cache,

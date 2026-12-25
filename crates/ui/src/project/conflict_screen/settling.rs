@@ -32,8 +32,12 @@ impl ConflictScreen {
     }
 
     /// Takes back the last answer given that still stands, and shows the conflict it's from. A file
-    /// started over since goes back to what it was first.
+    /// started over since goes back to what it was first. Nothing is taken back once Git is
+    /// committing it.
     pub(super) fn take_back(&mut self, _: &TakeBack, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_committing(cx) {
+            return;
+        }
         while let Some(given) = self.given.pop() {
             let (path, conflict, side) = match given {
                 Given::Answer(path, conflict, side) => (path, conflict, side),

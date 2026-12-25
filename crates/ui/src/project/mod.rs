@@ -231,7 +231,7 @@ impl ProjectView {
                 new_window: gear.new_window,
             })
         });
-        let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_merge(cx));
+        let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_conflicts(cx));
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -449,7 +449,7 @@ impl ProjectView {
             ChangesEvent::ResolvePicked(path) => self.resolve_conflicts(path.clone(), window, cx),
             ChangesEvent::Picked { key, .. }
                 if key.source == Source::Uncommitted
-                    && self.worktree.changes(cx).merge_stopped_on(&key.path) =>
+                    && self.worktree.changes(cx).stopped_on(&key.path) =>
             {
                 self.resolve_conflicts(Some(key.path.clone()), window, cx)
             }

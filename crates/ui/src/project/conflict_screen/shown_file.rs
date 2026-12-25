@@ -145,7 +145,9 @@ impl ConflictScreen {
                     .into_any_element()
             }
             Some(Load::Ready(Opened::Document(_))) if file.is_missing(cx) => {
+                let rebasing = self.worktree.changes(cx).rebasing().is_some();
                 let says = match file.is_settled(&self.worktree, cx) {
+                    true if rebasing => "Deleted in this commit",
                     true => "Deleted in this merge",
                     false => "Something outside Tarkka deleted this file.",
                 };

@@ -148,22 +148,21 @@ impl ChangesPanel {
             if merge.await.ok() != Some(Merged::Conflicted) {
                 return;
             }
-            this.update(cx, |this, cx| this.merge_stopped(cx)).ok();
+            this.update(cx, |this, cx| this.stopped(cx)).ok();
         })
         .detach();
     }
 
-    /// Opens the screen that settles the conflicts the merge stopped on, with Git's message ready
-    /// here to commit it with, unless something else is typed.
-    pub(super) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
-        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
-            return;
-        };
-        self.typed_before_merge = self.message.read(cx).text().to_string().into();
-        if self.typed_before_merge.is_empty() {
-            (self.message).update(cx, |message, cx| {
-                message.set_text_from_top(merging.message.clone(), cx)
-            });
+    /// Opens the screen that settles the conflicts a merge or a rebase stopped on. A merge has Git's
+    /// message ready here to commit it with, unless something else is typed.
+    pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
+        if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
+            self.typed_before_merge = self.message.read(cx).text().to_string().into();
+            if self.typed_before_merge.is_empty() {
+                (self.message).update(cx, |message, cx| {
+                    message.set_text_from_top(merging.message.clone(), cx)
+                });
+            }
         }
         cx.emit(ChangesEvent::ResolvePicked(None));
     }
