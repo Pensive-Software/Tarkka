@@ -327,6 +327,7 @@ impl App {
 fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
         theme::init(cx);
+        theme::check_reads(cx);
         ui::init(cx);
         cx.set_global(Desktop {
             home: Some("~".into()),

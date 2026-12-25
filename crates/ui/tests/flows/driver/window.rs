@@ -6,7 +6,7 @@ use gpui::{
     Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     PlatformInput, Point, ScrollDelta, ScrollEvent, VisualTestContext, point,
 };
-use theme::ActiveTheme as _;
+use theme::WindowTheme as _;
 
 use super::{Key, px};
 
@@ -393,7 +393,8 @@ impl Window {
     pub fn theme(&mut self) -> String {
         self.cx.update(|window, _| window.refresh());
         self.cx.run_until_parked();
-        self.cx.update(|_, cx| cx.theme().name.to_string())
+        self.cx
+            .update(|window, cx| window.theme(cx).name.to_string())
     }
 
     /// How large the window draws text, which the zoom keys change.
@@ -404,7 +405,7 @@ impl Window {
     /// How tall the window draws a row of a list, which the density changes.
     #[cfg(feature = "mocks")]
     pub fn row_height(&mut self) -> theme::Dp {
-        self.cx.update(|_, cx| cx.density().row_height)
+        self.cx.update(|window, cx| window.density(cx).row_height)
     }
 }
 

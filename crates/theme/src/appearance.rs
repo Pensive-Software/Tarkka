@@ -7,7 +7,7 @@ use settings::{AnySetting, Category, Choice, Control, Page, Scope, Setting, Sett
 use strum::VariantArray;
 
 use crate::{
-    ActiveTheme, BUILT_IN, Density, DensityPreset, Theme, UserThemes, dp,
+    BUILT_IN, Density, DensityPreset, Theme, UserThemes, dp,
     theme::{BuiltIn, Folder, PROJECT_PREFIX, short_name},
 };
 
@@ -344,11 +344,11 @@ pub trait WindowTheme {
 
 impl WindowTheme for Window {
     fn theme<'a>(&self, cx: &'a App) -> &'a Theme {
-        built_for(self, cx).map_or_else(|| cx.theme(), |(theme, _)| theme)
+        built_for(self, cx).map_or_else(|| cx.global(), |(theme, _)| theme)
     }
 
     fn density<'a>(&self, cx: &'a App) -> &'a Density {
-        built_for(self, cx).map_or_else(|| cx.density(), |(_, density)| density)
+        built_for(self, cx).map_or_else(|| cx.global(), |(_, density)| density)
     }
 }
 
