@@ -420,6 +420,16 @@ impl FakeGit {
         Ok(())
     }
 
+    /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as bringing back
+    /// a stash that conflicts does.
+    pub fn leave_only_conflicts(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            state.in_progress = None;
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Leaves the worktree at `worktree` partway through `rebasing`, as a pull that rebases and
     /// stops on a conflict does. Its files stay as they are, conflicted ones too.
     pub fn start_rebase(&self, worktree: &Path, rebasing: Rebasing) {
