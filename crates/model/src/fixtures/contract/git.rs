@@ -16,7 +16,7 @@ use std::path::Path;
 
 use crate::GitBackend;
 
-pub use merges::merge_commit;
+pub use merges::{a_merge_that_stops, merge_commit};
 pub use states::states;
 
 /// A check of the Git contract, run on a backend and the main worktree of its sample.

@@ -1,7 +1,10 @@
 use super::*;
 use crate::{
     PROJECT_FILE, PROJECT_THEMES,
-    fixtures::{LANGUAGE_SAMPLE, SYNTAX_SAMPLE, TARKKA_ROOT, contract, repositories},
+    fixtures::{
+        DOTFILES_ROOT, LANGUAGE_SAMPLE, LAPTOP, SYNTAX_SAMPLE, TARKKA_ROOT, contract, laptop,
+        repositories,
+    },
 };
 
 const HARBOR_ROOT: &str = "~/code/harbor";
@@ -40,6 +43,15 @@ fn keeps_the_contract_for_a_merge_commit() {
     git.commit(harbor, Trust::Trusted, "Merge the other branch")
         .unwrap();
     contract::git::merge_commit(&git, harbor);
+}
+
+#[test]
+fn keeps_the_contract_for_a_merge_that_stops() {
+    let (git, dotfiles) = (FakeGit::default(), Path::new(DOTFILES_ROOT));
+    let zshrc = [PathBuf::from(".zshrc")];
+    git.discard(dotfiles, Trust::Trusted, &zshrc, "one is enough")
+        .unwrap();
+    contract::git::a_merge_that_stops(&git, dotfiles, LAPTOP, &laptop());
 }
 
 #[test]

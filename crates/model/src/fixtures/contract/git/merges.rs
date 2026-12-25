@@ -2,10 +2,12 @@
 
 use std::path::Path;
 
-use crate::{GitBackend, Merged, Trust};
+use crate::{
+    ConflictSides, FileStatus, GitBackend, Merged, Staging, Trust, Version, fixtures::Incoming,
+};
 use Trust::Trusted;
 
-use super::support::{as_ruled, changes};
+use super::support::{Snapshot, as_ruled, changes};
 
 /// Checks `backend` on a worktree whose branch's newest commit is a merge, with nothing left to
 /// finish. The changes say it's one and that it can't be undone, and undoing it is refused and
@@ -28,6 +30,90 @@ pub fn merge_commit(backend: &dyn GitBackend, worktree: &Path) {
     assert!(amended.commits[0].merge, "amending left an ordinary commit");
     assert_eq!(amended.commits.len(), before.commits.len());
     assert!(backend.undo_commit(worktree, Trusted).is_err());
+}
+
+/// Checks a merge that stops on conflicts, on a worktree with nothing staged. `branch` brings in
+/// `files`, and the worktree has another file changed, which the merge leaves alone.
+///
+/// Edits the merge would overwrite are refused. The merge leaves each file as `files` say, and
+/// aborting it puts the worktree back as it was, though a file is settled by then. Once every
+/// conflict is settled the merge commits, and merging the branch again brings nothing in.
+pub fn a_merge_that_stops(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    branch: &str,
+    files: &[Incoming],
+) {
+    let merge = || backend.merge(worktree, Trusted, branch);
+    let snapshot = || Snapshot::of(backend, worktree, Trusted);
+    let clean = files.iter().find(|file| !file.conflicted).unwrap();
+    let conflicted: Vec<_> = files.iter().filter(|file| file.conflicted).collect();
+    let settle = |file: &Incoming| match &file.theirs {
+        Version::Text(theirs) => {
+            backend.write_file(worktree, &file.path, theirs).unwrap();
+            let paths = [file.path.clone()];
+            backend.set_staged(worktree, Trusted, &paths, true).unwrap();
+        }
+        _ => backend.delete_file(worktree, Trusted, &file.path).unwrap(),
+    };
+
+    let own = [changes(backend, worktree).uncommitted[0].path.clone()];
+    backend.set_staged(worktree, Trusted, &own, true).unwrap();
+    let before = snapshot();
+    assert!(merge().is_err(), "merged over a staged file");
+    assert_eq!(snapshot(), before);
+    backend.set_staged(worktree, Trusted, &own, false).unwrap();
+
+    let before = snapshot();
+    assert_eq!(merge().unwrap(), Merged::Conflicted);
+    let stopped = changes(backend, worktree);
+    let merging = stopped.merging().expect("the merge is left to finish");
+    assert_eq!(merging.from, branch);
+    assert_eq!(merging.message, format!("Merge branch '{branch}'"));
+    assert_eq!(stopped.uncommitted.len(), files.len() + 1);
+    for file in files {
+        let path = file.path.display();
+        let listed = stopped.file(&file.path).unwrap();
+        assert_eq!(
+            listed.status() == FileStatus::Conflicted,
+            file.conflicted,
+            "{path}"
+        );
+        let on_disk = backend.read_file(worktree, &file.path).unwrap();
+        assert_eq!(on_disk, file.merged, "{path}");
+        let sides = backend.conflict_sides(worktree, Trusted, &file.path);
+        if file.conflicted {
+            let Incoming {
+                base, ours, theirs, ..
+            } = file.clone();
+            assert_eq!(sides.unwrap(), ConflictSides { base, ours, theirs });
+        } else {
+            assert_eq!(listed.staging(), Staging::Staged, "{path}");
+            assert!(sides.is_err(), "{path} has sides, but no conflict");
+        }
+    }
+
+    settle(conflicted[0]);
+    backend.abort_merge(worktree, Trusted).unwrap();
+    assert_eq!(snapshot(), before, "aborting left something behind");
+
+    assert_eq!(merge().unwrap(), Merged::Conflicted);
+    for file in &conflicted {
+        let commit = backend.commit(worktree, Trusted, "Too early");
+        assert!(commit.is_err(), "committed over a conflict");
+        settle(file);
+    }
+    backend.commit(worktree, Trusted, &merging.message).unwrap();
+    let after = changes(backend, worktree);
+    assert_eq!(after.in_progress, None);
+    assert_eq!(after.uncommitted.len(), 1);
+    assert_eq!(after.uncommitted[0].path, own[0]);
+    for file in conflicted.into_iter().chain([clean]) {
+        let kept = backend.read_file(worktree, &file.path).unwrap();
+        assert_eq!(kept, file.theirs, "{}", file.path.display());
+    }
+    assert_eq!(merge().unwrap(), Merged::Done);
+    assert_eq!(changes(backend, worktree).in_progress, None);
 }
 
 /// A merge goes ahead when the changes allow one. Aborting a merge left to finish leaves no

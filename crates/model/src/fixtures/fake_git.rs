@@ -900,7 +900,8 @@ impl GitBackend for FakeGit {
         Ok(())
     }
 
-    /// The samples share one history, so a merge has nothing to bring in.
+    /// The samples share one history, so a merge has nothing to bring in, except
+    /// [`super::LAPTOP`]'s, which stops on conflicts.
     fn merge(&self, worktree: &Path, trust: Trust, branch: &str) -> Result<Merged> {
         trust.allow_write()?;
         self.refuse_unless(
@@ -914,7 +915,7 @@ impl GitBackend for FakeGit {
         if !local.any(|it| it.name == branch) && !remote.any(|it| it.full_name() == branch) {
             bail!("merge: {branch} - not something we can merge");
         }
-        Ok(Merged::Done)
+        self.in_worktree(worktree, |state| state.merge(branch))
     }
 
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()> {
