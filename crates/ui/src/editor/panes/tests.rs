@@ -125,7 +125,7 @@ fn own_text_starts_the_band_and_keeps_the_lines_beside_it() {
     let rows = shown(ours, &conflicts, &text, theirs);
     assert_eq!(rows, ["1 1 1", "bar 0", "[2=3] 2 [2=5]", "3 8 3"]);
     // Ours goes under it, on a row of its own though no side has one there.
-    conflicts.give(0, Ours, Some(Accepted), &text);
+    conflicts.give(0, (Ours, Some(Accepted)), false, &text);
     conflicts.find(Some(&text), Shown::Sides);
     let rows = shown(ours, &conflicts, &text, theirs);
     assert_eq!(rows, ["1 1 1", "bar 0", "[2=3] 2 [2=5]", "- [] -", "3 8 3"]);

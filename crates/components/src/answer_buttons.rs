@@ -50,6 +50,7 @@ pub struct AnswerButtons {
     arrow: IconName,
     answer: Option<Answer>,
     mirrored: bool,
+    joins: bool,
     on_answer: Option<Callback<Option<Answer>>>,
 }
 
@@ -61,6 +62,7 @@ impl AnswerButtons {
             arrow,
             answer: None,
             mirrored: false,
+            joins: false,
             on_answer: None,
         }
     }
@@ -75,6 +77,13 @@ impl AnswerButtons {
     /// The answer the side has.
     pub fn answer(mut self, answer: Option<Answer>) -> Self {
         self.answer = answer;
+        self
+    }
+
+    /// Whether the other side was accepted, so a dismissed one shows its arrow in place of the
+    /// button that takes the answer back, to go into the result with it.
+    pub fn joins(mut self, joins: bool) -> Self {
+        self.joins = joins;
         self
     }
 
@@ -96,6 +105,7 @@ impl AnswerButtons {
         colors: &ThemeColors,
     ) -> Stateful<Div> {
         let (part, tooltip) = match to {
+            Some(Answer::Accepted) if self.joins => ("accept", "Accept this side too"),
             Some(Answer::Accepted) => ("accept", "Accept this side"),
             Some(Answer::Dismissed) => ("dismiss", "Dismiss this side"),
             None => ("undo", "Undo"),
@@ -141,12 +151,14 @@ impl RenderOnce for AnswerButtons {
             (shown.animate(id, fade, |shown, delta| shown.opacity(delta))).into_any_element()
         };
         let muted = colors.text_muted;
+        let accept = || {
+            let (to, strong) = (Some(Answer::Accepted), colors.text_strong);
+            self.button(to, icon(self.arrow, strong), strong, colors)
+        };
         let undo = || self.button(None, icon(IconName::Undo2, muted), muted, colors);
         let (left, right) = match self.answer {
             None => {
-                let (accept, dismiss) = (Some(Answer::Accepted), Some(Answer::Dismissed));
-                let strong = colors.text_strong;
-                let accept = self.button(accept, icon(self.arrow, strong), strong, colors);
+                let (accept, dismiss) = (accept(), Some(Answer::Dismissed));
                 let dismiss = self.button(dismiss, icon(IconName::X, muted), muted, colors);
                 if self.mirrored {
                     (dismiss.into_any_element(), accept)
@@ -161,9 +173,14 @@ impl RenderOnce for AnswerButtons {
                 };
                 let taken = answer == Answer::Accepted;
                 let done = half()
+                    .id(child_id(&self.id, "answer"))
                     .when(taken, |half| half.bg(colors.diff_added_line))
                     .child(icon(mark, answer_hue(Some(answer), colors)));
-                (done.into_any_element(), undo())
+                match (self.joins && !taken, self.mirrored) {
+                    (true, true) => (done.into_any_element(), accept()),
+                    (true, false) => (accept().into_any_element(), done),
+                    (false, _) => (done.into_any_element(), undo()),
+                }
             }
         };
         let outline = match self.answer {
