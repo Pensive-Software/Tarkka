@@ -48,7 +48,8 @@ unicode-segmentation = "1"
 web-sys = "0.3"
 web-time = "1"
 
-# GPUI is not published to crates.io past 0.2.2, so we pin a Zed release tag.
+# crates.io has gpui and gpui_platform, but not gpui_wgpu, so we pin a Zed release tag. To upgrade,
+# change every tag together.
 gpui = { git = "https://github.com/zed-industries/zed", tag = "v1.27.0" }
 # Zed's workspace leaves out gpui_linux's display servers, and without them
 # Linux starts headless with no window. This is the feature set Zed itself uses.

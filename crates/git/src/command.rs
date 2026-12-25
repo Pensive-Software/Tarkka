@@ -79,6 +79,8 @@ impl GitCli {
         Ok(runner)
     }
 
+    /// Fails in a restricted repository. Only commands that change a repository run its hooks, and
+    /// nothing in the overrides switches those off.
     pub(crate) fn writing<'a>(&'a self, dir: &'a Path, trust: Trust) -> Result<Runner<'a>> {
         trust.allow_write()?;
         self.at(dir, trust)
