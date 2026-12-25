@@ -2,7 +2,7 @@ use gpui::{App, Window, div, prelude::*};
 use theme::{Dp, dp};
 
 use super::CommentRow;
-use crate::{CommentTitle, comment_card::said};
+use crate::{CommentTitle, FileIcon, comment_card::said};
 
 #[derive(IntoElement)]
 struct List;
@@ -24,7 +24,12 @@ impl RenderOnce for List {
             |id: &'static str, said, place: &'static str| CommentRow::new(id, said, place, width);
         div()
             .w(WIDTH)
-            .child(CommentTitle::file("hold.rs", "crates/ferry/src/holds", 5))
+            .child(CommentTitle::file(
+                FileIcon::file("hold.rs", "rust"),
+                "hold.rs",
+                "crates/ferry/src/holds",
+                5,
+            ))
             .child(row("closed", long(), "53-55"))
             .child(
                 row(

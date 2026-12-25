@@ -2,15 +2,15 @@
 //! uncommitted work, how much of it is staged and the ways to stage it and edit it.
 
 use components::{
-    Button, ButtonStyle, DiffStat, FadeText, FileIcon, Icon, IconButton, IconName, RingFill,
-    StatusRing, text_tooltip,
+    Button, ButtonStyle, DiffStat, FadeText, Icon, IconButton, IconName, RingFill, StatusRing,
+    text_tooltip,
 };
 use gpui::{AnyElement, Context, ElementId, SharedString, Window, div, prelude::*};
 use model::{FileStatus, Staging};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height};
-use crate::{shortcut::shortcut, view_callback};
+use crate::{file_icon::file_icon, shortcut::shortcut, view_callback};
 
 impl ReadingView {
     /// Whether staging `file` is up to this page. One with conflicts is staged by resolving them.
@@ -100,7 +100,7 @@ impl ReadingView {
                     cx.notify();
                 }
             }))
-            .child(FileIcon::file(&name))
+            .child(file_icon(&change.path, &self.projects, cx))
             .child(
                 div()
                     .min_w_0()
