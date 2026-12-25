@@ -37,7 +37,7 @@ impl Render for Row {
 
 #[gpui::test]
 fn clicking_a_folder_asks_for_one_and_sets_the_one_picked(cx: &mut TestAppContext) {
-    cx.update(theme::init);
+    crate::test_support::init(cx);
     let (_, cx) = cx.add_window_view(|_, _| Row);
     cx.simulate_click(point(px(20.), px(10.)), Modifiers::none());
     assert!(cx.did_prompt_for_paths());
