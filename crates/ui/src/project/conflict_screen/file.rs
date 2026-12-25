@@ -28,7 +28,7 @@ pub(super) enum Left {
     Conflicts(usize),
     /// To take a side of a binary file, or to say that the user's own in place of both is settled.
     Own,
-    /// To delete this many markers left behind.
+    /// To delete this many markers left behind, or to say that they're the file's own.
     Markers(usize),
     /// To say that it's settled, for one with nothing left in it to answer.
     Marking,

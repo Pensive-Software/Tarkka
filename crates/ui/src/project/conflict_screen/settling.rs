@@ -102,7 +102,8 @@ impl ConflictScreen {
         document.update(cx, |document, cx| document.save(cx));
     }
 
-    /// Settles a file that has no conflict to answer. One that's gone is settled as deleted.
+    /// Settles a file that has no conflict to answer. One that's gone is settled as deleted, and any
+    /// markers in it have been asked about.
     pub(super) fn mark_resolved(&mut self, path: &Path, cx: &mut Context<Self>) {
         let again = path.to_path_buf();
         let trusted = self
@@ -111,6 +112,15 @@ impl ConflictScreen {
         if trusted {
             self.settle(path, cx);
         }
+    }
+
+    /// Returns whether Mark resolved was asking.
+    pub(super) fn disarm_resolve(&mut self, cx: &mut Context<Self>) -> bool {
+        let armed = self.round.leaving_markers.take().is_some();
+        if armed {
+            cx.notify();
+        }
+        armed
     }
 
     /// Staging or deleting the file is how Git records its conflicts as settled. When that fails,

@@ -254,7 +254,7 @@ impl ConflictScreen {
     }
 
     fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
-        if self.disarm_abort(cx) {
+        if self.disarm_abort(cx) || self.disarm_resolve(cx) {
             return;
         }
         match self.is_typing(window, cx) {
