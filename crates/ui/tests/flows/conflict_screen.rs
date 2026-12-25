@@ -130,14 +130,14 @@ fn click_ring(window: &mut Window, file: &str) {
 #[gpui::test]
 fn the_merge_card_opens_the_screen_and_esc_goes_back(cx: &mut TestAppContext) {
     let (_, mut window) = merging(cx);
-    window.click("conflict-card:0 of 3 settled");
+    window.click("in-progress-card:0 of 3 settled");
     assert!(window.shows("editor:.gitconfig"));
     assert!(window.focus_is_in(Area::ConflictScreen));
     assert!(!window.shows("rail:Changes"), "the project still shows");
 
     window.press(Key::Dismiss);
     assert!(!is_open(&mut window));
-    assert!(window.shows("conflict-card:0 of 3 settled"));
+    assert!(window.shows("in-progress-card:0 of 3 settled"));
     assert!(window.focus_is_in(Area::Project));
 }
 
@@ -172,7 +172,7 @@ fn answers_are_there_to_come_back_to(cx: &mut TestAppContext) {
     assert!(window.shows("conflict-file:1 conflict"));
     window.press(Key::Dismiss);
 
-    window.click("conflict-card:0 of 3 settled");
+    window.click("in-progress-card:0 of 3 settled");
     assert!(window.shows("conflict-file:1 conflict"));
     // It's at the one left, so answering that leaves none in the file.
     assert!(window.shows("next:Next: .tmux.conf"));

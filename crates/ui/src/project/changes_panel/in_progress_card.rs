@@ -1,5 +1,5 @@
-//! The card over the timeline while a merge or a rebase that stopped on conflicts is left to
-//! finish: how many of its files are settled, and the way to the screen that settles them.
+//! The card over the timeline while a merge or a rebase is left to finish: how many of the files it
+//! stopped on are settled, and the way to the screen that settles them.
 
 use components::{Button, ButtonStyle, FadeText, Icon, fade_cut};
 use gpui::{Context, div, prelude::*};
@@ -10,15 +10,15 @@ use super::{ChangesEvent, ChangesPanel};
 use crate::project::wording::Wording;
 
 impl ChangesPanel {
-    pub(super) fn conflict_card(
+    pub(super) fn in_progress_card(
         &self,
-        unfinished: &InProgress,
+        in_progress: &InProgress,
         changes: &Changes,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (colors, density) = (&theme.colors, cx.density());
-        let all = unfinished.conflicted().len();
+        let all = in_progress.conflicted().len();
         let settled = all - changes.conflicted_count().min(all);
         let done = settled == all;
         let (hue, outline, hovered) = match done {
@@ -33,22 +33,24 @@ impl ChangesPanel {
                 colors.conflict_fill,
             ),
         };
+        let wording = Wording::of(in_progress);
         let (says, action) = match settled {
-            _ if done => ("All settled".to_owned(), "Review"),
-            0 => (format!("0 of {all} settled"), "Resolve"),
-            settled => (format!("{settled} of {all} settled"), "Continue"),
+            // It stopped without a conflict, as a merge asked not to commit does.
+            _ if all == 0 => (wording.ready.to_owned(), None),
+            _ if done => ("All settled".to_owned(), Some("Review")),
+            0 => (format!("0 of {all} settled"), Some("Resolve")),
+            settled => (format!("{settled} of {all} settled"), Some("Continue")),
         };
-        let wording = Wording::of(unfinished);
         let small = |says: String| {
             div()
-                .debug_selector(|| format!("conflict-card-line:{says}"))
+                .debug_selector(|| format!("in-progress-card-line:{says}"))
                 .typeset(density.small)
                 .text_color(colors.text_muted)
                 .child(FadeText::new(says, |colors| colors.surface_raised))
         };
         div()
-            .id("conflict-card")
-            .debug_selector(|| format!("conflict-card:{says}"))
+            .id("in-progress-card")
+            .debug_selector(|| format!("in-progress-card:{says}"))
             .flex()
             .flex_none()
             .items_center()
@@ -61,8 +63,10 @@ impl ChangesPanel {
             .border_1()
             .border_color(outline)
             .bg(colors.surface_raised)
-            .hover(move |card| card.bg(hovered))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::ResolvePicked(None))))
+            .when(action.is_some(), |card| {
+                card.hover(move |card| card.bg(hovered))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::ResolvePicked(None))))
+            })
             .child(Icon::new(wording.icon).size(IconSize::Medium).color(hue))
             .child(
                 div()
@@ -89,15 +93,15 @@ impl ChangesPanel {
                                 .child(fade_cut(|colors| colors.surface_raised, cx)),
                         ),
                     )
-                    .children(wording.stopped.map(|[place, _]| small(place)))
+                    .children(wording.stopped.map(small))
                     .child(small(says)),
             )
-            .child(
+            .children(action.map(|action| {
                 div().ml(dp(4.)).child(
                     Button::new("resolve", action)
                         .style(ButtonStyle::Outline)
                         .small(),
-                ),
-            )
+                )
+            }))
     }
 }

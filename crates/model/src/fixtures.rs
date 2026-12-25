@@ -324,19 +324,29 @@ pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
 /// The samples with tarkka partway through merging master, which stopped on two files that are
 /// settled now.
 pub fn merge_settled_projects(cx: &mut App) -> Projects {
+    let settled = |changes: &Changes| {
+        let staged = changes.uncommitted.iter();
+        let staged = staged.filter(|file| file.staging() == Staging::Staged);
+        merging_master(staged.map(|file| file.path.clone()).collect())
+    };
+    in_progress_projects(settled, cx)
+}
+
+/// The samples with tarkka partway through what `in_progress` makes of its changes.
+pub fn in_progress_projects(
+    in_progress: impl FnOnce(&Changes) -> InProgress,
+    cx: &mut App,
+) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    let staged = changes.uncommitted.iter();
-    let staged = staged.filter(|file| file.staging() == Staging::Staged);
-    let settled = staged.map(|file| file.path.clone()).collect();
-    changes.in_progress = Some(merging_master(settled));
+    changes.in_progress = Some(in_progress(&changes));
     projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
 /// Merging master, which stopped on the files at `conflicted`.
-fn merging_master(conflicted: Vec<PathBuf>) -> InProgress {
+pub fn merging_master(conflicted: Vec<PathBuf>) -> InProgress {
     InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),

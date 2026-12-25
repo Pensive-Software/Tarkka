@@ -10,8 +10,8 @@ pub(super) struct Wording {
     pub doing: &'static str,
     /// The branch being merged in, or the one a rebase puts its commits on.
     pub name: SharedString,
-    /// Which commit a rebase stopped on, as in "Commit 1 of 3", and its title.
-    pub stopped: Option<[String; 2]>,
+    /// Which commit a rebase stopped on, as in "Commit 1 of 3".
+    pub stopped: Option<String>,
     /// What it's ready for once nothing is conflicted.
     pub ready: &'static str,
     pub finish: &'static str,
@@ -40,15 +40,7 @@ impl Wording {
                 icon: IconName::GitCommitHorizontal,
                 doing: "Rebasing onto",
                 name: rebasing.onto.clone(),
-                stopped: Some([
-                    rebasing.place(),
-                    rebasing
-                        .message
-                        .lines()
-                        .next()
-                        .unwrap_or_default()
-                        .to_owned(),
-                ]),
+                stopped: Some(rebasing.place()),
                 ready: "Ready to continue",
                 finish: "Continue rebase",
                 finishing: "Continuing…",
