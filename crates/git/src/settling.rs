@@ -8,8 +8,9 @@ use model::{ConflictSide, LeftBy, Settling};
 
 use crate::{command::Runner, conflicts, parse::Conflicting, stash};
 
-/// `None` without conflicts, left or settled. Git keeps its record of settled ones past the commit,
-/// but not the tree it merged, so without that tree only conflicts that are left count.
+/// `None` without conflicts, left or settled. Settled ones only count while a stash left them and
+/// the tree Git merged is there. Git remembers them past the commit, which takes that tree away. A
+/// rebase that drops its last commit leaves both behind.
 pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
     let kept = conflicts::kept(cli)?;
     if kept.is_empty() {
@@ -17,11 +18,13 @@ pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
     }
     let merged = cli.git(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
     let merged = merged.ok().map(|tree| text(&tree).into());
-    if merged.is_none() && !conflicts::any(cli)? {
+    let left_by = left_by(cli, &kept)?;
+    let kept_settled = left_by == LeftBy::Stash && merged.is_some();
+    if !kept_settled && !conflicts::any(cli)? {
         return Ok(None);
     }
     Ok(Some(Settling {
-        left_by: left_by(cli, &kept)?,
+        left_by,
         merged,
         conflicted: conflicts::paths(kept),
     }))
@@ -53,6 +56,8 @@ fn left_by(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<LeftBy> {
             ConflictSide::Ours => {}
         }
     }
+    // Of a file each side renamed, Git keeps our version under one name and theirs under another.
+    files.retain(|_, versions| *versions != [None, None]);
     let stashes = stash::list(cli)?;
     let asked: String = (stashes.iter())
         .flat_map(|stash| files.keys().map(move |path| (&stash.sha, path)))

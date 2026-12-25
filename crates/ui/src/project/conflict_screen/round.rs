@@ -1,6 +1,5 @@
 //! One time Git stopped on conflicts: a merge stops once, a rebase at each commit that has any, and
-//! a stash each time one is brought back.
-//! Nothing here is kept for the next one.
+//! a stash each time one is brought back. Nothing here is kept for the next one.
 
 use std::{cmp::Ordering, path::Path};
 

@@ -5,7 +5,8 @@ use std::{
 };
 
 use model::{
-    Commit, FileKey, FileOrigin, FileStatus, Source, Staging, Tracking, Version,
+    Commit, FileKey, FileOrigin, FileStatus, InProgress, LeftBy, Source, Staging, Tracking,
+    Version,
     fixtures::{
         contract::git as contract,
         states::{State, Step},
@@ -1530,6 +1531,60 @@ fn a_pop_that_conflicts_leaves_the_conflict_and_keeps_the_stash() {
     let changes = repo.changes();
     assert_eq!(changes.uncommitted[0].status(), FileStatus::Conflicted);
     assert_eq!(changes.stashes[0].sha, sha);
+}
+
+/// Renaming a file two ways leaves versions of it that no stash has, which isn't the same as one
+/// having them.
+#[test]
+fn conflicts_arent_a_stashs_when_it_has_none_of_the_files() {
+    let repo = Repo::new();
+    repo.write("a", "a\n");
+    repo.write("other", "other\n");
+    repo.commit_all("base");
+    repo.write("other", "stashed\n");
+    let git = GitCli::from_env();
+    git.stash(&repo.path(), Trust::Trusted, "other").unwrap();
+    repo.run(&["switch", "-qc", "renamed"]);
+    repo.run(&["mv", "a", "c"]);
+    repo.commit_all("a to c");
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["mv", "a", "b"]);
+    repo.commit_all("a to b");
+    let mut picked = repo.command();
+    let picked = picked.args(["cherry-pick", "renamed"]).output().unwrap();
+    assert!(!picked.status.success());
+
+    match repo.changes().in_progress {
+        Some(InProgress::Settling(settling)) => assert_eq!(settling.left_by, LeftBy::Unknown),
+        other => panic!("{other:?} is in progress"),
+    }
+}
+
+/// Git drops a commit that settles to nothing, and still remembers its conflicts once the rebase
+/// has ended.
+#[test]
+fn nothing_is_in_progress_once_a_rebase_drops_its_last_commit() {
+    let repo = Repo::new();
+    repo.write("file", "base\n");
+    repo.commit_all("base");
+    repo.run(&["switch", "-qc", "side"]);
+    repo.write("file", "side\n");
+    repo.commit_all("side");
+    repo.run(&["switch", "-q", "main"]);
+    repo.write("file", "main\n");
+    repo.commit_all("main");
+    let mut rebased = repo.command();
+    let rebased = rebased.args(["rebase", "side"]).output().unwrap();
+    assert!(!rebased.status.success());
+    repo.write("file", "side\n");
+    repo.run(&["add", "file"]);
+    repo.run(&["rebase", "--continue"]);
+    repo.run(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
+    assert_eq!(repo.changes().in_progress, None);
+
+    repo.write("file", "edited since\n");
+    repo.run(&["add", "file"]);
+    assert_eq!(repo.changes().in_progress, None);
 }
 
 #[test]

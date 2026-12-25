@@ -8,7 +8,7 @@ A file is settled when Git's index says so. Tarkka never works that out from the
 
 Git keeps both sides of a settled file until the next merge starts, or until a rebase goes on to its next commit. That's how a settled file can be listed and reopened. The record outlives the merge commit, so on its own it means nothing.
 
-Popping a stash that conflicts leaves nothing in progress as Git sees it. Tarkka treats the conflicts as in progress while Git also has `AUTO_MERGE`, the tree it merged them into, which goes with a commit. A clean pop writes that tree too, but clears the record.
+Popping a stash that conflicts leaves nothing in progress as Git sees it. Once they're settled, Tarkka still treats them as in progress while a stash in the list has the versions Git kept and `AUTO_MERGE`, the tree Git merged, is there. That tree goes with a commit. A clean pop writes it too, but clears the record. A rebase that drops its last commit leaves both behind, so conflicts that no stash left end with the last one settled.
 
 Git doesn't record which side was picked. Tarkka remembers answers only while it runs, so a text file settled before that has Start over instead.
 

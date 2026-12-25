@@ -350,8 +350,7 @@ pub struct Replayed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settling {
     pub left_by: LeftBy,
-    /// The tree Git wrote for what it merged, which tells this from the next one to conflict. `None`
-    /// when Git wrote none, and then settling the last file ends it.
+    /// The tree Git wrote for what it merged, which tells this from the next one to conflict.
     pub merged: Option<SharedString>,
     /// Every file that conflicted, settled or not, as in [`Merging::conflicted`].
     pub conflicted: Vec<PathBuf>,
@@ -362,6 +361,7 @@ pub struct Settling {
 pub enum LeftBy {
     /// A stash that was popped or applied.
     Stash,
+    /// Settling the last file ends these.
     Unknown,
 }
 
