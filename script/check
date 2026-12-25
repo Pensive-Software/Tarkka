@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the checks CI runs and prints one line for each, then the output of any that failed.
+# Runs the checks CI runs and prints one line for each, then the output of any that failed. The
+# tests take most of the time, so they wait until everything else passes.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,7 +25,11 @@ step clippy cargo clippy --all-targets --all-features -- -D warnings
 step no-features cargo clippy --workspace -- -D warnings
 step no-mocks cargo clippy -p ui -p components --all-targets -- -D warnings
 step web cargo clippy -p tarkka --target wasm32-unknown-unknown --features demo -- -D warnings
-step test cargo test --no-fail-fast
+if [ ${#failed[@]} -eq 0 ]; then
+  step test cargo test --no-fail-fast
+else
+  echo "skipped test, until the checks above pass"
+fi
 
 # The `+` form expands an empty array to nothing, which macOS's bash 3.2 otherwise calls unbound.
 for name in ${failed[@]+"${failed[@]}"}; do

@@ -41,6 +41,7 @@ use super::{
 use crate::{
     control_notice::ControlNotice,
     editor::Mode,
+    file_icon::file_icon,
     popover::{self, Popover},
     search_field::search_field,
     shortcut::shortcut,
@@ -169,6 +170,7 @@ impl FilesPanel {
         if self.tree.inputs.as_ref() != Some(&inputs) {
             self.tree.rows = rows(&inputs.files, &inputs.open, &inputs.filter, &inputs.options);
             self.tree.inputs = Some(inputs);
+            self.tree.icons.clear();
         }
         if !self
             .tree
@@ -281,6 +283,9 @@ struct FileTree {
     /// Glides `scroll` for the wheel.
     glide: SmoothScroll,
     rows: Vec<Row>,
+    /// The icons of the files drawn since the rows were laid out, by row, so that drawing one
+    /// again doesn't look up its language again.
+    icons: HashMap<usize, FileIcon>,
     /// What `rows` came from.
     inputs: Option<TreeInputs>,
     /// Each uncommitted file's status, by its path.
@@ -298,6 +303,7 @@ impl Default for FileTree {
             glide: SmoothScroll::uniform_list(&scroll),
             scroll,
             rows: Vec::new(),
+            icons: HashMap::new(),
             inputs: None,
             statuses: HashMap::new(),
             folder_statuses: HashMap::new(),
@@ -442,8 +448,23 @@ impl FilesPanel {
             .pl(dp(7.))
     }
 
+    /// Notes the icons of the files in `range` of the list that weren't drawn since the last
+    /// layout.
+    fn look_up_icons(&mut self, range: Range<usize>, cx: &App) {
+        let FileTree { rows, icons, .. } = &mut self.tree;
+        // A new file's row puts the ones under it a place further down.
+        let first = range.start.saturating_sub(1);
+        for (index, row) in rows.iter().enumerate().take(range.end).skip(first) {
+            if matches!(row.kind, RowKind::File { .. }) {
+                (icons.entry(index))
+                    .or_insert_with(|| file_icon(&row.path, &self.worktree.projects, cx));
+            }
+        }
+    }
+
     /// Draws the tree's rows in `range`, which the list asks for only while they're on screen.
     fn tree_rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.look_up_icons(range.clone(), cx);
         let tree = &self.tree;
         let (statuses, folder_statuses) = (&tree.statuses, &tree.folder_statuses);
         let scope = self.worktree.scope();
@@ -458,13 +479,14 @@ impl FilesPanel {
         let new_file = self.new_file_at();
         range
             .filter_map(|index| {
-                let row = match new_file {
+                let at = match new_file {
                     Some((at, depth)) if index == at => {
                         return Some(self.new_file_row(index, depth, guides, cx));
                     }
-                    Some((at, _)) if index > at => tree.rows.get(index - 1)?,
-                    _ => tree.rows.get(index)?,
+                    Some((at, _)) if index > at => index - 1,
+                    _ => index,
                 };
+                let row = tree.rows.get(at)?;
                 let folder = matches!(row.kind, RowKind::Folder { .. });
                 let status = if folder {
                     folder_statuses.get(&row.path).copied()
@@ -511,8 +533,9 @@ impl FilesPanel {
                         }),
                     RowKind::File { .. } => base
                         .when(icons != FileIcons::Off, |file| {
+                            let found = tree.icons.get(&at).cloned();
                             file.disclosure_space()
-                                .leading(icon(FileIcon::file(&row.name)))
+                                .when_some(found, |file, found| file.leading(icon(found)))
                         })
                         .selected(selected == Some(row.path.as_path()))
                         .on_click(view_callback_with(

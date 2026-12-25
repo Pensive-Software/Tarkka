@@ -3,7 +3,9 @@
 
 use std::path::Path;
 
-use gpui::{App, IntoElement, ParentElement, RenderOnce, Styled, Window, div};
+use gpui::{
+    App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, Styled, Window, div,
+};
 use theme::{ActiveTheme, ColorRole, dp};
 
 use crate::{Icon, IconName, ListRow};
@@ -17,9 +19,10 @@ pub struct FileIcon {
 }
 
 impl FileIcon {
-    /// The icon for the file called `name`, in its kind's color.
-    pub fn file(name: &str) -> Self {
-        let (icon, color) = for_file(name);
+    /// The icon for the file called `name`, which is highlighted as `language`, in its kind's
+    /// color.
+    pub fn file(name: &str, language: &str) -> Self {
+        let (icon, color) = for_file(name, language);
         Self {
             icon,
             color,
@@ -54,9 +57,9 @@ impl FileIcon {
     }
 }
 
-/// The icon for the file called `name`, and its kind's color. The colors borrow syntax roles until
-/// themes have roles of their own for icons.
-fn for_file(name: &str) -> (IconName, ColorRole) {
+/// The icon for the file called `name` in `language`, and its kind's color. The colors borrow
+/// syntax roles until themes have roles of their own for icons.
+fn for_file(name: &str, language: &str) -> (IconName, ColorRole) {
     let name = name.to_lowercase();
     if name.starts_with("license") {
         return (IconName::ScrollText, |colors| colors.text_faint);
@@ -69,29 +72,40 @@ fn for_file(name: &str) -> (IconName, ColorRole) {
         .and_then(|extension| extension.to_str())
         .unwrap_or_default();
     match extension {
-        "rs" => (IconName::Rust, |colors| colors.syntax.number),
+        "lock" => return (IconName::FileLock, |colors| colors.text_faint),
+        // It's highlighted as XML, but it's a picture to whoever is looking for it.
+        "svg" => return for_kind(extension),
+        _ => {}
+    }
+    match language {
+        "rust" => (IconName::Rust, |colors| colors.syntax.number),
         "toml" => (IconName::Toml, |colors| colors.syntax.keyword),
-        "md" | "markdown" | "mdx" => (IconName::Markdown, |colors| colors.syntax.function),
-        "json" | "jsonc" | "json5" => (IconName::Json, |colors| colors.syntax.r#type),
-        "ts" | "tsx" | "mts" | "cts" => (IconName::TypeScript, |colors| colors.syntax.function),
-        "js" | "jsx" | "mjs" | "cjs" => (IconName::JavaScript, |colors| colors.syntax.r#type),
-        "py" | "pyi" => (IconName::Python, |colors| colors.syntax.keyword),
+        "markdown" => (IconName::Markdown, |colors| colors.syntax.function),
+        "json" => (IconName::Json, |colors| colors.syntax.r#type),
+        "typescript" | "tsx" => (IconName::TypeScript, |colors| colors.syntax.function),
+        "javascript" => (IconName::JavaScript, |colors| colors.syntax.r#type),
+        "python" => (IconName::Python, |colors| colors.syntax.keyword),
         "go" => (IconName::Go, |colors| colors.syntax.operator),
-        "c" | "h" | "cc" | "cpp" | "hpp" | "cs" | "java" | "kt" | "swift" | "rb" | "php"
-        | "lua" | "zig" | "wgsl" | "glsl" | "css" | "scss" | "html" | "vue" | "svelte" | "sql" => {
-            (IconName::FileCode, |colors| colors.syntax.number)
-        }
-        "sh" | "bash" | "zsh" | "fish" | "ps1" => {
+        "bash" | "batch" | "fish" | "powershell" | "zsh" => {
             (IconName::FileTerminal, |colors| colors.syntax.string)
         }
-        "yaml" | "yml" | "ini" | "cfg" | "conf" => {
-            (IconName::FileCog, |colors| colors.syntax.keyword)
-        }
+        "ini" | "yaml" => (IconName::FileCog, |colors| colors.syntax.keyword),
+        // A file in no language `language` knows is plain text to it.
+        "text" => for_kind(extension),
+        _ => (IconName::FileCode, |colors| colors.syntax.number),
+    }
+}
+
+/// The icon for a file that isn't in a language, by its extension.
+fn for_kind(extension: &str) -> (IconName, ColorRole) {
+    match extension {
+        "json5" => (IconName::Json, |colors| colors.syntax.r#type),
+        "pyi" => (IconName::Python, |colors| colors.syntax.keyword),
+        "wgsl" => (IconName::FileCode, |colors| colors.syntax.number),
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" => {
             (IconName::FileImage, |colors| colors.syntax.operator)
         }
         "txt" => (IconName::FileText, |colors| colors.syntax.function),
-        "lock" => (IconName::FileLock, |colors| colors.text_faint),
         _ => (IconName::File, |colors| colors.text_faint),
     }
 }
@@ -112,7 +126,9 @@ impl RenderOnce for FileIcon {
         } else {
             size
         };
+        let icon = self.icon;
         div()
+            .debug_selector(move || format!("file-icon:{icon:?}"))
             .flex()
             .flex_none()
             .items_center()
@@ -121,6 +137,9 @@ impl RenderOnce for FileIcon {
             .child(Icon::new(self.icon).exact_size(drawn).color(color))
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(feature = "mocks")]
 mod mocks;
