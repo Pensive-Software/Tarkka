@@ -36,11 +36,7 @@ pub(crate) fn worktrees(output: &[u8]) -> Vec<ListedWorktree> {
             continue;
         };
         if let Some(head) = field.strip_prefix(b"HEAD ") {
-            // An unborn branch reports a HEAD of all zeros.
-            worktree.head = head
-                .iter()
-                .any(|&byte| byte != b'0')
-                .then(|| String::from_utf8_lossy(head).into_owned());
+            worktree.head = real_id(head).map(|id| String::from_utf8_lossy(id).into_owned());
         } else if let Some(branch) = field.strip_prefix(b"branch refs/heads/") {
             worktree.branch = Some(String::from_utf8_lossy(branch).into_owned());
         } else if field == b"bare" || field.starts_with(b"prunable") {
@@ -48,6 +44,12 @@ pub(crate) fn worktrees(output: &[u8]) -> Vec<ListedWorktree> {
         }
     }
     worktrees
+}
+
+/// `None` for the all zeros Git prints as the id of nothing, such as a file that was deleted or the
+/// HEAD of a branch with no commits.
+fn real_id(id: &[u8]) -> Option<&[u8]> {
+    id.iter().any(|&byte| byte != b'0').then_some(id)
 }
 
 pub(crate) const BRANCHES: &[&str] = &[
@@ -336,8 +338,8 @@ struct Raw<'a> {
     path: &'a [u8],
     renamed_from: Option<PathBuf>,
     letter: u8,
-    /// The contents it leaves the file with, all zeros for one it deletes.
-    id: &'a [u8],
+    /// The contents it leaves the file with, unless it deletes it.
+    id: Option<&'a [u8]>,
 }
 
 /// The `--raw` entry that starts with `field`: `:modes ids STATUS` then its path, or for a rename
@@ -345,7 +347,7 @@ struct Raw<'a> {
 fn raw<'a>(field: &'a [u8], fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Raw<'a>> {
     let mut parts = field.strip_prefix(b":")?.rsplit(|&byte| byte == b' ');
     let letter = *parts.next()?.first()?;
-    let id = parts.next()?;
+    let id = real_id(parts.next()?);
     let from = match letter {
         b'R' | b'C' => fields.next().map(path_from),
         _ => None,
@@ -363,8 +365,8 @@ pub(crate) const DIFFERENCES: &[&str] = &["diff-tree", "-r", "-z", "-M", "--raw"
 pub(crate) struct Difference {
     pub path: PathBuf,
     pub renamed_from: Option<PathBuf>,
-    /// Its contents, all zeros when it's deleted.
-    pub id: String,
+    /// Its contents, unless it's deleted.
+    pub id: Option<String>,
 }
 
 pub(crate) fn differences(output: &[u8]) -> Vec<Difference> {
@@ -374,7 +376,7 @@ pub(crate) fn differences(output: &[u8]) -> Vec<Difference> {
         differences.extend(raw(field, &mut fields).map(|raw| Difference {
             path: path_from(raw.path),
             renamed_from: raw.renamed_from,
-            id: String::from_utf8_lossy(raw.id).into_owned(),
+            id: raw.id.map(|id| String::from_utf8_lossy(id).into_owned()),
         }));
     }
     differences
