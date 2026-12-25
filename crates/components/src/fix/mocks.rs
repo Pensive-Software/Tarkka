@@ -4,7 +4,7 @@ use super::Fix;
 use crate::{NoticeList, NoticeRow, Tag, Toast, Tone};
 
 const TITLE: &str = "Git 2.34.1 is too old";
-const DETAIL: &str = "Tarkka needs Git 2.36 or newer, and /usr/bin/git is 2.34.1.";
+const DETAIL: &str = "Tarkka needs Git 2.37 or newer, and /usr/bin/git is 2.34.1.";
 
 fn fixes() -> [Fix; 3] {
     [

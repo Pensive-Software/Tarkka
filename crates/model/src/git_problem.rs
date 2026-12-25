@@ -13,9 +13,9 @@ pub struct GitVersion {
 }
 
 impl GitVersion {
-    /// The oldest Git with every command and flag the git backend runs. The newest of them,
-    /// `git worktree list -z` and `git ls-tree --format`, arrived in 2.36.
-    pub const MINIMUM: Self = Self::new(2, 36, 0);
+    /// The oldest Git with everything the git backend relies on. The newest of it arrived in 2.37:
+    /// a stash popped with conflicts leaves `AUTO_MERGE`, as a merge does, until they're committed.
+    pub const MINIMUM: Self = Self::new(2, 37, 0);
 
     pub const fn new(major: u32, minor: u32, patch: u32) -> Self {
         Self {
