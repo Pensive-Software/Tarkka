@@ -1,7 +1,7 @@
 //! What the title bar says while the conflict screen shows: the way back to the project, what's
 //! being merged into what, and Abort.
 
-use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName};
+use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName, fade_cut};
 use gpui::{Context, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
@@ -48,6 +48,7 @@ impl ConflictScreen {
             .children(keys);
         let merging = places(&self.worktree, cx).map(|[ours, theirs]| {
             div()
+                .relative()
                 .flex()
                 .flex_none()
                 .items_center()
@@ -61,6 +62,7 @@ impl ConflictScreen {
                 .child(named(theirs))
                 .child("into")
                 .child(named(ours))
+                .child(fade_cut(|colors| colors.surface_panel, cx))
         });
         div()
             .flex()

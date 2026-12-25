@@ -12,6 +12,7 @@ use theme::{ActiveTheme, HAIRLINE, Typeset, dp};
 use crate::{
     Animate, Answer, AnswerButtons, ConflictEdge, DiffRow, LineKind, SideName,
     conflict_row::{answer_bar, current_mark},
+    fade_cut,
     transition::transition,
 };
 
@@ -103,7 +104,16 @@ impl RenderOnce for PaneHeads {
                 .pl_3()
                 .overflow_hidden()
                 .border_color(colors.border_subtle)
-                .child(name)
+                .child(
+                    div().flex().min_w_0().overflow_hidden().child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .child(name)
+                            .child(fade_cut(|colors| colors.surface_app, cx)),
+                    ),
+                )
         };
         div()
             .flex()

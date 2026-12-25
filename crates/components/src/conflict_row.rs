@@ -11,6 +11,7 @@ use crate::{
     Animate, Answer,
     answer_buttons::{TURN, answer_fill, answer_hue},
     diff::{edge_bar, number_column},
+    fade_cut,
     transition::{mix, transition},
 };
 
@@ -115,13 +116,29 @@ impl RenderOnce for SideLabel {
             Some(Answer::Accepted) => |colors| colors.diff_added,
             Some(Answer::Dismissed) => |colors| colors.text_disabled,
         });
+        let fill: ColorRole = match answer {
+            None => |colors| answer_fill(None, colors),
+            Some(Answer::Accepted) => |colors| answer_fill(Some(Answer::Accepted), colors),
+            Some(Answer::Dismissed) => |colors| answer_fill(Some(Answer::Dismissed), colors),
+        };
+        // The bar's fill is see-through, so a name too long for it fades into what's under it and
+        // then into the fill.
+        let name = div().flex().min_w_0().overflow_hidden().child(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .child(name)
+                .child(fade_cut(|colors| colors.surface_app, cx))
+                .child(fade_cut(fill, cx)),
+        );
         let bar = answer_bar(answer, cx)
             .flex_1()
             .min_w_0()
             .overflow_hidden()
             .pl_3()
-            .child(div().mr(dp(6.)).child(name))
-            .children(self.trailing);
+            .child(name.mr(dp(6.)))
+            .children((self.trailing).map(|trailing| div().flex_none().child(trailing)));
         div()
             .flex()
             .w_full()

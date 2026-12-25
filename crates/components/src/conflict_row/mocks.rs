@@ -95,6 +95,26 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     )],
                 )
                 .section(
+                    "A name too long for the bar",
+                    [(
+                        "Faded, so the arrows stay in reach",
+                        div()
+                            .w(dp(320.))
+                            .child(
+                                SideLabel::new(
+                                    "Theirs",
+                                    "feat/minimum-size-for-every-density",
+                                    ConflictEdge::new("long", None),
+                                )
+                                .trailing(AnswerButtons::new(
+                                    "long-answer",
+                                    IconName::ChevronsLeft,
+                                )),
+                            )
+                            .into_any_element(),
+                    )],
+                )
+                .section(
                     "Once a side has its answer",
                     [
                         ("Ours accepted", conflict([accepted, None], false)),
@@ -106,6 +126,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 1120.),
+        .size(800., 1240.),
     ]
 }

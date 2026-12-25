@@ -117,7 +117,7 @@ impl ConflictScreen {
             .border_b_1()
             .border_color(colors.border_subtle)
             .typeset(density.small)
-            .child(Breadcrumb::new(crumbs))
+            .child(Breadcrumb::new(crumbs).fade_start(|colors| colors.surface_app))
             .children(state)
             .children(start_over)
             .children(resolve)
