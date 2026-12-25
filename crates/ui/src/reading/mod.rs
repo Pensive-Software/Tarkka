@@ -47,7 +47,6 @@ use model::{Document, Projects, ReviewThread, Source, SyntaxViewport, list_order
 use theme::ActiveTheme;
 
 use self::{
-    cards::CardHeights,
     comments::{CommentId, Comments},
     comments_list::CommentsList,
     dropped::Dropped,
@@ -177,8 +176,6 @@ pub(crate) struct ReadingView {
     put_away: Option<FocusHandle>,
     /// Set when `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
-    /// Where to scroll once the page is laid out.
-    pending: Option<Pixels>,
     /// The file to go to once it's on the page and laid out.
     wanted: Option<Wanted>,
     /// The row to keep at the top and how far past it the page is, once a file above it has other
@@ -192,7 +189,6 @@ pub(crate) struct ReadingView {
     find: Entity<TextInput>,
     keys_open: bool,
     comments: Comments,
-    card_heights: CardHeights,
     comment_list: CommentsList,
     /// A comment would go on these lines.
     pick: Option<Pick>,
@@ -230,8 +226,6 @@ impl ReadingView {
             }
             comments.add_thread(file, thread);
         }
-        let lines = Lines::new(files.iter().map(|file| &file.body), comments.rows());
-        comments.put_in_order(&lines);
         let find = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Find a file", cx);
@@ -252,7 +246,7 @@ impl ReadingView {
             listed_beside: false,
             list: FilesList::new(paths, cx),
             files,
-            lines,
+            lines: Lines::default(),
             geometry: Geometry::default(),
             measured: None,
             bounds: Rc::default(),
@@ -260,7 +254,6 @@ impl ReadingView {
             following: false,
             put_away: None,
             pinned: true,
-            pending: None,
             wanted: None,
             held: None,
             scroll: SmoothScroll::new(),
@@ -270,7 +263,6 @@ impl ReadingView {
             find,
             keys_open: false,
             comments,
-            card_heights: CardHeights::default(),
             comment_list: CommentsList::default(),
             pick: None,
             picked_by: PickedBy::default(),
@@ -280,6 +272,7 @@ impl ReadingView {
             focus_handle: cx.focus_handle(),
             _find: typed,
         };
+        view.lay_out();
         view.pick_change(0);
         view
     }
@@ -387,11 +380,8 @@ impl Render for ReadingView {
         self.measure_writing(window, cx);
         self.measure(window, cx);
         if self.scroll_ready() {
-            if let Some(scroll) = self.pending.take() {
-                self.scroll.jump_to(-scroll);
-            }
             self.go_to_wanted(window, cx);
-        } else if self.measured.is_some() && (self.pending.is_some() || self.wanted.is_some()) {
+        } else if self.measured.is_some() && self.wanted.is_some() {
             draw_again(window);
         }
         self.track(window, cx);
