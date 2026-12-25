@@ -14,8 +14,10 @@ use theme::{Dp, dp};
 
 use super::ChangesPanel;
 use crate::{
-    PANEL, mock_window,
-    project::{Control, StashVerb, file_layout::FileLayout, mocks::at, rail::NARROWEST},
+    PANEL,
+    changed_files::FileLayout,
+    mock_window,
+    project::{Control, StashVerb, mocks::at, rail::NARROWEST},
 };
 
 /// Git's refusal of a push the remote is ahead of.

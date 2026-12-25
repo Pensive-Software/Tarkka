@@ -1,4 +1,5 @@
-//! The changed files as a tree of folders, in the order they're read.
+//! The rows changed files are listed in, flat or as a tree of folders, in the order they're read,
+//! and which of the folders are open.
 
 use std::{
     collections::HashMap,
@@ -6,19 +7,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use gpui::SharedString;
+
+use super::FileLayout;
 use crate::tree::{self, Entry as TreeEntry, Open, Shape};
 
 /// A folder holding this share of the files is left out of the paths under it.
 const NEARLY_ALL: f32 = 0.8;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Entry {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Entry {
     Folder(Folder),
-    File { index: usize, depth: usize },
+    File {
+        index: usize,
+        depth: usize,
+        /// The folder to say after its name, when a flat list has another file by that name.
+        place: Option<SharedString>,
+    },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Folder {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Folder {
     /// Its whole path, which is empty for the files in no folder.
     pub path: PathBuf,
     /// The part of the path that isn't left out or said by the folder above it.
@@ -45,10 +54,10 @@ impl Entry {
 }
 
 /// Folders the user opened or closed, which stay so until reading gets to them or leaves them.
-pub(super) type Toggled = HashMap<PathBuf, bool>;
+pub(crate) type Toggled = HashMap<PathBuf, bool>;
 
 /// The deepest folder that holds nearly all of `paths`.
-fn shared_folder(paths: &[PathBuf]) -> PathBuf {
+fn shared_folder(paths: &[&Path]) -> PathBuf {
     let mut shared = PathBuf::new();
     loop {
         let mut counts: HashMap<PathBuf, usize> = HashMap::new();
@@ -78,15 +87,52 @@ enum Group {
     Under(PathBuf),
 }
 
-/// `paths`, in [`model::list_order`], as a tree with every folder in it.
-pub(super) fn entries(paths: &[PathBuf]) -> Vec<Entry> {
-    let shared = shared_folder(paths);
+/// Every row for `paths`, which are in [`model::list_order`], with all the folders open.
+pub(crate) fn entries<'a>(
+    layout: FileLayout,
+    paths: impl IntoIterator<Item = &'a Path>,
+) -> Vec<Entry> {
+    let paths: Vec<_> = paths.into_iter().collect();
+    let shared = shared_folder(&paths);
+    match layout {
+        FileLayout::Flat => flat(&paths, &shared),
+        FileLayout::Tree => folders(&paths, &shared),
+    }
+}
+
+fn flat(paths: &[&Path], shared: &Path) -> Vec<Entry> {
+    let mut named: HashMap<_, usize> = HashMap::new();
+    for path in paths {
+        *named.entry(path.file_name()).or_default() += 1;
+    }
+    let file = |(index, path): (usize, &&Path)| Entry::File {
+        index,
+        depth: 0,
+        place: (named[&path.file_name()] > 1)
+            .then(|| place(path, shared))
+            .flatten(),
+    };
+    paths.iter().enumerate().map(file).collect()
+}
+
+/// The folder `path` is in, without the `shared` one unless it's right in that. `None` at the top.
+fn place(path: &Path, shared: &Path) -> Option<SharedString> {
+    let folder = path.parent()?;
+    let folder = match folder.strip_prefix(shared) {
+        Ok(under) if under == Path::new("") => Path::new(folder.file_name()?),
+        Ok(under) => under,
+        Err(_) => folder,
+    };
+    Some(folder.to_string_lossy().into_owned().into())
+}
+
+fn folders(paths: &[&Path], shared: &Path) -> Vec<Entry> {
     let group = |path: &Path| {
         let parent = path.parent().unwrap_or(Path::new(""));
         if parent == Path::new("") || parent == shared {
             Group::Beside(parent.into())
-        } else if path.starts_with(&shared) {
-            Group::Under(shared.clone())
+        } else if path.starts_with(shared) {
+            Group::Under(shared.into())
         } else {
             Group::Under(PathBuf::new())
         }
@@ -95,7 +141,7 @@ pub(super) fn entries(paths: &[PathBuf]) -> Vec<Entry> {
     let mut start = 0;
     for run in paths.chunk_by(|a, b| group(a) == group(b)) {
         let files = start..start + run.len();
-        match group(&run[0]) {
+        match group(run[0]) {
             Group::Beside(folder) => {
                 let name = match folder.to_string_lossy() {
                     name if name.is_empty() => "Top level".into(),
@@ -107,7 +153,11 @@ pub(super) fn entries(paths: &[PathBuf]) -> Vec<Entry> {
                     depth: 0,
                     files: files.clone(),
                 }));
-                entries.extend(files.clone().map(|index| Entry::File { index, depth: 1 }));
+                entries.extend(files.clone().map(|index| Entry::File {
+                    index,
+                    depth: 1,
+                    place: None,
+                }));
             }
             Group::Under(left_out) => entries.extend(tree(run, &left_out, start)),
         }
@@ -117,7 +167,7 @@ pub(super) fn entries(paths: &[PathBuf]) -> Vec<Entry> {
 }
 
 /// `paths` as a tree without the folder `left_out` at their start. The first is file `start`.
-fn tree(paths: &[PathBuf], left_out: &Path, start: usize) -> Vec<Entry> {
+fn tree(paths: &[&Path], left_out: &Path, start: usize) -> Vec<Entry> {
     let shape = Shape {
         open: Open::All,
         fold: true,
@@ -154,6 +204,7 @@ fn tree(paths: &[PathBuf], left_out: &Path, start: usize) -> Vec<Entry> {
                 entries.push(Entry::File {
                     index,
                     depth: row.depth,
+                    place: None,
                 });
             }
         }
@@ -161,21 +212,33 @@ fn tree(paths: &[PathBuf], left_out: &Path, start: usize) -> Vec<Entry> {
     entries
 }
 
-/// Whether `folder` shows open while file `reading` is being read: only the folders down to it do.
-pub(super) fn is_open(folder: &Folder, reading: usize, toggled: &Toggled) -> bool {
-    let toggled = toggled.get(&folder.path).copied();
-    toggled.unwrap_or_else(|| folder.files.contains(&reading))
+impl Folder {
+    pub fn holds(&self, file: Option<usize>) -> bool {
+        file.is_some_and(|file| self.files.contains(&file))
+    }
+
+    /// Whether it shows open while file `reading` is being read: only the folders down to it do.
+    pub fn is_open(&self, reading: Option<usize>, toggled: &Toggled) -> bool {
+        let toggled = toggled.get(&self.path).copied();
+        toggled.unwrap_or_else(|| self.holds(reading))
+    }
 }
 
 /// Lets go of what the user did to the folders that reading goes into or out of, from file `from`
-/// to `to`, so they open and close by themselves again.
-pub(super) fn moved(entries: &[Entry], from: usize, to: usize, toggled: &mut Toggled) {
+/// to `to`, so they open and close by themselves again. Either is `None` for a file that isn't in
+/// this list.
+pub(crate) fn moved(
+    entries: &[Entry],
+    from: Option<usize>,
+    to: Option<usize>,
+    toggled: &mut Toggled,
+) {
     if toggled.is_empty() {
         return;
     }
     for entry in entries {
         if let Entry::Folder(folder) = entry
-            && folder.files.contains(&from) != folder.files.contains(&to)
+            && folder.holds(from) != folder.holds(to)
         {
             toggled.remove(&folder.path);
         }
@@ -183,7 +246,7 @@ pub(super) fn moved(entries: &[Entry], from: usize, to: usize, toggled: &mut Tog
 }
 
 /// The entries that show, by their places: every one whose folders are all open.
-pub(super) fn shown(entries: &[Entry], is_open: impl Fn(&Folder) -> bool) -> Vec<usize> {
+pub(crate) fn shown(entries: &[Entry], is_open: impl Fn(&Folder) -> bool) -> Vec<usize> {
     let mut shown = Vec::new();
     let mut index = 0;
     while let Some(entry) = entries.get(index) {

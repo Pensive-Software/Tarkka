@@ -7,7 +7,6 @@ mod changes_panel;
 mod closed_terminals;
 mod conflict_screen;
 mod discard;
-pub(crate) mod file_layout;
 pub(crate) mod files_options;
 mod files_panel;
 mod main_view;

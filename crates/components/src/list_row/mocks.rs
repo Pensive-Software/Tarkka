@@ -85,6 +85,49 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     )],
                 )
                 .section(
+                    "In a narrow sidebar",
+                    [
+                        (
+                            "Levels step in by less",
+                            column(vec![
+                                ListRow::new("p", "ui/src")
+                                    .narrow()
+                                    .disclosure(true)
+                                    .muted(),
+                                ListRow::new("q", "project")
+                                    .narrow()
+                                    .depth(1)
+                                    .disclosure(true)
+                                    .muted(),
+                                file("r", "header.rs", RingFill::Checked)
+                                    .narrow()
+                                    .depth(2)
+                                    .muted(),
+                                file("s", "mod.rs", RingFill::Half)
+                                    .narrow()
+                                    .depth(2)
+                                    .selected(true),
+                                ListRow::new("t", "reading")
+                                    .narrow()
+                                    .depth(1)
+                                    .disclosure(false)
+                                    .muted(),
+                            ]),
+                        ),
+                        (
+                            "With the folder each is in",
+                            column(vec![
+                                file("u", "mod.rs", RingFill::Empty).detail("project"),
+                                file("v", "mod.rs", RingFill::Half)
+                                    .detail("reading")
+                                    .selected(true),
+                                file("w", "mod.rs", RingFill::Empty)
+                                    .detail("project/changes_panel/timeline"),
+                            ]),
+                        ),
+                    ],
+                )
+                .section(
                     "A project's tree",
                     [
                         ("Status as color, a letter on Cargo.lock", column(tree())),
@@ -139,6 +182,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 1440.),
+        .size(960., 1720.),
     ]
 }

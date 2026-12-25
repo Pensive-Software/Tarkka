@@ -2,11 +2,15 @@ use model::list_order;
 
 use super::*;
 
+fn tree_of(paths: &[PathBuf]) -> Vec<Entry> {
+    entries(FileLayout::Tree, paths.iter().map(PathBuf::as_path))
+}
+
 /// `paths` sorted, as the list draws them with every folder open.
 fn drawn(paths: &[&str]) -> Vec<String> {
     let mut paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     paths.sort_by_cached_key(|path| list_order(path));
-    entries(&paths)
+    tree_of(&paths)
         .iter()
         .map(|entry| {
             let indent = "  ".repeat(entry.depth());
@@ -88,7 +92,7 @@ fn a_closed_folder_hides_what_is_in_it() {
         .into();
     let mut paths = paths;
     paths.sort_by_cached_key(|path| list_order(path));
-    let entries = entries(&paths);
+    let entries = tree_of(&paths);
     let shown = shown(&entries, |folder| folder.path != Path::new("a"));
     let names: Vec<_> = shown
         .into_iter()
@@ -107,15 +111,15 @@ fn only_the_folders_down_to_the_file_being_read_are_open() {
         .into();
     let mut paths = paths;
     paths.sort_by_cached_key(|path| list_order(path));
-    let entries = entries(&paths);
-    let file = |name: &str| paths.iter().position(|path| path.ends_with(name)).unwrap();
+    let entries = tree_of(&paths);
+    let file = |name: &str| paths.iter().position(|path| path.ends_with(name));
     let open = |reading: &str, toggled: &Toggled| -> Vec<String> {
         let folders = entries.iter().filter_map(|entry| match entry {
             Entry::Folder(folder) => Some(folder),
             Entry::File { .. } => None,
         });
         folders
-            .filter(|folder| is_open(folder, file(reading), toggled))
+            .filter(|folder| folder.is_open(file(reading), toggled))
             .map(|folder| folder.name.clone())
             .collect()
     };
