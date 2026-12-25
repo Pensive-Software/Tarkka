@@ -161,6 +161,27 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             |window, cx| on_screen(".wezterm.lua", |_, _, _| {}, window, cx),
         )
         .size(900., 700.),
+        // A picture has no lines to take, so one side's stays whole.
+        mock_window::mock("conflict_screen", "picture", |window, cx| {
+            on_icon(|_, _| {}, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "picture_taken", |window, cx| {
+            on_icon(|_, _| {}, take_theirs, window, cx)
+        }),
+        // Someone made their own out of the two, which Mark resolved keeps.
+        mock_window::mock("conflict_screen", "picture_of_their_own", |window, cx| {
+            let own = |git: &FakeGit, root: &Path| {
+                let icon = fixtures::icon();
+                let own = icon.base.bytes().expect("it's a picture");
+                git.write_file(root, &icon.path, own)
+                    .expect("it's a sample");
+            };
+            on_icon(own, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "narrow_picture", |window, cx| {
+            on_icon(|_, _| {}, take_theirs, window, cx)
+        })
+        .size(720., 800.),
         // Every file settled, so the last step commits the merge.
         mock_window::mock("conflict_screen", "ready_to_commit", |window, cx| {
             on_screen(
@@ -210,6 +231,22 @@ fn after_outside(
 ) -> AnyView {
     let projects = fixtures::merging_projects_after(outside, cx);
     screen_of(projects, path, |_, _, _| {}, window, cx)
+}
+
+/// The screen on the picture a merge stopped on, after another program has done `outside`.
+fn on_icon(
+    outside: fn(&FakeGit, &Path),
+    then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let projects = fixtures::merging_icon_projects(outside, cx);
+    screen_of(projects, "icon.png", then, window, cx)
+}
+
+fn take_theirs(screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<ConflictScreen>) {
+    let accepted = Some(Answer::Accepted);
+    screen.answer_binary(Path::new("icon.png"), ConflictSide::Theirs, accepted, cx);
 }
 
 fn screen_of(

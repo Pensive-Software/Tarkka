@@ -126,7 +126,7 @@ async fn three_panes_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut Vi
     let sides = read.await.unwrap();
     editor.update(cx, |editor, cx| {
         editor.set_conflicted(true, cx);
-        editor.set_conflict_sides(sides, cx);
+        editor.set_conflict_sides(sides.documents(), cx);
     });
     cx.run_until_parked();
     assert!(editor.read_with(cx, |editor, _| editor.shows_panes()));

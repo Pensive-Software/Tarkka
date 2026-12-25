@@ -1,6 +1,7 @@
 //! Application state, and the traits that I/O backends implement for it.
 
 mod backend;
+mod binary_conflict;
 mod changes;
 mod claims;
 mod clock;
@@ -35,6 +36,7 @@ mod unmerged;
 mod worktree_files;
 
 pub use backend::{Backend, Failure};
+pub use binary_conflict::BinaryConflict;
 pub use changes::{
     Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Merging, Rebasing, Source,
     Staging, Stash, Symbol, SymbolKind, Upstream, git_order, short_sha,
@@ -68,8 +70,8 @@ pub use notice::{Detail, Fix, FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
-    Amended, Branch, ConflictDocuments, Discarded, Finished, GitWork, Head, Opened, Opening,
-    Operation, PROJECT_THEMES, Project, ProjectId, Projects, ProjectsEvent, RemoteBranch,
+    Amended, Branch, ConflictDocuments, ConflictedFile, Discarded, Finished, GitWork, Head, Opened,
+    Opening, Operation, PROJECT_THEMES, Project, ProjectId, Projects, ProjectsEvent, RemoteBranch,
     ServerChoices, Tracking, Trust, TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree,
     WorktreeState, skipped_conflicted, stash_conflicted,
 };

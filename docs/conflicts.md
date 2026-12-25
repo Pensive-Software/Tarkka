@@ -22,6 +22,7 @@ That record outlives the merge commit, so it only means something while a merge 
 - **The last answer settles its file.** Tarkka saves the file, then stages it. Taking an answer back makes the file conflicted in Git again, with the conflict as Git left it. Cmd Z takes back the last answer, whichever file it's in.
 - **A file one side deleted is one conflict over all of it.** Accepting a side dismisses the other, since the file is either kept or deleted. Accepting the side that deleted it deletes the file, and taking that back restores it with the text it had.
 - **A narrow window stacks the sides.** Without room for three panes, ours goes over theirs in the file itself, with the same arrows. The empty line to type on is over both. A file one side deleted looks the same, and says so in place of that side's lines.
+- **A file that isn't text is one conflict too.** A picture shows as itself on each side, and any other file as its size. Only one side can stay, so accepting one dismisses the other and writes the file as that side has it. A file put there in place of either shows in the result, where Mark resolved keeps it, and Cmd Z brings it back after an answer went over it.
 - **Your own text goes over the conflict.** The result of an unanswered conflict has an empty line to type on. What's typed there is kept in the file right over the conflict's markers, and answers neither side. It stays when the conflict is settled, over whatever was accepted, so dismissing both sides leaves only that text. The editor remembers which lines those are. After a restart they're plain lines over the conflict, and still in the file.
 - **Nothing moves on by itself.** The next step gets a green border once its file is settled, and waits to be taken. Space takes it and Shift Space goes back.
 - **A step finishes its file before it leaves it.** From an answered conflict it goes to one left in the same file, even one above. A conflict that isn't answered can be skipped, and comes round again.
@@ -38,7 +39,7 @@ Tarkka only keeps answers while it runs, and other programs settle files too. St
 
 - **Put right in another program.** The file has no conflict left and Git still waits. Mark resolved settles it as it is.
 - **Markers left behind.** They turn amber, count as stops for the steps, and keep the file from settling itself. Once they're deleted, Mark resolved shows. A lone `=======` isn't counted, since Markdown underlines headings with it.
-- **Settled earlier.** Git remembers that the file had a conflict and not which side was picked. A file one side deleted does say: it's there or it isn't, so its arrows show that answer.
+- **Settled earlier.** Git remembers that the file had a conflict and not which side was picked. A file one side deleted does say: it's there or it isn't, so its arrows show that answer. So does one that isn't text, which is the same as the side it came from.
 - **Gone from the disk.** The file might have been deleted by mistake, so the screen says so and settles nothing. Delete it makes that the merge's answer.
 
 Rebases, stashes and cherry-picks still settle their conflicts in the editor.

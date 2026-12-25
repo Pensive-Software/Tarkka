@@ -12,8 +12,8 @@ use gpui::{AppContext as _, Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
-    Changes, Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts,
-    Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
+    Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
+    Prompts, Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -150,14 +150,31 @@ impl Projects {
         );
     }
 
+    /// Settles the conflicted file at `path` by taking all of it from `side`, over what's on disk.
+    pub fn take_side(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        side: ConflictSide,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = path.to_path_buf();
+        self.write_index(
+            worktree,
+            format!("Couldn't settle {}", path.display()),
+            |changes| changes.set_staged_paths(&[path.to_path_buf()], true),
+            move |git, worktree, trust| git.take_side(worktree, trust, &taken, side),
+            cx,
+        );
+    }
+
     /// Makes the file at `path` conflicted again after it was settled, in a merge that's left to
-    /// finish. Its text stays as it is, or comes back as `deleted` for one that
-    /// [`Self::resolve_by_deleting`] settled.
+    /// finish. It stays as it is on disk, or goes back to what it `had` before it was settled.
     pub fn reopen_conflict(
         &mut self,
         worktree: &Path,
         path: &Path,
-        deleted: Option<String>,
+        had: Option<Version>,
         cx: &mut Context<Self>,
     ) {
         let reopened = path.to_path_buf();
@@ -168,11 +185,11 @@ impl Projects {
             move |git, worktree, trust| {
                 git.reopen_conflict(worktree, trust, &reopened)?;
                 // Git brings back its own copy, without edits no commit has.
-                match deleted {
-                    Some(text)
-                        if git.read_file(worktree, &reopened)? != Version::Text(text.clone()) =>
+                match had.as_ref().and_then(Version::bytes) {
+                    Some(contents)
+                        if git.read_file(worktree, &reopened)?.bytes() != Some(contents) =>
                     {
-                        git.write_file(worktree, &reopened, text.as_bytes())
+                        git.write_file(worktree, &reopened, contents)
                     }
                     _ => Ok(()),
                 }

@@ -197,7 +197,7 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
                 let sides = read.await.expect("the sample is conflicted");
                 drop(projects);
                 editor.update(cx, |editor, cx| {
-                    editor.set_conflict_sides(sides, cx);
+                    editor.set_conflict_sides(sides.documents(), cx);
                     for &(side, answer) in answers {
                         editor.answer(0, side, Some(answer), cx);
                     }

@@ -40,7 +40,7 @@ pub(crate) struct Settled {
 }
 
 /// The side across from `side`.
-pub(super) fn other(side: ConflictSide) -> ConflictSide {
+pub(crate) fn other(side: ConflictSide) -> ConflictSide {
     match side {
         ConflictSide::Ours => ConflictSide::Theirs,
         _ => ConflictSide::Ours,

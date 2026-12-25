@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, Window};
-use model::{ConflictSide, Document};
+use model::{ConflictSide, Document, Version};
 
 use super::{ConflictScreen, TakeBack, starting_over::Before, stops::Stop};
 use crate::editor::{ConflictAnswered, ConflictsSettled, Editor};
@@ -42,6 +42,13 @@ impl ConflictScreen {
             let Some(file) = self.files.iter().position(|file| file.path == path) else {
                 continue;
             };
+            if self.files[file].binary.is_some() {
+                if self.files[file].is_settled(&self.worktree, cx) {
+                    self.go_to(Stop { file, conflict }, cx);
+                    return self.answer_binary(&path, side, None, cx);
+                }
+                continue;
+            }
             let editor = self.files[file].editor.clone();
             if editor.read(cx).has_answer(conflict, side) {
                 self.go_to(Stop { file, conflict }, cx);
@@ -95,10 +102,10 @@ impl ConflictScreen {
         if done {
             return self.settle(path, cx);
         }
-        let deleted = file.deleted.take();
+        let had = file.deleted.take().map(Version::Text);
         let worktree = self.worktree.path.clone();
         self.worktree.projects.update(cx, |projects, cx| {
-            projects.reopen_conflict(&worktree, path, deleted, cx)
+            projects.reopen_conflict(&worktree, path, had, cx)
         });
         if let Some(document) = self.document_at(path, cx) {
             document.update(cx, |document, cx| document.save(cx));

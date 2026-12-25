@@ -7105,6 +7105,7 @@ dependencies = [
  "assets",
  "components",
  "gpui",
+ "image",
  "markdown",
  "mock",
  "model",

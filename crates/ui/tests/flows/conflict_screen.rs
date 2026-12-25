@@ -2,8 +2,8 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    FileChange, GitBackend as _, Staging, Trust,
-    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, RefusedWrite, WORK_SETUP},
+    FileChange, GitBackend as _, Staging, Trust, Version,
+    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, RefusedWrite, WORK_SETUP, icon},
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -28,6 +28,22 @@ fn resolving(file: &str, cx: &mut TestAppContext) -> (App, Window) {
     window.click(&format!("row:{file}"));
     assert!(window.shows(&format!("editor:{file}")));
     (app, window)
+}
+
+/// The same when the merge stops on a picture too, which shows.
+fn resolving_icon(cx: &mut TestAppContext) -> (App, Window) {
+    let git = FakeGit::default();
+    let root = Path::new(DOTFILES_ROOT);
+    git.bring_in_icon(root);
+    git.merge(root, Trust::Trusted, WORK_SETUP).unwrap();
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("row:icon.png");
+    (app, window)
+}
+
+fn icon_on_disk(app: &App) -> Version {
+    app.version(DOTFILES_ROOT, "icon.png")
 }
 
 fn is_open(window: &mut Window) -> bool {
@@ -554,6 +570,51 @@ fn a_file_one_side_deleted_is_kept_or_deleted_in_a_narrow_window_too(cx: &mut Te
     window.click("accept:answer-0-ours");
     assert!(!is_conflicted(&app, ".wezterm.lua"));
     assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), kept);
+}
+
+#[gpui::test]
+fn accepting_a_side_of_a_picture_settles_it_with_that_side(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving_icon(cx);
+    assert!(window.shows("conflict-file:1 conflict"));
+    window.click("accept:answer-0-theirs");
+    assert!(window.shows("conflict-file:Settled"));
+    assert_eq!(icon_on_disk(&app), icon().theirs);
+    assert!(!is_conflicted(&app, "icon.png"));
+
+    window.press(Key::Undo);
+    assert!(is_conflicted(&app, "icon.png"));
+    assert_eq!(icon_on_disk(&app), icon().ours);
+
+    // Only one can stay, so leaving theirs out takes ours.
+    window.click("dismiss:answer-0-theirs");
+    assert!(!is_conflicted(&app, "icon.png"));
+    assert_eq!(icon_on_disk(&app), icon().ours);
+    window.click("undo:answer-0-ours");
+    assert!(is_conflicted(&app, "icon.png"));
+}
+
+#[gpui::test]
+fn a_picture_of_the_users_own_comes_back_when_an_answer_over_it_does(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving_icon(cx);
+    assert!(!window.shows("button:Mark resolved"));
+    let own = icon().base;
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        git.write_file(Path::new(DOTFILES_ROOT), &icon().path, own.bytes().unwrap())
+            .unwrap()
+    });
+    window.activate();
+    assert!(window.shows("preview:128 × 128, 910 B"));
+
+    window.click("accept:answer-0-theirs");
+    assert_eq!(icon_on_disk(&app), icon().theirs);
+    window.press(Key::Undo);
+    assert!(is_conflicted(&app, "icon.png"));
+    assert_eq!(icon_on_disk(&app), own);
+
+    window.click("button:Mark resolved");
+    assert!(!is_conflicted(&app, "icon.png"));
+    assert_eq!(icon_on_disk(&app), own);
 }
 
 #[gpui::test]

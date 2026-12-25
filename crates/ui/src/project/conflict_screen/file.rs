@@ -5,10 +5,12 @@ use std::path::PathBuf;
 
 use components::StepBar;
 use gpui::{App, AppContext, Context, Entity, SharedString, Subscription, Task, Window};
-use model::{ConflictDocuments, Document, DocumentEvent, FileKey, Load, Opened, Source};
+use model::{
+    ConflictDocuments, ConflictedFile, Document, DocumentEvent, FileKey, Load, Opened, Source,
+};
 use theme::ActiveTheme;
 
-use super::{BAR_ROOM, ConflictScreen};
+use super::{BAR_ROOM, ConflictScreen, binary_file::BinaryFile};
 use crate::{editor::Editor, project::shown_worktree::ShownWorktree};
 
 pub(super) struct ConflictFile {
@@ -16,6 +18,8 @@ pub(super) struct ConflictFile {
     /// None until it's this file's turn to be read.
     pub opened: Option<Load<Opened>>,
     pub editor: Entity<Editor>,
+    /// Its sides and its result when it has no lines, which show in place of the editor.
+    pub binary: Option<BinaryFile>,
     /// Stages it once it's saved, after its last answer.
     pub settling: Option<Task<()>>,
     /// Puts it back as the merge left it.
@@ -42,7 +46,12 @@ pub(super) enum Left {
 }
 
 /// A file as it was read: its text, then both of its sides unless Git couldn't give them.
-pub(super) struct Read(Load<Opened>, Option<ConflictDocuments>);
+pub(super) struct Read(Load<Opened>, Option<Sides>);
+
+enum Sides {
+    Text(ConflictDocuments),
+    Binary(Box<BinaryFile>),
+}
 
 impl ConflictFile {
     pub fn new(
@@ -60,6 +69,7 @@ impl ConflictFile {
             path,
             opened: None,
             editor,
+            binary: None,
             settling: None,
             starting_over: None,
             saves: None,
@@ -106,8 +116,12 @@ impl ConflictFile {
         if self.is_settled(worktree, cx) {
             return Some(Left::Nothing);
         }
-        if let Opened::Binary = self.opened.as_ref()?.ready()? {
-            return Some(Left::Conflicts(1));
+        self.opened.as_ref()?.ready()?;
+        if let Some(binary) = &self.binary {
+            return Some(match binary.is_missing() {
+                true => Left::Missing,
+                false => Left::Conflicts(1),
+            });
         }
         let editor = self.editor.read(cx);
         let answered = editor.answered_conflicts();
@@ -152,13 +166,32 @@ impl ConflictFile {
         });
         cx.background_spawn(async move {
             // A failure is reported, and the conflicts show inline without the sides.
-            Read(opening.await, sides.await.ok().flatten())
+            let sides = sides.await.ok().map(|sides| match sides {
+                ConflictedFile::Text(documents) => Sides::Text(documents),
+                ConflictedFile::Binary(conflict) => {
+                    Sides::Binary(Box::new(BinaryFile::new(conflict)))
+                }
+            });
+            Read(opening.await, sides)
         })
     }
 
     /// Shows what was `read`.
     pub fn show(&mut self, read: Read, worktree: &ShownWorktree, cx: &mut Context<ConflictScreen>) {
         let Read(opened, sides) = read;
+        let (opened, sides) = match (opened, sides) {
+            (_, Some(Sides::Binary(binary))) => {
+                self.binary = Some(*binary);
+                self.opened = Some(Load::Ready(Opened::Binary));
+                return;
+            }
+            (Load::Ready(Opened::Binary), None) => (
+                Load::Failed("Git couldn't read both of its sides".into()),
+                None,
+            ),
+            (opened, Some(Sides::Text(sides))) => (opened, Some(sides)),
+            (opened, None) => (opened, None),
+        };
         let document = opened.document().cloned();
         let path = self.path.clone();
         self.saves = document.as_ref().map(|document| {
