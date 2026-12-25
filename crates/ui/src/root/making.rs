@@ -157,8 +157,8 @@ impl Tarkka {
         finished: &Finished,
         cx: &mut Context<Self>,
     ) {
-        if let Operation::Clone { .. } = finished.operation {
-            self.show_made(Made::Clone, finished.notice.clone(), cx);
+        if let (Operation::Clone { .. }, Some(notice)) = (&finished.operation, &finished.notice) {
+            self.show_made(Made::Clone, notice.clone(), cx);
         }
     }
 

@@ -65,8 +65,9 @@ impl ChangesPanel {
         finished: &Finished,
         cx: &mut Context<Self>,
     ) {
-        if let Some(control) = self.worktree.finished(finished) {
-            self.show_notice(control, finished.notice.clone(), cx);
+        let control = self.worktree.finished(finished);
+        if let (Some(control), Some(notice)) = (control, &finished.notice) {
+            self.show_notice(control, notice.clone(), cx);
         }
     }
 

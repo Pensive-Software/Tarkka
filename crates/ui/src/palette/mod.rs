@@ -664,7 +664,8 @@ impl PaletteView {
         if !self.leaving.iter().any(|it| it.deletes(operation)) {
             return;
         }
-        if finished.notice.severity != Severity::Success {
+        let notice = finished.notice.as_ref();
+        if notice.is_none_or(|notice| notice.severity != Severity::Success) {
             self.leaving.retain(|it| !it.deletes(operation));
             return cx.notify();
         }

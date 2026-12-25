@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use gpui::{Context, SharedString, Task};
 
-use super::{GitWork, Operation, Projects, UNDO_FOR, WorktreeState};
+use super::{GitWork, Operation, Projects, UNDO_FOR, WorktreeState, operations::Says};
 use crate::{Changes, Failure};
 
 /// An amend that can still be undone.
@@ -57,7 +57,7 @@ impl Projects {
                     git.amend(worktree, trust, &message)
                 })
             },
-            |_| None,
+            |_| Says::Done,
             cx,
         );
         let worktree = worktree.to_path_buf();
