@@ -5,8 +5,8 @@ use std::ops::Range;
 use gpui::Task;
 use model::ConflictSide;
 
-use super::{PaneView, nth_side, own_lines};
-use crate::editor::side_lines::SideLine;
+use super::{PaneView, own_lines};
+use crate::editor::side_lines::{SideLine, nth_side};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct Landing {
@@ -70,7 +70,6 @@ impl PaneView {
         landing
     }
 
-    /// An edit calls this, since the slide's lines may have moved.
     pub(in crate::editor) fn stop_sliding(&mut self) {
         self.sliding = None;
     }

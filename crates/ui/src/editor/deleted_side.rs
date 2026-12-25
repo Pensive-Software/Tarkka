@@ -35,7 +35,7 @@ impl Editor {
         let Some(deleted) = self.deleted_side(cx) else {
             return false;
         };
-        let kept = self.panes.side_text(other(deleted), cx);
+        let kept = self.panes.file_text(other(deleted), cx);
         document.is_dirty() || kept != Some(document.text())
     }
 

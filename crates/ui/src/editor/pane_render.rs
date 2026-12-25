@@ -118,7 +118,7 @@ impl Editor {
     ) {
         let documents = opened
             .iter()
-            .flat_map(|it| [Some(&it.sides), it.base.as_ref()]);
+            .flat_map(|it| [Some(&it.ours), Some(&it.theirs), it.base.as_ref()]);
         let colored = documents
             .flatten()
             .map(|document| cx.observe(document, |_, _, cx| cx.notify()))

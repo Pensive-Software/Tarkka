@@ -211,7 +211,8 @@ impl Editor {
 
     /// Selects the first match from where the search started.
     pub(super) fn find_typed(&mut self, cx: &mut Context<Self>) {
-        self.search(cx);
+        self.search_text(cx);
+        self.search_removed(cx);
         let Some(find) = &self.find else {
             return;
         };
@@ -221,8 +222,7 @@ impl Editor {
         }
     }
 
-    /// Call it when the text changes under an open field.
-    pub(super) fn search(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn search_text(&mut self, cx: &mut Context<Self>) {
         let Some(find) = &self.find else {
             return;
         };
@@ -235,11 +235,11 @@ impl Editor {
         });
         if let Some(find) = &mut self.find {
             find.text = found.unwrap_or_default();
+            cx.notify();
         }
-        self.search_removed(cx);
     }
 
-    /// Call it when the rows change. Each removed line shows above the first text line after it, or
+    /// Searches the removed lines among the rows. Each shows above the first text line after it, or
     /// above the end of the text.
     pub(super) fn search_removed(&mut self, cx: &mut Context<Self>) {
         let (Some(find), Some(document)) = (&mut self.find, &self.document) else {

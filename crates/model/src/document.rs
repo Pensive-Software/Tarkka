@@ -345,32 +345,48 @@ impl Document {
     }
 
     /// Replaces the bytes in `range` with `text`. Typing or deleting next to the last edit joins
-    /// its undo step until [`Self::break_undo_group`].
+    /// its undo step until [`Self::break_undo_group`]. Returns the change it made, if it made one,
+    /// before [`DocumentEvent::Changed`] gives it to everyone.
     ///
     /// Panics for reversed, out-of-bounds or non-UTF-8-boundary ranges. Validate untrusted
     /// ranges with `text::validate_range` before calling this editing boundary.
-    pub fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+    pub fn edit(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<TextChange> {
         if !self.is_editable() {
-            return;
+            return None;
         }
-        self.replace(range, text, cx);
+        self.replace(range, text, cx)
     }
 
-    fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+    fn replace(
+        &mut self,
+        range: Range<usize>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<TextChange> {
         text::validate_range(&self.text, &range).expect("edits use valid UTF-8 byte ranges");
         if range.is_empty() && text.is_empty() {
-            return;
+            return None;
         }
         let (edit, change) = Edit::apply(&mut self.text, range, text);
         self.history.record(edit);
-        self.changed(vec![change], cx);
+        Some(self.changed(vec![change], cx))
     }
 
     /// Replaces each range with its text, as one undo step and one revision. The ranges are in
     /// the text as it is before the call, in order and apart, and as valid as [`Self::edit`]'s.
-    pub fn edit_all(&mut self, edits: &[(Range<usize>, &str)], cx: &mut Context<Self>) {
+    /// Returns what that does.
+    pub fn edit_all(
+        &mut self,
+        edits: &[(Range<usize>, &str)],
+        cx: &mut Context<Self>,
+    ) -> Option<TextChange> {
         if !self.is_editable() {
-            return;
+            return None;
         }
         let (mut step, mut changes) = (Vec::new(), Vec::new());
         // How far the edits so far moved the text after them.
@@ -387,10 +403,11 @@ impl Document {
             added += text.len();
             removed += range.len();
         }
-        if !step.is_empty() {
-            self.history.record_step(step);
-            self.changed(changes, cx);
+        if step.is_empty() {
+            return None;
         }
+        self.history.record_step(step);
+        Some(self.changed(changes, cx))
     }
 
     /// Starts a new undo step with the next edit, as moving the cursor does.
@@ -438,7 +455,7 @@ impl Document {
         Some(cursor)
     }
 
-    fn changed(&mut self, edits: Vec<TextEdit>, cx: &mut Context<Self>) {
+    fn changed(&mut self, edits: Vec<TextEdit>, cx: &mut Context<Self>) -> TextChange {
         let before = self.text_stamp();
         let after = before.next();
         self.revision = after.revision;
@@ -450,8 +467,9 @@ impl Document {
         self.record_syntax_change(&change);
         self.follow_syntax(&change);
         self.semantic_changed(&change, cx);
-        cx.emit(DocumentEvent::Changed(change));
+        cx.emit(DocumentEvent::Changed(change.clone()));
         self.rediff(cx);
+        change
     }
 
     /// Saves once `delay` passes without another call, as auto-save does while typing.

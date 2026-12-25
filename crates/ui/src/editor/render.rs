@@ -20,10 +20,9 @@ use super::{
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
-    pane_view::nth_side,
     read_only::Look,
     rows::{Mode, Row, STEP},
-    side_lines::SideLine,
+    side_lines::{SideLine, nth_side},
     syntax::foregrounds,
 };
 use crate::text_editing::{self, movement};

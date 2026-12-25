@@ -13,20 +13,18 @@ async fn a_conflict_opens_read_only_as_each_side_and_their_base_have_it(cx: &mut
         projects.open_conflict_sides(root, path, cx)
     });
     let opened = open.await.unwrap().documents().unwrap();
-    opened.sides.read_with(cx, |sides, _| {
-        assert!(!sides.is_editable());
-        let ours = sides.base_snapshot().rope().to_string();
-        let theirs = sides.text().to_string();
-        // Only their branch added the constant, and each has its own side of the conflicts.
-        assert!(!ours.contains("MIN_FONT") && theirs.contains("pub const MIN_FONT"));
-        assert!(ours.contains("* settings.ui_scale") && theirs.contains(".max(settings"));
-        assert!(!ours.contains("<<<<<<<") && !theirs.contains("======="));
-    });
-    opened.base.unwrap().read_with(cx, |base, _| {
-        assert!(!base.is_editable());
-        let base = base.text().to_string();
-        assert!(!base.contains("MIN_FONT") && !base.contains("settings.ui_scale"));
-    });
+    let [ours, theirs, base] =
+        [ConflictSide::Ours, ConflictSide::Theirs, ConflictSide::Base].map(|side| {
+            opened.file(side).unwrap().read_with(cx, |document, _| {
+                assert!(!document.is_editable());
+                document.text().to_string()
+            })
+        });
+    // Only their branch added the constant, and each has its own side of the conflicts.
+    assert!(!ours.contains("MIN_FONT") && theirs.contains("pub const MIN_FONT"));
+    assert!(ours.contains("* settings.ui_scale") && theirs.contains(".max(settings"));
+    assert!(!ours.contains("<<<<<<<") && !theirs.contains("======="));
+    assert!(!base.contains("MIN_FONT") && !base.contains("settings.ui_scale"));
     let clean = Path::new("src/gui/tooltip.rs");
     let open = projects.update(cx, |projects, cx| {
         projects.open_conflict_sides(root, clean, cx)

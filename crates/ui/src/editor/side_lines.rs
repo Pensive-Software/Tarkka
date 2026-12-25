@@ -11,6 +11,11 @@ use super::conflicts::Framed;
 /// The sides of a conflict that can go into the result, in the order they show.
 pub(crate) const SIDES: [ConflictSide; 2] = [ConflictSide::Ours, ConflictSide::Theirs];
 
+/// Where `side` is among [`SIDES`].
+pub(crate) fn nth_side(side: ConflictSide) -> usize {
+    usize::from(side != ConflictSide::Ours)
+}
+
 /// A line one side of a conflict shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SideLine {
