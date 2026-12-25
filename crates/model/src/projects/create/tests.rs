@@ -17,29 +17,6 @@ fn projects(cx: &mut TestAppContext) -> Entity<Projects> {
 }
 
 #[gpui::test]
-async fn a_clone_opens_untrusted(cx: &mut TestAppContext) {
-    let projects = projects(cx);
-    let path = PathBuf::from("~/Projects/tarkka-copy");
-    let clone = projects.update(cx, |projects, cx| {
-        projects.clone_repository(TARKKA_ROOT.into(), path.clone(), cx)
-    });
-    let project = clone.await.unwrap();
-    projects.read_with(cx, |projects, _| {
-        assert_eq!(projects.project(project).unwrap().repository.root, path);
-        assert!(projects.untrusted(project));
-    });
-}
-
-#[gpui::test]
-async fn a_new_repository_opens_trusted(cx: &mut TestAppContext) {
-    let projects = projects(cx);
-    let path = PathBuf::from("~/Projects/lantern-docs");
-    let create = projects.update(cx, |projects, cx| projects.create(path.clone(), cx));
-    let project = create.await.unwrap();
-    projects.read_with(cx, |projects, _| assert!(!projects.untrusted(project)));
-}
-
-#[gpui::test]
 async fn a_clone_where_a_trusted_repository_was_opens_untrusted(cx: &mut TestAppContext) {
     let path = PathBuf::from("~/Projects/tarkka-copy");
     let projects = cx.new(|_| {

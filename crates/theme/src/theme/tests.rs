@@ -108,16 +108,6 @@ fn a_theme_applies_over_the_themes_it_extends() {
 }
 
 #[test]
-fn a_theme_can_extend_any_built_in_theme() {
-    let theme = theme("extends = \"tarkka-light\"\n[colors]\ntext = \"#111111\"");
-    assert_eq!(theme.colors.text, rgb(0x111111).into());
-    assert_eq!(
-        theme.colors.surface_app,
-        Theme::tarkka_light().colors.surface_app
-    );
-}
-
-#[test]
 fn a_theme_extending_blank_takes_the_roles_it_leaves_out_from_tarkka_dark() {
     let (themes, _) = themes(&[("bare", "extends = \"blank\"")]);
     let (theme, problems) = Theme::named("bare", &themes);

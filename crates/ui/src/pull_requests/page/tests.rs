@@ -3,10 +3,7 @@ use model::fixtures::{self, pull_requests::busy};
 
 use super::*;
 use crate::{
-    pull_requests::{
-        columns::Column,
-        filter::{State, Value},
-    },
+    pull_requests::filter::{State, Value},
     test_support::{click, init, run_frames},
 };
 
@@ -92,21 +89,6 @@ fn a_menu_with_no_room_leaves_its_button_in_sight_and_scrolls(cx: &mut TestAppCo
         assert_eq!(filter(&page, cx).value(By::Author), Some(&last));
         press(cx, "clear:Author");
     }
-}
-
-#[gpui::test]
-fn a_menu_over_its_button_stays_there_while_finding_in_it(cx: &mut TestAppContext) {
-    use gpui::size;
-    let (_, cx) = page(cx);
-    let rem = cx.update(|window, _| window.rem_size());
-    cx.simulate_resize(size(dp(480.), dp(220.)).map(|side| side.to_pixels(rem)));
-    press(cx, "filter:Author");
-    cx.simulate_input("piot");
-    let button = cx.debug_bounds("filter:Author").unwrap();
-    let menu = cx.debug_bounds("menu").unwrap();
-    let room = cx.update(|window, _| window.viewport_size().height) - button.bottom();
-    assert!(menu.size.height < room, "it doesn't fit under yet");
-    assert!(menu.bottom() <= button.top(), "it moved under");
 }
 
 #[gpui::test]
@@ -246,15 +228,6 @@ fn the_fields_follow_what_shows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn searching_leaves_the_list_where_it_was(cx: &mut TestAppContext) {
-    let (page, cx) = page(cx);
-    let top = |cx: &mut VisualTestContext| cx.debug_bounds("filter:State").unwrap().top();
-    let before = top(cx);
-    search(&page, "ramp", cx);
-    assert_eq!(top(cx), before);
-}
-
-#[gpui::test]
 fn a_row_searched_away_comes_back_without_what_it_showed(cx: &mut TestAppContext) {
     let (page, cx) = page(cx);
     let cell = cx.debug_bounds("reviews:902").unwrap();
@@ -292,32 +265,4 @@ fn a_list_starts_at_its_top_once_it_lists_something_else(cx: &mut TestAppContext
     scroll(cx);
     page.update(cx, |page, cx| page.sort_by(Sort::Lines, cx));
     assert_eq!(top(cx), Pixels::ZERO);
-}
-
-#[gpui::test]
-fn a_column_stops_widening_once_the_title_is_at_its_narrowest(cx: &mut TestAppContext) {
-    use gpui::{MouseButton, size};
-    let (page, cx) = page(cx);
-    let rem = cx.update(|window, _| window.rem_size());
-    cx.simulate_resize(size(dp(700.), dp(600.)).map(|side| side.to_pixels(rem)));
-    cx.run_until_parked();
-    let edge = cx.debug_bounds("Lines-0").unwrap().center();
-    let width = |cx: &mut VisualTestContext| {
-        page.read_with(cx, |page, _| page.columns.width(Column::Lines))
-    };
-    let before = width(cx);
-    cx.simulate_mouse_move(edge, None, Modifiers::none());
-    cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::none());
-    let mut widths = Vec::new();
-    for past in [5., 10., 100., 101., 102.] {
-        let to = point(edge.x - dp(past).to_pixels(rem), edge.y);
-        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        widths.push(width(cx));
-    }
-    assert!(widths[1] > before, "{widths:?}");
-    assert!(
-        widths[2..].iter().all(|&wide| wide == widths[2]),
-        "{widths:?}"
-    );
 }

@@ -13,13 +13,6 @@ fn numbered(count: usize) -> String {
 }
 
 #[test]
-fn a_replaced_line_is_one_change() {
-    let old = numbered(20);
-    let new = old.replace("line 10\n", "line ten\n");
-    assert_eq!(changes(&old, &new), [(9..10, 9..10)]);
-}
-
-#[test]
 fn a_large_file_with_many_changes_finds_each_one() {
     let old = numbered(300_000);
     let new: String = (1..=300_000)

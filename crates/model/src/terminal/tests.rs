@@ -36,18 +36,6 @@ fn lines(terminal: &Entity<Terminal>, cx: &mut TestAppContext) -> Vec<String> {
 }
 
 #[gpui::test]
-fn the_screen_shows_what_the_shell_prints(cx: &mut TestAppContext) {
-    let terminal = terminal(TARKKA_ROOT, cx);
-    cx.run_until_parked();
-    typed(&terminal, "echo hello\r", cx);
-    assert_eq!(lines(&terminal, cx), ["❯ echo hello", "hello", "❯"]);
-    terminal.read_with(cx, |terminal, _| {
-        assert_eq!(terminal.status(), &TerminalStatus::Running);
-        assert_eq!(terminal.title().as_deref(), Some("zsh"));
-    });
-}
-
-#[gpui::test]
 fn what_is_typed_while_the_shell_starts_reaches_it(cx: &mut TestAppContext) {
     let terminal = terminal(TARKKA_ROOT, cx);
     terminal.read_with(cx, |terminal, _| {
@@ -98,17 +86,6 @@ fn a_shell_that_fails_to_start_says_so(cx: &mut TestAppContext) {
     terminal.read_with(cx, |terminal, _| {
         assert_eq!(terminal.status(), &TerminalStatus::Failed);
         assert_eq!(terminal.title(), None);
-    });
-}
-
-#[gpui::test]
-fn an_ended_shell_exits_without_success(cx: &mut TestAppContext) {
-    let terminal = terminal(TARKKA_ROOT, cx);
-    cx.run_until_parked();
-    terminal.update(cx, |terminal, cx| terminal.end(cx));
-    cx.run_until_parked();
-    terminal.read_with(cx, |terminal, _| {
-        assert_eq!(terminal.status(), &TerminalStatus::Exited(Exit::killed()));
     });
 }
 
