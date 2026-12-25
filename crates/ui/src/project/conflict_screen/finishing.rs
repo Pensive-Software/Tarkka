@@ -3,7 +3,7 @@
 //! work, since it outlives the screen.
 
 use gpui::{Context, Entity, Task, Window};
-use model::{Document, GitWork, Operation};
+use model::{Document, GitWork};
 
 use super::{ConflictScreen, ScreenEvent, binary_file::BinaryFile, file::ConflictFile};
 use crate::project::CommitStaged;
@@ -24,38 +24,49 @@ impl ConflictScreen {
     pub(super) fn is_committing(&self, cx: &Context<Self>) -> bool {
         let works = [GitWork::Commit, GitWork::ContinueRebase];
         matches!(self.ending, Ending::Saving { .. })
-            || works.into_iter().any(|work| self.is_running(work, cx))
+            || works
+                .into_iter()
+                .any(|work| self.worktree.is_running(work, cx))
     }
 
     pub(super) fn is_aborting(&self, cx: &Context<Self>) -> bool {
         let works = [GitWork::AbortMerge, GitWork::AbortRebase];
-        works.into_iter().any(|work| self.is_running(work, cx))
+        works
+            .into_iter()
+            .any(|work| self.worktree.is_running(work, cx))
     }
 
-    fn is_running(&self, work: GitWork, cx: &Context<Self>) -> bool {
-        let operation = Operation::git(&self.worktree.path, work);
-        self.worktree.projects.read(cx).running(&operation)
+    /// Whether Git is ending it as the files are, so nothing here may change them.
+    pub(super) fn is_ending(&self, cx: &Context<Self>) -> bool {
+        self.is_committing(cx) || self.is_aborting(cx)
+    }
+
+    /// Takes the keyboard from the result once Git is ending it, so nothing more is typed there.
+    pub(super) fn stop_typing(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_ending(cx) && self.is_typing(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
     }
 
     pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
         let changes = self.worktree.changes(cx);
         (changes.can_commit() || changes.can_continue_rebase())
-            && !self.is_committing(cx)
-            && !self.is_aborting(cx)
+            && !self.is_ending(cx)
+            && !self.files.iter().any(ConflictFile::is_starting_over)
     }
 
     pub(super) fn commit_staged(
         &mut self,
         _: &CommitStaged,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.commit(cx);
+        self.commit(window, cx);
     }
 
     /// Commits the files as they show, saving any typed in since they settled. One that can't
     /// be saved says so, and nothing is committed.
-    pub(super) fn commit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_commit(cx) {
             return;
         }
@@ -84,6 +95,7 @@ impl ConflictScreen {
             .ok();
         });
         self.ending = Ending::Saving { _task: task };
+        self.stop_typing(window, cx);
         cx.notify();
     }
 

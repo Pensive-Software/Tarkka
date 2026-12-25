@@ -298,7 +298,11 @@ impl FakeWorktree {
     /// Makes the settled file at `path` conflicted again. The index then has ours of it, which
     /// HEAD has. One that's gone from the disk comes back as the side that kept it has it.
     pub fn reopen_conflict(&mut self, path: &Path) -> Result<()> {
-        let settled = self.settled.remove_entry(path);
+        // What's settled stays recorded past the commit, where it no longer is a conflict.
+        let in_progress = self.in_progress.is_some();
+        let settled = in_progress
+            .then(|| self.settled.remove_entry(path))
+            .flatten();
         let Some(kept) = settled.or_else(|| self.conflicts.remove_entry(path)) else {
             bail!("{} has no conflict in the index", path.display());
         };

@@ -5,7 +5,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Window};
 use model::{
-    Changes, FileChange, FileKey, Head, ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
+    Changes, FileChange, FileKey, Finished, GitWork, Head, Operation, ProjectId, Projects, Source,
+    WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 
@@ -58,6 +59,17 @@ impl ShownWorktree {
     pub fn changes(&self, cx: &App) -> Arc<Changes> {
         let state = self.state.read(cx);
         state.changes().cloned().unwrap_or_default()
+    }
+
+    /// Whether Git is at `work` in the worktree, which lasts until its changes are read again.
+    pub fn is_running(&self, work: GitWork, cx: &App) -> bool {
+        let operation = Operation::git(&self.path, work);
+        self.projects.read(cx).running(&operation)
+    }
+
+    /// Whether `finished` is a rebase here that Git went on with, as far as it could.
+    pub fn went_on(&self, finished: &Finished) -> bool {
+        finished.operation == Operation::git(&self.path, GitWork::ContinueRebase)
     }
 
     /// The worktree's files as cached, or none until they've been read.

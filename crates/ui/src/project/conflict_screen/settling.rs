@@ -32,10 +32,9 @@ impl ConflictScreen {
     }
 
     /// Takes back the last answer given that still stands, and shows the conflict it's from. A file
-    /// started over since goes back to what it was first. Nothing is taken back once Git is
-    /// committing it.
+    /// started over since goes back to what it was first.
     pub(super) fn take_back(&mut self, _: &TakeBack, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_committing(cx) {
+        if self.is_ending(cx) {
             return;
         }
         while let Some(given) = self.given.pop() {
@@ -74,8 +73,12 @@ impl ConflictScreen {
 
     /// Settles the file at `path` in Git once every conflict it had has its answers and no marker is
     /// left behind, or leaves it conflicted there again when one no longer does. One settled already
-    /// is saved and staged again when an answer changed its text. Does nothing while the two agree.
+    /// is saved and staged again when an answer changed its text. Does nothing while the two agree,
+    /// or once Git is ending it, when what's on disk may be the next commit's.
     pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.is_ending(cx) {
+            return;
+        }
         let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
             return;
         };

@@ -26,7 +26,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
     Window, actions, div, prelude::*,
 };
-use model::{InProgress, Rebasing, Replayed, WorktreeState};
+use model::{Finished, GitWork, InProgress, Rebasing, Replayed};
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
@@ -96,7 +96,7 @@ pub(crate) struct ConflictScreen {
     ending: Ending,
     focus_handle: FocusHandle,
     _editors: Vec<Subscription>,
-    _followed: [Subscription; 2],
+    _followed: [Subscription; 3],
 }
 
 impl EventEmitter<ScreenEvent> for ConflictScreen {}
@@ -113,8 +113,22 @@ impl ConflictScreen {
     /// The screen of what's left to finish in `worktree`, on the first file it has left.
     pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let followed = [
-            cx.observe_in(&worktree.state, window, Self::follow_worktree),
-            cx.observe(&worktree.projects, |_, _, cx| cx.notify()),
+            cx.observe_in(&worktree.state, window, |this, _, window, cx| {
+                this.follow_worktree(window, cx)
+            }),
+            cx.observe_in(&worktree.projects, window, |this, _, window, cx| {
+                this.stop_typing(window, cx);
+                cx.notify()
+            }),
+            cx.subscribe_in(
+                &worktree.projects,
+                window,
+                |this, _, finished: &Finished, window, cx| {
+                    if this.worktree.went_on(finished) {
+                        this.follow_worktree(window, cx)
+                    }
+                },
+            ),
         ];
         let mut screen = Self {
             worktree,
@@ -204,13 +218,12 @@ impl ConflictScreen {
         self.arriving = true;
     }
 
-    /// Follows what Git says of the files, such as one settled outside Tarkka.
-    fn follow_worktree(
-        &mut self,
-        _: Entity<WorktreeState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Follows what Git says of the files, such as one settled outside Tarkka. While Git makes a
+    /// rebase's commits, the files stay the ones settled here until it stops on another.
+    fn follow_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.worktree.is_running(GitWork::ContinueRebase, cx) {
+            return;
+        }
         self.list_files(window, cx);
         for file in &self.files {
             let settled = file.is_settled(&self.worktree, cx);
@@ -349,7 +362,8 @@ impl ConflictScreen {
     /// Puts the cursor on `line` of the result, counted from zero, and focuses it, as the palette's
     /// `line:` does.
     pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(editor) = self.editor().cloned() {
+        let editor = self.editor().filter(|_| !self.is_ending(cx));
+        if let Some(editor) = editor.cloned() {
             editor.update(cx, |editor, cx| editor.go_to_line(line, window, cx));
             window.focus(&editor.focus_handle(cx), cx);
         }
@@ -389,12 +403,18 @@ impl Render for ConflictScreen {
             .on_action(cx.listener(Self::take_back))
             .on_action(cx.listener(Self::leave))
             .on_action(cx.listener(Self::commit_staged))
+            .relative()
             .flex()
             .flex_1()
             .min_h_0()
             .bg(cx.theme().colors.surface_app)
             .child(self.files_list(cx))
-            .child(self.shown_file(window, cx));
+            .child(self.shown_file(window, cx))
+            // Over everything here that a click would change.
+            .children(self.is_ending(cx).then(|| {
+                let cover = div().absolute().inset_0();
+                cover.block_mouse_except_scroll()
+            }));
         fade_in(screen, "conflict-screen-opens")
     }
 }

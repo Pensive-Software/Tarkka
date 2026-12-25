@@ -27,10 +27,8 @@ impl ChangesPanel {
     /// Whether Git work `control` starts is running in this worktree, from any window.
     pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
         let starts = |work: &GitWork| Control::starting(*work) == control;
-        GitWork::ALL.into_iter().filter(starts).any(|work| {
-            let operation = Operation::git(&self.worktree.path, work);
-            self.worktree.projects.read(cx).running(&operation)
-        })
+        let mut works = GitWork::ALL.into_iter().filter(starts);
+        works.any(|work| self.worktree.is_running(work, cx))
     }
 
     /// Starts the Git work `start` begins for `control`, unless it's already running, once the

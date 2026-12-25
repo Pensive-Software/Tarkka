@@ -12,7 +12,7 @@ use model::{ConflictSide, ConflictSides, Version, git_order};
 
 use crate::{
     command::Runner,
-    parse, staging,
+    merge, parse, staging,
     versions::{Blob, blobs},
 };
 
@@ -98,9 +98,14 @@ pub(crate) fn take(cli: &Runner<'_>, path: &Path, side: ConflictSide) -> Result<
 }
 
 /// Puts back the index's entries for the conflict of the file at `path`, and says which one it has
-/// alone, as an argument, when a side deleted it.
+/// alone, as an argument, when a side deleted it. Git keeps the entries of a settled file past the
+/// commit, where they no longer are a conflict.
 fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<&'static str>> {
-    let kept = list(cli, LEFT_AND_SETTLED, path)?;
+    let which = match merge::in_progress(cli) {
+        Some(_) => LEFT_AND_SETTLED,
+        None => &["--unmerged"],
+    };
+    let kept = list(cli, which, path)?;
     let Some(input) = parse::put_back(&kept) else {
         bail!("{} has no conflict in the index", path.display());
     };

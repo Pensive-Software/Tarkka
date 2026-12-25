@@ -26,7 +26,7 @@ use gpui::{
     AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
     Subscription, Window, actions, div, prelude::*,
 };
-use model::{Checkout, FileKey, Load, Notice, ProjectId, Projects, Source};
+use model::{Checkout, FileKey, Finished, Load, Notice, ProjectId, Projects, Source};
 use strum::VariantArray;
 use theme::Dp;
 
@@ -177,7 +177,7 @@ pub struct ProjectView {
     pull_requests: Option<AnyView>,
     resolving: Option<Resolving>,
     focus_handle: FocusHandle,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl ProjectView {
@@ -232,6 +232,11 @@ impl ProjectView {
             })
         });
         let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_conflicts(cx));
+        let went_on = cx.subscribe(&projects, |this, _, finished: &Finished, cx| {
+            if this.worktree.went_on(finished) {
+                this.follow_conflicts(cx)
+            }
+        });
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -268,6 +273,7 @@ impl ProjectView {
                 rail_picked,
                 gear_clicked,
                 merge_ended,
+                went_on,
             ],
         };
         view.show_panel(Panel::VARIANTS[0], cx);

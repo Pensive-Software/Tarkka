@@ -420,6 +420,13 @@ impl FakeGit {
         Ok(())
     }
 
+    /// Makes the commit the rebase in the worktree at `root` stopped on, as Git has done partway
+    /// through going on with it.
+    pub fn make_stopped_commit(&self, root: &Path) {
+        self.in_worktree(root, FakeWorktree::commit_stopped)
+            .expect("a sample worktree");
+    }
+
     /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as bringing back
     /// a stash that conflicts does.
     pub fn leave_only_conflicts(&self, root: &Path) {

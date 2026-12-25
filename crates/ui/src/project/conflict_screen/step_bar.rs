@@ -71,8 +71,8 @@ impl ConflictScreen {
         }))
         .on_next(view_callback(
             cx,
-            move |this: &mut Self, _, cx| match next {
-                None => this.commit(cx),
+            move |this: &mut Self, window, cx| match next {
+                None => this.commit(window, cx),
                 Some(_) => this.step(ConflictStep::Next, cx),
             },
         ));

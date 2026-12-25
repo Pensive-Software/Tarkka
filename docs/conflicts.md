@@ -11,7 +11,7 @@ A file is settled when Git's index says so. Tarkka never works that out from wha
 
 Git keeps the sides of a settled file until the next merge starts, or until a rebase goes on to its next commit. `InProgress::conflicted` uses them to list every file Git stopped on, so a settled file stays on that list even when it ends up as the branch had it and nothing about it is uncommitted. `GitBackend::reopen_conflict` puts them back, which makes the file conflicted again and leaves its text on disk alone. `GitBackend::restart_conflict` puts the text back too, as Git left it.
 
-That record outlives the merge commit, so it only means something while a merge or a rebase is in progress.
+That record outlives the merge commit, so it only means something while a merge or a rebase is in progress. Reopening a file after that fails, or it would be conflicted with nothing left to finish.
 
 ## The conflict screen
 
@@ -28,7 +28,7 @@ That record outlives the merge commit, so it only means something while a merge 
 - **A step finishes its file before it leaves it.** From an answered conflict it goes to one left in the same file, even one above. A conflict that isn't answered can be skipped, and comes round again.
 - **Keys mean text while the result has the keyboard.** Space types a space there. Esc hands the keys back to the steps, and a second Esc leaves.
 - **The last step commits the merge.** It takes Cmd Enter or a click, never Space, so holding Space down can't commit. It never pushes. The message is Git's, unless one was typed in the commit box for this merge. One that was there before the merge stopped is for another commit, and stays.
-- **The commit takes the files as they show.** A settled file is staged again each time it's saved, and the commit saves what's left first. If a file can't be saved, nothing is committed.
+- **The commit takes the files as they show.** A settled file is staged again each time it's saved, and the commit saves what's left first. If a file can't be saved, nothing is committed. Nothing on the screen changes an answer while Git commits or aborts.
 - **Abort asks before it throws answers away.** It drops the edits that weren't saved too, so a late save can't write them over the files Git put back.
 
 No ring in Changes stages or unstages a file Git stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
@@ -40,7 +40,7 @@ A file the merge brought in without a conflict stays staged too, with a faded ri
 A rebase makes the branch's own commits again on top of another, and can stop on each. The screen settles one stop at a time, and the rest of its rules are the merge's.
 
 - **The commits are over the files.** The ones made again have a check, and the one that stopped is marked. `Rebasing::commits` lists them.
-- **The last step goes straight to the next stop.** It says "Continue rebase", or "Finish rebase" on the last commit. Commits that don't conflict go by without stopping.
+- **The last step goes straight to the next stop.** It says "Continue rebase", or "Finish rebase" on the last commit. Commits that don't conflict go by without stopping. The screen keeps the last stop's files until Git stops again, since other reads can find it between two commits, with nothing conflicted.
 - **A commit that's been made again stays that way.** Back and Cmd Z only reach what the commit that shows stopped on, since Git keeps nothing to reopen of the one before. Abort puts the whole branch back, and its question says the answers go too.
 - **Theirs is the user's own commit.** Git builds on the other branch, so ours is that branch. The screen keeps Git's names, which other tools use too, and says "your commit" beside theirs.
 - **Each commit keeps its own message.** The commit box isn't used.

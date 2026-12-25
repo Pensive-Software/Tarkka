@@ -92,6 +92,11 @@ impl ConflictFile {
         SharedString::from(label.into_owned())
     }
 
+    pub fn is_starting_over(&self) -> bool {
+        let starting_over = self.starting_over.as_ref();
+        starting_over.is_some_and(|restart| !restart.is_ready())
+    }
+
     /// Whether Git still has it as conflicted.
     pub fn is_settled(&self, worktree: &ShownWorktree, cx: &App) -> bool {
         let changes = worktree.changes(cx);

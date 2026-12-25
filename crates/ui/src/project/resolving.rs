@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, Focusable, Subscription, Window, prelude::*};
+use model::GitWork;
 
 use super::{
     Panel, ProjectView, TrustWanted,
@@ -94,12 +95,14 @@ impl ProjectView {
     }
 
     /// Lets the screen go once its merge or rebase has ended, and shows Changes where it was. It
-    /// shows Changes too when nothing is left to settle, as when Git refuses the next commit.
+    /// shows Changes too when a rebase waits with nothing to settle, as when Git refused the next
+    /// commit. While Git is still making commits, the next one may stop.
     pub(super) fn follow_conflicts(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if let Some(in_progress) = &changes.in_progress {
             let open = self.resolving.as_ref().is_some_and(|it| it.open);
-            if open && in_progress.conflicted().is_empty() {
+            let waits = !self.worktree.is_running(GitWork::ContinueRebase, cx);
+            if open && waits && in_progress.conflicted().is_empty() {
                 self.show_panel(Panel::Changes, cx);
             }
             return;
@@ -114,3 +117,6 @@ impl ProjectView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;

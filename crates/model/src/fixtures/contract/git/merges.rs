@@ -169,6 +169,11 @@ pub fn a_merge_that_stops(
         assert!(had_none.is_err(), "it had no conflict");
     }
     backend.commit(worktree, Trusted, &merging.message).unwrap();
+    let settled = &conflicted[0].path;
+    let take = backend.take_side(worktree, Trusted, settled, ConflictSide::Ours);
+    for too_late in [reopen(settled), restart(settled), take] {
+        assert!(too_late.is_err(), "it's committed");
+    }
     let after = changes(backend, worktree);
     assert_eq!(after.in_progress, None);
     assert_eq!(after.uncommitted.len(), 1);
