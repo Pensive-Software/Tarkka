@@ -62,8 +62,8 @@ impl ConflictScreen {
     }
 
     /// Settles the file at `path` in Git once every conflict it had has its answers and no marker is
-    /// left behind, or leaves it conflicted there again when one no longer does. One settled already is saved and staged again
-    /// when an answer changed its text. Does nothing while the two agree.
+    /// left behind, or leaves it conflicted there again when one no longer does. One settled already
+    /// is saved and staged again when an answer changed its text. Does nothing while the two agree.
     pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
             return;

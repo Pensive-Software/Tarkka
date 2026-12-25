@@ -303,7 +303,6 @@ fn undo_takes_back_the_last_answer_from_whichever_file_shows(cx: &mut TestAppCon
     assert!(window.shows("accept:answer-0-ours"));
 }
 
-/// While the result has the keyboard, undo is the text's own.
 #[gpui::test]
 fn one_click_can_settle_a_conflict_and_one_undo_takes_it_back(cx: &mut TestAppContext) {
     let (mut app, mut window) = resolving(".tmux.conf", cx);
@@ -323,6 +322,7 @@ fn one_click_can_settle_a_conflict_and_one_undo_takes_it_back(cx: &mut TestAppCo
     assert!(window.shows("dismiss:answer-0-ours") && window.shows("dismiss:answer-0-theirs"));
 }
 
+/// While the result has the keyboard, undo is the text's own.
 #[gpui::test]
 fn undoing_the_text_that_settled_a_file_reopens_it(cx: &mut TestAppContext) {
     let (app, mut window) = resolving(".tmux.conf", cx);
