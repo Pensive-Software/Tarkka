@@ -89,8 +89,9 @@ impl Given {
     }
 
     /// Follows an edit that put `new` where `old` was. `above` says the edit is one above it even
-    /// where they touch, which otherwise is the user's own text over a conflict that waits. False when the edit undoes what was answered for: any change inside a
-    /// conflict that waits, or one that reaches over a settled one's edge.
+    /// where they touch, which otherwise is the user's own text over a conflict that waits. False
+    /// when the edit undoes what was answered for: any change inside a conflict that waits, or one
+    /// that reaches over a settled one's edge.
     pub(super) fn follow(&mut self, old: &Range<usize>, new: &Range<usize>, above: bool) -> bool {
         let moved = |offset: usize| offset - old.end + new.end;
         let Range { start, end } = self.bytes;
