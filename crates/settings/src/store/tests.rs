@@ -48,16 +48,11 @@ static DENSITY: Setting<String> = Setting {
 };
 
 fn settings(source: &str, cx: &App) -> (Settings, Vec<String>) {
-    let mut settings = Settings {
-        declared: vec![
-            (PALETTE, &SHOW_TABS),
-            (PALETTE, &DAYS),
-            (PALETTE, &SCRIM),
-            (PALETTE, &OPACITY),
-            (Page::new(&APPEARANCE, "Size"), &DENSITY),
-        ],
-        ..Default::default()
-    };
+    let mut settings = Settings::default();
+    let palette: [&'static dyn AnySetting; 4] = [&SHOW_TABS, &DAYS, &SCRIM, &OPACITY];
+    settings.add(PALETTE, Scopes::Both, palette);
+    let size: [&'static dyn AnySetting; 1] = [&DENSITY];
+    settings.add(Page::new(&APPEARANCE, "Size"), Scopes::Both, size);
     let mut file = File::default();
     let problems = settings.read(&mut file, source, Scope::Everywhere, cx);
     settings.user = file;

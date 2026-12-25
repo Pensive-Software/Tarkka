@@ -16,11 +16,10 @@ pub struct Category {
     scopes: Scopes,
 }
 
+/// Whose settings a category shows, or whose files can set a setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scopes {
-    /// Everyone's or a project's, whichever the settings view is switched to.
     Both,
-    /// Only a project's, whichever way the view is switched.
     ProjectOnly,
 }
 

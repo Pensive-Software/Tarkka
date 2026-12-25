@@ -2,7 +2,7 @@
 //! declared setting.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     rc::Rc,
 };
 
@@ -10,15 +10,13 @@ use gpui::{App, Global, SharedString, UpdateGlobal};
 use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{AnySetting, Page, Scope};
+use crate::{AnySetting, Page, Scope, Scopes};
 
 #[derive(Default)]
 pub struct Settings {
-    declared: Vec<(Page, &'static dyn AnySetting)>,
+    declared: Vec<Declared>,
     /// Keys that a second setting tried to declare.
     clashes: BTreeSet<&'static str>,
-    /// Keys of settings that only a project's file can set.
-    per_project: HashSet<&'static str>,
     /// Tables a project's file keeps for their own readers, with what's wrong with a value.
     project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
@@ -28,6 +26,13 @@ pub struct Settings {
     editing: Scope,
     /// Keyed by the setting's key.
     actions: HashMap<&'static str, Vec<SelectAction>>,
+}
+
+struct Declared {
+    page: Page,
+    setting: &'static dyn AnySetting,
+    /// Whose files can set it.
+    scopes: Scopes,
 }
 
 /// Something a select's menu offers besides its choices, such as duplicating the theme it holds.
@@ -75,16 +80,8 @@ impl Settings {
         settings: impl IntoIterator<Item = &'static dyn AnySetting>,
         cx: &mut App,
     ) {
-        let store = cx.default_global::<Settings>();
-        for setting in settings {
-            match store.find(setting.key()) {
-                None => store.declared.push((page, setting)),
-                Some(known) if !std::ptr::addr_eq(known, setting) => {
-                    store.clashes.insert(setting.key());
-                }
-                Some(_) => {}
-            }
-        }
+        cx.default_global::<Settings>()
+            .add(page, Scopes::Both, settings);
     }
 
     /// Declares `settings` as [`Settings::declare`] does, as ones that only a project's file can
@@ -95,14 +92,27 @@ impl Settings {
         settings: impl IntoIterator<Item = &'static dyn AnySetting>,
         cx: &mut App,
     ) {
-        let settings: Vec<_> = settings.into_iter().collect();
-        Self::declare(page, settings.iter().copied(), cx);
-        let store = cx.global_mut::<Settings>();
+        cx.default_global::<Settings>()
+            .add(page, Scopes::ProjectOnly, settings);
+    }
+
+    fn add(
+        &mut self,
+        page: Page,
+        scopes: Scopes,
+        settings: impl IntoIterator<Item = &'static dyn AnySetting>,
+    ) {
         for setting in settings {
-            // A clash leaves the key with the setting declared first.
-            let known = store.find(setting.key());
-            if known.is_some_and(|known| std::ptr::addr_eq(known, setting)) {
-                store.per_project.insert(setting.key());
+            match self.find(setting.key()) {
+                None => self.declared.push(Declared {
+                    page,
+                    setting,
+                    scopes,
+                }),
+                Some(known) if !std::ptr::addr_eq(known, setting) => {
+                    self.clashes.insert(setting.key());
+                }
+                Some(_) => {}
             }
         }
     }
@@ -147,7 +157,13 @@ impl Settings {
     }
 
     pub fn applies(&self, setting: &dyn AnySetting, scope: Scope) -> bool {
-        scope != Scope::Everywhere || !self.per_project.contains(setting.key())
+        scope != Scope::Everywhere || !self.is_per_project(setting.key())
+    }
+
+    fn is_per_project(&self, key: &str) -> bool {
+        self.declared
+            .iter()
+            .any(|known| known.setting.key() == key && known.scopes == Scopes::ProjectOnly)
     }
 
     /// Keyed by the select's setting.
@@ -162,7 +178,9 @@ impl Settings {
 
     /// Yields them in the order they were declared.
     pub fn declared(&self) -> impl Iterator<Item = (Page, &'static dyn AnySetting)> {
-        self.declared.iter().copied()
+        self.declared
+            .iter()
+            .map(|known| (known.page, known.setting))
     }
 
     pub fn find(&self, key: &str) -> Option<&'static dyn AnySetting> {
@@ -257,13 +275,6 @@ impl Settings {
                 }
                 let mut values = HashMap::new();
                 self.read_table(table, "", scope, &mut values, &mut problems, cx);
-                if scope == Scope::Everywhere {
-                    for key in &self.per_project {
-                        if values.remove(key).is_some() {
-                            problems.push(format!("`{key}` can only be set for a project"));
-                        }
-                    }
-                }
                 file.values = values;
             }
             Err(error) => problems.push(error.to_string()),
@@ -282,7 +293,7 @@ impl Settings {
     pub fn owner(&self, scope: Scope, key: &str) -> Scope {
         match self.own_value(scope, key) {
             Some(_) => scope,
-            None if self.per_project.contains(key) => scope,
+            None if self.is_per_project(key) => scope,
             None => Scope::Everywhere,
         }
     }
@@ -322,6 +333,9 @@ impl Settings {
             let setting = self.find(&path).filter(|_| !name.contains('.'));
             match (setting, value) {
                 (Some(setting), value) => match setting.check(&value, scope, cx) {
+                    Ok(()) if !self.applies(setting, scope) => {
+                        problems.push(format!("`{path}` can only be set for a project"));
+                    }
                     Ok(()) => {
                         values.insert(setting.key(), value);
                     }
