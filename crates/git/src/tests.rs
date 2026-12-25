@@ -434,6 +434,72 @@ fn a_merge_stopped_on_a_conflict_is_aborted_or_finished_by_a_commit() {
     assert_eq!(repo.rev_parse("HEAD^2"), repo.rev_parse("side"));
 }
 
+#[test]
+fn a_merge_marks_the_files_it_brought_in_and_no_others() {
+    let repo = Repo::new();
+    let lines = |first: &str| format!("{first}\n{}", "same\n".repeat(30));
+    for path in ["changed", "conflicted", "moved here", "moved there", "own"] {
+        repo.write(path, lines(path));
+    }
+    repo.write("deleted", "deleted\n");
+    repo.write("alike", "alike\n");
+    repo.commit_all("first");
+    repo.run(&["checkout", "-q", "-b", "side"]);
+    for path in ["changed", "conflicted", "moved here"] {
+        repo.write(path, lines("side"));
+    }
+    repo.write("added", "added\n");
+    repo.write("alike", "both\n");
+    repo.run(&["rm", "-q", "deleted"]);
+    repo.run(&["mv", "moved there", "moved"]);
+    repo.commit_all("on side");
+    repo.run(&["checkout", "-q", "main"]);
+    repo.write("conflicted", lines("main"));
+    repo.write("alike", "both\n");
+    repo.run(&["mv", "moved here", "elsewhere"]);
+    repo.commit_all("on main");
+    let cli = GitCli::from_env();
+    let merged = cli.merge(&repo.path(), Trust::Trusted, "side").unwrap();
+    assert_eq!(merged, Merged::Conflicted);
+    let own = ["own", "alike"];
+    for path in own {
+        repo.write(path, "edited since\n");
+    }
+    repo.set_staged(&own.map(PathBuf::from), true).unwrap();
+
+    let changes = repo.changes();
+    let brought_in = changes.uncommitted.iter().filter(|file| file.merged_in);
+    let brought_in: Vec<_> = brought_in
+        .map(|file| file.path.display().to_string())
+        .collect();
+    assert_eq!(
+        brought_in,
+        ["added", "changed", "deleted", "elsewhere", "moved"]
+    );
+}
+
+/// Git has no commit to compare the branches with, and the changes still read.
+#[test]
+fn a_merge_of_an_unrelated_branch_marks_nothing() {
+    let repo = Repo::new();
+    repo.write("a.rs", "main\n");
+    repo.commit_all("first");
+    repo.run(&["checkout", "-q", "--orphan", "side"]);
+    repo.write("b.rs", "side\n");
+    repo.commit_all("on side");
+    repo.run(&["checkout", "-q", "main"]);
+    repo.run(&[
+        "merge",
+        "-q",
+        "--no-commit",
+        "--allow-unrelated-histories",
+        "side",
+    ]);
+    let changes = repo.changes();
+    assert!(changes.merging().is_some());
+    assert!(!changes.uncommitted[0].merged_in);
+}
+
 /// A file one side changed and the other deleted is kept by staging it, or deleted, edits and
 /// all, either of which resolves the conflict.
 #[test]

@@ -1,11 +1,15 @@
 //! Merges a branch in, and reads or aborts a merge left to finish.
 
-use std::fs;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+};
 
 use anyhow::Result;
 use model::{InProgress, Merged, Merging, short_sha};
 
-use crate::{command::Runner, conflicts, rebase};
+use crate::{command::Runner, conflicts, parse, rebase};
 
 /// Merges `branch` into the worktree's branch with Git's message. Stopping on conflicts leaves
 /// the merge to finish. Any other failure, such as a hook refusing the commit or a merge already
@@ -47,6 +51,34 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
         message: message.into(),
         conflicted: conflicts::files(cli).unwrap_or_default(),
     })
+}
+
+/// The files the merge left to finish takes from the branch being merged, by the paths they have
+/// here: what that branch changed since the two split and this one hasn't changed the same way. The
+/// ones it stopped on are among them.
+///
+/// `git merge-tree` would say the same, but it writes the merge into the repository each time and
+/// runs the merge drivers its config names.
+pub(crate) fn brought_in(cli: &Runner<'_>) -> Result<HashSet<PathBuf>> {
+    let split = text(&cli.git(&["merge-base", "HEAD", "MERGE_HEAD"])?);
+    let since = |commit| -> Result<Vec<parse::Difference>> {
+        let args = [parse::DIFFERENCES, &[&split, commit, "--"]].concat();
+        Ok(parse::differences(&cli.git(&args)?))
+    };
+    let ours = since("HEAD")?;
+    let moved: HashMap<_, _> = (ours.iter())
+        .filter_map(|it| Some((it.renamed_from.as_ref()?, &it.path)))
+        .collect();
+    let ours: HashSet<_> = ours.iter().map(|it| (&it.path, &it.id)).collect();
+    let theirs = since("MERGE_HEAD")?;
+    let theirs = theirs.iter().map(|it| {
+        let path = *moved.get(&it.path).unwrap_or(&&it.path);
+        (path, &it.id)
+    });
+    Ok(theirs
+        .filter(|it| !ours.contains(it))
+        .map(|(path, _)| path.clone())
+        .collect())
 }
 
 /// The message in a file Git `wrote` it to for a commit left to make, without the comment lines

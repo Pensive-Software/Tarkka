@@ -202,13 +202,10 @@ fn file(
     worktree: Option<FileStatus>,
 ) -> FileChange {
     FileChange {
-        path: path_from(path),
         renamed_from,
         index,
         worktree,
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
+        ..FileChange::at(path_from(path))
     }
 }
 
@@ -325,28 +322,74 @@ pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
         .collect()
 }
 
-/// The `--raw` entries of one commit, each `:modes oids STATUS` then its path, or for a rename
-/// or copy its old and new paths, followed by the `--numstat` entries for the same files.
+/// One `--raw` entry.
+struct Raw<'a> {
+    path: &'a [u8],
+    renamed_from: Option<PathBuf>,
+    letter: u8,
+    /// The contents it leaves the file with, all zeros for one it deletes.
+    id: &'a [u8],
+}
+
+/// The `--raw` entry that starts with `field`: `:modes ids STATUS` then its path, or for a rename
+/// or copy its old and new paths, as the next `fields`.
+fn raw<'a>(field: &'a [u8], fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Raw<'a>> {
+    let mut parts = field.strip_prefix(b":")?.rsplit(|&byte| byte == b' ');
+    let letter = *parts.next()?.first()?;
+    let id = parts.next()?;
+    let from = match letter {
+        b'R' | b'C' => fields.next().map(path_from),
+        _ => None,
+    };
+    Some(Raw {
+        path: fields.next()?,
+        renamed_from: from.filter(|_| letter == b'R'),
+        letter,
+        id,
+    })
+}
+
+/// Followed by two commits, for [`differences`] between them.
+pub(crate) const DIFFERENCES: &[&str] = &["diff-tree", "-r", "-z", "-M", "--raw"];
+
+/// How one commit has a file that another has otherwise.
+pub(crate) struct Difference {
+    pub path: PathBuf,
+    pub renamed_from: Option<PathBuf>,
+    /// Its contents, all zeros when it's deleted.
+    pub id: String,
+}
+
+/// Reads [`DIFFERENCES`].
+pub(crate) fn differences(output: &[u8]) -> Vec<Difference> {
+    let mut fields = output.split(|&byte| byte == 0);
+    let mut differences = Vec::new();
+    while let Some(field) = fields.next() {
+        differences.extend(raw(field, &mut fields).map(|raw| Difference {
+            path: path_from(raw.path),
+            renamed_from: raw.renamed_from,
+            id: String::from_utf8_lossy(raw.id).into_owned(),
+        }));
+    }
+    differences
+}
+
+/// The `--raw` entries of one commit, followed by the `--numstat` entries for the same files.
 fn logged_files(entries: &[u8]) -> Vec<FileChange> {
     let mut files: Vec<FileChange> = Vec::new();
     let mut by_path = HashMap::new();
     let mut fields = entries.split(|&byte| byte == 0);
     while let Some(field) = fields.next() {
         let field = field.trim_ascii_start();
-        if let Some(raw) = field.strip_prefix(b":") {
-            let letters = raw.rsplit(|&byte| byte == b' ').next().unwrap_or_default();
-            let Some(&letter) = letters.first() else {
-                continue;
-            };
-            let from = matches!(letter, b'R' | b'C')
-                .then(|| fields.next().map(path_from))
-                .flatten();
-            let Some(path) = fields.next() else {
-                break;
-            };
-            let from = from.filter(|_| letter == b'R');
+        if let Some(Raw {
+            path,
+            renamed_from,
+            letter,
+            ..
+        }) = raw(field, &mut fields)
+        {
             by_path.insert(path_from(path), files.len());
-            files.push(file(path, from, status(letter), None));
+            files.push(file(path, renamed_from, status(letter), None));
         } else if let Some(((added, removed), path)) = numstat(field, &mut fields)
             && let Some(&index) = by_path.get(&path)
         {

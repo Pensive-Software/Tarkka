@@ -264,13 +264,8 @@ pub fn uncommitted_file(path: &str, old: &str, new: &str, cx: &mut App) -> Chang
         new: Version::Text(new.into()),
     };
     let change = FileChange {
-        path: path.into(),
-        renamed_from: None,
-        index: None,
         worktree: Some(FileStatus::Modified),
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
+        ..FileChange::at(path.into())
     };
     opened(change, Source::Uncommitted, versions, cx)
 }
@@ -299,13 +294,9 @@ fn changed_file(path: String, edit: Edit, cx: &mut App) -> ChangedFile {
         new,
     };
     let change = FileChange {
-        path,
         renamed_from,
         index: Some(status),
-        worktree: None,
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
+        ..FileChange::at(path)
     };
     opened(change, Source::Commit("a81be07".into()), versions, cx)
 }

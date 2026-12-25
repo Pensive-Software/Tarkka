@@ -3,7 +3,9 @@
 use std::{collections::HashSet, fs, path::Path};
 
 use anyhow::Result;
-use model::{Base, Changes, Commit, Earlier, FileChange, FileStatus, Upstream, Version};
+use model::{
+    Base, Changes, Commit, Earlier, FileChange, FileStatus, InProgress, Upstream, Version,
+};
 
 use crate::{command::Runner, merge, parse, stash};
 
@@ -20,7 +22,7 @@ pub(crate) fn changes(
 ) -> Result<Changes> {
     let head = text(cli.git(&["rev-parse", "-q", "--verify", "HEAD"]).ok());
     let branch = text(cli.git(&["symbolic-ref", "-q", "--short", "HEAD"]).ok());
-    let uncommitted = uncommitted(cli, head.is_some())?;
+    let mut uncommitted = uncommitted(cli, head.is_some())?;
     let Some(head) = head else {
         // Before the first commit there's nothing to compare with.
         return Ok(Changes {
@@ -76,6 +78,15 @@ pub(crate) fn changes(
         }
         _ => Vec::new(),
     };
+    let in_progress = merge::in_progress(cli);
+    if let Some(InProgress::Merge(merging)) = &in_progress {
+        // Branches with no commit in common have none to compare with, so none of it is marked.
+        let brought_in = merge::brought_in(cli).unwrap_or_default();
+        for file in &mut uncommitted {
+            file.merged_in =
+                brought_in.contains(&file.path) && !merging.conflicted.contains(&file.path);
+        }
+    }
     Ok(Changes {
         base: base.map(|(branch, _)| Base {
             branch: branch.into(),
@@ -89,7 +100,7 @@ pub(crate) fn changes(
         uncommitted,
         commits,
         earlier,
-        in_progress: merge::in_progress(cli),
+        in_progress,
         stashes: stash::list(cli)?,
     })
 }
