@@ -7,5 +7,6 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+emojis.workspace = true
 linkify.workspace = true
 pulldown-cmark.workspace = true

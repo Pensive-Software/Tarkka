@@ -3,14 +3,14 @@
 
 mod table;
 
-use std::mem;
+use std::{borrow::Cow, mem};
 
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream,
 };
 
 use crate::{
-    Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text,
+    Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text, emoji,
     html::{self, Part},
     links,
     parse::table::{Cell, Rows},
@@ -20,7 +20,8 @@ use crate::{
 /// the blocks runs out of stack.
 const DEEPEST: usize = 16;
 
-/// Reads `markdown`. In a `comment`, a line break stays one and `#12` is a link.
+/// Reads `markdown`. In a `comment`, a line break stays one, `#12` is a link and `:tada:` is an
+/// emoji.
 pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -384,16 +385,25 @@ impl Builder {
             code: self.mono > 0,
         };
         let link = self.links.iter().rev().flatten().next();
-        if link.is_some() || style.code {
+        // An address that's shown is shown as it is.
+        let bare = matches!(link, Some(Link::Address(address)) if address == text);
+        if style.code || bare {
             return self.text.push(text, style, link);
+        }
+        let shown = |text| match self.comment {
+            true => Cow::from(emoji::shown(text)),
+            false => Cow::from(text),
+        };
+        if link.is_some() {
+            return self.text.push(&shown(text), style, link);
         }
         let mut at = 0;
         for (range, link) in links::find(text, self.comment) {
-            self.text.push(&text[at..range.start], style, None);
+            self.text.push(&shown(&text[at..range.start]), style, None);
             self.text.push(&text[range.clone()], style, Some(&link));
             at = range.end;
         }
-        self.text.push(&text[at..], style, None);
+        self.text.push(&shown(&text[at..]), style, None);
     }
 
     /// Adds text from HTML, where any amount of space is one outside a `<pre>`.

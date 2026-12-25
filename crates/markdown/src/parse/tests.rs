@@ -134,6 +134,38 @@ fn a_bare_address_keeps_the_styles_around_it_and_code_has_none() {
 }
 
 #[test]
+fn emoji_show_for_their_names_as_on_github() {
+    for (markdown, shown) in [
+        (":tada: a :+1:, :white_check_mark:b", "🎉 a 👍, ✅b"),
+        (":tada::rocket:", "🎉🚀"),
+        ("a\n:tada: **b**:tada:", "a\n🎉 b🎉"),
+        ("[:tada: a](https://b.example/:tada:)", "🎉 a"),
+        ("<p>:tada: a</p>", "🎉 a"),
+        (
+            "https://a.example/:tada:/b :tada:",
+            "https://a.example/:tada:/b 🎉",
+        ),
+    ] {
+        let Some(Block::Paragraph(text)) = comment(markdown).pop() else {
+            panic!("{markdown}: a paragraph");
+        };
+        assert_eq!(text.text, shown, "{markdown}");
+    }
+    for typed in [
+        "`:tada:`",
+        "<kbd>:tada:</kbd>",
+        "<https://a.example/:tada:>",
+        ":shipit: :nope: :TADA: : ::",
+        "10:30:45 1:100:2 std::fmt::Debug std::key::Value a:key:b",
+    ] {
+        let shown = Document::comment(typed).brief().text.text;
+        assert!(shown.is_ascii(), "{typed}: {shown}");
+    }
+    assert_eq!(Document::comment("```\n:tada:\n```").code[0].text, ":tada:");
+    assert_eq!(Document::docs(":tada:").blocks, [paragraph(":tada:")]);
+}
+
+#[test]
 fn lists_nest_and_have_tasks() {
     let item = |done, blocks| Item { done, blocks };
     assert_eq!(
