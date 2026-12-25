@@ -10,11 +10,12 @@ use model::{
 
 use crate::driver::{App, Key, Window};
 
-/// Harbor partway through a merge that left a file deleted on each side: hidpi.rs, which the
-/// merged branch deleted, and font_cache.rs, which ours did. layout.rs, after both, has a
+/// Harbor partway through a rebase that left a file deleted on each side: hidpi.rs, which the
+/// commit it replays deleted, and font_cache.rs, which ours did. layout.rs, after both, has a
 /// conflict.
 fn deleted_on_each_side() -> FakeGit {
     let git = FakeGit::default();
+    git.start_rebase(Path::new(HARBOR_ROOT), fixtures::rebasing());
     git.delete_on_each_side(Path::new(HARBOR_ROOT));
     git
 }
@@ -48,7 +49,7 @@ fn delete(window: &mut Window) {
 #[gpui::test]
 fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "hidpi.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on master"));
+    assert!(window.shows("deleted-on:Deleted on a3f19c2"));
     let kept = app.file(HARBOR_ROOT, DELETED_ON_THEIRS);
 
     window.click("button:Keep");
@@ -61,7 +62,7 @@ fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppC
 #[gpui::test]
 fn delete_with_nothing_to_lose_deletes_at_once_and_goes_on(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "font_cache.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on morgan/ui-scaling"));
+    assert!(window.shows("deleted-on:Deleted on origin/morgan/ui-scaling"));
 
     window.click("confirm:Delete file");
     assert!(!app.on_disk(HARBOR_ROOT, DELETED_ON_OURS));
@@ -124,15 +125,6 @@ fn delete_asks_when_the_file_on_disk_isnt_the_side_that_kept_it(cx: &mut TestApp
     let (_, mut window) = showing(git, "auto", "hidpi.rs", cx);
     window.click("confirm:Delete file");
     assert!(window.shows("confirm:Delete?"));
-}
-
-#[gpui::test]
-fn a_rebase_says_where_by_the_commit_it_replays(cx: &mut TestAppContext) {
-    let git = FakeGit::default();
-    git.start_rebase(Path::new(HARBOR_ROOT), fixtures::rebasing());
-    git.delete_on_each_side(Path::new(HARBOR_ROOT));
-    let (_, mut window) = showing(git, "auto", "hidpi.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on a3f19c2"));
 }
 
 /// Harbor untrusted, after Not now, with an unsaved edit in hidpi.rs, which a side deleted.

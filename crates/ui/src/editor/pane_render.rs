@@ -11,6 +11,7 @@ use gpui::{
 use model::{ConflictDocuments, ConflictSide};
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Setting, Settings};
+use theme::Dp;
 
 use super::{
     CATEGORY, Editor,
@@ -127,6 +128,14 @@ impl Editor {
         self.panes.shows()
     }
 
+    /// Shows a conflicted file in the three panes whatever the layout setting says, and keeps
+    /// `room` under its last line for what's over it.
+    pub fn always_panes(mut self, room: Dp) -> Self {
+        self.always_panes = true;
+        self.room_below = room;
+        self
+    }
+
     /// Lays the conflicts out again after the layout setting changed.
     pub fn conflict_layout_changed(&mut self, cx: &mut Context<Self>) {
         self.update_rows(cx);
@@ -134,12 +143,13 @@ impl Editor {
     }
 
     /// Whether the three panes should show: the file is conflicted, its sides are read, the
-    /// setting asks for panes and there's room for them.
+    /// setting or [`Self::always_panes`] asks for panes, and there's room for them.
     pub(super) fn wants_panes(&self, cx: &App) -> bool {
         self.conflicts.conflicted()
             && self.editable(cx)
             && self.panes.can_show()
-            && CONFLICT_LAYOUT.get_in(self.scope, cx) == ConflictLayout::Panes
+            && (self.always_panes
+                || CONFLICT_LAYOUT.get_in(self.scope, cx) == ConflictLayout::Panes)
     }
 
     /// The panes' rows for the document as it is now.
@@ -222,7 +232,9 @@ impl Editor {
             side(theirs, ConflictSide::Theirs),
         );
         let panes_row = match self.panes.in_band(index) {
-            Some(band) => self.frame(panes_row, band),
+            Some(band) => self
+                .frame(panes_row, band)
+                .current(self.conflicts.current() == Some(band.conflict)),
             None => panes_row,
         };
         // A line crossing from a side is drawn over the rows, and the result's own shows once
