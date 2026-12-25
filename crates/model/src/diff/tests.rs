@@ -71,8 +71,14 @@ fn line_ranges_leave_out_line_endings() {
 
 #[test]
 fn a_nul_byte_makes_a_version_binary() {
-    assert_eq!(Version::from_bytes(b"a\0b".to_vec()), Version::Binary);
-    assert_eq!(Version::from_bytes(vec![0xff]), Version::Binary);
+    assert_eq!(
+        Version::from_bytes(b"a\0b".to_vec()),
+        Version::Binary(b"a\0b".as_slice().into())
+    );
+    assert_eq!(
+        Version::from_bytes(vec![0xff]),
+        Version::Binary([0xff].as_slice().into())
+    );
     assert_eq!(
         Version::from_bytes(b"text".to_vec()),
         Version::Text("text".into())

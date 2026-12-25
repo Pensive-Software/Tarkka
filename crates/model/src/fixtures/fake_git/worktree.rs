@@ -10,9 +10,9 @@ use anyhow::{Result, bail};
 use gpui::SharedString;
 
 use crate::{
-    Base, ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileSource, FileStatus,
-    FileVersions, Head, InProgress, LineDiff, Merged, Merging, Source, Tracking, Upstream, Version,
-    fixtures::Incoming, git_order,
+    Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
+    FileStatus, FileVersions, Head, InProgress, LineDiff, Merged, Merging, Source, Tracking,
+    Upstream, Version, fixtures::Incoming, git_order,
 };
 
 /// Each file's contents, by its path.
@@ -298,6 +298,20 @@ impl FakeWorktree {
         self.reopen_conflict(path)?;
         let on_disk = self.conflicts[path].on_disk.clone();
         set(&mut self.disk, path, Some(on_disk));
+        Ok(())
+    }
+
+    /// Leaves the file at `path` as `side` of its conflict has it, with that staged.
+    pub fn take_side(&mut self, path: &Path, side: ConflictSide) -> Result<()> {
+        self.reopen_conflict(path)?;
+        let taken = match side {
+            ConflictSide::Theirs => Some(self.conflicts[path].theirs.clone()),
+            _ => self.head.get(path).cloned(),
+        };
+        let taken = taken.filter(|taken| *taken != Version::Missing);
+        set(&mut self.disk, path, taken.clone());
+        set(&mut self.index, path, taken);
+        self.settle(path);
         Ok(())
     }
 
@@ -635,7 +649,7 @@ fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
         match version {
             Version::Text(text) => Some(text),
             Version::Missing => Some(""),
-            Version::Binary => None,
+            Version::Binary(_) => None,
         }
     }
     let (Some(old), Some(new)) = (text(old), text(new)) else {

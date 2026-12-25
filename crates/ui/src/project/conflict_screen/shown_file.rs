@@ -10,6 +10,7 @@ use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use super::{
     ConflictScreen,
+    binary_file::BinaryFile,
     file::{ConflictFile, Left},
 };
 use crate::{editor::ConflictStep, view_callback};
@@ -27,7 +28,10 @@ impl ConflictScreen {
         let file = self.files.get(self.shown);
         let header = file.map(|file| self.file_header(file, cx).into_any_element());
         let panes = file.map(|file| {
-            let panes = div().relative().size_full().child(self.panes(file, cx));
+            let panes = div()
+                .relative()
+                .size_full()
+                .child(self.panes(file, window, cx));
             let Some((way, turns)) = self.turned else {
                 return panes.into_any_element();
             };
@@ -87,11 +91,12 @@ impl ConflictScreen {
                     does(this, &path, cx)
                 }))
         };
-        let binary = matches!(file.opened, Some(Load::Ready(Opened::Binary)));
+        // Someone's own picture settles the conflict as well as either side does.
+        let own = file.binary.as_ref().is_some_and(BinaryFile::is_own);
         let resolve = match left {
             Some(Left::Missing) => Some((IconName::Trash2, "Delete it")),
             Some(Left::Marking) => Some((IconName::Check, "Mark resolved")),
-            Some(Left::Conflicts(_)) if binary => Some((IconName::Check, "Mark resolved")),
+            Some(Left::Conflicts(_)) if own => Some((IconName::Check, "Mark resolved")),
             _ => None,
         };
         let resolve =
@@ -123,14 +128,11 @@ impl ConflictScreen {
             .children(resolve)
     }
 
-    fn panes(&self, file: &ConflictFile, cx: &mut Context<Self>) -> AnyElement {
+    fn panes(&self, file: &ConflictFile, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(binary) = &file.binary {
+            return self.binary_panes(file, binary, window, cx);
+        }
         match &file.opened {
-            Some(Load::Ready(Opened::Binary)) => div()
-                .p_3()
-                .typeset(cx.density().small)
-                .text_color(cx.theme().colors.text_faint)
-                .child("Binary file")
-                .into_any_element(),
             Some(Load::Failed(why)) => {
                 let title = format!("Couldn't open {}", file.label(&self.files));
                 PanelMessage::failed("conflict-file-message", title, why.clone())
@@ -157,7 +159,7 @@ impl ConflictScreen {
                     .into_any_element()
             }
             Some(Load::Ready(Opened::Document(_))) => file.editor.clone().into_any_element(),
-            Some(Load::Loading) | None => div().into_any_element(),
+            Some(Load::Ready(Opened::Binary) | Load::Loading) | None => div().into_any_element(),
         }
     }
 }

@@ -34,7 +34,7 @@ fn put_right_outside(app: &mut App, root: &str, staged: bool, window: &mut Windo
     app.outside_tarkka(|git| {
         for file in changes.uncommitted.iter().filter(|it| it.is_conflicted()) {
             let (root, paths) = (Path::new(root), [file.path.clone()]);
-            git.write_file(root, &file.path, "// Settled\n").unwrap();
+            git.write_file(root, &file.path, b"// Settled\n").unwrap();
             if staged {
                 git.set_staged(root, Trust::Trusted, &paths, true).unwrap();
             }

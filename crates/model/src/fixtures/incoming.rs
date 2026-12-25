@@ -49,6 +49,20 @@ pub fn work_setup() -> Vec<Incoming> {
     ]
 }
 
+/// A picture both branches changed, which Git can't merge, so it leaves ours on disk.
+pub fn icon() -> Incoming {
+    let picture = |bytes: &[u8]| Version::Binary(bytes.into());
+    let ours = picture(include_bytes!("pictures/ours.png"));
+    Incoming {
+        path: "icon.png".into(),
+        base: picture(include_bytes!("pictures/base.png")),
+        merged: ours.clone(),
+        ours,
+        theirs: picture(include_bytes!("pictures/theirs.png")),
+        conflicted: true,
+    }
+}
+
 impl Incoming {
     /// A file only the branch coming in changed.
     fn clean(path: &str, ours: Version, theirs: Version) -> Self {

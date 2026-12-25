@@ -97,6 +97,17 @@ pub(super) fn pane(side: ConflictSide) -> Pane {
     }
 }
 
+/// The control that answers for `side` of the `conflict`th conflict, whose arrow points at the
+/// result.
+pub(crate) fn side_buttons(conflict: usize, side: ConflictSide) -> AnswerButtons {
+    let (name, arrow) = match side {
+        ConflictSide::Theirs => ("theirs", IconName::ChevronsLeft),
+        _ => ("ours", IconName::ChevronsRight),
+    };
+    let id = ElementId::Name(format!("answer-{conflict}-{name}").into());
+    AnswerButtons::new(id, arrow)
+}
+
 /// A line of the result that isn't in the text yet, or is on its way there.
 pub(super) fn result_line(line: LineElement) -> DiffRow {
     DiffRow::new(LineKind::Context, None, line).narrow(true)
@@ -311,16 +322,11 @@ impl Editor {
         this: &WeakEntity<Self>,
         cx: &App,
     ) -> AnswerButtons {
-        let (name, arrow) = match side {
-            ConflictSide::Theirs => ("theirs", IconName::ChevronsLeft),
-            _ => ("ours", IconName::ChevronsRight),
-        };
         let this = this.clone();
-        let id = ElementId::Name(format!("answer-{conflict}-{name}").into());
         let accepted = self.conflicts.answer(conflict, other(side)) == Some(Answer::Accepted);
         let joins =
             accepted && self.conflicts.whole().is_none() && ACCEPTS_ONE.get_in(self.scope, cx);
-        AnswerButtons::new(id, arrow)
+        side_buttons(conflict, side)
             .answer(self.conflicts.answer(conflict, side))
             .joins(joins)
             .on_answer(move |answer, _, cx| {

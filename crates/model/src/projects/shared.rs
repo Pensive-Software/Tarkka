@@ -61,7 +61,7 @@ impl Projects {
                 if git.read_file(&worktree, &path)? != Version::Missing {
                     bail!("{} already exists", path.display());
                 }
-                git.write_file(&worktree, &path, &text)
+                git.write_file(&worktree, &path, text.as_bytes())
             },
             cx,
         );
@@ -103,7 +103,7 @@ impl Projects {
                     let notice = Notice::failed(title, Origin::Config, error);
                     cx.update(|cx| Notices::post(notice, cx));
                 })?,
-                Version::Missing | Version::Binary => ProjectFile::default(),
+                Version::Missing | Version::Binary(_) => ProjectFile::default(),
             }
             .run;
             this.update(cx, |this, cx| {
@@ -136,12 +136,12 @@ impl Projects {
                 let text = match git.read_file(root, path)? {
                     Version::Text(text) => text,
                     Version::Missing => String::new(),
-                    Version::Binary => bail!("{PROJECT_FILE} isn't text"),
+                    Version::Binary(_) => bail!("{PROJECT_FILE} isn't text"),
                 };
                 git.write_file(
                     root,
                     path,
-                    &ProjectFile::with_run(&text, &configs, renamed.as_ref())?,
+                    ProjectFile::with_run(&text, &configs, renamed.as_ref())?.as_bytes(),
                 )
             },
             cx,

@@ -164,12 +164,12 @@ impl Contents {
         let base = match versions.old {
             Version::Text(text) => text,
             Version::Missing => String::new(),
-            Version::Binary => return None,
+            Version::Binary(_) => return None,
         };
         let (text, deleted) = match versions.new {
             Version::Text(text) => (text, false),
             Version::Missing => (String::new(), true),
-            Version::Binary => return None,
+            Version::Binary(_) => return None,
         };
         Some(Self {
             base_file,
@@ -520,7 +520,7 @@ impl Document {
                 if current != expected {
                     return Ok(Err(current));
                 }
-                git.write_file(&worktree, &path, &text)?;
+                git.write_file(&worktree, &path, text.as_bytes())?;
                 Ok(Ok(text))
             },
             cx,
@@ -669,7 +669,7 @@ impl Document {
         let text = match &on_disk {
             Version::Text(text) => text.as_str(),
             Version::Missing => "",
-            Version::Binary => return,
+            Version::Binary(_) => return,
         };
         self.conflict = None;
         if self.text != text {

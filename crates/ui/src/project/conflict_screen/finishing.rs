@@ -4,7 +4,7 @@
 use gpui::{Context, Entity, Task, Window};
 use model::{Document, GitWork, Operation};
 
-use super::{ConflictScreen, ScreenEvent, file::ConflictFile};
+use super::{ConflictScreen, ScreenEvent, binary_file::BinaryFile, file::ConflictFile};
 use crate::project::CommitStaged;
 
 /// How the merge is being ended.
@@ -108,10 +108,12 @@ impl ConflictScreen {
     }
 
     /// Whether aborting loses an answer given here, now or before a restart, or text typed into
-    /// a conflict's result.
+    /// a conflict's result, or a file of someone's own in place of a binary one.
     pub(super) fn has_answers(&self, cx: &Context<Self>) -> bool {
         let worked_on = |file: &ConflictFile| {
-            file.is_settled(&self.worktree, cx) || file.editor.read(cx).has_own_text()
+            file.is_settled(&self.worktree, cx)
+                || file.editor.read(cx).has_own_text()
+                || file.binary.as_ref().is_some_and(BinaryFile::is_own)
         };
         !self.given.is_empty() || self.files.iter().any(worked_on)
     }

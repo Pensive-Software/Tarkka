@@ -8,7 +8,9 @@ use components::{
     Button, ButtonStyle, ConfirmButton, ConfirmState, IconButton, IconName, SegmentedControl,
 };
 use gpui::{Action, AnyElement, App, Context, div, prelude::*};
-use model::{Document, DocumentEvent, FileChange, FileKey, Source, conflicts, stray_markers};
+use model::{
+    ConflictedFile, Document, DocumentEvent, FileChange, FileKey, Source, conflicts, stray_markers,
+};
 use theme::{ActiveTheme, dp};
 
 use super::{MainView, tabs::TabId};
@@ -180,7 +182,7 @@ impl MainView {
             let of = key.clone();
             let read = cx.spawn(async move |this, cx| {
                 // A failure is reported, and the conflicts show inline without the sides.
-                let sides = read.await.ok().flatten();
+                let sides = read.await.ok().and_then(ConflictedFile::documents);
                 this.update(cx, |this, cx| {
                     this.in_half_with(&TabId::File(of.clone()), |this| {
                         if this.selected() == Some(&of) {

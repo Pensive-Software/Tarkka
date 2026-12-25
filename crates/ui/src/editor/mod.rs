@@ -39,6 +39,7 @@ use std::ops::Range;
 use components::SmoothScroll;
 use conflicts::Conflicts;
 use given::Given;
+pub(crate) use given::other;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, Window, px,
@@ -58,7 +59,9 @@ pub(crate) use display_line::local_range;
 pub(crate) use keys::bind_keys;
 use line::Layouts;
 pub use pane_render::ConflictLayout;
-pub(crate) use pane_render::{CONFLICT_LAYOUT, declare_settings as declare_conflict_settings};
+pub(crate) use pane_render::{
+    CONFLICT_LAYOUT, declare_settings as declare_conflict_settings, side_buttons,
+};
 use pane_view::PaneView;
 pub use rows::Mode;
 pub(crate) use rows::{Row, STEP, rows};

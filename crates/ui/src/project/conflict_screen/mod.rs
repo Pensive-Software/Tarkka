@@ -3,11 +3,14 @@
 //! every conflict. It never moves on by itself. The project view opens it and takes it away, and
 //! keeps it while the merge lasts, so what was answered is there to come back to.
 
+mod binary_file;
+mod binary_panes;
 mod file;
 mod files_list;
 mod finishing;
 #[cfg(feature = "mocks")]
 mod mocks;
+mod picture;
 mod settling;
 mod shown_file;
 mod starting_over;
@@ -122,6 +125,7 @@ impl ConflictScreen {
             _followed: followed,
         };
         screen.list_files(window, cx);
+        cx.on_release(Self::drop_pictures).detach();
         screen
     }
 
@@ -186,6 +190,7 @@ impl ConflictScreen {
             let settled = file.is_settled(&self.worktree, cx);
             (file.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx));
         }
+        self.follow_binaries(cx);
         cx.notify();
     }
 

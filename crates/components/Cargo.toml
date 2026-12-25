@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 gpui.workspace = true
+image = { workspace = true, optional = true }
 markdown.workspace = true
 mock = { workspace = true, optional = true }
 settings.workspace = true
@@ -21,4 +22,4 @@ gpui = { workspace = true, features = ["test-support"] }
 image.workspace = true
 
 [features]
-mocks = ["dep:mock"]
+mocks = ["dep:image", "dep:mock"]

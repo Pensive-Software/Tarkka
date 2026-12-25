@@ -24,7 +24,7 @@ use std::{
 pub use amend::Amended;
 use anyhow::Result;
 use changes::ChangesRead;
-pub use conflicts::ConflictDocuments;
+pub use conflicts::{ConflictDocuments, ConflictedFile};
 pub use discard::Discarded;
 pub use documents::{Opened, Opening};
 use futures::future::Shared;
@@ -292,6 +292,12 @@ impl WorktreeState {
     /// The files in the worktree, once read. Shared, as the changes are.
     pub fn files(&self) -> Option<&Arc<WorktreeFiles>> {
         self.files.as_ref()
+    }
+
+    /// Whether the changes show something Git hasn't written yet, so what's on disk may be from
+    /// before it.
+    pub fn is_writing(&self) -> bool {
+        self.unwritten > 0
     }
 }
 

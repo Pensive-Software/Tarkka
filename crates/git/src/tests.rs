@@ -75,10 +75,10 @@ impl Repo {
             .unwrap()
     }
 
-    fn write(&self, name: &str, text: &str) {
+    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
         let path = self.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        fs::write(path, contents).unwrap();
     }
 
     /// Stages everything and commits it.
@@ -1147,11 +1147,14 @@ fn files_read_together_each_keep_their_own_text() {
     let read = repo.versions_of(&paths).into_iter();
     let old: Vec<_> = read.map(|versions| versions.unwrap().old).collect();
     let texts = files.iter().map(|(.., text)| Version::Text((*text).into()));
-    let expected: Vec<_> = [Version::Binary, Version::Missing]
-        .into_iter()
-        .chain(texts)
-        .chain([Version::Missing])
-        .collect();
+    let expected: Vec<_> = [
+        Version::Binary(b"\0\n\xff".as_slice().into()),
+        Version::Missing,
+    ]
+    .into_iter()
+    .chain(texts)
+    .chain([Version::Missing])
+    .collect();
     assert_eq!(old, expected);
 }
 
@@ -1161,7 +1164,7 @@ fn a_damaged_file_fails_alone() {
     let text = |path: &str| format!("{path}\n").repeat(1000);
     let paths = ["a", "b", "cut short", "c", "gone", "d"];
     for path in paths {
-        repo.write(path, &text(path));
+        repo.write(path, text(path));
     }
     repo.commit_all("first");
     // Git stops at an object that's cut short, and goes on past one that's gone.
@@ -1367,15 +1370,16 @@ fn keeps_the_contract_for_a_merge_commit() {
 /// The merge the sample's is a copy of, so the sample's texts are what Git writes.
 #[test]
 fn keeps_the_contract_for_a_merge_that_stops() {
-    use model::fixtures::{Incoming, WORK_SETUP, work_setup};
+    use model::fixtures::{Incoming, WORK_SETUP, icon, work_setup};
+    let files = [work_setup(), vec![icon()]].concat();
     let repo = Repo::new();
     repo.run(&["config", "merge.conflictStyle", "merge"]);
     let commit = |side: fn(&Incoming) -> &Version, message: &str| {
-        for file in work_setup() {
+        for file in &files {
             let path = file.path.to_str().unwrap();
-            match side(&file) {
-                Version::Text(text) => repo.write(path, text),
-                _ => drop(fs::remove_file(repo.path().join(path))),
+            match side(file).bytes() {
+                Some(contents) => repo.write(path, contents),
+                None => drop(fs::remove_file(repo.path().join(path))),
             }
         }
         repo.commit_all(message);
@@ -1388,12 +1392,7 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     commit(|file| &file.ours, "ours");
     repo.write("own", "edited\n");
     let git = GitCli::from_env();
-    model::fixtures::contract::git::a_merge_that_stops(
-        &git,
-        &repo.path(),
-        WORK_SETUP,
-        &work_setup(),
-    );
+    model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), WORK_SETUP, &files);
 }
 
 /// Deleting it takes its folder too, and its permissions are only in Git by then.

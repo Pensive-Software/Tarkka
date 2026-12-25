@@ -120,7 +120,7 @@ fn a_failed_delete_keeps_the_edits_unsaved(cx: &mut TestAppContext) {
 fn delete_asks_when_the_file_on_disk_isnt_the_side_that_kept_it(cx: &mut TestAppContext) {
     let git = deleted_on_each_side();
     let root = Path::new(HARBOR_ROOT);
-    git.write_file(root, Path::new(DELETED_ON_THEIRS), "// edited\n")
+    git.write_file(root, Path::new(DELETED_ON_THEIRS), b"// edited\n")
         .unwrap();
     let (_, mut window) = showing(git, "auto", "hidpi.rs", cx);
     window.click("confirm:Delete file");
@@ -184,7 +184,7 @@ fn keep_is_dropped_when_the_file_has_conflicts_by_then(cx: &mut TestAppContext) 
     let conflicted = "<<<<<<< ours\n=======\nfn cache() {}\n>>>>>>> theirs\n";
     app.outside_tarkka(|git| {
         let (root, file) = (Path::new(HARBOR_ROOT), Path::new(DELETED_ON_OURS));
-        git.write_file(root, file, conflicted).unwrap()
+        git.write_file(root, file, conflicted.as_bytes()).unwrap()
     });
     window.click("trust-repository");
     assert!(window.shows("conflicts-left:1"));
