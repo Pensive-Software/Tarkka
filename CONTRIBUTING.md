@@ -2,17 +2,15 @@
 
 ## Setting up your machine
 
-You need four things: Rust, a few system libraries, Git 2.36 or newer, and the source code. After the first build, `cargo run` is all you need.
-
-On Debian or Ubuntu, `script/bootstrap` does steps 1 and 2 for you.
+You need Rust, a few system libraries and Git 2.36 or newer. On Debian or Ubuntu, `script/bootstrap` does steps 1 and 2 for you.
 
 ### 1. Install Rust
 
-Follow the instructions at [rustup.rs](https://rustup.rs). This installs `rustup`, which manages Rust versions for you. You don't need to pick a version: the first time you build Tarkka, rustup reads `rust-toolchain.toml` and downloads the exact version this project uses.
+Follow the instructions at [rustup.rs](https://rustup.rs). You don't need to pick a version: the first time you build Tarkka, rustup reads `rust-toolchain.toml` and downloads the one it names.
 
 ### 2. Install system libraries
 
-Tarkka draws its interface with [GPUI](https://www.gpui.rs), which talks to your operating system's windowing, font and graphics libraries. Rust can't download those, so your package manager installs them.
+Tarkka draws its interface with [GPUI](https://www.gpui.rs), which uses your operating system's windowing, font and graphics libraries.
 
 **Debian / Ubuntu**
 
@@ -22,16 +20,16 @@ sudo apt install build-essential libfontconfig-dev libxkbcommon-x11-dev mesa-vul
 
 | Package | Why |
 |---|---|
-| `build-essential` | C compiler and linker. Rust doesn't include one on Linux. It uses the system's to link the final program, and a few dependencies compile small C pieces |
-| `libfontconfig-dev` | Finds the fonts installed on your system, linked into Tarkka at build time |
-| `libxkbcommon-x11-dev` | Keyboard layout handling, linked into Tarkka at build time. It also installs `libxcb1-dev`, the X11 connection library GPUI links against |
-| `mesa-vulkan-drivers` | Vulkan drivers, including a software one, so mocks render on machines without a GPU, such as CI |
+| `build-essential` | C compiler and linker, which Rust uses for the final program and a few dependencies |
+| `libfontconfig-dev` | Finds the fonts on your system |
+| `libxkbcommon-x11-dev` | Keyboard layouts. It also installs `libxcb1-dev`, which GPUI links against |
+| `mesa-vulkan-drivers` | Vulkan drivers, including a software one, so mocks render on machines without a GPU |
 
 Tarkka also loads the Wayland or X11 and Vulkan libraries when it starts. Any desktop Linux install already has them.
 
 **macOS**
 
-Run `xcode-select --install` for Apple's Command Line Tools. Full Xcode is only needed to build a release, which compiles the Metal shaders ahead of time.
+Run `xcode-select --install` for Apple's Command Line Tools, which include Git. Only a release build needs full Xcode, to compile the Metal shaders ahead of time.
 
 ### 3. Build and run
 
@@ -41,91 +39,59 @@ cd Tarkka
 cargo run
 ```
 
-The first build takes a few minutes while it downloads and compiles dependencies. Later builds only recompile what changed.
-
-`cargo run` opens the worktree you last had open. `cargo run <path>...` opens the repositories at those paths and shows the first. Tarkka keeps the list of projects opened in `recent.toml` in its state folder, `~/.local/state/tarkka` on Linux and macOS.
+The first build takes a few minutes. Later ones only recompile what changed. There's nothing else to install: Tarkka downloads the language servers it uses.
 
 | Command | What it does |
 |---|---|
-| `cargo run <path>...` | The app, on real repositories |
-| `cargo demo` | The app on the sample projects, so you can click around without real repositories. Settings stay in memory, so it never reads or changes your config folder. `cargo demo -- --mock project/unsaved --size 1280x800` starts on that mock with the window at that size. `cargo demo -- --mock conflict_screen/working_demo` is a demo to show people: pull, settle the conflicts and commit the merge. Ctrl Shift M, or the button on the landing screen, opens the mock browser, which lists every mock with its thumbnail and opens any of them in the window. |
-| `cargo mocks [filter]` | Renders mocks to PNGs in `target/mocks`, without opening a window |
-| `cargo mocks --save-baseline` | Renders mocks and keeps a copy, so later runs list the mocks that changed |
-| `cargo mocks --matrix <filter>...` | Renders the matching window mocks across window sizes, zooms and densities |
-
-`cargo demo` and `cargo mocks` are aliases in `.cargo/config.toml`. `cargo demo` is `cargo run -p tarkka --features demo`: it builds the `tarkka` crate with its `demo` feature, which compiles in the sample projects and the mock browser.
+| `cargo run <path>...` | Opens the repositories at those paths. Without one, it opens the worktree you last had open. |
+| `cargo demo` | Opens sample projects, so you can click around without touching your repositories or settings. Ctrl Shift M, or Cmd Shift M on macOS, lists every mock and opens any of them. |
+| `cargo demo -- --mock project/unsaved --size 1280x800` | Starts the demo on one mock, at that window size. |
+| `cargo mocks [filter]` | Renders mocks to PNGs in `target/mocks`, without opening a window. |
+| `cargo mocks --save-baseline` | Renders mocks and keeps a copy, so later runs list the ones that changed. |
+| `cargo mocks --matrix <filter>...` | Renders the matching window mocks across window sizes, zooms and densities. |
 
 ### Running in a browser
 
-Tarkka also runs in a browser tab, on the sample projects. Install [Trunk](https://trunkrs.dev) once with `cargo install trunk --locked`, then run `trunk serve --config crates/tarkka/Trunk.toml` and open http://127.0.0.1:8765. It's a demo build, so Ctrl Shift M opens the mock browser, and http://127.0.0.1:8765/?mock=project/unsaved starts on that mock. Trunk rebuilds and reloads the page when you save. The browser needs WebGPU or WebGL 2.
+Tarkka also runs in a browser tab with WebGPU or WebGL 2, on the sample projects. Install [Trunk](https://trunkrs.dev) once with `cargo install trunk --locked`, then run `trunk serve --config crates/tarkka/Trunk.toml` and open http://127.0.0.1:8765. Add `?mock=project/unsaved` to the address to start on that mock. The page reloads when you save.
 
 ### The window icon on Linux
 
-On Wayland, a window gets its icon from the desktop entry named after its app id, so a plain `cargo run` shows a generic icon. Run `script/install-desktop-entry` once to install `tarkka.desktop` and the icon into `~/.local/share`.
+On Wayland, a plain `cargo run` shows a generic icon, because the icon comes from an installed desktop entry. Run `script/install-desktop-entry` once to install it.
 
-The entry also adds Tarkka to your app launcher. The launcher runs `tarkka` from your `PATH`, so it only works after `cargo install --path crates/tarkka`.
+The entry also adds Tarkka to your app launcher, which only works after `cargo install --path crates/tarkka` puts `tarkka` on your `PATH`.
 
-## Where everything comes from
+## Finding your way around
 
-| Piece | What it is | Installed by |
-|---|---|---|
-| rustup | Installs and switches Rust versions | You, once (step 1) |
-| Rust toolchain: `rustc`, `cargo`, `rustfmt`, `clippy` | Compiler, build tool, formatter, linter | rustup, automatically, at the version in `rust-toolchain.toml` |
-| Rust libraries such as `gpui` | Code Tarkka depends on | cargo, automatically, from [crates.io](https://crates.io) or the Zed Git repo at the versions in `Cargo.lock` |
-| System libraries | Your OS's desktop and graphics stack | Your package manager (step 2) |
-| Git, 2.36 or newer | Runs every Git command Tarkka makes, so it must be on your `PATH` | You, or your package manager. macOS includes it with the Command Line Tools |
-| Trunk | Builds Tarkka for the browser and serves it | You, with `cargo install trunk --locked` |
-| rust-analyzer and tsgo | Language servers for Rust and for JavaScript and TypeScript, which report problems, types and docs in the files you review | Nothing to install: Tarkka downloads the release it pins, checks its checksum and keeps it in your user cache folder, under `Tarkka/language-servers`. It never runs a server from a project or your `PATH`, since a repository under review could plant one. To keep them somewhere else, pick a Cache folder in Settings, under Storage, and they go in its `language-servers` folder |
+- [docs/architecture.md](docs/architecture.md): the crates, and the rules between them. Read it before you change code.
+- [docs/design.md](docs/design.md): the feel Tarkka aims for. Read it before you change how something looks.
+- [docs/glossary.md](docs/glossary.md): words that mean something specific here.
 
 ## Inspecting variables in a debugger
 
-Debug builds keep only line tables for dependencies such as gpui, and `limited` debug info for Tarkka's own crates, which adds the functions but leaves out local variables and types. Backtraces show the file and line of every frame, and a debugger can still break on a line and step through it. What it can't show is the variables. Writing less debug info makes each edit to `ui` or `model` rebuild in about half the time.
-
-To inspect variables in a debugger, build with full debug info for Tarkka and every dependency:
-
-```sh
-cargo build --profile debug-deps
-```
-
-Then point your debugger at `target/debug-deps/tarkka` (`tarkka.exe` on Windows). The profile builds into its own directory, so switching back to a plain `cargo build` doesn't rebuild anything.
+A normal debug build gives you backtraces and breakpoints, but no variables, because leaving them out makes rebuilds much faster. To see them, run `cargo build --profile debug-deps` and point your debugger at `target/debug-deps/tarkka`. It builds in a folder of its own, so your normal build stays warm.
 
 ## Running several agents at once
 
-A new Git worktree builds Tarkka from scratch: several minutes at full CPU, and about 12 GB in its `target/` folder. When each agent gets a fresh worktree, those builds pile up. `script/worktree` keeps a small pool of worktrees and hands them out again, so a new task starts with a warm build and only recompiles what its branch changed.
+A new Git worktree builds Tarkka from scratch, which takes several minutes and about 12 GB. `script/worktree` keeps a small pool of worktrees and hands them out again, so a new task starts with a warm build. The comment at the top of the script lists its commands.
 
-```sh
-script/worktree claim fix/scroll-jank          # puts a free slot on a new branch from origin/master and prints its path
-script/worktree claim fix/scroll-jank my-base  # the same, from another base
-script/worktree release <path>                 # frees the slot. The branch and its commits stay
-script/worktree list
-```
-
-Slots live next to your checkout in `tarkka-pool/`, four at most. Set `TARKKA_POOL_DIR` or `TARKKA_POOL_SIZE` to change either. A slot with uncommitted or untracked files is never handed out or released, so nobody's work gets overwritten. Claiming a branch that already exists picks it up where it left off.
-
-Each slot is locked with `git worktree lock`, so a tool that deletes a worktree along with its task leaves slots alone. To shrink the pool, unlock and remove a slot yourself: `git worktree unlock <path> && git worktree remove <path>`.
+It never hands out or frees a worktree with uncommitted files. Each one is locked, so a tool that cleans up after a task can't delete it. To remove one yourself, run `git worktree unlock <path>`, then `git worktree remove <path>`.
 
 ### Settings for your machine
 
-`.cargo/local.toml` holds Cargo settings for one machine. Git ignores it, and every pool slot links to the one in your main checkout. Keep it to settings that change how fast Tarkka builds, not what it builds, so your builds match CI:
+`.cargo/local.toml` holds Cargo settings for one machine. Git ignores it, and every worktree in the pool links to the one in your main checkout. Only use it for how fast Tarkka builds, not what it builds, so your builds match CI:
 
 ```toml
 [build]
 rustc-wrapper = "sccache"  # compiles each dependency once for every worktree
 ```
 
-`.cargo/config.toml` wins where both set a value, so this file can add settings but not change the repo's.
+[sccache](https://github.com/mozilla/sccache) needs `cargo install sccache --locked` first. Keep incremental compilation on: it rebuilds Tarkka's own crates, which sccache can't cache.
 
-[sccache](https://github.com/mozilla/sccache) needs `cargo install sccache --locked` first. Keep incremental compilation on. sccache can't cache Tarkka's own crates, which incremental compilation already rebuilds in seconds, and it caches the dependencies, which are most of a cold build.
-
-Old builds pile up in `target/` folders. [cargo-sweep](https://github.com/holmgr/cargo-sweep) deletes the ones not used for a number of days, for example `cargo sweep --recursive --time 7 ../tarkka-pool`.
+Old builds pile up in `target/`. [cargo-sweep](https://github.com/holmgr/cargo-sweep) deletes the ones you haven't used for a while, such as `cargo sweep --recursive --time 7 ../Tarkka-pool`.
 
 ## Before opening a pull request
 
-CI rejects formatting differences, any compiler or clippy warning, failing tests, and a test module or mock-only code written inline in a source file instead of in a `tests.rs` or `mocks.rs` of its own. To run the same checks locally:
-
-```sh
-script/check
-```
+Run `script/check`, which runs the checks CI runs. CI rejects any warning, and a test module or mock-only code written inline in a source file instead of in a `tests.rs` or `mocks.rs` of its own.
 
 `script/check` only covers the platform you run it on. CI builds every pull request on Linux, and all three platforms after each merge to master. To build another platform before merging, add its label to the pull request:
 
@@ -135,4 +101,6 @@ script/check
 | `ci:windows` | File paths and file names, how Tarkka runs `git`, the config folder, or code behind `cfg(windows)` |
 | `ci:all` | The window frame or title bar, code behind `cfg(unix)` or `cfg(target_os = "linux")`, dependencies in `Cargo.lock`, the CI workflow, or anything you're unsure about |
 
-Adding or removing a label reruns CI with the new set of platforms. Windows skips the mock render test, since its CI runner can't render mocks yet (PEN-24).
+Adding or removing a label reruns CI with the new set of platforms.
+
+Windows runs only the unit tests. Its CI runner can't render mocks yet (PEN-24), and the flows are skipped with them, so try a change to what the app does on a Windows machine if you can.
