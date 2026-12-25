@@ -30,7 +30,6 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// The word on its tag.
     pub fn label(self) -> &'static str {
         match self {
             Origin::Ui => "UI",

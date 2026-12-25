@@ -33,7 +33,6 @@ pub enum Opened {
 }
 
 impl Load<Opened> {
-    /// The document, once the file is read as one.
     pub fn document(&self) -> Option<&Entity<Document>> {
         match self {
             Load::Ready(Opened::Document(document)) => Some(document),
@@ -58,7 +57,6 @@ pub(super) enum Entry {
 }
 
 impl WorktreeState {
-    /// The file `key` names, while it's open as a document.
     pub fn document(&self, key: &FileKey) -> Option<Entity<Document>> {
         match self.documents.get(key)? {
             Entry::Open { document, .. } => document.upgrade(),
@@ -153,11 +151,11 @@ impl Projects {
         .shared()
     }
 
-    /// Reads both versions of each file at `paths` in `source` together, off the UI thread, as
-    /// documents: editable when they're uncommitted, read-only in a commit. A file that's open, or
-    /// being opened, gives the same document, and one that failed to open is read again. A document
-    /// closes once nothing holds what this gives, unless it has edits to save. None joins its
-    /// language server before [`Self::analyze`].
+    /// Reads both versions of each file at `paths` in `source` as documents: editable when they're
+    /// uncommitted, read-only in a commit. A file that's open, or being opened, gives the same
+    /// document, and one that failed to open is read again. A document closes once nothing holds
+    /// what this gives, unless it has edits to save. None joins its language server before
+    /// [`Self::analyze`].
     pub fn open_files(
         &mut self,
         worktree: &Path,
@@ -263,13 +261,12 @@ impl Projects {
         Load::Ready(Opened::Document(document))
     }
 
-    /// The language the file at `path` in a worktree is highlighted as.
     pub fn language(&self, path: &Path) -> LanguageId {
         self.languages.resolve(&path.to_string_lossy()).language
     }
 
-    /// Replaces the programmatic catalog for existing and future documents,
-    /// including commits. In-flight opens use the latest catalog when published.
+    /// Uses `languages` for every document, a commit's too, both those open now and those opened
+    /// from now on. One being opened gets the latest when it opens.
     pub fn set_languages(&mut self, languages: Arc<language::Registry>, cx: &mut Context<Self>) {
         self.languages = self.with_language_servers(&languages);
         self.configured_languages = languages;
@@ -377,7 +374,6 @@ impl Projects {
     }
 }
 
-/// What a notice says when the files at `paths` can't be read.
 fn couldnt_open(paths: &[impl AsRef<Path>]) -> String {
     match paths {
         [path] => format!("Couldn't open {}", path.as_ref().display()),

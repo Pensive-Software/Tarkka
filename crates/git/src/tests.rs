@@ -56,7 +56,6 @@ impl Repo {
         check(self.command().args(args));
     }
 
-    /// Commits a change to `file`, dated `seconds` after the Unix epoch.
     fn commit(&self, seconds: u64) {
         fs::write(self.path().join("file"), seconds.to_string()).unwrap();
         self.run(&["add", "file"]);
@@ -81,7 +80,6 @@ impl Repo {
         fs::write(path, contents).unwrap();
     }
 
-    /// Stages everything and commits it.
     fn commit_all(&self, message: &str) {
         self.run(&["add", "-A"]);
         self.run(&["commit", "-q", "-m", message]);
@@ -97,7 +95,6 @@ impl Repo {
             .unwrap()
     }
 
-    /// The changes against the base branch `base`.
     fn changes_from(&self, base: &str) -> Changes {
         GitCli::from_env()
             .changes(&self.path(), Trust::Trusted, Earlier::up_to(0), Some(base))
@@ -124,7 +121,6 @@ impl Repo {
             .remove(0)
     }
 
-    /// The versions of the uncommitted files at `paths`, read together.
     fn versions_of(&self, paths: &[&str]) -> Vec<Result<FileVersions>> {
         let files: Vec<_> = (paths.iter())
             .map(|path| ChangedFile {
@@ -141,7 +137,6 @@ impl Repo {
         GitCli::from_env().set_staged(&self.path(), Trust::Trusted, paths, staged)
     }
 
-    /// The object `rev` names.
     /// Whether Git counts `branch` as merged into the branch checked out.
     fn merged(&self, branch: &str) -> bool {
         let mut merged = self.command();
@@ -205,7 +200,6 @@ fn at(seconds: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-/// Copies the folder at `from` to `to`, as `cp -r` does.
 fn copy_folder(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -1341,7 +1335,6 @@ fn staging_a_path_git_doesnt_know_fails_with_gits_reason() {
     assert!(error.to_string().contains("missing.rs"), "{error}");
 }
 
-/// The table of states, each made by its recipe in a new repository.
 #[test]
 fn keeps_the_table_of_states() {
     use model::fixtures::states::Step;
@@ -1366,7 +1359,6 @@ model::git_contract!(keeps_the_git_contract, |check| {
     check(&GitCli::from_env(), &repo.path());
 });
 
-/// The repository the Git contract asks for.
 fn contract_sample() -> Repo {
     let repo = Repo::new();
     repo.write("modified.rs", "a\nb\n");
@@ -1705,7 +1697,6 @@ fn diverged(clash: bool) -> Repo {
     repo
 }
 
-/// The titles of the branch's commits, newest first.
 fn titles(repo: &Repo) -> Vec<String> {
     let log = GitCli::from_env()
         .at(&repo.path(), Trust::Trusted)

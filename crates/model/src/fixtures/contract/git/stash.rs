@@ -10,10 +10,6 @@ use Trust::Trusted;
 
 use super::support::{as_ruled, changes, uncommitted_files, versions};
 
-/// A stash leaves nothing uncommitted, every file as committed, and is listed first, on the
-/// worktree's branch. Applying it brings every file back as it was, staged or not, and keeps it,
-/// and applying it again over those files is refused, as is applying it once dropped. Popping
-/// drops it. Stashing nothing is refused, and so is stashing while a conflict is left to resolve.
 pub(super) fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktree: &Path) {
     let read = || changes(backend, worktree);
     let files = |changes: &Changes| uncommitted_files(backend, worktree, changes);
@@ -72,12 +68,6 @@ pub(super) fn stashed_work_comes_back_as_it_was(backend: &dyn GitBackend, worktr
     assert_eq!(after.stashes, before.stashes, "popping kept the stash");
 }
 
-/// Discarding each uncommitted file in turn takes that file alone out of the uncommitted list,
-/// leaves it on disk as committed, which is not at all for a file no commit has, and lists a
-/// stash that pops it back as it was, staged or not. A rename is discarded with the path it came
-/// from. A staged deletion is refused until it's unstaged, as is the path a rename came from.
-/// Discarding a file with no change is refused, and so is discarding while a conflict is left to
-/// resolve.
 pub(super) fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -138,8 +128,6 @@ pub(super) fn a_discarded_file_is_as_committed_until_its_stash_is_popped(
     }
 }
 
-/// A stash sets an untracked file that was created aside with the rest, and popping it brings the
-/// file back, still untracked and empty.
 pub(super) fn a_stash_sets_a_created_file_aside_and_brings_it_back(
     backend: &dyn GitBackend,
     worktree: &Path,
