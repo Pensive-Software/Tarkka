@@ -100,14 +100,14 @@ impl SettingsView {
         };
         Rail::new(items, selected)
             .previous(
-                self.previous
-                    .as_ref()
+                self.moving
+                    .from()
                     .filter(|_| hits.is_none())
-                    .map(|(spot, ..)| spot.category),
+                    .map(|(spot, _)| spot.category),
             )
             .hovered(self.hovered)
             .named(self.names)
-            .names_toggled(self.names_sliding.is_some().then_some(self.names_toggles))
+            .names_toggled(self.names_sliding.nth())
             .tools([
                 tool(Tool::OpenFile, IconName::FileCog, "Open settings.toml"),
                 tool(Tool::ShowNames, IconName::PanelLeft, toggle_names),
@@ -181,10 +181,10 @@ impl SettingsView {
             let current =
                 (self.current.category == category).then_some((self.current.page, self.reading));
             let previous = self
-                .previous
-                .as_ref()
-                .filter(|(spot, ..)| spot.category == category)
-                .map(|(spot, setting, _)| (spot.page, *setting));
+                .moving
+                .from()
+                .filter(|(spot, _)| spot.category == category)
+                .map(|(spot, setting)| (spot.page, setting));
             let open = current.or(previous).map(|(page, _)| page);
             let rows = list_rows(entry, open);
             let row = |(page, setting)| row_of(&rows, page, setting);
@@ -214,7 +214,7 @@ impl SettingsView {
                 .into_any_element()
         };
         let to = self.current.category;
-        let Some(from) = self.fading.as_ref().map(|(from, ..)| *from) else {
+        let Some((nth, (from, _))) = self.fading.nth().zip(self.fading.from()) else {
             return list(to, cx);
         };
         let total = (CATEGORY_OUT + CATEGORY_IN).as_secs_f32();
@@ -223,12 +223,12 @@ impl SettingsView {
         div()
             .relative()
             .child(div().absolute().inset_0().child(list(from, cx)).animate(
-                ("list-out", self.changes),
+                ("list-out", nth),
                 Animation::new(CATEGORY_OUT),
                 |layer, delta| layer.opacity(1. - delta),
             ))
             .child(div().child(list(to, cx)).animate(
-                ("list-in", self.changes),
+                ("list-in", nth),
                 Animation::new(CATEGORY_OUT + CATEGORY_IN),
                 move |layer, delta| {
                     let fading_in = ((delta - out_share) / (1. - out_share)).max(0.);

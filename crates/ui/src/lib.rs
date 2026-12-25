@@ -43,6 +43,7 @@ mod search_field;
 mod setting_control;
 mod settings;
 mod shortcut;
+mod slide;
 mod slow_load;
 mod syntax_role;
 mod terminal;
@@ -156,7 +157,11 @@ fn view_callback_with<V: 'static, T: 'static>(
 }
 
 /// Dropping the task cancels it.
-fn clear_after<V: 'static>(duration: Duration, clear: fn(&mut V), cx: &mut Context<V>) -> Task<()> {
+fn clear_after<V: 'static>(
+    duration: Duration,
+    clear: impl FnOnce(&mut V) + 'static,
+    cx: &mut Context<V>,
+) -> Task<()> {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(duration).await;
         this.update(cx, |this, cx| {
