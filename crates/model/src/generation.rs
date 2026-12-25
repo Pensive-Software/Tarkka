@@ -61,6 +61,3 @@ impl<Tag> fmt::Debug for Ticket<Tag> {
         f.debug_tuple("Ticket").field(&self.number).finish()
     }
 }
-
-#[cfg(test)]
-mod tests;

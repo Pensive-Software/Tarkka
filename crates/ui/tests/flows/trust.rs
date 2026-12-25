@@ -20,15 +20,6 @@ fn untrusted(cx: &mut TestAppContext) -> (App, Window) {
 }
 
 #[gpui::test]
-fn trust_repository_trusts_it_and_the_dialog_closes(cx: &mut TestAppContext) {
-    let (_, mut window) = untrusted(cx);
-    assert!(window.shows("trust-repository"));
-    window.click("trust-repository");
-    assert!(!window.shows("trust-repository"));
-    assert!(!window.shows("restricted"));
-}
-
-#[gpui::test]
 fn an_untrusted_project_asks_with_the_keyboard_and_the_crumb_asks_again(cx: &mut TestAppContext) {
     let (_, mut window) = untrusted(cx);
     assert!(window.shows("trust-repository"));

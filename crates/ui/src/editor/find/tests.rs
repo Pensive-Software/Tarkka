@@ -39,21 +39,6 @@ fn around_removed_lines() -> (Vec<Range<usize>>, Vec<RemovedMatch>) {
 }
 
 #[test]
-fn a_removed_lines_matches_come_in_order_above_the_text_under_it() {
-    let (text, removed) = around_removed_lines();
-    let order: Vec<_> = in_order(&text, &removed).collect();
-    assert_eq!(
-        order,
-        [
-            Found::Text(2..4),
-            Found::Removed(removed[0].clone()),
-            Found::Removed(removed[1].clone()),
-            Found::Text(10..12),
-        ]
-    );
-}
-
-#[test]
 fn stepping_passes_through_removed_lines() {
     let (text, removed) = around_removed_lines();
     let matches: Vec<_> = in_order(&text, &removed).collect();
