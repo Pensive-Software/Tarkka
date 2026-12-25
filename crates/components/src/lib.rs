@@ -124,7 +124,7 @@ pub use comment_text::{Part, Said};
 pub use comment_title::CommentTitle;
 pub use confirm_button::{ConfirmButton, ConfirmState};
 pub use conflict_panes::{AnswerBar, Pane, PaneGap, PaneHeads, PaneRow, ResultBar};
-pub use conflict_row::{ConflictEdge, ConflictEnd, SideLabel, SideName};
+pub use conflict_row::{ConflictEdge, ConflictEnd, CurrentRow, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;

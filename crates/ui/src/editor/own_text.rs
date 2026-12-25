@@ -28,7 +28,7 @@ impl Conflicts {
     }
 
     /// The conflict whose result `line` shows in.
-    fn result_with(&self, line: usize) -> Option<usize> {
+    pub(super) fn result_with(&self, line: usize) -> Option<usize> {
         let framed = self.framed();
         let result = framed.iter().position(|it| it.result.contains(&line));
         result.or_else(|| self.blank_on(line))
@@ -65,9 +65,9 @@ impl Editor {
         let Some(text) = self.text(cx).filter(|_| self.on_blank(cx)) else {
             return offset;
         };
-        let line = text.byte_to_line(offset);
-        let along = offset > self.selection.cursor() && self.conflicts.blank_on(line).is_some();
-        match along {
+        let cursor = self.selection.cursor();
+        let line = text.byte_to_line(cursor);
+        match offset > cursor && text.byte_to_line(offset) == line {
             true => text.line_to_byte(line + 1),
             false => offset,
         }

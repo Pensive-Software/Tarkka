@@ -88,7 +88,7 @@ pub(crate) struct SidedConflict {
     /// As Git left the conflict, by the lines of the text with no conflict settled.
     pub(crate) sides: [Vec<SideLine>; 2],
     /// As the text has them now, by its lines. None for a dismissed side once the conflict is
-    /// settled, which left the text.
+    /// settled, which left the text, and for lines that were never in it.
     pub(crate) kept: [Option<Vec<SideLine>>; 2],
 }
 
@@ -244,6 +244,7 @@ impl Sided {
                 let side = marked(unsettled, lines);
                 let kept = match &framed.landed {
                     Some(landed) => landed[nth].clone().map(|lines| marked(text, lines)),
+                    None if !framed.in_text => None,
                     None => {
                         let moved = |line: &SideLine| line.moved(start, framed.lines.start);
                         Some(side.iter().map(moved).collect())

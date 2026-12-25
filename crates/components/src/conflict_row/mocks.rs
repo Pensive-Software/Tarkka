@@ -1,7 +1,7 @@
 use gpui::{AnyElement, div, prelude::*};
 use theme::dp;
 
-use super::{ConflictEdge, ConflictEnd, SideLabel};
+use super::{ConflictEdge, ConflictEnd, CurrentRow, SideLabel};
 use crate::{Answer, AnswerButtons, IconName, LineKind, diff::Sample};
 
 /// A conflict with the `answers` ours and theirs have, and the diff3 style's base when `base`
@@ -73,6 +73,28 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     )],
                 )
                 .section(
+                    "The one a step went to",
+                    [(
+                        "Marked down the left of each of its rows",
+                        div()
+                            .w(dp(640.))
+                            .child(CurrentRow::new(
+                                SideLabel::new("Ours", "main", ConflictEdge::new("current", None))
+                                    .trailing(AnswerButtons::new(
+                                        "current-answer",
+                                        IconName::ChevronsRight,
+                                    )),
+                            ))
+                            .child(CurrentRow::new(Sample(
+                                LineKind::Added,
+                                Some(14),
+                                "    size.round()",
+                                None,
+                            )))
+                            .into_any_element(),
+                    )],
+                )
+                .section(
                     "Once a side has its answer",
                     [
                         ("Ours accepted", conflict([accepted, None], false)),
@@ -84,6 +106,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 960.),
+        .size(800., 1120.),
     ]
 }

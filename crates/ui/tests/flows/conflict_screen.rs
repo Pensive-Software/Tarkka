@@ -193,7 +193,17 @@ fn a_space_in_the_result_is_typed_and_esc_stops_typing_before_it_leaves(cx: &mut
 
 #[gpui::test]
 fn a_conflict_with_both_sides_dismissed_leaves_whats_typed_in_its_result(cx: &mut TestAppContext) {
+    dismissing_both_leaves_whats_typed(1920., cx);
+}
+
+#[gpui::test]
+fn a_conflict_in_a_narrow_window_has_a_line_to_type_on_too(cx: &mut TestAppContext) {
+    dismissing_both_leaves_whats_typed(900., cx);
+}
+
+fn dismissing_both_leaves_whats_typed(width: f32, cx: &mut TestAppContext) {
     let (app, mut window) = resolving(".tmux.conf", cx);
+    window.resize(width, 700.);
     let line = conflicts_in(&app, ".tmux.conf")[0];
     type_on_line(&mut window, line, "set -g status off");
     assert!(
@@ -528,6 +538,22 @@ fn keeping_a_file_one_side_deleted_settles_it_in_one_answer(cx: &mut TestAppCont
         window.shows("accept:answer-0-ours"),
         "it took back one side"
     );
+}
+
+#[gpui::test]
+fn a_file_one_side_deleted_is_kept_or_deleted_in_a_narrow_window_too(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".wezterm.lua", cx);
+    window.resize(900., 700.);
+    let kept = app.file(DOTFILES_ROOT, ".wezterm.lua");
+    window.click("accept:answer-0-theirs");
+    assert!(window.shows("deleted-side:Deletes the file"));
+    assert!(!app.on_disk(DOTFILES_ROOT, ".wezterm.lua"));
+
+    window.click("undo:answer-0-theirs");
+    assert!(is_conflicted(&app, ".wezterm.lua"));
+    window.click("accept:answer-0-ours");
+    assert!(!is_conflicted(&app, ".wezterm.lua"));
+    assert_eq!(app.file(DOTFILES_ROOT, ".wezterm.lua"), kept);
 }
 
 #[gpui::test]

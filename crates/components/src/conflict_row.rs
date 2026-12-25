@@ -168,6 +168,26 @@ pub(crate) fn current_mark(cx: &App) -> Div {
     div().w(dp(4.)).h_full().bg(cx.theme().colors.accent_solid)
 }
 
+/// A row of the conflict a step went to, with the mark down its left.
+#[derive(IntoElement)]
+pub struct CurrentRow(AnyElement);
+
+impl CurrentRow {
+    pub fn new(row: impl IntoElement) -> Self {
+        Self(row.into_any_element())
+    }
+}
+
+impl RenderOnce for CurrentRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .relative()
+            .w_full()
+            .child(self.0)
+            .child(current_mark(cx).absolute().top_0().left_0())
+    }
+}
+
 /// A line of the frame around a conflict, in the hue of the answer it frames.
 #[derive(IntoElement)]
 pub struct ConflictEdge {

@@ -39,7 +39,7 @@ fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
 
 /// Where `side` is in the panes' order, ours then theirs.
-fn nth_side(side: ConflictSide) -> usize {
+pub(super) fn nth_side(side: ConflictSide) -> usize {
     usize::from(side != ConflictSide::Ours)
 }
 
@@ -245,14 +245,18 @@ impl PaneView {
     /// ever calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
     /// that was started over only say `theirs`.
     pub(super) fn names(&self) -> Option<[String; 2]> {
-        self.aligned.as_ref()?;
+        self.aligned.as_ref().map(|_| self.called())
+    }
+
+    /// [`Self::names`], whether or not the panes show.
+    pub(super) fn called(&self) -> [String; 2] {
         let [ours, theirs] = self.names.clone();
         let place = |side| self.place(side).map(SharedString::to_string);
         let theirs = Some(theirs).filter(|theirs| !["", "theirs"].contains(&theirs.as_str()));
-        Some([
+        [
             place(ConflictSide::Ours).unwrap_or(ours),
             theirs.or(place(ConflictSide::Theirs)).unwrap_or_default(),
-        ])
+        ]
     }
 
     /// The `index`th row and what ours and theirs show beside it.
