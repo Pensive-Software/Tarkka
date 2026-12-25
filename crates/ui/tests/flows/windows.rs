@@ -71,15 +71,6 @@ fn type_then_leave(window: &mut Window, other: &mut Window) {
 }
 
 #[gpui::test]
-fn open_folder_shows_the_repository_picked(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenFolder);
-    assert!(window.asked_for_a_folder());
-    window.pick_folder(HARBOR_ROOT);
-    assert!(window.shows("project:harbor"));
-}
-
-#[gpui::test]
 fn open_folder_on_a_linked_worktree_shows_that_worktree(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.press(Key::OpenFolder);

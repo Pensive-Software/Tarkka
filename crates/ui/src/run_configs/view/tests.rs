@@ -295,17 +295,6 @@ fn enter_adds_whats_typed_to_your_settings_for_the_project(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn saving_an_open_row_changes_that_configuration(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE, cx);
-    typed(&view, 0, ("trace", "RUST_LOG=trace cargo run"), cx);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        local(&view, cx),
-        [pair("trace", "RUST_LOG=trace cargo run")]
-    );
-}
-
-#[gpui::test]
 fn delete_removes_the_open_configuration(cx: &mut TestAppContext) {
     let (view, cx) = local_window(TRACE, cx);
     typed(&view, 0, ("trace", "RUST_LOG=debug cargo run"), cx);

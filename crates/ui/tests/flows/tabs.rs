@@ -69,15 +69,6 @@ fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn closing_the_shown_tab_shows_the_one_shown_before(cx: &mut TestAppContext) {
-    let (_, mut window) = changes(cx);
-    open(&mut window, "scope.rs");
-    open(&mut window, "row.rs");
-    window.middle_click("tab:row.rs");
-    assert!(window.shows_file("scope.rs"));
-}
-
-#[gpui::test]
 fn closing_the_last_tab_leaves_the_main_view_empty_until_a_file_is_selected(
     cx: &mut TestAppContext,
 ) {

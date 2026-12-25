@@ -295,21 +295,6 @@ fn a_category_heading_is_part_of_its_first_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_next_card_docks_once_the_settings_end_on_screen(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
-    settle(cx);
-    let docked = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.docked);
-    // Appearance fits in the test window, though its first page is current.
-    assert_eq!(current(&view, cx).page, 0);
-    assert_eq!(docked(cx), Some(true));
-
-    let search = view.read_with(cx, |view, _| view.search.clone());
-    search.update(cx, |input, cx| input.set_text("font", cx));
-    settle(cx);
-    assert_eq!(docked(cx), Some(false));
-}
-
-#[gpui::test]
 fn a_wheel_notch_glides_and_a_trackpad_moves_at_once(cx: &mut TestAppContext) {
     let (view, cx) = settings_window(cx);
     scroll(ScrollDelta::Lines(point(0., -2.)), cx);

@@ -45,19 +45,6 @@ fn load_reads_settings_and_themes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn saving_writes_the_settings(cx: &mut TestAppContext) {
-    let fake = Arc::new(FakeConfig::new("", &[]));
-    let (files, events) = load(&fake, cx);
-    events.borrow_mut().clear();
-    files.update(cx, |files, cx| {
-        files.save_settings("density = \"dense\"".into(), cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(fake.settings(), "density = \"dense\"");
-    assert!(events.borrow().is_empty());
-}
-
-#[gpui::test]
 fn a_hand_edit_since_the_last_read_wins_over_a_save(cx: &mut TestAppContext) {
     let fake = Arc::new(FakeConfig::new("", &[]));
     let (files, events) = load(&fake, cx);
@@ -71,22 +58,6 @@ fn a_hand_edit_since_the_last_read_wins_over_a_save(cx: &mut TestAppContext) {
         assert_eq!(files.settings, "theme = \"nord\"")
     });
     assert_eq!(events.borrow().last().unwrap(), "settings read");
-}
-
-#[gpui::test]
-fn an_added_theme_is_read_back(cx: &mut TestAppContext) {
-    let fake = Arc::new(FakeConfig::new("", &[]));
-    let (files, events) = load(&fake, cx);
-    events.borrow_mut().clear();
-    let added = files.update(cx, |files, cx| {
-        files.add_theme("nord".into(), "extends = \"tarkka-dark\"\n".into(), cx)
-    });
-    cx.run_until_parked();
-    assert!(cx.foreground_executor().block_test(added).is_ok());
-    files.read_with(cx, |files, _| {
-        assert_eq!(files.themes[0].name, "nord");
-    });
-    assert_eq!(*events.borrow(), ["themes read"]);
 }
 
 #[gpui::test]

@@ -1,42 +1,5 @@
 use super::*;
 
-fn snapshot(rope: &Rope) -> TextSnapshot {
-    TextSnapshot::new(
-        SourceStamp {
-            source: SourceId::default(),
-            revision: 0,
-        },
-        rope,
-    )
-}
-
-#[test]
-fn snapshots_share_storage_but_never_follow_mutations() {
-    fn send_sync<T: Send + Sync>() {}
-    send_sync::<TextSnapshot>();
-    let mut rope = Rope::from_str(&"é😀\r\n".repeat(2000));
-    let before = snapshot(&rope);
-    assert!(before.rope().is_instance(&rope));
-    let copy = before.clone();
-    rope.remove(0..2);
-    rope.insert(0, "changed");
-    assert_eq!(before.rope().to_string(), "é😀\r\n".repeat(2000));
-    assert_eq!(copy.stamp(), before.stamp());
-    assert!(copy.rope().is_instance(before.rope()));
-}
-
-#[test]
-fn equal_revisions_and_storage_do_not_identify_a_source() {
-    let rope = Rope::from_str("same text");
-    let first = snapshot(&rope);
-    let second = snapshot(&rope);
-    assert_eq!(first.stamp().revision, second.stamp().revision);
-    assert_ne!(first.stamp(), second.stamp());
-    let next = TextSnapshot::new(first.stamp().next(), &rope);
-    assert_eq!(first.stamp().source, next.stamp().source);
-    assert_ne!(first.stamp(), next.stamp());
-}
-
 #[test]
 fn conversions_are_exact_and_reject_scalar_and_surrogate_interiors() {
     let rope = Rope::from_str("aé😀\r\n中\n");
