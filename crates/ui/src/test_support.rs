@@ -12,6 +12,7 @@ use model::{
 
 use crate::{
     project::{Panel, ProjectView},
+    root::Tarkka,
     settings::SettingsView,
 };
 
@@ -20,15 +21,13 @@ thread_local! {
 }
 
 /// Lets the test on this thread build the whole window or a project's view, which only flows do
-/// otherwise. Clippy catches a test that calls `Tarkka::new` or `ProjectView::new`, and
-/// [`check_whole_window`] one that gets there through a mock or a function that opens a window.
+/// otherwise. Clippy catches a test that calls `Tarkka::new` or `ProjectView::new`, and [`init`]
+/// one that gets there through a mock or a function that opens a window.
 pub(crate) fn allow_whole_window() {
     WHOLE_WINDOW.set(true);
 }
 
-/// Fails a test that builds the whole window or a project's view without
-/// [`allow_whole_window`].
-pub(crate) fn check_whole_window() {
+fn check_whole_window() {
     assert!(
         WHOLE_WINDOW.get(),
         "a test that needs the whole window or a project's view is a flow, in \
@@ -36,9 +35,14 @@ pub(crate) fn check_whole_window() {
     );
 }
 
-/// The theme, keys and settings, set up as the app sets them up.
+/// The theme, keys and settings, set up as the app sets them up. From then on, a test that builds
+/// the whole window or a project's view fails without [`allow_whole_window`].
 pub(crate) fn init(cx: &mut TestAppContext) {
     cx.update(|cx| {
+        cx.observe_new::<Tarkka>(|_, _, _| check_whole_window())
+            .detach();
+        cx.observe_new::<ProjectView>(|_, _, _| check_whole_window())
+            .detach();
         theme::init(cx);
         crate::init(cx);
     });
