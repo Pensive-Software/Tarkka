@@ -4,7 +4,6 @@ use theme::{ActiveTheme, Dp, Typeset as _, dp};
 use super::ScrollBox;
 
 impl ScrollBox {
-    /// Draws it as if the pointer were on it.
     pub fn hovered(mut self, hovered: bool) -> Self {
         self.hovered = hovered;
         self

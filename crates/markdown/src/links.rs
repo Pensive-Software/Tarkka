@@ -6,7 +6,7 @@ use linkify::{LinkFinder, LinkKind};
 
 use crate::Link;
 
-/// The links in `text`, in order. `#12` is one when `references` says so.
+/// Counts `#12` as a link when `references` says so.
 pub(crate) fn find(text: &str, references: bool) -> Vec<(Range<usize>, Link)> {
     let mut finder = LinkFinder::new();
     finder.kinds(&[LinkKind::Url]);
@@ -22,7 +22,6 @@ pub(crate) fn find(text: &str, references: bool) -> Vec<(Range<usize>, Link)> {
     links
 }
 
-/// Numbers of issues and pull requests, such as `#12`.
 fn numbers(text: &str, free: Range<usize>) -> impl Iterator<Item = (Range<usize>, Link)> {
     let marks = text[free.clone()].match_indices('#');
     marks.filter_map(move |(at, _)| {

@@ -29,7 +29,6 @@ use session::Session;
 
 #[derive(Debug, Default)]
 pub struct LanguageServers {
-    /// Where servers are installed, if anywhere.
     folder: RwLock<Option<PathBuf>>,
 }
 
@@ -40,7 +39,6 @@ impl LanguageServers {
         }
     }
 
-    /// Where servers are installed.
     pub fn folder(&self) -> Option<PathBuf> {
         self.folder
             .read()
@@ -48,8 +46,7 @@ impl LanguageServers {
             .clone()
     }
 
-    /// Installs servers into `folder` from now on. A server already running keeps going from
-    /// where it was.
+    /// A server already running keeps going from where it was.
     pub fn set_folder(&self, folder: Option<PathBuf>) {
         *self.folder.write().unwrap_or_else(PoisonError::into_inner) = folder;
     }
@@ -74,7 +71,6 @@ impl LanguageServerBackend for LanguageServers {
 
     /// Installing can wait minutes for a download or another Tarkka's install, so it runs on a
     /// thread of its own rather than holding one other work needs.
-    /// None of its servers has options yet.
     fn start(&self, worktree: &Path, provider: &str, _options: &ServerOptions) -> Starting {
         let Some(kind) = ServerKind::named(provider) else {
             return future::ready(Err(anyhow!(
@@ -109,7 +105,6 @@ impl LanguageServerBackend for LanguageServers {
     }
 }
 
-/// Installs `kind` into `folder` when it isn't there, and says how to run it.
 fn install(kind: ServerKind, folder: Option<PathBuf>) -> Result<ServerCommand> {
     let Some(folder) = folder else {
         bail!(
@@ -147,7 +142,6 @@ fn run(kind: ServerKind, worktree: &Path, command: ServerCommand) -> Result<Star
     )
 }
 
-/// Keeps a console program from opening a window on Windows.
 fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {

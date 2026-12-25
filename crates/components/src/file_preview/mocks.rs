@@ -7,7 +7,6 @@ use theme::dp;
 use super::{FilePreview, Picture, Preview};
 use crate::gallery::Panel;
 
-/// A plain picture `width` by `height`.
 fn picture(width: u32, height: u32) -> Picture {
     let pixels = RgbaImage::from_pixel(width, height, [0x8f, 0x5a, 0x2c, 0xff].into());
     Picture {

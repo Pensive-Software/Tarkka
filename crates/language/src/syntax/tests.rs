@@ -36,7 +36,7 @@ fn has_role(source: &str, spans: &[TokenSpan], needle: &str, role: TokenRole) {
     );
 }
 
-/// Installs the few grammars these tests use, rather than linking every bundled one.
+/// Linking every bundled grammar would slow these tests' build.
 fn install_test_grammars() {
     #[cfg(not(target_arch = "wasm32"))]
     install_grammars(crate::grammar_lookup! {

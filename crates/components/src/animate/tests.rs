@@ -27,7 +27,6 @@ impl Render for Animating {
     }
 }
 
-/// Opens a window that draws `animation`, and returns the value it last drew with.
 fn open(
     animation: Animation,
     reduce_motion: bool,

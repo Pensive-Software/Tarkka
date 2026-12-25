@@ -22,7 +22,6 @@ pub const SIZES: [WindowSize; 9] = [
     // An ultrawide screen, and half of one.
     size(3440, 1440),
     size(1720, 1440),
-    // Laptops.
     size(1280, 800),
     size(1440, 900),
     // The smallest window Tarkka allows.
@@ -31,7 +30,6 @@ pub const SIZES: [WindowSize; 9] = [
 
 pub const ZOOMS: [u32; 2] = [80, 200];
 
-/// One window size at one zoom and density.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cell {
     pub size: WindowSize,
@@ -40,7 +38,6 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// Every window size at every zoom and density.
     pub fn all() -> impl Iterator<Item = Self> {
         SIZES.into_iter().flat_map(|size| {
             ZOOMS.into_iter().flat_map(move |zoom| {

@@ -17,7 +17,6 @@ use text::{Rope, SourceId, SourceStamp, TextSnapshot};
 
 use super::*;
 
-/// The protocol's other end, driven by a test.
 struct Peer {
     reader: BufReader<PipeReader>,
     writer: PipeWriter,
@@ -28,7 +27,6 @@ impl Peer {
         wire::read_message(&mut self.reader).unwrap()
     }
 
-    /// The next message with `method`, skipping the others.
     fn expect(&mut self, method: &str) -> Value {
         loop {
             let message = self.receive();
@@ -38,7 +36,6 @@ impl Peer {
         }
     }
 
-    /// The answer to the server's request `id`, skipping the rest.
     fn answer(&mut self, id: Value) -> Value {
         loop {
             let message = self.receive();
@@ -52,7 +49,6 @@ impl Peer {
         wire::write_message(&mut self.writer, &message).unwrap();
     }
 
-    /// Answers `initialize` with `capabilities`.
     fn initialize(&mut self, capabilities: Value) -> Value {
         let initialize = self.expect("initialize");
         self.send(json!({"jsonrpc": "2.0", "id": initialize["id"], "result": {"capabilities": capabilities}}));
@@ -581,7 +577,6 @@ fn starting_an_unknown_server_or_one_with_no_install_folder_fails() {
     );
 }
 
-/// Waits up to `seconds` for `check` to see what it wants, polling `events` meanwhile.
 fn wait_for<T>(
     seconds: u64,
     what: &str,
