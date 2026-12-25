@@ -14,8 +14,9 @@ use model::{Exit, RunKind, RunStatus, Runs, Terminal, TerminalStatus};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
+    PartLine,
     grid::{self, CursorShape},
-    header, scroll,
+    header,
 };
 use crate::{
     age::{age, elapsed},
@@ -29,8 +30,7 @@ pub(crate) struct RunLogView {
     kind: RunKind,
     name: SharedString,
     terminal: Entity<Terminal>,
-    /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
-    scrolled: f32,
+    part_line: PartLine,
     clock: Ticking,
     _runs: Subscription,
     _printing: Subscription,
@@ -54,7 +54,7 @@ impl RunLogView {
             _runs: cx.observe(&runs, Self::follow),
             _printing: cx.observe(&terminal, |_, _, cx| cx.notify()),
             terminal,
-            scrolled: 0.,
+            part_line: PartLine::default(),
             clock: Ticking::default(),
         }
     }
@@ -76,7 +76,7 @@ impl RunLogView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        scroll(&self.terminal, &mut self.scrolled, event, window, cx);
+        self.part_line.scroll(&self.terminal, event, window, cx);
     }
 }
 
