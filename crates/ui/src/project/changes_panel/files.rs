@@ -31,12 +31,11 @@ pub(crate) fn part_of(joining: Joining) -> SharedString {
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
 impl ChangesPanel {
-    /// A conflicted one that still has markers opens to be resolved instead, and so does one a
-    /// merge or a rebase stopped on, settled or not. One that came in without a conflict stays
-    /// staged.
+    /// One that [stages by settling](model::Changes::stages_by_settling) opens to be settled
+    /// instead. One that a merge or a rebase brought in without a conflict stays staged.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        if changes.stopped_on(path) {
+        if changes.stages_by_settling(path) {
             return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
         }
         let Some(file) = changes.file(path).filter(|file| !file.is_held()) else {
@@ -58,16 +57,10 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        let left = self.worktree.projects.update(cx, |projects, cx| {
+        let staging = self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, &path, staged, cx)
         });
-        cx.spawn(async move |this, cx| {
-            if !left.await.is_empty() {
-                this.update(cx, |_, cx| cx.emit(ChangesEvent::MarkersLeft(path)))
-                    .ok();
-            }
-        })
-        .detach();
+        staging.detach();
     }
 
     /// Needed when the panel is hidden, where no row hears the pointer leave.

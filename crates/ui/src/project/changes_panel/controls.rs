@@ -221,7 +221,7 @@ impl Control {
             GitWork::PopStash => Control::Stashed(StashVerb::Pop),
             GitWork::ApplyStash => Control::Stashed(StashVerb::Apply),
             GitWork::DropStash => Control::Stashed(StashVerb::Drop),
-            GitWork::ContinueRebase => Control::Commit,
+            GitWork::ContinueRebase | GitWork::EndSettling => Control::Commit,
             GitWork::AbortMerge | GitWork::AbortRebase => Control::Abort,
         }
     }

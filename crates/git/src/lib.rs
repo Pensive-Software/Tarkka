@@ -14,6 +14,7 @@ mod rebase;
 mod remote;
 mod removal;
 mod repo_config;
+mod settling;
 mod staging;
 mod stash;
 mod versions;
@@ -299,6 +300,10 @@ impl GitBackend for GitCli {
 
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()> {
         merge::abort(&self.writing(worktree, trust)?)
+    }
+
+    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()> {
+        settling::end(&self.writing(worktree, trust)?)
     }
 
     fn stash(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {

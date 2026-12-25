@@ -3,7 +3,6 @@
 
 use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName, fade_cut};
 use gpui::{Context, SharedString, Window, div, prelude::*};
-use model::InProgress;
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{ConflictScreen, Leave, ScreenEvent, finishing::Ending};
@@ -90,9 +89,9 @@ impl ConflictScreen {
             .children(doing)
     }
 
-    pub fn abort_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let changes = self.worktree.changes(cx);
-        let name = changes.in_progress.as_ref().map_or("it", InProgress::name);
+    /// `None` when there's nothing for Git to put back.
+    pub fn abort_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let name = self.worktree.changes(cx).unfinished()?.name();
         let question = match self.has_answers(cx) {
             true => "Abort and lose your answers?".to_owned(),
             false => format!("Abort {name}?"),
@@ -115,6 +114,6 @@ impl ConflictScreen {
                 this.disarm_abort(cx);
             }));
         // The title bar under it moves the window.
-        div().occlude().mr_1().child(button)
+        Some(div().occlude().mr_1().child(button))
     }
 }

@@ -1,5 +1,5 @@
-//! The card over the timeline while a merge or a rebase is left to finish: how many of the files it
-//! stopped on are settled, and the way to the screen that settles them.
+//! The card over the timeline while something is in progress: how many of the files it stopped on
+//! are settled, and the way to the screen that settles them.
 
 use components::{Button, ButtonStyle, FadeText, Icon, fade_cut, text_tooltip};
 use gpui::{Context, div, prelude::*};
@@ -93,7 +93,10 @@ impl ChangesPanel {
                                     .child(wording.doing)
                                     .child(
                                         div()
-                                            .font_family(theme.fonts.code.clone())
+                                            // Only a merge or a rebase names a branch.
+                                            .when(in_progress.joining().is_some(), |name| {
+                                                name.font_family(theme.fonts.code.clone())
+                                            })
                                             .text_color(colors.text_strong)
                                             .child(wording.name),
                                     )

@@ -6,13 +6,15 @@ Why Tarkka settles conflicts the way it does. The flows `conflict_screen`, `reba
 
 A file is settled when Git's index says so. Tarkka never works that out from the file's text, and keeps no list of its own. A list would be easier, but two records can disagree, and then the app shows a file as settled that Git won't commit.
 
-Git keeps both sides of a settled file until the next merge starts, or until a rebase goes on to its next commit. That's how a settled file can be listed and reopened. The record outlives the merge commit, so it means nothing unless a merge or a rebase is in progress.
+Git keeps both sides of a settled file until the next merge starts, or until a rebase goes on to its next commit. That's how a settled file can be listed and reopened. The record outlives the merge commit, so on its own it means nothing.
+
+Popping a stash that conflicts leaves nothing in progress as Git sees it. Once they're settled, Tarkka still treats them as in progress while a stash in the list has the versions Git kept and `AUTO_MERGE`, the tree Git merged, is there. That tree goes with a commit. A clean pop writes it too, but clears the record. A rebase that drops its last commit leaves both behind, so conflicts that no stash left end with the last one settled.
 
 Git doesn't record which side was picked. Tarkka remembers answers only while it runs, so a text file settled before that has Start over instead.
 
 ## Two places to settle
 
-The conflict screen is for a merge or a rebase, which has a list of files to get through and ends with a commit or an abort. Other conflicts, such as those from popping a stash, have no such end. They're settled in the main view, where Mark resolved stages each file.
+The conflict screen takes every conflict: a merge's, a rebase's, and those a stash left. The main view can also settle a file opened there, where Mark resolved stages it.
 
 ## Choices
 
@@ -22,4 +24,5 @@ The conflict screen is for a merge or a rebase, which has a list of files to get
 - **What the merge brought in stays staged.** Without it, the merge commit would drop the other branch's work, and Git would still count that branch as merged. A rebase wouldn't go on.
 - **Abort asks first, and Start over doesn't.** Cmd Z takes back Start over. Nothing takes back Abort.
 - **A rebase keeps Git's names for the sides.** Theirs is the user's own commit, which reads backwards, but other tools say the same. The screen adds "your commit" beside it.
+- **A stash's conflicts end in Done, with no Abort.** Git keeps nothing to put back, and `git reset --merge` would throw away work staged before the pop.
 - **A rebase can't step back to an earlier commit.** Git keeps nothing to reopen it from, so only Abort undoes one.

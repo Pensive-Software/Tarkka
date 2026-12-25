@@ -25,14 +25,22 @@ pub(crate) fn stopped_on(cli: &Runner<'_>, before: bool) -> Result<bool> {
 }
 
 /// Every file the merge in progress stopped on, settled or not, in the order Git lists files.
-/// Without a merge in progress it can name files the last one stopped on, since committing leaves
-/// Git's record of them.
 pub(crate) fn files(cli: &Runner<'_>) -> Result<Vec<PathBuf>> {
+    kept(cli).map(paths)
+}
+
+/// Each version Git keeps of each conflicted file, settled or not. Without a merge in progress they
+/// can be of files the last one stopped on, since committing leaves Git's record of them.
+pub(crate) fn kept(cli: &Runner<'_>) -> Result<Vec<parse::Conflicting>> {
     let listed = cli.git(&[parse::CONFLICTS, LEFT_AND_SETTLED].concat())?;
-    let mut files: Vec<_> = parse::conflicts(&listed).map(|it| it.path).collect();
+    Ok(parse::conflicts(&listed).collect())
+}
+
+pub(crate) fn paths(kept: Vec<parse::Conflicting>) -> Vec<PathBuf> {
+    let mut files: Vec<_> = kept.into_iter().map(|it| it.path).collect();
     files.sort_by(|a, b| git_order(a).cmp(git_order(b)));
     files.dedup();
-    Ok(files)
+    files
 }
 
 /// The file at `path` as each branch has it and as both started from it, whether its conflict is

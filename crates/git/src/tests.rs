@@ -4,7 +4,14 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use model::{Commit, FileKey, FileOrigin, FileStatus, Source, Staging, Tracking, Version};
+use model::{
+    Commit, FileKey, FileOrigin, FileStatus, InProgress, LeftBy, Source, Staging, Tracking,
+    Version,
+    fixtures::{
+        contract::git as contract,
+        states::{State, Step},
+    },
+};
 use tempfile::TempDir;
 
 use super::*;
@@ -1243,21 +1250,35 @@ fn staging_a_path_git_doesnt_know_fails_with_gits_reason() {
 
 #[test]
 fn keeps_the_table_of_states() {
-    use model::fixtures::states::Step;
-    model::fixtures::contract::git::states(&|state, check| {
-        let repo = Repo::new();
-        for step in state.recipe() {
-            match step {
-                Step::Write(path, text) => repo.write(path, text),
-                Step::Git(args) => repo.run(args),
-                Step::Stops(args) => {
-                    let stopped = repo.command().args(args).output().unwrap();
-                    assert!(!stopped.status.success(), "{args:?} went ahead");
-                }
+    contract::states(&|state, check| {
+        check(&GitCli::from_env(), &in_state(state).path());
+    });
+}
+
+#[test]
+fn keeps_the_contract_for_conflicts_a_stash_left() {
+    for keeps in [
+        contract::a_stashs_conflicts_are_settled_and_ended,
+        contract::committing_ends_a_stashs_conflicts,
+    ] {
+        let repo = in_state(State::StashPopConflicts);
+        keeps(&GitCli::from_env(), &repo.path());
+    }
+}
+
+fn in_state(state: State) -> Repo {
+    let repo = Repo::new();
+    for step in state.recipe() {
+        match step {
+            Step::Write(path, text) => repo.write(path, text),
+            Step::Git(args) => repo.run(args),
+            Step::Stops(args) => {
+                let stopped = repo.command().args(args).output().unwrap();
+                assert!(!stopped.status.success(), "{args:?} went ahead");
             }
         }
-        check(&GitCli::from_env(), &repo.path());
-    });
+    }
+    repo
 }
 
 model::git_contract!(keeps_the_git_contract, |check| {
@@ -1326,7 +1347,7 @@ fn keeps_the_contract_for_a_merge_commit() {
     );
     assert!(base.unwrap().commits[0].merge);
 
-    model::fixtures::contract::git::merge_commit(&git, &repo.path());
+    contract::merge_commit(&git, &repo.path());
     assert_eq!(parents(&repo), 2, "amending dropped a parent");
     assert!(
         repo.merged("other"),
@@ -1359,7 +1380,7 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     commit(|file| &file.ours, "ours");
     repo.write("own", "edited\n");
     let git = GitCli::from_env();
-    model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), WORK_SETUP, &files);
+    contract::a_merge_that_stops(&git, &repo.path(), WORK_SETUP, &files);
 }
 
 /// Leaves `repo` as the sample dotfiles are on their work-setup branch, with `commits` that main,
@@ -1392,14 +1413,14 @@ fn keeps_the_contract_for_a_rebase_that_stops_twice() {
     let (repo, commits) = (Repo::new(), model::fixtures::work_setup_commits());
     on_work_setup(&repo, &commits);
     let git = GitCli::from_env();
-    model::fixtures::contract::git::a_rebase_that_stops_twice(&git, &repo.path(), "main", &commits);
+    contract::a_rebase_that_stops_twice(&git, &repo.path(), "main", &commits);
 }
 
 #[test]
 fn keeps_the_contract_for_a_rebase_git_refuses_to_go_on_with() {
     let (git, repo) = (GitCli::from_env(), Repo::new());
     let diverge = |commits: Vec<_>| on_work_setup(&repo, &commits);
-    model::fixtures::contract::git::a_rebase_refused_partway(&git, &repo.path(), diverge);
+    contract::a_rebase_refused_partway(&git, &repo.path(), diverge);
 }
 
 /// The commits a list made by hand moves are the ones counted, not its other lines.
@@ -1510,6 +1531,60 @@ fn a_pop_that_conflicts_leaves_the_conflict_and_keeps_the_stash() {
     let changes = repo.changes();
     assert_eq!(changes.uncommitted[0].status(), FileStatus::Conflicted);
     assert_eq!(changes.stashes[0].sha, sha);
+}
+
+/// Renaming a file two ways leaves versions of it that no stash has, which isn't the same as one
+/// having them.
+#[test]
+fn conflicts_arent_a_stashs_when_it_has_none_of_the_files() {
+    let repo = Repo::new();
+    repo.write("a", "a\n");
+    repo.write("other", "other\n");
+    repo.commit_all("base");
+    repo.write("other", "stashed\n");
+    let git = GitCli::from_env();
+    git.stash(&repo.path(), Trust::Trusted, "other").unwrap();
+    repo.run(&["switch", "-qc", "renamed"]);
+    repo.run(&["mv", "a", "c"]);
+    repo.commit_all("a to c");
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["mv", "a", "b"]);
+    repo.commit_all("a to b");
+    let mut picked = repo.command();
+    let picked = picked.args(["cherry-pick", "renamed"]).output().unwrap();
+    assert!(!picked.status.success());
+
+    match repo.changes().in_progress {
+        Some(InProgress::Settling(settling)) => assert_eq!(settling.left_by, LeftBy::Unknown),
+        other => panic!("{other:?} is in progress"),
+    }
+}
+
+/// Git drops a commit that settles to nothing, and still remembers its conflicts once the rebase
+/// has ended.
+#[test]
+fn nothing_is_in_progress_once_a_rebase_drops_its_last_commit() {
+    let repo = Repo::new();
+    repo.write("file", "base\n");
+    repo.commit_all("base");
+    repo.run(&["switch", "-qc", "side"]);
+    repo.write("file", "side\n");
+    repo.commit_all("side");
+    repo.run(&["switch", "-q", "main"]);
+    repo.write("file", "main\n");
+    repo.commit_all("main");
+    let mut rebased = repo.command();
+    let rebased = rebased.args(["rebase", "side"]).output().unwrap();
+    assert!(!rebased.status.success());
+    repo.write("file", "side\n");
+    repo.run(&["add", "file"]);
+    repo.run(&["rebase", "--continue"]);
+    repo.run(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
+    assert_eq!(repo.changes().in_progress, None);
+
+    repo.write("file", "edited since\n");
+    repo.run(&["add", "file"]);
+    assert_eq!(repo.changes().in_progress, None);
 }
 
 #[test]

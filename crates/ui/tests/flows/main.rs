@@ -23,6 +23,7 @@ mod rebase_screen;
 mod removal;
 mod runs;
 mod settings;
+mod settling;
 mod stashes;
 mod syncing;
 mod tabs;

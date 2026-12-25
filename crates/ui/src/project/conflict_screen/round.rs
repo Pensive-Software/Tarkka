@@ -1,10 +1,10 @@
-//! One time Git stopped on conflicts: a merge stops once, and a rebase at each commit that has any.
-//! Nothing here is kept for the next one.
+//! One time Git stopped on conflicts: a merge stops once, a rebase at each commit that has any, and
+//! a stash each time one is brought back. Nothing here is kept for the next one.
 
 use std::{cmp::Ordering, path::Path};
 
-use gpui::{App, ScrollHandle, Task};
-use model::Replayed;
+use gpui::{App, ScrollHandle, SharedString, Task};
+use model::InProgress;
 
 use super::{
     binary_file::BinaryFile,
@@ -20,8 +20,8 @@ use crate::{
 };
 
 pub(super) struct Round {
-    /// The commit the rebase stopped on. `None` in a merge.
-    pub commit: Option<Replayed>,
+    /// Tells it from the next one. A merge has no next one.
+    pub id: Option<SharedString>,
     /// Every file it stopped on, settled or not. They're in [`model::list_order`].
     pub files: Vec<ConflictFile>,
     pub shown: usize,
@@ -42,9 +42,9 @@ pub(super) struct Round {
 }
 
 impl Round {
-    pub fn new(commit: Option<Replayed>) -> Self {
+    pub fn new(id: Option<SharedString>) -> Self {
         Self {
-            commit,
+            id,
             files: Vec::new(),
             shown: 0,
             toggled: Toggled::new(),
@@ -55,6 +55,15 @@ impl Round {
             reading: None,
             given: Vec::new(),
             ending: Ending::default(),
+        }
+    }
+
+    /// The [`Self::id`] of the round Git is in now.
+    pub fn id_in(in_progress: &InProgress) -> Option<SharedString> {
+        match in_progress {
+            InProgress::Merge(_) => None,
+            InProgress::Rebase(rebasing) => Some(rebasing.stopped()?.sha.clone()),
+            InProgress::Settling(settling) => settling.merged.clone(),
         }
     }
 

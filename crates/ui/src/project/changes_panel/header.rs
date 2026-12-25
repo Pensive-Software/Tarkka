@@ -5,7 +5,7 @@ use components::{
     Opened, Tone,
 };
 use gpui::{AnyElement, App, Context, Window, div, prelude::*};
-use model::{Changes, InProgress, Merged, Reconcile};
+use model::{Changes, Joining, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
@@ -160,7 +160,7 @@ impl ChangesPanel {
         changes: &Changes,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let what = changes.in_progress.as_ref().map(InProgress::name);
+        let what = changes.unfinished().map(Joining::name);
         let aborting = self.worktree.is_running(Control::Abort, cx);
         // It stays while its outcome shows, though nothing is left to abort by then.
         if what.is_none() && !aborting && self.notice_on(Control::Abort, cx).is_none() {

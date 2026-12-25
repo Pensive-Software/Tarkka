@@ -68,3 +68,14 @@ fn keeps_the_table_of_states() {
         check(&git, &worktree);
     });
 }
+
+#[test]
+fn keeps_the_contract_for_conflicts_a_stash_left() {
+    for keeps in [
+        contract::git::a_stashs_conflicts_are_settled_and_ended,
+        contract::git::committing_ends_a_stashs_conflicts,
+    ] {
+        let (git, worktree) = FakeGit::in_state(State::StashPopConflicts);
+        keeps(&git, &worktree);
+    }
+}

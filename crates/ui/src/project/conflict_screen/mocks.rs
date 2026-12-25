@@ -210,6 +210,12 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             let rebasing = fixtures::rebasing_work_setup_projects(|_, _| {}, cx);
             screen_of(rebasing, ".gitconfig", |_, _, _| {}, window, cx)
         }),
+        mock_window::mock("conflict_screen", "restoring_a_stash", |window, cx| {
+            restoring(|_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "stash_ready_to_finish", |window, cx| {
+            restoring(|screen, _, cx| screen.settle_all(cx), window, cx)
+        }),
         // The first commit settled and made again, the second made without stopping, and the last
         // one settled, so the last step finishes the rebase.
         mock_window::mock("conflict_screen", "rebase_ready_to_finish", |window, cx| {
@@ -256,6 +262,16 @@ fn after_outside(
 ) -> AnyView {
     let projects = fixtures::merging_projects_after(outside, cx);
     screen_of(projects, path, |_, _, _| {}, window, cx)
+}
+
+/// The same conflicts, left by a stash.
+fn restoring(
+    then: fn(&mut ConflictScreen, &mut Window, &mut Context<ConflictScreen>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let projects = fixtures::merging_projects_after(FakeGit::leave_only_conflicts, cx);
+    screen_of(projects, ".gitconfig", then, window, cx)
 }
 
 fn on_icon(

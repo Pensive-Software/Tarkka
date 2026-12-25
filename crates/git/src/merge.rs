@@ -9,7 +9,7 @@ use std::{
 use anyhow::Result;
 use model::{InProgress, Merged, Merging, short_sha};
 
-use crate::{command::Runner, conflicts, parse, rebase};
+use crate::{command::Runner, conflicts, parse, rebase, settling};
 
 /// Merges `branch` into the worktree's branch with Git's message. Stopping on conflicts leaves
 /// the merge to finish. Any other failure, such as a hook refusing the commit or a merge already
@@ -31,7 +31,8 @@ pub(crate) fn abort(cli: &Runner<'_>) -> Result<()> {
 
 pub(crate) fn in_progress(cli: &Runner<'_>) -> Option<InProgress> {
     let merging = merging(cli).map(InProgress::Merge);
-    merging.or_else(|| rebase::rebasing(cli).map(InProgress::Rebase))
+    let unfinished = merging.or_else(|| rebase::rebasing(cli).map(InProgress::Rebase));
+    unfinished.or_else(|| settling::settling(cli).ok()?.map(InProgress::Settling))
 }
 
 fn merging(cli: &Runner<'_>) -> Option<Merging> {
@@ -66,6 +67,8 @@ pub(crate) fn brought_in(cli: &Runner<'_>, in_progress: &InProgress) -> Result<H
         // It stopped to have the commit edited, or was refused it, so what's staged is the user's.
         InProgress::Rebase(_) if conflicted.is_empty() => return Ok(HashSet::new()),
         InProgress::Rebase(_) => ("REBASE_HEAD^".to_owned(), "REBASE_HEAD"),
+        // It's in no commit, so there's nothing to hold a file for.
+        InProgress::Settling(_) => return Ok(HashSet::new()),
     };
     let since = |commit| -> Result<Vec<parse::Difference>> {
         let args = [parse::DIFFERENCES, &[&split, commit, "--"]].concat();

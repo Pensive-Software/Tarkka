@@ -218,11 +218,13 @@ pub struct Base {
     pub named: bool,
 }
 
-/// Something Git stopped partway through, which finishing it or an abort ends.
+/// Something Git stopped partway through, which finishing it or an abort ends, or whose conflicts are
+/// all that's left of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InProgress {
     Merge(Merging),
     Rebase(Rebasing),
+    Settling(Settling),
 }
 
 /// A way Git joins one branch's changes to another's.
@@ -243,15 +245,13 @@ impl Joining {
 }
 
 impl InProgress {
-    pub fn joining(&self) -> Joining {
+    /// `None` when Git has nothing to finish or to abort.
+    pub fn joining(&self) -> Option<Joining> {
         match self {
-            InProgress::Merge(_) => Joining::Merge,
-            InProgress::Rebase(_) => Joining::Rebase,
+            InProgress::Merge(_) => Some(Joining::Merge),
+            InProgress::Rebase(_) => Some(Joining::Rebase),
+            InProgress::Settling(_) => None,
         }
-    }
-
-    pub fn name(&self) -> &'static str {
-        self.joining().name()
     }
 
     /// Every file it stopped on, settled or not.
@@ -259,19 +259,33 @@ impl InProgress {
         match self {
             InProgress::Merge(merging) => &merging.conflicted,
             InProgress::Rebase(rebasing) => &rebasing.conflicted,
+            InProgress::Settling(settling) => &settling.conflicted,
         }
     }
 
-    /// Where each side of a conflict it left comes from, ours then theirs. A merge is into the
-    /// worktree's `branch`, or HEAD when it's on none. A rebase makes the user's own commits again
-    /// on top of a branch, so ours is that branch and theirs the commit.
-    pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
+    pub(crate) fn conflicted_mut(&mut self) -> &mut Vec<PathBuf> {
         match self {
-            InProgress::Merge(merging) => [
-                branch.cloned().unwrap_or_else(|| "HEAD".into()),
-                merging.from.clone(),
-            ],
+            InProgress::Merge(merging) => &mut merging.conflicted,
+            InProgress::Rebase(rebasing) => &mut rebasing.conflicted,
+            InProgress::Settling(settling) => &mut settling.conflicted,
+        }
+    }
+
+    /// Where each side of a conflict it left comes from, ours then theirs. Ours is the worktree's
+    /// `branch`, or HEAD when it's on none. A rebase makes the user's own commits again on top of a
+    /// branch, so there ours is that branch and theirs the commit.
+    pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
+        let here = || branch.cloned().unwrap_or_else(|| "HEAD".into());
+        match self {
+            InProgress::Merge(merging) => [here(), merging.from.clone()],
             InProgress::Rebase(rebasing) => [rebasing.onto.clone(), "your commit".into()],
+            InProgress::Settling(settling) => {
+                let theirs = match settling.left_by {
+                    LeftBy::Stash => "your stash",
+                    LeftBy::Unknown => "other changes",
+                };
+                [here(), theirs.into()]
+            }
         }
     }
 }
@@ -331,6 +345,26 @@ pub struct Replayed {
     pub title: SharedString,
 }
 
+/// Conflicts left by something Git has no way to finish or abort, such as bringing back a stash. It
+/// ends when it's ended, or with the next commit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Settling {
+    pub left_by: LeftBy,
+    /// The tree Git wrote for what it merged, which tells this from the next one to conflict.
+    pub merged: Option<SharedString>,
+    /// Every file that conflicted, settled or not, as in [`Merging::conflicted`].
+    pub conflicted: Vec<PathBuf>,
+}
+
+/// What left the conflicts being settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftBy {
+    /// A stash that was popped or applied.
+    Stash,
+    /// Settling the last file ends these.
+    Unknown,
+}
+
 /// The remote branch this one tracks.
 #[derive(Clone, Debug)]
 pub struct Upstream {
@@ -376,28 +410,40 @@ impl Changes {
     pub fn merging(&self) -> Option<&Merging> {
         match &self.in_progress {
             Some(InProgress::Merge(merging)) => Some(merging),
-            Some(InProgress::Rebase(_)) | None => None,
+            _ => None,
         }
     }
 
-    /// Whether the merge or the rebase left to finish stopped on the file at `path`, settled since
-    /// or not.
+    /// The merge or the rebase that Git has left to finish.
+    pub fn unfinished(&self) -> Option<Joining> {
+        self.in_progress.as_ref()?.joining()
+    }
+
+    /// Whether what's in progress stopped on the file at `path`, settled since or not.
     pub fn stopped_on(&self, path: &Path) -> bool {
         let in_progress = self.in_progress.as_ref();
         in_progress.is_some_and(|it| it.conflicted().iter().any(|it| it == path))
     }
 
+    /// Whether the file at `path` is staged by settling it, and only so: it's conflicted, or the
+    /// merge or the rebase left to finish stopped on it, whose commit needs it settled.
+    pub fn stages_by_settling(&self, path: &Path) -> bool {
+        self.file(path).is_some_and(FileChange::is_conflicted)
+            || self.unfinished().is_some() && self.stopped_on(path)
+    }
+
     /// Whether every file is staged and belongs to the merge or the rebase left to finish, so none
     /// of them can be unstaged.
     pub fn is_held(&self) -> bool {
-        let held = |file: &FileChange| file.merged_in.is_some() || self.stopped_on(&file.path);
+        let held =
+            |file: &FileChange| file.merged_in.is_some() || self.stages_by_settling(&file.path);
         self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
     }
 
     pub fn rebasing(&self) -> Option<&Rebasing> {
         match &self.in_progress {
             Some(InProgress::Rebase(rebasing)) => Some(rebasing),
-            Some(InProgress::Merge(_)) | None => None,
+            _ => None,
         }
     }
 
@@ -420,10 +466,10 @@ impl Changes {
         self.conflicted_count() == 0 && !self.uncommitted.is_empty()
     }
 
-    /// Whether Tarkka offers to stash: Git would, and nothing is in progress. Git's stash drops a
+    /// Whether Tarkka offers to stash: Git would, and nothing is left to finish. Git's stash drops a
     /// merge, and takes the resolved files out from under a rebase.
     pub fn offers_stash(&self) -> bool {
-        self.can_stash() && self.in_progress.is_none()
+        self.can_stash() && self.unfinished().is_none()
     }
 
     /// Whether Git can apply a stash: nothing is conflicted. A merge left to finish stays.
@@ -435,19 +481,20 @@ impl Changes {
         self.merging().is_some()
     }
 
-    /// Whether Git can check out a new branch at HEAD: nothing is in progress. Conflicts a stash
+    /// Whether Git can check out a new branch at HEAD: nothing is left to finish. Conflicts a stash
     /// left come along, since the index stays as it is.
     pub fn can_start_branch(&self) -> bool {
-        self.in_progress.is_none()
+        self.unfinished().is_none()
     }
 
-    /// Whether Git can check out another branch here: nothing is conflicted or in progress.
+    /// Whether Git can check out another branch here: nothing is conflicted or left to
+    /// finish.
     pub fn can_switch(&self) -> bool {
-        self.conflicted_count() == 0 && self.in_progress.is_none()
+        self.conflicted_count() == 0 && self.unfinished().is_none()
     }
 
     /// Whether Git can amend the branch's newest commit or take it off: the branch has one of
-    /// its own, and nothing is conflicted or in progress.
+    /// its own, and nothing is conflicted or left to finish.
     pub fn can_rewrite(&self) -> bool {
         self.can_switch() && !self.commits.is_empty()
     }
@@ -459,7 +506,7 @@ impl Changes {
         self.can_rewrite() && self.commits.first().is_some_and(|newest| !newest.merge)
     }
 
-    /// Whether Git can merge a branch in, or pull: nothing is conflicted or in progress.
+    /// Whether Git can merge a branch in, or pull: nothing is conflicted or left to finish.
     pub fn can_merge(&self) -> bool {
         self.can_switch()
     }
@@ -481,6 +528,11 @@ impl Changes {
 
     /// Whether the merge can be committed, or the rebase go on: nothing is conflicted.
     pub fn can_finish(&self) -> bool {
+        self.unfinished().is_some() && self.conflicted_count() == 0
+    }
+
+    /// Whether every conflict of what's in progress is settled, so the conflict screen can end it.
+    pub fn is_settled(&self) -> bool {
         self.in_progress.is_some() && self.conflicted_count() == 0
     }
 
@@ -516,11 +568,7 @@ impl Changes {
             Arc::make_mut(&mut commit.files).sort_by_cached_key(by_path);
         }
         if let Some(in_progress) = &mut self.in_progress {
-            let conflicted = match in_progress {
-                InProgress::Merge(merging) => &mut merging.conflicted,
-                InProgress::Rebase(rebasing) => &mut rebasing.conflicted,
-            };
-            conflicted.sort_by_cached_key(|path| list_order(path));
+            (in_progress.conflicted_mut()).sort_by_cached_key(|path| list_order(path));
         }
     }
 

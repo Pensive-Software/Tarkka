@@ -60,7 +60,7 @@ impl FakeWorktree {
         let mut replays = VecDeque::new();
         for (number, commit) in commits.into_iter().enumerate() {
             let replay = Replay {
-                sha: format!("5e70{number:036x}").into(),
+                sha: format!("5e7{number:04x}{:033}", 0).into(),
                 message: commit.message.into(),
                 changes: (commit.files.into_iter())
                     .map(|(path, after)| {

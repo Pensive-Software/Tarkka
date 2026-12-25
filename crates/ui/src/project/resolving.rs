@@ -1,4 +1,4 @@
-//! Opens the conflict screen over the project while a merge or a rebase is left to finish, and
+//! Opens the conflict screen over the project while something with conflicts is in progress, and
 //! takes it away: when the user goes back, when something else is asked to show, and when that ends.
 
 use std::path::PathBuf;

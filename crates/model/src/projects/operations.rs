@@ -24,10 +24,11 @@ pub enum GitWork {
     ContinueRebase,
     AbortMerge,
     AbortRebase,
+    EndSettling,
 }
 
 impl GitWork {
-    pub const ALL: [GitWork; 11] = [
+    pub const ALL: [GitWork; 12] = [
         GitWork::Fetch,
         GitWork::Pull,
         GitWork::Push,
@@ -39,6 +40,7 @@ impl GitWork {
         GitWork::ContinueRebase,
         GitWork::AbortMerge,
         GitWork::AbortRebase,
+        GitWork::EndSettling,
     ];
 
     /// Whether it talks to the remotes, which two at once of in one repository can make fail.
@@ -59,6 +61,7 @@ impl GitWork {
             GitWork::ContinueRebase => "Couldn't continue the rebase",
             GitWork::AbortMerge => "Couldn't abort the merge",
             GitWork::AbortRebase => "Couldn't abort the rebase",
+            GitWork::EndSettling => "Couldn't finish",
         }
     }
 
@@ -75,6 +78,7 @@ impl GitWork {
             GitWork::ContinueRebase => "continuing a rebase",
             GitWork::AbortMerge => "aborting a merge",
             GitWork::AbortRebase => "aborting a rebase",
+            GitWork::EndSettling => "finishing the conflicts",
         }
     }
 
@@ -90,6 +94,7 @@ impl GitWork {
             GitWork::DropStash => "Dropped",
             GitWork::ContinueRebase => "Rebased",
             GitWork::AbortMerge | GitWork::AbortRebase => "Aborted",
+            GitWork::EndSettling => "Settled",
         }
     }
 }

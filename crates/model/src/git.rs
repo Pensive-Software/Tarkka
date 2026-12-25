@@ -221,6 +221,10 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Puts the worktree back as it was before the merge left to finish. Fails with none.
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()>;
 
+    /// Ends the [`Settling`](crate::Settling) in progress: Git forgets its conflicts, so none can be
+    /// reopened, and every file and what's staged stay as they are. Fails while one is left.
+    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()>;
+
     /// Sets aside every uncommitted change in the worktree, untracked files too but not ignored
     /// ones, as a stash with `message`, and leaves nothing uncommitted. Fails when there's nothing
     /// to stash, and while a conflict is left to resolve. A merge in progress ends, as Git's stash
