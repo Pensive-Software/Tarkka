@@ -214,16 +214,11 @@ impl PaneView {
         }
     }
 
-    /// `None` while the panes don't show. Ours is named by where it comes from, since Git only ever
+    /// Ours is named by where it comes from, since Git only ever
     /// calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
     /// that was started over only say `theirs`, and a stash's say the same for every stash, so the
     /// place it was given goes before them.
-    pub(super) fn names(&self) -> Option<[String; 2]> {
-        self.aligned.as_ref().map(|_| self.called())
-    }
-
-    /// [`Self::names`], whether or not the panes show.
-    pub(super) fn called(&self) -> [String; 2] {
+    pub(super) fn names(&self) -> [String; 2] {
         let [ours, theirs] = self.names.clone();
         let place = |side| self.place(side).map(SharedString::to_string);
         let given = place(ConflictSide::Theirs);

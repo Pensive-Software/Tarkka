@@ -189,7 +189,7 @@ async fn a_stash_goes_by_the_place_its_side_was_given_or_else_by_gits_name(
     cx.run_until_parked();
     let theirs = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
-            let [_, theirs] = editor.panes.names().unwrap();
+            let [_, theirs] = editor.panes.names();
             theirs
         })
     };

@@ -27,11 +27,17 @@ fn a_conflicted_file_from_the_files_panel_is_read_in_place_and_resolved_on_the_s
     assert!(!window.shows("leave-conflicts"));
     assert!(window.shows("conflicts-left:2 conflicts"));
     assert!(!window.shows("accept:answer-0-ours"));
+    let sides = [
+        "side-name:Ours morgan/ui-scaling",
+        "side-name:Theirs your stash",
+    ];
+    assert!(sides.iter().all(|side| window.shows(side)));
 
     window.click("button:Resolve");
     assert!(window.shows("leave-conflicts"));
     assert!(window.shows("editor:scale.rs"));
     assert!(window.shows("accept:answer-0-ours"));
+    assert!(sides.iter().all(|side| window.shows(side)));
 }
 
 #[gpui::test]

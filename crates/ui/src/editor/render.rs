@@ -316,10 +316,8 @@ impl Editor {
         let id = ElementId::Name(format!("edge-{index}-{name}").into());
         let edge = ConflictEdge::new(id, self.conflicts.answer(index, side));
         let called = match side {
-            ConflictSide::Ours | ConflictSide::Theirs if self.on_conflict_screen => {
-                self.panes.called()[nth_side(side)].clone()
-            }
-            _ => framed.conflict.label(side).to_owned(),
+            ConflictSide::Ours | ConflictSide::Theirs => self.panes.names()[nth_side(side)].clone(),
+            ConflictSide::Base => framed.conflict.label(side).to_owned(),
         };
         let label = SideLabel::new(name, called, edge);
         let label = match side {

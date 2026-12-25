@@ -178,7 +178,10 @@ impl Editor {
     }
 
     pub(super) fn render_pane_heads(&self, window: &Window, cx: &App) -> Option<PaneHeads> {
-        let [ours, theirs] = self.panes.names()?;
+        if !self.shows_panes() {
+            return None;
+        }
+        let [ours, theirs] = self.panes.names();
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
         let heads = PaneHeads::new(ours, file.to_string_lossy().into_owned(), theirs);
         let typing = self.focus_handle.is_focused(window);

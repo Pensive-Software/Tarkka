@@ -431,8 +431,10 @@ impl MainView {
         let document = self.selected_opened().and_then(Load::document).cloned();
         let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
+        let places = self.worktree.side_places(cx);
         let place = self.trade_places(document.as_ref(), cx);
         self.half.editor.update(cx, |editor, cx| {
+            editor.set_side_places(places, cx);
             editor.set_document_at(document, place, cx);
             editor.set_conflicted(conflicted, cx);
         });

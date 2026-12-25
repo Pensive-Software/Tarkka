@@ -244,7 +244,13 @@ fn window_mocks() -> Vec<Mock> {
                     main_view.select_uncommitted_path(fixtures::CONFLICTED_SAMPLE.as_ref(), cx)
                 });
             };
-            framed_on(fixtures::projects(cx), HARBOR, setup, window, cx)
+            framed_on(
+                fixtures::stash_conflicts_projects(cx),
+                HARBOR,
+                setup,
+                window,
+                cx,
+            )
         }),
         mock_window::fixed("project", "some_staged_dense", |window, cx| {
             cx.set_global(DensityPreset::Dense.density());

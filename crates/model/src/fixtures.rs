@@ -251,6 +251,15 @@ pub fn rebasing_projects(cx: &mut App) -> Projects {
     )
 }
 
+/// The sample projects with harbor's conflicts left by popping a stash in place of its merge.
+pub fn stash_conflicts_projects(cx: &mut App) -> Projects {
+    projects_after(
+        HARBOR_ROOT,
+        |git, root| git.leave_only_conflicts(root, LeftBy::Stash),
+        cx,
+    )
+}
+
 /// The sample projects with [`WORK_SETUP`] merging into the dotfiles' main, stopped on its
 /// conflicts.
 pub fn merging_projects(cx: &mut App) -> Projects {
