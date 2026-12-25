@@ -57,6 +57,8 @@ enum Kind {
     Document,
     Quote,
     Alert(Alert),
+    /// What a `<dl>` explains, set apart by its style as there's no block for it.
+    Term,
     List {
         first: Option<u64>,
         items: Vec<Item>,
@@ -283,14 +285,29 @@ impl Builder {
                 }
                 ("summary", false) => {
                     self.finish_text();
-                    self.summary = self.in_section();
+                    self.summary = self.wants_title();
                 }
-                ("summary", true) => self.end_summary(),
+                ("summary", true) => self.finish_text(),
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", closes) => {
                     self.break_text();
                     self.heading = (!closes).then(|| tag.name.as_bytes()[1] - b'0');
                 }
-                ("ul" | "ol" | "li" | "pre", _) if self.holds_text() => self.break_text(),
+                ("blockquote" | "dl" | "dt" | "dd" | "ul" | "ol" | "li" | "pre", _)
+                    if self.holds_text() =>
+                {
+                    self.break_text();
+                }
+                ("blockquote", false) => self.open_tag(Kind::Quote),
+                ("blockquote", true) => self.close_tag(|kind| matches!(kind, Kind::Quote)),
+                ("dl", false) => self.finish_text(),
+                ("dl" | "dt" | "dd", closes) => {
+                    // The end of a term may be left out.
+                    self.close_tag(|kind| matches!(kind, Kind::Term));
+                    if tag.name == "dt" && !closes {
+                        self.open_tag(Kind::Term);
+                        self.strong += 1;
+                    }
+                }
                 ("ul" | "ol", false) => {
                     let first = tag.attribute("start").and_then(|first| first.parse().ok());
                     self.open_tag(Kind::List {
@@ -310,19 +327,18 @@ impl Builder {
                     self.name_code(tag.attribute("lang").as_deref().and_then(language));
                 }
                 ("pre", true) => self.finish_text(),
-                (
-                    "p" | "div" | "center" | "blockquote" | "dl" | "dt" | "dd" | "table"
-                    | "caption" | "tr" | "th" | "td",
-                    _,
-                ) => self.break_text(),
+                ("p" | "div" | "center" | "table" | "caption" | "tr" | "th" | "td", _) => {
+                    self.break_text();
+                }
                 _ => {}
             }
         }
     }
 
-    fn in_section(&self) -> bool {
+    /// Whether a `<summary>` here is a section's title, which only the first one is.
+    fn wants_title(&self) -> bool {
         let top = self.layers.last().map(|layer| &layer.kind);
-        matches!(top, Some(Kind::Section { .. }))
+        matches!(top, Some(Kind::Section { summary, .. }) if summary.is_empty())
     }
 
     /// Whether what's being read is one text, whatever blocks its tags would make.
@@ -507,6 +523,14 @@ impl Builder {
                     self.extend(blocks);
                 }
                 return;
+            }
+            Kind::Term => {
+                self.strong = self.strong.saturating_sub(1);
+                return self.extend(blocks);
+            }
+            Kind::Section { summary, .. } if layer.flat => {
+                let title = (!summary.is_empty()).then_some(Block::Paragraph(summary));
+                return self.extend(title.into_iter().chain(blocks));
             }
             _ if layer.flat => return self.extend(blocks),
             Kind::Document => return,
