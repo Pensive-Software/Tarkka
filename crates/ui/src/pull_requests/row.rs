@@ -27,7 +27,7 @@ use crate::age::age;
 /// off its edge.
 pub(super) const NARROWEST_TITLE: Dp = dp(170.);
 
-/// A row, by its group on the page and its pull request's number, which can be in two groups.
+/// Has the row's group on the page too, since a pull request can be in two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RowId {
     pub group: usize,
@@ -42,7 +42,7 @@ impl RowId {
     }
 }
 
-/// A cell `width` wide, with a line before it.
+/// Draws a line before the cell.
 pub(super) fn cell(width: Dp, cx: &Context<Page>) -> Div {
     div()
         .flex()
@@ -72,7 +72,7 @@ fn short(count: usize) -> String {
     }
 }
 
-/// How many bytes of `title` say what area it's in, such as `Trains:`.
+/// Counts the bytes of a title's area, such as `Trains:`.
 fn area(title: &str) -> usize {
     match title.split_once(": ") {
         Some((area, _)) if area.len() <= 24 => area.len() + 1,
@@ -82,7 +82,7 @@ fn area(title: &str) -> usize {
 
 type Colored = (Range<usize>, HighlightStyle);
 
-/// `colors` with `marks` in place of them where they overlap, both in order. GPUI's own
+/// `marks` take the place of `colors` where they overlap. Both are in order. GPUI's own
 /// `combine_highlights` lets either of two colors win.
 fn marked(colors: impl IntoIterator<Item = Colored>, marks: Vec<Colored>) -> Vec<Colored> {
     let mut shown = marks.clone();
@@ -108,12 +108,12 @@ fn mark(verdict: Verdict) -> ReviewMark {
     }
 }
 
-/// Whether a row's author and labels go under its title. Dense keeps to one, for more rows.
+/// Puts a row's author and labels under its title. Dense keeps to one line, for more rows.
 pub(super) fn has_two_lines(density: &Density) -> bool {
     density.preset == DensityPreset::Calm
 }
 
-/// A row's fill, which its title fades into.
+/// The title fades into this fill.
 fn fill(striped: bool, hovered: bool) -> ColorRole {
     match (hovered, striped) {
         (true, _) => |colors| colors.surface_hover,
@@ -123,7 +123,7 @@ fn fill(striped: bool, hovered: bool) -> ColorRole {
 }
 
 impl Page {
-    /// How tall every row is.
+    /// Every row is this tall.
     pub(super) fn row_height(cx: &Context<Self>) -> Dp {
         let density = cx.density();
         match has_two_lines(density) {
@@ -203,7 +203,7 @@ impl Page {
         numbers(cell(self.columns.width(column), cx), cx)
     }
 
-    /// The author's picture, which says their name under the pointer.
+    /// Says the author's name under the pointer.
     fn picture(&self, id: RowId, pull: &PullRequest, cx: &Context<Self>) -> Stateful<Div> {
         let picture = div()
             .id("author")
@@ -214,7 +214,7 @@ impl Page {
         self.tipped(picture, Spot::Author(id), pull.author.clone(), cx)
     }
 
-    /// Where what's searched for is in `text`.
+    /// Marks what's searched for.
     fn found(&self, text: &str, cx: &Context<Self>) -> impl Iterator<Item = Colored> + use<> {
         let filter = self.finder.read(cx).filter();
         let found = filter.map(|filter| filter.found_in(text));
@@ -222,7 +222,7 @@ impl Page {
         (found.unwrap_or_default().into_iter()).map(move |range| (range, mark))
     }
 
-    /// The dot on one with commits the person hasn't read.
+    /// Marks a pull request with commits the person hasn't read.
     fn unread(&self, id: RowId, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let finder = self.finder.read(cx);
         let unread = finder.pulls()?.unread.contains(&id.number);
@@ -239,7 +239,7 @@ impl Page {
         unread.then(|| self.tipped(dot, Spot::Unread(id), "New commits since you read it", cx))
     }
 
-    /// The title, dimmed on a draft, with its area dimmer.
+    /// Dims the title on a draft, and its area more.
     fn shown_title(
         &self,
         pull: &PullRequest,
@@ -259,7 +259,6 @@ impl Page {
             .highlights(marked(muted, self.found(&pull.title, cx).collect()))
     }
 
-    /// The title, over who opened it and its labels.
     fn two_lines(&self, pull: &PullRequest, background: ColorRole, cx: &Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -298,7 +297,7 @@ impl Page {
             .child(about.h(density.small.line_height))
     }
 
-    /// The title alone, with its labels under the pointer.
+    /// The labels show under the pointer.
     fn one_line(
         &self,
         id: RowId,
@@ -445,7 +444,7 @@ impl Page {
         })
     }
 
-    /// The lines added and removed, with a warning at the end when it conflicts.
+    /// Warns at the end when the pull request conflicts.
     fn lines(&self, id: RowId, pull: &PullRequest, cx: &Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let files = match pull.files {
@@ -499,7 +498,7 @@ fn pills(pull: &PullRequest) -> impl Iterator<Item = LabelPill> {
     })
 }
 
-/// Text as digits that line up from row to row.
+/// Lines the digits up from row to row.
 fn numbers(cell: Div, cx: &Context<Page>) -> Div {
     let density = cx.density();
     cell.font_family(cx.theme().fonts.code.clone())

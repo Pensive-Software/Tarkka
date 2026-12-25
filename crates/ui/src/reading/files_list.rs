@@ -1,5 +1,4 @@
-//! The list of changed files beside the page: a tree whose highlight slides to the file being
-//! read as the page scrolls, and a field that finds a file by its path.
+//! The list of changed files beside the page, whose highlight follows the file being read.
 
 mod find;
 
@@ -45,11 +44,11 @@ pub(super) struct FilesList {
     slide: Option<Slide>,
     /// Counts the highlight's moves, so each one's slide starts over.
     moves: usize,
-    /// Whether to bring the file being read into view.
+    /// Brings the file being read into view.
     follow: bool,
     /// The entries or matches it showed in the last frame.
     rows: Vec<usize>,
-    /// Which of the files a search found is picked.
+    /// Counts among the files a search found.
     picked: usize,
 }
 
@@ -69,13 +68,13 @@ impl FilesList {
         }
     }
 
-    /// Lists the files at `paths` instead, with the folders that were opened or closed left so.
+    /// Keeps the folders that were opened or closed as they are.
     pub fn set_files(&mut self, paths: &[PathBuf]) {
         self.entries = outline::entries(paths);
         self.slide = None;
     }
 
-    /// Slides the highlight on from file `from`, which was being read, to the one that now is.
+    /// `from` is the file that was being read, and `to` the one that now is.
     pub fn slide(&mut self, from: usize, to: usize, cx: &mut Context<ReadingView>) {
         if from == to {
             return;
@@ -90,7 +89,7 @@ impl FilesList {
         });
     }
 
-    /// Starts over at the first match, as when what's searched for changed.
+    /// Goes back to the first match, as when what's searched for changed.
     pub fn find_again(&mut self) {
         self.picked = 0;
         self.slide = None;
@@ -98,13 +97,11 @@ impl FilesList {
         self.scroll.jump_to(Pixels::ZERO);
     }
 
-    /// How far the list is scrolled down.
     fn scrolled(&self) -> Pixels {
         (-self.scroll.handle().offset().y).max(Pixels::ZERO)
     }
 
-    /// The row standing for `file` among the `shown` entries: its own, or that of the closed
-    /// folder it's in.
+    /// A file in a closed folder has the folder's row.
     fn place_of(&self, file: usize, shown: &[usize]) -> Option<NavPlace> {
         let row = shown
             .iter()
@@ -123,7 +120,6 @@ impl ReadingView {
         self.go_to_file(file, window, cx);
     }
 
-    /// Opens or closes a folder.
     fn toggle_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
         let open = self.is_open(folder);
         self.list.toggled.insert(folder.path.clone(), !open);
@@ -184,8 +180,7 @@ impl ReadingView {
             .into_any_element()
     }
 
-    /// The rows on screen of the list's `rows`, after bringing row `current` into view if
-    /// it's to be followed.
+    /// Brings row `current` into view first, if it's to be followed.
     fn rows_on_screen(
         &mut self,
         rows: &[usize],
@@ -228,8 +223,8 @@ impl ReadingView {
         ((top / height) as usize).min(rows)..last.min(rows)
     }
 
-    /// A list `rows` long that draws the `shown` ones, which `drawn` are, between what's `under`
-    /// and `on` them. Those two place themselves by the top of the list.
+    /// `rows` is how long the whole list is, and `drawn` the rows in `shown`. What's `under` and
+    /// `on` them is placed by the top of the list.
     fn list(
         &self,
         rows: usize,

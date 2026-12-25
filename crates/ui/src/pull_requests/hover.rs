@@ -14,7 +14,6 @@ const LINGER: Duration = Duration::from_millis(180);
 /// A card opens above its row when there's less than this under the row.
 const CARD_ROOM: Dp = dp(200.);
 
-/// A part of the page that shows something under the pointer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Spot {
     /// A column's heading, by its group.
@@ -31,7 +30,6 @@ pub(super) enum Spot {
     Lines(RowId),
 }
 
-/// What the pointer is on.
 pub(super) struct Hovered {
     spot: Spot,
     /// Whether its card opens above it.
@@ -42,7 +40,7 @@ pub(super) struct Hovered {
 }
 
 impl Page {
-    /// `element`, which has to be positioned, showing `tip` under it while the pointer is on it.
+    /// Shows `tip` under `element` while the pointer is on it. `element` has to be positioned.
     pub(super) fn tipped(
         &self,
         element: Stateful<Div>,
@@ -61,7 +59,6 @@ impl Page {
         self.watched(element, spot, cx).children(tip)
     }
 
-    /// `element`, telling the page when the pointer is on it.
     pub(super) fn watched(
         &self,
         element: Stateful<Div>,
@@ -74,13 +71,12 @@ impl Page {
         element.on_hover(move |&on, window, cx| point(on, window, cx))
     }
 
-    /// Whether `spot` shows its card, and whether that's above it.
+    /// `None` unless its card shows. True when the card is above it.
     pub(super) fn shows(&self, spot: Spot) -> Option<bool> {
         let hovered = self.hovered.as_ref()?;
         (hovered.spot == spot).then_some(hovered.above)
     }
 
-    /// Follows the pointer onto `spot`, or off it.
     fn point_at(&mut self, spot: Spot, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if on {
             let under_pointer = window.viewport_size().height - window.mouse_position().y;
@@ -100,7 +96,7 @@ impl Page {
         cx.notify();
     }
 
-    /// Follows the pointer onto the reviews under a row, or off them.
+    /// `on_card` is false once the pointer leaves the reviews.
     pub(super) fn reach_card(&mut self, on_card: bool, cx: &mut Context<Self>) {
         if let Some(hovered) = &mut self.hovered {
             hovered.on_card = on_card;
@@ -110,7 +106,7 @@ impl Page {
         }
     }
 
-    /// Closes the reviews in a moment, unless the pointer has reached them by then.
+    /// Closes the reviews unless the pointer reaches them in time.
     fn linger(&mut self, cx: &mut Context<Self>) {
         if let Some(hovered) = &mut self.hovered {
             hovered.leaving = Some(clear_after(
@@ -124,7 +120,7 @@ impl Page {
     }
 }
 
-/// `card` under what it's drawn in, or above it, over everything around.
+/// Draws over everything around, under what `card` is in or above it.
 pub(super) fn placed(card: impl IntoElement, above: bool, cx: &Context<Page>) -> Div {
     div()
         .absolute()

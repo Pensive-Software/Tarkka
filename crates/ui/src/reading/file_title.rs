@@ -1,5 +1,4 @@
-//! The bar over a file's lines: what it's called, where it is, how much of it changed, and for
-//! uncommitted work, how much of it is staged and the ways to stage it and edit it.
+//! The bar over a file's lines, with the ways to stage and edit it.
 
 use components::{
     Button, ButtonStyle, DiffStat, FadeText, Icon, IconButton, IconName, RingFill, StatusRing,
@@ -13,12 +12,12 @@ use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_h
 use crate::{file_icon::file_icon, shortcut::shortcut, view_callback};
 
 impl ReadingView {
-    /// Whether staging `file` is up to this page. One with conflicts is staged by resolving them.
+    /// A file with conflicts is staged by resolving them, not from this page.
     fn can_stage(&self, file: usize) -> bool {
         self.subject.is_uncommitted() && !self.files[file].file.change.is_conflicted()
     }
 
-    /// Asks for the file being read to be staged, or unstaged once all of it is.
+    /// Asks for the file to be unstaged once all of it is staged.
     pub(super) fn stage_file(&mut self, _: &StageFile, _: &mut Window, cx: &mut Context<Self>) {
         let file = self.current_file();
         if file < self.files.len() && self.can_stage(file) {
@@ -28,12 +27,11 @@ impl ReadingView {
         }
     }
 
-    /// Whether `file`'s title has its buttons: while it's being read or the pointer is on it.
+    /// A title has its buttons while its file is being read or the pointer is on it.
     fn is_near(&self, file: usize) -> bool {
         file == self.current_file() || self.hovered_title == Some(file)
     }
 
-    /// Whether `file`'s title has a Stage button.
     fn offers_stage(&self, file: usize) -> bool {
         let staging = self.files[file].file.change.staging();
         self.can_stage(file) && self.is_near(file) && staging != Staging::Staged
@@ -44,7 +42,7 @@ impl ReadingView {
         cx.emit(ReadingEvent::ToggleStaged(path));
     }
 
-    /// The title of `file`. The one that stays over the page is `sticky`.
+    /// `sticky` for the title that stays over the page.
     pub(super) fn file_title(
         &self,
         file: usize,
@@ -125,7 +123,7 @@ impl ReadingView {
             .into_any_element()
     }
 
-    /// How much of `file` is staged, unless it's `tight`, then its buttons.
+    /// Says how much of the file is staged, unless it's `tight`.
     fn file_actions(
         &self,
         file: usize,

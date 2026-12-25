@@ -11,26 +11,25 @@ use model::{DiagnosticSeverity, Rope};
 use super::Editor;
 use crate::{text_editing::movement, written::Written};
 
-/// How long the pointer rests before the card shows.
 pub(super) const HOVER_DELAY: Duration = Duration::from_millis(450);
-/// How long the card stays after the pointer leaves the text, for it to reach the card.
+/// Gives the pointer time to reach the card.
 const LEAVE_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) struct HoverState {
     /// The byte under the pointer.
     pub offset: usize,
-    /// The revision of the text `offset` is in.
+    /// Of the text that `offset` is in.
     revision: usize,
     pub line: usize,
-    /// Where the card's left edge goes, from the editor's.
+    /// From the editor's left edge.
     pub x: Pixels,
     /// Which of its line's rows the card hangs below.
     pub row: usize,
     /// What the pointer can move over without starting again: the word, or the server's symbol.
     pub range: Range<usize>,
-    /// Whether the pointer has rested long enough.
+    /// Set once the pointer has rested long enough.
     pub shown: bool,
-    /// What the language server says.
+    /// From the language server.
     pub info: Option<Written>,
     _task: Task<()>,
     /// Closes the card unless the pointer reaches it first.
@@ -38,15 +37,14 @@ pub(super) struct HoverState {
 }
 
 impl Editor {
-    /// Shows the hover card for the text at `offset` at once, as resting the pointer there
-    /// would, with the card's left edge `x` from the editor's.
+    /// Shows the card at once. `x` is its left edge, from the editor's.
     #[cfg(any(test, feature = "mocks"))]
     pub fn hover(&mut self, offset: usize, x: Pixels, cx: &mut Context<Self>) {
         self.hover_offset(offset, x, 0, Duration::ZERO, cx);
     }
 
-    /// Shows the card for the text at `offset` after `delay`, its left edge `x` from the editor's,
-    /// under the `row` of its line that the text is on.
+    /// `x` is the card's left edge from the editor's, and `row` the row of the line that the text
+    /// is on.
     pub(super) fn hover_offset(
         &mut self,
         offset: usize,
@@ -119,8 +117,7 @@ impl Editor {
         });
     }
 
-    /// Whether the pointer at `offset` is still on the hovered word or symbol, which keeps the
-    /// card.
+    /// The card stays while the pointer is on the same word or symbol.
     pub(super) fn keep_hover(&mut self, offset: usize) -> bool {
         let Some(hover) = self
             .hover
@@ -133,7 +130,7 @@ impl Editor {
         true
     }
 
-    /// The pointer left the editor's text, maybe for the card.
+    /// The pointer may be on its way to the card.
     pub(super) fn leave_text(&mut self, cx: &mut Context<Self>) {
         let Some(hover) = self.hover.as_mut().filter(|hover| hover.shown) else {
             self.clear_hover(cx);
@@ -145,7 +142,7 @@ impl Editor {
         }));
     }
 
-    /// The pointer came onto the card, which then stays until it leaves.
+    /// The card stays while the pointer is on it.
     pub(super) fn hover_card_hovered(&mut self, hovered: bool, cx: &mut Context<Self>) {
         if hovered {
             if let Some(hover) = &mut self.hover {
@@ -156,7 +153,7 @@ impl Editor {
         }
     }
 
-    /// Closes the card once the text it's about changes, as when the file reloads.
+    /// Closes the card, as when the file reloads.
     pub(super) fn follow_text_under_hover(&mut self, cx: &mut Context<Self>) {
         let revision = self
             .document
@@ -177,8 +174,8 @@ impl Editor {
         }
     }
 
-    /// The card for the line `line`, when the hover is on it and has anything to say, with where
-    /// its left edge goes and the row it hangs below.
+    /// `None` when the hover isn't on `line` or has nothing to say. Returns the card's left edge
+    /// and the row it hangs below too.
     pub(super) fn hover_card(&self, line: usize, cx: &App) -> Option<(Pixels, usize, HoverCard)> {
         let hover = self
             .hover
@@ -209,13 +206,12 @@ impl Editor {
     }
 }
 
-/// Whether a problem at `range` is under `offset`. One with no width covers the character
-/// after it, where it's drawn.
+/// A problem with no width covers the character after it, where it's drawn.
 pub(super) fn covers(range: &Range<usize>, offset: usize) -> bool {
     range.start <= offset && offset < range.end.max(range.start + 1)
 }
 
-/// The word around `offset`, or the character there when it isn't in one.
+/// The character at `offset` when it isn't in a word.
 pub(super) fn word_at(text: &Rope, offset: usize) -> Range<usize> {
     let index = text.byte_to_line(offset);
     let (start, line) = movement::line(text, index);

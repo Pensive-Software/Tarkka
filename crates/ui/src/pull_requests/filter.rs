@@ -1,5 +1,4 @@
-//! What narrows the list of open pull requests: words to search for, and at most one value for
-//! each thing it can filter by.
+//! What narrows the list of open pull requests.
 
 use std::{cmp::Reverse, collections::HashMap, ops::Range};
 
@@ -93,7 +92,7 @@ impl Size {
         lines >= STOPS[self.from] && STOPS.get(self.to).is_none_or(|&end| lines < end)
     }
 
-    /// The ends alone, such as `50 to 500`.
+    /// Such as `50 to 500`.
     pub fn range(self) -> String {
         let end = match STOPS.get(self.to) {
             Some(&end) => thousands(end),
@@ -119,14 +118,13 @@ fn thousands(count: usize) -> String {
     }
 }
 
-/// How many of `pulls` are in each step between the sizes a range can end at.
+/// Counts the pull requests in each step between the sizes a range can end at.
 pub fn sizes(pulls: &[PullRequest]) -> Vec<usize> {
     let step = |from| Size { from, to: from + 1 };
     let within = |size: Size| pulls.iter().filter(|pull| size.holds(pull.lines())).count();
     (0..STOPS.len()).map(|from| within(step(from))).collect()
 }
 
-/// One thing a pull request has to be.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     State(State),
@@ -190,7 +188,7 @@ impl Value {
         }
     }
 
-    /// What `by` can be set to for `pulls`, the names the most of them have first.
+    /// Puts the names most of `pulls` have first.
     pub fn choices(by: By, pulls: &[PullRequest]) -> Vec<Self> {
         match by {
             By::State => State::VARIANTS.iter().copied().map(Self::State).collect(),
@@ -209,7 +207,7 @@ impl Value {
     }
 }
 
-/// Each of `names` once as a `value`, the one that comes up most first.
+/// Lists each of `names` once, the one that comes up most first.
 fn by_use<'a>(
     names: impl Iterator<Item = &'a SharedString>,
     value: fn(SharedString) -> Value,
@@ -252,7 +250,7 @@ impl Filter {
         })
     }
 
-    /// Filters by `value`, in place of what it was by the same thing.
+    /// Replaces any value for the same thing.
     pub fn set(&mut self, value: Value) {
         self.clear(value.by());
         self.values.push(value);
@@ -267,7 +265,7 @@ impl Filter {
         self.text.trim().is_empty() && self.values.is_empty()
     }
 
-    /// Whether both find the same. A space typed around the words finds nothing else.
+    /// A space typed around the words finds nothing else.
     pub fn finds_same_as(&self, other: &Self) -> bool {
         self.text.trim() == other.text.trim() && self.values == other.values
     }
@@ -282,7 +280,7 @@ impl Filter {
             && self.values.iter().all(|value| value.holds(pull))
     }
 
-    /// Where the words searched for are in `text`, whatever the capitals of either.
+    /// Ignores the case of both.
     pub fn found_in(&self, text: &str) -> Vec<Range<usize>> {
         // Lowered a character at a time, as the text is, since a whole word can come out otherwise.
         let words: String = (self.text.trim().chars())
@@ -309,7 +307,7 @@ impl Filter {
         found
     }
 
-    /// What to call it until it's named: everything it filters by.
+    /// What the filter is called until it's named.
     pub fn name(&self) -> SharedString {
         let values = self.values.iter().map(Value::label);
         let words = Some(SharedString::from(self.text.trim().to_string()));
@@ -323,7 +321,7 @@ impl Filter {
         }
     }
 
-    /// The icon of the first thing it filters by, passing over the state, which most filters set.
+    /// Passes over the state, which most filters set.
     pub fn icon(&self) -> IconName {
         (self.values.iter().map(Value::by))
             .find(|&by| by != By::State)

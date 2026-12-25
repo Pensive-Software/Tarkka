@@ -17,7 +17,6 @@ const TOLERANCE: Dp = dp(4.);
 /// The part of the page to read in: under the header that stays at the top, over the step bar.
 #[derive(Clone, Copy)]
 pub(super) struct Band {
-    /// How far the page is scrolled.
     pub scroll: Pixels,
     pub top: Pixels,
     pub bottom: Pixels,
@@ -82,7 +81,6 @@ impl Steps<'_> {
         self.landing_at(change.file, change.rows.start)
     }
 
-    /// The same, for `row` of `file`.
     pub fn landing_at(&self, file: usize, row: usize) -> Pixels {
         let header = self.geometry.top(self.lines.header(file));
         header.max(self.geometry.top(row) - self.lengths.landing)

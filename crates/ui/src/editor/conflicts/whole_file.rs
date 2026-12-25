@@ -18,7 +18,6 @@ pub(crate) struct WholeFile {
 }
 
 impl WholeFile {
-    /// The file that one side `deleted` and the other has as `kept`, with no answer.
     pub(super) fn new(deleted: ConflictSide, kept: &Rope) -> Self {
         // Longer than any line of the file, so none is taken for a marker.
         let longest = kept.lines().map(|line| line.len_bytes()).max();
@@ -59,14 +58,13 @@ impl WholeFile {
         self.accepted = side;
     }
 
-    /// Answers for a file that's settled already by whether it's `present`, unless it has an answer.
+    /// Keeps any answer it already has.
     pub(super) fn settled_with(&mut self, present: bool) {
         let kept = Self::taken(self.deleted, Answer::Dismissed);
         self.accepted
             .get_or_insert(if present { kept } else { self.deleted });
     }
 
-    /// The side an answer accepts, when `side` is given `answer`.
     pub(super) fn taken(side: ConflictSide, answer: Answer) -> ConflictSide {
         match (side, answer) {
             (side, Answer::Accepted) => side,
@@ -87,7 +85,7 @@ impl WholeFile {
         self.accepted == Some(self.deleted)
     }
 
-    /// The conflict as it shows over the `text`, whose lines are the result once the file is kept.
+    /// Once the file is kept, the lines of `text` are the result.
     pub(super) fn framed(&self, text: &Rope) -> Framed {
         let lines = 0..text.len_lines();
         let kept = || match text.line(lines.end - 1).len_bytes() {

@@ -5,7 +5,6 @@ use model::fixtures::TARKKA;
 
 use crate::driver::{App, Area, Key, Window, px};
 
-/// Opens the mock whose id is `id` from the mock browser.
 fn open_mock(window: &mut Window, id: &str) {
     window.press(Key::ViewMocks);
     window.type_text(id);

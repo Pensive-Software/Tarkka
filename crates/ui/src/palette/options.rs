@@ -85,12 +85,12 @@ pub(crate) fn declare(cx: &mut App) {
     Settings::declare(page("Backdrop"), backdrop, cx);
 }
 
-/// A fraction from a setting kept in percent, as `scope` reads it.
+/// The setting is kept in percent.
 pub(crate) fn fraction(setting: &Setting<u32>, scope: Scope, cx: &App) -> f32 {
     setting.get_in(scope, cx) as f32 / 100.
 }
 
-/// The color that dims the window behind the palette, as strong as `scope`'s Scrim setting asks.
+/// Dims the window behind the palette, as strongly as `scope`'s Scrim setting asks.
 pub(crate) fn scrim(scope: Scope, cx: &App) -> Hsla {
     theme::faded(cx.theme().colors.scrim, fraction(&SCRIM, scope, cx))
 }

@@ -6,8 +6,8 @@ use super::*;
 
 actions!(popover_test, [CancelField]);
 
-/// A field in a scrolling area, and a popover the test opens over them. A click anywhere
-/// else lands on nothing that takes the focus.
+/// A field in a scrolling area, and a popover the test opens over them. A click anywhere else lands
+/// on nothing that takes the focus.
 struct Host {
     /// The view's own focus, on a small spot under the scrolling area.
     focus: FocusHandle,
@@ -74,8 +74,7 @@ impl Render for Host {
     }
 }
 
-/// A host with its field focused and the popover open over it, in a window that reports
-/// focus changes.
+/// The window is active, so it reports focus changes.
 fn opened_over_the_field(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualTestContext) {
     crate::test_support::init(cx);
     cx.update(|cx| cx.bind_keys([KeyBinding::new("escape", CancelField, Some("Field"))]));
@@ -97,7 +96,6 @@ fn opened_over_the_field(cx: &mut TestAppContext) -> (Entity<Host>, &mut VisualT
     (host, cx)
 }
 
-/// Moves the focus from the open popover to a field in it.
 fn focus_inside(host: &Entity<Host>, cx: &mut VisualTestContext) {
     let inside = host.update(cx, |host, cx| {
         cx.notify();

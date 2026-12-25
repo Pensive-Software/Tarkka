@@ -153,7 +153,6 @@ fn a_click_on_go_to_line_in_the_palette_focuses_the_editor(cx: &mut TestAppConte
     assert!(window.focus_is_in(Area::Editor));
 }
 
-/// Opens Settings and closes it again.
 fn settings_visits() -> [(&'static str, Visit); 2] {
     [
         ("Ctrl comma then Escape", |window| {

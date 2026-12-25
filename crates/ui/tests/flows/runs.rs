@@ -23,7 +23,6 @@ fn running(cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// Picks the configuration named `name` in the Run button's picker.
 fn pick(window: &mut Window, name: &str) {
     window.click("run-pick");
     window.click(&format!("run-config:{name}"));

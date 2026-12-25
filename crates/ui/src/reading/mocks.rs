@@ -1,5 +1,4 @@
-//! The reading view's mocks, on invented pull requests: one of everyday size and one that
-//! changes 657 files. Sending a comment only shows it as sent.
+//! The reading view's mocks, on invented pull requests. Sending a comment only shows it as sent.
 
 use components::after_layout;
 use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Window};
@@ -31,17 +30,17 @@ fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
         .collect()
 }
 
-/// What happens once the page is laid out.
+/// Runs once the page is laid out.
 type Then = fn(&mut ReadingView, &mut Window, &mut Context<ReadingView>);
 
 impl ReadingView {
-    /// Shows the spinner without the wait before it.
+    /// Skips the wait that comes before the spinner.
     pub(crate) fn show_spinner(&mut self, cx: &mut Context<Self>) {
         self.loading = Loading::Slow;
         cx.notify();
     }
 
-    /// Shows the files that failed being read again, slowly enough for a spinner.
+    /// Looks as if reading the files again is slow enough for a spinner.
     pub(crate) fn show_trying_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, _, cx| {
             view.retry = Retry::Slow;
@@ -50,7 +49,7 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
-    /// Writes a comment on the first two changed lines.
+    /// Leaves the comment half-written, on the first two changed lines.
     pub(crate) fn show_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
             comment(view, 1, "Keep these in one place.", window, cx);
@@ -58,7 +57,6 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
-    /// Adds a comment on the first changed line.
     pub(crate) fn show_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
             comment(view, 0, "Keep these in one place.", window, cx);
@@ -72,7 +70,6 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
-    /// Adds a comment on the first changed line, and deletes one on the next.
     pub(crate) fn show_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
             comment(view, 0, "Keep these in one place.", window, cx);
@@ -86,7 +83,6 @@ impl ReadingView {
         once_laid_out(cx.entity(), then, window);
     }
 
-    /// Opens the list of comments on one that isn't sent.
     pub(crate) fn show_own_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let then: Then = |view, window, cx| {
             step(view, 1, window, cx);
@@ -153,7 +149,7 @@ fn sweeping(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     open(subject, files(read), threads, then, window, cx)
 }
 
-/// Writes `text` on the picked line and as many after it as `more` says.
+/// Goes on as many lines as `more` says past the picked one.
 fn comment(
     view: &mut ReadingView,
     more: usize,
@@ -174,7 +170,7 @@ fn step(view: &mut ReadingView, times: usize, window: &mut Window, cx: &mut Cont
     }
 }
 
-/// Opens these comments, with the first of them near the top of the page.
+/// Brings the first of them near the top of the page.
 fn open_threads(view: &mut ReadingView, ids: &[CommentId], cx: &mut Context<ReadingView>) {
     for &id in ids {
         view.toggle_thread(id, cx);

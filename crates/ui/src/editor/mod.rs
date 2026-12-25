@@ -1,6 +1,5 @@
-//! A code editor over a document: it shows the document's diff in one of three modes, edits it
-//! from the keyboard, mouse and input method, settles a conflicted file's conflicts side by side,
-//! and saves as the save setting says.
+//! A code editor over a document. It shows the document's diff in one of three modes, settles a
+//! conflicted file's conflicts side by side, and saves as the save setting says.
 
 mod closed_panes;
 mod conflicts;
@@ -92,7 +91,7 @@ pub(crate) struct Place {
     mode: Mode,
     scroll_top: ListOffset,
     scroll_x: Pixels,
-    /// The answers its conflicts got, and the revision of the text they're for.
+    /// The answers to its conflicts, and the revision of the text they're for.
     given: (usize, Vec<Given>),
 }
 
@@ -128,14 +127,12 @@ pub struct Editor {
     autoscroll: bool,
     layouts: Layouts,
     find: Option<find::Find>,
-    /// What the pointer rests on, for the hover card.
     hover: Option<HoverState>,
     /// The word under the pointer while Ctrl is held, which a click goes to the definition of.
     link: Option<Range<usize>>,
-    /// Asking the server where a symbol is defined.
     definition: Option<Task<()>>,
     pending_definition: Option<definition::PendingDefinition>,
-    /// The settings it reads, its project's.
+    /// The project's settings.
     scope: Scope,
     focus_handle: FocusHandle,
     _document: Option<[Subscription; 2]>,
@@ -190,14 +187,13 @@ impl Editor {
         self.document.as_ref()
     }
 
-    /// Shows `document` with the cursor on its first change, as a file that isn't conflicted
-    /// until [`Self::set_conflicted`] says so. With auto-save, the document it replaces saves
-    /// first.
+    /// Counts the file as not conflicted until [`Self::set_conflicted`] says so. With auto-save,
+    /// the document it replaces saves first.
     pub fn set_document(&mut self, document: Option<Entity<Document>>, cx: &mut Context<Self>) {
         self.set_document_at(document, None, cx);
     }
 
-    /// [`Self::set_document`], back at `place` unless it opened for a definition.
+    /// Goes back to `place`, unless the document opened for a definition.
     pub(crate) fn set_document_at(
         &mut self,
         document: Option<Entity<Document>>,
@@ -271,7 +267,7 @@ impl Editor {
         }
     }
 
-    /// Where the editor is in its document, for [`Self::set_document_at`].
+    /// For [`Self::set_document_at`].
     pub(crate) fn place(&self) -> Place {
         Place {
             selection: self.selection.clone(),
@@ -284,8 +280,7 @@ impl Editor {
         }
     }
 
-    /// Puts the cursor, the lines opened from folds and the scroll back where `place` had them,
-    /// or scrolls to the cursor when the mode changed since.
+    /// Scrolls to the cursor instead when the mode changed since.
     fn return_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.selection = place.selection;
         self.clamp_selection(cx);
@@ -329,15 +324,14 @@ impl Editor {
             .is_some_and(|document| document.read(cx).is_editable())
     }
 
-    /// Keeps the selection inside the text and between characters, for when the text changed
-    /// without the editor, as reloading does.
+    /// Call it when the text changed without the editor, as reloading does.
     fn clamp_selection(&mut self, cx: &App) {
         if let Some(text) = self.text(cx) {
             self.selection.clamp(text);
         }
     }
 
-    /// Rebuilds the rows from the document and tells the list which ones changed height.
+    /// Tells the list only which rows changed height.
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_from = self.lines_stamp(cx);
         self.find_conflicts(cx);
@@ -397,7 +391,7 @@ impl Editor {
         self.reveal_cursor(cx);
     }
 
-    /// Shows the cursor's line, which a fold never hides, then scrolls to it.
+    /// A fold never hides the cursor's line.
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         let Some(line) = self
             .text(cx)
@@ -420,7 +414,6 @@ impl Editor {
             .position(|row| row.text_line() == Some(line))
     }
 
-    /// Shows lines hidden in a fold.
     fn reveal(&mut self, lines: Range<usize>, cx: &mut Context<Self>) {
         self.revealed.push(lines);
         self.update_rows(cx);

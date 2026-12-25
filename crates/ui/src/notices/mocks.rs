@@ -9,8 +9,7 @@ use model::{
 use super::NoticeOverlay;
 use crate::mock_window;
 
-/// The tarkka project's window after the samples below, with their toasts folded into the
-/// badge and the list open if `open`.
+/// Folds the samples' toasts into the badge.
 fn window(open: bool, window: &mut Window, cx: &mut App) -> AnyView {
     Notices::global(cx).update(cx, |notices, cx| {
         samples(notices, cx);
@@ -29,8 +28,6 @@ fn window(open: bool, window: &mut Window, cx: &mut App) -> AnyView {
     tarkka.into()
 }
 
-/// Four minutes ago, a settings warning three times and a settings error. A minute ago, a
-/// worktree the sample data doesn't have.
 fn samples(notices: &mut Notices, cx: &mut Context<Notices>) {
     let start = fixtures::as_of();
     let notice = |severity, origin, title: &str, detail: &str| Notice {

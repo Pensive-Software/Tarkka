@@ -10,7 +10,7 @@ use super::Editor;
 use crate::text_editing::utf16;
 
 impl Editor {
-    /// `range`, counted in UTF-16, as bytes.
+    /// `range` counts in UTF-16.
     fn bytes(&self, range: Option<Range<usize>>, cx: &App) -> Option<Range<usize>> {
         Some(utf16::range_from_utf16(self.text(cx)?, &range?))
     }

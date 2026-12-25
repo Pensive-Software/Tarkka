@@ -66,7 +66,7 @@ impl Look {
     }
 }
 
-/// The ones nobody can change: All open's, For you's and that of the person's own pull requests.
+/// Nobody can change this look, nor For you's and that of the person's own pull requests.
 pub const ALL_OPEN: Look = Look::new(IconName::GitPullRequest, GREEN);
 pub const FOR_YOU: Look = Look::new(IconName::Inbox, BLUE);
 pub const YOURS: Look = Look::new(IconName::User, GRAY);

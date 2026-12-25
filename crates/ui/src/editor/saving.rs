@@ -8,7 +8,6 @@ use settings::{AnySetting, Category, Choice, Control, Page, Setting, Settings};
 
 use super::{Editor, keys::Save};
 
-/// How long auto-save waits after the last edit.
 pub(super) const AUTO_SAVE_DELAY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,12 +47,11 @@ impl Editor {
         }
     }
 
-    /// Whether its project's settings save on their own.
     pub(super) fn auto_saves(&self, cx: &App) -> bool {
         SAVE.get_in(self.scope, cx) == SaveMode::Auto
     }
 
-    /// Saves now when auto-save is on, as leaving the file or the window does.
+    /// Leaving the file or the window calls this. Does nothing when auto-save is off.
     pub(super) fn auto_save_now(&mut self, cx: &mut Context<Self>) {
         if self.auto_saves(cx)
             && let Some(document) = &self.document

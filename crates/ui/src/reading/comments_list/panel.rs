@@ -1,5 +1,4 @@
-//! Draws the list of comments over the page: the bar at its top, the prompt they'd be copied as,
-//! and the buttons under it.
+//! Draws the list of comments over the page, and the prompt they'd be copied as.
 
 use components::{
     Button, ButtonRow, ButtonStyle, Checkbox, IconName, SegmentedControl, Ticked, Tone, height_at,
@@ -11,7 +10,7 @@ use super::{super::ReadingView, Copying};
 use crate::{view_callback, view_callback_with};
 
 const WIDTH: Dp = dp(560.);
-/// What's left of the page beside it at least.
+/// At least this much of the page shows beside it.
 const MARGIN: Dp = dp(8.);
 const TALLEST: Dp = dp(440.);
 /// How much of the page's height it may cover, and how much where it's as wide as the page, so
@@ -23,7 +22,7 @@ const FOOTER: Dp = dp(48.);
 const FOOTER_PADDING: Dp = dp(12.);
 
 impl ReadingView {
-    /// How wide the list is inside its border.
+    /// Measured inside the list's border.
     pub(super) fn comments_width(&self, window: &Window) -> Option<Pixels> {
         let rem = window.rem_size();
         let page = self.bounds.get()?.size.width - (MARGIN * 2.).to_pixels(rem);
@@ -92,7 +91,7 @@ impl ReadingView {
         Some(panel.into_any_element())
     }
 
-    /// The top of the list: a tick for all of them, and the switch between yours and everyone's.
+    /// Has a tick for all of the comments, and the switch between yours and everyone's.
     fn comments_bar(&self, empty: bool, cx: &Context<Self>) -> Div {
         let colors = &cx.theme().colors;
         let unsent = self.comments.unsent().count();
@@ -176,7 +175,7 @@ impl ReadingView {
             .child(text)
     }
 
-    /// The buttons under the list, which is `width` wide.
+    /// `width` is the list's.
     fn comments_footer(&self, width: Pixels, window: &Window, cx: &Context<Self>) -> Div {
         let width = width - (FOOTER_PADDING * 2.).to_pixels(window.rem_size());
         let theme = cx.theme();
@@ -220,7 +219,7 @@ impl ReadingView {
             .child(ButtonRow::new(width, buttons, [show]))
     }
 
-    /// Copies comments for an agent, and says so for a moment.
+    /// Says that it copied for a moment.
     pub(super) fn copy_button(
         &self,
         what: Copying,

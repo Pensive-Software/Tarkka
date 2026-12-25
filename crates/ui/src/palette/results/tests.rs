@@ -225,7 +225,6 @@ fn the_branch_keyword_offers_to_create_the_query_in_this_project(cx: &mut gpui::
     assert_eq!(create, Some((TARKKA, "fix".into())));
 }
 
-/// What each row that adds a worktree does under the `worktree:` keyword, with `text` typed.
 fn worktree_actions(text: &str, cx: &mut App) -> Vec<Action> {
     let projects = fixtures::projects(cx);
     let keyword = Keyword::Worktree;

@@ -22,7 +22,7 @@ fn merging(cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// The same, with the conflict screen open on `file`.
+/// [`merging`], with the conflict screen open on `file`.
 fn resolving(file: &str, cx: &mut TestAppContext) -> (App, Window) {
     let (app, mut window) = merging(cx);
     window.click(&format!("row:{file}"));
@@ -30,7 +30,7 @@ fn resolving(file: &str, cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// The same when the merge stops on a picture too, which shows.
+/// The conflict screen when the merge stops on a picture too, which it shows.
 fn resolving_icon(cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
     let root = Path::new(DOTFILES_ROOT);
@@ -56,7 +56,6 @@ fn accept_both(window: &mut Window, nth: usize) {
     window.click(&format!("accept:answer-{nth}-theirs"));
 }
 
-/// Whether Git has `file` as conflicted.
 fn is_conflicted(app: &App, file: &str) -> bool {
     let changes = app.changes(DOTFILES_ROOT);
     let file = changes.file(Path::new(file));
@@ -124,7 +123,6 @@ fn settle_outside(app: &mut App, window: &mut Window, file: &str) {
     window.activate();
 }
 
-/// Clicks the ring that stages `file`, in the Changes panel.
 fn click_ring(window: &mut Window, file: &str) {
     window.click(&format!("ring:uncommitted-{file}-ring"));
 }

@@ -196,7 +196,7 @@ fn hover(page: &mut Page, spot: fn(RowId) -> Spot, number: usize) {
     page.show_hovered(spot(RowId { group: 0, number }));
 }
 
-/// The busy repository's, with two filters the person made.
+/// The person has made two filters.
 fn busy(setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {
     let finder = with_filters(Some(pull_requests::busy()));
     shown(finder, setup, window, cx)

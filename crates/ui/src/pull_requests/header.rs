@@ -1,5 +1,4 @@
-//! The line over the list: the icon and name of what shows, how much it finds, and what can be done
-//! with it.
+//! The line over the list, which names what shows and offers what can be done with it.
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconName, IconPicker, OpensMenu as _, callback, fade_cut,
@@ -22,7 +21,6 @@ use crate::{
 const SAVE_WIDTH: Dp = dp(130.);
 
 impl Page {
-    /// The icon and name of what shows, how much it finds, and what can be done with it.
     pub(super) fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
         let finder = self.finder.read(cx);
         let colors = &cx.theme().colors;
@@ -86,7 +84,7 @@ impl Page {
             )
     }
 
-    /// The filter's icon, on a button that opens the ones to pick from.
+    /// Opens the icons to pick from.
     fn icon_button(&self, look: Look, cx: &Context<Self>) -> AnyElement {
         let colors = &cx.theme().colors;
         let opened = self.menu.opened(&Menu::Icon);
@@ -131,7 +129,7 @@ impl Page {
             .into_any_element()
     }
 
-    /// The name of one of the person's own filters, to type over. It's as wide as what it says.
+    /// As wide as what it says.
     fn name_field(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let name = self.name.read(cx).text().clone();
         let says = match name.is_empty() {
@@ -158,7 +156,7 @@ impl Page {
             .into_any_element()
     }
 
-    /// Says the list is an old one, while GitHub can't be reached.
+    /// `None` while GitHub can be reached.
     fn stale(&self, cx: &Context<Self>) -> Option<Div> {
         let read = self.finder.read(cx).stale()?;
         let colors = &cx.theme().colors;
@@ -211,8 +209,8 @@ impl Page {
         }))
     }
 
-    /// Deletes a filter with nothing left to save. Saving one makes this show, so it stays clear of
-    /// where the save button was, or a double click on that would delete what it saved.
+    /// Offered only with nothing left to save. Saving makes this show, so it stays clear of where
+    /// the save button was, or a double click on that would delete what it saved.
     fn delete(&self, cx: &Context<Self>) -> Option<Div> {
         let entry = self.finder.read(cx).entry()?;
         (entry.kind == Kind::Own && !entry.changed()).then(|| {
@@ -248,7 +246,6 @@ impl Page {
     }
 }
 
-/// `look`, at the size it has beside a page's title.
 fn title_icon(look: Look, cx: &App) -> Icon {
     look.icon(&cx.theme().colors).size(IconSize::XLarge)
 }

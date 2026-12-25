@@ -5,7 +5,7 @@ use model::{Branch, Operation, Project, ProjectId, Projects, Worktree};
 
 use super::deletion::{Deletion, Target};
 
-/// A deleted row, as it showed before Git deleted what it names.
+/// Holds the row as it showed before Git deleted what it names.
 pub(crate) struct Leaving {
     project: ProjectId,
     operation: Operation,
@@ -21,8 +21,7 @@ enum Gone {
 }
 
 impl Leaving {
-    /// The row `deletion` deletes, as it shows now. `None` for a stash, since the palette closes
-    /// on dropping it.
+    /// `None` for a stash, since the palette closes on dropping it.
     pub fn of(projects: &Projects, deletion: &Deletion) -> Option<Self> {
         let repository = &projects.project(deletion.project)?.repository;
         let row = match &deletion.target {
@@ -45,17 +44,16 @@ impl Leaving {
         })
     }
 
-    /// Whether it's the row `operation` deletes.
     pub fn deletes(&self, operation: &Operation) -> bool {
         &self.operation == operation
     }
 
-    /// Done folding shut, so it's no longer listed.
+    /// Once it's folded shut, it's no longer listed.
     pub fn fold(&mut self) {
         self.folded = true;
     }
 
-    /// The worktree folding shut in `project`'s list, once Git has deleted it.
+    /// `None` until Git has deleted it.
     pub fn worktree(&self, project: &Project) -> Option<&Worktree> {
         match &self.row {
             Gone::Worktree(worktree) if self.folding(project) && !listed(worktree, project) => {
@@ -65,8 +63,8 @@ impl Leaving {
         }
     }
 
-    /// The local branch folding shut in `project`'s list once Git has deleted it, and where it
-    /// was among the repository's branches.
+    /// Returns where the branch was among the repository's branches too. `None` until Git has
+    /// deleted it.
     pub fn branch(&self, project: &Project) -> Option<(&Branch, usize)> {
         let branches = &project.repository.branches;
         match &self.row {
@@ -78,8 +76,8 @@ impl Leaving {
         }
     }
 
-    /// The branch a deleted worktree had checked out, which opens into `project`'s list of
-    /// branches without a worktree when Git keeps it.
+    /// The branch a deleted worktree had checked out opens into `project`'s list of branches
+    /// without a worktree when Git keeps it.
     pub fn left_behind(&self, project: &Project) -> Option<&str> {
         match &self.row {
             Gone::Worktree(worktree) if self.project == project.id => {

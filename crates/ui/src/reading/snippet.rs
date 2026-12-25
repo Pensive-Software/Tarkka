@@ -45,7 +45,6 @@ pub(super) fn snippet(lines: &Lines, rows: RangeInclusive<usize>) -> Vec<Snippet
     above
 }
 
-/// `snippet` with the middle of a long run of lines left out.
 pub(super) fn shortened(mut snippet: Vec<SnippetRow>) -> Vec<SnippetRow> {
     let above = snippet
         .iter()
