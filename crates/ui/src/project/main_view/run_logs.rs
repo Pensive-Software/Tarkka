@@ -1,5 +1,4 @@
-//! The worktree's run logs in the main view: showing a configuration's log in its tab, or in a
-//! new one.
+//! Shows a configuration's run log in its tab, or in a new one.
 
 use gpui::{App, AppContext, Context, Entity};
 use model::{RunKind, Runs};
@@ -8,8 +7,7 @@ use super::{MainView, tabs::Tab};
 use crate::terminal::RunLogView;
 
 impl MainView {
-    /// Shows the log of the `kind` of configuration named `name` in this worktree, unless it
-    /// hasn't run.
+    /// Does nothing when the configuration hasn't run.
     pub(crate) fn show_run_log(&mut self, kind: RunKind, name: &str, cx: &mut Context<Self>) {
         let view = match self.run_log_tab(kind, name, cx) {
             Some(view) => view,
@@ -26,8 +24,6 @@ impl MainView {
         self.open_tab(view, cx);
     }
 
-    /// The view in the tab that shows the log of the `kind` of configuration named `name`, if
-    /// one does.
     fn run_log_tab(&self, kind: RunKind, name: &str, cx: &App) -> Option<Entity<RunLogView>> {
         (self.tabs_of_both_halves())
             .filter_map(Tab::item_view::<RunLogView>)

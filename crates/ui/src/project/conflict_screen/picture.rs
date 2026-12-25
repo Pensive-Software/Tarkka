@@ -10,7 +10,7 @@ use model::Version;
 /// The longest side a picture is kept at, enough for how big it shows on a sharp display.
 const LONGEST: u32 = 1024;
 
-/// What to show of a file's `version`, off the UI thread. None when it has no file.
+/// Slow, so call it off the UI thread. `None` when there's no file.
 pub(super) fn preview(version: &Version) -> Option<Preview> {
     let bytes = version.bytes()?;
     Some(Preview {

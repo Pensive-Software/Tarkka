@@ -1,5 +1,4 @@
-//! A tab's right-click menu: closing it, the others, those to its right or the saved ones,
-//! splitting the main view on it or moving it to the other half, and copying its file's path.
+//! A tab's right-click menu.
 
 use components::{ContextMenu, IconName, MenuAction};
 use gpui::{AnyElement, App, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
@@ -14,9 +13,8 @@ use crate::{
     view_callback_with,
 };
 
-/// The tab the menu is open on.
 pub(crate) struct TabMenu {
-    /// Where it was opened, in the window.
+    /// Relative to the window.
     position: Point<Pixels>,
     tab: TabId,
     /// Whether the main view is split, so the tab can move to the other half rather than split it.
@@ -87,7 +85,6 @@ impl PopoverHost<TabMenu> for MainView {
 }
 
 impl MainView {
-    /// Opens the menu at `position` on the tab at `index`.
     pub(in crate::project) fn open_tab_menu(
         &mut self,
         index: usize,
@@ -142,7 +139,6 @@ impl MainView {
         }
     }
 
-    /// The menu at the place it was opened, drawn above every pane.
     pub(in crate::project) fn tab_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.tab_menu.shown()?;
         let actions = menu.items().into_iter().map(|(action, _)| action);

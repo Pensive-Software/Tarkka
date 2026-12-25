@@ -1,6 +1,6 @@
 //! Which conflict a step goes to, among every conflict of the files a merge stopped on.
 
-/// A conflict, by which of the files it's in and which of that file's it is from the top.
+/// A conflict's place. Both indices count from the top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Stop {
     pub file: usize,
@@ -26,7 +26,6 @@ impl Stops {
         self.0.len()
     }
 
-    /// Where `stop` is among them all, counted from zero.
     pub fn position(&self, stop: Stop) -> Option<usize> {
         self.0.iter().position(|(it, _)| *it == stop)
     }
@@ -46,7 +45,7 @@ impl Stops {
             .map(|(stop, _)| *stop)
     }
 
-    /// The conflict before the one `at`, answered or not.
+    /// Counts answered conflicts too.
     pub fn before(&self, at: Stop) -> Option<Stop> {
         let before = self.position(at)?.checked_sub(1)?;
         Some(self.0[before].0)

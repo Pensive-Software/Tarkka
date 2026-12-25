@@ -21,10 +21,7 @@ use crate::{
 };
 
 impl MainView {
-    /// What the header says about conflicts beside the selected file's path. A conflicted file
-    /// counts the ones it has left, or the markers left behind, beside arrows that step through
-    /// them. Once it has no conflicts it offers to mark it resolved, which asks first when markers
-    /// are left. Any other uncommitted file leads to the next conflicted one.
+    /// Any uncommitted file without conflicts leads to the next conflicted one.
     pub(in crate::project) fn render_conflict_controls(
         &self,
         key: &FileKey,
@@ -99,7 +96,7 @@ impl MainView {
         Some(controls.into_any_element())
     }
 
-    /// The arrows that step through the file's conflicts or markers, as `what` names them.
+    /// `what` names what they step through: conflicts or markers.
     fn render_conflict_steps(what: &str, cx: &mut Context<Self>) -> impl IntoElement {
         let step = |id, icon, name: String, action: &dyn Action, step| {
             let tooltip = match shortcut(action, cx) {
@@ -133,8 +130,7 @@ impl MainView {
             )))
     }
 
-    /// Mark resolved for a file with stray `markers`, which may be lines of its own, so it asks
-    /// before leaving them in.
+    /// Stray markers may be lines of the file's own, so it asks before leaving them in.
     fn render_resolve_anyway(&self, markers: usize, cx: &mut Context<Self>) -> impl IntoElement {
         // An edit that changes how many there are takes the question back.
         let state = match self.half.leaving_markers == Some(markers) {
@@ -159,7 +155,7 @@ impl MainView {
             }))
     }
 
-    /// Takes back the question Mark resolved or Delete asks. Says whether one was asking.
+    /// Returns whether Mark resolved or Delete was asking.
     pub(in crate::project) fn disarm(&mut self, cx: &mut Context<Self>) -> bool {
         if self.half.leaving_markers.take().is_none() {
             return self.disarm_delete(cx);
@@ -168,8 +164,8 @@ impl MainView {
         true
     }
 
-    /// Reads the selected file's sides for the editor to show, once for as long as it's the
-    /// conflicted file that shows. Otherwise the editor has none.
+    /// Reads the sides once for as long as the conflicted file shows. Otherwise the editor has
+    /// none.
     pub(in crate::project) fn read_conflict_sides(&mut self, wanted: bool, cx: &mut Context<Self>) {
         let wanted = self.selected().cloned().filter(|_| wanted);
         if self.half.conflict_sides.as_ref().map(|(key, _)| key) == wanted.as_ref() {
@@ -205,14 +201,12 @@ impl MainView {
         }
     }
 
-    /// Whether the selected file's sides are being read.
     fn reading_conflict_sides(&self) -> bool {
         let reading = self.half.conflict_sides.as_ref().map(|(key, _)| key);
         reading.is_some() && reading != self.half.conflict_sides_read.as_ref()
     }
 
-    /// The switch between the three panes and the inline layout, for a conflicted file whose
-    /// sides are read.
+    /// Shows only for a conflicted file whose sides are read.
     pub(in crate::project) fn render_conflict_layout(
         &self,
         cx: &mut Context<Self>,
@@ -241,8 +235,7 @@ impl MainView {
         Some(switch.into_any_element())
     }
 
-    /// The conflicted file a step from the one at `path` gets to, going round the uncommitted
-    /// files. None when no other file is conflicted.
+    /// Goes round the uncommitted files. `None` when no other file is conflicted.
     pub(in crate::project) fn conflicted_file(
         &self,
         path: &Path,
@@ -282,7 +275,7 @@ impl MainView {
         }
     }
 
-    /// Shows the uncommitted file at `path` at its first conflict, or its last when stepping back.
+    /// Goes to the file's first conflict, or its last when stepping back.
     pub(in crate::project) fn open_conflicts(
         &mut self,
         path: PathBuf,

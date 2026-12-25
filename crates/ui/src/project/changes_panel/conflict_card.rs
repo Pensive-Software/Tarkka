@@ -101,7 +101,6 @@ impl ChangesPanel {
                     .children(commit.map(small))
                     .child(small(says)),
             )
-            // The whole card is the button. This says so.
             .child(
                 div().ml(dp(4.)).child(
                     Button::new("resolve", action)

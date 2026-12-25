@@ -22,7 +22,6 @@ pub enum GitStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FileIcons {
-    /// Each file's icon in its kind's color.
     Color,
     /// Every icon in the arrows' color.
     Mono,

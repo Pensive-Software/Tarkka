@@ -18,13 +18,11 @@ use crate::{
 
 /// The fewest rows the message box is tall, and the most it grows to with the message.
 pub(super) const ROWS: RangeInclusive<usize> = 2..=6;
-/// How tall the Commit button is.
 const COMMIT_HEIGHT: Dp = dp(28.);
 
 impl ChangesPanel {
-    /// Commits what's staged with the message typed, then clears the message. With nothing
-    /// staged or no message, the button says so instead, and a pushed commit being amended
-    /// warns first.
+    /// With nothing staged or no message, the button says so instead, and a pushed commit being
+    /// amended warns first.
     pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_running(Control::Commit, cx) {
             return;
@@ -75,26 +73,23 @@ impl ChangesPanel {
         );
     }
 
-    /// Says `hint` on Commit in place of committing.
     fn hint_on_commit(&self, hint: &'static str, cx: &mut Context<Self>) {
         self.show_notice(Control::Commit, Notice::hint(hint), cx);
         cx.emit(ChangesEvent::Answered);
     }
 
-    /// Clears the message once a commit took what was staged.
     pub(super) fn committed(&mut self, cx: &mut Context<Self>) {
         self.message
             .update(cx, |message, cx| message.set_text("", cx));
         cx.emit(ChangesEvent::UncommittedTaken);
     }
 
-    /// Focuses the commit message.
     pub(crate) fn focus_message(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.message.focus_handle(cx), cx);
     }
 
-    /// Commits the merge left to finish from the conflict screen, where the message doesn't show:
-    /// with Git's, unless one was typed here for it.
+    /// For the conflict screen, where the message doesn't show, so it commits with Git's unless one
+    /// was typed here for the merge.
     pub(crate) fn commit_merge(&mut self, cx: &mut Context<Self>) {
         let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
             return;
@@ -129,8 +124,6 @@ impl ChangesPanel {
         );
     }
 
-    /// Merges `branch` into the worktree's. Stopping on conflicts opens the screen that settles
-    /// them.
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
         let again = branch.clone();
         let trusted = self
@@ -153,8 +146,7 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Opens the screen that settles the conflicts a merge or a rebase stopped on. A merge has Git's
-    /// message ready here to commit it with, unless something else is typed.
+    /// A merge has Git's message ready here to commit it with, unless something else is typed.
     pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
         if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
             self.typed_before_merge = self.message.read(cx).text().to_string().into();
@@ -167,8 +159,6 @@ impl ChangesPanel {
         cx.emit(ChangesEvent::ResolvePicked(None));
     }
 
-    /// The message box and the Commit button, which stays on screen however long the list and the
-    /// message get.
     pub(super) fn commit_box(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let amending = self.amending(cx);
         let amending_line = amending

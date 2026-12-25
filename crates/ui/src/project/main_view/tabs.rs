@@ -35,7 +35,6 @@ pub(crate) trait TabItem: Render {
     }
 }
 
-/// A [`TabItem`] whatever its type.
 trait ItemHandle {
     fn id(&self) -> EntityId;
     fn label(&self, cx: &App) -> SharedString;
@@ -90,7 +89,6 @@ pub(in crate::project) enum Tab {
 pub(in crate::project) struct FileTab {
     pub key: FileKey,
     pub opened: Load<Opened>,
-    /// Waits for the file to open.
     pub opening: Option<Task<()>>,
     /// Redraws the view when the document's text or saved state changes, for its unsaved dot.
     pub observed: Option<Subscription>,
@@ -110,7 +108,6 @@ pub(in crate::project) struct ItemTab {
     _observed: Subscription,
 }
 
-/// What a tab holds, to find its tab again.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::project) enum TabId {
     File(FileKey),
@@ -125,7 +122,6 @@ impl Tab {
         }
     }
 
-    /// The view it holds, if that's a `T`.
     pub fn item_view<T: TabItem>(&self) -> Option<Entity<T>> {
         match self {
             Tab::Item(item) => item.view().downcast().ok(),
@@ -259,12 +255,11 @@ impl Tabs {
         self.selected = Some(index);
     }
 
-    /// Adds `tab` at the end of the row and selects it.
     pub fn push(&mut self, tab: Tab) -> usize {
         self.insert(self.open.len(), tab)
     }
 
-    /// Adds `tab` at `index` in the row, or at its end if that's past it, and selects it.
+    /// Puts it at the end if `index` is past it.
     pub fn insert(&mut self, index: usize, tab: Tab) -> usize {
         let index = index.min(self.open.len());
         self.open.insert(index, tab);
@@ -272,8 +267,7 @@ impl Tabs {
         index
     }
 
-    /// Moves the tab at `from` to `to`, its place among the others, and keeps which tab is
-    /// selected. Returns where it went, which is the end of the row when `to` is past it.
+    /// Returns where the tab went, which is the end of the row when `to` is past it.
     pub fn move_to(&mut self, from: usize, to: usize) -> usize {
         let selected = self.selected().map(Tab::id);
         let tab = self.open.remove(from);
@@ -283,21 +277,19 @@ impl Tabs {
         to
     }
 
-    /// Adds `other`'s tabs at the end of the row, as selected before any of these, and keeps
-    /// the selection.
+    /// Counts the added tabs as selected before any of these, and keeps the selection.
     pub fn append(&mut self, other: Tabs) {
         self.open.extend(other.open);
         self.recent.splice(0..0, other.recent);
     }
 
-    /// Puts `tab` in place of the tab at `index`, and selects it.
     pub fn replace(&mut self, index: usize, tab: Tab) {
         let old = std::mem::replace(&mut self.open[index], tab).id();
         self.recent.retain(|each| *each != old);
         self.select(index);
     }
 
-    /// Closes the tab at `index`. Closing the selected tab selects the one selected before it.
+    /// Closing the selected tab selects the one selected before it.
     pub fn close(&mut self, index: usize) -> Tab {
         let tab = self.open.remove(index);
         let id = tab.id();

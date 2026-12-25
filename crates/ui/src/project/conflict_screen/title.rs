@@ -101,7 +101,6 @@ impl ConflictScreen {
             .children(doing)
     }
 
-    /// Ends the merge or the rebase without what was answered. The first click asks.
     pub fn abort_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let changes = self.worktree.changes(cx);
         let name = changes.in_progress.as_ref().map_or("it", InProgress::name);

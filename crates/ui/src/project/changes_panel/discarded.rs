@@ -6,10 +6,8 @@ use model::{Discarded, FileChange, FileKey, Source};
 
 use super::{ChangesEvent, ChangesPanel, undo_line::UndoLine};
 
-/// What discarding a file's changes does to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DiscardVerb {
-    /// Puts it back as the last commit has it.
     Discard,
     /// Deletes it, since no commit has it.
     Delete,
@@ -38,7 +36,6 @@ impl DiscardVerb {
         }
     }
 
-    /// What the palette calls it for the file named `name`.
     pub fn command(self, name: &str) -> String {
         match self {
             Self::Discard => format!("Discard changes to {name}"),
@@ -55,7 +52,6 @@ impl DiscardVerb {
 }
 
 impl ChangesPanel {
-    /// Brings back the discard whose stash is at `sha`, and picks its first file again.
     fn undo_discard(&mut self, sha: SharedString, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         let first = {
@@ -84,8 +80,7 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// The line a discard leaves where its files were: what was discarded, and Undo. The discard
-    /// doesn't end while the pointer is on it.
+    /// The discard doesn't end while the pointer is on its line.
     pub(super) fn discarded_line(&self, sha: &SharedString, cx: &mut Context<Self>) -> AnyElement {
         let found = {
             let mut discarded = self.worktree.state.read(cx).discarded();
@@ -116,7 +111,6 @@ impl ChangesPanel {
     }
 }
 
-/// The one file's name, or how many files there were.
 fn files_named(discarded: &Discarded) -> SharedString {
     match &discarded.paths[..] {
         [path] => {

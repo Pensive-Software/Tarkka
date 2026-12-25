@@ -14,7 +14,7 @@ use crate::{
     view_callback,
 };
 
-/// A change to the newest commit, which waits for an answer when that commit is pushed.
+/// Waits for an answer when the newest commit is pushed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Rewrite {
     Amend,
@@ -29,7 +29,6 @@ impl Rewrite {
         }
     }
 
-    /// What it does to a pushed commit, and what that means for the next push.
     fn warning(self) -> String {
         let does = match self {
             Rewrite::Amend => {
@@ -72,8 +71,7 @@ impl ChangesPanel {
         self.rewritable(cx).filter(|commit| commit.sha == *amending)
     }
 
-    /// Starts amending the newest commit, and says whether it could: its message goes in
-    /// the commit box, with the focus in it.
+    /// Returns whether there was a commit to amend.
     pub(crate) fn start_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(commit) = self.rewritable(cx) else {
             return false;
@@ -87,15 +85,13 @@ impl ChangesPanel {
         true
     }
 
-    /// Leaves the commit as it was, and the commit box empty.
     pub(super) fn cancel_amend(&mut self, cx: &mut Context<Self>) {
         self.amending = None;
         self.message.update(cx, |input, cx| input.set_text("", cx));
         cx.notify();
     }
 
-    /// Amends `commit` with what's staged and the message typed, after a warning when it's
-    /// pushed.
+    /// Warns first when the commit is pushed.
     pub(super) fn amend_typed(
         &mut self,
         commit: &Commit,
@@ -109,7 +105,6 @@ impl ChangesPanel {
         self.amend_now(cx);
     }
 
-    /// Amends the newest commit with the message typed.
     fn amend_now(&mut self, cx: &mut Context<Self>) {
         let message = self.message.read(cx).text().to_string();
         self.run_git(
@@ -123,7 +118,6 @@ impl ChangesPanel {
         );
     }
 
-    /// Puts back the commit the last amend replaced.
     fn undo_amend(&mut self, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         self.worktree
@@ -132,8 +126,8 @@ impl ChangesPanel {
             .detach();
     }
 
-    /// Takes the newest commit off the branch, after a warning when it's pushed. Its changes stay
-    /// staged. A merge stays, since committing its changes again wouldn't make a merge.
+    /// Warns first when the commit is pushed. A merge stays, since committing its changes again
+    /// wouldn't make a merge.
     pub(crate) fn undo_last_commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let undoable = self.worktree.changes(cx).can_undo_commit();
         let Some(commit) = self.rewritable(cx).filter(|_| undoable) else {
@@ -150,8 +144,8 @@ impl ChangesPanel {
         cx.emit(ChangesEvent::Answered);
     }
 
-    /// Undoes `commit`, and puts its message in the commit box unless something is typed there,
-    /// so committing again makes it as it was. Its files show uncommitted.
+    /// Puts the commit's message in the commit box unless something is typed there, so committing
+    /// again makes it as it was.
     fn undo_commit_now(&mut self, commit: Commit, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         let undo = self
@@ -178,7 +172,6 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Goes ahead with what the warning asked about.
     fn confirm_rewrite(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rewrite) = self.warning.key().copied() else {
             return;
@@ -191,8 +184,6 @@ impl ChangesPanel {
         }
     }
 
-    /// The warning over the whole window while it waits for an answer. A click beside it, or
-    /// Escape, cancels.
     pub(super) fn rewrite_warning(
         &self,
         window: &Window,
@@ -221,8 +212,6 @@ impl ChangesPanel {
         ))
     }
 
-    /// The line over the commit box's message while it amends `commit`: which commit, and the
-    /// button that stops.
     pub(super) fn amending_line(&self, commit: &Commit, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let colors = &theme.colors;
@@ -253,7 +242,6 @@ impl ChangesPanel {
             .into_any_element()
     }
 
-    /// The line an amend leaves under the commit it made: which commit it replaced, and Undo.
     pub(super) fn amended_line(
         &self,
         replaced: &SharedString,

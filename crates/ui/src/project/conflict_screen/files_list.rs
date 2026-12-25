@@ -101,8 +101,8 @@ impl ConflictScreen {
             })
     }
 
-    /// How many files came in without a conflict. Git starts no merge or rebase over staged files, so
-    /// the ones staged beside the files it stopped on are what it brought in.
+    /// Git starts no merge or rebase over staged files, so the ones staged beside the files it
+    /// stopped on are what it brought in.
     fn merged_cleanly(&self, cx: &Context<Self>) -> Option<SharedString> {
         let changes = self.worktree.changes(cx);
         let clean = changes.uncommitted.iter().filter(|file| {

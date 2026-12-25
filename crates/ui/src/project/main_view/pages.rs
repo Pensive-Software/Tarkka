@@ -16,8 +16,7 @@ use crate::{
 };
 
 impl MainView {
-    /// Shows the changed file `key` names on its source's page, or in the editor when it has
-    /// conflicts to settle, at `symbol` if one was picked.
+    /// Shows the file on its source's page, or in the editor when it has conflicts to settle.
     pub(in crate::project) fn show_change(
         &mut self,
         key: FileKey,
@@ -35,8 +34,8 @@ impl MainView {
         cx.emit(MainViewEvent::Picked(key));
     }
 
-    /// Shows the page of what `source` changes, as it was left if it has a tab. One that changes
-    /// nothing has no page to open.
+    /// Shows the page as it was left if it has a tab. A source that changes nothing has no page to
+    /// open.
     pub(in crate::project) fn open_page(
         &mut self,
         source: &Source,
@@ -86,7 +85,6 @@ impl MainView {
         Some(page)
     }
 
-    /// Has `page` show the files `source` changes now.
     fn read_page(&mut self, source: &Source, page: &Entity<ReadingView>, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if *source == Source::Uncommitted {
@@ -127,8 +125,7 @@ impl MainView {
         }
     }
 
-    /// Has the uncommitted page show the files there are once they're read again, or closes it when
-    /// there are none.
+    /// Closes the page when there are no files left.
     pub(super) fn follow_uncommitted(&mut self, cx: &mut Context<Self>) {
         let source = Source::Uncommitted;
         let changes = self.worktree.changes(cx);
@@ -143,7 +140,7 @@ impl MainView {
         }
     }
 
-    /// Closes the page of what `source` changed, unless it has comments that weren't sent.
+    /// Keeps a page with comments that weren't sent.
     pub(super) fn close_page(&mut self, source: &Source, cx: &mut Context<Self>) {
         let done = |tab: &Tab, cx: &App| {
             page_of(tab, source, cx).is_some_and(|page| !page.read(cx).has_unsent(cx))
@@ -151,7 +148,7 @@ impl MainView {
         self.close_tabs(done, cx);
     }
 
-    /// The file the half used last shows: its tab's, or the one being read on a page.
+    /// Returns the tab's file, or the one being read on a page.
     pub(in crate::project) fn shown_file(&self, cx: &App) -> Option<FileKey> {
         if let Some(key) = self.selected() {
             return Some(key.clone());
@@ -164,8 +161,7 @@ impl MainView {
         })
     }
 
-    /// Gives the page that shows the keyboard when nothing in particular has it, as after a click
-    /// on a file beside it.
+    /// Gives the page the keyboard when nothing else has it, as after a click on a file beside it.
     pub(super) fn focus_page(&self, window: &mut Window, cx: &mut Context<Self>) {
         if self.focus_handle.is_focused(window)
             && let Some(page) = self.shown_page()
@@ -178,13 +174,11 @@ impl MainView {
         self.half.tabs.selected()?.item_view()
     }
 
-    /// The page of what `source` changes, if a tab has it.
     fn page(&self, source: &Source, cx: &App) -> Option<Entity<ReadingView>> {
         (self.tabs_of_both_halves()).find_map(|tab| page_of(tab, source, cx))
     }
 }
 
-/// The page `tab` holds, if it's of what `source` changes.
 fn page_of(tab: &Tab, source: &Source, cx: &App) -> Option<Entity<ReadingView>> {
     let page = tab.item_view::<ReadingView>()?;
     let is_of = page.read(cx).source().as_ref() == Some(source);

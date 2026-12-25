@@ -13,7 +13,6 @@ static BASE_BRANCH: Setting<Option<SharedString>> = Setting {
     control: Control::Select(choices),
 };
 
-/// The projects whose branches the setting lists.
 struct OpenProjects(Entity<Projects>);
 
 impl Global for OpenProjects {}
@@ -44,7 +43,7 @@ fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
     cx.set_global(OpenProjects(projects));
 }
 
-/// The projects open, and the one `scope` is for, if any.
+/// The project is the one `scope` is for, if any.
 pub(super) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&Project>) {
     let projects = cx.try_global::<OpenProjects>().map(|open| open.0.read(cx));
     let project = match scope {
@@ -54,7 +53,6 @@ pub(super) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&
     (projects, project)
 }
 
-/// Automatic, then each of the project's branches, each set in the project.
 fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
     let (projects, project) = project_of(scope, cx);
     let automatic = Choice::new(None, "Automatic");
@@ -75,8 +73,7 @@ fn choices(scope: Scope, cx: &App) -> Vec<Choice<Option<SharedString>>> {
         .collect()
 }
 
-/// The base Automatic reads `project`'s changes against, and where it came from, once a worktree's
-/// changes are read with one.
+/// `None` until a worktree's changes are read with a base.
 fn automatic_base(projects: &Projects, project: &Project, cx: &App) -> Option<String> {
     let base = project
         .repository

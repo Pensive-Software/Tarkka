@@ -20,11 +20,10 @@ pub(super) struct BinaryFile {
     /// What was on disk before an answer went over it, when neither side has it: someone's own, or
     /// text Git merged.
     replaced: Option<Version>,
-    /// Reads it again after something changed in the worktree.
+    /// Reads the file again after something changed in the worktree.
     pub following: Option<Task<()>>,
 }
 
-/// What's on disk.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Holds {
     /// The file as this side has it, which can be no file at all.
@@ -50,7 +49,7 @@ impl Holds {
 }
 
 impl BinaryFile {
-    /// Draws what each side has, so it's made off the UI thread.
+    /// Draws a preview of each side, so call it off the UI thread.
     pub fn new(conflict: BinaryConflict) -> Self {
         Self {
             ours: preview(&conflict.ours),
@@ -76,7 +75,7 @@ impl BinaryFile {
         self.on_disk.as_ref().filter(|_| settled || self.is_own())
     }
 
-    /// The answer `side` has once the file is `settled`. Someone's own dismisses both.
+    /// Someone's own file dismisses both sides.
     pub fn answer(&self, side: ConflictSide, settled: bool) -> Option<Answer> {
         settled.then(|| match self.holds == Holds::Side(side) {
             true => Answer::Accepted,
@@ -88,7 +87,6 @@ impl BinaryFile {
         self.holds == Holds::Own
     }
 
-    /// Whether what's on disk is in neither side, so an answer over it has to keep it.
     fn is_only_on_disk(&self) -> bool {
         matches!(self.holds, Holds::Own | Holds::Markers)
     }
@@ -101,14 +99,13 @@ impl BinaryFile {
         *self.conflict.side(side) == Version::Missing
     }
 
-    /// Every picture it holds on to.
     fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
         let previews = [&self.ours, &self.theirs, &self.on_disk];
         let pictures = (previews.into_iter().flatten()).filter_map(|it| it.picture.as_ref());
         pictures.map(|picture| picture.image.clone())
     }
 
-    /// What goes back on disk when its answer is taken back.
+    /// What taking the answer back writes.
     fn before(&self) -> Version {
         match &self.replaced {
             Some(replaced) => replaced.clone(),
@@ -117,7 +114,6 @@ impl BinaryFile {
         }
     }
 
-    /// Has the file as `side` does.
     fn take(&mut self, side: ConflictSide, cx: &mut App) {
         if self.is_only_on_disk() {
             self.replaced = Some(self.conflict.on_disk.clone());
@@ -126,7 +122,6 @@ impl BinaryFile {
         self.put(self.conflict.side(side).clone(), shows, cx);
     }
 
-    /// Has the file as `on_disk`, which `shows` draws.
     fn put(&mut self, on_disk: Version, shows: Option<Preview>, cx: &mut App) {
         self.following = None;
         self.conflict.on_disk = on_disk;
@@ -185,7 +180,6 @@ impl ConflictScreen {
         });
     }
 
-    /// Reads each binary file from the disk again, since another program can replace one.
     pub(super) fn follow_binaries(&mut self, cx: &mut Context<Self>) {
         // What's on disk is from before an answer that's still being written.
         if self.worktree.state.read(cx).is_writing() {

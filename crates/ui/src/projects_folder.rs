@@ -28,12 +28,10 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(page, [&FOLDER as &dyn AnySetting], cx);
 }
 
-/// Projects in the home folder, when the home folder is known.
 fn default(cx: &App) -> Option<PathBuf> {
     Desktop::global(cx).home.map(|home| home.join("Projects"))
 }
 
-/// The folder a new repository goes in, and how to show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProjectsFolder {
     pub path: PathBuf,
@@ -41,8 +39,7 @@ pub(crate) struct ProjectsFolder {
 }
 
 impl ProjectsFolder {
-    /// The setting's folder, or Projects in the home folder. `None` when the setting is unset and
-    /// there's no home folder to default to.
+    /// `None` when the setting is unset and there's no home folder to default to.
     pub(crate) fn get(cx: &App) -> Option<Self> {
         let picked = FOLDER.get_in(Scope::Everywhere, cx);
         let path = picked

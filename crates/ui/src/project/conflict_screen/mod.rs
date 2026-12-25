@@ -1,8 +1,6 @@
-//! The screen that settles the conflicts of a merge or a rebase, in place of the whole window: the
-//! files it stopped on, the one being settled with ours, the result and theirs side by side, and the
-//! steps through every conflict. It never moves on by itself. The project view opens it and takes it
-//! away, and keeps it until the merge or the rebase ends, so what was answered is there to come back
-//! to.
+//! The screen that settles the conflicts of a merge or a rebase, in place of the whole window. The
+//! project view keeps it until the merge or the rebase ends, so what was answered is there to come
+//! back to.
 
 mod binary_file;
 mod binary_panes;
@@ -63,14 +61,11 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// What the user asked for that the project does.
 pub(super) enum ScreenEvent {
-    /// To go back to the project, with everything as they left it.
+    /// The user went back to the project, with everything as they left it.
     Left,
-    /// To commit the merge, or the commit the rebase stopped on and go on to the next, with every
-    /// file settled and saved.
+    /// Sent once every file is settled and saved. In a rebase this goes on to the next commit.
     CommitWanted,
-    /// To abort the merge or the rebase.
     AbortWanted,
 }
 
@@ -83,7 +78,6 @@ pub(crate) struct ConflictScreen {
     commits_scroll: ScrollHandle,
     /// Every file it stopped on, settled or not, in Git's order.
     files: Vec<ConflictFile>,
-    /// Which file shows.
     shown: usize,
     /// Which way the last step to another file went, and how many there have been.
     turned: Option<(ConflictStep, usize)>,
@@ -110,7 +104,6 @@ impl Focusable for ConflictScreen {
 }
 
 impl ConflictScreen {
-    /// The screen of what's left to finish in `worktree`, on the first file it has left.
     pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let followed = [
             cx.observe_in(&worktree.state, window, |this, _, window, cx| {
@@ -151,8 +144,7 @@ impl ConflictScreen {
         screen
     }
 
-    /// Shows the file at `path`, or without one the first that's left, at the first conflict
-    /// that waits there.
+    /// Without a path, shows the first file that's left.
     pub fn open(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
         let file = match path {
             Some(path) => self.files.iter().position(|file| file.path == path),
@@ -163,8 +155,8 @@ impl ConflictScreen {
         self.turned = None;
     }
 
-    /// Takes the files it stopped on, keeping what's open of those it has already. The next commit
-    /// a rebase stops on starts afresh, even with a file the last one had.
+    /// Keeps what's open of the files it has already. The next commit a rebase stops on starts
+    /// afresh, even with a file the last one had.
     fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         let in_progress = changes.in_progress.as_ref();
@@ -200,7 +192,6 @@ impl ConflictScreen {
         self.read_files(cx);
     }
 
-    /// Forgets the last commit's files and answers once the rebase has stopped on another.
     fn follow_commit(&mut self, rebasing: Option<&Rebasing>) {
         let commit = rebasing.and_then(Rebasing::stopped);
         if self.commit.as_ref() == commit {
@@ -218,8 +209,8 @@ impl ConflictScreen {
         self.arriving = true;
     }
 
-    /// Follows what Git says of the files, such as one settled outside Tarkka. While Git makes a
-    /// rebase's commits, the files stay the ones settled here until it stops on another.
+    /// While Git makes a rebase's commits, the files stay the ones settled here until it stops on
+    /// another.
     fn follow_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.worktree.is_running(GitWork::ContinueRebase, cx) {
             return;
@@ -257,7 +248,6 @@ impl ConflictScreen {
         }));
     }
 
-    /// Goes to the first conflict the shown file has left, once it's read.
     fn arrive(&mut self, cx: &mut Context<Self>) {
         if self.arriving && self.is_read() {
             self.arriving = false;
@@ -268,7 +258,6 @@ impl ConflictScreen {
         }
     }
 
-    /// Whether the shown file has been read.
     fn is_read(&self) -> bool {
         self.files
             .get(self.shown)
@@ -280,7 +269,6 @@ impl ConflictScreen {
             .update(cx, |editor, cx| editor.show_conflict(stop.conflict, cx));
     }
 
-    /// Shows the `file`th file, at the first conflict it has left.
     fn show_file(&mut self, file: usize, cx: &mut Context<Self>) {
         self.turn_to(file);
         self.arriving = true;
@@ -299,13 +287,11 @@ impl ConflictScreen {
         self.shown = file;
     }
 
-    /// Every conflict there is, with whether each has its answers.
     fn stops(&self, cx: &App) -> Stops {
         let files = self.files.iter();
         Stops::new(files.map(|file| file.answered(file.is_settled(&self.worktree, cx), cx)))
     }
 
-    /// The conflict being settled.
     fn at(&self, cx: &App) -> Stop {
         let editor = self.files.get(self.shown).map(|file| file.editor.read(cx));
         Stop {
@@ -314,8 +300,7 @@ impl ConflictScreen {
         }
     }
 
-    /// Steps to the conflict to answer next, or back to the one before. With none left to answer,
-    /// a step forward goes nowhere, so Space held down never commits.
+    /// With none left to answer, a step forward goes nowhere, so Space held down never commits.
     fn step(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let (stops, at) = (self.stops(cx), self.at(cx));
         let to = match step {
@@ -342,8 +327,6 @@ impl ConflictScreen {
         self.step(ConflictStep::Previous, cx);
     }
 
-    /// Esc takes back the question Abort asks first, then stops typing, and then goes back to the
-    /// project.
     fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
         if self.disarm_abort(cx) {
             return;
@@ -359,8 +342,7 @@ impl ConflictScreen {
         self.focus_handle.contains_focused(window, cx) && !self.focus_handle.is_focused(window)
     }
 
-    /// Puts the cursor on `line` of the result, counted from zero, and focuses it, as the palette's
-    /// `line:` does.
+    /// `line` counts from zero.
     pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor().filter(|_| !self.is_ending(cx));
         if let Some(editor) = editor.cloned() {
@@ -369,18 +351,15 @@ impl ConflictScreen {
         }
     }
 
-    /// The editor of the file that shows.
     pub fn editor(&self) -> Option<&Entity<Editor>> {
         self.files.get(self.shown).map(|file| &file.editor)
     }
 
-    /// The path of the file that shows.
     pub fn shown_path(&self) -> Option<&Path> {
         self.files.get(self.shown).map(|file| file.path.as_path())
     }
 }
 
-/// Which file to read next: the `shown` one, or else the first that hasn't been.
 fn first_unread(files: &[ConflictFile], shown: usize) -> Option<usize> {
     let unread = |&at: &usize| files.get(at).is_some_and(|file| file.opened.is_none());
     Some(shown)
