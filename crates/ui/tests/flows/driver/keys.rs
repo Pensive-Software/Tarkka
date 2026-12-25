@@ -37,6 +37,8 @@ pub enum Key {
     DeleteRow,
     /// In a text field, selects all of it.
     SelectAll,
+    /// In an editor, takes back the last edit. On the conflict screen, the last answer.
+    Undo,
     /// In a project, commits what's staged with the message typed.
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
@@ -89,6 +91,7 @@ impl Key {
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",
             Key::SelectAll => "secondary-a",
+            Key::Undo => "secondary-z",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
             Key::NewFile => "secondary-n",

@@ -18,8 +18,11 @@ That record outlives the merge commit, so it only means something while a merge 
 `project/conflict_screen` in `ui` shows the files a merge stopped on, in place of the whole window. The card in Changes opens it, and so does picking one of those files there. Esc goes back, and the screen keeps what was answered until the merge ends.
 
 - **A conflict is answered once both of its sides are.** Each side is accepted or dismissed, so leaving one out is always a choice someone made.
-- **Nothing moves on by itself.** The next step gets a green border once its file has nothing left to answer, and waits to be taken. Space takes it and Shift Space goes back.
+- **The last answer settles its file.** Tarkka saves the file, then stages it. Taking an answer back makes the file conflicted in Git again, with the conflict as Git left it. Cmd Z takes back the last answer, whichever file it's in.
+- **Nothing moves on by itself.** The next step gets a green border once its file is settled, and waits to be taken. Space takes it and Shift Space goes back.
 - **A step finishes its file before it leaves it.** From an answered conflict it goes to one left in the same file, even one above. A conflict that isn't answered can be skipped, and comes round again.
 - **Keys mean text while the result has the keyboard.** Space types a space there. Esc hands the keys back to the steps, and a second Esc leaves.
+
+No ring in Changes stages or unstages a file the merge stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
 
 Rebases, stashes and cherry-picks still settle their conflicts in the editor.

@@ -92,14 +92,14 @@ pub(super) fn file_rows(
 
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
-    /// that still has markers opens to be resolved instead.
+    /// that still has markers opens to be resolved instead, and so does one a merge stopped on,
+    /// settled or not.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(staging) = self
-            .worktree
-            .changes(cx)
-            .file(path)
-            .map(FileChange::staging)
-        else {
+        let changes = self.worktree.changes(cx);
+        if changes.merge_stopped_on(path) {
+            return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
+        }
+        let Some(staging) = changes.file(path).map(FileChange::staging) else {
             return;
         };
         self.set_staged(path.to_path_buf(), staging != Staging::Staged, cx);

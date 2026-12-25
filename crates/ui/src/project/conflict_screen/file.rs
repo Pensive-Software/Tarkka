@@ -16,6 +16,8 @@ pub(super) struct ConflictFile {
     /// None until it's this file's turn to be read.
     pub opened: Option<Load<Opened>>,
     pub editor: Entity<Editor>,
+    /// Stages it once it's saved, after its last answer.
+    pub settling: Option<Task<()>>,
 }
 
 /// A file as it was read: its text, then both of its sides unless Git couldn't give them.
@@ -31,12 +33,13 @@ impl ConflictFile {
         let editor = cx.new(|cx| {
             let density = cx.density();
             let room = StepBar::height(density) + BAR_ROOM;
-            Editor::new(worktree.scope(), window, cx).always_panes(room)
+            Editor::new(worktree.scope(), window, cx).on_conflict_screen(room)
         });
         Self {
             path,
             opened: None,
             editor,
+            settling: None,
         }
     }
 
@@ -66,6 +69,15 @@ impl ConflictFile {
             true => vec![settled],
             false => answered,
         }
+    }
+
+    /// Whether it's conflicted without a conflict to answer, such as one put right in another
+    /// program.
+    pub fn nothing_to_answer(&self, cx: &App) -> bool {
+        let editor = self.editor.read(cx);
+        self.opened.as_ref().is_some_and(|it| it.ready().is_some())
+            && editor.answered_conflicts().is_empty()
+            && editor.deleted_side(cx).is_none()
     }
 
     /// The side that deleted it, while the other kept it.

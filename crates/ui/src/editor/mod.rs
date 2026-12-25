@@ -48,7 +48,8 @@ use settings::Scope;
 use theme::{Dp, dp};
 
 pub use conflicts::{
-    ConflictAnswered, ConflictStep, ConflictsPassed, NextConflict, PreviousConflict,
+    ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled, NextConflict,
+    PreviousConflict,
 };
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
@@ -100,8 +101,9 @@ pub struct Editor {
     /// outside Plain mode.
     conflicts: Conflicts,
     panes: PaneView,
-    /// Whether the panes show whatever the layout setting says.
-    always_panes: bool,
+    /// Whether it's the conflict screen's, where the panes show whatever the layout setting says,
+    /// and the answers stay once the file is settled, to take back.
+    on_conflict_screen: bool,
     /// Kept under the last line, for what's over the editor there.
     room_below: Dp,
     rows: Vec<Row>,
@@ -153,7 +155,7 @@ impl Editor {
             revealed: Vec::new(),
             conflicts: Conflicts::default(),
             panes: PaneView::default(),
-            always_panes: false,
+            on_conflict_screen: false,
             room_below: dp(0.),
             rows: Vec::new(),
             rows_from: None,
@@ -220,9 +222,7 @@ impl Editor {
                     let edits: Vec<_> = edits
                         .map(|edit| (edit.old.clone(), edit.new.clone()))
                         .collect();
-                    this.conflicts.follow(&edits, change.after.revision);
-                    // A search leaves out what a conflict hides, as the text now has it.
-                    this.find_conflicts(cx);
+                    this.follow_edit(&edits, change.after.revision, cx);
                     this.search(cx);
                 }
             });

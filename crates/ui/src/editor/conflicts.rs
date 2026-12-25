@@ -35,10 +35,21 @@ pub struct ConflictsPassed(pub ConflictStep);
 
 impl EventEmitter<ConflictsPassed> for Editor {}
 
-/// A side of a conflict was given its answer, or had it taken back.
-pub struct ConflictAnswered;
+/// A side of the `conflict`th conflict from the top was given its answer, or had it taken back.
+#[derive(Clone, Copy, Debug)]
+pub struct ConflictAnswered {
+    pub conflict: usize,
+    pub side: ConflictSide,
+    pub given: bool,
+}
 
 impl EventEmitter<ConflictAnswered> for Editor {}
+
+/// An edit changed which of the conflicts have both their answers, as answering one does, or
+/// undoing that.
+pub struct ConflictsSettled;
+
+impl EventEmitter<ConflictsSettled> for Editor {}
 
 /// A conflict as it shows, settled or not.
 #[derive(Clone, Debug)]
@@ -55,7 +66,8 @@ pub(crate) struct Framed {
 
 #[derive(Default)]
 pub(crate) struct Conflicts {
-    /// Whether Git has the file as conflicted. Marker lines in any other file are text of its own.
+    /// Whether Git has the file as conflicted, or is about to, after an answer was taken back.
+    /// Marker lines in any other file are text of its own.
     conflicted: bool,
     /// The ones left to settle, whether or not they show as their sides.
     found: Vec<Conflict>,
@@ -69,6 +81,8 @@ pub(crate) struct Conflicts {
     given: Vec<Given>,
     /// What the edit about to happen leaves of the conflict it replaces, and its place in `given`.
     arriving: Option<(usize, Given)>,
+    /// Which had both their answers when [`ConflictsSettled`] last said that changed.
+    settled: Vec<bool>,
     /// The revision of the text that edits have been followed to.
     followed: usize,
     /// Which of [`Self::stops`] the last step went to, until the cursor moves again.
@@ -82,11 +96,16 @@ impl Conflicts {
         self.conflicted
     }
 
+    /// Whether the file has conflicts to show, or ones settled that can still be taken back.
+    pub(super) fn has_any(&self) -> bool {
+        self.conflicted || !self.given.is_empty()
+    }
+
     /// Says whether Git has the file as conflicted, and returns whether that changed. Once it
-    /// doesn't, as marking it resolved leaves it, there's nothing left to take back.
-    fn set_conflicted(&mut self, conflicted: bool) -> bool {
+    /// doesn't, there's nothing left to take back unless the answers are `kept`.
+    fn set_conflicted(&mut self, conflicted: bool, kept: bool) -> bool {
         let changed = self.conflicted != conflicted;
-        if changed && !conflicted {
+        if changed && !conflicted && !kept {
             self.given.clear();
         }
         self.conflicted = conflicted;
@@ -119,10 +138,11 @@ impl Conflicts {
     /// Finds the conflicts in `text` again, or forgets them without one, though not their answers.
     /// Only ones `shown` as their sides are framed.
     pub(crate) fn find(&mut self, text: Option<&Rope>, shown: bool) {
-        self.found = text.map(conflicts).unwrap_or_default();
-        self.strays = text.map(stray_markers).unwrap_or_default();
+        let conflicted = text.filter(|_| self.conflicted);
+        self.found = conflicted.map(conflicts).unwrap_or_default();
+        self.strays = conflicted.map(stray_markers).unwrap_or_default();
         self.framed = Vec::new();
-        let Some(text) = text.filter(|_| shown) else {
+        let Some(text) = text.filter(|_| shown && self.has_any()) else {
             return;
         };
         let found: Vec<_> = (self.found.iter())
@@ -199,12 +219,15 @@ impl Conflicts {
             self.given.retain_mut(|given| {
                 let above = arriving.as_ref().is_some_and(|(at, _)| *at <= nth);
                 nth += 1;
-                given.follow(old, new, above)
+                (arriving.is_none() && given.undo_or_redo(old, new))
+                    || given.follow(old, new, above)
             });
         }
         if let Some((at, given)) = arriving {
             self.given.insert(at.min(self.given.len()), given);
         }
+        // Undoing what settled a conflict brings it back, whatever Git has the file as by then.
+        self.conflicted |= self.given.iter().any(|given| given.settled.is_none());
     }
 
     /// The conflicts left to settle.
@@ -313,11 +336,7 @@ impl Conflicts {
         let slot = above.iter().filter(|it| it.given.is_some()).count();
         let mut given = match framed.given {
             Some(nth) => self.given[nth].clone(),
-            None => Given {
-                bytes: bytes_of.clone(),
-                answers: Vec::new(),
-                settled: None,
-            },
+            None => Given::new(bytes_of.clone(), Vec::new(), None),
         };
         given.answers.retain(|(of, _)| *of != side);
         given.answers.extend(answer.map(|answer| (side, answer)));
@@ -366,7 +385,9 @@ impl Conflicts {
             numbered.enumerate().for_each(|(nth, given)| *given = nth);
             return None;
         };
-        given.bytes = bytes_of.start..bytes_of.start + with.len();
+        let covers = bytes_of.start..bytes_of.start + with.len();
+        let given = Given::new(covers, given.answers, given.settled);
+        self.conflicted |= given.settled.is_none();
         self.arriving = Some((slot, given));
         Some((bytes_of, with))
     }
@@ -376,7 +397,8 @@ impl Editor {
     /// Says whether Git has the document's file as conflicted, which shows the conflicts in its
     /// text as their sides.
     pub fn set_conflicted(&mut self, conflicted: bool, cx: &mut Context<Self>) {
-        if self.conflicts.set_conflicted(conflicted) {
+        let kept = self.on_conflict_screen;
+        if self.conflicts.set_conflicted(conflicted, kept) {
             self.update_rows(cx);
         }
     }
@@ -386,9 +408,24 @@ impl Editor {
     pub(super) fn find_conflicts(&mut self, cx: &App) {
         let inline = self.mode != Mode::Plain && self.editable(cx);
         let shown = inline || self.wants_panes(cx);
-        let conflicted = self.conflicts.conflicted();
-        self.conflicts
-            .find(self.text(cx).filter(|_| conflicted), shown);
+        self.conflicts.find(self.text(cx), shown);
+    }
+
+    /// Follows an edit's `changes`, which left the text at `revision`.
+    pub(super) fn follow_edit(
+        &mut self,
+        changes: &[(Range<usize>, Range<usize>)],
+        revision: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.conflicts.follow(changes, revision);
+        // A search leaves out what a conflict hides, as the text now has it.
+        self.find_conflicts(cx);
+        let settled = self.answered_conflicts();
+        if settled != self.conflicts.settled {
+            self.conflicts.settled = settled;
+            cx.emit(ConflictsSettled);
+        }
     }
 
     /// How many conflicts the conflicted file has left to settle.
@@ -540,6 +577,11 @@ impl Editor {
         framed.map(|framed| framed.landed.is_some()).collect()
     }
 
+    /// Whether `side` of the `conflict`th conflict from the top has its answer.
+    pub fn has_answer(&self, conflict: usize, side: ConflictSide) -> bool {
+        self.conflicts.answer(conflict, side).is_some()
+    }
+
     /// Which conflict is marked as the one being settled, by where it is from the top, once
     /// [`Self::show_conflict`] has marked one.
     pub fn current_conflict(&self) -> Option<usize> {
@@ -631,7 +673,11 @@ impl Editor {
         if let Some(landing) = landing {
             self.slide(side, landing, cx);
         }
-        cx.emit(ConflictAnswered);
+        cx.emit(ConflictAnswered {
+            conflict,
+            side,
+            given: answer.is_some(),
+        });
     }
 }
 

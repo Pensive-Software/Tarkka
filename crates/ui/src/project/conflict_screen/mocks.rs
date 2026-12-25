@@ -41,8 +41,8 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             };
             on_screen(".gitconfig", answer, window, cx)
         }),
-        // Every conflict in the file answered, which marks the step to the next file.
-        mock_window::mock("conflict_screen", "answered_light", |window, cx| {
+        // Its last answer settles the file, which marks the step to the next one.
+        mock_window::mock("conflict_screen", "settled_light", |window, cx| {
             cx.set_global(Theme::tarkka_light());
             let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
                 screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);

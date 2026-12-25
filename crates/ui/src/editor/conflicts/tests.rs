@@ -9,6 +9,7 @@ const ONE: &str = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
 pub(crate) fn found(text: &str) -> (Conflicts, Rope) {
     let text = Rope::from_str(text);
     let mut conflicts = Conflicts::default();
+    conflicts.set_conflicted(true, false);
     conflicts.find(Some(&text), true);
     (conflicts, text)
 }
