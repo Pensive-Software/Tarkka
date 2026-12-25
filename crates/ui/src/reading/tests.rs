@@ -185,6 +185,23 @@ fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
     }
 }
 
+#[gpui::test]
+fn a_comments_row_closes_with_its_card_once_its_sent(cx: &mut TestAppContext) {
+    let (view, cx) = page_of(|cx| (reading::everyday(cx), Vec::new()), 1000., cx);
+    press(cx, "down c");
+    cx.simulate_input("Say which c this is");
+    press(cx, &secondary("enter"));
+    let (open_row, open_card) = row_and_card(&view, cx);
+    view.update(cx, |view, cx| {
+        let id = view.comments.unsent().next().unwrap().id;
+        view.comments_sent(&[id], cx);
+    });
+    settle(cx);
+    let (row, card) = row_and_card(&view, cx);
+    assert!(card < open_card, "it closed");
+    assert_eq!(row - card, open_row - open_card);
+}
+
 /// Checks that each of `buttons` is drawn, and all of it inside the element `around` them.
 fn assert_inside(around: &'static str, buttons: &[&str], cx: &mut VisualTestContext) {
     let space = cx.debug_bounds(around).unwrap();
@@ -292,7 +309,9 @@ fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
         (comment.id, comment.file.unwrap(), line)
     });
     let height = |cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| view.card_heights.get(id).unwrap())
+        view.read_with(cx, |view, _| {
+            view.comments.get(id).unwrap().height.unwrap().1
+        })
     };
     view.update(cx, |view, cx| view.toggle_thread(id, cx));
     settle(cx);

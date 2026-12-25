@@ -3,13 +3,14 @@
 use std::{collections::BTreeSet, rc::Rc};
 
 use components::{CodeLook, Part, Said};
-use gpui::{App, Task};
+use gpui::{App, Pixels, Task};
 use markdown::Document;
 use model::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 
 use super::{
     follow::Followed,
     lines::{Lines, RowKind, Under},
+    measure::Measured,
     page_file::PageFile,
 };
 use crate::written::{Replaced, Written};
@@ -35,6 +36,10 @@ pub(super) struct Comment {
     /// One for each of the thread's comments.
     pub written: Vec<Written>,
     pub coloring: Option<Coloring>,
+    /// Set while it's new or its lines changed, until it's compared with them and colored.
+    uncolored: bool,
+    /// How tall its card is, and what that was measured from. `None` once the card has changed.
+    pub height: Option<(Measured, Pixels)>,
     /// The parts of each that were opened or closed.
     turned: BTreeSet<(usize, Part)>,
     pub status: Status,
@@ -75,6 +80,8 @@ impl Comment {
             return;
         };
         self.file = followed.place(file);
+        let moves = self.file.and_then(|file| followed.moves(file));
+        self.uncolored |= moves.is_some();
         let Some(code) = &mut self.code else {
             return;
         };
@@ -82,7 +89,7 @@ impl Comment {
             return self.outdate();
         };
         self.thread.path = files[file].file.change.path.clone();
-        let Some(moves) = followed.moves(file) else {
+        let Some(moves) = moves else {
             return;
         };
         let Some(lines) = moves.follow_all(&code.lines) else {
@@ -115,7 +122,19 @@ impl Comment {
         })
     }
 
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        self.height = None;
+    }
+
+    pub fn sent(&mut self) {
+        self.status = Status::OnForge;
+        self.open = false;
+        self.height = None;
+    }
+
     pub fn turn(&mut self, turned: (usize, Part)) {
+        self.height = None;
         if !self.turned.remove(&turned) {
             self.turned.insert(turned);
         }
@@ -146,8 +165,6 @@ pub(super) struct Comments {
     all: Vec<Comment>,
     /// In the order the page has them.
     order: Vec<CommentId>,
-    /// New comments, and those whose lines changed, to compare with the lines they're on and color.
-    uncolored: Vec<CommentId>,
     next: CommentId,
 }
 
@@ -208,7 +225,6 @@ impl Comments {
     ) -> CommentId {
         let id = self.next;
         self.next += 1;
-        self.uncolored.push(id);
         let written = thread.comments.iter();
         let written = written.map(|comment| Written::new(Document::comment(&comment.text)));
         self.all.push(Comment {
@@ -216,6 +232,8 @@ impl Comments {
             file,
             written: written.collect(),
             coloring: None,
+            uncolored: true,
+            height: None,
             turned: BTreeSet::new(),
             thread,
             status,
@@ -228,13 +246,9 @@ impl Comments {
 
     /// The comments count as colored from then on.
     pub fn take_uncolored(&mut self) -> Vec<CommentId> {
-        std::mem::take(&mut self.uncolored)
-    }
-
-    /// Call it once the lines of `file` changed or arrived.
-    pub fn color_again(&mut self, file: usize) {
-        let on_file = self.all.iter().filter(|comment| comment.file == Some(file));
-        self.uncolored.extend(on_file.map(|comment| comment.id));
+        let all = self.all.iter_mut();
+        let uncolored = all.filter_map(|it| std::mem::take(&mut it.uncolored).then_some(it.id));
+        uncolored.collect()
     }
 
     pub fn remove(&mut self, id: CommentId) -> Option<Comment> {
@@ -244,12 +258,11 @@ impl Comments {
     pub fn restore(&mut self, mut comment: Comment) {
         // Its lines may have changed since, or it was removed before it had its colors.
         comment.coloring = None;
-        self.uncolored.push(comment.id);
+        comment.uncolored = true;
         let at = self.all.partition_point(|other| other.id < comment.id);
         self.all.insert(at, comment);
     }
 
-    /// Call it once the comments or the lines have changed.
     pub fn put_in_order(&mut self, lines: &Lines) {
         let mut comments: Vec<_> = self.all.iter().collect();
         comments.sort_by_cached_key(|comment| {

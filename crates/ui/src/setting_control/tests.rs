@@ -29,8 +29,7 @@ impl Render for Row {
         div().size_full().child(setting_control(
             &CACHE,
             &CACHE.state(Scope::Everywhere, cx),
-            Scope::Everywhere,
-            Scope::Everywhere,
+            Scope::Everywhere.into(),
             &menus,
         ))
     }

@@ -76,7 +76,7 @@ fn local_window<'a>(
     cx: &'a mut TestAppContext,
 ) -> (Entity<RunConfigsView>, &'a mut VisualTestContext) {
     crate::test_support::init(cx);
-    cx.update(|cx| Settings::load_project(TARKKA.0, local, cx));
+    cx.update(|cx| Settings::load_project(TARKKA, local, cx));
     let projects = cx.new(|cx| fixtures::projects(cx));
     cx.add_window_view(|_, cx| RunConfigsView::new(projects, TARKKA, RunKind::Local, cx))
 }
@@ -111,7 +111,7 @@ fn run_page_of<'a>(
     local: &str,
     cx: &'a mut TestAppContext,
 ) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
-    cx.update(|cx| Settings::load_project(TARKKA.0, local, cx));
+    cx.update(|cx| Settings::load_project(TARKKA, local, cx));
     let (settings, cx) = crate::test_support::settings_window(projects, cx);
     settings.update(cx, |view, cx| {
         view.jump_to_place(Place::Category(&super::super::CATEGORY), cx)
@@ -317,7 +317,7 @@ fn escape_leaves_the_configurations_as_they_were(cx: &mut TestAppContext) {
 const TRACE_AND_DOCS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo run\"\n\n[[run]]\nname = \"docs\"\ncommand = \"mdbook serve docs\"\n";
 
 fn load(local: &str, cx: &mut VisualTestContext) {
-    cx.update(|_, cx| Settings::load_project(TARKKA.0, local, cx));
+    cx.update(|_, cx| Settings::load_project(TARKKA, local, cx));
     cx.run_until_parked();
 }
 

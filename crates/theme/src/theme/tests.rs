@@ -193,13 +193,13 @@ fn each_project_finds_its_own_themes_by_the_same_name() {
         ]
         .map(|(name, text)| (name.to_string(), text));
         let folder = PathBuf::from(format!("/{project}/.tarkka/themes"));
-        let problems = themes.load_project(project, "app".into(), files, folder);
+        let problems = themes.load_project(ProjectId(project), "app".into(), files, folder);
         assert!(problems.is_empty(), "{problems:?}");
     };
     share(3, "#111111");
     share(4, "#222222");
     for (project, text) in [(3, 0x111111), (4, 0x222222)] {
-        let scope = Scope::Project(project);
+        let scope = Scope::Project(ProjectId(project));
         let (theme, problems) = Theme::named_in(scope, "project/dusk", &themes);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(theme.colors.text, rgb(text).into());
@@ -216,8 +216,8 @@ fn a_projects_theme_can_extend_the_built_in_theme_its_named_like() {
     let mut themes = UserThemes::default();
     let text = "extends = \"tarkka-light\"\n[colors]\ntext = \"#111111\"";
     let files = [("tarkka-light".to_string(), text.to_string())];
-    themes.load_project(3, "app".into(), files, "/app".into());
-    let scope = Scope::Project(3);
+    themes.load_project(ProjectId(3), "app".into(), files, "/app".into());
+    let scope = Scope::Project(ProjectId(3));
     let (theme, problems) = Theme::named_in(scope, "project/tarkka-light", &themes);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(theme.colors.text, rgb(0x111111).into());
@@ -229,9 +229,9 @@ fn a_projects_theme_keeps_its_last_good_version_too() {
     let mut themes = UserThemes::default();
     for text in ["[colors]\ntext = \"#111111\"", "[colors"] {
         let files = [("dusk".to_string(), text.to_string())];
-        themes.load_project(3, "app".into(), files, "/app".into());
+        themes.load_project(ProjectId(3), "app".into(), files, "/app".into());
     }
-    let (theme, problems) = Theme::named_in(Scope::Project(3), "project/dusk", &themes);
+    let (theme, problems) = Theme::named_in(Scope::Project(ProjectId(3)), "project/dusk", &themes);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(theme.colors.text, rgb(0x111111).into());
 }

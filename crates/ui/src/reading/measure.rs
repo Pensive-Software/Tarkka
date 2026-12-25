@@ -143,7 +143,10 @@ impl ReadingView {
             RowKind::Header => header,
             RowKind::Note(why) if why.blocks() => blocked,
             RowKind::Note(_) => line,
-            RowKind::Comment(id) => self.card_heights.get(*id).unwrap_or_default(),
+            RowKind::Comment(id) => {
+                let height = self.comments.get(*id).and_then(|comment| comment.height);
+                height.map_or(Pixels::ZERO, |(_, height)| height)
+            }
             RowKind::Writing => (self.writing.as_ref()).map_or(Pixels::ZERO, Writing::height),
             RowKind::Code(editor::Row::Fold { .. }) => fold,
             RowKind::Code(code) => {
@@ -155,9 +158,7 @@ impl ReadingView {
         });
         self.geometry = Geometry::new(heights);
         self.measured = Some(measured);
-        if let Some((row, past)) = at_top
-            && self.pending.is_none()
-        {
+        if let Some((row, past)) = at_top {
             let scroll = self.geometry.top(row) + past;
             if scroll != self.scroll_top() {
                 self.scroll.stop();

@@ -51,7 +51,7 @@ fn declare_project_only(cx: &mut VisualTestContext) {
 fn leaving_a_category_only_projects_list_for_everywhere_goes_to_the_top(cx: &mut TestAppContext) {
     let (view, cx) = settings_window(cx);
     declare_project_only(cx);
-    let project = Scope::Project(model::fixtures::TARKKA.0);
+    let project = Scope::Project(model::fixtures::TARKKA);
     let only = view.update(cx, |view, cx| {
         view.show_scope(project, cx);
         let outline = view.outline(cx);
@@ -71,9 +71,9 @@ fn leaving_a_category_only_projects_list_for_everywhere_goes_to_the_top(cx: &mut
 fn switching_scope_stays_in_a_category_both_list(cx: &mut TestAppContext) {
     let (view, cx) = settings_window(cx);
     declare_project_only(cx);
-    let project = Scope::Project(model::fixtures::TARKKA.0);
+    let project = Scope::Project(model::fixtures::TARKKA);
     let after = |scope, cx: &mut VisualTestContext| {
-        let outline = cx.update(|_, cx| outline(scope, Some(TARKKA.0), cx));
+        let outline = cx.update(|_, cx| outline(scope, Some(TARKKA), cx));
         outline
             .iter()
             .position(|it| it.name == AFTER.name())
@@ -122,7 +122,7 @@ fn a_project_only_category_shows_the_project_and_leaves_the_switch_alone(cx: &mu
     let (view, cx) = settings_window(cx);
     declare_fixed(cx);
     let (index, scope) = fixed(&view, cx).expect("listed while switched to Everywhere");
-    assert_eq!(scope, Scope::Project(TARKKA.0));
+    assert_eq!(scope, Scope::Project(TARKKA));
 
     view.update_in(cx, |view, window, cx| view.show_category(index, window, cx));
     view.update_in(cx, |view, window, cx| view.show_category(0, window, cx));
@@ -135,7 +135,7 @@ fn opening_a_project_only_setting_leaves_the_switch_alone(cx: &mut TestAppContex
     declare_fixed(cx);
     let place = Place::Setting {
         key: FIXED_SETTING.key,
-        scope: Scope::Project(TARKKA.0),
+        scope: Scope::Project(TARKKA),
     };
     view.update(cx, |view, cx| view.jump_to_place(place, cx));
     let (index, _) = fixed(&view, cx).unwrap();

@@ -18,8 +18,6 @@ const LEAVE_DELAY: Duration = Duration::from_millis(250);
 pub(super) struct HoverState {
     /// The byte under the pointer.
     pub offset: usize,
-    /// Of the text that `offset` is in.
-    revision: usize,
     pub line: usize,
     /// From the editor's left edge.
     pub x: Pixels,
@@ -56,13 +54,11 @@ impl Editor {
         let Some(document) = self.document.clone() else {
             return;
         };
-        let document_now = document.read(cx);
-        let text = document_now.text();
+        let text = document.read(cx).text();
         // Where lines were painted can be from before the text changed.
         if offset > text.len_bytes() || text.char_to_byte(text.byte_to_char(offset)) != offset {
             return;
         }
-        let revision = document_now.snapshot().stamp().revision;
         let line = text.byte_to_line(offset);
         let range = word_at(text, offset);
         let task = cx.spawn(async move |this, cx| {
@@ -105,7 +101,6 @@ impl Editor {
         // Replacing the hover drops its task, so an older answer can't land on it.
         self.hover = Some(HoverState {
             offset,
-            revision,
             line,
             x,
             row,
@@ -149,21 +144,6 @@ impl Editor {
                 hover.leaving = None;
             }
         } else {
-            self.clear_hover(cx);
-        }
-    }
-
-    /// Closes the card, as when the file reloads.
-    pub(super) fn follow_text_under_hover(&mut self, cx: &mut Context<Self>) {
-        let revision = self
-            .document
-            .as_ref()
-            .map(|document| document.read(cx).snapshot().stamp().revision);
-        if self
-            .hover
-            .as_ref()
-            .is_some_and(|hover| Some(hover.revision) != revision)
-        {
             self.clear_hover(cx);
         }
     }

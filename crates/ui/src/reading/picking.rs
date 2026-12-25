@@ -183,9 +183,11 @@ impl ReadingView {
 
     /// Moves the picked line to the first one in view, once the page has scrolled away from it.
     pub(super) fn keep_pick_in_view(&mut self, window: &Window, cx: &Context<Self>) {
-        let still = !self.scroll.is_gliding() && self.pending.is_none();
-        let busy = self.writing.is_some() || self.drag.is_some() || self.comment_list.is_open();
-        let Some(band) = self.band(window, cx).filter(|_| still && !busy) else {
+        let busy = self.scroll.is_gliding()
+            || self.writing.is_some()
+            || self.drag.is_some()
+            || self.comment_list.is_open();
+        let Some(band) = self.band(window, cx).filter(|_| !busy) else {
             return;
         };
         let rows = self.picked_rows();

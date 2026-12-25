@@ -22,7 +22,7 @@ pub(super) enum What {
         /// The comment that the one being written was going to change.
         edits: Option<CommentId>,
     },
-    Comment(Comment),
+    Comment(Box<Comment>),
 }
 
 struct Drop {
@@ -48,7 +48,7 @@ impl Dropped {
 
     pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
         self.all.iter_mut().filter_map(|drop| match &mut drop.what {
-            What::Comment(comment) => Some(comment),
+            What::Comment(comment) => Some(&mut **comment),
             What::Draft { .. } => None,
         })
     }
@@ -130,7 +130,7 @@ impl ReadingView {
             }
             What::Comment(comment) => {
                 let kind = RowKind::Comment(comment.id);
-                self.comments.restore(comment);
+                self.comments.restore(*comment);
                 self.lay_out();
                 if let Some(row) = self.lines.rows.iter().position(|row| row.kind == kind) {
                     self.pinned = true;

@@ -30,6 +30,7 @@ fn give(
     if let Some((old, with)) = conflicts.give(conflict, (side, answer), false, text) {
         edit(conflicts, text, old, &with);
     }
+    conflicts.find(Some(text), Shown::Sides);
     assert_eq!(conflicts.answer(conflict, side), answer);
 }
 

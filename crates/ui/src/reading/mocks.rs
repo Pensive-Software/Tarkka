@@ -1,7 +1,7 @@
 //! The reading view's mocks, on invented pull requests. Sending a comment only shows it as sent.
 
 use components::after_layout;
-use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Window};
+use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Pixels, Window};
 use mock::Mock;
 use model::{
     ReviewThread,
@@ -182,7 +182,7 @@ fn open_threads(view: &mut ReadingView, ids: &[CommentId], cx: &mut Context<Read
     }
     let first = RowKind::Comment(ids[0]);
     let row = view.lines.rows.iter().position(|row| row.kind == first);
-    view.pending = row.map(|row| view.geometry.top(row - 3));
+    view.held = row.map(|row| (row - 3, Pixels::ZERO));
     view.pinned = false;
 }
 

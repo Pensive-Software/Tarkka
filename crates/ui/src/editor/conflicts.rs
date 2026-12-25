@@ -13,7 +13,7 @@ use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 use self::whole_file::WholeFile;
 use super::{
     Editor, Mode,
-    given::{Given, Settled, accepted_side, other},
+    given::{Answers, Given, Settled, accepted_side, other},
     pane_render::ACCEPTS_ONE,
     pane_view::Landing,
     rows::Row,
@@ -57,6 +57,7 @@ impl EventEmitter<ConflictsSettled> for Editor {}
 pub(crate) struct Framed {
     /// By its lines in [`Conflicts::unsettled`].
     pub(crate) conflict: Conflict,
+    answers: Answers,
     /// The lines of the text it covers, markers included until it's settled.
     pub(crate) lines: Range<usize>,
     /// Whether `lines` are the conflict's own, with its markers. Those of a file one side deleted
@@ -71,8 +72,8 @@ pub(crate) struct Framed {
     pub(crate) blank: bool,
     /// The lines of the text each accepted side left, ours then theirs, once it's settled.
     pub(crate) landed: Option<[Option<Range<usize>>; 2]>,
-    /// Which of the answers given is its.
-    given: Option<usize>,
+    /// Whether [`Conflicts::given`] has an entry for it.
+    is_given: bool,
 }
 
 impl Framed {
@@ -111,12 +112,12 @@ pub(crate) struct Conflicts {
     framed: Vec<Framed>,
     /// The text as it would be with none of them settled.
     unsettled: Rope,
-    /// From the top, as `framed` is.
+    /// Those of `framed` that were answered or typed over, in the same order.
     given: Vec<Given>,
     /// A file one side deleted, where it shows as one conflict in place of any in its text.
     whole: Option<WholeFile>,
-    /// What the edit about to happen leaves of the conflict it replaces, and its place in `given`.
-    arriving: Option<(usize, Given)>,
+    /// Which of `given` the edit about to happen answers. It already is as that leaves it.
+    arriving: Option<usize>,
     /// The sides each accepted when [`ConflictsSettled`] last said that changed. None for one that
     /// waited.
     settled: Vec<Option<Vec<ConflictSide>>>,
@@ -163,7 +164,6 @@ impl Conflicts {
         changed
     }
 
-    /// Call it when the cursor moves or the text is edited.
     pub(crate) fn forget_step(&mut self) {
         self.stepped_to = None;
     }
@@ -216,18 +216,18 @@ impl Conflicts {
         });
         self.given
             .sort_by_key(|given| (given.now.bytes.start, given.now.bytes.end));
-        let mut spans: Vec<_> = (self.given.iter().enumerate())
-            .filter(|(_, given)| given.now.settled.is_some())
-            .map(|(nth, given)| (given.now.bytes.clone(), Some(nth)))
+        let mut spans: Vec<_> = (self.given.iter())
+            .filter(|given| given.now.settled.is_some())
+            .map(|given| (given.now.bytes.clone(), Some(given)))
             .collect();
         spans.extend(found.into_iter().map(|bytes| {
-            let given = self.given.iter().position(|it| it.now.bytes == bytes);
+            let given = self.given.iter().find(|it| it.now.bytes == bytes);
             (bytes, given)
         }));
         spans.sort_by_key(|(bytes, _)| (bytes.start, bytes.end));
 
         for (bytes, given) in spans.iter().rev() {
-            let Some(given) = given.map(|nth| &self.given[nth]) else {
+            let Some(given) = given else {
                 continue;
             };
             let chars =
@@ -255,12 +255,13 @@ impl Conflicts {
             .into_iter()
             .zip(spans)
             .map(|(conflict, (bytes, given))| {
-                let answers = given.map(|nth| &self.given[nth]);
-                let settled = answers.filter(|given| given.now.settled.is_some());
+                let settled = given.filter(|given| given.now.settled.is_some());
                 let lines_of = lines(&bytes);
-                let first = answers.map_or(lines_of.start, |given| given.first_line(text));
+                let first = given.map_or(lines_of.start, |given| given.first_line(text));
                 let end = settled.map_or(lines_of.start, |_| lines_of.end);
-                let accepted = answers.and_then(|given| given.accepted().next());
+                let answers = given.map(|given| given.now.answers.clone());
+                let answers = answers.unwrap_or_default();
+                let accepted = answers.accepted().next();
                 let previewed = accepted.filter(|_| settled.is_none());
                 Framed {
                     previewed: previewed.map_or(0, |side| conflict.side(side).len()),
@@ -269,22 +270,27 @@ impl Conflicts {
                         && accepted.is_none()
                         && first == end,
                     conflict,
+                    answers,
                     result: first..end,
                     lines: lines_of,
                     in_text: true,
                     landed: settled
                         .map(|given| SIDES.map(|side| given.landed(side).as_ref().map(lines))),
-                    given,
+                    is_given: given.is_some(),
                 }
             })
             .collect();
     }
 
     /// Moves each answer with its conflict through an edit that put `new` where `old` was. An edit
-    /// that changes what was answered for forgets the answer. An edit already followed is left out.
-    pub(crate) fn follow(&mut self, edits: &[(Range<usize>, Range<usize>)], revision: usize) {
+    /// that changes what was answered for forgets the answer. False for edits it already followed.
+    pub(crate) fn follow(
+        &mut self,
+        edits: &[(Range<usize>, Range<usize>)],
+        revision: usize,
+    ) -> bool {
         if revision <= self.followed {
-            return;
+            return false;
         }
         self.followed = revision;
         let arriving = self.arriving.take();
@@ -293,19 +299,20 @@ impl Conflicts {
             // Whether it's an edit to one above, which the rest only move with.
             let mut above = false;
             self.given.retain_mut(|given| {
-                above |= arriving.as_ref().is_some_and(|(at, _)| *at <= nth);
                 nth += 1;
+                if arriving == Some(nth - 1) {
+                    above = true;
+                    return true;
+                }
                 let took = arriving.is_none() && !above && given.undo_or_redo(old, new);
                 let stays = took || given.follow(old, new, above);
                 above |= took;
                 stays
             });
         }
-        if let Some((at, given)) = arriving {
-            self.given.insert(at.min(self.given.len()), given);
-        }
         // Undoing what settled a conflict brings it back, whatever Git has the file as by then.
         self.conflicted |= self.given.iter().any(|given| given.now.settled.is_none());
+        true
     }
 
     pub(crate) fn all(&self) -> &[Conflict] {
@@ -359,29 +366,22 @@ impl Conflicts {
     }
 
     pub(crate) fn answer(&self, conflict: usize, side: ConflictSide) -> Option<Answer> {
-        let framed = self.framed.get(conflict)?;
-        if let Some(whole) = &self.whole {
-            return whole.answer(side);
-        }
-        self.given[framed.given?].answer(side)
+        self.framed.get(conflict)?.answers.of(side)
     }
 
     /// In the order they were accepted.
     pub(crate) fn accepted(&self, conflict: usize) -> impl Iterator<Item = ConflictSide> {
-        let given = self.framed.get(conflict).and_then(|it| it.given);
-        let accepted = given.into_iter().flat_map(|nth| self.given[nth].accepted());
-        accepted.chain(self.whole.as_ref().and_then(WholeFile::accepted))
+        let framed = self.framed.get(conflict).into_iter();
+        framed.flat_map(|framed| framed.answers.accepted())
     }
 
     /// Accepted when either side went into the result, and dismissed when nothing did, as in a file
     /// that's deleted. `None` until it's settled.
     pub(crate) fn outcome(&self, conflict: usize) -> Option<Answer> {
-        self.framed.get(conflict)?.landed.as_ref()?;
-        let taken = self.accepted(conflict).next().is_some();
-        Some(if taken && !self.deletes_file() {
-            Answer::Accepted
-        } else {
-            Answer::Dismissed
+        let landed = self.framed.get(conflict)?.landed.as_ref()?;
+        Some(match landed.iter().any(Option::is_some) {
+            true => Answer::Accepted,
+            false => Answer::Dismissed,
         })
     }
 
@@ -425,7 +425,7 @@ impl Conflicts {
         let was = &self.given[slot];
         let mut given = was.clone();
         given.give(side, answer, one);
-        let settles = given.now.answers.len() == SIDES.len();
+        let settles = given.now.answers.0.len() == SIDES.len();
         let with = match given.now.settled.take() {
             Some(settled) if !settles => settled.original,
             None if !settles => {
@@ -443,7 +443,7 @@ impl Conflicts {
                 };
                 let mut with = String::new();
                 let mut second = covers.start;
-                for (nth, (side, answer)) in given.now.answers.iter().enumerate() {
+                for (nth, (side, answer)) in given.now.answers.0.iter().enumerate() {
                     if nth == 1 {
                         if !with.is_empty() && !with.ends_with('\n') {
                             with.push('\n');
@@ -468,27 +468,21 @@ impl Conflicts {
             return None;
         }
         given.changed(was.now.clone(), covers.start..covers.start + with.len());
-        self.given.remove(slot);
         self.conflicted |= given.now.settled.is_none();
-        self.arriving = Some((slot, given));
+        self.given[slot] = given;
+        self.arriving = Some(slot);
         Some((covers, with))
     }
 
-    /// Adds an entry with no answers when there was none.
+    /// Which of `given` is its, which is one with no answers when there was none.
     pub(super) fn slot(&mut self, conflict: usize, text: &Rope) -> Option<usize> {
-        let framed = self.framed.get(conflict)?;
-        if framed.given.is_some() {
-            return framed.given;
+        let (above, framed) = self.framed.split_at_mut_checked(conflict)?;
+        let framed = framed.first_mut()?;
+        let slot = above.iter().filter(|it| it.is_given).count();
+        if !std::mem::replace(&mut framed.is_given, true) {
+            let covers = bytes(text, framed.lines.clone());
+            self.given.insert(slot, Given::new(covers));
         }
-        let covers = bytes(text, framed.lines.clone());
-        let above = &self.framed[..conflict];
-        let slot = above.iter().filter(|it| it.given.is_some()).count();
-        self.given.insert(slot, Given::new(covers));
-        self.framed[conflict].given = Some(slot);
-        let below = self.framed[conflict + 1..].iter_mut();
-        below
-            .filter_map(|it| it.given.as_mut())
-            .for_each(|given| *given += 1);
         Some(slot)
     }
 }
@@ -516,23 +510,11 @@ impl Editor {
         self.conflicts.find(self.text(cx), shown);
     }
 
-    pub(super) fn follow_edit(
-        &mut self,
-        changes: &[(Range<usize>, Range<usize>)],
-        revision: usize,
-        cx: &mut Context<Self>,
-    ) {
-        self.conflicts.follow(changes, revision);
-        // A search leaves out what a conflict hides, as the text now has it.
-        self.find_conflicts(cx);
-        self.say_settled(cx);
-    }
-
-    fn say_settled(&mut self, cx: &mut Context<Self>) {
-        let framed = self.conflicts.framed().iter().enumerate();
-        let settled = framed.map(|(conflict, framed)| {
+    pub(super) fn say_settled(&mut self, cx: &mut Context<Self>) {
+        let framed = self.conflicts.framed().iter();
+        let settled = framed.map(|framed| {
             let landed = framed.landed.as_ref();
-            landed.map(|_| self.conflicts.accepted(conflict).collect())
+            landed.map(|_| framed.answers.accepted().collect())
         });
         let settled: Vec<_> = settled.collect();
         if settled != self.conflicts.settled {
@@ -545,7 +527,7 @@ impl Editor {
     pub(super) fn find_whole_file(&mut self, cx: &App) {
         let deleted = self.panes.deleted_side(cx);
         let kept =
-            deleted.and_then(|deleted| Some((deleted, self.panes.side_text(other(deleted), cx)?)));
+            deleted.and_then(|deleted| Some((deleted, self.panes.file_text(other(deleted), cx)?)));
         self.conflicts.whole = kept
             .filter(|_| self.on_conflict_screen)
             .map(|(deleted, kept)| WholeFile::new(deleted, kept));

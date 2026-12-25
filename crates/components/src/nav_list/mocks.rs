@@ -5,6 +5,13 @@ use theme::dp;
 
 use super::{NavItem, NavList};
 
+impl NavList {
+    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
 fn list(selected: Option<usize>, hovered: Option<usize>) -> AnyElement {
     div()
         .w(dp(228.))

@@ -29,7 +29,7 @@ pub struct IconPicker {
 
 impl IconPicker {
     /// Picks from `icons` in one of `colors`, with the ones at `icon` and `color` picked now. It
-    /// opens under its parent, which must be `relative`.
+    /// opens under its parent.
     pub fn new(
         icons: &'static [IconName],
         colors: &'static [ColorRole],

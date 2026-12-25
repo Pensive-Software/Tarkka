@@ -66,8 +66,8 @@ pub trait OpensMenu: StatefulInteractiveElement + Styled {
 
 impl<E: StatefulInteractiveElement + Styled> OpensMenu for E {}
 
-/// The menu of the control it's a child of, which must be `relative`. Rows it has no room for
-/// scroll. `on_close` runs on a click outside.
+/// The menu of the control it's a child of. Rows it has no room for scroll. `on_close` runs on a
+/// click outside.
 pub(crate) fn menu(
     rows: Vec<AnyElement>,
     focus: Option<FocusHandle>,

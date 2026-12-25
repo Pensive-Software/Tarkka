@@ -10,7 +10,7 @@ static STEPS: Setting<u32> = Setting {
     name: "Steps",
     description: "",
     default: 2,
-    control: Control::Stepper(|_, _| {
+    control: Control::Stepper(&|_, _| {
         (1..=3)
             .map(|step| Choice::new(step, step.to_string()))
             .collect()
@@ -22,21 +22,21 @@ static FONT: Setting<Option<SharedString>> = Setting {
     name: "Font",
     description: "",
     default: None,
-    control: Control::Select(|_, _| vec![Choice::new(None, "From the theme")]),
+    control: Control::OpenSelect(&|_, _| vec![Choice::new(None, "From the theme")]),
 };
 
 #[test]
 fn a_project_only_category_shows_the_project_whichever_way_the_switch_is() {
     let both = Category::new("Both", "Either scope");
     let only = Category::new("Only", "A project's").project_only();
-    let project = Some(4);
+    let project = Some(ProjectId(4));
     assert_eq!(
         both.shown_in(Scope::Everywhere, project),
         Some(Scope::Everywhere)
     );
     assert_eq!(
         only.shown_in(Scope::Everywhere, project),
-        Some(Scope::Project(4))
+        Some(Scope::Project(ProjectId(4)))
     );
     assert_eq!(only.shown_in(Scope::Everywhere, None), None);
 }
@@ -63,10 +63,10 @@ static LOCAL: Setting<u32> = Setting {
     name: "Local",
     description: "",
     default: 1,
-    control: Control::Select(|_, _| {
+    control: Control::OpenSelect(&|_, _| {
         vec![
             Choice::new(1, "One"),
-            Choice::new(2, "Two").only_in(Scope::Project(3)),
+            Choice::new(2, "Two").only_in(Scope::Project(ProjectId(3))),
             Choice::new(3, "Three"),
         ]
     }),
@@ -75,15 +75,15 @@ static LOCAL: Setting<u32> = Setting {
 #[gpui::test]
 fn stepping_passes_over_choices_for_another_scope(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        let project = Scope::Project(3);
-        LOCAL.step(1, Scope::Everywhere, cx);
+        let project = Scope::Project(ProjectId(3));
+        LOCAL.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(LOCAL.get_in(Scope::Everywhere, cx), 3);
         assert_eq!(
             cx.global::<Settings>().owner(project, "local"),
             Scope::Everywhere
         );
-        LOCAL.step(-1, Scope::Everywhere, cx);
-        Settings::edit_in(project, cx, |cx| LOCAL.step(1, project, cx));
+        LOCAL.step(-1, Scope::Everywhere.into(), cx);
+        LOCAL.step(1, project.into(), cx);
         assert_eq!(LOCAL.get_in(project, cx), 2);
         assert_eq!(LOCAL.get_in(Scope::Everywhere, cx), 1);
     });
@@ -94,7 +94,7 @@ static SWATCH: Setting<u32> = Setting {
     name: "Swatch",
     description: "",
     default: 1,
-    control: Control::Select(|_, _| {
+    control: Control::OpenSelect(&|_, _| {
         vec![
             Choice::new(1, "Ink"),
             Choice::new(2, "Moss").section("Faint"),
@@ -139,7 +139,7 @@ fn a_select_lists_and_runs_the_actions_added_for_it(cx: &mut TestAppContext) {
             panic!("a select's state");
         };
         assert_eq!(actions, [("copy", "Copy".into())]);
-        FONT.run_action(0, Scope::Everywhere, cx);
+        FONT.run_action(0, Scope::Everywhere.into(), cx);
         assert!(ran.get());
     });
 }
@@ -148,9 +148,9 @@ fn a_select_lists_and_runs_the_actions_added_for_it(cx: &mut TestAppContext) {
 fn a_project_reads_its_own_value_then_the_users(cx: &mut TestAppContext) {
     cx.update(|cx| {
         STEPS.set(1, cx);
-        Settings::edit_in(Scope::Project(7), cx, |cx| STEPS.set(3, cx));
-        assert_eq!(STEPS.get_in(Scope::Project(7), cx), 3);
-        assert_eq!(STEPS.get_in(Scope::Project(8), cx), 1);
+        STEPS.set_in(3, Scope::Project(ProjectId(7)), cx);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(7)), cx), 3);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(8)), cx), 1);
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 1);
     });
 }
@@ -159,17 +159,22 @@ fn a_project_reads_its_own_value_then_the_users(cx: &mut TestAppContext) {
 fn an_edit_in_a_project_keeps_only_what_differs_from_the_users(cx: &mut TestAppContext) {
     cx.update(|cx| {
         STEPS.set(1, cx);
-        Settings::edit_in(Scope::Project(7), cx, |cx| STEPS.set(3, cx));
+        STEPS.set_in(3, Scope::Project(ProjectId(7)), cx);
         let settings = cx.global::<Settings>();
-        assert_eq!(settings.project_source(7), Some("steps = 3\n"));
+        assert_eq!(settings.project_source(ProjectId(7)), Some("steps = 3\n"));
         assert_eq!(settings.source(), "steps = 1\n");
-        assert_eq!(STEPS.changed_from(Scope::Project(7), cx), Some("1".into()));
+        assert_eq!(
+            STEPS.changed_from(Scope::Project(ProjectId(7)), cx),
+            Some("1".into())
+        );
 
-        Settings::edit_in(Scope::Project(7), cx, |cx| STEPS.reset(cx));
-        assert_eq!(STEPS.get_in(Scope::Project(7), cx), 1);
-        assert_eq!(cx.global::<Settings>().editing(), Scope::Everywhere);
-        assert_eq!(STEPS.changed_from(Scope::Project(7), cx), None);
-        assert_eq!(cx.global::<Settings>().project_source(7), Some(""));
+        STEPS.reset(Scope::Project(ProjectId(7)), cx);
+        assert_eq!(STEPS.get_in(Scope::Project(ProjectId(7)), cx), 1);
+        assert_eq!(STEPS.changed_from(Scope::Project(ProjectId(7)), cx), None);
+        assert_eq!(
+            cx.global::<Settings>().project_source(ProjectId(7)),
+            Some("")
+        );
     });
 }
 
@@ -188,13 +193,13 @@ fn a_toggle_flips_between_its_two_choices(cx: &mut TestAppContext) {
             SHOWN.state(Scope::Everywhere, cx),
             ControlState::Toggle(true)
         );
-        SHOWN.step(1, Scope::Everywhere, cx);
+        SHOWN.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(
             SHOWN.state(Scope::Everywhere, cx),
             ControlState::Toggle(false)
         );
         assert_eq!(SHOWN.changed_from(Scope::Everywhere, cx), Some("On".into()));
-        SHOWN.step(-1, Scope::Everywhere, cx);
+        SHOWN.step(-1, Scope::Everywhere.into(), cx);
         assert!(SHOWN.get_in(Scope::Everywhere, cx));
     });
 }
@@ -206,10 +211,12 @@ fn a_listed_select_takes_only_its_choices_and_shows_while_told(cx: &mut TestAppC
         name: "Server",
         description: "",
         default: "one".into(),
-        control: Control::SelectList(vec![
-            Choice::new("one".into(), "One"),
-            Choice::new("two".into(), "Two"),
-        ]),
+        control: Control::Select(&|_, _| {
+            vec![
+                Choice::new("one".into(), "One"),
+                Choice::new("two".into(), "Two"),
+            ]
+        }),
     }));
     let listed = ShownWhen {
         setting: server,
@@ -221,7 +228,7 @@ fn a_listed_select_takes_only_its_choices_and_shows_while_told(cx: &mut TestAppC
             listed.check(&"three".into(), Scope::Everywhere, cx),
             Err(r#"expected one of "one", "two""#.to_string())
         );
-        listed.choose(1, Scope::Everywhere, cx);
+        listed.choose(1, Scope::Everywhere.into(), cx);
         assert_eq!(server.get_in(Scope::Everywhere, cx), "two");
         assert!(listed.shown(Scope::Everywhere, cx));
         SHOWN.set(false, cx);
@@ -244,9 +251,9 @@ fn a_switch_over_numbers_starts_from_off_when_its_default_isnt_listed(cx: &mut T
             LEVEL.state(Scope::Everywhere, cx),
             ControlState::Toggle(false)
         );
-        LEVEL.step(1, Scope::Everywhere, cx);
+        LEVEL.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(LEVEL.get_in(Scope::Everywhere, cx), 1);
-        LEVEL.step(1, Scope::Everywhere, cx);
+        LEVEL.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(
             LEVEL.state(Scope::Everywhere, cx),
             ControlState::Toggle(true)
@@ -259,7 +266,7 @@ static LIMIT: Setting<Option<u32>> = Setting {
     name: "Limit",
     description: "",
     default: Some(3),
-    control: Control::Stepper(|_, _| vec![Choice::new(None, "None"), Choice::new(Some(3), "3")]),
+    control: Control::Stepper(&|_, _| vec![Choice::new(None, "None"), Choice::new(Some(3), "3")]),
 };
 
 #[gpui::test]
@@ -277,7 +284,7 @@ static SIZE: Setting<Option<u32>> = Setting {
     name: "Size",
     description: "",
     default: None,
-    control: Control::Stepper(|_, _| {
+    control: Control::Stepper(&|_, _| {
         vec![
             Choice::new(Some(1), "1 px"),
             Choice::new(None, "2 px").also(Some(2)),
@@ -298,9 +305,9 @@ fn a_value_a_choice_also_stands_for_shows_as_that_choice(cx: &mut TestAppContext
                 can_increase: true,
             }
         );
-        SIZE.step(1, Scope::Everywhere, cx);
+        SIZE.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(SIZE.get_in(Scope::Everywhere, cx), Some(3));
-        SIZE.step(-1, Scope::Everywhere, cx);
+        SIZE.step(-1, Scope::Everywhere.into(), cx);
         assert_eq!(SIZE.get_in(Scope::Everywhere, cx), None);
         assert!(SIZE.check(&2.into(), Scope::Everywhere, cx).is_ok());
         assert_eq!(
@@ -328,11 +335,11 @@ fn a_folder_shows_what_the_default_stands_for_until_one_is_picked(cx: &mut TestA
             label: "The user's cache".into(),
         };
         assert_eq!(CACHE.state(Scope::Everywhere, cx), unset);
-        CACHE.step(1, Scope::Everywhere, cx);
+        CACHE.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(CACHE.get_in(Scope::Everywhere, cx), None);
 
         let folder = PathBuf::from("cache");
-        CACHE.pick_folder(folder.clone(), cx);
+        CACHE.pick_folder(folder.clone(), Scope::Everywhere, cx);
         assert_eq!(CACHE.get_in(Scope::Everywhere, cx), Some(folder));
         assert_eq!(
             CACHE.state(Scope::Everywhere, cx),
@@ -349,7 +356,7 @@ fn a_folder_shows_what_the_default_stands_for_until_one_is_picked(cx: &mut TestA
                 .check(&"elsewhere".into(), Scope::Everywhere, cx)
                 .is_ok()
         );
-        CACHE.reset(cx);
+        CACHE.reset(Scope::Everywhere, cx);
         assert_eq!(CACHE.state(Scope::Everywhere, cx), unset);
     });
 }
@@ -357,7 +364,7 @@ fn a_folder_shows_what_the_default_stands_for_until_one_is_picked(cx: &mut TestA
 #[gpui::test]
 fn a_stepper_stops_at_either_end(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        STEPS.step(1, Scope::Everywhere, cx);
+        STEPS.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 3);
         assert_eq!(
             STEPS.state(Scope::Everywhere, cx),
@@ -367,9 +374,9 @@ fn a_stepper_stops_at_either_end(cx: &mut TestAppContext) {
                 can_increase: false,
             }
         );
-        STEPS.step(1, Scope::Everywhere, cx);
+        STEPS.step(1, Scope::Everywhere.into(), cx);
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 3);
-        STEPS.step(-5, Scope::Everywhere, cx);
+        STEPS.step(-5, Scope::Everywhere.into(), cx);
         assert_eq!(STEPS.get_in(Scope::Everywhere, cx), 1);
     });
 }

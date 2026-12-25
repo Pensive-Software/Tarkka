@@ -48,12 +48,6 @@ impl ScrollToChange {
         }
     }
 
-    /// Shows the hint that the control is armed, for a mock.
-    pub fn armed(mut self, armed: bool) -> Self {
-        self.armed = Some(armed);
-        self
-    }
-
     /// Called with 1 for each step down the wheel, or right, and -1 for each step up.
     pub fn on_step(mut self, handler: impl Fn(isize, &mut Window, &mut App) + 'static) -> Self {
         self.on_step = Some(Rc::new(handler));

@@ -3,6 +3,13 @@ use theme::dp;
 
 use super::ScrollToChange;
 
+impl ScrollToChange {
+    pub fn armed(mut self, armed: bool) -> Self {
+        self.armed = Some(armed);
+        self
+    }
+}
+
 pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("scroll_to_change", "gallery", || {

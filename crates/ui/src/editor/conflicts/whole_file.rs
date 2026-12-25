@@ -5,7 +5,7 @@ use components::Answer;
 use model::{Conflict, ConflictSide, Rope, conflicts};
 
 use super::Framed;
-use crate::editor::given::other;
+use crate::editor::given::{Answers, other};
 
 /// Git's own markers are at least this long.
 const SHORTEST_MARKER: usize = 7;
@@ -41,14 +41,6 @@ impl WholeFile {
             conflict,
             unsettled,
         }
-    }
-
-    pub(super) fn answer(&self, side: ConflictSide) -> Option<Answer> {
-        let accepted = self.accepted? == side;
-        Some(match accepted {
-            true => Answer::Accepted,
-            false => Answer::Dismissed,
-        })
     }
 
     pub(super) fn accepted(&self) -> Option<ConflictSide> {
@@ -92,8 +84,12 @@ impl WholeFile {
             Some(_) => (lines.clone(), Some([None, None])),
             None => (lines.clone(), None),
         };
+        let answers = self
+            .accepted
+            .map(|side| vec![(side, Answer::Accepted), (other(side), Answer::Dismissed)]);
         Framed {
             conflict: self.conflict.clone(),
+            answers: Answers(answers.unwrap_or_default()),
             result: match self.is_kept() {
                 true => lines.clone(),
                 false => 0..0,
@@ -103,7 +99,7 @@ impl WholeFile {
             landed,
             previewed: 0,
             blank: false,
-            given: None,
+            is_given: false,
         }
     }
 }

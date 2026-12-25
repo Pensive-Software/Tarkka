@@ -3,6 +3,13 @@ use theme::{ActiveTheme, dp};
 
 use super::ResizeHandle;
 
+impl ResizeHandle {
+    pub fn lit(mut self, lit: bool) -> Self {
+        self.lit = lit;
+        self
+    }
+}
+
 /// A stand-in panel with a handle on its right edge, or its bottom one.
 #[derive(IntoElement)]
 struct MockPanel {

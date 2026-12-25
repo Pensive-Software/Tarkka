@@ -2,7 +2,7 @@
 //! declared setting.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     rc::Rc,
 };
 
@@ -10,24 +10,28 @@ use gpui::{App, Global, SharedString, UpdateGlobal};
 use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{AnySetting, Page, Scope};
+use crate::{AnySetting, EditTarget, Page, ProjectId, Scope, Scopes};
 
 #[derive(Default)]
 pub struct Settings {
-    declared: Vec<(Page, &'static dyn AnySetting)>,
+    declared: Vec<Declared>,
     /// Keys that a second setting tried to declare.
     clashes: BTreeSet<&'static str>,
-    /// Keys of settings that only a project's file can set.
-    per_project: HashSet<&'static str>,
     /// Tables a project's file keeps for their own readers, with what's wrong with a value.
     project_tables: Vec<(&'static str, CheckTable)>,
     /// The user's settings file, which applies everywhere.
     user: File,
-    /// Each project's settings file, over the user's, by the project's id.
-    projects: HashMap<usize, File>,
-    editing: Scope,
+    /// Each project's settings file, over the user's.
+    projects: HashMap<ProjectId, File>,
     /// Keyed by the setting's key.
     actions: HashMap<&'static str, Vec<SelectAction>>,
+}
+
+struct Declared {
+    page: Page,
+    setting: &'static dyn AnySetting,
+    /// Whose files can set it.
+    scopes: Scopes,
 }
 
 /// Something a select's menu offers besides its choices, such as duplicating the theme it holds.
@@ -37,11 +41,10 @@ pub struct SelectAction {
     pub icon: &'static str,
     /// Its label for the select as it shows in a scope.
     pub label: fn(Scope, &App) -> SharedString,
-    /// Runs it for the select as it shows in a scope.
     pub run: Rc<RunAction>,
 }
 
-type RunAction = dyn Fn(Scope, &mut App);
+type RunAction = dyn Fn(EditTarget, &mut App);
 
 /// What's wrong with a table's value, if anything.
 type CheckTable = fn(&toml::Value) -> Option<String>;
@@ -75,16 +78,8 @@ impl Settings {
         settings: impl IntoIterator<Item = &'static dyn AnySetting>,
         cx: &mut App,
     ) {
-        let store = cx.default_global::<Settings>();
-        for setting in settings {
-            match store.find(setting.key()) {
-                None => store.declared.push((page, setting)),
-                Some(known) if !std::ptr::addr_eq(known, setting) => {
-                    store.clashes.insert(setting.key());
-                }
-                Some(_) => {}
-            }
-        }
+        cx.default_global::<Settings>()
+            .add(page, Scopes::Both, settings);
     }
 
     /// Declares `settings` as [`Settings::declare`] does, as ones that only a project's file can
@@ -95,14 +90,27 @@ impl Settings {
         settings: impl IntoIterator<Item = &'static dyn AnySetting>,
         cx: &mut App,
     ) {
-        let settings: Vec<_> = settings.into_iter().collect();
-        Self::declare(page, settings.iter().copied(), cx);
-        let store = cx.global_mut::<Settings>();
+        cx.default_global::<Settings>()
+            .add(page, Scopes::ProjectOnly, settings);
+    }
+
+    fn add(
+        &mut self,
+        page: Page,
+        scopes: Scopes,
+        settings: impl IntoIterator<Item = &'static dyn AnySetting>,
+    ) {
         for setting in settings {
-            // A clash leaves the key with the setting declared first.
-            let known = store.find(setting.key());
-            if known.is_some_and(|known| std::ptr::addr_eq(known, setting)) {
-                store.per_project.insert(setting.key());
+            match self.find(setting.key()) {
+                None => self.declared.push(Declared {
+                    page,
+                    setting,
+                    scopes,
+                }),
+                Some(known) if !std::ptr::addr_eq(known, setting) => {
+                    self.clashes.insert(setting.key());
+                }
+                Some(_) => {}
             }
         }
     }
@@ -120,7 +128,7 @@ impl Settings {
 
     /// Returns false, writing nothing, while the file isn't valid TOML.
     pub fn set_project_table<T: Serialize>(
-        project: usize,
+        project: ProjectId,
         name: &'static str,
         value: &T,
         cx: &mut App,
@@ -141,13 +149,19 @@ impl Settings {
     }
 
     /// The table `name` in `project`'s file, when it has one that's a `T`.
-    pub fn project_table<T: DeserializeOwned>(&self, project: usize, name: &str) -> Option<T> {
+    pub fn project_table<T: DeserializeOwned>(&self, project: ProjectId, name: &str) -> Option<T> {
         let value = self.projects.get(&project)?.tables.get(name)?;
         T::deserialize(value.clone()).ok()
     }
 
     pub fn applies(&self, setting: &dyn AnySetting, scope: Scope) -> bool {
-        scope != Scope::Everywhere || !self.per_project.contains(setting.key())
+        scope != Scope::Everywhere || !self.is_per_project(setting.key())
+    }
+
+    fn is_per_project(&self, key: &str) -> bool {
+        self.declared
+            .iter()
+            .any(|known| known.setting.key() == key && known.scopes == Scopes::ProjectOnly)
     }
 
     /// Keyed by the select's setting.
@@ -162,7 +176,9 @@ impl Settings {
 
     /// Yields them in the order they were declared.
     pub fn declared(&self) -> impl Iterator<Item = (Page, &'static dyn AnySetting)> {
-        self.declared.iter().copied()
+        self.declared
+            .iter()
+            .map(|known| (known.page, known.setting))
     }
 
     pub fn find(&self, key: &str) -> Option<&'static dyn AnySetting> {
@@ -177,7 +193,7 @@ impl Settings {
     }
 
     /// Includes any changes made in the app. `None` until the project has a file.
-    pub fn project_source(&self, project: usize) -> Option<&str> {
+    pub fn project_source(&self, project: ProjectId) -> Option<&str> {
         Some(&self.projects.get(&project)?.source)
     }
 
@@ -198,7 +214,7 @@ impl Settings {
     }
 
     /// Does what [`Settings::load`] does, for the project's file.
-    pub fn load_project(project: usize, source: &str, cx: &mut App) -> Vec<String> {
+    pub fn load_project(project: ProjectId, source: &str, cx: &mut App) -> Vec<String> {
         cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, cx| {
             let mut file = settings.projects.remove(&project).unwrap_or_default();
@@ -208,29 +224,8 @@ impl Settings {
         })
     }
 
-    pub fn projects(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn projects(&self) -> impl Iterator<Item = ProjectId> + '_ {
         self.projects.keys().copied()
-    }
-
-    /// Where edits go: everywhere, except while `edit_in` runs an edit in a project.
-    pub fn editing(&self) -> Scope {
-        self.editing
-    }
-
-    /// Runs `edit` with edits going to `scope`, then sends them back where they went before. A
-    /// control showing a project's settings edits through it, so a palette toggle or the zoom
-    /// keys never land in a project.
-    pub fn edit_in<R>(scope: Scope, cx: &mut App, edit: impl FnOnce(&mut App) -> R) -> R {
-        let before = cx.default_global::<Settings>().editing;
-        let set = |scope, cx: &mut App| {
-            if cx.global::<Settings>().editing != scope {
-                Settings::update_global(cx, |settings, _| settings.editing = scope);
-            }
-        };
-        set(scope, cx);
-        let edited = edit(cx);
-        set(before, cx);
-        edited
     }
 
     /// Keeps `source` in `file`, the file of `scope`, and its values when it's valid TOML. A
@@ -257,13 +252,6 @@ impl Settings {
                 }
                 let mut values = HashMap::new();
                 self.read_table(table, "", scope, &mut values, &mut problems, cx);
-                if scope == Scope::Everywhere {
-                    for key in &self.per_project {
-                        if values.remove(key).is_some() {
-                            problems.push(format!("`{key}` can only be set for a project"));
-                        }
-                    }
-                }
                 file.values = values;
             }
             Err(error) => problems.push(error.to_string()),
@@ -282,7 +270,7 @@ impl Settings {
     pub fn owner(&self, scope: Scope, key: &str) -> Scope {
         match self.own_value(scope, key) {
             Some(_) => scope,
-            None if self.per_project.contains(key) => scope,
+            None if self.is_per_project(key) => scope,
             None => Scope::Everywhere,
         }
     }
@@ -322,6 +310,9 @@ impl Settings {
             let setting = self.find(&path).filter(|_| !name.contains('.'));
             match (setting, value) {
                 (Some(setting), value) => match setting.check(&value, scope, cx) {
+                    Ok(()) if !self.applies(setting, scope) => {
+                        problems.push(format!("`{path}` can only be set for a project"));
+                    }
                     Ok(()) => {
                         values.insert(setting.key(), value);
                     }

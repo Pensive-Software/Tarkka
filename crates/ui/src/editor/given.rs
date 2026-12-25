@@ -23,11 +23,27 @@ pub(crate) struct Given {
 pub(crate) struct Answered {
     /// The bytes the conflict covers, or once it's settled, the ones the accepted sides left.
     pub(super) bytes: Range<usize>,
-    /// In the order they were given, one for each side at most.
-    pub(super) answers: Vec<(ConflictSide, Answer)>,
+    pub(super) answers: Answers,
     /// The side dismissed only because the other was accepted.
     implied: Option<ConflictSide>,
     pub(super) settled: Option<Settled>,
+}
+
+/// In the order they were given, one for each side at most.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Answers(pub(super) Vec<(ConflictSide, Answer)>);
+
+impl Answers {
+    pub(crate) fn of(&self, side: ConflictSide) -> Option<Answer> {
+        let mut answers = self.0.iter();
+        answers.find(|(of, _)| *of == side).map(|(_, it)| *it)
+    }
+
+    /// In the order they were accepted.
+    pub(crate) fn accepted(&self) -> impl Iterator<Item = ConflictSide> {
+        let accepted = |(side, answer): &(_, _)| (*answer == Answer::Accepted).then_some(*side);
+        self.0.iter().filter_map(accepted)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +75,7 @@ impl Given {
             own: bytes.start,
             now: Answered {
                 bytes,
-                answers: Vec::new(),
+                answers: Answers::default(),
                 implied: None,
                 settled: None,
             },
@@ -71,12 +87,13 @@ impl Given {
     /// `None` takes the answer back. With `one`, accepting a side dismisses the other if it waits,
     /// and taking back one of two accepted sides leaves the other accepted alone.
     pub(super) fn give(&mut self, side: ConflictSide, answer: Option<Answer>, one: bool) {
-        let [was, others] = [side, other(side)].map(|side| self.answer(side));
+        let [was, others] = [side, other(side)].map(|side| self.now.answers.of(side));
         let (accepted, dismissed) = (Some(Answer::Accepted), Some(Answer::Dismissed));
         let implied = self.now.implied.take();
-        self.now.answers.retain(|(of, _)| *of != side);
+        let answers = &mut self.now.answers.0;
+        answers.retain(|(of, _)| *of != side);
         let mut add = |side, answer: Option<Answer>| {
-            self.now.answers.extend(answer.map(|answer| (side, answer)));
+            answers.extend(answer.map(|answer| (side, answer)));
         };
         if one && answer == accepted && others.is_none() {
             add(side, accepted);
@@ -86,7 +103,7 @@ impl Given {
             add(side, dismissed);
             self.now.implied = Some(side);
         } else if answer.is_none() && implied == Some(other(side)) {
-            self.now.answers.clear();
+            answers.clear();
         } else {
             add(side, answer);
             self.now.implied = implied.filter(|of| *of != side);
@@ -100,17 +117,6 @@ impl Given {
         self.after.clear();
     }
 
-    pub(super) fn answer(&self, side: ConflictSide) -> Option<Answer> {
-        let mut answers = self.now.answers.iter();
-        answers.find(|(of, _)| *of == side).map(|(_, it)| *it)
-    }
-
-    /// In the order they were accepted.
-    pub(super) fn accepted(&self) -> impl Iterator<Item = ConflictSide> {
-        let accepted = |(side, answer): &(_, _)| (*answer == Answer::Accepted).then_some(*side);
-        self.now.answers.iter().filter_map(accepted)
-    }
-
     /// The conflict's first line when nothing of the user's own is over it. An edit that joins the
     /// start of theirs onto a line above leaves that line out.
     pub(super) fn first_line(&self, text: &Rope) -> usize {
@@ -122,8 +128,9 @@ impl Given {
     /// `None` unless the conflict is settled with `side` accepted.
     pub(super) fn landed(&self, side: ConflictSide) -> Option<Range<usize>> {
         let second = self.now.settled.as_ref()?.second;
-        let nth = self.now.answers.iter().position(|(of, _)| *of == side)?;
-        let accepted = self.now.answers[nth].1 == Answer::Accepted;
+        let answers = &self.now.answers.0;
+        let nth = answers.iter().position(|(of, _)| *of == side)?;
+        let accepted = answers[nth].1 == Answer::Accepted;
         accepted.then_some(match nth {
             0 => self.now.bytes.start..second,
             _ => second..self.now.bytes.end,

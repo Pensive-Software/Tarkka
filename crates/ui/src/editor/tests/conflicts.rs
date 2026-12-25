@@ -194,3 +194,14 @@ async fn the_cursor_and_edits_stay_off_marker_lines(cx: &mut TestAppContext) {
     cx.simulate_input("x");
     assert!(text(&editor, cx).contains(&format!("{ours}x\n=======")));
 }
+
+#[gpui::test]
+async fn an_answer_stays_when_a_line_above_its_conflict_is_commented_out(cx: &mut TestAppContext) {
+    let (editor, cx) = conflicted_editor(cx).await;
+    editor.update(cx, |editor, cx| {
+        editor.answer(1, ConflictSide::Theirs, Some(Answer::Accepted), cx);
+    });
+    cx.simulate_keystrokes(&secondary("/"));
+    assert!(text(&editor, cx).starts_with("// "));
+    assert!(editor.read_with(cx, |editor, _| editor.has_answer(1, ConflictSide::Theirs)));
+}

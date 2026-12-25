@@ -29,7 +29,6 @@ impl ReadingView {
     pub(super) fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
         self.pinned = true;
         let Some(bounds) = self.bounds.get() else {
-            self.pending = Some(scroll);
             return;
         };
         if cx.reduce_motion() {

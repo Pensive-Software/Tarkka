@@ -27,7 +27,7 @@ pub(crate) fn declare_settings(cx: &mut App) {
 
 /// `None` when no folder is picked.
 pub(crate) fn worktree_parent(project: ProjectId, cx: &App) -> Option<PathBuf> {
-    let parent = WORKTREE_FOLDER.get_in(Scope::Project(project.0), cx);
+    let parent = WORKTREE_FOLDER.get_in(Scope::Project(project), cx);
     parent.map(|parent| parent.path().to_path_buf())
 }
 

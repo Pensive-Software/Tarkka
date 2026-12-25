@@ -4,6 +4,13 @@ use strum::{IntoStaticStr, VariantArray};
 use super::{Button, ButtonStyle};
 use crate::IconName;
 
+impl Button {
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
 #[derive(Clone, Copy, VariantArray, IntoStaticStr)]
 enum Shape {
     Plain,

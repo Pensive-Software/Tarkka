@@ -1,7 +1,7 @@
 use gpui::TestAppContext;
 use std::path::PathBuf;
 
-use settings::{AnySetting, ControlState, Note};
+use settings::{AnySetting, ControlState, EditTarget, Note};
 
 use super::*;
 use crate::{ActiveTheme, Dp};
@@ -23,12 +23,12 @@ fn code_size_follows_density_until_it_is_set(cx: &mut TestAppContext) {
         );
         assert_eq!(label(cx), format!("{calm} px"));
 
-        CODE_SIZE.step(1, Scope::Everywhere, cx);
+        CODE_SIZE.step(1, Scope::Everywhere.into(), cx);
         apply(cx);
         assert_eq!(CODE_SIZE.get_in(Scope::Everywhere, cx), Some(calm + 1));
         assert_eq!(cx.density().code.size, Dp((calm + 1) as f32));
 
-        CODE_SIZE.step(-1, Scope::Everywhere, cx);
+        CODE_SIZE.step(-1, Scope::Everywhere.into(), cx);
         assert_eq!(CODE_SIZE.get_in(Scope::Everywhere, cx), None);
         DENSITY.set(DensityPreset::Dense, cx);
         assert_eq!(label(cx), format!("{dense} px"));
@@ -133,7 +133,7 @@ fn a_user_theme_says_where_its_file_is(cx: &mut TestAppContext) {
         cx.default_global::<UserThemes>()
             .load([("nord".to_string(), String::new())], Some(folder.clone()));
         assert_eq!(THEME.note(Scope::Everywhere, cx), None);
-        use_theme("nord", cx);
+        THEME.set("nord".into(), cx);
         assert_eq!(
             THEME.note(Scope::Everywhere, cx),
             Some(Note::File {
@@ -149,7 +149,7 @@ fn a_projects_themes_are_listed_and_set_only_in_that_project(cx: &mut TestAppCon
     cx.update(|cx| {
         crate::init(cx);
         cx.default_global::<UserThemes>().load_project(
-            3,
+            ProjectId(3),
             "team".into(),
             [("dusk".to_string(), String::new())],
             PathBuf::from("/code/team/.tarkka/themes"),
@@ -158,15 +158,19 @@ fn a_projects_themes_are_listed_and_set_only_in_that_project(cx: &mut TestAppCon
             ControlState::Select { options, .. } => options,
             state => panic!("theme shows {state:?}"),
         };
-        let project = Scope::Project(3);
+        let project = Scope::Project(ProjectId(3));
         assert!(!options(Scope::Everywhere, cx).contains(&"dusk".into()));
         let listed = options(project, cx);
         let dusk = listed.iter().position(|option| *option == "dusk").unwrap();
-        THEME.choose(dusk, project, cx);
+        let target = EditTarget {
+            shown: project,
+            edited: Scope::Everywhere,
+        };
+        THEME.choose(dusk, target, cx);
         assert_eq!(THEME.get_in(project, cx), "project/dusk");
         let copy = copy_of_theme(project, cx);
         assert_eq!(copy.key, "project/dusk-copy");
-        assert_eq!(copy.project, Some(3));
+        assert_eq!(copy.project, Some(ProjectId(3)));
         assert_eq!(THEME.get_in(Scope::Everywhere, cx), "tarkka-dark");
     });
 }
@@ -176,10 +180,12 @@ fn a_missing_theme_is_reported_for_a_project_a_window_shows(cx: &mut TestAppCont
     cx.update(crate::init);
     let window = cx.add_window(|_, _| gpui::Empty);
     window
-        .update(cx, |_, window, cx| Scope::Project(5).show_in(window, cx))
+        .update(cx, |_, window, cx| {
+            Scope::Project(ProjectId(5)).show_in(window, cx)
+        })
         .unwrap();
     cx.update(|cx| {
-        Settings::load_project(5, "theme = \"typo\"\n", cx);
+        Settings::load_project(ProjectId(5), "theme = \"typo\"\n", cx);
         assert_eq!(apply(cx), ["There's no theme named `typo`"]);
     });
 }
@@ -191,7 +197,7 @@ fn a_window_has_its_own_density_after_another_draws(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| gpui::Empty);
         window
             .update(cx, |_, window, cx| {
-                Scope::Project(project).show_in(window, cx)
+                Scope::Project(ProjectId(project)).show_in(window, cx)
             })
             .unwrap();
         window
@@ -203,9 +209,9 @@ fn a_window_has_its_own_density_after_another_draws(cx: &mut TestAppContext) {
             .unwrap()
     };
     cx.update(|cx| {
-        Settings::load_project(1, "density = \"dense\"\n", cx);
+        Settings::load_project(ProjectId(1), "density = \"dense\"\n", cx);
         apply(cx);
-        install(Scope::Project(2), cx);
+        install(Scope::Project(ProjectId(2)), cx);
     });
     let size_of = |preset: DensityPreset| preset.density().code.size;
     assert_eq!(code_size(dense, cx), size_of(DensityPreset::Dense));

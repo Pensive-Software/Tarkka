@@ -125,7 +125,7 @@ impl App {
 
     /// Reads `source` as the settings file `project` keeps in its repository.
     pub fn project_settings(&mut self, project: ProjectId, source: &str) {
-        self.load_settings(|cx| settings::Settings::load_project(project.0, source, cx));
+        self.load_settings(|cx| settings::Settings::load_project(project, source, cx));
     }
 
     /// Loads a settings file with `load`, then applies it and draws every window again, as the

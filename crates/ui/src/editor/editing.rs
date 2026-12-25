@@ -1,10 +1,11 @@
 //! Changes to the text: typing over the selection, Enter with the line's indentation, and Undo
-//! and Redo, each saving afterwards when auto-save is on.
+//! and Redo, each saving afterwards when auto-save is on. Then what has to follow the text when it
+//! changes, here or anywhere else.
 
 use std::ops::Range;
 
 use gpui::{Context, Window};
-use model::Document;
+use model::{Document, TextChange};
 
 use super::{
     Editor,
@@ -38,30 +39,59 @@ impl Editor {
     }
 
     pub(super) fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
-        let Some(document) = self.document.clone() else {
+        let Some(lines) = self.text(cx) else {
             return;
         };
-        self.clear_hover(cx);
-        self.conflicts.forget_step();
-        self.panes.stop_sliding();
-        let lines = document.read(cx).text();
         let first = lines.byte_to_line(range.start);
         let removed = lines.byte_to_line(range.end) - first;
         self.shift_revealed(first, removed, text.matches('\n').count());
+        let cursor = Selection::at(range.start + text.len());
+        self.change_text(cursor, |document, cx| document.edit(range, text, cx), cx);
+    }
+
+    /// Makes an `edit` that leaves the selection as `selection`.
+    pub(super) fn change_text(
+        &mut self,
+        selection: Selection,
+        edit: impl FnOnce(&mut Document, &mut Context<Document>) -> Option<TextChange>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(document) = self.document.clone() else {
+            return;
+        };
         let auto_saves = self.auto_saves(cx);
-        document.update(cx, |document, cx| {
-            document.edit(range.clone(), text, cx);
+        let change = document.update(cx, |document, cx| {
+            let change = edit(document, cx);
             if auto_saves {
                 document.save_after(AUTO_SAVE_DELAY, cx);
             }
+            change
         });
-        let end = range.start + text.len();
-        let revision = revision(document.read(cx));
-        self.conflicts
-            .follow(&[(range.clone(), range.start..end)], revision);
-        self.selection = Selection::at(end);
+        self.selection = selection;
         self.goal = None;
+        if let Some(change) = change {
+            self.text_changed(&change, cx);
+        }
         self.reveal_cursor(cx);
+    }
+
+    /// Has everything but the rows follow a change, which [`Self::update_rows`] does. The editor's
+    /// own changes come here at once, and again with the document's event, which then does nothing.
+    pub(super) fn text_changed(&mut self, change: &TextChange, cx: &mut Context<Self>) {
+        let edits = change.edits.iter();
+        let edits: Vec<_> = edits
+            .map(|edit| (edit.old.clone(), edit.new.clone()))
+            .collect();
+        if !self.conflicts.follow(&edits, change.after.revision) {
+            return;
+        }
+        self.clear_hover(cx);
+        self.conflicts.forget_step();
+        self.panes.stop_sliding();
+        self.clamp_selection(cx);
+        self.find_conflicts(cx);
+        self.say_settled(cx);
+        self.search_text(cx);
     }
 
     /// Keeps the revealed lines below `first` on the same text after an edit there replaced

@@ -84,7 +84,7 @@ pub use review::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
 pub use runs::{Run, RunStatus, Runs};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};
-pub use text::Rope;
+pub use text::{Rope, TextChange};
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};
 /// The terminal emulator a [`Terminal`]'s screen comes from.

@@ -27,14 +27,12 @@ impl ReadingView {
     pub(crate) fn comments_sent(&mut self, ids: &[CommentId], cx: &mut Context<Self>) {
         for &id in ids {
             if let Some(comment) = self.comments.get_mut(id) {
-                comment.status = Status::OnForge;
-                comment.open = false;
+                comment.sent();
             }
         }
         if self.comment_list.is_open() {
             self.open_comments(Status::OnForge, cx);
         }
-        self.lay_out();
         cx.notify();
     }
 

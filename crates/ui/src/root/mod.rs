@@ -258,7 +258,7 @@ impl Tarkka {
             None => {
                 let project = self.project_id().and_then(|id| {
                     let project = self.projects.read(cx).project(id)?;
-                    Some((id.0, project.name.clone()))
+                    Some((id, project.name.clone()))
                 });
                 let view = cx.new(|cx| SettingsView::new(project, self.projects.clone(), cx));
                 let closed =
@@ -336,8 +336,7 @@ impl Tarkka {
 
     /// The settings this window reads, its project's.
     fn scope(&self) -> Scope {
-        self.project_id()
-            .map_or(Scope::Everywhere, |id| Scope::Project(id.0))
+        self.project_id().map_or(Scope::Everywhere, Scope::Project)
     }
 
     /// Whether the palette is open over a project. The landing screen shows it in place of one.

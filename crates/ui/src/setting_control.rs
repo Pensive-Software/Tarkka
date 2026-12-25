@@ -7,7 +7,7 @@ use components::{
     Toggle,
 };
 use gpui::{AnyElement, App, Context, IntoElement, SharedString};
-use settings::{AnySetting, ControlState, Scope, Settings};
+use settings::{AnySetting, ControlState, EditTarget, Scope};
 use strum::VariantArray;
 
 use crate::{
@@ -54,31 +54,29 @@ impl SettingMenus {
     }
 }
 
-/// The control for `setting`, whose `state` was read in `shown`. Using it changes the setting in
-/// `scope`, and so does the wheel once the pointer rests on a control with ordered values.
+/// The control for `setting`, whose `state` was read in `target.shown`. Using it changes the
+/// setting, and so does the wheel once the pointer rests on a control with ordered values.
 pub(crate) fn setting_control(
     setting: &'static dyn AnySetting,
     state: &ControlState,
-    shown: Scope,
-    scope: Scope,
+    target: EditTarget,
     menus: &SettingMenus,
 ) -> AnyElement {
-    let edit = move |cx: &mut App, change: &dyn Fn(&mut App)| Settings::edit_in(scope, cx, change);
     let id = setting.key();
     let control = match state {
         ControlState::Toggle(on) => {
             return Toggle::new(id, *on)
-                .on_change(move |_, _, cx| edit(cx, &|cx| setting.step(1, shown, cx)))
+                .on_change(move |_, _, cx| setting.step(1, target, cx))
                 .into_any_element();
         }
         ControlState::Folder { label } => {
             return FolderField::new(id, label.clone())
-                .on_click(move |_, cx| pick_folder(setting, scope, cx))
+                .on_click(move |_, cx| pick_folder(setting, target.edited, cx))
                 .into_any_element();
         }
         ControlState::Segmented { labels, selected } => {
             SegmentedControl::new(id, labels.clone(), *selected)
-                .on_select(move |index, _, cx| edit(cx, &|cx| setting.choose(index, shown, cx)))
+                .on_select(move |index, _, cx| setting.choose(index, target, cx))
                 .into_any_element()
         }
         ControlState::Select {
@@ -97,8 +95,8 @@ pub(crate) fn setting_control(
                     .filter_map(|(icon, label)| Some((icon_named(icon)?, label.clone())))
                     .collect(),
             )
-            .on_choose(move |index, _, cx| edit(cx, &|cx| setting.choose(index, shown, cx)))
-            .on_action(move |index, _, cx| edit(cx, &|cx| setting.run_action(index, shown, cx)))
+            .on_choose(move |index, _, cx| setting.choose(index, target, cx))
+            .on_action(move |index, _, cx| setting.run_action(index, target, cx))
             .into_any_element(),
         ControlState::Stepper {
             label,
@@ -106,11 +104,11 @@ pub(crate) fn setting_control(
             can_increase,
         } => Stepper::new(id, label.clone())
             .limits(*can_decrease, *can_increase)
-            .on_step(move |step, _, cx| edit(cx, &|cx| setting.step_clamped(step, shown, cx)))
+            .on_step(move |step, _, cx| setting.step_clamped(step, target, cx))
             .into_any_element(),
     };
     ScrollToChange::new(id, control)
-        .on_step(move |step, _, cx| edit(cx, &|cx| setting.step_clamped(step, shown, cx)))
+        .on_step(move |step, _, cx| setting.step_clamped(step, target, cx))
         .into_any_element()
 }
 
@@ -128,7 +126,7 @@ pub(crate) fn pick_folder(setting: &'static dyn AnySetting, scope: Scope, cx: &m
     let picked = ask_for_folder("Choose", cx);
     cx.spawn(async move |cx| {
         if let Some(folder) = picked.await {
-            cx.update(|cx| Settings::edit_in(scope, cx, |cx| setting.pick_folder(folder, cx)));
+            cx.update(|cx| setting.pick_folder(folder, scope, cx));
         }
     })
     .detach();

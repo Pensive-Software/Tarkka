@@ -18,7 +18,7 @@ use super::{
     conflicts::{Conflicts, Framed},
     panes::{InBand, Panes, SideCell},
     rows::Row,
-    side_lines::{self, Base, SideLine, Sided},
+    side_lines::{Base, SIDES, SideLine, Sided, nth_side},
     syntax::{PaneRows, SyntaxRequest, coalesced},
 };
 use crate::text_editing::movement;
@@ -33,23 +33,12 @@ fn own_lines(lines: &[SideLine]) -> impl Iterator<Item = (usize, SideLine)> {
     lines.iter().copied().enumerate().filter(own)
 }
 
-/// Where the sides' document holds ours and theirs, in the panes' order.
-const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];
-
-/// Ours then theirs.
-pub(super) fn nth_side(side: ConflictSide) -> usize {
-    usize::from(side != ConflictSide::Ours)
-}
-
 type SidedFrom = (LinesStamp, Vec<Framed>);
 
 #[derive(Default)]
 pub(super) struct PaneView {
-    /// The conflicted file's two sides, ours as the document's base and theirs as its text.
-    sides: Option<Entity<Document>>,
-    /// What both sides started from, as its text.
-    base: Option<Entity<Document>>,
-    /// What each side changed in it, which stays the same while the merged text is edited.
+    files: Option<ConflictDocuments>,
+    /// What each side changed in their base, which stays the same while the merged text is edited.
     changes: Option<Base>,
     /// Where each side comes from, ours then theirs, while Git is partway through something.
     places: Option<[SharedString; 2]>,
@@ -79,16 +68,10 @@ impl PaneView {
         colored: Vec<Subscription>,
         cx: &App,
     ) {
-        (self.sides, self.base) = match opened {
-            Some(opened) => (Some(opened.sides), opened.base),
-            None => (None, None),
-        };
-        self.changes = (self.sides.as_ref().zip(self.base.as_ref())).map(|(sides, base)| {
-            let sides = sides.read(cx);
-            let files = SIDES.map(|side| sides.side_text(side).to_string());
-            let files = files.each_ref().map(String::as_str);
-            Base::new(base.read(cx).text().clone(), files)
-        });
+        self.files = opened;
+        let base = self.file_text(ConflictSide::Base, cx).cloned();
+        self.changes = (base.zip(self.side_files(cx)))
+            .map(|(base, files)| Base::new(base, files.each_ref().map(String::as_str)));
         self._colored = colored;
         self.aligned = None;
         self.sided = None;
@@ -103,7 +86,7 @@ impl PaneView {
     }
 
     pub(super) fn has_sides(&self) -> bool {
-        self.sides.is_some()
+        self.files.is_some()
     }
 
     /// Returns whether they changed.
@@ -121,25 +104,35 @@ impl PaneView {
 
     /// `None` unless exactly one side has a copy of the file.
     pub(super) fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
-        let sides = self.sides.as_ref()?.read(cx);
-        match SIDES.map(|side| sides.source_snapshot(side).present) {
+        let files = self.files.as_ref()?;
+        let present = |file: &Entity<Document>| {
+            let file = file.read(cx).source_snapshot(DocumentSide::New);
+            file.present
+        };
+        match [&files.ours, &files.theirs].map(present) {
             [true, false] => Some(ConflictSide::Theirs),
             [false, true] => Some(ConflictSide::Ours),
             _ => None,
         }
     }
 
-    pub(super) fn side_text<'a>(&self, side: ConflictSide, cx: &'a App) -> Option<&'a Rope> {
-        Some(
-            self.sides
-                .as_ref()?
-                .read(cx)
-                .side_text(SIDES[nth_side(side)]),
-        )
+    /// `None` for a base when both sides added the file.
+    fn file<'a>(&self, file: ConflictSide, cx: &'a App) -> Option<&'a Document> {
+        Some(self.files.as_ref()?.file(file)?.read(cx))
+    }
+
+    pub(super) fn file_text<'a>(&self, file: ConflictSide, cx: &'a App) -> Option<&'a Rope> {
+        Some(self.file(file, cx)?.text())
+    }
+
+    /// The whole text of ours and theirs.
+    fn side_files(&self, cx: &App) -> Option<[String; 2]> {
+        let files = self.files.as_ref()?;
+        Some([&files.ours, &files.theirs].map(|file| file.read(cx).text().to_string()))
     }
 
     pub(super) fn can_show(&self) -> bool {
-        self.sides.is_some() && !self.narrow
+        self.files.is_some() && !self.narrow
     }
 
     pub(super) fn shows(&self) -> bool {
@@ -158,10 +151,7 @@ impl PaneView {
         if let Some((_, sided)) = kept.filter(|((at, of), _)| *at == stamp && of == framed) {
             return sided.clone();
         }
-        let files = self.sides.as_ref().map(|sides| {
-            let sides = sides.read(cx);
-            SIDES.map(|side| sides.side_text(side).to_string())
-        });
+        let files = self.side_files(cx);
         let sided = Rc::new(Sided::new(
             document.text(),
             conflicts.unsettled(),
@@ -272,27 +262,15 @@ impl PaneView {
     }
 
     /// Returns the spans that color the line, the byte it starts at, and its text.
-    pub(super) fn side_line<'a>(
+    pub(super) fn file_line<'a>(
         &self,
-        side: ConflictSide,
+        file: ConflictSide,
         line: usize,
         cx: &'a App,
     ) -> Option<(&'a [TokenSpan], usize, String)> {
-        let sides = self.sides.as_ref()?.read(cx);
-        let held = SIDES[nth_side(side)];
-        let (start, text) = movement::line(sides.side_text(held), line);
-        Some((sides.syntax_spans(&self.viewport, held), start, text))
-    }
-
-    /// Does what [`Self::side_line`] does, for what both sides started from.
-    pub(super) fn base_line<'a>(
-        &self,
-        line: usize,
-        cx: &'a App,
-    ) -> Option<(&'a [TokenSpan], usize, String)> {
-        let base = self.base.as_ref()?.read(cx);
-        let (start, text) = movement::line(base.text(), line);
-        let spans = base.syntax_spans(&self.viewport, DocumentSide::New);
+        let file = self.file(file, cx)?;
+        let (start, text) = movement::line(file.text(), line);
+        let spans = file.syntax_spans(&self.viewport, DocumentSide::New);
         Some((spans, start, text))
     }
 
@@ -302,7 +280,7 @@ impl PaneView {
         let Some((_, panes)) = &self.aligned else {
             return Vec::new();
         };
-        let cells = side_lines::SIDES.into_iter().zip(rows).enumerate();
+        let cells = SIDES.into_iter().zip(rows).enumerate();
         cells
             .flat_map(|(nth, (side, rows))| {
                 panes.sides[rows]
@@ -328,35 +306,28 @@ impl PaneView {
         let Some([visible, around]) = in_view else {
             return Vec::new();
         };
-        let request = |held: &Entity<Document>, files: &[(ConflictSide, DocumentSide)]| {
-            let document = held.read(cx);
-            let needed = files.iter().filter_map(|&(file, side)| {
-                let text = document.side_text(side);
-                let ranges = |rows: &PaneRows| {
-                    let lines = lines(file, rows).into_iter();
-                    coalesced(
-                        lines
-                            .filter_map(|line| movement::line_bytes(text, line))
-                            .collect(),
-                    )
-                };
-                let shown = ranges(&visible);
-                let needed = !shown.is_empty()
-                    && document.syntax_viewport_needs(&self.viewport, side, &shown);
-                needed.then(|| (side, ranges(&around)))
-            });
-            SyntaxRequest {
-                document: held.clone(),
+        let request = |file| {
+            let document = self.files.as_ref()?.file(file)?;
+            let read = document.read(cx);
+            let ranges = |rows: &PaneRows| {
+                let lines = lines(file, rows).into_iter();
+                coalesced(
+                    lines
+                        .filter_map(|line| movement::line_bytes(read.text(), line))
+                        .collect(),
+                )
+            };
+            let (shown, side) = (ranges(&visible), DocumentSide::New);
+            let needed =
+                !shown.is_empty() && read.syntax_viewport_needs(&self.viewport, side, &shown);
+            needed.then(|| SyntaxRequest {
+                document: document.clone(),
                 viewport: self.viewport.clone(),
-                syntax: needed.collect(),
+                syntax: vec![(side, ranges(&around))],
                 analysis: None,
-            }
+            })
         };
-        let (ours, theirs) = (ConflictSide::Ours, ConflictSide::Theirs);
-        let sides = [(ours, SIDES[0]), (theirs, SIDES[1])];
-        let base = [(ConflictSide::Base, DocumentSide::New)];
-        let sides = self.sides.iter().map(|held| request(held, &sides));
-        let base = self.base.iter().map(|held| request(held, &base));
-        sides.chain(base).collect()
+        let files = [ConflictSide::Ours, ConflictSide::Theirs, ConflictSide::Base];
+        files.into_iter().filter_map(request).collect()
     }
 }
