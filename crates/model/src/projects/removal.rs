@@ -1,5 +1,7 @@
 //! Deleting a project's worktrees and branches, and reading which branches its base has merged.
 
+mod processes;
+
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -7,6 +9,8 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use gpui::{Context, SharedString, Task};
+
+use processes::end_processes_in;
 
 use super::{Operation, ProjectId, Projects};
 use crate::{GitBackend, Loss, ProjectFile, Unmerged};
@@ -58,6 +62,8 @@ impl Projects {
     /// uncommitted files go only when `loss` accepts that. The project's worktrees and branches
     /// are read again before it's done, and the list that asked shows what went and what was
     /// kept, so only a failure posts a notice.
+    ///
+    /// The terminals and runs in it end once Git has deleted it, since Git can still refuse to.
     pub fn remove_worktree(
         &mut self,
         project: ProjectId,
@@ -98,8 +104,11 @@ impl Projects {
         );
         cx.spawn(async move |this, cx| {
             done.await?;
-            // Another worktree added there later starts with nothing read.
-            this.update(cx, |this, _| drop(this.worktrees.remove(&cached)))
+            this.update(cx, |this, cx| {
+                // Another worktree added there later starts with nothing read.
+                this.worktrees.remove(&cached);
+                end_processes_in(&cached, cx);
+            })
         })
     }
 

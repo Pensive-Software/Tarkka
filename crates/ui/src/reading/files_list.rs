@@ -14,7 +14,10 @@ use super::{
     FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
     outline::{self, Entry, Folder, Toggled},
 };
-use crate::{clear_after, search_field::search_field, shortcut::shortcut, view_callback};
+use crate::{
+    clear_after, file_icon::file_icon, search_field::search_field, shortcut::shortcut,
+    view_callback,
+};
 
 /// How long the highlight and the list's own scroll take to follow, with a frame to spare.
 const SLIDE: Duration = Duration::from_millis(170);
@@ -337,7 +340,8 @@ impl ReadingView {
     fn file_row(&self, index: usize, cx: &mut Context<Self>) -> FileNavRow {
         let file = &self.files[index].file;
         let change = &file.change;
-        FileNavRow::file(("file", index), change.name())
+        let icon = file_icon(&change.path, &self.projects, cx);
+        FileNavRow::file(("file", index), icon, change.name())
             .lines(change.added, change.removed)
             .when_some(self.files[index].body.no_lines(), |row, why| {
                 row.note(why.word())

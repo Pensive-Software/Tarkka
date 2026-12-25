@@ -1,7 +1,10 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, Entity, Pixels, TestAppContext, VisualTestContext, size};
-use model::{FileStatus, fixtures::reading};
+use model::{
+    FileStatus,
+    fixtures::{self, reading},
+};
 
 use super::*;
 use crate::{
@@ -17,8 +20,10 @@ fn page(
     cx: &mut TestAppContext,
 ) -> (Entity<ReadingView>, Told, &mut VisualTestContext) {
     init(cx);
-    let (view, cx) =
-        cx.add_window_view(|_, cx| ReadingView::still_reading(subject, cx).listed_beside());
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let projects = cx.new(|_| fixtures::clean_projects());
+        ReadingView::still_reading(subject, projects, cx).listed_beside()
+    });
     cx.simulate_resize(size(px(1000.), px(800.)));
     let told = Told::default();
     cx.update(|window, cx| {
