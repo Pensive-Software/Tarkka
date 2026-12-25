@@ -72,8 +72,6 @@ mod status_mark;
 mod status_ring;
 mod step_bar;
 mod stepper;
-#[cfg(all(test, feature = "mocks"))]
-mod subpixel;
 mod tab_bar;
 mod tab_strip;
 mod tag;

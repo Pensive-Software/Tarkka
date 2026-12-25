@@ -3,6 +3,7 @@
 use std::{
     cell::Cell,
     sync::{Arc, OnceLock},
+    thread,
 };
 
 use gpui::{
@@ -14,11 +15,13 @@ use image::RgbaImage;
 /// How many frames a view gets to settle, for one that asks for the next in every frame.
 const MOST_FRAMES: usize = 10;
 
-/// Opens a window of `size` on the headless renderer and captures it at twice its size.
+/// Opens a window of `size` on the headless renderer and captures it at twice its size. Panics in a
+/// `#[test]`.
 pub(crate) fn render_headless<V: Render>(
     size: Size<Pixels>,
     build_root: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
 ) -> Result<Option<RgbaImage>> {
+    refuse_test_thread();
     let Some(renderer) = headless_renderer()? else {
         return Ok(None);
     };
@@ -49,6 +52,20 @@ pub(crate) fn render_headless<V: Render>(
         }
     }
     cx.capture_screenshot(window.into()).map(Some)
+}
+
+/// libtest runs each `#[test]` on a thread it names after the test. macOS can't render there, which
+/// CI would only find out after a merge, so nowhere can. The main thread is named `main`, and
+/// threads that render mocks have no name.
+fn refuse_test_thread() {
+    let thread = thread::current();
+    let test = thread.name().filter(|name| *name != "main");
+    assert!(
+        test.is_none(),
+        "{} renders in a #[test], which can't work on macOS. Move it to a test binary that runs on \
+         the main thread, such as crates/components/tests/render",
+        test.unwrap_or_default()
+    );
 }
 
 /// Holds a mock's view so the window has a concrete root type.
@@ -84,3 +101,6 @@ fn headless_renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
 fn headless_renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
     Ok(Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?)))
 }
+
+#[cfg(test)]
+mod tests;

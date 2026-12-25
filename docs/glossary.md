@@ -15,6 +15,7 @@ Words that mean something specific in Tarkka. Where a term also exists in GPUI o
 | Notice | What Tarkka tells the user about how something went: a success, warning or error, tagged with where it came from (UI, Git, Config or Fixture). It shows on the control it's about, or as a toast and in the badge's list. |
 | Fixture | Fixed sample data for mocks, tests and `cargo demo`, in `model` behind a `fixtures` feature. |
 | Flow | A test in `crates/ui/tests/flows` of something a user does in a whole window, pressing keys and clicking, then checking what the window draws and what Git holds after. |
+| Render test | A test that renders components with `mock` and checks the pixels. It goes in `crates/components/tests/render`, which runs on the main thread, since macOS renders on no other. A render in a `#[test]` fails on every platform. |
 | Fake | A test double that stands in for backend logic, such as a `GitBackend` that answers from fixtures. Never called a mock. |
 | Contract | The checks in `model::fixtures::contract` that every backend of a trait must pass, the real one and its fake alike. A backend's tests call the contract's macro, which writes a test for each check, run on a fresh sample worktree or config folder. |
 | Document | A changed file open in the main view, in `model`: its text and the committed text it's compared with. An uncommitted file's document edits and saves. A commit's is read-only. |

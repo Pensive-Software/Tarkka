@@ -99,6 +99,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       # GitHub's Windows runner has no Vulkan driver, so mocks can't render there yet (PEN-24).
-      # `--lib --bins` leaves out `render_mocks`, today's only integration test, and doctests.
+      # `--lib --bins` leaves out the test binaries that render, which are `render_mocks` and `render`,
+      # along with `ui`'s flows and doctests.
       - if: runner.os == 'Windows'
         run: cargo test --lib --bins

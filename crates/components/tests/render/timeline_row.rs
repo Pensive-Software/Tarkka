@@ -1,15 +1,10 @@
-use super::*;
-use crate::{
-    RingFill, StatusRing,
-    subpixel::{self, Shape},
-};
+use components::{RingFill, StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line};
+use gpui::{AnyElement, App, Window, prelude::*};
+use theme::dp;
 
-#[test]
-#[cfg_attr(
-    any(target_os = "macos", target_os = "windows"),
-    ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
-)]
-fn the_open_commits_dot_is_centered_in_its_ring() {
+use crate::subpixel::{self, Shape};
+
+pub fn the_open_commits_dot_is_centered_in_its_ring() {
     subpixel::render_zooms(
         || {
             subpixel::nudged(|| {
@@ -69,12 +64,7 @@ fn off_line(image: &image::RgbaImage, shape: &Shape) -> f32 {
     ((shape.left + shape.right) as f32 - (left + right) as f32) / 2.
 }
 
-#[test]
-#[cfg_attr(
-    any(target_os = "macos", target_os = "windows"),
-    ignore = "macOS renders only on the main thread, and Windows CI can't render (PEN-24)"
-)]
-fn every_node_is_centered_on_its_line() {
+pub fn every_node_is_centered_on_its_line() {
     let grids: [(&str, Grid); 5] = [
         ("commit", || {
             subpixel::nudged(|| on_a_line(TimelineNode::Commit { pushed: false }))

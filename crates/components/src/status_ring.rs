@@ -81,6 +81,3 @@ impl RenderOnce for StatusRing {
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-
-#[cfg(all(test, feature = "mocks"))]
-mod tests;

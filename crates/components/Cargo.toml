@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[test]]
+name = "render"
+harness = false
+required-features = ["mocks"]
+
 [dependencies]
 gpui.workspace = true
 markdown.workspace = true
@@ -19,6 +24,7 @@ web-time.workspace = true
 assets.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 image.workspace = true
+libtest-mimic.workspace = true
 
 [features]
 mocks = ["dep:mock"]
