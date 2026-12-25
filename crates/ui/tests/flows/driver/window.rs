@@ -31,6 +31,8 @@ pub enum Area {
     Editor,
     Terminal,
     Menu,
+    /// The conflict screen, whether or not its result has the keyboard.
+    ConflictScreen,
     #[cfg(feature = "mocks")]
     MockBrowser,
 }
@@ -45,6 +47,7 @@ impl Area {
             Area::Editor => "Editor",
             Area::Terminal => "Terminal",
             Area::Menu => "Menu",
+            Area::ConflictScreen => "ConflictScreen",
             #[cfg(feature = "mocks")]
             Area::MockBrowser => "MockBrowser",
         }

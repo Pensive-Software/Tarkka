@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use components::Answer;
-use gpui::{App, Context, EventEmitter, Window, actions};
+use gpui::{App, Context, EventEmitter, ListOffset, Pixels, Window, actions};
 use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 
 use super::{
@@ -19,6 +19,9 @@ use crate::text_editing::movement;
 
 actions!(editor, [NextConflict, PreviousConflict]);
 
+/// How many lines show above a conflict that's scrolled to, so it's seen in its place.
+const LINES_ABOVE: usize = 4;
+
 /// Which conflict to go to from the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictStep {
@@ -31,6 +34,11 @@ pub enum ConflictStep {
 pub struct ConflictsPassed(pub ConflictStep);
 
 impl EventEmitter<ConflictsPassed> for Editor {}
+
+/// A side of a conflict was given its answer, or had it taken back.
+pub struct ConflictAnswered;
+
+impl EventEmitter<ConflictAnswered> for Editor {}
 
 /// A conflict as it shows, settled or not.
 #[derive(Clone, Debug)]
@@ -65,6 +73,8 @@ pub(crate) struct Conflicts {
     followed: usize,
     /// Which of [`Self::stops`] the last step went to, until the cursor moves again.
     stepped_to: Option<usize>,
+    /// Which of `framed` is marked as the one being settled, where one is.
+    current: Option<usize>,
 }
 
 impl Conflicts {
@@ -214,6 +224,12 @@ impl Conflicts {
     /// Every conflict that shows, the settled ones too.
     pub(crate) fn framed(&self) -> &[Framed] {
         &self.framed
+    }
+
+    /// Which of those that show is marked as the one being settled.
+    pub(crate) fn current(&self) -> Option<usize> {
+        let last = self.framed.len().checked_sub(1)?;
+        self.current.map(|current| current.min(last))
     }
 
     /// The text as it would be with no conflict settled, whose lines [`Framed::conflict`] counts.
@@ -434,6 +450,7 @@ impl Editor {
         self.cursor_moved(cx);
         self.conflicts.stepped_to = Some(nth);
         let conflict = self.conflicts.framed_at(nth);
+        self.mark_conflict(conflict);
         let top = |row: &Row| match row {
             Row::SideLabel { conflict: of, side } => {
                 Some(*of) == conflict && *side == ConflictSide::Ours
@@ -516,9 +533,63 @@ impl Editor {
         })
     }
 
+    /// Whether each conflict of the file has both its answers, from the top. Empty for a file with
+    /// none to answer.
+    pub fn answered_conflicts(&self) -> Vec<bool> {
+        let framed = self.conflicts.framed().iter();
+        framed.map(|framed| framed.landed.is_some()).collect()
+    }
+
+    /// Which conflict is marked as the one being settled, by where it is from the top, once
+    /// [`Self::show_conflict`] has marked one.
+    pub fn current_conflict(&self) -> Option<usize> {
+        self.conflicts.current()
+    }
+
+    /// Marks the `nth` conflict from the top as the one being settled, and scrolls to it unless
+    /// all of it is in view.
+    pub fn show_conflict(&mut self, nth: usize, cx: &mut Context<Self>) {
+        self.conflicts.current = Some(nth);
+        let shows = |row: &Row| match row {
+            Row::SideLabel { conflict, .. } | Row::ConflictEnd { conflict, .. } => *conflict == nth,
+            _ => false,
+        };
+        let inline = || {
+            let first = self.rows.iter().position(shows)?;
+            Some(first..self.rows.iter().rposition(shows)? + 1)
+        };
+        let rows = self.panes.bands().get(nth).cloned().or_else(inline);
+        if let Some(rows) = rows.filter(|rows| !self.in_view(rows)) {
+            self.scroll.stop();
+            self.list.scroll_to(ListOffset {
+                item_ix: rows.start.saturating_sub(LINES_ABOVE),
+                offset_in_item: Pixels::ZERO,
+            });
+        }
+        cx.notify();
+    }
+
+    /// Whether the list last drew all of `rows` clear of what's over its bottom.
+    fn in_view(&self, rows: &Range<usize>) -> bool {
+        let view = self.list.viewport_bounds();
+        let bounds = |row| self.list.bounds_for_item(row);
+        bounds(rows.start)
+            .zip(bounds(rows.end - 1))
+            .is_some_and(|(first, last)| {
+                first.top() >= view.top() && last.bottom() <= view.bottom()
+            })
+    }
+
+    /// Moves the mark to the `conflict`th that shows, where one is marked.
+    fn mark_conflict(&mut self, conflict: Option<usize>) {
+        if self.conflicts.current.is_some() {
+            self.conflicts.current = conflict.or(self.conflicts.current);
+        }
+    }
+
     /// Gives a side of the `conflict`th conflict that shows its answer, or takes back the one it
     /// has. Settling a conflict, and bringing a settled one back, is one undo step.
-    pub(super) fn answer(
+    pub(crate) fn answer(
         &mut self,
         conflict: usize,
         side: ConflictSide,
@@ -528,6 +599,7 @@ impl Editor {
         let Some(document) = self.document.clone() else {
             return;
         };
+        self.mark_conflict(Some(conflict));
         // An accepted side's lines land after the other's, when those were accepted first.
         let first = self.conflicts.accepted(conflict).find(|it| *it != side);
         let framed = self.conflicts.framed().get(conflict);
@@ -559,6 +631,7 @@ impl Editor {
         if let Some(landing) = landing {
             self.slide(side, landing, cx);
         }
+        cx.emit(ConflictAnswered);
     }
 }
 

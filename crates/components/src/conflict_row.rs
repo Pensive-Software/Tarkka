@@ -163,6 +163,11 @@ pub(crate) fn answer_bar(answer: Option<Answer>, cx: &App) -> Div {
 /// How thick the frame around a conflict is.
 pub(crate) const EDGE: Dp = dp(2.);
 
+/// The mark down the left of the conflict a step went to, as tall as the room it gets.
+pub(crate) fn current_mark(cx: &App) -> Div {
+    div().w(dp(4.)).h_full().bg(cx.theme().colors.accent_solid)
+}
+
 /// A line of the frame around a conflict, in the hue of the answer it frames.
 #[derive(IntoElement)]
 pub struct ConflictEdge {

@@ -1,0 +1,348 @@
+//! The screen that settles a merge's conflicts, in place of the whole window: the files it stopped
+//! on, the one being settled with ours, the result and theirs side by side, and the steps through
+//! every conflict. It never moves on by itself. The project view opens it and takes it away, and
+//! keeps it while the merge lasts, so what was answered is there to come back to.
+
+mod file;
+mod files_list;
+#[cfg(feature = "mocks")]
+mod mocks;
+mod shown_file;
+mod step_bar;
+mod stops;
+mod title;
+
+use std::{
+    cmp::Ordering,
+    path::{Path, PathBuf},
+};
+
+use gpui::{
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window,
+    actions, div, prelude::*,
+};
+use model::{Load, WorktreeState};
+use theme::{ActiveTheme, Dp, dp};
+
+#[cfg(feature = "mocks")]
+pub(super) use self::mocks::mocks;
+use self::{
+    file::ConflictFile,
+    stops::{Stop, Stops},
+};
+use super::{TrustWanted, shown_worktree::ShownWorktree};
+use crate::{
+    editor::{ConflictAnswered, ConflictStep, ConflictsPassed, Editor},
+    key_binding,
+    slow_load::fade_in,
+};
+
+actions!(conflict_screen, [StepForward, StepBack, Leave]);
+
+const CONTEXT: &str = "ConflictScreen";
+/// Set beside [`CONTEXT`] while the result has the keyboard, where a space is only a space.
+const TYPING: &str = "typing";
+/// Over the step bar and under it.
+const BAR_ROOM: Dp = dp(24.);
+
+pub(super) fn bind_keys(cx: &mut App) {
+    let stepping = format!("{CONTEXT} && !{TYPING}");
+    cx.bind_keys([
+        key_binding("space", StepForward, Some(&stepping), cx),
+        key_binding("shift-space", StepBack, Some(&stepping), cx),
+        key_binding("escape", Leave, Some(CONTEXT), cx),
+    ]);
+}
+
+/// The user went back to the project, with the merge as they left it.
+pub(super) struct Left;
+
+pub(crate) struct ConflictScreen {
+    worktree: ShownWorktree,
+    /// Every file the merge stopped on, settled or not, in Git's order.
+    files: Vec<ConflictFile>,
+    /// Which file shows.
+    shown: usize,
+    /// Which way the last step to another file went, and how many there have been.
+    turned: Option<(ConflictStep, usize)>,
+    /// Whether the shown file goes to the first conflict it has left once it's read.
+    arriving: bool,
+    /// Reads the files one after another, the shown one first.
+    reading: Option<Task<()>>,
+    focus_handle: FocusHandle,
+    _editors: Vec<Subscription>,
+    _worktree: Subscription,
+}
+
+impl EventEmitter<Left> for ConflictScreen {}
+
+impl EventEmitter<TrustWanted> for ConflictScreen {}
+
+impl Focusable for ConflictScreen {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl ConflictScreen {
+    /// The screen of the merge left to finish in `worktree`, on the first file it has left.
+    pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let followed = cx.observe_in(&worktree.state, window, Self::follow_worktree);
+        let mut screen = Self {
+            worktree,
+            files: Vec::new(),
+            shown: 0,
+            turned: None,
+            arriving: true,
+            reading: None,
+            focus_handle: cx.focus_handle(),
+            _editors: Vec::new(),
+            _worktree: followed,
+        };
+        screen.list_files(window, cx);
+        screen
+    }
+
+    /// Shows the file at `path`, or without one the first the merge has left, at the first conflict
+    /// that waits there.
+    pub fn open(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
+        let file = match path {
+            Some(path) => self.files.iter().position(|file| file.path == path),
+            None => (self.files.iter()).position(|file| !file.is_settled(&self.worktree, cx)),
+        };
+        let last = self.files.len().saturating_sub(1);
+        self.show_file(file.unwrap_or(last), cx);
+        self.turned = None;
+    }
+
+    /// Takes the files the merge stopped on, keeping what's open of those it has already.
+    fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        let paths: Vec<PathBuf> = changes
+            .merging()
+            .map(|merging| merging.conflicted.clone())
+            .unwrap_or_default();
+        if self.files.iter().map(|file| &file.path).eq(paths.iter()) {
+            return;
+        }
+        let shown = self.files.get(self.shown).map(|file| file.path.clone());
+        let mut had = std::mem::take(&mut self.files);
+        for path in paths {
+            let kept = had.iter().position(|file| file.path == path);
+            let file = match kept {
+                Some(at) => had.remove(at),
+                None => ConflictFile::new(path, &self.worktree, window, cx),
+            };
+            self.files.push(file);
+        }
+        self._editors = (self.files.iter())
+            .flat_map(|file| {
+                [
+                    cx.observe(&file.editor, |_, _, cx| cx.notify()),
+                    cx.subscribe_in(&file.editor, window, Self::answered),
+                    cx.subscribe(&file.editor, |this, _, ConflictsPassed(step), cx| {
+                        this.step(*step, cx)
+                    }),
+                ]
+            })
+            .collect();
+        let shown = shown.and_then(|path| self.files.iter().position(|file| file.path == path));
+        self.shown = shown.unwrap_or(0);
+        self.read_files(cx);
+    }
+
+    /// Follows what Git says of the files, such as one settled outside Tarkka.
+    fn follow_worktree(
+        &mut self,
+        _: Entity<WorktreeState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.list_files(window, cx);
+        for file in &self.files {
+            let settled = file.is_settled(&self.worktree, cx);
+            (file.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx));
+        }
+        cx.notify();
+    }
+
+    /// Answering hands the keyboard back to the steps, wherever it was.
+    fn answered(
+        &mut self,
+        _: &Entity<Editor>,
+        _: &ConflictAnswered,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle, cx);
+        cx.notify();
+    }
+
+    /// Reads the files that haven't been, one at a time, so a merge with many doesn't start a Git
+    /// for each at once.
+    fn read_files(&mut self, cx: &mut Context<Self>) {
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            while let Ok(Some((path, read))) = this.update(cx, |this, cx| {
+                let shown = first_unread(&this.files, this.shown)?;
+                let file = &mut this.files[shown];
+                Some((file.path.clone(), file.read(&this.worktree, cx)))
+            }) {
+                let read = read.await;
+                let arrived = this.update(cx, |this, cx| {
+                    if let Some(at) = this.files.iter().position(|file| file.path == path) {
+                        this.files[at].show(read, &this.worktree, cx);
+                        this.arrive(cx);
+                    }
+                    cx.notify();
+                });
+                if arrived.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Goes to the first conflict the shown file has left, once it's read.
+    fn arrive(&mut self, cx: &mut Context<Self>) {
+        if self.arriving && self.is_read() {
+            self.arriving = false;
+            let stop = self.stops(cx).first_in(self.shown);
+            self.mark(stop, cx);
+        }
+    }
+
+    /// Whether the shown file has been read.
+    fn is_read(&self) -> bool {
+        let shown = self.files.get(self.shown);
+        shown.is_some_and(|file| !matches!(file.opened, None | Some(Load::Loading)))
+    }
+
+    fn mark(&mut self, stop: Stop, cx: &mut Context<Self>) {
+        (self.files[stop.file].editor)
+            .update(cx, |editor, cx| editor.show_conflict(stop.conflict, cx));
+    }
+
+    /// Shows the `file`th file, at the first conflict it has left.
+    fn show_file(&mut self, file: usize, cx: &mut Context<Self>) {
+        self.turn_to(file);
+        self.arriving = true;
+        self.arrive(cx);
+        cx.notify();
+    }
+
+    fn turn_to(&mut self, file: usize) {
+        let turns = self.turned.map_or(0, |(_, turns)| turns);
+        let way = match file.cmp(&self.shown) {
+            Ordering::Equal => return,
+            Ordering::Greater => ConflictStep::Next,
+            Ordering::Less => ConflictStep::Previous,
+        };
+        self.turned = Some((way, turns + 1));
+        self.shown = file;
+    }
+
+    /// Every conflict of the merge, with whether each has its answers.
+    fn stops(&self, cx: &App) -> Stops {
+        let files = self.files.iter();
+        Stops::new(files.map(|file| file.answered(file.is_settled(&self.worktree, cx), cx)))
+    }
+
+    /// The conflict being settled.
+    fn at(&self, cx: &App) -> Stop {
+        let editor = self.files.get(self.shown).map(|file| file.editor.read(cx));
+        Stop {
+            file: self.shown,
+            conflict: editor.and_then(|it| it.current_conflict()).unwrap_or(0),
+        }
+    }
+
+    /// Steps to the conflict to answer next, or back to the one before. With none left to answer,
+    /// a step forward goes back to the project, where the merge is committed.
+    fn step(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
+        let (stops, at) = (self.stops(cx), self.at(cx));
+        let to = match step {
+            ConflictStep::Next => match stops.after(at) {
+                None => return cx.emit(Left),
+                to => to,
+            },
+            ConflictStep::Previous => stops.before(at),
+        };
+        if let Some(to) = to.filter(|to| *to != at) {
+            self.turn_to(to.file);
+            self.arriving = false;
+            self.mark(to, cx);
+            cx.notify();
+        }
+    }
+
+    fn step_forward(&mut self, _: &StepForward, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(ConflictStep::Next, cx);
+    }
+
+    fn step_back(&mut self, _: &StepBack, _: &mut Window, cx: &mut Context<Self>) {
+        self.step(ConflictStep::Previous, cx);
+    }
+
+    /// Esc stops typing first, and then goes back to the project.
+    fn leave(&mut self, _: &Leave, window: &mut Window, cx: &mut Context<Self>) {
+        match self.is_typing(window, cx) {
+            true => window.focus(&self.focus_handle, cx),
+            false => cx.emit(Left),
+        }
+    }
+
+    /// Whether the result, or the field that searches it, has the keyboard.
+    fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.focus_handle.contains_focused(window, cx) && !self.focus_handle.is_focused(window)
+    }
+
+    /// Puts the cursor on `line` of the result, counted from zero, and focuses it, as the palette's
+    /// `line:` does.
+    pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor().cloned() {
+            editor.update(cx, |editor, cx| editor.go_to_line(line, window, cx));
+            window.focus(&editor.focus_handle(cx), cx);
+        }
+    }
+
+    /// The editor of the file that shows.
+    pub fn editor(&self) -> Option<&Entity<Editor>> {
+        self.files.get(self.shown).map(|file| &file.editor)
+    }
+
+    /// The path of the file that shows.
+    pub fn shown_path(&self) -> Option<&Path> {
+        self.files.get(self.shown).map(|file| file.path.as_path())
+    }
+}
+
+/// Which file to read next: the `shown` one, or else the first that hasn't been.
+fn first_unread(files: &[ConflictFile], shown: usize) -> Option<usize> {
+    let unread = |&at: &usize| files.get(at).is_some_and(|file| file.opened.is_none());
+    Some(shown)
+        .filter(unread)
+        .or_else(|| (0..files.len()).find(unread))
+}
+
+impl Render for ConflictScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let context = match self.is_typing(window, cx) {
+            true => format!("{CONTEXT} {TYPING}"),
+            false => CONTEXT.to_owned(),
+        };
+        let screen = div()
+            .id("conflict-screen")
+            .key_context(context.as_str())
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::step_forward))
+            .on_action(cx.listener(Self::step_back))
+            .on_action(cx.listener(Self::leave))
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .bg(cx.theme().colors.surface_app)
+            .child(self.files_list(cx))
+            .child(self.shown_file(window, cx));
+        fade_in(screen, "conflict-screen-opens")
+    }
+}

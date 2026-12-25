@@ -75,6 +75,10 @@ lines in any other file are ordinary text. `Projects::open_conflict_sides` reads
 Git's index as one read-only document, ours as its base and theirs as its text, and what both
 started from as a second. There is no second when both sides added the file.
 
+While a merge has conflicts left to settle, the project view can show its conflict screen in place
+of everything under the title bar, and keeps it until the merge ends. Each file there has an
+`Editor` of its own, apart from the main view's, so coming back finds every answer as it was.
+
 A language server analyzes the uncommitted files open in one worktree. `Projects` makes each
 server the semantic provider for its languages in the registry, and starts it for a worktree
 the first time a document there selects it, if its repository is trusted. `trusted.toml` in the

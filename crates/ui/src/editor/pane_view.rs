@@ -238,16 +238,17 @@ impl PaneView {
         }
     }
 
-    /// What Git calls ours and theirs, while the panes show. Without marker lines to say, they're
-    /// named as the markers would name them.
+    /// What ours and theirs are called, while the panes show: where ours comes from, since Git only
+    /// ever calls it HEAD, and theirs as the marker lines say, or as they would.
     pub(super) fn names(&self) -> Option<[String; 2]> {
         self.aligned.as_ref()?;
-        Some(match &self.places {
-            Some([_, theirs]) if self.names.iter().all(String::is_empty) => {
-                ["HEAD".to_owned(), theirs.to_string()]
-            }
-            _ => self.names.clone(),
-        })
+        let [ours, theirs] = self.names.clone();
+        let place = |side| self.place(side).map(SharedString::to_string);
+        let theirs = Some(theirs).filter(|theirs| !theirs.is_empty());
+        Some([
+            place(ConflictSide::Ours).unwrap_or(ours),
+            theirs.or(place(ConflictSide::Theirs)).unwrap_or_default(),
+        ])
     }
 
     /// The `index`th row and what ours and theirs show beside it.

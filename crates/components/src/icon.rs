@@ -19,6 +19,7 @@ pub enum IconName {
     ArchiveRestore,
     ArrowDown,
     ArrowDownToLine,
+    ArrowLeft,
     ArrowRightLeft,
     ArrowUp,
     ArrowUpFromLine,

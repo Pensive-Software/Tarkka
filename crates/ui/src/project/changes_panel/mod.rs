@@ -10,6 +10,7 @@ mod discarded;
 mod files;
 mod header;
 mod menu;
+mod merge_card;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]
 mod mocks;
@@ -27,7 +28,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
     Window, div, prelude::*,
 };
-use model::{Claim, FileKey, Load};
+use model::{Claim, FileKey, InProgress, Load};
 use theme::ActiveTheme;
 
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
@@ -46,6 +47,8 @@ pub(crate) enum ChangesEvent {
     /// A file was picked to show: a row clicked, at the symbol clicked under it, or the first file
     /// an undone discard brought back.
     Picked { key: FileKey, symbol: Option<usize> },
+    /// The way to settle the merge's conflicts was picked.
+    ResolvePicked,
     /// This uncommitted file was asked to be staged while it still has conflict markers, so it's
     /// left to resolve instead.
     MarkersLeft(PathBuf),
@@ -255,7 +258,13 @@ impl Render for ChangesPanel {
             .bg(colors.surface_panel)
             .child(self.header(&changes, cx))
             .children(changes.in_progress.as_ref().map(|unfinished| {
-                header::unfinished_strip(unfinished, changes.conflicted_count(), cx)
+                match unfinished {
+                    InProgress::Merge(merging) if !merging.conflicted.is_empty() => {
+                        self.merge_card(merging, &changes, cx).into_any_element()
+                    }
+                    _ => header::unfinished_strip(unfinished, changes.conflicted_count(), cx)
+                        .into_any_element(),
+                }
             }))
             .child(
                 div()

@@ -64,6 +64,7 @@ impl ProjectView {
 pub(crate) fn mocks() -> Vec<Mock> {
     let mut mocks = window_mocks();
     mocks.extend(super::changes_panel::mocks());
+    mocks.extend(super::conflict_screen::mocks());
     mocks.extend(reading_tab::mocks());
     mocks
 }
@@ -555,7 +556,7 @@ fn in_main_view(
 }
 
 /// [`framed`] on `projects`, a variation on the samples, showing `project`.
-fn framed_on(
+pub(super) fn framed_on(
     projects: Projects,
     project: ProjectId,
     setup: impl FnOnce(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
