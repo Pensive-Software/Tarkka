@@ -52,7 +52,6 @@ impl Version {
     }
 }
 
-/// A file before and after a change.
 #[derive(Clone, Debug)]
 pub struct FileVersions {
     pub old: Version,

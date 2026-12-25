@@ -20,7 +20,6 @@ use crate::{
 };
 
 impl SettingsView {
-    /// The search results, the home category's first.
     pub(super) fn results_list(
         &self,
         outline: &[Category],

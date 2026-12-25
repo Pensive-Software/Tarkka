@@ -36,7 +36,6 @@ const LOCAL_ENV_VARS: &[&str] = &[
     "GIT_COMMON_DIR",
 ];
 
-/// The Git at `git`, set up as every command runs it.
 pub(crate) fn clean(git: &Path) -> Command {
     let mut command = Command::new(git);
     command
@@ -80,20 +79,17 @@ impl GitCli {
         Ok(runner)
     }
 
-    /// Runs Git that changes the repository, which only a trusted one allows.
     pub(crate) fn writing<'a>(&'a self, dir: &'a Path, trust: Trust) -> Result<Runner<'a>> {
         trust.allow_write()?;
         self.at(dir, trust)
     }
 }
 
-/// Runs Git in one folder, as far as its repository is trusted.
 pub(crate) struct Runner<'a> {
     cli: &'a GitCli,
     dir: &'a Path,
     trust: Trust,
     prompts: Prompts,
-    /// How long Git may run before it's stopped.
     limit: Option<Duration>,
     overrides: Vec<(OsString, &'static str)>,
 }
@@ -104,7 +100,6 @@ pub(crate) struct Runner<'a> {
 const UNATTENDED_LIMIT: Duration = Duration::from_secs(60);
 
 impl<'a> Runner<'a> {
-    /// Runs Git in another folder of the same repository.
     pub(crate) fn at<'b>(&self, dir: &'b Path) -> Result<Runner<'b>>
     where
         'a: 'b,
@@ -122,7 +117,6 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// Stops Git once it has run for `limit`.
     #[cfg(all(test, unix))]
     pub(crate) fn limited(self, limit: Duration) -> Self {
         Self {
@@ -144,7 +138,6 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// `git -C dir`, ready for arguments, or why there's no Git to run.
     pub(crate) fn command(&self) -> Result<Command> {
         let mut command = clean(&self.cli.finder.git()?.path);
         command.arg("-C").arg(self.dir);
@@ -175,12 +168,10 @@ impl<'a> Runner<'a> {
         Ok(command)
     }
 
-    /// Runs `git -C dir args` and returns what it printed, or fails with its error output.
     pub(crate) fn git(&self, args: &[impl AsRef<OsStr>]) -> Result<Vec<u8>> {
         self.git_with_input(args, None)
     }
 
-    /// [`Self::git`], writing `input` to its standard input when there is some.
     pub(crate) fn git_with_input(
         &self,
         args: &[impl AsRef<OsStr>],
@@ -208,7 +199,6 @@ impl<'a> Runner<'a> {
     }
 }
 
-/// Writes `input` to the started `child`, waits for it, and returns what it printed.
 fn finish(
     mut child: Child,
     dir: &Path,

@@ -8,7 +8,6 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-/// One path to place in the tree.
 pub(crate) struct Entry<'a> {
     pub path: &'a Path,
     /// Drawn dimmed, for what `.gitignore` leaves out.
@@ -39,7 +38,6 @@ pub enum Sort {
     Mixed,
 }
 
-/// How the entries become rows.
 pub(crate) struct Shape<'a> {
     pub open: Open<'a>,
     pub fold: bool,

@@ -48,7 +48,7 @@ impl ScrollToChange {
         }
     }
 
-    /// Shows the hint that the control is armed, for a mock. Resting on it does the same.
+    /// Shows the hint that the control is armed, for a mock.
     pub fn armed(mut self, armed: bool) -> Self {
         self.armed = Some(armed);
         self

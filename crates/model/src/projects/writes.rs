@@ -171,8 +171,9 @@ impl Projects {
         );
     }
 
-    /// Makes the file at `path` conflicted again after it was settled, in a merge that's left to
-    /// finish. It stays as it is on disk, or goes back to what it `had` before it was settled.
+    /// Makes the file at `path` conflicted again after it was settled, in a merge or a rebase
+    /// that's left to finish. It stays as it is on disk, or goes back to what it `had` before it
+    /// was settled.
     pub fn reopen_conflict(
         &mut self,
         worktree: &Path,
@@ -201,8 +202,8 @@ impl Projects {
         );
     }
 
-    /// Puts the file at `path` back as the merge left it, conflicted, over what's on disk now. The
-    /// task ends once the changes are read again.
+    /// Puts the file at `path` back as Git left it, conflicted, over what's on disk now. The task
+    /// ends once the changes are read again.
     pub fn restart_conflict(
         &mut self,
         worktree: &Path,
@@ -352,7 +353,6 @@ impl Projects {
         self.project_state_mut(project).fetch_finished = Some(self.now());
     }
 
-    /// Says `project` was last fetched at `at`.
     #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn insert_fetched(&mut self, project: ProjectId, at: SystemTime) {
         self.project_state_mut(project).fetch_finished = Some(at);
@@ -601,7 +601,6 @@ impl Projects {
         )
     }
 
-    /// Deletes the stash at `sha` without bringing it back.
     pub fn drop_stash(
         &mut self,
         worktree: &Path,
@@ -732,7 +731,6 @@ pub fn skipped_conflicted(paths: &[PathBuf]) -> Option<Notice> {
     })
 }
 
-/// The names of the first two `files`, and how many more there are.
 pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> String {
     listed(files.into_iter().map(FileChange::name))
 }

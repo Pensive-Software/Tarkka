@@ -31,8 +31,6 @@ enum Match {
     Path,
 }
 
-/// Keeps each open project's settings loaded from its file, and saves the changes made in a
-/// project's settings back to it.
 pub fn init(files: Entity<ConfigFiles>, projects: Entity<Projects>, cx: &mut App) {
     cx.default_global::<Loaded>();
     cx.subscribe(&files, {

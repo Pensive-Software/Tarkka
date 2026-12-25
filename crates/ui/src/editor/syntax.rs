@@ -10,7 +10,6 @@ use theme::SyntaxColors;
 use super::{Editor, Row, display_line::local_range};
 use crate::{syntax_role::syntax_role, text_editing::movement::line_bytes};
 
-// Keep nearby rows colored while scrolling a few lines at a time.
 const PREFETCH_ROWS: usize = 8;
 
 /// The rows each of the three panes shows, from the left: ours, the result, theirs. They're the
@@ -20,7 +19,6 @@ pub(super) type PaneRows = [Range<usize>; 3];
 /// Where the editor's own text is among [`PaneRows`].
 const RESULT: usize = 1;
 
-/// What to ask one document for, for the rows in view.
 pub(super) struct SyntaxRequest {
     pub(super) document: Entity<Document>,
     pub(super) viewport: SyntaxViewport,
@@ -67,7 +65,7 @@ impl Editor {
         });
     }
 
-    /// What the editor's document and those of a conflict's sides should be asked for.
+    /// Includes the documents of a conflict's sides.
     fn syntax_wanted(&self, cx: &App) -> Vec<SyntaxRequest> {
         let own = self.document.clone().map(|document| SyntaxRequest {
             document,
@@ -83,7 +81,7 @@ impl Editor {
             .collect()
     }
 
-    /// The lines of `file`, a side's or what both sides started from, that `rows` show.
+    /// `file` is a side's or what both sides started from.
     fn conflict_lines_of(&self, file: ConflictSide, rows: &PaneRows) -> Vec<usize> {
         let [ours, result, theirs] = rows.clone();
         let inline = self.rows[result].iter().filter_map(|row| match row {
@@ -95,8 +93,8 @@ impl Editor {
             .collect()
     }
 
-    /// The rows in view, and those with [`PREFETCH_ROWS`] more each way. None when no row is in
-    /// view.
+    /// Returns the rows in view, and those with [`PREFETCH_ROWS`] more each way. `None` when no row
+    /// is in view.
     fn rows_in_view(&self) -> Option<[PaneRows; 2]> {
         let count = self.rows.len();
         let visible = self
@@ -108,7 +106,6 @@ impl Editor {
         (!visible[RESULT].is_empty()).then_some([visible, around])
     }
 
-    /// The rows in the viewport.
     fn visible_rows(&self) -> PaneRows {
         if self.panes.closes {
             return self.panes.closed.rows();
@@ -126,8 +123,8 @@ impl Editor {
         std::array::from_fn(|_| start..end)
     }
 
-    /// The bytes to ask the language server's hints and colors for, when the visible text's are
-    /// missing or out of date: from the first visible line to the last, with a few more each side.
+    /// Asks only when the visible text's hints or colors are missing or out of date. Covers the
+    /// first visible line to the last, with a few more each side.
     fn language_server_request(&self, cx: &App) -> Option<Range<usize>> {
         let document = self.document.as_ref()?.read(cx);
         let [visible, around] = self.rows_in_view()?.map(|rows| rows[RESULT].clone());
@@ -167,7 +164,6 @@ impl Editor {
     }
 }
 
-/// The bytes of `side` that `rows` show, in order.
 pub(super) fn source_ranges(
     document: &Document,
     side: DocumentSide,
@@ -182,7 +178,7 @@ pub(super) fn source_ranges(
     coalesced(lines.filter_map(|line| line_bytes(text, line)).collect())
 }
 
-/// `ranges` in order, without the empty ones, and with those that touch or overlap joined.
+/// Drops the empty ranges, and joins those that touch or overlap.
 pub(super) fn coalesced(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
     ranges.retain(|range| !range.is_empty());
     ranges.sort_by_key(|range| range.start);

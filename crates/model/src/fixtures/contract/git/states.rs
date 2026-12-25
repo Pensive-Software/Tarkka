@@ -30,7 +30,6 @@ pub fn states(set_up: &(dyn Fn(State, &Check) + Sync)) {
     });
 }
 
-/// Checks a backend with a worktree in it.
 type Check<'a> = dyn Fn(&dyn GitBackend, &Path) + 'a;
 
 fn a_write_goes_ahead_as_the_table_says(

@@ -83,7 +83,7 @@ pub(crate) enum Row {
 }
 
 impl Row {
-    /// The text line a cursor can sit on, if the row is one.
+    /// Only for a row that a cursor can sit on.
     pub(crate) fn text_line(&self) -> Option<usize> {
         match self {
             Row::Line { line, .. }
@@ -96,8 +96,7 @@ impl Row {
         }
     }
 
-    /// Whether `other` is as tall, so the list needn't measure again when it takes this one's
-    /// place.
+    /// The list needn't measure again when a row as tall takes this one's place.
     pub(crate) fn as_tall_as(&self, other: &Row) -> bool {
         let line = |row: &Row| {
             matches!(
@@ -113,10 +112,9 @@ impl Row {
     }
 }
 
-/// The rows for a text of `line_count` lines whose changes are `diff`. In Changes mode, lines in
-/// `revealed` and the cursor's line stay unfolded too. The diff may lag the text, so its ranges
-/// are clamped to it. Outside Plain mode, each of the `conflicts` shows as its sides, which never
-/// fold.
+/// In Changes mode, lines in `revealed` and the cursor's line stay unfolded too. The diff may lag
+/// the text, so its ranges are clamped to it. Outside Plain mode, each of the `conflicts` shows as
+/// its sides, which never fold.
 pub(crate) fn rows(
     diff: &LineDiff,
     line_count: usize,
@@ -188,8 +186,8 @@ pub(crate) fn rows(
     frame_conflicts(rows, conflicts)
 }
 
-/// Whether the sides of a conflict stand in for what the diff removed before `line` of the text:
-/// inside one, or where a settled one starts or ends.
+/// True inside a conflict, or where a settled one starts or ends. Its sides stand in for what the
+/// diff removed there.
 fn in_conflict(conflicts: &[SidedConflict], line: usize) -> bool {
     conflicts.iter().any(|it| {
         let Range { start, end } = it.framed.lines;
@@ -200,7 +198,6 @@ fn in_conflict(conflicts: &[SidedConflict], line: usize) -> bool {
     })
 }
 
-/// Puts each conflict's sides in place of its lines.
 fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
     let mut framed = Vec::with_capacity(rows.len());
     let mut conflicts = conflicts.iter().enumerate().peekable();
@@ -225,9 +222,7 @@ fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
     framed
 }
 
-/// Pushes the `index`th conflict as its sides: a label over each one, its lines, and an edge under
-/// the last, all under the empty line to type on when it shows one. Once it's settled, the sides go
-/// in the order their lines have in the text.
+/// Once the conflict is settled, the sides go in the order their lines have in the text.
 fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
     let SidedConflict {
         framed,
@@ -287,7 +282,6 @@ fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
     });
 }
 
-/// Which unchanged lines in a run show.
 struct Shown<'a> {
     /// The run starts the file, where there's no change above to keep context for.
     first: bool,
@@ -298,8 +292,8 @@ struct Shown<'a> {
     cursor: Option<usize>,
 }
 
-/// Pushes the unchanged lines in `run`. In Changes mode, only the context next to a change,
-/// revealed lines and the cursor's line show, and the rest fold.
+/// In Changes mode, only the context next to a change, revealed lines and the cursor's line show,
+/// and the rest fold.
 fn unchanged_run(rows: &mut Vec<Row>, run: Range<usize>, shown: &Shown) {
     let Shown { first, last, .. } = *shown;
     let shown = |line: usize| {

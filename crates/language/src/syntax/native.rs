@@ -150,8 +150,8 @@ impl Native {
             Some(ParseOptions::new().progress_callback(&mut progress)),
         );
         if cancel.is_cancelled() || tree.is_none() {
-            // Tree-sitter can resume an interrupted parse. A future request may
-            // have different input, so keep only the last completed tree.
+            // Tree-sitter would resume the interrupted parse, and the next request may have other
+            // input.
             self.parser.reset();
             return false;
         }

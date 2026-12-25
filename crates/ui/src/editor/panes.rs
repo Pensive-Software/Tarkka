@@ -100,7 +100,6 @@ impl Panes {
         panes
     }
 
-    /// The conflict the `index`th row is in, if it's in one.
     pub(crate) fn in_band(&self, index: usize) -> Option<InBand> {
         let conflict = self.bands.partition_point(|rows| rows.end <= index);
         let rows = self.bands.get(conflict)?;
@@ -116,7 +115,7 @@ impl Panes {
         self.sides.push(sides);
     }
 
-    /// Pushes a row for each line the sides have `alone`, from the top on both.
+    /// Lines from both sides share a row, from the top.
     fn push_alone(&mut self, alone: [Range<usize>; 2]) {
         for nth in 0..alone[0].len().max(alone[1].len()) {
             let side = |side: usize| {

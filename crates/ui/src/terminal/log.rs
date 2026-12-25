@@ -26,18 +26,13 @@ use crate::{
 pub(crate) struct RunLogView {
     /// The worktree the configuration runs in.
     folder: PathBuf,
-    /// The configuration's kind and name.
     kind: RunKind,
     name: SharedString,
-    /// What its last run prints.
     terminal: Entity<Terminal>,
     /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
     scrolled: f32,
-    /// Moves the time a run has gone.
     clock: Ticking,
-    /// Hears how the run goes, and a run that prints in a terminal of its own.
     _runs: Subscription,
-    /// Redraws it as the run prints.
     _printing: Subscription,
 }
 
@@ -64,8 +59,6 @@ impl RunLogView {
         }
     }
 
-    /// Whether it's the log of the `kind` of configuration named `name` in the worktree at
-    /// `folder`.
     pub(crate) fn shows(&self, folder: &Path, kind: RunKind, name: &str) -> bool {
         self.folder == folder && self.kind == kind && self.name == name
     }

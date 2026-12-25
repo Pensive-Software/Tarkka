@@ -1,5 +1,4 @@
-//! What the `worktree:` keyword lists: the project's worktrees, the branches a new worktree can
-//! check out, and where a new branch named after the query can start.
+//! What the `worktree:` keyword lists.
 
 use std::{ops::Range, path::PathBuf};
 
@@ -15,7 +14,7 @@ use super::{
 };
 use crate::age::age;
 
-/// A worktree of the window's project, with its path as the row shows it.
+/// Holds the path as the row shows it.
 pub(super) struct ListedWorktree<'a> {
     project: &'a Project,
     worktree: &'a Worktree,
@@ -34,9 +33,9 @@ impl ListedWorktree<'_> {
         &self.path
     }
 
-    /// Enter shows the worktree, as it does in every list. Its marks say whether a rebase is left
-    /// to finish, and what deleting it would cost: its uncommitted files, the commits only its
-    /// detached head has, what its upstream lacks, and whether the base has it all.
+    /// Its marks say whether a rebase is left to finish, and what deleting the worktree would cost:
+    /// its uncommitted files, the commits only its detached head has, what its upstream lacks, and
+    /// whether the base has it all.
     pub fn item(self, query: &Query, matches: Vec<Range<usize>>) -> Item {
         let (project, worktree) = (self.project.id, self.worktree);
         let main = worktree.path == self.project.repository.root;
@@ -106,7 +105,7 @@ impl ListedWorktree<'_> {
     }
 }
 
-/// A branch with no worktree, local or on a remote, and the folder its worktree would get.
+/// `folder` is the one its worktree would get.
 pub(super) struct FreeBranch<'a> {
     project: ProjectId,
     branch: ListedBranch<'a>,
@@ -114,7 +113,6 @@ pub(super) struct FreeBranch<'a> {
     moving: Option<Moving>,
 }
 
-/// A local branch row on its way out of the list or into it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Moving {
     /// Deleted, and folding shut.
@@ -150,7 +148,7 @@ impl FreeBranch<'_> {
     }
 }
 
-/// A check and "Merged" once the base is known to have every commit of `branch`.
+/// `None` until the base is known to have every commit of `branch`.
 fn merged_mark(query: &Query, project: ProjectId, branch: &str) -> Option<TrailingText> {
     let unmerged = query.projects.unmerged(project)?;
     let merged = unmerged.is_merged(branch) && !unmerged.is_base(branch);
@@ -196,7 +194,7 @@ pub(super) fn results(query: &Query) -> Results {
     }
 }
 
-/// The project's worktrees that match the query, under the base their branches are compared with.
+/// The heading names the base their branches are compared with.
 pub(super) fn listed(query: &Query, project: &Project) -> Option<Section> {
     let worktrees = worktrees(query, project);
     let mut listed = section(
@@ -211,7 +209,6 @@ pub(super) fn listed(query: &Query, project: &Project) -> Option<Section> {
     listed
 }
 
-/// Why there's nothing to list: nothing matches, or the repository is bare and empty.
 fn nothing_listed(query: &Query) -> (SharedString, SharedString) {
     match query.text.trim() {
         "" => (
@@ -225,8 +222,8 @@ fn nothing_listed(query: &Query) -> (SharedString, SharedString) {
     }
 }
 
-/// The project's worktrees, the one this window shows first and then the newest change first. A
-/// deleted one stays where it was while it folds shut.
+/// Lists the one this window shows first, and then the newest change first. A deleted one stays
+/// where it was while it folds shut.
 fn worktrees<'a>(query: &Query<'a>, project: &'a Project) -> Vec<ListedWorktree<'a>> {
     let listed = project.repository.worktrees.iter().map(|it| (it, false));
     let leaving = query.leaving.iter().filter_map(|it| it.worktree(project));
@@ -247,8 +244,8 @@ fn worktrees<'a>(query: &Query<'a>, project: &'a Project) -> Vec<ListedWorktree<
     listed.collect()
 }
 
-/// The local branches no worktree has checked out, then the remote branches with no local branch
-/// of their name. A deleted branch stays where it was while it folds shut, and one a deleted
+/// Lists the local branches no worktree has checked out, then the remote branches with no local
+/// branch of their name. A deleted branch stays where it was while it folds shut, and one a deleted
 /// worktree leaves behind opens into the list.
 fn free_branches<'a>(
     query: &Query<'a>,
@@ -283,8 +280,8 @@ fn free_branches<'a>(
     (local.collect(), remote.collect())
 }
 
-/// Once the query names a branch the project doesn't have: one row starting it on the branch this
-/// window shows, unless its head is detached, and one starting it from the base branch.
+/// Empty unless the query names a branch the project doesn't have. One row starts it on the branch
+/// this window shows, unless its head is detached, and one from the base branch.
 fn create_rows(query: &Query, project: &Project) -> Vec<Item> {
     let name = query.text.trim();
     let repository = &project.repository;
@@ -327,8 +324,7 @@ fn create_rows(query: &Query, project: &Project) -> Vec<Item> {
     rows
 }
 
-/// A row adding a worktree at `folder` that checks out `checkout`, here or in a new window. A
-/// local branch's row also names the keys that delete the branch.
+/// A local branch's row also names the keys that delete the branch.
 fn add(
     entry: PaletteEntry,
     query: &Query,

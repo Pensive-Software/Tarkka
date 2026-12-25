@@ -53,7 +53,6 @@ struct Area {
     follow: bool,
 }
 
-/// Sent whenever the text changes.
 pub(crate) struct Changed;
 
 pub(crate) struct TextInput {
@@ -445,7 +444,6 @@ impl EntityInputHandler for TextInput {
     }
 }
 
-/// Lays out and paints the text, the selection and the cursor.
 struct TextElement {
     input: Entity<TextInput>,
 }

@@ -1,9 +1,8 @@
-//! The Languages category in Settings: for each group of languages a server analyzes, whether a
-//! server runs, which one when there's a choice, and each server's own options. Every project
-//! follows them, and can change them for itself.
+//! The Languages category in Settings, which chooses a server for each group of languages, and the
+//! server's own options.
 //!
-//! The settings are made from the servers the backend offers, once, before the settings file
-//! loads, so they live as long as the app.
+//! The settings are made from the servers the backend offers, once, before the settings file loads,
+//! so they live as long as the app.
 
 use std::collections::HashMap;
 
@@ -16,7 +15,6 @@ pub(crate) static CATEGORY: Category = Category::new(
     "Language servers, and the settings each one has",
 );
 
-/// The settings made for the backend's servers.
 struct LanguageSettings {
     groups: Vec<GroupSettings>,
     options: Vec<OptionSetting>,
@@ -28,19 +26,18 @@ struct GroupSettings {
     id: String,
     /// Whether a server analyzes the group.
     on: &'static Setting<bool>,
-    /// Which server does, when the group has more than one.
+    /// `None` when the group has only one server.
     server: Option<&'static Setting<String>>,
 }
 
-/// One of a server's options.
 struct OptionSetting {
     provider: String,
     key: String,
     setting: &'static Setting<String>,
 }
 
-/// Lists a page in Languages for each group of languages `providers` analyze. Declaring them
-/// again, as a mock does in a running app, keeps the ones already made.
+/// Lists a page for each group of languages. Declaring them again, as a mock does in a running app,
+/// keeps the ones already made.
 pub fn declare_settings(providers: &[ServerProvider], cx: &mut App) {
     if cx.has_global::<LanguageSettings>() {
         return;
@@ -134,8 +131,7 @@ pub fn declare_settings(providers: &[ServerProvider], cx: &mut App) {
     cx.set_global(made);
 }
 
-/// The setting for one of `provider`'s options: two to four choices side by side, or more in a
-/// select.
+/// Shows two to four choices side by side, or more in a select.
 fn option_setting(provider: &ServerProvider, option: &ServerOption) -> &'static Setting<String> {
     let choices: Vec<_> = option
         .choices
@@ -155,7 +151,6 @@ fn option_setting(provider: &ServerProvider, option: &ServerOption) -> &'static 
 }
 
 impl LanguageSettings {
-    /// The servers and options chosen in `scope`.
     fn choices(&self, scope: Scope, cx: &App) -> ServerChoices {
         let mut servers = HashMap::new();
         for group in &self.groups {
@@ -176,7 +171,7 @@ impl LanguageSettings {
     }
 }
 
-/// Chooses each open project's servers and their options from its settings, from now on.
+/// Applies the settings now, and whenever they change.
 pub fn follow_language_servers(projects: Entity<Projects>, cx: &mut App) {
     apply(&projects, cx);
     let following = projects.clone();
@@ -187,9 +182,8 @@ pub fn follow_language_servers(projects: Entity<Projects>, cx: &mut App) {
         .detach();
 }
 
-/// Chooses each open project's servers and their options from its settings now, as
-/// [`follow_language_servers`] does whenever they change. Call it where servers might start
-/// before that hears of settings just loaded.
+/// Applies the settings once, as [`follow_language_servers`] does whenever they change. Call it
+/// where servers might start before that hears of settings just loaded.
 pub fn apply(projects: &Entity<Projects>, cx: &mut App) {
     let Some(made) = cx.try_global::<LanguageSettings>() else {
         return;
@@ -203,17 +197,17 @@ pub fn apply(projects: &Entity<Projects>, cx: &mut App) {
     projects.update(cx, |projects, cx| projects.set_server_choices(chosen, cx));
 }
 
-/// `text` for as long as the app runs, which a setting made at runtime names itself with.
+/// A setting made at runtime needs its name for as long as the app runs.
 fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-/// `setting` for as long as the app runs, which [`Settings::declare`] needs.
+/// [`Settings::declare`] needs a setting for as long as the app runs.
 fn forever<T>(setting: T) -> &'static T {
     Box::leak(Box::new(setting))
 }
 
-/// What a project would read, for tests.
+/// Gives tests what a project would read.
 #[cfg(test)]
 fn choices_in(scope: Scope, cx: &App) -> ServerChoices {
     cx.global::<LanguageSettings>().choices(scope, cx)

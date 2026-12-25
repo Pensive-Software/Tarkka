@@ -16,7 +16,7 @@ fn aligned(ours: &str, merged: &str, theirs: &str) -> Vec<String> {
     shown(ours, &conflicts, &text, theirs)
 }
 
-/// [`aligned`], for a text whose `conflicts` can have been settled.
+/// Takes a text whose `conflicts` can have been settled, unlike [`aligned`].
 fn shown(ours: &str, conflicts: &Conflicts, text: &Rope, theirs: &str) -> Vec<String> {
     let files = Some([ours, theirs]);
     let sided = Sided::new(text, conflicts.unsettled(), conflicts.framed(), files, None);

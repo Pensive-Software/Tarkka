@@ -2,14 +2,13 @@ use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext};
 
 use super::*;
 
-/// An overlay in a window of its own.
 fn overlay(cx: &mut TestAppContext) -> (Entity<NoticeOverlay>, AnyWindowHandle) {
     cx.update(theme::init);
     let window = cx.add_window(NoticeOverlay::new);
     (window.root(cx).unwrap(), window.into())
 }
 
-/// Reports an error, which toasts until its time runs out, and returns the notices.
+/// Reports an error, which toasts until its time runs out.
 fn fetch_failed(cx: &mut TestAppContext) -> Entity<Notices> {
     let notices = cx.update(Notices::global);
     notices.update(cx, |notices, cx| {

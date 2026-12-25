@@ -5,7 +5,6 @@ use model::fixtures::{FakeConfig, TARKKA, TARKKA_ROOT};
 
 use super::*;
 
-/// The sample projects and the config files, kept in step as the app keeps them.
 fn synced(
     config: &Arc<FakeConfig>,
     cx: &mut TestAppContext,

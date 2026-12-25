@@ -16,7 +16,7 @@ pub enum Target {
         name: SharedString,
     },
     Branch(SharedString),
-    /// The stash with this sha.
+    /// By its sha.
     Stash(SharedString),
 }
 
@@ -24,15 +24,14 @@ pub enum Target {
 pub struct Deletion {
     pub project: ProjectId,
     pub target: Target,
-    /// The work deleting it discards, such as uncommitted files and unmerged commits, which its
-    /// trash's tooltip says while it asks. `None` when there's none.
+    /// Such as uncommitted files and unmerged commits. The trash's tooltip says so while it asks.
     pub loses: Option<SharedString>,
 }
 
 impl Deletion {
-    /// What the trash deletes on the row that does `action`, in the window that shows `shown`:
-    /// a linked worktree other than the one shown, a local branch other than the base, or a
-    /// stash. A branch has no trash until the commits its base lacks are counted.
+    /// `shown` is what the window shows. Only a linked worktree other than the one shown, a local
+    /// branch other than the base, or a stash can be deleted. A branch has no trash until the
+    /// commits its base lacks are counted.
     pub(super) fn of(
         projects: &Projects,
         shown: Option<(ProjectId, &Path)>,
@@ -91,7 +90,7 @@ impl Deletion {
         })
     }
 
-    /// Whether Git may discard what the row said it would, once the row has asked.
+    /// Lets Git discard only what the row said it would, once the row has asked.
     pub(super) fn loss(&self) -> Loss {
         match self.loses {
             Some(_) => Loss::Accept,
@@ -99,8 +98,7 @@ impl Deletion {
         }
     }
 
-    /// The Git work that deletes it, which runs once at a time. `None` for a stash, since the
-    /// Changes panel drops it.
+    /// Runs once at a time. `None` for a stash, since the Changes panel drops it.
     pub(super) fn operation(&self, projects: &Projects) -> Option<Operation> {
         Some(match &self.target {
             Target::Worktree { folder, .. } => Operation::RemoveWorktree {
@@ -114,7 +112,6 @@ impl Deletion {
         })
     }
 
-    /// Whether Git is deleting it now.
     pub(super) fn running(&self, projects: &Projects) -> bool {
         (self.operation(projects)).is_some_and(|operation| projects.running(&operation))
     }

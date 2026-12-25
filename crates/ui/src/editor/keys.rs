@@ -32,7 +32,7 @@ actions!(
 );
 
 pub(super) const CONTEXT: &str = "Editor";
-/// The find field's, which isn't inside the editor's, so the editor's keys don't reach the text.
+/// The find field isn't inside the editor's context, so the editor's keys don't reach the text.
 pub(super) const FIND_CONTEXT: &str = "EditorFind";
 
 pub(crate) fn bind_keys(cx: &mut App) {

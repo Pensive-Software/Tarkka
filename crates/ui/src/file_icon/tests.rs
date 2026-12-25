@@ -4,7 +4,6 @@ use model::fixtures;
 use super::*;
 use crate::test_support::init;
 
-/// The icon each file is drawn with.
 fn drawn(path: &'static str, cx: &mut TestAppContext) -> &'static str {
     let (_, cx) = cx.add_window_view(|_, cx| {
         let projects = cx.new(|_| fixtures::clean_projects());
@@ -44,8 +43,8 @@ impl Render for Shown {
     }
 }
 
-/// `components` names languages as the catalog in `language` does, with nothing but this to say
-/// when one of them changes a name.
+/// `components` names languages as the catalog in `language` does, and nothing else fails when one
+/// of them changes a name.
 #[gpui::test]
 fn each_language_with_an_icon_is_one_the_catalog_names(cx: &mut TestAppContext) {
     init(cx);

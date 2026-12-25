@@ -22,7 +22,6 @@ impl Subject {
         *self == Subject::Uncommitted
     }
 
-    /// Where its files are from, unless that's a pull request.
     pub fn source(&self) -> Option<Source> {
         match self {
             Subject::PullRequest { .. } => None,
@@ -39,7 +38,6 @@ impl Subject {
         }
     }
 
-    /// As a prompt names it.
     pub fn in_prompt(&self) -> String {
         match self {
             Subject::PullRequest { number, title } => format!("pull request #{number}, {title}"),

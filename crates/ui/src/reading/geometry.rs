@@ -1,5 +1,4 @@
-//! Where each row of the page is, for drawing only the rows on screen and stepping to any of
-//! them, drawn yet or not.
+//! Where each row of the page is, whether or not it's been drawn.
 
 use gpui::Pixels;
 
@@ -35,12 +34,11 @@ impl Geometry {
         self.0[row + 1]
     }
 
-    /// How tall the rows are together.
     pub fn height(&self) -> Pixels {
         self.0.last().copied().unwrap_or_default()
     }
 
-    /// The row at `y`, or the first or last when it's past them.
+    /// Takes the first or last row when `y` is past them.
     pub fn row_at(&self, y: Pixels) -> usize {
         let after = self.0.partition_point(|top| *top <= y);
         after.saturating_sub(1).min(self.rows().saturating_sub(1))

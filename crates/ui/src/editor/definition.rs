@@ -13,7 +13,6 @@ pub struct OpenDefinition(pub FileKey);
 
 impl EventEmitter<OpenDefinition> for Editor {}
 
-/// A definition in a file the editor is waiting to be given.
 pub(super) struct PendingDefinition {
     key: FileKey,
     offset: usize,
@@ -54,7 +53,6 @@ impl Editor {
         self.update_link(window.mouse_position(), &event.modifiers, cx);
     }
 
-    /// Moves the cursor to where the symbol at `offset` is defined, once the server says.
     pub(super) fn go_to_definition(
         &mut self,
         offset: usize,
@@ -75,7 +73,7 @@ impl Editor {
         }));
     }
 
-    /// Puts the cursor on `definition`, or asks for its file first.
+    /// Asks for its file first when another one shows.
     pub(crate) fn show_definition(
         &mut self,
         definition: Definition,
@@ -102,14 +100,14 @@ impl Editor {
         }
     }
 
-    /// Where the cursor starts in `key`'s file: on the definition it was opened for, if any.
+    /// On the definition the file was opened for, if any.
     pub(super) fn take_pending_definition(&mut self, key: &FileKey, cx: &App) -> Option<usize> {
         let pending = self.pending_definition.take()?;
         (pending.key == *key).then(|| self.clamped(pending.offset, cx))
     }
 
-    /// `offset` moved into the text and onto a character boundary, since the server's copy of
-    /// the file can differ from the one shown.
+    /// Moves `offset` into the text and onto a character boundary, since the server's copy of the
+    /// file can differ from the one shown.
     fn clamped(&self, offset: usize, cx: &App) -> usize {
         let mut selection = Selection::at(offset);
         if let Some(text) = self.text(cx) {

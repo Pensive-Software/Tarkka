@@ -23,7 +23,6 @@ fn newest(app: &App, worktree: &str) -> Commit {
     app.changes(worktree).commits[0].clone()
 }
 
-/// Picks `action` in the menu of the newest commit, `commit`.
 fn on_newest(window: &mut Window, commit: &Commit, action: &str) {
     window.pick_in_menu(&format!("commit:{}", commit.title), action);
 }

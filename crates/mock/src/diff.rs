@@ -2,9 +2,7 @@
 
 use image::{Rgba, RgbaImage};
 
-/// How a render differs from the one before it.
 pub struct Diff {
-    /// How many pixels differ.
     pub changed: usize,
     /// The smallest box around them, as `(x, y, width, height)` in the render's pixels.
     pub bounds: (u32, u32, u32, u32),
@@ -14,8 +12,7 @@ pub struct Diff {
 
 const MARK: Rgba<u8> = Rgba([255, 0, 255, 255]);
 
-/// What changed from `before` to `after`, or `None` when they're identical. Renders of different
-/// sizes count as changed everywhere.
+/// Renders of different sizes count as changed everywhere.
 pub fn diff(before: &RgbaImage, after: &RgbaImage) -> Option<Diff> {
     let mut image = RgbaImage::from_fn(after.width(), after.height(), |x, y| {
         let Rgba([r, g, b, _]) = *after.get_pixel(x, y);

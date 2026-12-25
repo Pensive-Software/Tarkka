@@ -22,7 +22,6 @@ pub struct Options {
 }
 
 impl Options {
-    /// Reads the options, or says what's wrong with them and how to write them.
     pub fn read() -> Result<Self, String> {
         let options = source::given()?;
         if let Some(id) = &options.mock

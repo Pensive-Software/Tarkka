@@ -20,7 +20,6 @@ const LABEL: Dp = dp(22.);
 /// How much further a nested row's label starts.
 const NESTED: Dp = dp(12.);
 
-/// One row of the list.
 pub struct NavItem {
     pub label: SharedString,
     /// Byte ranges of `label` that matched a search.
@@ -49,7 +48,6 @@ pub struct NavList {
     id: ElementId,
     items: Vec<NavItem>,
     selected: Option<usize>,
-    /// The row the highlight slides from, when the selection just changed.
     previous: Option<usize>,
     hovered: Option<usize>,
     on_select: Option<Callback<usize>>,

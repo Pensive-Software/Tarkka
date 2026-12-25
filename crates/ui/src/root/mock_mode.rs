@@ -75,7 +75,6 @@ impl Tarkka {
         self.open_mock(mock, component, window, cx);
     }
 
-    /// Opens the mock after the open one, or the one before it.
     fn step_mock(&mut self, forward: bool, cx: &mut Context<Self>) {
         if let Some(mode) = self.mocks.as_ref().filter(|mode| mode.shown.is_some()) {
             mode.browser
@@ -118,12 +117,10 @@ impl Tarkka {
         }
     }
 
-    /// Whether the window shows the mock browser or a mock opened from it.
     pub(super) fn in_mocks(&self) -> bool {
         self.mocks.is_some()
     }
 
-    /// What mock mode shows in place of the window's own screen.
     pub(super) fn mock_screen(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let mode = self.mocks.as_ref()?;
         let screen = mode.render(window, cx);
@@ -199,7 +196,6 @@ impl Tarkka {
         Some(button.into_any_element())
     }
 
-    /// `root` answering the keys that work from anywhere.
     pub(super) fn on_mock_keys(root: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         root.on_action(Self::from_window_root(
             cx,

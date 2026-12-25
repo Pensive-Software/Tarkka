@@ -1,5 +1,4 @@
-//! The pointer and the wheel over the text: what's under the pointer, clicks and drags that select,
-//! resting that starts the hover card, and scrolling sideways.
+//! The pointer and the wheel over the text.
 
 use gpui::{
     Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window,
@@ -10,7 +9,7 @@ use super::{Editor, hover::HOVER_DELAY};
 use crate::text_editing::{TextEditing, movement};
 
 impl Editor {
-    /// The text offset under `position`, from where lines were painted last frame.
+    /// Goes by where lines were painted last frame.
     pub(super) fn offset_at(&self, position: Point<Pixels>) -> Option<usize> {
         let layouts = self.layouts.borrow();
         let layout = layouts
@@ -89,7 +88,7 @@ impl Editor {
         self.hover_offset(offset, x, row, HOVER_DELAY, cx);
     }
 
-    /// The source character under `position`, from where lines were painted last frame.
+    /// Goes by where lines were painted last frame.
     pub(super) fn source_under(&self, position: Point<Pixels>) -> Option<usize> {
         let layouts = self.layouts.borrow();
         let layout = layouts
@@ -102,7 +101,8 @@ impl Editor {
         self.selecting = false;
     }
 
-    /// Scrolls the text sideways, unless it wraps. The wheel layer glides it up and down.
+    /// Scrolls sideways, which wrapped text never does. The wheel layer glides the text up and
+    /// down.
     pub(super) fn on_scroll(
         &mut self,
         event: &ScrollEvent,

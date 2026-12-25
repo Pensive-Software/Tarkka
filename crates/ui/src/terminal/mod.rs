@@ -28,8 +28,6 @@ pub(crate) struct TerminalView {
     focus_handle: FocusHandle,
     /// The part of a line a trackpad has scrolled that hasn't moved the screen yet.
     scrolled: f32,
-    /// Redraws it as the shell prints, marks it used once it has the focus, and takes Ctrl keys
-    /// before Tarkka's shortcuts under Shell first.
     _subscriptions: [Subscription; 3],
 }
 
@@ -164,8 +162,7 @@ fn header(icon: IconName, title: SharedString, cx: &App) -> Div {
         )
 }
 
-/// Scrolls `terminal` by the whole lines `event` adds to `scrolled`, the part of a line a
-/// trackpad has scrolled that hasn't moved the screen yet.
+/// Scrolls `terminal` by the whole lines `event` adds to `scrolled`, which keeps the rest.
 fn scroll(
     terminal: &Entity<Terminal>,
     scrolled: &mut f32,

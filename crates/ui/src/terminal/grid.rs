@@ -220,7 +220,6 @@ fn fitting(bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>) -> GridSize {
     }
 }
 
-/// How `cell`'s `len` bytes look.
 fn run(cell: &vt100::Cell, len: usize, font: &Font, colors: &ThemeColors) -> TextRun {
     let mut foreground = color(cell.fgcolor(), colors).unwrap_or(colors.text);
     let mut background = color(cell.bgcolor(), colors);

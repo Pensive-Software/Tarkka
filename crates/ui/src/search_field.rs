@@ -6,7 +6,6 @@ use theme::{ActiveTheme, IconSize, Typeset};
 
 use crate::text_input::TextInput;
 
-/// `input` in its outline, with `keys` at the end of it.
 pub(crate) fn search_field(
     input: &Entity<TextInput>,
     keys: Option<SharedString>,

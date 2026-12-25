@@ -64,7 +64,6 @@ fn settings(source: &str, cx: &App) -> (Settings, Vec<String>) {
     (settings, problems)
 }
 
-/// The file's text after `edits`, each a key and its new value or `None` to remove it.
 fn edited(source: &str, edits: &[(&'static str, Option<toml::Value>)], cx: &App) -> String {
     let (mut settings, _) = settings(source, cx);
     for (key, value) in edits {

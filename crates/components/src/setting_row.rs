@@ -10,7 +10,6 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{Callback, Icon, IconButton, IconName, Tag, callback, tooltip::text_tooltip};
 
-/// A link at the end of a row's note.
 struct Link {
     text: SharedString,
     tooltip: SharedString,
