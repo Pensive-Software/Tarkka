@@ -63,7 +63,7 @@ pub(crate) fn reopen(cli: &Runner<'_>, path: &Path) -> Result<()> {
     let only_side = put_back(cli, path)?;
     let gone = cli.dir().join(path).symlink_metadata().is_err();
     match only_side.filter(|_| gone) {
-        Some(stage) => check_out(cli, &["checkout-index", stage], path),
+        Some(side) => check_out(cli, &["checkout-index", stage(side)], path),
         None => Ok(()),
     }
 }
@@ -73,7 +73,7 @@ pub(crate) fn reopen(cli: &Runner<'_>, path: &Path) -> Result<()> {
 /// it no longer knows what was merged.
 pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
     match put_back(cli, path)? {
-        Some(stage) => check_out(cli, &["checkout-index", "--force", stage], path),
+        Some(side) => check_out(cli, &["checkout-index", "--force", stage(side)], path),
         None => check_out(cli, &["--literal-pathspecs", "checkout", "--merge"], path),
     }
 }
@@ -81,21 +81,24 @@ pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
 /// Settles the file as `side` has it, whatever is on disk.
 pub(crate) fn take(cli: &Runner<'_>, path: &Path, side: ConflictSide) -> Result<()> {
     let only_side = put_back(cli, path)?;
-    let stage = match side {
-        ConflictSide::Ours => "--stage=2",
-        ConflictSide::Base => "--stage=1",
-        ConflictSide::Theirs => "--stage=3",
-    };
-    if only_side.is_some_and(|only| only != stage) {
+    if only_side.is_some_and(|only| only != side) {
         return staging::delete(cli, path);
     }
-    check_out(cli, &["checkout-index", "--force", stage], path)?;
+    check_out(cli, &["checkout-index", "--force", stage(side)], path)?;
     staging::set_staged(cli, &[path.to_path_buf()], true)
 }
 
-/// Returns the stage left alone when a side deleted the file, as an argument. Git keeps the entries
-/// of a settled file past the commit, where they no longer are a conflict.
-fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<&'static str>> {
+fn stage(side: ConflictSide) -> &'static str {
+    match side {
+        ConflictSide::Base => "--stage=1",
+        ConflictSide::Ours => "--stage=2",
+        ConflictSide::Theirs => "--stage=3",
+    }
+}
+
+/// Returns the side that still has the file when the other deleted it. Git keeps the entries of a
+/// settled file past the commit, where they no longer are a conflict.
+fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<ConflictSide>> {
     let which = match merge::in_progress(cli) {
         Some(_) => LEFT_AND_SETTLED,
         None => &["--unmerged"],
@@ -108,8 +111,8 @@ fn put_back(cli: &Runner<'_>, path: &Path) -> Result<Option<&'static str>> {
     let sides: Vec<_> = parse::conflicts(&kept).map(|it| it.side).collect();
     let has = [ConflictSide::Ours, ConflictSide::Theirs].map(|side| sides.contains(&side));
     Ok(match has {
-        [true, false] => Some("--stage=2"),
-        [false, true] => Some("--stage=3"),
+        [true, false] => Some(ConflictSide::Ours),
+        [false, true] => Some(ConflictSide::Theirs),
         _ => None,
     })
 }
