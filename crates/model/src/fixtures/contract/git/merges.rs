@@ -88,6 +88,7 @@ pub fn a_merge_that_stops(
     let paths = |files: &[&Incoming]| files.iter().map(|it| it.path.clone()).collect::<Vec<_>>();
     assert_eq!(merging.conflicted, paths(&conflicted));
     assert_eq!(stopped.uncommitted.len(), files.len() + 1);
+    assert!(!stopped.file(&own[0]).unwrap().merged_in);
     for file in files {
         let path = file.path.display();
         let listed = stopped.file(&file.path).unwrap();
@@ -96,6 +97,7 @@ pub fn a_merge_that_stops(
             file.conflicted,
             "{path}"
         );
+        assert_eq!(listed.merged_in, !file.conflicted, "{path}");
         let on_disk = backend.read_file(worktree, &file.path).unwrap();
         assert_eq!(on_disk, file.merged, "{path}");
         let sides = backend.conflict_sides(worktree, Trusted, &file.path);
@@ -150,6 +152,7 @@ pub fn a_merge_that_stops(
             assert_eq!(backend.read_file(worktree, &file.path).unwrap(), *has);
             let taken = changes(backend, worktree);
             assert_eq!(taken.conflicted_count(), left - 1);
+            assert!(!taken.file(&file.path).is_some_and(|it| it.merged_in));
             let unstaged = |file: &FileChange| file.staging() != Staging::Staged;
             assert!(!taken.file(&file.path).is_some_and(unstaged));
         }

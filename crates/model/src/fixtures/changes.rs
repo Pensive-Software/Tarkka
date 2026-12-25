@@ -793,13 +793,11 @@ fn file(
         Staging::Unstaged => (None, Some(unstaged)),
     };
     FileChange {
-        path: path.into(),
-        renamed_from: None,
         index,
         worktree,
         added,
         removed,
-        symbols: Vec::new(),
+        ..FileChange::at(path.into())
     }
 }
 

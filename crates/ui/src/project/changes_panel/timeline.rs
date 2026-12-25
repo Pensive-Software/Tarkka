@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
-    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line,
+    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
@@ -20,7 +20,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, file_rows},
+    files::{FileRow, PART_OF_MERGE, file_rows},
     menu::ChangesMenu,
 };
 use crate::{
@@ -289,6 +289,13 @@ impl ChangesPanel {
         } else {
             ring
         };
+        let held = changes.is_held_by_merge();
+        let ring = div()
+            .id("stage-all-held")
+            .when(held, |ring| {
+                ring.tooltip(text_tooltip(PART_OF_MERGE.into()))
+            })
+            .child(ring.locked(held));
         let ring = self
             .with_notice(Control::StageAll, ring, cx)
             .into_any_element();

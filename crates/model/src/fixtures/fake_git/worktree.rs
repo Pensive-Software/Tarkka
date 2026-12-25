@@ -161,11 +161,24 @@ impl FakeWorktree {
             .map(|file| {
                 let old = read(&self.head, old_path(&file));
                 let new = read(&self.disk, &file.path);
-                self.counted(file, &old, &new)
+                let merged_in = self.merged_in(&file.path);
+                let file = self.counted(file, &old, &new);
+                FileChange { merged_in, ..file }
             })
             .collect();
         files.sort_by(|a, b| git_order(&a.path).cmp(git_order(&b.path)));
         files
+    }
+
+    /// Whether the merge left to finish brought in the file at `path` without a conflict.
+    fn merged_in(&self, path: &Path) -> bool {
+        let Some(InProgress::Merge(merging)) = &self.in_progress else {
+            return false;
+        };
+        let incoming = self.incoming.as_ref();
+        incoming
+            .filter(|(from, _)| *from == merging.from)
+            .is_some_and(|(_, files)| files.iter().any(|it| it.path == path && !it.conflicted))
     }
 
     /// `file` with the line counts and symbols a sample gives its versions, or else its lines

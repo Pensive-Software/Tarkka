@@ -22,6 +22,9 @@ use crate::{
     view_callback, view_callback_with,
 };
 
+/// Why a file stays staged.
+pub(crate) const PART_OF_MERGE: &str = "Part of the merge";
+
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
@@ -93,16 +96,17 @@ pub(super) fn file_rows(
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
     /// that still has markers opens to be resolved instead, and so does one a merge stopped on,
-    /// settled or not.
+    /// settled or not. One the merge holds stays staged.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if changes.merge_stopped_on(path) {
             return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
         }
-        let Some(staging) = changes.file(path).map(FileChange::staging) else {
+        let Some(file) = changes.file(path).filter(|file| !file.is_held_by_merge()) else {
             return;
         };
-        self.set_staged(path.to_path_buf(), staging != Staging::Staged, cx);
+        let staged = file.staging() != Staging::Staged;
+        self.set_staged(path.to_path_buf(), staged, cx);
     }
 
     fn set_staged(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
@@ -240,6 +244,7 @@ impl ChangesPanel {
         };
         let ring =
             StatusRing::new(element_id("ring", &key), fill).color(status_color(file.status()));
+        let ring = ring.locked(file.is_held_by_merge());
         let ring = if key.source == Source::Uncommitted {
             let path = key.path.clone();
             ring.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
@@ -290,6 +295,7 @@ impl ChangesPanel {
             let copy = shortcut(&CopyPath, cx);
             row.below(
                 Tooltip::new(path_label(file, cx))
+                    .when(file.is_held_by_merge(), |it| it.detail(PART_OF_MERGE))
                     .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
             )
         }

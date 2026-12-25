@@ -375,6 +375,29 @@ fn no_ring_stages_or_unstages_a_file_the_merge_stopped_on(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn a_file_the_merge_brought_in_stays_staged(cx: &mut TestAppContext) {
+    let (app, mut window) = merging(cx);
+    let staging = |file: &str| {
+        let changes = app.changes(DOTFILES_ROOT);
+        changes.file(Path::new(file)).unwrap().staging()
+    };
+    let (brought_in, own) = ("Brewfile", ".zshrc");
+    click_ring(&mut window, brought_in);
+    assert_eq!(staging(brought_in), Staging::Staged);
+    window.click("row:Brewfile");
+    window.type_text("s");
+    assert_eq!(staging(brought_in), Staging::Staged);
+
+    settle_all(&mut window);
+    window.press(Key::Dismiss);
+    window.click("ring:stage-all");
+    assert_eq!([staging(brought_in), staging(own)], [Staging::Staged; 2]);
+    window.click("ring:stage-all");
+    assert_eq!(staging(brought_in), Staging::Staged);
+    assert_eq!(staging(own), Staging::Unstaged);
+}
+
+#[gpui::test]
 fn a_file_whose_save_failed_settles_when_its_shown_again(cx: &mut TestAppContext) {
     let (mut app, mut window) = resolving(".tmux.conf", cx);
     app.user_settings("editor.save = \"manual\"\n");

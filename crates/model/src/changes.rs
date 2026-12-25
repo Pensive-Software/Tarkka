@@ -64,11 +64,13 @@ pub struct FileChange {
     pub added: usize,
     pub removed: usize,
     pub symbols: Vec<Symbol>,
+    /// Whether the merge left to finish brought it in without a conflict.
+    pub merged_in: bool,
 }
 
 impl FileChange {
     /// A file at `path` with nothing changed yet.
-    pub(crate) fn at(path: PathBuf) -> Self {
+    pub fn at(path: PathBuf) -> Self {
         Self {
             path,
             renamed_from: None,
@@ -77,6 +79,7 @@ impl FileChange {
             added: 0,
             removed: 0,
             symbols: Vec::new(),
+            merged_in: false,
         }
     }
 
@@ -119,6 +122,12 @@ impl FileChange {
             (Some(_), Some(_)) => Staging::Partly,
             (None, _) => Staging::Unstaged,
         }
+    }
+
+    /// Whether the merge commit takes all of it as the merge has it. Unstaged, the commit would
+    /// still join the two branches, but without what the other one did to this file.
+    pub fn is_held_by_merge(&self) -> bool {
+        self.merged_in && self.staging() == Staging::Staged
     }
 
     /// Moves the whole change into the index, or all of it back out. Either resolves a conflict,
@@ -323,6 +332,13 @@ impl Changes {
     pub fn merge_stopped_on(&self, path: &Path) -> bool {
         let merging = self.merging();
         merging.is_some_and(|merging| merging.conflicted.iter().any(|it| it == path))
+    }
+
+    /// Whether every file is staged and belongs to the merge left to finish, so none of them can be
+    /// unstaged.
+    pub fn is_held_by_merge(&self) -> bool {
+        let held = |file: &FileChange| file.merged_in || self.merge_stopped_on(&file.path);
+        self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
     }
 
     /// The rebase left to finish, if that's what's in progress.

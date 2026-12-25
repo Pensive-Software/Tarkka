@@ -67,15 +67,7 @@ impl ShownWorktree {
             return Some(change.clone());
         }
         let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
-        (key.source == Source::Uncommitted && listed).then(|| FileChange {
-            path: key.path.clone(),
-            renamed_from: None,
-            index: None,
-            worktree: None,
-            added: 0,
-            removed: 0,
-            symbols: Vec::new(),
-        })
+        (key.source == Source::Uncommitted && listed).then(|| FileChange::at(key.path.clone()))
     }
 
     /// Whether the repository is trusted, so it may be changed. Otherwise the window asks for

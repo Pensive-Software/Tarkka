@@ -43,8 +43,15 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     Status::VARIANTS,
                     |fill, status| ring(status, fill, 14.),
                 )
+                .section(
+                    "Locked",
+                    [("Has to stay staged", {
+                        let locked = StatusRing::new("ring", RingFill::Full).locked(true);
+                        locked.color(Status::Added.color()).into_any_element()
+                    })],
+                )
                 .into_any_element()
         })
-        .size(640., 420.),
+        .size(640., 520.),
     ]
 }
