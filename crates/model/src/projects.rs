@@ -242,6 +242,8 @@ pub struct WorktreeState {
     /// None until a read starts.
     changes: Option<Load<Arc<Changes>>>,
     reads: Generation<ChangesRead>,
+    /// How many writes to Git's index the changes show that Git hasn't made yet.
+    unwritten: usize,
     /// How many of the base's commits the changes are read with.
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,

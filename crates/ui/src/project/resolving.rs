@@ -1,7 +1,7 @@
 //! Opens the conflict screen over the project while a merge is left to finish, and takes it away:
 //! when the user goes back, when something else is asked to show, and when the merge ends.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{Context, Entity, Focusable, Subscription, Window, prelude::*};
 
@@ -23,13 +23,6 @@ impl ProjectView {
     pub(crate) fn conflict_screen(&self) -> Option<&Entity<ConflictScreen>> {
         let resolving = self.resolving.as_ref()?;
         resolving.open.then_some(&resolving.screen)
-    }
-
-    /// Whether the merge left to finish stopped on the file at `path`.
-    pub(super) fn merge_stopped_on(&self, path: &Path, cx: &Context<Self>) -> bool {
-        let changes = self.worktree.changes(cx);
-        let merging = changes.merging();
-        merging.is_some_and(|merging| merging.conflicted.iter().any(|it| it == path))
     }
 
     /// Shows the conflicts of the merge left to finish in place of the project, at the file at

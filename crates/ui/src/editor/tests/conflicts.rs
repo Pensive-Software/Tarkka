@@ -6,7 +6,7 @@ use model::{
 };
 
 use super::*;
-use crate::editor::keys::Undo;
+use crate::editor::keys::{Redo, Undo};
 
 fn conflict_count(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> usize {
     editor.read_with(cx, |editor, _| editor.conflict_count())
@@ -49,6 +49,17 @@ async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), conflicted);
     assert_eq!(conflict_count(&editor, cx), 2);
+    let answers = |cx: &mut VisualTestContext| {
+        let sides = [ConflictSide::Ours, ConflictSide::Theirs];
+        editor.read_with(cx, |editor, _| sides.map(|side| editor.has_answer(1, side)))
+    };
+    // It takes back the answer that settled it, and leaves the one before.
+    assert_eq!(answers(cx), [false, true]);
+
+    editor.update_in(cx, |editor, window, cx| editor.redo(&Redo, window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), settled);
+    assert_eq!(answers(cx), [true, true]);
 }
 
 #[gpui::test]

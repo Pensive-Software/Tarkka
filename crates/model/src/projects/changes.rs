@@ -30,7 +30,8 @@ impl WorktreeState {
     }
 
     fn finish_read(&mut self, ticket: Ticket<ChangesRead>, read: Load<Changes>) -> bool {
-        let replaced = self.reads.current() != ticket;
+        // One that finds the index before a write that shows already is replaced by the read after it.
+        let replaced = self.reads.current() != ticket || self.unwritten > 0;
         let failed_again =
             matches!(read, Load::Failed(_)) && matches!(self.changes, Some(Load::Ready(_)));
         if replaced || failed_again {

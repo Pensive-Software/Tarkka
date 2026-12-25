@@ -128,10 +128,11 @@ impl Editor {
         self.panes.shows()
     }
 
-    /// Shows a conflicted file in the three panes whatever the layout setting says, and keeps
-    /// `room` under its last line for what's over it.
-    pub fn always_panes(mut self, room: Dp) -> Self {
-        self.always_panes = true;
+    /// Shows a conflicted file as the conflict screen does: in the three panes whatever the layout
+    /// setting says, with its answers there to take back once it's settled, and `room` under its
+    /// last line for what's over it.
+    pub fn on_conflict_screen(mut self, room: Dp) -> Self {
+        self.on_conflict_screen = true;
         self.room_below = room;
         self
     }
@@ -142,13 +143,13 @@ impl Editor {
         self.reveal_cursor(cx);
     }
 
-    /// Whether the three panes should show: the file is conflicted, its sides are read, the
-    /// setting or [`Self::always_panes`] asks for panes, and there's room for them.
+    /// Whether the three panes should show: the file has conflicts, settled or not, its sides are
+    /// read, the setting or [`Self::on_conflict_screen`] asks for panes, and there's room.
     pub(super) fn wants_panes(&self, cx: &App) -> bool {
-        self.conflicts.conflicted()
+        self.conflicts.has_any()
             && self.editable(cx)
             && self.panes.can_show()
-            && (self.always_panes
+            && (self.on_conflict_screen
                 || CONFLICT_LAYOUT.get_in(self.scope, cx) == ConflictLayout::Panes)
     }
 

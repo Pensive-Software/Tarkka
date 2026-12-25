@@ -1,5 +1,5 @@
-//! The answers one conflict got, and where it is in the text while edits move it, until the file
-//! is marked resolved.
+//! The answers one conflict got, and where it is in the text while edits move it, for as long as
+//! they can be taken back.
 
 use std::ops::Range;
 
@@ -13,6 +13,17 @@ pub(crate) struct Given {
     /// In the order they were given, one for each side at most.
     pub(super) answers: Vec<(ConflictSide, Answer)>,
     pub(super) settled: Option<Settled>,
+    /// What an undo took it back from, for a redo.
+    undone: Option<Undone>,
+}
+
+/// A settled conflict whose settling was undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Undone {
+    answers: Vec<(ConflictSide, Answer)>,
+    settled: Settled,
+    /// The bytes it covered.
+    bytes: Range<usize>,
 }
 
 /// What's kept of a conflict whose sides both have their answer.
@@ -25,6 +36,20 @@ pub(crate) struct Settled {
 }
 
 impl Given {
+    /// A conflict that covers `bytes`, with `answers`. `settled` once it has both.
+    pub(super) fn new(
+        bytes: Range<usize>,
+        answers: Vec<(ConflictSide, Answer)>,
+        settled: Option<Settled>,
+    ) -> Self {
+        Self {
+            bytes,
+            answers,
+            settled,
+            undone: None,
+        }
+    }
+
     pub(super) fn answer(&self, side: ConflictSide) -> Option<Answer> {
         let mut answers = self.answers.iter();
         answers.find(|(of, _)| *of == side).map(|(_, it)| *it)
@@ -71,6 +96,32 @@ impl Given {
             settled.second = moved(settled.second);
         }
         self.bytes.end = moved(end);
+        true
+    }
+
+    /// Follows an edit that puts the conflict back as Git left it, as an undo does, which takes back
+    /// the answer that settled it. Or one that settles it again after that, as a redo does. False
+    /// for any other.
+    pub(super) fn undo_or_redo(&mut self, old: &Range<usize>, new: &Range<usize>) -> bool {
+        if *old != self.bytes {
+            return false;
+        }
+        let undoes = |settled: &mut Settled| settled.original.len() == new.len();
+        if let Some(settled) = self.settled.take_if(undoes) {
+            let answers = self.answers.clone();
+            self.answers.truncate(1);
+            self.undone = Some(Undone {
+                answers,
+                settled,
+                bytes: old.clone(),
+            });
+        } else if let Some(undone) = self.undone.take_if(|undone| undone.bytes == *new) {
+            self.answers = undone.answers;
+            self.settled = Some(undone.settled);
+        } else {
+            return false;
+        }
+        self.bytes = new.clone();
         true
     }
 
