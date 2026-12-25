@@ -1,12 +1,12 @@
 //! The Changes panel's mocks, drawn without the window around it, and what they do to it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    FileKey, Notice, Operation, Origin, ProjectId, Projects, Source,
-    fixtures::{self, CONFLICTED_SAMPLE, HARBOR, TARKKA},
+    FileKey, GitBackend as _, Notice, Operation, Origin, ProjectId, Projects, Source, Trust,
+    fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
 use theme::{Dp, dp};
@@ -236,6 +236,19 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         mock("merge_settled", |window, cx| {
             let settled = fixtures::merge_settled_projects(cx);
             panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
+        }),
+        // The pointer on a file that work-setup brought in, over one of the user's own, staged.
+        mock("part_of_the_merge", |window, cx| {
+            let stage = |git: &FakeGit, root: &Path| {
+                let own = [".zshrc".into()];
+                git.set_staged(root, Trust::Trusted, &own, true)
+                    .expect("it's changed there")
+            };
+            let merging = fixtures::merging_projects_after(stage, cx);
+            let point = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.show_path(6, cx)
+            };
+            panel(merging, DOTFILES, PANEL, point, window, cx)
         }),
         // The ring that stages everything pressed, with conflict markers left in two files.
         mock("conflicted_files_skipped", |window, cx| {

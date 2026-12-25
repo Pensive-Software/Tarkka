@@ -54,6 +54,7 @@ impl Projects {
 
     /// [`Self::set_staged`] for every uncommitted file but the ones a merge stopped on, whose
     /// conflicts are settled one by one. Returns those still conflicted with the ones left alone.
+    /// Unstaging leaves out what the merge brought in too, which its commit needs.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
@@ -63,8 +64,10 @@ impl Projects {
         let Some(changes) = self.changes(worktree, cx) else {
             return Task::ready(Vec::new());
         };
-        let (stopped_on, others): (Vec<_>, Vec<_>) =
-            (changes.uncommitted.iter()).partition(|file| changes.merge_stopped_on(&file.path));
+        let files = changes.uncommitted.iter();
+        let (stopped_on, others): (Vec<_>, Vec<_>) = files
+            .filter(|file| staged || !file.merged_in)
+            .partition(|file| changes.merge_stopped_on(&file.path));
         let others = others.iter().map(|file| file.path.clone()).collect();
         let conflicted = stopped_on
             .iter()

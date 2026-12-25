@@ -51,7 +51,7 @@ pub(crate) use mocks::mocks;
 
 actions!(project, [CopyPath, CommitStaged, FilterFiles, Disarm]);
 
-pub(crate) use changes_panel::{DiscardVerb, StashVerb, merge_commits};
+pub(crate) use changes_panel::{DiscardVerb, PART_OF_MERGE, StashVerb, merge_commits};
 pub(crate) use trust_wanted::TrustWanted;
 
 const CONTEXT: &str = "ProjectView";

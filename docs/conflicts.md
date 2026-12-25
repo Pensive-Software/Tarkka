@@ -33,6 +33,8 @@ That record outlives the merge commit, so it only means something while a merge 
 
 No ring in Changes stages or unstages a file the merge stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
 
+A file the merge brought in without a conflict stays staged too, with a faded ring that says it's part of the merge. Unstaged, the merge commit would leave out what the other branch did to it, and Git would still count that branch as merged. Edits made to it since can be staged. `FileChange::merged_in` marks these files. Git doesn't record them, so `merge::brought_in` works them out from what each branch changed since the two split. One it can't tell keeps a ring that works.
+
 ### Files with no answer to take back
 
 Tarkka only keeps answers while it runs, and other programs settle files too. Start over covers what's left: it puts the file back the way the merge left it, whatever became of it since. It doesn't ask first, because Cmd Z brings back what the file had, settled again if it was.

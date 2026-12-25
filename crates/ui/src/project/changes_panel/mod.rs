@@ -31,7 +31,9 @@ use gpui::{
 use model::{Claim, FileKey, InProgress, Load};
 use theme::ActiveTheme;
 
-pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
+pub(crate) use self::{
+    amend::Rewrite, discarded::DiscardVerb, files::PART_OF_MERGE, stash::StashVerb,
+};
 use self::{menu::ChangesMenu, timeline::Timeline};
 use super::{Control, FileLayout, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{

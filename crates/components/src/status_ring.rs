@@ -20,6 +20,7 @@ pub struct StatusRing {
     fill: RingFill,
     color: ColorRole,
     size: Dp,
+    locked: bool,
     on_click: Option<Callback<()>>,
 }
 
@@ -31,6 +32,7 @@ impl StatusRing {
             fill,
             color: |colors| colors.text_muted,
             size: dp(10.),
+            locked: false,
             on_click: None,
         }
     }
@@ -46,6 +48,12 @@ impl StatusRing {
         self
     }
 
+    /// Fades a full one and takes no clicks, for what has to stay staged.
+    pub fn locked(mut self, locked: bool) -> Self {
+        self.locked = locked;
+        self
+    }
+
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(callback(handler));
         self
@@ -54,6 +62,7 @@ impl StatusRing {
 
 impl RenderOnce for StatusRing {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let on_click = self.on_click.filter(|_| !self.locked);
         let color = (self.color)(&cx.theme().colors);
         let stroke = dp(2.);
         let inner = self.size - stroke * 2.;
@@ -64,16 +73,19 @@ impl RenderOnce for StatusRing {
             .flex_none()
             .size(self.size)
             .rounded_full()
-            .border(stroke)
-            .border_color(color)
+            // See-through, the stroke would show over the fill.
+            .map(|ring| match self.locked {
+                true => ring.opacity(0.5),
+                false => ring.border(stroke).border_color(color),
+            })
             .when(self.fill == RingFill::Full, |ring| ring.bg(color))
             .when(self.fill == RingFill::Half, |ring| {
                 // As tall as the ring's inside, since a height of its own rounds separately and
                 // can fall a pixel short of the stroke.
                 ring.child(div().w(inner / 2.).h_full().rounded_l(inner / 2.).bg(color))
             })
-            .when(self.on_click.is_some(), |ring| ring.cursor_pointer())
-            .on_click_callback(self.on_click)
+            .when(on_click.is_some(), |ring| ring.cursor_pointer())
+            .on_click_callback(on_click)
     }
 }
 

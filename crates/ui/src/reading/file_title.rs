@@ -10,7 +10,7 @@ use model::{FileStatus, Staging};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ReadingEvent, ReadingView, StageFile, lines::Body, measure::header_height};
-use crate::{shortcut::shortcut, view_callback};
+use crate::{project::PART_OF_MERGE, shortcut::shortcut, view_callback};
 
 impl ReadingView {
     /// Whether staging `file` is up to this page. One with conflicts is staged by resolving them.
@@ -154,6 +154,7 @@ impl ReadingView {
             Staging::Unstaged => None,
         };
         let whole = change.staging() == Staging::Staged;
+        let held = change.is_held_by_merge();
         let unstage = view_callback(cx, toggle);
         let staged = staged.filter(|_| !tight).map(|label| {
             let colors = &cx.theme().colors;
@@ -175,7 +176,10 @@ impl ReadingView {
                         .into_any_element(),
                 })
                 .children((!narrow).then(|| SharedString::from(label)))
-                .when(whole, |staged| {
+                .when(held, |staged| {
+                    staged.tooltip(text_tooltip(PART_OF_MERGE.into()))
+                })
+                .when(whole && !held, |staged| {
                     staged
                         .cursor_pointer()
                         .tooltip(text_tooltip("Unstage".into()))
