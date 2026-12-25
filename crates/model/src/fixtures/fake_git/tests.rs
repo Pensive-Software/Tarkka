@@ -44,7 +44,7 @@ fn keeps_the_contract_for_a_merge_commit() {
 
 #[test]
 fn keeps_the_table_of_states() {
-    contract::git::states(&mut |state, check| {
+    contract::git::states(&|state, check| {
         let (git, worktree) = FakeGit::in_state(state);
         check(&git, &worktree);
     });
