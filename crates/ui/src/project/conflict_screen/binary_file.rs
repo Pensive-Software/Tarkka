@@ -17,7 +17,8 @@ pub(super) struct BinaryFile {
     theirs: Option<Preview>,
     on_disk: Option<Preview>,
     holds: Holds,
-    /// The file someone put there themselves, before an answer went over it.
+    /// What was on disk before an answer went over it, when neither side has it: someone's own, or
+    /// text Git merged.
     replaced: Option<Version>,
     /// Reads it again after something changed in the worktree.
     pub following: Option<Task<()>>,
@@ -87,6 +88,11 @@ impl BinaryFile {
         self.holds == Holds::Own
     }
 
+    /// Whether what's on disk is in neither side, so an answer over it has to keep it.
+    fn is_only_on_disk(&self) -> bool {
+        matches!(self.holds, Holds::Own | Holds::Markers)
+    }
+
     pub fn is_missing(&self) -> bool {
         self.holds == Holds::Nothing
     }
@@ -104,16 +110,16 @@ impl BinaryFile {
 
     /// What goes back on disk when its answer is taken back.
     fn before(&self) -> Version {
-        match (&self.replaced, self.holds) {
-            (Some(own), _) => own.clone(),
-            (None, Holds::Own) => self.conflict.on_disk.clone(),
-            (None, _) => self.conflict.as_merged().clone(),
+        match &self.replaced {
+            Some(replaced) => replaced.clone(),
+            None if self.is_only_on_disk() => self.conflict.on_disk.clone(),
+            None => self.conflict.as_merged().clone(),
         }
     }
 
     /// Has the file as `side` does.
     fn take(&mut self, side: ConflictSide, cx: &mut App) {
-        if self.is_own() {
+        if self.is_only_on_disk() {
             self.replaced = Some(self.conflict.on_disk.clone());
         }
         let shows = self.side(side).cloned();
@@ -130,7 +136,7 @@ impl BinaryFile {
             cx.defer(move |cx| cx.drop_image(picture.image, None));
         }
         self.holds = Holds::of(&self.conflict);
-        if self.is_own() {
+        if self.is_only_on_disk() {
             self.replaced = None;
         }
     }
@@ -226,3 +232,6 @@ impl ConflictScreen {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

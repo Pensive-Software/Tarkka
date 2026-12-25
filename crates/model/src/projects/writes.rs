@@ -252,7 +252,8 @@ impl Projects {
         write: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.update_worktree(worktree, cx, |state, cx| {
+        let state = self.worktree(worktree, cx);
+        let shown = state.update(cx, |state, cx| {
             let shown = state.show(show);
             if shown {
                 cx.notify();
@@ -262,6 +263,8 @@ impl Projects {
         if !shown {
             return;
         }
+        // Deleting the worktree drops its state, and one added there since counts its own writes.
+        let state = state.downgrade();
         let (worktree, failure) = (worktree.to_path_buf(), failure.into());
         self.writes.push(
             async move |this, cx| {
@@ -273,7 +276,7 @@ impl Projects {
                 // The backend reports a write Git refused. The read shows what Git has either way.
                 write.await.ok();
                 let read = this.update(cx, |this, cx| {
-                    this.update_worktree(&worktree, cx, |state, _| state.unwritten -= 1);
+                    state.update(cx, |state, _| state.unwritten -= 1).ok();
                     this.read_changes(worktree, cx)
                 });
                 if let Ok(read) = read {
