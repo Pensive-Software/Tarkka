@@ -230,7 +230,8 @@ impl PaneView {
 
     /// `None` while the panes don't show. Ours is named by where it comes from, since Git only ever
     /// calls it HEAD, and theirs as the marker lines say, or as they would. Those of a conflict
-    /// that was started over only say `theirs`.
+    /// that was started over only say `theirs`, and a stash's say the same for every stash, so the
+    /// place it was given goes before them.
     pub(super) fn names(&self) -> Option<[String; 2]> {
         self.aligned.as_ref().map(|_| self.called())
     }
@@ -239,11 +240,13 @@ impl PaneView {
     pub(super) fn called(&self) -> [String; 2] {
         let [ours, theirs] = self.names.clone();
         let place = |side| self.place(side).map(SharedString::to_string);
-        let theirs = Some(theirs).filter(|theirs| !["", "theirs"].contains(&theirs.as_str()));
-        [
-            place(ConflictSide::Ours).unwrap_or(ours),
-            theirs.or(place(ConflictSide::Theirs)).unwrap_or_default(),
-        ]
+        let given = place(ConflictSide::Theirs);
+        let theirs = match theirs.as_str() {
+            "" | "theirs" => given.unwrap_or_default(),
+            "Stashed changes" => given.unwrap_or(theirs),
+            _ => theirs,
+        };
+        [place(ConflictSide::Ours).unwrap_or(ours), theirs]
     }
 
     /// Returns what ours and theirs show beside the row too.
