@@ -22,7 +22,7 @@ use crate::{
 pub(super) struct Round {
     /// The commit the rebase stopped on. `None` in a merge.
     pub commit: Option<Replayed>,
-    /// Every file it stopped on, settled or not, in Git's order.
+    /// Every file it stopped on, settled or not. They're in [`model::list_order`].
     pub files: Vec<ConflictFile>,
     pub shown: usize,
     /// The folders opened or closed by hand in the list of files.
