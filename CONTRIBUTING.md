@@ -2,7 +2,7 @@
 
 ## Setting up your machine
 
-You need Rust, a few system libraries and Git 2.36 or newer. On Debian or Ubuntu, `script/bootstrap` does steps 1 and 2 for you.
+You need Rust, a few system libraries and Git 2.37 or newer. On Debian or Ubuntu, `script/bootstrap` does steps 1 and 2 for you.
 
 ### 1. Install Rust
 
