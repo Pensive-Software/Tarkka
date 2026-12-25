@@ -123,7 +123,7 @@ async fn a_settled_file_shows_as_conflicted_again_at_once_and_once_git_has_it(
     assert!(settled.iter().all(|(listed, _)| listed != path));
 
     let shown = projects.update(cx, |projects, cx| {
-        projects.reopen_conflict(&root, path, cx);
+        projects.reopen_conflict(&root, path, None, cx);
         listed(projects, cx)
     });
     assert!(shown.contains(&(path.to_path_buf(), FileStatus::Conflicted)));
@@ -148,7 +148,7 @@ async fn a_read_between_two_writes_cant_show_what_the_second_undoes(cx: &mut Tes
     };
     projects.update(cx, |projects, cx| {
         projects.mark_resolved(&root, path, cx);
-        projects.reopen_conflict(&root, path, cx);
+        projects.reopen_conflict(&root, path, None, cx);
     });
     let settled = Rc::new(Cell::new(false));
     let _shown = cx.update(|cx| {

@@ -55,8 +55,9 @@ pub trait GitBackend: Send + Sync + Debug {
     /// is left or settled. Fails when it had none.
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides>;
 
-    /// Makes the file at `path` conflicted again after it was settled, and leaves its text on
-    /// disk. Fails when it had no conflict, or Git no longer keeps its sides.
+    /// Makes the file at `path` conflicted again if it was settled, and leaves its text on disk.
+    /// One that a side deleted, and that's gone from the disk, comes back as the other side has
+    /// it. Fails when it had no conflict, or Git no longer keeps its sides.
     fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.

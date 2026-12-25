@@ -21,7 +21,8 @@ impl ConflictScreen {
     fn answer(&self, conflict: usize, side: ConflictSide, answer: Answer, cx: &mut Context<Self>) {
         if let Some(editor) = self.editor() {
             editor.update(cx, |editor, cx| {
-                editor.answer(conflict, side, Some(answer), cx)
+                editor.answer(conflict, side, Some(answer), cx);
+                editor.land_lines();
             });
         }
     }
@@ -52,6 +53,18 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("conflict_screen", "deleted_on_theirs", |window, cx| {
             on_screen(".wezterm.lua", |_, _| {}, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "deletes_the_file", |window, cx| {
+            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+                screen.answer(0, ConflictSide::Theirs, Answer::Accepted, cx);
+            };
+            on_screen(".wezterm.lua", answer, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "keeps_the_file", |window, cx| {
+            let answer = |screen: &mut ConflictScreen, cx: &mut Context<ConflictScreen>| {
+                screen.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
+            };
+            on_screen(".wezterm.lua", answer, window, cx)
         }),
     ]
 }

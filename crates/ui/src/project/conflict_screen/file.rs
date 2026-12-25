@@ -18,6 +18,8 @@ pub(super) struct ConflictFile {
     pub editor: Entity<Editor>,
     /// Stages it once it's saved, after its last answer.
     pub settling: Option<Task<()>>,
+    /// Its text from before its answer deleted it, to come back with.
+    pub deleted: Option<String>,
 }
 
 /// A file as it was read: its text, then both of its sides unless Git couldn't give them.
@@ -40,6 +42,7 @@ impl ConflictFile {
             opened: None,
             editor,
             settling: None,
+            deleted: None,
         }
     }
 

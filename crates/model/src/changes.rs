@@ -454,6 +454,13 @@ impl Changes {
         }
     }
 
+    /// Lists the uncommitted file at `path` as deleted, with that staged.
+    pub fn delete_file(&mut self, path: &Path) {
+        if let Some(file) = self.uncommitted.iter_mut().find(|file| file.path == path) {
+            (file.index, file.worktree) = (Some(FileStatus::Deleted), None);
+        }
+    }
+
     /// Leaves the settled file at `path` conflicted, as Git lists it once its conflict is back.
     pub fn reopen_conflict(&mut self, path: &Path) {
         let at = match self.uncommitted.iter().position(|file| file.path == path) {

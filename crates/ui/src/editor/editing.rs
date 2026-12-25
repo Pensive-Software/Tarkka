@@ -108,6 +108,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What it would change isn't in view, and could be the file coming back.
+        if self.conflicts.hides_text() {
+            return;
+        }
         let Some(document) = self.document.clone() else {
             return;
         };

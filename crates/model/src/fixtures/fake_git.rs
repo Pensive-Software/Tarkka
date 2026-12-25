@@ -171,6 +171,12 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Takes the file at `path` off the disk and leaves the index alone, as another program does.
+    pub fn lose_file(&self, root: &Path, path: &str) {
+        self.in_worktree(root, |state| Ok(state.disk.remove(Path::new(path))))
+            .expect("a sample worktree");
+    }
+
     /// Changes an image in the worktree at `root`, which has no lines to show.
     pub fn change_image(&self, root: &Path) {
         self.in_worktree(root, |state| {

@@ -92,7 +92,8 @@ impl Panes {
                 break;
             }
         }
-        if ends_empty {
+        // Unless a conflict covers that line too.
+        if ends_empty && line <= lines {
             panes.push(text_line(lines, false), [SideCell::Gap; 2]);
         }
         panes
@@ -128,17 +129,14 @@ impl Panes {
     fn push_band(&mut self, conflict: usize, SidedConflict { framed, sides, .. }: &SidedConflict) {
         let start = self.rows.len();
         self.push(Row::Bar { conflict }, [SideCell::Gap; 2]);
-        let settled = match framed.landed {
-            Some(_) => framed.lines.clone(),
-            None => 0..0,
-        };
-        let tallest = sides[0].len().max(sides[1].len()).max(settled.len());
+        let result = framed.result.clone();
+        let tallest = sides[0].len().max(sides[1].len()).max(result.len());
         for nth in 0..tallest.max(1) {
             let side = |side: usize| {
                 let line = sides[side].get(nth).copied();
                 line.map_or(SideCell::Gap, SideCell::Conflict)
             };
-            let row = match settled.clone().nth(nth) {
+            let row = match result.clone().nth(nth) {
                 Some(line) => text_line(line, false),
                 None => Row::Band { conflict, nth },
             };

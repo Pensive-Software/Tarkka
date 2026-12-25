@@ -224,6 +224,11 @@ impl PaneView {
         Some(self.aligned.as_ref()?.1.rows.clone())
     }
 
+    /// Has the rows lined up again though no line changed, as when the text starts to show.
+    pub(super) fn line_up_again(&mut self) {
+        (self.sided, self.aligned) = (None, None);
+    }
+
     /// Stops showing the panes.
     pub(super) fn leave(&mut self) {
         self.aligned = None;

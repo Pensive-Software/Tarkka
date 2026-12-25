@@ -36,6 +36,7 @@ impl Editor {
             ClosedConflict {
                 rows: rows.clone(),
                 lines: [our_lines, self.result_lines(nth), their_lines],
+                result_bar: self.conflicts.deletes_file(),
                 answers: [ours, self.conflicts.outcome(nth), theirs],
             }
         });
@@ -90,7 +91,7 @@ impl Editor {
             2 => (theirs, ConflictSide::Theirs),
             _ => {
                 let empty = match row {
-                    Row::Bar { .. } => true,
+                    Row::Bar { .. } => !self.conflicts.deletes_file(),
                     Row::Band { conflict, nth } => *nth >= self.result_lines(*conflict),
                     _ => false,
                 };
@@ -110,7 +111,7 @@ impl Editor {
             return 0;
         };
         match framed.landed {
-            Some(_) => framed.lines.len(),
+            Some(_) => framed.result.len(),
             None => {
                 let first = self.conflicts.accepted(conflict).next();
                 first.map_or(0, |side| framed.conflict.side(side).len())

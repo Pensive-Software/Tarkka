@@ -57,15 +57,27 @@ pub(crate) fn sides(cli: &Runner<'_>, path: &Path) -> Result<ConflictSides> {
     })
 }
 
-/// Makes the settled file at `path` conflicted again, and leaves its text on disk. It puts back the
+/// Makes the file at `path` conflicted again if it's settled, and leaves its text on disk. One that
+/// a side deleted and that's gone is checked out as the other side has it. It puts back the
 /// entries Git kept when the file was settled, since before Git 2.43 `git update-index --unresolve`
 /// can't bring back a file that was settled by deleting it.
 pub(crate) fn reopen(cli: &Runner<'_>, path: &Path) -> Result<()> {
-    let kept = list(cli, &["--resolve-undo"], path)?;
+    let kept = list(cli, LEFT_AND_SETTLED, path)?;
     let Some(input) = parse::put_back(&kept) else {
-        bail!("{} has no settled conflict", path.display());
+        bail!("{} has no conflict in the index", path.display());
     };
-    cli.git_with_input(&["update-index", "-z", "--index-info"], Some(&input))
+    cli.git_with_input(&["update-index", "-z", "--index-info"], Some(&input))?;
+    let sides: Vec<_> = parse::conflicts(&kept).map(|it| it.side).collect();
+    let stage = match [ConflictSide::Ours, ConflictSide::Theirs].map(|side| sides.contains(&side)) {
+        [true, false] => "--stage=2",
+        [false, true] => "--stage=3",
+        _ => return Ok(()),
+    };
+    if cli.dir().join(path).symlink_metadata().is_ok() {
+        return Ok(());
+    }
+    let args = ["checkout-index", stage, "--"].map(OsString::from);
+    cli.git(&args.into_iter().chain([path.into()]).collect::<Vec<_>>())
         .map(drop)
 }
 
