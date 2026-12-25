@@ -283,8 +283,8 @@ pub struct Merging {
     pub from: SharedString,
     /// Git's message for the merge commit.
     pub message: SharedString,
-    /// Every file it stopped on, settled or not, in the order Git lists files. A settled one that
-    /// ends up as the branch had it isn't among the uncommitted files.
+    /// Every file it stopped on, settled or not, in [`list_order`] once they're read. A settled one
+    /// that ends up as the branch had it isn't among the uncommitted files.
     pub conflicted: Vec<PathBuf>,
 }
 

@@ -20,7 +20,7 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
-pub use incoming::{Incoming, WORK_SETUP, icon, work_setup};
+pub use incoming::{Incoming, WORK_SETUP, icon, in_folders, work_setup};
 pub use on_branch::{BranchCommit, work_setup_commits};
 
 use std::{
@@ -277,10 +277,14 @@ pub fn merging_projects_after(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) 
     projects_after(DOTFILES_ROOT, merge, cx)
 }
 
-/// [`merging_projects_after`] when the merge brings in [`icon`] too.
-pub fn merging_icon_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+/// [`merging_projects_after`] when the merge brings in `more` too.
+pub fn merging_more_projects(
+    more: Vec<Incoming>,
+    then: impl FnOnce(&FakeGit, &Path),
+    cx: &mut App,
+) -> Projects {
     let merge = |git: &FakeGit, root: &Path| {
-        git.bring_in_icon(root);
+        git.bring_in(root, more);
         git.merge(root, Trust::Trusted, WORK_SETUP)
             .expect("nothing is staged there");
         then(git, root);

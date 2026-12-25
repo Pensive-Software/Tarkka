@@ -3,7 +3,9 @@ use std::{path::Path, time::Duration};
 use gpui::TestAppContext;
 use model::{
     FileChange, GitBackend as _, Staging, Trust, Version,
-    fixtures::{DOTFILES, DOTFILES_ROOT, FakeGit, RefusedWrite, WORK_SETUP, icon},
+    fixtures::{
+        DOTFILES, DOTFILES_ROOT, FakeGit, Incoming, RefusedWrite, WORK_SETUP, icon, in_folders,
+    },
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -30,16 +32,21 @@ fn resolving(file: &str, cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// The conflict screen when the merge stops on a picture too, which it shows.
-fn resolving_icon(cx: &mut TestAppContext) -> (App, Window) {
+/// The conflict screen when the merge stops on `more` too, showing `file`.
+fn resolving_more(more: Vec<Incoming>, file: &str, cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
     let root = Path::new(DOTFILES_ROOT);
-    git.bring_in_icon(root);
+    git.bring_in(root, more);
     git.merge(root, Trust::Trusted, WORK_SETUP).unwrap();
     let mut app = App::on_git(git, cx);
     let mut window = app.open_changes(DOTFILES);
-    window.click("row:icon.png");
+    window.click(&format!("row:{file}"));
     (app, window)
+}
+
+/// The conflict screen when the merge stops on a picture too, which it shows.
+fn resolving_icon(cx: &mut TestAppContext) -> (App, Window) {
+    resolving_more(vec![icon()], "icon.png", cx)
 }
 
 fn icon_on_disk(app: &App) -> Version {
@@ -275,10 +282,29 @@ fn a_files_last_answer_saves_and_stages_it(cx: &mut TestAppContext) {
 
     assert!(!is_conflicted(&app, ".gitconfig"));
     assert!(window.shows("conflict-file:Settled"));
-    assert!(window.shows("conflict-files:1 of 3 files settled"));
+    assert!(window.shows("conflict-files:1 of 3 settled"));
     let text = app.file(DOTFILES_ROOT, ".gitconfig");
     assert!(text.contains("ff = only") && !text.contains("rebase = true"));
     assert!(!text.contains("<<<<<<<"));
+}
+
+#[gpui::test]
+fn the_folders_open_down_to_the_file_the_steps_go_to(cx: &mut TestAppContext) {
+    let (_, mut window) = resolving_more(in_folders(), ".wezterm.lua", cx);
+    window.click("segment:Tree");
+    window.resize(1000., 200.);
+    assert!(!window.shows("row:keys.lua"));
+    window.press(Key::StepForward);
+    assert!(window.shows("row-selected:init.lua"));
+    assert!(!window.shows("row:.wezterm.lua"));
+    for _ in 0..2 {
+        window.press(Key::StepForward);
+    }
+    let (row, list) = (
+        window.bounds("row-selected:keys.lua"),
+        window.bounds("conflict-file-rows"),
+    );
+    assert!(row.top() >= list.top() && row.bottom() <= list.bottom());
 }
 
 #[gpui::test]

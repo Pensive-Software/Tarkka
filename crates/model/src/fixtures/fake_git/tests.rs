@@ -40,7 +40,7 @@ fn keeps_the_contract_for_a_merge_that_stops() {
     let zshrc = [PathBuf::from(".zshrc")];
     git.discard(dotfiles, Trust::Trusted, &zshrc, "one is enough")
         .unwrap();
-    git.bring_in_icon(dotfiles);
+    git.bring_in(dotfiles, vec![icon()]);
     let files = [work_setup(), vec![icon()]].concat();
     contract::git::a_merge_that_stops(&git, dotfiles, WORK_SETUP, &files);
 }

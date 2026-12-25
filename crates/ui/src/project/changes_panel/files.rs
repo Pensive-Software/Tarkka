@@ -15,7 +15,7 @@ use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
-    changed_files::{Entry, FileLayout, Folder, Toggled, folder_row, outline},
+    changed_files::{Row, count, folder_row},
     clear_after,
     project::{CopyPath, FileKey, Source},
     shortcut::shortcut,
@@ -29,58 +29,6 @@ pub(crate) fn part_of(joining: Joining) -> SharedString {
 
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum FileRow {
-    File {
-        index: usize,
-        depth: usize,
-        place: Option<SharedString>,
-    },
-    Folder {
-        folder: Folder,
-        open: bool,
-    },
-}
-
-impl FileRow {
-    /// Whether it's the row for `file`, or for a closed folder that has it.
-    pub fn stands_for(&self, file: usize) -> bool {
-        match self {
-            FileRow::File { index, .. } => *index == file,
-            FileRow::Folder { folder, open } => !open && folder.holds(Some(file)),
-        }
-    }
-}
-
-/// The rows of `files` that show while the one at `reading` is being read.
-pub(super) fn file_rows(
-    layout: FileLayout,
-    files: &[FileChange],
-    reading: Option<usize>,
-    toggled: &Toggled,
-) -> Vec<FileRow> {
-    let entries = outline::entries(layout, files.iter().map(|file| file.path.as_path()));
-    let is_open = |folder: &Folder| folder.is_open(reading, toggled);
-    outline::shown(&entries, is_open)
-        .into_iter()
-        .map(|entry| match entries[entry].clone() {
-            Entry::File {
-                index,
-                depth,
-                place,
-            } => FileRow::File {
-                index,
-                depth,
-                place,
-            },
-            Entry::Folder(folder) => FileRow::Folder {
-                open: is_open(&folder),
-                folder,
-            },
-        })
-        .collect()
-}
 
 impl ChangesPanel {
     /// A conflicted one that still has markers opens to be resolved instead, and so does one a
@@ -173,11 +121,11 @@ impl ChangesPanel {
         &self,
         source: &Source,
         files: &[FileChange],
-        row: &FileRow,
+        row: &Row,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            FileRow::Folder { folder, open } => {
+            Row::Folder { folder, open } => {
                 let key = FileKey {
                     source: source.clone(),
                     path: folder.path.clone(),
@@ -185,7 +133,10 @@ impl ChangesPanel {
                 let reading = index_in(source, files, self.selected.as_ref());
                 let (open, toggled) = (*open, folder.path.clone());
                 let source = source.clone();
-                folder_row(element_id("folder", &key), folder, open, cx)
+                folder_row(element_id("folder", &key), folder, open)
+                    .when(!open, |row| {
+                        row.trailing(count(folder.files.len(), |colors| colors.text_muted, cx))
+                    })
                     .selected(!open && folder.holds(reading))
                     .on_click(view_callback_with(
                         cx,
@@ -197,7 +148,7 @@ impl ChangesPanel {
                     ))
                     .into_any_element()
             }
-            FileRow::File {
+            Row::File {
                 index,
                 depth,
                 place,

@@ -63,6 +63,16 @@ pub fn icon() -> Incoming {
     }
 }
 
+/// Files in folders of their own, two of them with the same name. One has two conflicts, and the
+/// others one each.
+pub fn in_folders() -> Vec<Incoming> {
+    vec![
+        Incoming::conflicted(".config/nvim/init.lua", NVIM_INIT),
+        Incoming::conflicted(".config/nvim/lua/keys.lua", NVIM_KEYS),
+        Incoming::conflicted(".hammerspoon/init.lua", HAMMERSPOON_INIT),
+    ]
+}
+
 impl Incoming {
     /// A file only the branch coming in changed.
     fn clean(path: &str, ours: Version, theirs: Version) -> Self {
@@ -132,4 +142,42 @@ set -g mouse on
 set -g history-limit 50000
 >>>>>>> work-setup
 bind r source-file ~/.tmux.conf
+";
+
+const NVIM_INIT: &str = "\
+<<<<<<< HEAD
+vim.o.number = true
+|||||||
+=======
+vim.o.relativenumber = true
+>>>>>>> work-setup
+vim.o.ignorecase = true
+<<<<<<< HEAD
+vim.o.scrolloff = 4
+|||||||
+vim.o.scrolloff = 0
+=======
+vim.o.scrolloff = 8
+>>>>>>> work-setup
+require(\"keys\")
+";
+
+const NVIM_KEYS: &str = "\
+vim.g.mapleader = \" \"
+<<<<<<< HEAD
+vim.keymap.set(\"n\", \"<leader>w\", \"<cmd>write<cr>\")
+|||||||
+=======
+vim.keymap.set(\"n\", \"<leader>q\", \"<cmd>quit<cr>\")
+>>>>>>> work-setup
+";
+
+const HAMMERSPOON_INIT: &str = "\
+hs.window.animationDuration = 0
+<<<<<<< HEAD
+hs.hotkey.bind({ \"cmd\", \"alt\" }, \"T\", openTerminal)
+|||||||
+=======
+hs.hotkey.bind({ \"cmd\", \"alt\" }, \"M\", openMail)
+>>>>>>> work-setup
 ";
