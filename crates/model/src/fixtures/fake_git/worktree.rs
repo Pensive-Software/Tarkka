@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    hash::{DefaultHasher, Hash as _, Hasher as _},
     path::{Path, PathBuf},
 };
 
@@ -13,7 +14,7 @@ use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
     FileStatus, FileVersions, Head, InProgress, Joining, LeftBy, LineDiff, Merged, Merging,
-    Settling, Source, Tracking, Upstream, Version, fixtures::Incoming, git_order,
+    Restored, Settling, Source, Tracking, Upstream, Version, fixtures::Incoming, git_order,
 };
 
 /// Each file's contents, by its path.
@@ -77,8 +78,14 @@ pub(crate) struct Described {
     pub new: Version,
 }
 
-/// A file a stash set aside: its path, and what the index and the disk had there.
-pub(crate) type SetAside = (PathBuf, Option<Version>, Option<Version>);
+/// A file a stash set aside, with what HEAD, the index and the disk had there.
+#[derive(Clone, Debug)]
+pub(crate) struct SetAside {
+    pub path: PathBuf,
+    pub base: Option<Version>,
+    pub index: Option<Version>,
+    pub disk: Option<Version>,
+}
 
 impl FakeWorktree {
     /// The changes, with the commits and the base's that `earlier` asks for.
@@ -480,7 +487,6 @@ impl FakeWorktree {
 
     /// Makes the conflicts here ones a stash left, with the marker lines Git writes for those.
     pub fn leave_as_popped(&mut self) {
-        self.in_progress = Some(settling(LeftBy::Stash));
         for (path, stages) in &mut self.conflicts {
             let on_disk = self.disk.get_mut(path);
             for version in on_disk.into_iter().chain([&mut stages.on_disk]) {
@@ -489,6 +495,14 @@ impl FakeWorktree {
                 }
             }
         }
+        self.start_settling(LeftBy::Stash);
+    }
+
+    /// Leaves every file as HEAD has it and takes untracked ones away, as `git reset --hard` and
+    /// `git clean` do.
+    pub fn put_back(&mut self) {
+        self.abort_merge();
+        self.set_aside();
     }
 
     /// Forgets the conflicts a stash left, which are settled.
@@ -579,27 +593,82 @@ impl FakeWorktree {
         for path in paths {
             let committed = self.head.get(&path).cloned();
             let index = set(&mut self.index, &path, committed.clone());
-            let disk = set(&mut self.disk, &path, committed);
-            set_aside.push((path, index, disk));
+            let disk = set(&mut self.disk, &path, committed.clone());
+            set_aside.push(SetAside {
+                path,
+                base: committed,
+                index,
+                disk,
+            });
         }
         set_aside
     }
 
-    /// Puts back `files` a stash set aside, refusing when one of them has changed.
-    pub fn bring_back(&mut self, files: &[SetAside]) -> Result<()> {
+    /// Puts back `files` a stash set aside, refusing when one of them has changed. One committed
+    /// differently since conflicts, all of it as one conflict, and then a new file is left out where
+    /// there's one already.
+    pub fn bring_back(&mut self, files: &[SetAside]) -> Result<Restored> {
         let changed = self.changed_paths();
-        if let Some((path, ..)) = files.iter().find(|(path, ..)| changed.contains(path)) {
+        let conflicts = |file: &SetAside| {
+            let ours = self.head.get(&file.path);
+            ours != file.base.as_ref() && ours != file.disk.as_ref() && file.base != file.disk
+        };
+        let conflicted: Vec<_> = files.iter().filter(|it| conflicts(it)).cloned().collect();
+        let is_new = |file: &SetAside| file.base.is_none() && file.index.is_none();
+        let (in_the_way, free): (Vec<_>, Vec<_>) =
+            (files.iter()).partition(|file| changed.contains(&file.path));
+        let refused = in_the_way
+            .iter()
+            .find(|file| conflicted.is_empty() || !is_new(file));
+        if let Some(SetAside { path, .. }) = refused {
             bail!("{} would be overwritten", path.display());
         }
-        for (path, index, disk) in files {
-            set(&mut self.index, path, index.clone());
-            set(&mut self.disk, path, disk.clone());
+        for file in free {
+            set(&mut self.index, &file.path, file.index.clone());
+            set(&mut self.disk, &file.path, file.disk.clone());
         }
         // Git forgets settled conflicts whenever it brings back a stash.
         if let Some(InProgress::Settling(_)) = self.in_progress {
             self.end_settling();
         }
-        Ok(())
+        if conflicted.is_empty() {
+            return Ok(Restored::Clean);
+        }
+        for file in conflicted {
+            let ours = self.head.get(&file.path).cloned();
+            let on_disk = popped_onto(ours.as_ref(), file.disk.as_ref());
+            set(&mut self.index, &file.path, ours);
+            set(&mut self.disk, &file.path, Some(on_disk.clone()));
+            let stages = ConflictStages {
+                base: file.base.unwrap_or(Version::Missing),
+                theirs: file.disk.unwrap_or(Version::Missing),
+                on_disk,
+            };
+            self.conflicts.insert(file.path, stages);
+        }
+        let merged = match self.in_progress {
+            Some(_) => None,
+            None => self.start_settling(LeftBy::Stash).merged,
+        };
+        let whole = in_the_way.is_empty();
+        Ok(Restored::Conflicted { merged, whole })
+    }
+
+    /// Takes the conflicts as left by something with no merge or rebase to finish. The files are
+    /// added when they're read.
+    fn start_settling(&mut self, left_by: LeftBy) -> Settling {
+        // Git names a tree by what's in it.
+        let mut merged = DefaultHasher::new();
+        for (path, stages) in &self.conflicts {
+            (path, format!("{:?}", stages.on_disk)).hash(&mut merged);
+        }
+        let settling = Settling {
+            left_by,
+            merged: Some(format!("{:040x}", merged.finish()).into()),
+            conflicted: Vec::new(),
+        };
+        self.in_progress = Some(InProgress::Settling(settling.clone()));
+        settling
     }
 
     fn staged_paths(&self) -> BTreeSet<PathBuf> {
@@ -621,15 +690,6 @@ impl FakeWorktree {
     }
 }
 
-/// Conflicts with no merge or rebase to finish. The files are added when they're read.
-fn settling(left_by: LeftBy) -> InProgress {
-    InProgress::Settling(Settling {
-        left_by,
-        merged: Some("0000000".into()),
-        conflicted: Vec::new(),
-    })
-}
-
 fn named_by_stash(text: &str) -> String {
     let named = |line| match line {
         line if str::starts_with(line, "<<<<<<< ") => "<<<<<<< Updated upstream\n",
@@ -637,6 +697,17 @@ fn named_by_stash(text: &str) -> String {
         line => line,
     };
     text.split_inclusive('\n').map(named).collect()
+}
+
+/// What's on disk where a stash's version meets one committed since: the two between markers, or the
+/// only one that has text.
+fn popped_onto(ours: Option<&Version>, theirs: Option<&Version>) -> Version {
+    match (ours, theirs) {
+        (Some(Version::Text(ours)), Some(Version::Text(theirs))) => Version::Text(format!(
+            "<<<<<<< Updated upstream\n{ours}=======\n{theirs}>>>>>>> Stashed changes\n"
+        )),
+        (ours, theirs) => ours.or(theirs).cloned().unwrap_or(Version::Missing),
+    }
 }
 
 /// What `to` changes against `from`, as each path, the path a rename came from, and its status.

@@ -79,3 +79,14 @@ fn keeps_the_contract_for_conflicts_a_stash_left() {
         keeps(&git, &worktree);
     }
 }
+
+#[test]
+fn keeps_the_contract_for_a_stash_that_conflicts() {
+    for keeps in [
+        contract::git::a_popped_stash_is_dropped_with_its_conflicts,
+        contract::git::a_pop_says_when_a_new_file_was_left_out,
+    ] {
+        let (git, worktree) = FakeGit::in_state(State::Clean);
+        keeps(&git, &worktree);
+    }
+}

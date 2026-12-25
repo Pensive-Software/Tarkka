@@ -25,4 +25,5 @@ The conflict screen takes every conflict: a merge's, a rebase's, and those a sta
 - **Abort asks first, and Start over doesn't.** Cmd Z takes back Start over. Nothing takes back Abort.
 - **A rebase keeps Git's names for the sides.** Theirs is the user's own commit, which reads backwards, but other tools say the same. The screen adds "your commit" beside it.
 - **A stash's conflicts end in Done, with no Abort.** Git keeps nothing to put back, and `git reset --merge` would throw away work staged before the pop.
+- **Done only drops a stash that Tarkka popped since it started.** The conflicts look the same after `git stash apply`, which means to keep it, and Git doesn't say which was run. It's kept too when not all of it came back.
 - **A rebase can't step back to an earlier commit.** Git keeps nothing to reopen it from, so only Abort undoes one.

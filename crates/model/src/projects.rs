@@ -8,6 +8,7 @@ mod discard;
 mod documents;
 mod language_servers;
 mod operations;
+mod popped;
 mod recent;
 mod removal;
 mod shared;
@@ -33,10 +34,10 @@ pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
 pub use shared::PROJECT_THEMES;
 pub use trust::{Trust, TrustedRepositories};
-pub use writes::{skipped_conflicted, stash_conflicted};
+pub use writes::skipped_conflicted;
 
 use crate::{
-    Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, RecentProject,
+    Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, Popped, RecentProject,
     Repository, RunConfig, TomlFile, Unmerged, WorktreeFiles, clock, generation::Generation,
     queue::Queue,
 };
@@ -253,6 +254,7 @@ pub struct WorktreeState {
     discarded: Vec<discard::Pending>,
     /// The amend that can still be undone.
     amended: Option<amend::Pending>,
+    popped: Option<Popped>,
 }
 
 /// Every known project, cached so that reading it never runs Git.

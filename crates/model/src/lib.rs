@@ -57,7 +57,7 @@ pub use document::{
 pub use emulator::Emulator;
 pub(crate) use generation::Ticket;
 pub use git::{
-    ChangedFile, Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Prompts,
+    ChangedFile, Checkout, ConflictSides, Earlier, GitBackend, Identity, Merged, Popped, Prompts,
     Reconcile, Repository, Restore, Restored, remote_key,
 };
 pub use git_problem::{GitProblem, GitVersion, Platform};
@@ -75,7 +75,7 @@ pub use projects::{
     Amended, Branch, ConflictDocuments, ConflictedFile, Discarded, Finished, GitWork, Head, Opened,
     Opening, Operation, PROJECT_THEMES, Project, ProjectId, Projects, ProjectsEvent, RemoteBranch,
     ServerChoices, Tracking, Trust, TrustedRepositories, UNDO_FOR, Work, WorkKind, Worktree,
-    WorktreeState, skipped_conflicted, stash_conflicted,
+    WorktreeState, skipped_conflicted,
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use pull_request::{Checks, Label, PullRequest, PullRequests, Review, Verdict};

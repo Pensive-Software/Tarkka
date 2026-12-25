@@ -223,7 +223,9 @@ pub trait GitBackend: Send + Sync + Debug {
 
     /// Ends the [`Settling`](crate::Settling) in progress: Git forgets its conflicts, so none can be
     /// reopened, and every file and what's staged stay as they are. Fails while one is left.
-    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()>;
+    /// Drops the stash `popped` too, if it's still there, and fails when the conflicts aren't the
+    /// ones it left.
+    fn end_settling(&self, worktree: &Path, trust: Trust, popped: Option<&Popped>) -> Result<()>;
 
     /// Sets aside every uncommitted change in the worktree, untracked files too but not ignored
     /// ones, as a stash with `message`, and leaves nothing uncommitted. Fails when there's nothing
@@ -381,11 +383,24 @@ pub enum Restore {
 }
 
 /// How a stash came back.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restored {
     Clean,
     /// With files left to resolve, and the stash kept.
-    Conflicted,
+    Conflicted {
+        /// As [`Settling::merged`](crate::Settling::merged).
+        merged: Option<SharedString>,
+        /// Whether all of it came back. Git leaves out a new file where there's one already.
+        whole: bool,
+    },
+}
+
+/// A stash that was popped and left conflicts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Popped {
+    pub sha: SharedString,
+    /// The tree Git merged, which tells its conflicts from any since.
+    pub merged: SharedString,
 }
 
 /// A repository as Git reports it.

@@ -1,6 +1,7 @@
 //! Sets uncommitted work aside with `git stash`, lists what's set aside, and brings it back.
 
 use std::{
+    io,
     path::PathBuf,
     time::{Duration, SystemTime},
 };
@@ -8,7 +9,7 @@ use std::{
 use anyhow::{Result, bail};
 use model::{Restore, Restored, Stash};
 
-use crate::{command::Runner, conflicts, staging};
+use crate::{command::Runner, conflicts, parse, settling, staging};
 
 pub(crate) fn list(cli: &Runner<'_>) -> Result<Vec<Stash>> {
     let listed = cli.git(&["stash", "list", "--format=%H%x09%ct%x09%gs"])?;
@@ -100,6 +101,7 @@ pub(crate) fn restore(cli: &Runner<'_>, sha: &str, restore: Restore) -> Result<R
     let staged = !cli
         .git(&["diff", "--cached", "--name-only", "-z"])?
         .is_empty();
+    let whole = !new_file_in_the_way(cli, sha);
     let mut applied = if staged {
         cli.git(&["stash", "apply", "--quiet", sha])
     } else {
@@ -116,9 +118,33 @@ pub(crate) fn restore(cli: &Runner<'_>, sha: &str, restore: Restore) -> Result<R
             }
             Ok(Restored::Clean)
         }
-        Err(_) if conflicts::stopped_on(cli, conflicted)? => Ok(Restored::Conflicted),
+        Err(_) if conflicts::stopped_on(cli, conflicted)? => Ok(Restored::Conflicted {
+            merged: settling::merged(cli).map(Into::into),
+            whole,
+        }),
         Err(error) => Err(error),
     }
+}
+
+/// Whether something is where the stash at `sha` has an untracked file, which Git then leaves out.
+/// Those are in its third parent, when it has any.
+fn new_file_in_the_way(cli: &Runner<'_>, sha: &str) -> bool {
+    let untracked = format!("{sha}^3");
+    let listed = cli.git(&[
+        "ls-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--full-tree",
+        &untracked,
+    ]);
+    let listed = listed.unwrap_or_default();
+    let mut paths = listed.split(|&byte| byte == 0).filter(|it| !it.is_empty());
+    let free = |path: &&[u8]| match cli.dir().join(parse::os_string(path)).symlink_metadata() {
+        Ok(_) => false,
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    !paths.all(|path| free(&path))
 }
 
 pub(crate) fn drop_stash(cli: &Runner<'_>, sha: &str) -> Result<()> {
