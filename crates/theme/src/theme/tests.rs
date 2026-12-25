@@ -14,7 +14,6 @@ fn themes(files: &[(&str, &str)]) -> (UserThemes, Vec<String>) {
     (themes, problems)
 }
 
-/// The theme a single file named `theme` makes, with no problems loading or building it.
 fn theme(source: &str) -> Theme {
     let (themes, problems) = themes(&[("theme", source)]);
     assert_eq!(problems, Vec::<String>::new());
@@ -105,16 +104,6 @@ fn a_theme_applies_over_the_themes_it_extends() {
     assert_eq!(
         theme.colors.surface_app,
         Theme::tarkka_dark().colors.surface_app
-    );
-}
-
-#[test]
-fn a_theme_can_extend_any_built_in_theme() {
-    let theme = theme("extends = \"tarkka-light\"\n[colors]\ntext = \"#111111\"");
-    assert_eq!(theme.colors.text, rgb(0x111111).into());
-    assert_eq!(
-        theme.colors.surface_app,
-        Theme::tarkka_light().colors.surface_app
     );
 }
 

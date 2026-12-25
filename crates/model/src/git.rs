@@ -9,8 +9,8 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Branch, Changes, FileChange, FileVersions, Loss, RemoteBranch, Source, TomlFile, Trust,
-    Unmerged, Version, Worktree, WorktreeFiles,
+    Branch, Changes, ConflictSide, FileChange, FileVersions, Loss, RemoteBranch, Source, TomlFile,
+    Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// Calls block, so models run them off the UI thread. Each call that runs Git takes the
@@ -51,9 +51,31 @@ pub trait GitBackend: Send + Sync + Debug {
         files: &[ChangedFile],
     ) -> Result<Vec<Result<FileVersions>>>;
 
-    /// Reads the two sides of the conflicted file at `path` as Git's index holds them. Fails when
-    /// the file isn't conflicted.
+    /// Reads the two sides of the file at `path` as Git's index holds them, whether its conflict
+    /// is left or settled. Fails when it had none.
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides>;
+
+    /// Makes the file at `path` conflicted again if it was settled, and leaves its text on disk.
+    /// One that a side deleted, and that's gone from the disk, comes back as the other side has
+    /// it. Fails when it had no conflict, when Git no longer keeps its sides, and once the merge
+    /// or the rebase that left it has gone on.
+    fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
+
+    /// Puts the file at `path` back as Git left it, on disk and conflicted, whatever became of it
+    /// since. The names its markers give the sides can differ. Fails as [`Self::reopen_conflict`]
+    /// does.
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
+
+    /// Settles the conflict of the file at `path` by taking all of it from `side`, over what's on
+    /// disk. It's staged as that side has it, or deleted when that side deleted it. Fails as
+    /// [`Self::reopen_conflict`] does.
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()>;
 
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
@@ -64,8 +86,8 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Each `.toml` file in the worktree's `folder`, sorted by name. Unreadable files are left out, and a folder that doesn't exist has none.
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>>;
 
-    /// Replaces the file at `path` in the worktree with `text`.
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()>;
+    /// Replaces what the file at `path` in the worktree has with `contents`.
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()>;
 
     /// Creates an empty file at `path` in the worktree, along with any folder it needs. Fails,
     /// leaving it alone, when a file or folder is already there.

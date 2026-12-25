@@ -8,6 +8,8 @@ mod fake_git;
 mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
+mod incoming;
+mod on_branch;
 pub mod pull_requests;
 pub mod reading;
 pub mod states;
@@ -18,6 +20,8 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
+pub use incoming::{Incoming, WORK_SETUP, icon, work_setup};
+pub use on_branch::{BranchCommit, work_setup_commits};
 
 use std::{
     path::{Path, PathBuf},
@@ -29,8 +33,8 @@ use gpui::App;
 
 use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, Load, Merging,
-    ProjectId, Projects, Rebasing, RemoteBranch, Repository, Stash, Tracking, Trust,
-    TrustedRepositories, Worktree, WorktreeFiles,
+    ProjectId, Projects, Rebasing, RemoteBranch, Replayed, Repository, Staging, Stash, Tracking,
+    Trust, TrustedRepositories, Worktree, WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -60,6 +64,8 @@ pub const DELETED_ON_OURS: &str = "src/gui/font_cache.rs";
 pub const LANTERN: ProjectId = ProjectId(2);
 pub const GLYPH_UI: ProjectId = ProjectId(3);
 pub const DOTFILES: ProjectId = ProjectId(4);
+/// Where the sample dotfiles repository is. Merging [`WORK_SETUP`] into it stops on conflicts.
+pub const DOTFILES_ROOT: &str = "~/dotfiles";
 pub const ZED: ProjectId = ProjectId(5);
 
 /// Six projects with worktrees and branches of every age the palette groups by, read through
@@ -68,8 +74,8 @@ pub fn projects(cx: &mut App) -> Projects {
     with_samples_read(projects_on(FakeGit::default()), cx)
 }
 
-/// The same projects, with the worktrees agents left behind in harbor, the commits harbor's
-/// base lacks of each branch counted, and harbor fetched four minutes ago.
+/// The sample projects, with the worktrees agents left behind in harbor, the commits harbor's base
+/// lacks of each branch counted, and harbor fetched four minutes ago.
 pub fn leftover_projects(cx: &mut App) -> Projects {
     let git = FakeGit::with_leftovers();
     let unmerged = git
@@ -84,18 +90,17 @@ pub fn leftover_projects(cx: &mut App) -> Projects {
 /// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
 /// which one side changed and the other deleted.
 pub fn deleted_side_projects(cx: &mut App) -> Projects {
+    projects_after(HARBOR_ROOT, FakeGit::delete_on_each_side, cx)
+}
+
+/// The samples once `change` has been done in the worktree at `root`, with its changes read again.
+fn projects_after(root: &str, change: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let root = Path::new(root);
     let git = FakeGit::default();
-    git.delete_on_each_side(Path::new(HARBOR_ROOT));
-    let changes = git
-        .changes(
-            Path::new(HARBOR_ROOT),
-            Trust::Trusted,
-            Earlier::up_to(usize::MAX),
-            None,
-        )
-        .expect("a sample repository");
+    change(&git, root);
+    let changes = all_changes(&git, root);
     let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(Path::new(HARBOR_ROOT), Load::Ready(changes), cx);
+    projects.insert_changes(root, Load::Ready(changes), cx);
     projects
 }
 
@@ -160,8 +165,8 @@ pub fn worktree_files() -> WorktreeFiles {
     }
 }
 
-/// The same projects, with tarkka's [`stashes`] and its uncommitted files as `uncommitted`
-/// leaves them, such as none right after a stash.
+/// The sample projects, with tarkka's [`stashes`] and its uncommitted files as `uncommitted` leaves
+/// them, such as none right after a stash.
 pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>), cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
@@ -172,8 +177,8 @@ pub fn stashed_projects(uncommitted: fn(&mut Vec<FileChange>), cx: &mut App) -> 
     projects
 }
 
-/// The same projects, with tarkka's [`stashes`] and the newest one just popped, which stopped on a
-/// conflict in palette.rs.
+/// The sample projects, with tarkka's [`stashes`] and the newest one just popped, which stopped on
+/// a conflict in palette.rs.
 pub fn stash_popped_projects(cx: &mut App) -> Projects {
     let git = FakeGit::with_stash_popped();
     let root = PathBuf::from(TARKKA_ROOT);
@@ -184,7 +189,7 @@ pub fn stash_popped_projects(cx: &mut App) -> Projects {
     projects
 }
 
-/// The same projects, with tarkka's changes as `change` leaves them.
+/// The sample projects, with tarkka's changes as `change` leaves them.
 fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
@@ -194,7 +199,7 @@ fn changed_projects(change: fn(&mut Changes), cx: &mut App) -> Projects {
     projects
 }
 
-/// The same projects, with tarkka's newest commit just amended under another title.
+/// The sample projects, with tarkka's newest commit just amended under another title.
 pub fn amended_projects(cx: &mut App) -> Projects {
     let mut projects = changed_projects(
         |changes| {
@@ -208,7 +213,7 @@ pub fn amended_projects(cx: &mut App) -> Projects {
     projects
 }
 
-/// The same projects, with what `discarded` picks of tarkka's uncommitted files just discarded.
+/// The sample projects, with what `discarded` picks of tarkka's uncommitted files just discarded.
 pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
@@ -222,65 +227,120 @@ pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> P
     projects
 }
 
-/// The same projects, with an image first among tarkka's uncommitted files.
+/// The sample projects, with an image first among tarkka's uncommitted files.
 pub fn image_projects(cx: &mut App) -> Projects {
-    let root = Path::new(TARKKA_ROOT);
-    let git = FakeGit::default();
-    git.change_image(root);
-    let changes = all_changes(&git, root);
-    let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(root, Load::Ready(changes), cx);
-    projects
+    projects_after(TARKKA_ROOT, FakeGit::change_image, cx)
 }
 
 /// The rebase the samples stop partway through: onto harbor's upstream, on the first of the
 /// branch's three commits.
 pub fn rebasing() -> Rebasing {
+    let commit = |sha: &'static str, title: &'static str| Replayed {
+        sha: sha.into(),
+        title: title.into(),
+    };
     Rebasing {
         onto: "origin/morgan/ui-scaling".into(),
-        commit: "a3f19c2".into(),
+        commits: vec![
+            commit("a3f19c2", "feat: scale the GUI with the display"),
+            commit("c07be15", "feat: remember each display's scale"),
+            commit("e92d4a8", "docs: say how the scale is picked"),
+        ],
         step: 1,
-        total: 3,
         message: "feat: scale the GUI with the display".into(),
+        conflicted: Vec::new(),
     }
 }
 
-/// The same projects with harbor partway through [`rebasing`] in place of its merge.
+/// The sample projects with harbor partway through [`rebasing`] in place of its merge.
 pub fn rebasing_projects(cx: &mut App) -> Projects {
-    let root = Path::new(HARBOR_ROOT);
-    let git = FakeGit::default();
-    git.start_rebase(root, rebasing());
-    let changes = all_changes(&git, root);
-    let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(root, Load::Ready(changes), cx);
-    projects
+    projects_after(
+        HARBOR_ROOT,
+        |git, root| git.start_rebase(root, rebasing()),
+        cx,
+    )
 }
 
-/// The same projects with tarkka's detached worktree read. It has the main worktree's changes,
+/// The sample projects with [`WORK_SETUP`] merging into the dotfiles' main, stopped on its
+/// conflicts.
+pub fn merging_projects(cx: &mut App) -> Projects {
+    merging_projects_after(|_, _| {}, cx)
+}
+
+/// [`merging_projects`] once another program has done `then` in the dotfiles.
+pub fn merging_projects_after(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let merge = |git: &FakeGit, root: &Path| {
+        git.merge(root, Trust::Trusted, WORK_SETUP)
+            .expect("nothing is staged there");
+        then(git, root);
+    };
+    projects_after(DOTFILES_ROOT, merge, cx)
+}
+
+/// [`merging_projects_after`] when the merge brings in [`icon`] too.
+pub fn merging_icon_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let merge = |git: &FakeGit, root: &Path| {
+        git.bring_in_icon(root);
+        git.merge(root, Trust::Trusted, WORK_SETUP)
+            .expect("nothing is staged there");
+        then(git, root);
+    };
+    projects_after(DOTFILES_ROOT, merge, cx)
+}
+
+/// The sample projects with the dotfiles on [`WORK_SETUP`], whose pull rebases it onto main and
+/// stops on the first of its commits, once `then` has been done there.
+pub fn rebasing_work_setup_projects(then: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let rebase = |git: &FakeGit, root: &Path| {
+        git.diverge(root, work_setup_commits());
+        git.pull_with(root, Trust::Trusted, crate::Reconcile::Rebase)
+            .expect("nothing is uncommitted there");
+        then(git, root);
+    };
+    projects_after(DOTFILES_ROOT, rebase, cx)
+}
+
+/// The sample projects with the dotfiles' main one commit behind [`WORK_SETUP`], so pulling is what
+/// stops on the conflicts.
+pub fn conflicting_pull_projects(cx: &mut App) -> Projects {
+    projects_after(
+        DOTFILES_ROOT,
+        |git, root| git.fall_behind(root, WORK_SETUP),
+        cx,
+    )
+}
+
+/// The sample projects with tarkka's detached worktree read. It has the main worktree's changes,
 /// partway through merging master when `merging` is set.
 pub fn detached_projects(merging: bool, cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    changes.in_progress = merging.then(merging_master);
+    changes.in_progress = merging.then(|| merging_master(Vec::new()));
     projects.insert_changes(Path::new(TARKKA_DETACHED), Load::Ready(changes), cx);
     projects
 }
 
-/// The samples with tarkka partway through merging master, and none of its files conflicted.
+/// The samples with tarkka partway through merging master, which stopped on two files that are
+/// settled now.
 pub fn merge_settled_projects(cx: &mut App) -> Projects {
     let mut projects = projects(cx);
     let root = PathBuf::from(TARKKA_ROOT);
     let mut changes = Changes::clone(projects.changes(&root, cx).expect("the samples are read"));
-    changes.in_progress = Some(merging_master());
+    let staged = changes.uncommitted.iter();
+    let staged = staged.filter(|file| file.staging() == Staging::Staged);
+    let settled = staged.map(|file| file.path.clone()).collect();
+    changes.in_progress = Some(merging_master(settled));
     projects.insert_changes(&root, Load::Ready(changes), cx);
     projects
 }
 
-fn merging_master() -> InProgress {
+/// Merging master, which stopped on the files at `conflicted`.
+fn merging_master(conflicted: Vec<PathBuf>) -> InProgress {
     InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),
+        conflicted,
     })
 }
 
@@ -316,12 +376,12 @@ pub fn stashes() -> Vec<Stash> {
     ]
 }
 
-/// The same projects with nothing changed in any worktree.
+/// The sample projects with nothing changed in any worktree.
 pub fn clean_projects() -> Projects {
     projects_on(FakeGit::clean())
 }
 
-/// The same projects with each main worktree's changes still being read.
+/// The sample projects with each main worktree's changes still being read.
 pub fn loading_projects(cx: &mut App) -> Projects {
     let mut projects = projects_on(FakeGit::default());
     for (repository, _) in repositories() {
@@ -330,7 +390,7 @@ pub fn loading_projects(cx: &mut App) -> Projects {
     projects
 }
 
-/// The same projects, where Git fails `read`.
+/// The sample projects, where Git fails `read`.
 pub fn failing_projects(read: FailingRead) -> Projects {
     projects_on(FakeGit::failing(read))
 }
@@ -524,9 +584,9 @@ fn repositories() -> Vec<(Repository, SystemTime)> {
             2 * HOUR,
         ),
         repository(
-            "~/dotfiles",
-            vec![worktree("~/dotfiles", "main", 6 * WEEK)],
-            Vec::new(),
+            DOTFILES_ROOT,
+            vec![worktree(DOTFILES_ROOT, "main", 6 * WEEK)],
+            vec![branch(WORK_SETUP, 7 * WEEK)],
             Vec::new(),
             3 * DAY,
         ),

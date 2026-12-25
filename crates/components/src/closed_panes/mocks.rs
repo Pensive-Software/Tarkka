@@ -17,13 +17,13 @@ const THEIRS: [(LineKind, Option<usize>, &str); 3] = [
     (LineKind::Added, Some(3), "    size.round()"),
 ];
 
-/// A conflict in the closed panes, once ours has its `answer`.
+/// A conflict in the closed panes, once ours has its answer, and whether a step went to it.
 #[derive(IntoElement)]
-struct Sample(&'static str, Option<Answer>);
+struct Sample(&'static str, Option<Answer>, bool);
 
 impl RenderOnce for Sample {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Sample(name, ours) = self;
+        let Sample(name, ours, current) = self;
         let kept = window.use_keyed_state(name, cx, |_, _| {
             let list = ListState::new(6, ListAlignment::Top, Pixels::ZERO);
             (list, ClosedPanesState::default())
@@ -56,6 +56,7 @@ impl RenderOnce for Sample {
         let conflict = ClosedConflict {
             rows: 1..5,
             lines: [OURS.len(), usize::from(taken), THEIRS.len()],
+            result_bar: false,
             answers: [ours, None, None],
         };
         let rows = list(panes.clone(), move |row, _, _| {
@@ -71,12 +72,12 @@ impl RenderOnce for Sample {
             .typeset(cx.density().code)
             .text_color(theme.colors.text)
             .child(rows.size_full())
-            .child(ClosedPanes::new(
-                panes,
-                state,
-                vec![conflict],
-                move |row, pane, _, _| cell(row, pane),
-            ))
+            .child(
+                ClosedPanes::new(panes, state, vec![conflict], move |row, pane, _, _| {
+                    cell(row, pane)
+                })
+                .current(current.then_some(0)),
+            )
     }
 }
 
@@ -87,15 +88,22 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "A conflict whose result is as tall as what went in",
                     [
-                        ("Nothing yet", Sample("waiting", None).into_any_element()),
+                        (
+                            "Nothing yet",
+                            Sample("waiting", None, false).into_any_element(),
+                        ),
                         (
                             "Ours",
-                            Sample("taken", Some(Answer::Accepted)).into_any_element(),
+                            Sample("taken", Some(Answer::Accepted), false).into_any_element(),
+                        ),
+                        (
+                            "Stepped to",
+                            Sample("current", None, true).into_any_element(),
                         ),
                     ],
                 )
                 .into_any_element()
         })
-        .size(1000., 640.),
+        .size(1000., 860.),
     ]
 }

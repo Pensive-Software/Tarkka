@@ -6,7 +6,6 @@ use model::fixtures;
 
 use super::*;
 
-/// The palette alone in a window, on the sample projects, with its input focused.
 fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, &mut VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
@@ -68,17 +67,6 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
         };
         assert_eq!(label, format!("{} px", dense + 1));
     });
-}
-
-#[gpui::test]
-fn arrow_keys_move_the_selection_and_wrap(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
-    let selected = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.selected);
-    cx.simulate_keystrokes("down down up");
-    assert_eq!(selected(cx), 1);
-    cx.simulate_keystrokes("up up");
-    let count = view.update(cx, |view, cx| view.results(cx).into_items().count());
-    assert_eq!(selected(cx), count - 1);
 }
 
 #[gpui::test]

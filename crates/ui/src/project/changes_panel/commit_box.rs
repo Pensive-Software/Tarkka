@@ -7,7 +7,7 @@ use components::{Button, ButtonStyle};
 use gpui::{
     AvailableSpace, Context, Focusable as _, SharedString, Window, container_query, div, prelude::*,
 };
-use model::{Changes, Merged, Notice, Notices, Origin, Severity};
+use model::{Changes, Merged, Notice};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -18,13 +18,11 @@ use crate::{
 
 /// The fewest rows the message box is tall, and the most it grows to with the message.
 pub(super) const ROWS: RangeInclusive<usize> = 2..=6;
-/// How tall the Commit button is.
 const COMMIT_HEIGHT: Dp = dp(28.);
 
 impl ChangesPanel {
-    /// Commits what's staged with the message typed, then clears the message. With nothing
-    /// staged or no message, the button says so instead, and a pushed commit being amended
-    /// warns first.
+    /// With nothing staged or no message, the button says so instead, and a pushed commit being
+    /// amended warns first.
     pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_running(Control::Commit, cx) {
             return;
@@ -75,26 +73,57 @@ impl ChangesPanel {
         );
     }
 
-    /// Says `hint` on Commit in place of committing.
     fn hint_on_commit(&self, hint: &'static str, cx: &mut Context<Self>) {
         self.show_notice(Control::Commit, Notice::hint(hint), cx);
         cx.emit(ChangesEvent::Answered);
     }
 
-    /// Clears the message once a commit took what was staged.
     pub(super) fn committed(&mut self, cx: &mut Context<Self>) {
         self.message
             .update(cx, |message, cx| message.set_text("", cx));
         cx.emit(ChangesEvent::UncommittedTaken);
     }
 
-    /// Focuses the commit message.
     pub(crate) fn focus_message(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.message.focus_handle(cx), cx);
     }
 
-    /// Merges `branch` into the worktree's. Stopping on conflicts leaves them to resolve, with
-    /// Git's message for the merge in place of an empty commit message.
+    /// For the conflict screen, where the message doesn't show, so it commits with Git's unless one
+    /// was typed here for the merge.
+    pub(crate) fn commit_merge(&mut self, cx: &mut Context<Self>) {
+        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
+            return;
+        };
+        let asked = merging.clone();
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
+            // What took its place since wasn't asked about.
+            if this.worktree.changes(cx).merging() == Some(&asked) {
+                this.commit_merge(cx)
+            }
+        });
+        if !trusted {
+            return;
+        }
+        let typed = self.message.read(cx).text().to_string();
+        let for_merge = !typed.trim().is_empty() && typed != self.typed_before_merge;
+        self.run_git(
+            Control::Commit,
+            move |projects, worktree, cx| {
+                let message = match for_merge {
+                    true => typed,
+                    false => merging.message.to_string(),
+                };
+                projects.commit(worktree, message, cx)
+            },
+            move |this, (), cx| match for_merge {
+                true => this.committed(cx),
+                // What was typed there is for another commit.
+                false => cx.emit(ChangesEvent::UncommittedTaken),
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
         let again = branch.clone();
         let trusted = self
@@ -112,48 +141,24 @@ impl ChangesPanel {
             if merge.await.ok() != Some(Merged::Conflicted) {
                 return;
             }
-            this.update(cx, |this, cx| this.merge_stopped(cx)).ok();
+            this.update(cx, |this, cx| this.stopped(cx)).ok();
         })
         .detach();
     }
 
-    /// Says how many conflicted files the merge stopped on, and offers Git's message to commit it
-    /// with.
-    pub(crate) fn merge_stopped(&mut self, cx: &mut Context<Self>) {
-        let changes = self.worktree.changes(cx);
-        if changes.merging().is_none() {
-            return;
-        }
-        let conflicts = changes.conflicted_count();
-        Notices::post(
-            Notice {
-                severity: Severity::Warning,
-                origin: Origin::Git,
-                title: match conflicts {
-                    1 => "Merge stopped on 1 conflicted file".into(),
-                    conflicts => format!("Merge stopped on {conflicts} conflicted files").into(),
-                },
-                detail: Some("Settle each file's conflicts, then commit".into()),
-            },
-            cx,
-        );
-        self.offer_merge_message(cx);
-    }
-
-    /// Puts Git's message for the merge left to finish in the commit box, unless one is typed.
-    pub(super) fn offer_merge_message(&mut self, cx: &mut Context<Self>) {
-        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
-            return;
-        };
-        self.message.update(cx, |message, cx| {
-            if message.text().is_empty() {
-                message.set_text_from_top(merging.message.clone(), cx);
+    /// A merge has Git's message ready here to commit it with, unless something else is typed.
+    pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
+        if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
+            self.typed_before_merge = self.message.read(cx).text().to_string().into();
+            if self.typed_before_merge.is_empty() {
+                (self.message).update(cx, |message, cx| {
+                    message.set_text_from_top(merging.message.clone(), cx)
+                });
             }
-        });
+        }
+        cx.emit(ChangesEvent::ResolvePicked(None));
     }
 
-    /// The message box and the Commit button, which stays on screen however long the list and the
-    /// message get.
     pub(super) fn commit_box(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let amending = self.amending(cx);
         let amending_line = amending

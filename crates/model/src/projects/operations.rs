@@ -46,7 +46,6 @@ impl GitWork {
         matches!(self, GitWork::Fetch | GitWork::Pull | GitWork::Push)
     }
 
-    /// What it says when Git refused, such as "Couldn't push".
     pub fn failed(self) -> &'static str {
         match self {
             GitWork::Fetch => "Couldn't fetch",
@@ -63,7 +62,6 @@ impl GitWork {
         }
     }
 
-    /// What Git is doing while it runs, such as "pushing".
     fn doing(self) -> &'static str {
         match self {
             GitWork::Fetch => "fetching",
@@ -80,7 +78,6 @@ impl GitWork {
         }
     }
 
-    /// What it says once Git did it, such as "Pushed".
     pub fn done(self) -> &'static str {
         match self {
             GitWork::Fetch => "Fetched",
@@ -120,7 +117,6 @@ impl Operation {
         }
     }
 
-    /// What it says once it's done, such as "Pushed" or "Cloned zed".
     pub fn done(&self) -> Notice {
         let title: SharedString = match self {
             Operation::Clone { path, .. } => format!("Cloned {}", folder_name(path)).into(),
@@ -177,7 +173,6 @@ impl Projects {
         self.running.contains(operation)
     }
 
-    /// The name of the repository being cloned, if one is.
     pub fn cloning(&self) -> Option<String> {
         self.running.iter().find_map(|operation| match operation {
             Operation::Clone { path, .. } => Some(folder_name(path)),

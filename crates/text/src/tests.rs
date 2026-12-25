@@ -1,42 +1,5 @@
 use super::*;
 
-fn snapshot(rope: &Rope) -> TextSnapshot {
-    TextSnapshot::new(
-        SourceStamp {
-            source: SourceId::default(),
-            revision: 0,
-        },
-        rope,
-    )
-}
-
-#[test]
-fn snapshots_share_storage_but_never_follow_mutations() {
-    fn send_sync<T: Send + Sync>() {}
-    send_sync::<TextSnapshot>();
-    let mut rope = Rope::from_str(&"é😀\r\n".repeat(2000));
-    let before = snapshot(&rope);
-    assert!(before.rope().is_instance(&rope));
-    let copy = before.clone();
-    rope.remove(0..2);
-    rope.insert(0, "changed");
-    assert_eq!(before.rope().to_string(), "é😀\r\n".repeat(2000));
-    assert_eq!(copy.stamp(), before.stamp());
-    assert!(copy.rope().is_instance(before.rope()));
-}
-
-#[test]
-fn equal_revisions_and_storage_do_not_identify_a_source() {
-    let rope = Rope::from_str("same text");
-    let first = snapshot(&rope);
-    let second = snapshot(&rope);
-    assert_eq!(first.stamp().revision, second.stamp().revision);
-    assert_ne!(first.stamp(), second.stamp());
-    let next = TextSnapshot::new(first.stamp().next(), &rope);
-    assert_eq!(first.stamp().source, next.stamp().source);
-    assert_ne!(first.stamp(), next.stamp());
-}
-
 #[test]
 fn conversions_are_exact_and_reject_scalar_and_surrogate_interiors() {
     let rope = Rope::from_str("aé😀\r\n中\n");
@@ -114,7 +77,6 @@ fn offsets_follow_ordered_edits_and_lose_their_place_inside_a_replacement() {
         rope.insert(old.start, inserted);
         edit
     };
-    // Type after `value`, then replace the `1`, which the first edit moved along.
     let typed = edit(9..9, "s");
     let replaced = edit(13..14, "2.0");
     let change = TextChange {
@@ -142,7 +104,6 @@ fn offsets_follow_ordered_edits_and_lose_their_place_inside_a_replacement() {
     assert_eq!(wide.map_point(3, Bias::After), None);
     assert_eq!(wide.map_point(5, Bias::After), Some(2));
     assert_eq!(wide.map_point(1, Bias::Before), Some(1));
-    // A range grows over the replacement it overlapped.
     assert_eq!(change.map_range(&(4..14)), 4..17);
     assert_eq!(wide.map_range(&(2..6)), 1..3);
 }

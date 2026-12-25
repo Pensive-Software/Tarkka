@@ -9,7 +9,6 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 use super::{ChangesEvent, ChangesPanel};
 use crate::{project::Control, root::ShowStashes, view_callback};
 
-/// What's done with a stash once it's made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StashVerb {
     /// Brings it back and drops it.
@@ -30,7 +29,6 @@ impl StashVerb {
 }
 
 impl ChangesPanel {
-    /// Stashes every uncommitted change, or says there's nothing to stash.
     pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
         let read = self.worktree.state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
@@ -50,8 +48,7 @@ impl ChangesPanel {
         );
     }
 
-    /// Pops, applies or drops the stash with `sha`. A stash that comes back with conflicts says
-    /// so on the Stashed row, as Projects tells it.
+    /// A stash that comes back with conflicts says so on the Stashed row, as Projects tells it.
     pub(crate) fn use_stash(&mut self, verb: StashVerb, sha: SharedString, cx: &mut Context<Self>) {
         let control = Control::Stashed(verb);
         let restore = match verb {
@@ -74,8 +71,7 @@ impl ChangesPanel {
         );
     }
 
-    /// The Stashed row, while this branch has stashes: how many, which opens them in the palette,
-    /// and Pop for the newest. Any stash's notice shows on Pop.
+    /// Any stash's notice shows on Pop.
     pub(super) fn stashed(&self, changes: &Changes, cx: &mut Context<Self>) -> AnyElement {
         let colors = &cx.theme().colors;
         let density = cx.density();

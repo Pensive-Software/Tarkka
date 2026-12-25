@@ -5,14 +5,15 @@ use std::sync::Arc;
 
 use components::{
     Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
-    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line,
+    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line, text_tooltip,
 };
 use gpui::{
     AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
     SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, FileKey, Source, Staging, short_sha, skipped_conflicted,
+    Amended, Changes, Commit, Discarded, FileKey, InProgress, Source, Staging, short_sha,
+    skipped_conflicted,
 };
 use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
@@ -20,7 +21,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, file_rows},
+    files::{FileRow, file_rows, part_of},
     menu::ChangesMenu,
 };
 use crate::{
@@ -61,8 +62,6 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Shows every earlier commit, up to as many as Git lists, or folds them back to the first
-    /// few.
     pub fn set_earlier_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         self.earlier_expanded = expanded;
         let count = earlier_to_read(expanded);
@@ -73,8 +72,7 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Opens the commit with `sha`, or closes it when it's already open. Opening one folds the
-    /// uncommitted files.
+    /// Opening one folds the uncommitted files.
     pub fn toggle_commit(&mut self, sha: SharedString, cx: &mut Context<Self>) {
         if self.is_open(&sha) {
             self.close_commit(cx);
@@ -117,14 +115,12 @@ impl ChangesPanel {
         }
     }
 
-    /// Stages everything, or unstages everything once all of it is staged.
     fn toggle_all_staged(&mut self, cx: &mut Context<Self>) {
         let all = self.worktree.changes(cx).staging() == Staging::Staged;
         self.set_all_staged(!all, cx);
     }
 
-    /// Stages or unstages everything. Conflicted files that still have markers aren't staged, and
-    /// the ring says which.
+    /// Conflicted files that still have markers aren't staged, and the ring says which.
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
         let trusted = self
             .worktree
@@ -147,8 +143,6 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Lays out the timeline's rows again when what they show changed, and tells the list which
-    /// ones to measure again.
     pub(super) fn update_timeline(&mut self, changes: &Arc<Changes>, window: &Window, cx: &App) {
         let metrics = RowMetrics::of(window, cx);
         if self
@@ -206,7 +200,7 @@ impl ChangesPanel {
             )
     }
 
-    /// Draws the timeline's row at `index`, which the list asks for only while it's on screen.
+    /// The list asks only for the rows on screen.
     fn render_item(&mut self, index: usize, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.timeline.items.get(index).cloned() else {
             return div().into_any_element();
@@ -289,6 +283,14 @@ impl ChangesPanel {
         } else {
             ring
         };
+        let held = changes.is_held();
+        let joining = changes.in_progress.as_ref().map(InProgress::joining);
+        let ring = div()
+            .id("stage-all-held")
+            .when_some(joining.filter(|_| held), |ring, joining| {
+                ring.tooltip(text_tooltip(part_of(joining)))
+            })
+            .child(ring.locked(held));
         let ring = self
             .with_notice(Control::StageAll, ring, cx)
             .into_any_element();
@@ -388,7 +390,6 @@ impl ChangesPanel {
             )
     }
 
-    /// Expand under the first few earlier commits, or Collapse under all of them.
     fn earlier_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let expanded = self.earlier_expanded;
         TimelineRow::new()
@@ -525,10 +526,8 @@ impl ChangesPanel {
     }
 }
 
-/// The work stashed on `branch`, the uncommitted work and its files, with a line where each
-/// of `discarded` was, then HEAD, the branch's commits newest first with origin where pushed
-/// work starts and a line under one just amended, then the base's from before the branch, as
-/// the line fades out. Merge commits are left out unless `merges` says to list them.
+/// The rows from the newest work to the oldest. Origin sits where pushed work starts, a line under
+/// a commit just amended, and one where each of the discarded files was.
 fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     let (branch, discarded) = (inputs.branch.as_deref(), &inputs.discarded);
     let mut items = Vec::new();
@@ -596,7 +595,6 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     items
 }
 
-/// The commit's row, then its files while it's open.
 fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut Vec<Item>) {
     let open = inputs.open_commit.as_ref() == Some(&commit.sha);
     items.push(Item::Commit {
@@ -629,9 +627,9 @@ enum Item {
     /// The node that stages everything, the label that folds the files, and the layout switcher.
     Uncommitted,
     UncommittedFile(FileRow),
-    /// What the discard whose stash has this sha took away, and Undo.
+    /// Holds the sha of the discard's stash.
     Discarded(SharedString),
-    /// The commit with this sha that the amend above replaced, and Undo.
+    /// The line under the commit with this sha, which an amend just made.
     Amended(SharedString),
     /// The marker where committed work starts.
     Head,
@@ -642,7 +640,6 @@ enum Item {
         era: Era,
         open: bool,
     },
-    /// A row of the open commit's files.
     CommitFile {
         sha: SharedString,
         era: Era,
@@ -652,16 +649,12 @@ enum Item {
     CommitFilesEnd {
         era: Era,
     },
-    /// The line fading out under the last commit.
     End,
-    /// Expand or Collapse under the earlier commits.
     EarlierToggle,
 }
 
-/// The timeline's rows, and what they were laid out from.
 pub(super) struct Timeline {
     list: ListState,
-    /// Glides `list` for the wheel.
     scroll: SmoothScroll<ListState>,
     items: Vec<Item>,
     /// What `items` came from, to lay them out again only when it changes.
@@ -733,14 +726,12 @@ impl PartialEq for TimelineInputs {
     }
 }
 
-/// A row of a file list on the timeline, beside `line`.
 fn file_line(line: TimelineLine, row: AnyElement) -> TimelineRow {
     TimelineRow::new()
         .line(line)
         .child(div().flex().flex_col().flex_1().min_w_0().child(row))
 }
 
-/// Where a commit sits on the timeline, which sets how it's drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Era {
     /// The branch's own.

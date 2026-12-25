@@ -8,7 +8,6 @@ use model::{ProjectId, Projects, RunConfig, RunKind};
 use settings::{Category, Settings};
 pub(crate) use view::{AskTrust, Moved, RunConfigsView, bind_keys};
 
-/// Where Settings lists a project's run configurations.
 pub(crate) static CATEGORY: Category =
     Category::new("Run", "What the Run button runs").project_only();
 

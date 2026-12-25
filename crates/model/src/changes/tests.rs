@@ -2,10 +2,11 @@ use super::*;
 use crate::fixtures;
 
 #[test]
-fn a_merge_names_its_sides_by_branch_and_a_rebase_its_commit_by_sha() {
+fn a_merge_names_its_sides_by_branch_and_a_rebase_calls_theirs_your_commit() {
     let merging = InProgress::Merge(Merging {
         from: "master".into(),
         message: "Merge branch 'master'".into(),
+        conflicted: Vec::new(),
     });
     let branch = SharedString::from("morgan/ui-scaling");
     assert_eq!(
@@ -16,7 +17,7 @@ fn a_merge_names_its_sides_by_branch_and_a_rebase_its_commit_by_sha() {
     let rebasing = InProgress::Rebase(fixtures::rebasing());
     assert_eq!(
         rebasing.sides(Some(&branch)),
-        ["origin/morgan/ui-scaling", "a3f19c2"]
+        ["origin/morgan/ui-scaling", "your commit"]
     );
 }
 

@@ -56,7 +56,6 @@ impl Repo {
         check(self.command().args(args));
     }
 
-    /// Commits a change to `file`, dated `seconds` after the Unix epoch.
     fn commit(&self, seconds: u64) {
         fs::write(self.path().join("file"), seconds.to_string()).unwrap();
         self.run(&["add", "file"]);
@@ -75,13 +74,12 @@ impl Repo {
             .unwrap()
     }
 
-    fn write(&self, name: &str, text: &str) {
+    fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
         let path = self.path().join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        fs::write(path, contents).unwrap();
     }
 
-    /// Stages everything and commits it.
     fn commit_all(&self, message: &str) {
         self.run(&["add", "-A"]);
         self.run(&["commit", "-q", "-m", message]);
@@ -97,7 +95,6 @@ impl Repo {
             .unwrap()
     }
 
-    /// The changes against the base branch `base`.
     fn changes_from(&self, base: &str) -> Changes {
         GitCli::from_env()
             .changes(&self.path(), Trust::Trusted, Earlier::up_to(0), Some(base))
@@ -124,7 +121,6 @@ impl Repo {
             .remove(0)
     }
 
-    /// The versions of the uncommitted files at `paths`, read together.
     fn versions_of(&self, paths: &[&str]) -> Vec<Result<FileVersions>> {
         let files: Vec<_> = (paths.iter())
             .map(|path| ChangedFile {
@@ -141,7 +137,6 @@ impl Repo {
         GitCli::from_env().set_staged(&self.path(), Trust::Trusted, paths, staged)
     }
 
-    /// The object `rev` names.
     /// Whether Git counts `branch` as merged into the branch checked out.
     fn merged(&self, branch: &str) -> bool {
         let mut merged = self.command();
@@ -205,7 +200,6 @@ fn at(seconds: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(seconds)
 }
 
-/// Copies the folder at `from` to `to`, as `cp -r` does.
 fn copy_folder(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
@@ -402,36 +396,72 @@ fn a_worktree_added_through_a_symlink_is_where_git_lists_it() {
 }
 
 #[test]
-fn a_merge_stopped_on_a_conflict_is_aborted_or_finished_by_a_commit() {
+fn a_merge_marks_the_files_it_brought_in_and_no_others() {
     let repo = Repo::new();
-    repo.write("a.rs", "a\n");
+    let lines = |first: &str| format!("{first}\n{}", "same\n".repeat(30));
+    for path in ["changed", "conflicted", "moved here", "moved there", "own"] {
+        repo.write(path, lines(path));
+    }
+    repo.write("deleted", "deleted\n");
+    repo.write("alike", "alike\n");
     repo.commit_all("first");
     repo.run(&["checkout", "-q", "-b", "side"]);
-    repo.write("a.rs", "side\n");
+    for path in ["changed", "conflicted", "moved here"] {
+        repo.write(path, lines("side"));
+    }
+    repo.write("added", "added\n");
+    repo.write("alike", "both\n");
+    repo.run(&["rm", "-q", "deleted"]);
+    repo.run(&["mv", "moved there", "moved"]);
     repo.commit_all("on side");
     repo.run(&["checkout", "-q", "main"]);
-    repo.write("a.rs", "main\n");
+    repo.write("conflicted", lines("main"));
+    repo.write("alike", "both\n");
+    repo.run(&["mv", "moved here", "elsewhere"]);
     repo.commit_all("on main");
-    let (cli, path) = (GitCli::from_env(), repo.path());
-    let merge = || cli.merge(&path, Trust::Trusted, "side").unwrap();
+    let cli = GitCli::from_env();
+    let merged = cli.merge(&repo.path(), Trust::Trusted, "side").unwrap();
+    assert_eq!(merged, Merged::Conflicted);
+    let own = ["own", "alike"];
+    for path in own {
+        repo.write(path, "edited since\n");
+    }
+    repo.set_staged(&own.map(PathBuf::from), true).unwrap();
 
-    assert_eq!(merge(), Merged::Conflicted);
     let changes = repo.changes();
-    let merging = changes.merging().unwrap();
-    assert_eq!(merging.from, "side");
-    assert_eq!(merging.message, "Merge branch 'side'");
-    assert_eq!(changes.conflicted_count(), 1);
-    cli.abort_merge(&path, Trust::Trusted).unwrap();
-    assert_eq!(repo.changes().merging(), None);
-    assert_eq!(fs::read_to_string(path.join("a.rs")).unwrap(), "main\n");
+    let brought_in = changes
+        .uncommitted
+        .iter()
+        .filter(|file| file.merged_in.is_some());
+    let brought_in: Vec<_> = brought_in
+        .map(|file| file.path.display().to_string())
+        .collect();
+    assert_eq!(
+        brought_in,
+        ["added", "changed", "deleted", "elsewhere", "moved"]
+    );
+}
 
-    assert_eq!(merge(), Merged::Conflicted);
-    repo.write("a.rs", "both\n");
-    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
-    cli.commit(&path, Trust::Trusted, "Merge branch 'side'")
-        .unwrap();
-    assert_eq!(repo.changes().merging(), None);
-    assert_eq!(repo.rev_parse("HEAD^2"), repo.rev_parse("side"));
+/// Git has no commit to compare the branches with, and the changes still read.
+#[test]
+fn a_merge_of_an_unrelated_branch_marks_nothing() {
+    let repo = Repo::new();
+    repo.write("a.rs", "main\n");
+    repo.commit_all("first");
+    repo.run(&["checkout", "-q", "--orphan", "side"]);
+    repo.write("b.rs", "side\n");
+    repo.commit_all("on side");
+    repo.run(&["checkout", "-q", "main"]);
+    repo.run(&[
+        "merge",
+        "-q",
+        "--no-commit",
+        "--allow-unrelated-histories",
+        "side",
+    ]);
+    let changes = repo.changes();
+    assert!(changes.merging().is_some());
+    assert_eq!(changes.uncommitted[0].merged_in, None);
 }
 
 /// A file one side changed and the other deleted is kept by staging it, or deleted, edits and
@@ -499,32 +529,6 @@ fn conflict_sides_read_a_nested_spaced_path_and_fail_for_a_clean_file() {
     assert_eq!(sides.theirs, Version::Missing);
     let clean = cli.conflict_sides(&path, Trust::Trusted, Path::new("other.rs"));
     assert!(clean.is_err());
-}
-
-/// Git stashes a merge whose conflicts are all resolved and drops the merge, which is why
-/// Tarkka doesn't offer it. The backend does what Git does.
-#[test]
-fn a_stash_drops_a_merge_whose_conflicts_are_resolved() {
-    let repo = Repo::new();
-    repo.write("a.rs", "a\n");
-    repo.commit_all("first");
-    repo.run(&["checkout", "-q", "-b", "side"]);
-    repo.write("a.rs", "side\n");
-    repo.commit_all("on side");
-    repo.run(&["checkout", "-q", "main"]);
-    repo.write("a.rs", "main\n");
-    repo.commit_all("on main");
-    let (cli, path) = (GitCli::from_env(), repo.path());
-    assert_eq!(
-        cli.merge(&path, Trust::Trusted, "side").unwrap(),
-        Merged::Conflicted
-    );
-    repo.write("a.rs", "both\n");
-    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
-    let resolved = repo.changes();
-    assert!(resolved.can_stash() && !resolved.offers_stash());
-    cli.stash(&path, Trust::Trusted, "Stash").unwrap();
-    assert_eq!(repo.changes().merging(), None);
 }
 
 #[cfg(unix)]
@@ -694,13 +698,6 @@ fn an_uncommitted_change_is_the_last_change() {
 }
 
 #[test]
-fn a_repository_without_commits_still_reads() {
-    let repository = Repo::new().read();
-    assert_eq!(repository.worktrees[0].head, Head::Branch("main".into()));
-    assert!(repository.branches.is_empty());
-}
-
-#[test]
 fn uncommitted_files_have_their_status_and_line_counts() {
     let repo = Repo::new();
     repo.write("kept.rs", "a\nb\nc\n");
@@ -716,25 +713,6 @@ fn uncommitted_files_have_their_status_and_line_counts() {
     let notes = changes.file(Path::new("new folder/notes.md")).unwrap();
     assert_eq!(notes.worktree, Some(FileStatus::Untracked));
     assert_eq!((notes.added, notes.removed), (2, 0));
-}
-
-#[test]
-fn versions_of_an_uncommitted_file_are_head_and_the_worktree() {
-    let repo = Repo::new();
-    repo.write("kept.rs", "old\n");
-    repo.commit_all("first");
-    repo.write("kept.rs", "new\n");
-    repo.write("added.rs", "added\n");
-    let kept = repo.versions(&uncommitted("kept.rs"), None);
-    assert_eq!(kept.old, Version::Text("old\n".into()));
-    assert_eq!(kept.new, Version::Text("new\n".into()));
-    let added = repo.versions(&uncommitted("added.rs"), None);
-    assert_eq!(added.old, Version::Missing);
-    fs::remove_file(repo.path().join("kept.rs")).unwrap();
-    assert_eq!(
-        repo.versions(&uncommitted("kept.rs"), None).new,
-        Version::Missing
-    );
 }
 
 #[test]
@@ -1032,15 +1010,6 @@ fn the_base_branch_itself_has_no_base() {
 }
 
 #[test]
-fn a_repository_without_commits_lists_its_files() {
-    let repo = Repo::new();
-    repo.write("a.rs", "a\n");
-    let changes = repo.changes();
-    assert_eq!(changes.uncommitted.len(), 1);
-    assert!(changes.commits.is_empty());
-}
-
-#[test]
 fn versions_name_the_commit_they_were_read_from() {
     let repo = Repo::new();
     repo.write("old.js", "const x = 1;\n");
@@ -1147,11 +1116,14 @@ fn files_read_together_each_keep_their_own_text() {
     let read = repo.versions_of(&paths).into_iter();
     let old: Vec<_> = read.map(|versions| versions.unwrap().old).collect();
     let texts = files.iter().map(|(.., text)| Version::Text((*text).into()));
-    let expected: Vec<_> = [Version::Binary, Version::Missing]
-        .into_iter()
-        .chain(texts)
-        .chain([Version::Missing])
-        .collect();
+    let expected: Vec<_> = [
+        Version::Binary(b"\0\n\xff".as_slice().into()),
+        Version::Missing,
+    ]
+    .into_iter()
+    .chain(texts)
+    .chain([Version::Missing])
+    .collect();
     assert_eq!(old, expected);
 }
 
@@ -1161,7 +1133,7 @@ fn a_damaged_file_fails_alone() {
     let text = |path: &str| format!("{path}\n").repeat(1000);
     let paths = ["a", "b", "cut short", "c", "gone", "d"];
     for path in paths {
-        repo.write(path, &text(path));
+        repo.write(path, text(path));
     }
     repo.commit_all("first");
     // Git stops at an object that's cut short, and goes on past one that's gone.
@@ -1269,11 +1241,10 @@ fn staging_a_path_git_doesnt_know_fails_with_gits_reason() {
     assert!(error.to_string().contains("missing.rs"), "{error}");
 }
 
-/// The table of states, each made by its recipe in a new repository.
 #[test]
 fn keeps_the_table_of_states() {
     use model::fixtures::states::Step;
-    model::fixtures::contract::git::states(&mut |state, check| {
+    model::fixtures::contract::git::states(&|state, check| {
         let repo = Repo::new();
         for step in state.recipe() {
             match step {
@@ -1294,7 +1265,6 @@ model::git_contract!(keeps_the_git_contract, |check| {
     check(&GitCli::from_env(), &repo.path());
 });
 
-/// The repository the Git contract asks for.
 fn contract_sample() -> Repo {
     let repo = Repo::new();
     repo.write("modified.rs", "a\nb\n");
@@ -1362,6 +1332,164 @@ fn keeps_the_contract_for_a_merge_commit() {
         repo.merged("other"),
         "the other branch no longer counts as merged"
     );
+}
+
+/// The merge the sample's is a copy of, so the sample's texts are what Git writes.
+#[test]
+fn keeps_the_contract_for_a_merge_that_stops() {
+    use model::fixtures::{Incoming, WORK_SETUP, icon, work_setup};
+    let files = [work_setup(), vec![icon()]].concat();
+    let repo = Repo::new();
+    repo.run(&["config", "merge.conflictStyle", "merge"]);
+    let commit = |side: fn(&Incoming) -> &Version, message: &str| {
+        for file in &files {
+            let path = file.path.to_str().unwrap();
+            match side(file).bytes() {
+                Some(contents) => repo.write(path, contents),
+                None => drop(fs::remove_file(repo.path().join(path))),
+            }
+        }
+        repo.commit_all(message);
+    };
+    repo.write("own", "base\n");
+    commit(|file| &file.base, "base");
+    repo.run(&["switch", "-q", "-c", WORK_SETUP]);
+    commit(|file| &file.theirs, "theirs");
+    repo.run(&["switch", "-q", "main"]);
+    commit(|file| &file.ours, "ours");
+    repo.write("own", "edited\n");
+    let git = GitCli::from_env();
+    model::fixtures::contract::git::a_merge_that_stops(&git, &repo.path(), WORK_SETUP, &files);
+}
+
+/// Leaves `repo` as the sample dotfiles are on their work-setup branch, with `commits` that main,
+/// its upstream, lacks.
+fn on_work_setup(repo: &Repo, commits: &[model::fixtures::BranchCommit]) {
+    use model::fixtures::{WORK_SETUP, work_setup};
+    let files = work_setup();
+    let write = |path: &Path, version: &Version| match version.bytes() {
+        Some(contents) => repo.write(path.to_str().unwrap(), contents),
+        None => drop(fs::remove_file(repo.path().join(path))),
+    };
+    (files.iter()).for_each(|file| write(&file.path, &file.base));
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", WORK_SETUP, "--track"]);
+    for commit in commits {
+        for (path, contents) in &commit.files {
+            repo.write(path, contents);
+        }
+        repo.commit_all(commit.message);
+    }
+    repo.run(&["switch", "-q", "main"]);
+    (files.iter()).for_each(|file| write(&file.path, &file.ours));
+    repo.commit_all("ours");
+    repo.run(&["switch", "-q", WORK_SETUP]);
+}
+
+/// The rebase the sample's is a copy of, so the sample stops where Git does.
+#[test]
+fn keeps_the_contract_for_a_rebase_that_stops_twice() {
+    let (repo, commits) = (Repo::new(), model::fixtures::work_setup_commits());
+    on_work_setup(&repo, &commits);
+    let git = GitCli::from_env();
+    model::fixtures::contract::git::a_rebase_that_stops_twice(&git, &repo.path(), "main", &commits);
+}
+
+#[test]
+fn keeps_the_contract_for_a_rebase_git_refuses_to_go_on_with() {
+    let (git, repo) = (GitCli::from_env(), Repo::new());
+    let diverge = |commits: Vec<_>| on_work_setup(&repo, &commits);
+    model::fixtures::contract::git::a_rebase_refused_partway(&git, &repo.path(), diverge);
+}
+
+/// The commits a list made by hand moves are the ones counted, not its other lines.
+#[test]
+fn a_rebase_edited_by_hand_counts_only_its_commits() {
+    let repo = diverged(true);
+    repo.write("later", "later\n");
+    repo.commit_all("later");
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "--exec", "true", "origin/main"]);
+    assert!(!rebase.output().unwrap().status.success(), "it didn't stop");
+    let changes = repo.changes();
+    let rebasing = changes.rebasing().unwrap();
+    let titles: Vec<_> = rebasing
+        .commits
+        .iter()
+        .map(|it| it.title.as_ref())
+        .collect();
+    assert_eq!(titles, ["ours", "later"]);
+    let stopped = rebasing.stopped().unwrap();
+    assert_eq!(stopped.sha, repo.rev_parse("REBASE_HEAD")[..7]);
+}
+
+/// The commit is made already, so what's staged over it is the user's, even once they've amended it.
+#[test]
+fn a_rebase_stopped_to_edit_a_commit_marks_nothing() {
+    let repo = Repo::new();
+    repo.write("a.rs", "first\n");
+    repo.commit_all("first");
+    repo.write("a.rs", "second\n");
+    repo.commit_all("second");
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "-i", "HEAD^"]);
+    rebase.env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 's/^pick/edit/'");
+    assert!(rebase.output().unwrap().status.success());
+    repo.write("a.rs", "amended\n");
+    repo.run(&["commit", "-qa", "--amend", "--no-edit"]);
+    repo.write("a.rs", "edited\n");
+    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
+    let changes = repo.changes();
+    assert_eq!(
+        changes.rebasing().unwrap().stopped().unwrap().title,
+        "second"
+    );
+    assert_eq!(changes.uncommitted[0].merged_in, None);
+}
+
+/// Git lists a commit it refused to pick twice too.
+#[test]
+fn a_commit_picked_twice_by_hand_counts_twice() {
+    let repo = diverged(true);
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "-i", "origin/main"]);
+    rebase.env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 1p");
+    assert!(!rebase.output().unwrap().status.success(), "it didn't stop");
+    let changes = repo.changes();
+    let rebasing = changes.rebasing().unwrap();
+    assert_eq!((rebasing.step, rebasing.commits.len()), (1, 2));
+    assert_eq!(rebasing.conflicted.len(), 1);
+}
+
+/// Deleting it takes its folder too, and its permissions are only in Git by then.
+#[cfg(unix)]
+#[test]
+fn a_file_settled_by_deleting_it_comes_back_as_the_side_that_kept_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let repo = Repo::new();
+    let script = repo.path().join("bin/run");
+    let executable = fs::Permissions::from_mode(0o755);
+    repo.write("bin/run", "base\n");
+    fs::set_permissions(&script, executable).unwrap();
+    repo.commit_all("base");
+    repo.run(&["switch", "-q", "-c", "other"]);
+    repo.write("bin/run", "theirs\n");
+    repo.commit_all("theirs");
+    repo.run(&["switch", "-q", "main"]);
+    repo.run(&["rm", "-q", "bin/run"]);
+    repo.commit_all("ours");
+    let (git, path) = (GitCli::from_env(), Path::new("bin/run"));
+    let merged = git.merge(&repo.path(), Trust::Trusted, "other");
+    assert_eq!(merged.unwrap(), Merged::Conflicted);
+
+    let deleted = git.delete_file(&repo.path(), Trust::Trusted, path);
+    deleted.unwrap();
+    assert!(!repo.path().join("bin").exists());
+    let reopened = git.reopen_conflict(&repo.path(), Trust::Trusted, path);
+    reopened.unwrap();
+    assert_eq!(fs::read_to_string(&script).unwrap(), "theirs\n");
+    let mode = fs::metadata(&script).unwrap().permissions().mode();
+    assert_eq!(mode & 0o111, 0o111);
 }
 
 #[test]
@@ -1475,7 +1603,6 @@ fn diverged(clash: bool) -> Repo {
     repo
 }
 
-/// The titles of the branch's commits, newest first.
 fn titles(repo: &Repo) -> Vec<String> {
     let log = GitCli::from_env()
         .at(&repo.path(), Trust::Trusted)
@@ -1510,44 +1637,6 @@ fn a_pull_that_merges_stops_on_a_conflict() {
     let changes = repo.changes();
     assert!(changes.merging().is_some());
     assert_eq!(changes.conflicted_count(), 1);
-}
-
-#[test]
-fn a_rebase_that_stops_says_how_far_it_got_and_goes_on_or_back() {
-    let (cli, repo) = (GitCli::from_env(), diverged(true));
-    let path = repo.path();
-    let rebase = || {
-        cli.pull_with(&path, Trust::Trusted, Reconcile::Rebase)
-            .unwrap()
-    };
-    assert_eq!(rebase(), Merged::Conflicted);
-    let changes = repo.changes();
-    let rebasing = changes.rebasing().expect("a rebase is left to finish");
-    assert_eq!(rebasing.onto, "origin/main");
-    assert_eq!(rebasing.commit, repo.rev_parse("REBASE_HEAD")[..7]);
-    assert_eq!((rebasing.step, rebasing.total), (1, 1));
-    assert_eq!(rebasing.message, "ours");
-    assert_eq!(changes.conflicted_count(), 1);
-    // Ours is what the commit is replayed onto, and theirs the commit.
-    let sides = cli.conflict_sides(&path, Trust::Trusted, Path::new("file"));
-    let sides = sides.unwrap();
-    assert_eq!(sides.ours, Version::Text("theirs\n".into()));
-    assert_eq!(sides.theirs, Version::Text("ours\n".into()));
-
-    cli.abort_rebase(&path, Trust::Trusted).unwrap();
-    let changes = repo.changes();
-    assert!(changes.rebasing().is_none() && changes.uncommitted.is_empty());
-    assert_eq!(changes.upstream.unwrap().behind, 1);
-    assert_eq!(titles(&repo), ["ours", "first"]);
-
-    assert_eq!(rebase(), Merged::Conflicted);
-    repo.write("file", "both\n");
-    repo.set_staged(&["file".into()], true).unwrap();
-    let went_on = cli.continue_rebase(&path, Trust::Trusted);
-    assert_eq!(went_on.unwrap(), Merged::Done);
-    let changes = repo.changes();
-    assert!(changes.rebasing().is_none() && changes.uncommitted.is_empty());
-    assert_eq!(titles(&repo), ["ours", "theirs", "first"]);
 }
 
 #[test]

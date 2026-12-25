@@ -9,7 +9,6 @@ use theme::HAIRLINE;
 use super::{ClosedPanes, RESULT};
 
 impl ClosedPanes {
-    /// A row of the list under the panes, there to be measured and not drawn.
     pub fn measured_row(cells: [Option<AnyElement>; 3]) -> impl IntoElement {
         let cells = cells.into_iter().enumerate().map(|(pane, cell)| {
             div()

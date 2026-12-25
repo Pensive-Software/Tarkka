@@ -38,7 +38,6 @@ pub(crate) struct RunConfigsView {
     projects: Entity<Projects>,
     project: ProjectId,
     kind: RunKind,
-    /// The row open to edit a configuration or to add one.
     open: Option<OpenRow>,
     /// Where the open row was last laid out, for a configuration moved from it to slide from.
     open_bounds: RowBounds,
@@ -88,7 +87,7 @@ struct OpenRow {
 
 #[derive(Debug, PartialEq)]
 struct Refusal {
-    /// The field it's about.
+    /// Whether it's about the command, rather than the name.
     command: bool,
     why: SharedString,
 }
@@ -114,7 +113,6 @@ impl RunConfigsView {
         }
     }
 
-    /// This kind's configurations, in order.
     fn configs(&self, cx: &App) -> Vec<RunConfig> {
         self.configs_of(self.kind, cx)
     }
@@ -166,7 +164,6 @@ impl RunConfigsView {
         cx.notify();
     }
 
-    /// Has the open row saved as `kind`'s.
     fn save_as(&mut self, kind: RunKind, cx: &mut Context<Self>) {
         if let Some(open) = &mut self.open {
             open.kind = kind;
@@ -208,7 +205,6 @@ impl RunConfigsView {
         cx.notify();
     }
 
-    /// Moves between the open row's name and command.
     fn other_field(&mut self, _: &OtherField, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = &self.open else { return };
         let (name, command) = (open.name.focus_handle(cx), open.command.focus_handle(cx));
@@ -347,7 +343,6 @@ impl RunConfigsView {
         .detach();
     }
 
-    /// Closes the open row once what it held is saved.
     fn saved(&mut self, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();

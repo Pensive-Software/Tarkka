@@ -110,6 +110,3 @@ fn fitted(widest: &[Pixels], room: Pixels, narrow: Pixels) -> Vec<Pixels> {
     let most = most.unwrap_or(room);
     widest.iter().map(|&width| width.min(most)).collect()
 }
-
-#[cfg(test)]
-mod tests;

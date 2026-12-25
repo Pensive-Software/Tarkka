@@ -64,9 +64,26 @@ pub struct FileChange {
     pub added: usize,
     pub removed: usize,
     pub symbols: Vec<Symbol>,
+    /// What brought it in without a conflict: the merge left to finish, or a rebase, in the commit
+    /// it stopped on.
+    pub merged_in: Option<Joining>,
 }
 
 impl FileChange {
+    /// A file at `path` with nothing changed yet.
+    pub fn at(path: PathBuf) -> Self {
+        Self {
+            path,
+            renamed_from: None,
+            index: None,
+            worktree: None,
+            added: 0,
+            removed: 0,
+            symbols: Vec::new(),
+            merged_in: None,
+        }
+    }
+
     pub fn name(&self) -> SharedString {
         self.path
             .file_name()
@@ -95,7 +112,6 @@ impl FileChange {
         matches!(self.status(), FileStatus::Added | FileStatus::Untracked)
     }
 
-    /// Whether it has a conflict left to resolve.
     pub fn is_conflicted(&self) -> bool {
         self.status() == FileStatus::Conflicted
     }
@@ -106,6 +122,13 @@ impl FileChange {
             (Some(_), Some(_)) => Staging::Partly,
             (None, _) => Staging::Unstaged,
         }
+    }
+
+    /// Whether the commit left to make takes all of it as Git merged it. Unstaged, a merge would
+    /// still join the two branches, but without what the other one did to this file, and a rebase
+    /// wouldn't go on.
+    pub fn is_held(&self) -> bool {
+        self.merged_in.is_some() && self.staging() == Staging::Staged
     }
 
     /// Moves the whole change into the index, or all of it back out. Either resolves a conflict,
@@ -129,6 +152,11 @@ impl FileChange {
             self.index = None;
         }
     }
+}
+
+/// What Git sorts files by: their paths' bytes, so `a.rs` comes before `a/b.rs`.
+pub fn git_order(path: &Path) -> &[u8] {
+    path.as_os_str().as_encoded_bytes()
 }
 
 /// Which list a file is in.
@@ -204,17 +232,53 @@ pub enum InProgress {
     Rebase(Rebasing),
 }
 
+/// A way Git joins one branch's changes to another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joining {
+    Merge,
+    Rebase,
+}
+
+impl Joining {
+    /// What it's called, as in "Abort merge".
+    pub fn name(self) -> &'static str {
+        match self {
+            Joining::Merge => "merge",
+            Joining::Rebase => "rebase",
+        }
+    }
+}
+
 impl InProgress {
-    /// Where each side of a conflict it left comes from, ours then theirs, as a branch's name or a
-    /// commit's short SHA. A merge is into the worktree's `branch`, or HEAD when it's on none. A
-    /// rebase replays a commit onto a branch, so ours is that branch and theirs the commit.
+    pub fn joining(&self) -> Joining {
+        match self {
+            InProgress::Merge(_) => Joining::Merge,
+            InProgress::Rebase(_) => Joining::Rebase,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.joining().name()
+    }
+
+    /// Every file it stopped on, settled or not.
+    pub fn conflicted(&self) -> &[PathBuf] {
+        match self {
+            InProgress::Merge(merging) => &merging.conflicted,
+            InProgress::Rebase(rebasing) => &rebasing.conflicted,
+        }
+    }
+
+    /// Where each side of a conflict it left comes from, ours then theirs. A merge is into the
+    /// worktree's `branch`, or HEAD when it's on none. A rebase makes the user's own commits again
+    /// on top of a branch, so ours is that branch and theirs the commit.
     pub fn sides(&self, branch: Option<&SharedString>) -> [SharedString; 2] {
         match self {
             InProgress::Merge(merging) => [
                 branch.cloned().unwrap_or_else(|| "HEAD".into()),
                 merging.from.clone(),
             ],
-            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), rebasing.commit.clone()],
+            InProgress::Rebase(rebasing) => [rebasing.onto.clone(), "your commit".into()],
         }
     }
 }
@@ -226,6 +290,9 @@ pub struct Merging {
     pub from: SharedString,
     /// Git's message for the merge commit.
     pub message: SharedString,
+    /// Every file it stopped on, settled or not, in the order Git lists files. A settled one that
+    /// ends up as the branch had it isn't among the uncommitted files.
+    pub conflicted: Vec<PathBuf>,
 }
 
 /// A rebase Git stopped partway through, on a commit that conflicts with what it's rebased
@@ -235,14 +302,40 @@ pub struct Rebasing {
     /// What the branch's commits are being put on top of: a branch's name, or a short SHA when
     /// no branch is there.
     pub onto: SharedString,
-    /// The short SHA of the commit that stopped, which Git calls theirs.
-    pub commit: SharedString,
-    /// Which of the branch's commits stopped, counted from 1.
+    /// The branch's commits, in the order the rebase puts them there.
+    pub commits: Vec<Replayed>,
+    /// How many of `commits` it got to, the one that stopped included.
     pub step: usize,
-    /// How many commits the rebase moves.
-    pub total: usize,
     /// The message of the commit that stopped, which continuing keeps.
     pub message: SharedString,
+    /// Every file that commit stopped on, settled or not, as in [`Merging::conflicted`].
+    pub conflicted: Vec<PathBuf>,
+}
+
+impl Rebasing {
+    /// The commit that stopped, which Git calls theirs. A rebase someone edited by hand can stop
+    /// before its first commit.
+    pub fn stopped(&self) -> Option<&Replayed> {
+        self.commits.get(self.step.checked_sub(1)?)
+    }
+
+    /// Where that is among them, as in "Commit 1 of 3".
+    pub fn place(&self) -> String {
+        format!("Commit {} of {}", self.step, self.commits.len())
+    }
+
+    /// Whether no commit comes after the one that stopped.
+    pub fn is_last(&self) -> bool {
+        self.step >= self.commits.len()
+    }
+}
+
+/// A commit a rebase makes again on top of another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replayed {
+    /// Its short SHA on the branch.
+    pub sha: SharedString,
+    pub title: SharedString,
 }
 
 /// The remote branch this one tracks.
@@ -274,23 +367,19 @@ pub struct Changes {
 }
 
 impl Changes {
-    /// How many commits the branch has over its base.
     pub fn ahead_of_base(&self) -> usize {
         self.commits.len()
     }
 
-    /// How many commits the upstream doesn't have yet.
     pub fn ahead_of_upstream(&self) -> usize {
         self.commits.iter().filter(|commit| !commit.pushed).count()
     }
 
-    /// Files with a conflict left to resolve.
     pub fn conflicted_count(&self) -> usize {
         let uncommitted = self.uncommitted.iter();
         uncommitted.filter(|file| file.is_conflicted()).count()
     }
 
-    /// The merge left to finish, if that's what's in progress.
     pub fn merging(&self) -> Option<&Merging> {
         match &self.in_progress {
             Some(InProgress::Merge(merging)) => Some(merging),
@@ -298,7 +387,20 @@ impl Changes {
         }
     }
 
-    /// The rebase left to finish, if that's what's in progress.
+    /// Whether the merge or the rebase left to finish stopped on the file at `path`, settled since
+    /// or not.
+    pub fn stopped_on(&self, path: &Path) -> bool {
+        let in_progress = self.in_progress.as_ref();
+        in_progress.is_some_and(|it| it.conflicted().iter().any(|it| it == path))
+    }
+
+    /// Whether every file is staged and belongs to the merge or the rebase left to finish, so none
+    /// of them can be unstaged.
+    pub fn is_held(&self) -> bool {
+        let held = |file: &FileChange| file.merged_in.is_some() || self.stopped_on(&file.path);
+        self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
+    }
+
     pub fn rebasing(&self) -> Option<&Rebasing> {
         match &self.in_progress {
             Some(InProgress::Rebase(rebasing)) => Some(rebasing),
@@ -336,7 +438,6 @@ impl Changes {
         self.conflicted_count() == 0
     }
 
-    /// Whether there's a merge for Git to abort.
     pub fn can_abort_merge(&self) -> bool {
         self.merging().is_some()
     }
@@ -381,7 +482,6 @@ impl Changes {
         self.rebasing().is_some() && self.conflicted_count() == 0
     }
 
-    /// Whether there's a rebase for Git to abort.
     pub fn can_abort_rebase(&self) -> bool {
         self.rebasing().is_some()
     }
@@ -410,7 +510,6 @@ impl Changes {
         self.uncommitted.iter().find(|file| file.path == path)
     }
 
-    /// Stages or unstages all of one uncommitted file.
     pub fn set_staged(&mut self, path: &Path, staged: bool) {
         if let Some(file) = self.uncommitted.iter_mut().find(|file| file.path == path) {
             file.set_staged(staged);
@@ -425,6 +524,29 @@ impl Changes {
                 file.set_staged(staged);
             }
         }
+    }
+
+    /// Lists the uncommitted file at `path` as deleted, with that staged.
+    pub fn delete_file(&mut self, path: &Path) {
+        if let Some(file) = self.uncommitted.iter_mut().find(|file| file.path == path) {
+            (file.index, file.worktree) = (Some(FileStatus::Deleted), None);
+        }
+    }
+
+    /// Leaves the settled file at `path` conflicted, as Git lists it once its conflict is back.
+    pub fn reopen_conflict(&mut self, path: &Path) {
+        let at = match self.uncommitted.iter().position(|file| file.path == path) {
+            Some(at) => at,
+            None => {
+                let after = |file: &FileChange| git_order(&file.path) < git_order(path);
+                let at = self.uncommitted.partition_point(after);
+                self.uncommitted
+                    .insert(at, FileChange::at(path.to_path_buf()));
+                at
+            }
+        };
+        let file = &mut self.uncommitted[at];
+        (file.index, file.worktree) = (None, Some(FileStatus::Conflicted));
     }
 
     /// The pathspecs that stage or unstage each uncommitted file at `paths` in Git's index. A
@@ -468,7 +590,6 @@ impl Changes {
             .find(|commit| commit.sha == sha)
     }
 
-    /// The file `key` names, in the uncommitted list or its commit.
     pub fn find(&self, key: &FileKey) -> Option<&FileChange> {
         let mut files = self.files(&key.source).iter();
         files.find(|file| file.path == key.path)

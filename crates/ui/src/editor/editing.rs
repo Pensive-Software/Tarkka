@@ -9,19 +9,19 @@ use model::Document;
 use super::{
     Editor,
     keys::{Newline, Redo, Undo},
+    own_text::line_ending,
     saving::AUTO_SAVE_DELAY,
 };
-use crate::text_editing::{Selection, TextEditing, movement};
+use crate::text_editing::{Selection, TextEditing};
 
-/// How many times `document`'s text has changed, undoing and redoing included.
+/// Counts undoing and redoing too.
 pub(super) fn revision(document: &Document) -> usize {
     document.snapshot().stamp().revision
 }
 
 impl Editor {
-    /// Replaces the selection, or the bytes in `range`, with `text`, and puts the cursor after
-    /// it. Does nothing in a read-only document, or where it would reach into a conflict's
-    /// marker line.
+    /// Without a `range`, replaces the selection. Does nothing in a read-only document, or where it
+    /// would reach into a conflict's marker line.
     pub(super) fn insert(
         &mut self,
         range: Option<Range<usize>>,
@@ -29,12 +29,14 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let range = self.selection.replaced(range);
-        if self.editable(cx) && !self.reaches_marker(&range, cx) {
+        if self.editable(cx)
+            && !self.reaches_marker(&range, cx)
+            && !self.edit_own_text(&range, text, cx)
+        {
             self.edit(range, text, cx);
         }
     }
 
-    /// Replaces the bytes in `range` with `text` and puts the cursor after it.
     pub(super) fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else {
             return;
@@ -62,8 +64,8 @@ impl Editor {
         self.reveal_cursor(cx);
     }
 
-    /// Moves the revealed lines below line `first` along, after an edit there that replaced
-    /// `removed` line breaks with `added`, so they stay on the same text.
+    /// Keeps the revealed lines below `first` on the same text after an edit there replaced
+    /// `removed` line breaks with `added`.
     fn shift_revealed(&mut self, first: usize, removed: usize, added: usize) {
         let shift = |line: usize| {
             if line <= first {
@@ -78,19 +80,15 @@ impl Editor {
         self.revealed.retain(|range| !range.is_empty());
     }
 
-    /// Starts a new line with the current line's indentation and line ending.
+    /// Keeps the current line's indentation and line ending.
     pub(super) fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
         };
         let index = text.byte_to_line(self.selection.range.start);
-        let (_, line) = movement::line(text, index);
+        let (_, line) = self.shown_line(text, index);
         let indent = &line[..line.len() - line.trim_start().len()];
-        let ending = if text.line(index).to_string().ends_with("\r\n") {
-            "\r\n"
-        } else {
-            "\n"
-        };
+        let ending = line_ending(text, index);
         self.insert(None, &format!("{ending}{indent}"), cx);
     }
 
@@ -108,6 +106,10 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // What it would change isn't in view, and could be the file coming back.
+        if self.conflicts.hides_text() {
+            return;
+        }
         let Some(document) = self.document.clone() else {
             return;
         };
@@ -120,7 +122,10 @@ impl Editor {
             cursor
         });
         if let Some(cursor) = cursor {
-            self.move_cursor(cursor, false, window, cx);
+            // Once the conflicts have followed the edit, which laying the lines out again needs.
+            cx.defer_in(window, move |this, window, cx| {
+                this.move_cursor(cursor, false, window, cx)
+            });
         }
     }
 }

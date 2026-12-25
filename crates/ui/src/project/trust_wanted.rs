@@ -22,7 +22,7 @@ impl TrustWanted {
         Self(Rc::new(Cell::new(Some(act))))
     }
 
-    /// Does what was asked, once, unless the view that asked is gone.
+    /// Acts only once, and not at all when the view that asked is gone.
     pub(crate) fn act(&self, window: &mut Window, cx: &mut App) {
         if let Some(act) = self.0.take() {
             act(window, cx)

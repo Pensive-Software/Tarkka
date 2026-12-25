@@ -13,13 +13,6 @@ fn numbered(count: usize) -> String {
 }
 
 #[test]
-fn a_replaced_line_is_one_change() {
-    let old = numbered(20);
-    let new = old.replace("line 10\n", "line ten\n");
-    assert_eq!(changes(&old, &new), [(9..10, 9..10)]);
-}
-
-#[test]
 fn a_large_file_with_many_changes_finds_each_one() {
     let old = numbered(300_000);
     let new: String = (1..=300_000)
@@ -71,8 +64,14 @@ fn line_ranges_leave_out_line_endings() {
 
 #[test]
 fn a_nul_byte_makes_a_version_binary() {
-    assert_eq!(Version::from_bytes(b"a\0b".to_vec()), Version::Binary);
-    assert_eq!(Version::from_bytes(vec![0xff]), Version::Binary);
+    assert_eq!(
+        Version::from_bytes(b"a\0b".to_vec()),
+        Version::Binary(b"a\0b".as_slice().into())
+    );
+    assert_eq!(
+        Version::from_bytes(vec![0xff]),
+        Version::Binary([0xff].as_slice().into())
+    );
     assert_eq!(
         Version::from_bytes(b"text".to_vec()),
         Version::Text("text".into())

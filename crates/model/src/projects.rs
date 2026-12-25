@@ -24,7 +24,7 @@ use std::{
 pub use amend::Amended;
 use anyhow::Result;
 use changes::ChangesRead;
-pub use conflicts::ConflictDocuments;
+pub use conflicts::{ConflictDocuments, ConflictedFile};
 pub use discard::Discarded;
 pub use documents::{Opened, Opening};
 use futures::future::Shared;
@@ -33,7 +33,7 @@ pub use language_servers::ServerChoices;
 pub use operations::{Finished, GitWork, Operation};
 pub use shared::PROJECT_THEMES;
 pub use trust::{Trust, TrustedRepositories};
-pub use writes::{skipped_conflicted, stash_conflicted, stopped_on_conflicts};
+pub use writes::{skipped_conflicted, stash_conflicted};
 
 use crate::{
     Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, RecentProject,
@@ -242,6 +242,8 @@ pub struct WorktreeState {
     /// None until a read starts.
     changes: Option<Load<Arc<Changes>>>,
     reads: Generation<ChangesRead>,
+    /// How many writes to Git's index the changes show that Git hasn't made yet.
+    unwritten: usize,
     /// How many of the base's commits the changes are read with.
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,
@@ -291,6 +293,12 @@ impl WorktreeState {
     pub fn files(&self) -> Option<&Arc<WorktreeFiles>> {
         self.files.as_ref()
     }
+
+    /// Whether the changes show something Git hasn't written yet, so what's on disk may be from
+    /// before it.
+    pub fn is_writing(&self) -> bool {
+        self.unwritten > 0
+    }
 }
 
 impl Projects {
@@ -315,8 +323,7 @@ impl Projects {
         }
     }
 
-    /// Adds the repository that contains `path`, reading it off the UI thread. Opening one that's
-    /// already here reads it again.
+    /// Adds the repository that contains `path`. Opening one that's already here reads it again.
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Result<ProjectId>> {
         let title = format!("Couldn't open {}", path.display());
         let read = self.call_git(
@@ -428,7 +435,7 @@ impl Projects {
         })
     }
 
-    /// Lists the files in the worktree at `worktree` off the UI thread, replacing what's cached.
+    /// Lists the files in the worktree at `worktree`, replacing what's cached.
     pub fn read_files(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
         let read = self.call_git(
             &worktree,
@@ -442,10 +449,10 @@ impl Projects {
         })
     }
 
-    /// Creates an empty file at `path` in `worktree` off the UI thread, then lists the files and
-    /// reads the changes again, so it shows as untracked. Fails, leaving the file alone, when
-    /// something is already there, which toasts unless `claims` is claimed then. A read that
-    /// fails after the file is created reports itself, and doesn't make the creation fail.
+    /// Creates an empty file at `path` in `worktree`, then lists the files and reads the changes
+    /// again, so it shows as untracked. Fails, leaving the file alone, when something is already
+    /// there, which toasts unless `claims` is claimed then. A read that fails after the file is
+    /// created reports itself, and doesn't make the creation fail.
     pub fn create_file(
         &mut self,
         worktree: PathBuf,
@@ -512,8 +519,8 @@ impl Projects {
         self.worktree(worktree, cx).update(cx, update)
     }
 
-    /// Keeps `project_id` in the Git config of `id`'s repository, off the UI thread, so its settings
-    /// file finds it wherever it's moved.
+    /// Keeps `project_id` in the Git config of `id`'s repository, so its settings file finds it
+    /// wherever it's moved.
     pub fn set_project_id(&mut self, id: ProjectId, project_id: String, cx: &mut Context<Self>) {
         let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
             return;
@@ -551,7 +558,6 @@ impl Projects {
         self.head(id, worktree)?.branch()
     }
 
-    /// What the project's worktree at `worktree` has checked out.
     pub fn head(&self, id: ProjectId, worktree: &Path) -> Option<&Head> {
         let mut worktrees = self.project(id)?.repository.worktrees.iter();
         Some(&worktrees.find(|it| it.path == worktree)?.head)

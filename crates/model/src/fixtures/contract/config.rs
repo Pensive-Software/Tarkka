@@ -61,7 +61,6 @@ fn written_trust_reads_back(backend: &dyn ConfigBackend) {
     assert_eq!(backend.read_settings().unwrap(), "theme = \"nord\"\n");
 }
 
-/// Asking where the file is, to open it, keeps what it holds.
 fn opening_settings_never_changes_them(backend: &dyn ConfigBackend) {
     let text = "theme = \"nord\"\n";
     backend.write_settings(text).unwrap();

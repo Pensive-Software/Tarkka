@@ -83,10 +83,8 @@ pub trait LanguageServerBackend: Send + Sync + Debug {
     fn start(&self, worktree: &Path, provider: &str, options: &ServerOptions) -> Starting;
 }
 
-/// A server starting.
 pub type Starting = BoxFuture<'static, Result<Started>>;
 
-/// A session that just started.
 pub struct Started {
     pub session: Arc<dyn LanguageSession>,
     /// Answers once, with why, when the server stops.

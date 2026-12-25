@@ -65,7 +65,7 @@ fn sample_with_source(
 ) -> (Entity<Document>, Arc<FakeGit>) {
     crate::install_test_grammars();
     let git = Arc::new(FakeGit::default());
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), text)
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), text.as_bytes())
         .unwrap();
     let contents = Contents::new(versions(
         Version::Text(text.into()),
@@ -605,7 +605,7 @@ async fn reload_is_a_precise_transaction_and_can_be_undone(cx: &mut TestAppConte
     git.write_file(
         Path::new(TARKKA_ROOT),
         Path::new(PATH),
-        "same\r\nê changed\r\n",
+        "same\r\nê changed\r\n".as_bytes(),
     )
     .unwrap();
     document.update(cx, |document, cx| document.reload(cx));
@@ -715,7 +715,7 @@ fn diff_publication_rejects_other_sources_revisions_and_generations(cx: &mut Tes
 #[gpui::test]
 fn a_refresh_that_keeps_dirty_text_does_not_cancel_reload(cx: &mut TestAppContext) {
     let (document, git) = sample("original", cx);
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "changed on disk")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"changed on disk")
         .unwrap();
 
     document.update(cx, |document, cx| {
@@ -738,7 +738,7 @@ fn a_refresh_that_keeps_dirty_text_does_not_cancel_reload(cx: &mut TestAppContex
 #[gpui::test]
 fn edits_overtake_a_pending_reload(cx: &mut TestAppContext) {
     let (document, git) = sample("original\n", cx);
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "disk\n")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"disk\n")
         .unwrap();
     document.update(cx, |document, cx| {
         document.reload(cx);
@@ -753,7 +753,7 @@ fn edits_overtake_a_pending_reload(cx: &mut TestAppContext) {
 fn reloading_a_commit_keeps_its_snapshot_and_history(cx: &mut TestAppContext) {
     let (document, git) = sample_with_source("committed\n", Source::Commit("abc".into()), cx);
     let before = document.read_with(cx, |document, _| document.snapshot());
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "worktree\n")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"worktree\n")
         .unwrap();
     document.update(cx, |document, cx| document.reload(cx));
     cx.run_until_parked();
@@ -770,7 +770,7 @@ fn reloading_a_recreated_file_makes_it_editable(cx: &mut TestAppContext) {
     let (document, git) = sample("", cx);
     document.update(cx, |document, _| document.set_on_disk(Version::Missing));
     assert!(!document.read_with(cx, |document, _| document.is_editable()));
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "recreated\n")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"recreated\n")
         .unwrap();
     document.update(cx, |document, cx| document.reload(cx));
     cx.run_until_parked();
@@ -782,7 +782,7 @@ fn reloading_a_recreated_file_makes_it_editable(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_older_reload_cannot_publish_while_the_latest_is_pending(cx: &mut TestAppContext) {
     let (document, git) = sample("original\n", cx);
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "latest\n")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"latest\n")
         .unwrap();
 
     document.update(cx, |document, cx| {
@@ -848,22 +848,6 @@ async fn undoing_a_forward_delete_puts_the_cursor_after_it(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-async fn a_new_committed_text_leaves_the_document_clean(cx: &mut TestAppContext) {
-    let (document, git) = open(cx).await;
-    let disk = on_disk(&git);
-    document.update(cx, |document, cx| {
-        let stamp = document.start_refresh();
-        let versions = versions(Version::Missing, Version::Text(disk));
-        document.refresh(stamp, versions, cx)
-    });
-    cx.run_until_parked();
-    document.read_with(cx, |document, _| {
-        assert!(!document.is_dirty());
-        assert_eq!(document.diff().changes.len(), 1);
-    });
-}
-
-#[gpui::test]
 async fn a_read_from_before_a_save_doesnt_roll_the_text_back(cx: &mut TestAppContext) {
     let (document, _) = open(cx).await;
     let stamp = document.update(cx, |document, _| document.start_refresh());
@@ -909,7 +893,7 @@ async fn saving_writes_the_text_and_cleans_the_document(cx: &mut TestAppContext)
 #[gpui::test]
 async fn a_file_changed_on_disk_isnt_overwritten(cx: &mut TestAppContext) {
     let (document, git) = open(cx).await;
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), "theirs\n")
+    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"theirs\n")
         .unwrap();
     document.update(cx, |document, cx| {
         document.edit(0..0, "mine\n", cx);

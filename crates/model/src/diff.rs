@@ -1,7 +1,7 @@
 //! A changed file's two versions, the lines that changed between them, and the words that
 //! changed on lines that pair up.
 
-use std::{ops::Range, path::PathBuf};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use imara_diff::{Algorithm, Diff, InternedInput, sources::lines};
 
@@ -20,7 +20,8 @@ const MAX_WORD_DIFF_BYTES: usize = 20_000;
 pub enum Version {
     /// The file doesn't exist on this side, such as before it was added.
     Missing,
-    Binary,
+    /// Its bytes, which have no lines.
+    Binary(Arc<[u8]>),
     Text(String),
 }
 
@@ -29,13 +30,28 @@ impl Version {
     /// UTF-8.
     pub fn from_bytes(bytes: Vec<u8>) -> Self {
         if bytes.iter().take(BINARY_PROBE).any(|&byte| byte == 0) {
-            return Self::Binary;
+            return Self::Binary(bytes.into());
         }
-        String::from_utf8(bytes).map_or(Self::Binary, Self::Text)
+        match String::from_utf8(bytes) {
+            Ok(text) => Self::Text(text),
+            Err(error) => Self::Binary(error.into_bytes().into()),
+        }
+    }
+
+    pub fn is_binary(&self) -> bool {
+        matches!(self, Self::Binary(_))
+    }
+
+    /// None when there's no file.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Missing => None,
+            Self::Binary(bytes) => Some(bytes),
+            Self::Text(text) => Some(text.as_bytes()),
+        }
     }
 }
 
-/// A file before and after a change.
 #[derive(Clone, Debug)]
 pub struct FileVersions {
     pub old: Version,

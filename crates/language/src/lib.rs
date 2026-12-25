@@ -26,7 +26,6 @@ impl LanguageId {
     }
 }
 
-/// Only broad provider families are defined until their implementations arrive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capability {
     Syntax,
@@ -42,7 +41,6 @@ pub struct ProviderRegistration {
     pub priority: i32,
 }
 
-/// How a language writes a comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Comment {
     /// From the marker to the line's end, as `//` in Rust.
@@ -100,9 +98,8 @@ impl Association {
     }
 }
 
-/// Includes an opaque configuration identity. Compare the whole selection along
-/// with the source stamp and context when validating a future job/cache result.
-/// Cloned registries share it until either clone changes, then diverge safely.
+/// Includes an opaque identity for the configuration, so compare the whole selection along with the
+/// source stamp before using a cached result. Cloned registries share it until either changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Selection {
     pub language: LanguageId,
@@ -142,7 +139,6 @@ impl fmt::Display for RegistryError {
 
 impl std::error::Error for RegistryError {}
 
-/// A small in-memory catalog. All mutations are validated before publication.
 /// There is always a plain-text fallback, even with no installed providers.
 #[derive(Clone, Debug)]
 pub struct Registry {
@@ -184,7 +180,6 @@ impl Registry {
         })
     }
 
-    /// How `language` writes a comment, if it's registered with a way.
     pub fn comment(&self, language: &LanguageId) -> Option<Comment> {
         self.languages.get(language)?.comment
     }
@@ -259,8 +254,8 @@ impl Registry {
         Ok(())
     }
 
-    /// Installs one more provider for a registered language, such as a language server
-    /// that only some builds have. Its ID must be unique within the language.
+    /// For a provider that only some builds have, such as a language server. Its ID must be unique
+    /// within the language.
     pub fn add_provider(
         &mut self,
         language: &str,

@@ -2,16 +2,18 @@
 //! versions Git reads from them.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::{Path, PathBuf},
 };
 
 use anyhow::{Result, bail};
 use gpui::SharedString;
 
+use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
-    Base, ChangedFile, Changes, Commit, Earlier, FileChange, FileOrigin, FileSource, FileStatus,
-    FileVersions, Head, InProgress, LineDiff, Source, Tracking, Upstream, Version,
+    Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
+    FileStatus, FileVersions, Head, InProgress, Joining, LineDiff, Merged, Merging, Source,
+    Tracking, Upstream, Version, fixtures::Incoming, git_order,
 };
 
 /// Each file's contents, by its path.
@@ -33,9 +35,15 @@ pub(crate) struct FakeWorktree {
     pub in_progress: Option<InProgress>,
     /// Files with a conflict left to resolve, until they're staged or unstaged.
     pub conflicts: BTreeMap<PathBuf, ConflictStages>,
-    /// The files as the branch had them before the rebase left to finish, which aborting it
-    /// brings back.
-    pub before_rebase: Option<Tree>,
+    /// The ones settled since, which Git keeps until the next merge.
+    pub settled: BTreeMap<PathBuf, ConflictStages>,
+    /// The branch with work this one lacks, and each file merging it changes.
+    pub incoming: Option<(SharedString, Vec<Incoming>)>,
+    /// The branch's commits and its upstream's, when each lacks the other's.
+    pub diverged: Option<Diverged>,
+    /// The commits the rebase left to finish hasn't got to.
+    pub replaying: VecDeque<Replay>,
+    pub before_rebase: Option<BeforeRebase>,
     /// The commit the last amend replaced, and HEAD's files as they were with it.
     pub replaced: Option<(Recorded, Tree)>,
     /// Folders `.gitignore` leaves out whole.
@@ -50,10 +58,12 @@ pub(crate) struct ConflictStages {
     /// What both sides started from.
     pub base: Version,
     pub theirs: Version,
+    /// The file as Git left it.
+    pub on_disk: Version,
 }
 
 /// A commit, with each of its files' old and new versions in the order it lists them.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Recorded {
     pub commit: Commit,
     pub versions: Vec<(Version, Version)>,
@@ -84,7 +94,7 @@ impl FakeWorktree {
                 .take(earlier.count)
                 .cloned()
                 .collect(),
-            in_progress: self.in_progress.clone(),
+            in_progress: self.in_progress_now(),
             stashes: Vec::new(),
         }
     }
@@ -98,6 +108,20 @@ impl FakeWorktree {
             (Head::Detached(_), Some(newest)) => Head::Detached(newest.commit.sha.clone()),
             _ => head.clone(),
         }
+    }
+
+    /// What's in progress, with the files it stopped on, settled or not.
+    fn in_progress_now(&self) -> Option<InProgress> {
+        let mut in_progress = self.in_progress.clone();
+        let conflicted = match &mut in_progress {
+            Some(InProgress::Merge(merging)) => &mut merging.conflicted,
+            Some(InProgress::Rebase(rebasing)) => &mut rebasing.conflicted,
+            None => return None,
+        };
+        let files = self.conflicts.keys().chain(self.settled.keys());
+        *conflicted = files.cloned().collect();
+        conflicted.sort_by(|a, b| git_order(a).cmp(git_order(b)));
+        in_progress
     }
 
     /// How its branch compares with its upstream, agreeing with what its changes say.
@@ -115,11 +139,15 @@ impl FakeWorktree {
     fn uncommitted(&self) -> Vec<FileChange> {
         let mut files = BTreeMap::new();
         for (path, renamed_from, status) in tree_changes(&self.head, &self.index, true) {
-            let file = files.entry(path.clone()).or_insert_with(|| unchanged(path));
+            let file = files
+                .entry(path.clone())
+                .or_insert_with(|| FileChange::at(path));
             (file.renamed_from, file.index) = (renamed_from, Some(status));
         }
         for (path, _, status) in tree_changes(&self.index, &self.disk, false) {
-            let file = files.entry(path.clone()).or_insert_with(|| unchanged(path));
+            let file = files
+                .entry(path.clone())
+                .or_insert_with(|| FileChange::at(path));
             file.worktree = Some(match status {
                 FileStatus::Added => FileStatus::Untracked,
                 status => status,
@@ -128,7 +156,7 @@ impl FakeWorktree {
         for path in self.conflicts.keys() {
             let file = files
                 .entry(path.clone())
-                .or_insert_with(|| unchanged(path.clone()));
+                .or_insert_with(|| FileChange::at(path.clone()));
             match file.index {
                 Some(_) => file.index = Some(FileStatus::Conflicted),
                 None => file.worktree = Some(FileStatus::Conflicted),
@@ -139,11 +167,34 @@ impl FakeWorktree {
             .map(|file| {
                 let old = read(&self.head, old_path(&file));
                 let new = read(&self.disk, &file.path);
-                self.counted(file, &old, &new)
+                let merged_in = self.merged_in(&file.path);
+                let file = self.counted(file, &old, &new);
+                FileChange { merged_in, ..file }
             })
             .collect();
         files.sort_by(|a, b| git_order(&a.path).cmp(git_order(&b.path)));
         files
+    }
+
+    /// What brought in the file at `path` without a conflict, if anything did.
+    fn merged_in(&self, path: &Path) -> Option<Joining> {
+        let in_progress = self.in_progress.as_ref()?;
+        let brought_in = match in_progress {
+            InProgress::Merge(merging) => {
+                let incoming = self.incoming.as_ref();
+                let incoming = incoming.filter(|(from, _)| *from == merging.from);
+                incoming.is_some_and(|(_, files)| {
+                    files.iter().any(|it| it.path == path && !it.conflicted)
+                })
+            }
+            InProgress::Rebase(rebasing) => {
+                let stopped_on = || self.conflicts.keys().chain(self.settled.keys());
+                stopped_on().next().is_some()
+                    && !stopped_on().any(|it| it == path)
+                    && self.changed_by(rebasing).any(|it| it == path)
+            }
+        };
+        brought_in.then(|| in_progress.joining())
     }
 
     /// `file` with the line counts and symbols a sample gives its versions, or else its lines
@@ -245,8 +296,55 @@ impl FakeWorktree {
         }
         self.index = index;
         for path in paths {
-            self.conflicts.remove(path);
+            self.settle(path);
         }
+        Ok(())
+    }
+
+    fn settle(&mut self, path: &Path) {
+        self.settled.extend(self.conflicts.remove_entry(path));
+    }
+
+    /// Makes the settled file at `path` conflicted again. The index then has ours of it, which
+    /// HEAD has. One that's gone from the disk comes back as the side that kept it has it.
+    pub fn reopen_conflict(&mut self, path: &Path) -> Result<()> {
+        // What's settled stays recorded past the commit, where it no longer is a conflict.
+        let in_progress = self.in_progress.is_some();
+        let settled = in_progress
+            .then(|| self.settled.remove_entry(path))
+            .flatten();
+        let Some(kept) = settled.or_else(|| self.conflicts.remove_entry(path)) else {
+            bail!("{} has no conflict in the index", path.display());
+        };
+        if !self.disk.contains_key(path) {
+            let theirs = Some(&kept.1.theirs).filter(|theirs| **theirs != Version::Missing);
+            let side = self.head.get(path).or(theirs).cloned();
+            set(&mut self.disk, path, side);
+        }
+        self.conflicts.extend([kept]);
+        set(&mut self.index, path, self.head.get(path).cloned());
+        Ok(())
+    }
+
+    /// [`Self::reopen_conflict`], with the file on disk as Git left it.
+    pub fn restart_conflict(&mut self, path: &Path) -> Result<()> {
+        self.reopen_conflict(path)?;
+        let on_disk = self.conflicts[path].on_disk.clone();
+        set(&mut self.disk, path, Some(on_disk));
+        Ok(())
+    }
+
+    /// Leaves the file at `path` as `side` of its conflict has it, with that staged.
+    pub fn take_side(&mut self, path: &Path, side: ConflictSide) -> Result<()> {
+        self.reopen_conflict(path)?;
+        let taken = match side {
+            ConflictSide::Theirs => Some(self.conflicts[path].theirs.clone()),
+            _ => self.head.get(path).cloned(),
+        };
+        let taken = taken.filter(|taken| *taken != Version::Missing);
+        set(&mut self.disk, path, taken.clone());
+        set(&mut self.index, path, taken);
+        self.settle(path);
         Ok(())
     }
 
@@ -258,7 +356,7 @@ impl FakeWorktree {
         }
         self.disk.remove(path);
         self.index.remove(path);
-        self.conflicts.remove(path);
+        self.settle(path);
         Ok(())
     }
 
@@ -274,6 +372,9 @@ impl FakeWorktree {
         let recorded = self.record(&self.head, sha, message)?;
         self.commits.insert(0, recorded);
         self.head = self.index.clone();
+        let merged = changes.merging().map(|merging| &merging.from);
+        self.incoming
+            .take_if(|(branch, _)| Some(&*branch) == merged);
         self.end_merge();
         Ok(())
     }
@@ -340,7 +441,7 @@ impl FakeWorktree {
 
     /// The commit `sha` that takes the index over the files in `from`, with `message`'s first
     /// line as its title.
-    fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
+    pub(super) fn record(&self, from: &Tree, sha: SharedString, message: &str) -> Result<Recorded> {
         let message = message.trim();
         let (title, description) = message.split_once('\n').unwrap_or((message, ""));
         if title.trim().is_empty() {
@@ -353,7 +454,7 @@ impl FakeWorktree {
                 let file = FileChange {
                     renamed_from,
                     index: Some(status),
-                    ..unchanged(path)
+                    ..FileChange::at(path)
                 };
                 let old = read(from, old_path(&file));
                 let new = read(&self.index, &file.path);
@@ -380,42 +481,57 @@ impl FakeWorktree {
         }
     }
 
-    /// Commits the stopped commit as the index has it, and ends the rebase: the samples' only
-    /// stop on one commit.
-    pub fn continue_rebase(&mut self) {
-        self.head = self.index.clone();
-        self.before_rebase = None;
-        self.in_progress = None;
+    /// Commits what `files` have before `branch` is merged, which has the rest of their changes.
+    pub fn start_behind(&mut self, branch: &str, files: Vec<Incoming>) {
+        for Incoming { path, ours, .. } in &files {
+            let ours = (*ours != Version::Missing).then_some(ours);
+            for tree in [&mut self.head, &mut self.index, &mut self.disk] {
+                set(tree, path, ours.cloned());
+            }
+        }
+        self.incoming = Some((branch.to_owned().into(), files));
     }
 
-    /// Puts every file back as the branch had it before the rebase, and ends it.
-    pub fn abort_rebase(&mut self) {
-        let before = self.before_rebase.take().unwrap_or_default();
-        for path in self
-            .head
-            .keys()
-            .chain(self.index.keys())
-            .cloned()
-            .collect::<Vec<_>>()
-        {
-            set(&mut self.disk, &path, before.get(&path).cloned());
+    /// Merges `branch`, which stops on the conflicts it brings in, or is done when this branch has
+    /// all of it.
+    pub fn merge(&mut self, branch: &str) -> Result<Merged> {
+        let Some((from, files)) = self.incoming.as_ref().filter(|(from, _)| from == branch) else {
+            return Ok(Merged::Done);
+        };
+        let edited = |file: &Incoming| self.disk.get(&file.path) != self.head.get(&file.path);
+        if self.index != self.head || files.iter().any(edited) {
+            bail!("Your local changes to the following files would be overwritten by merge");
         }
-        for (path, version) in &before {
-            self.disk.insert(path.clone(), version.clone());
+        self.in_progress = Some(InProgress::Merge(Merging {
+            from: from.clone(),
+            message: format!("Merge branch '{from}'").into(),
+            conflicted: Vec::new(),
+        }));
+        self.settled.clear();
+        for file in files.clone() {
+            let merged = (file.merged != Version::Missing).then_some(file.merged);
+            set(&mut self.disk, &file.path, merged.clone());
+            if let Some(on_disk) = merged.clone().filter(|_| file.conflicted) {
+                let left = ConflictStages {
+                    base: file.base,
+                    theirs: file.theirs,
+                    on_disk,
+                };
+                self.conflicts.insert(file.path, left);
+            } else {
+                set(&mut self.index, &file.path, merged);
+            }
         }
-        self.index = before.clone();
-        self.head = before;
-        self.conflicts.clear();
-        self.in_progress = None;
+        Ok(Merged::Conflicted)
     }
 
-    /// Puts each conflicted file back as HEAD has it, and ends the merge.
+    /// Puts each file the merge brought in back as HEAD has it, and ends the merge. The rest of
+    /// what's staged goes too, as Git has it.
     pub fn abort_merge(&mut self) {
-        for path in std::mem::take(&mut self.conflicts).into_keys() {
-            let committed = self.head.get(&path).cloned();
-            set(&mut self.index, &path, committed.clone());
-            set(&mut self.disk, &path, committed);
-        }
+        let mut merged = self.staged_paths();
+        merged.extend(std::mem::take(&mut self.conflicts).into_keys());
+        self.leave_as_committed(merged);
+        self.settled.clear();
         self.in_progress = None;
     }
 
@@ -435,7 +551,6 @@ impl FakeWorktree {
         self.leave_as_committed(changed)
     }
 
-    /// Whether one of `paths` is a committed file the index no longer has.
     pub fn deletion_is_staged(&self, paths: &[PathBuf]) -> bool {
         let staged =
             |path: &&PathBuf| self.head.contains_key(*path) && !self.index.contains_key(*path);
@@ -467,7 +582,12 @@ impl FakeWorktree {
         Ok(())
     }
 
-    /// Paths whose index or disk differs from HEAD's.
+    fn staged_paths(&self) -> BTreeSet<PathBuf> {
+        let mut paths = self.changed_paths();
+        paths.retain(|path| self.index.get(path) != self.head.get(path));
+        paths
+    }
+
     fn changed_paths(&self) -> BTreeSet<PathBuf> {
         let trees = [&self.disk, &self.index, &self.head];
         let paths = trees.into_iter().flat_map(BTreeMap::keys);
@@ -530,7 +650,7 @@ fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
         match version {
             Version::Text(text) => Some(text),
             Version::Missing => Some(""),
-            Version::Binary => None,
+            Version::Binary(_) => None,
         }
     }
     let (Some(old), Some(new)) = (text(old), text(new)) else {
@@ -541,25 +661,10 @@ fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
     (counted(|it| it.new.len()), counted(|it| it.old.len()))
 }
 
-/// A change at `path` with neither side changed yet.
-fn unchanged(path: PathBuf) -> FileChange {
-    FileChange {
-        path,
-        renamed_from: None,
-        index: None,
-        worktree: None,
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
-    }
-}
-
-/// Where `file` was before its change.
 pub(crate) fn old_path(file: &FileChange) -> &Path {
     file.renamed_from.as_deref().unwrap_or(&file.path)
 }
 
-/// The file at `path` in `tree`, or missing.
 pub(crate) fn read(tree: &Tree, path: &Path) -> Version {
     tree.get(path).cloned().unwrap_or(Version::Missing)
 }
@@ -570,9 +675,4 @@ pub(crate) fn set(tree: &mut Tree, path: &Path, version: Option<Version>) -> Opt
         Some(version) => tree.insert(path.to_path_buf(), version),
         None => tree.remove(path),
     }
-}
-
-/// Git sorts paths by their bytes, so `a.rs` comes before `a/b.rs`.
-pub(crate) fn git_order(path: &Path) -> &[u8] {
-    path.as_os_str().as_encoded_bytes()
 }

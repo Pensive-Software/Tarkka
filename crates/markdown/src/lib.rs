@@ -1,6 +1,7 @@
 //! Markdown as blocks of styled text, for a view to draw. Independent of GPUI.
 
 mod brief;
+mod emoji;
 mod html;
 mod links;
 mod parse;
@@ -9,7 +10,6 @@ mod text;
 pub use brief::{Brief, Holds};
 pub use text::{Link, Span, Style, Text};
 
-/// Markdown that has been read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     pub blocks: Vec<Block>,
@@ -18,8 +18,8 @@ pub struct Document {
 }
 
 impl Document {
-    /// Reads a comment or a description as GitHub does: a line break stays one, and `#12` is a
-    /// link.
+    /// Reads a comment or a description as GitHub does: a line break stays one, `#12` is a link and
+    /// `:tada:` is an emoji.
     pub fn comment(markdown: &str) -> Self {
         parse::parse(markdown, true)
     }
@@ -43,11 +43,11 @@ impl Document {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    /// A heading and its level, from 1.
+    /// The level counts from 1.
     Heading(u8, Text),
     Paragraph(Text),
     List {
-        /// The first item's number, in a numbered list.
+        /// The first number, for a numbered list.
         first: Option<u64>,
         items: Vec<Item>,
     },
@@ -58,10 +58,8 @@ pub enum Block {
     Code(usize),
     /// A part that opens and closes.
     Section {
-        /// Which of the document's sections it is, in order.
         index: usize,
         summary: Text,
-        /// Whether it starts open.
         open: bool,
         blocks: Vec<Block>,
     },
@@ -113,7 +111,6 @@ pub struct Code {
 }
 
 impl Code {
-    /// Whether it's a change someone suggests to the lines they're commenting on.
     pub fn is_suggestion(&self) -> bool {
         self.language.as_deref() == Some("suggestion")
     }

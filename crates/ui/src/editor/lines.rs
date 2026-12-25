@@ -15,10 +15,10 @@ use crate::text_editing::{Selection, movement};
 /// What Tab inserts, unless the line is indented with tabs.
 const INDENT: &str = "    ";
 
-/// The bytes to replace, in the text before any edit, and what replaces them.
+/// The range is in the text before any edit.
 type Edit = (Range<usize>, &'static str);
 
-/// The lines `selection` touches. One that ends at a line's start leaves that line out.
+/// Leaves out the last line when the selection ends at its start.
 fn touched(text: &Rope, selection: &Range<usize>) -> RangeInclusive<usize> {
     let first = text.byte_to_line(selection.start);
     let last = text.byte_to_line(selection.end);
@@ -26,7 +26,7 @@ fn touched(text: &Rope, selection: &Range<usize>) -> RangeInclusive<usize> {
     first..=last - usize::from(ends_at_start)
 }
 
-/// One level of indentation for `lines`: a tab when any of them starts with one.
+/// A tab when any of the lines starts with one.
 fn indentation(text: &Rope, mut lines: RangeInclusive<usize>) -> &'static str {
     if lines.any(|line| movement::line(text, line).1.starts_with('\t')) {
         "\t"
@@ -35,7 +35,7 @@ fn indentation(text: &Rope, mut lines: RangeInclusive<usize>) -> &'static str {
     }
 }
 
-/// The edits that indent each of `lines` that has text by one level.
+/// Skips empty lines.
 fn indents(text: &Rope, lines: RangeInclusive<usize>) -> Vec<Edit> {
     let indent = indentation(text, lines.clone());
     lines
@@ -46,8 +46,7 @@ fn indents(text: &Rope, lines: RangeInclusive<usize>) -> Vec<Edit> {
         .collect()
 }
 
-/// The edits that take one level of indentation off each of `lines`: a tab, or as many spaces as
-/// one level has.
+/// Takes off a tab, or as many spaces as one level has.
 fn outdents(text: &Rope, lines: RangeInclusive<usize>) -> Vec<Edit> {
     lines
         .filter_map(|line| {
@@ -63,9 +62,8 @@ fn outdents(text: &Rope, lines: RangeInclusive<usize>) -> Vec<Edit> {
         .collect()
 }
 
-/// A line's text, the byte it starts at, and how many spaces and tabs it starts with. Other
-/// whitespace, such as a no-break space, counts as text, so any offset inside the indentation is
-/// between characters.
+/// `indent` counts only spaces and tabs. Other whitespace, such as a no-break space, counts as
+/// text, so any offset inside the indentation is between characters.
 struct Line {
     start: usize,
     indent: usize,
@@ -86,19 +84,17 @@ impl Line {
         self.indent == self.text.len()
     }
 
-    /// Where its text starts, after the indentation.
     fn text_start(&self) -> usize {
         self.start + self.indent
     }
 
-    /// Where its text ends, before any trailing spaces.
+    /// Leaves out trailing spaces.
     fn text_end(&self) -> usize {
         self.start + self.text.trim_end().len()
     }
 }
 
-/// The edits that comment `lines` out, or uncomment them when they're comments already. Blank
-/// lines are left alone, unless every line is blank.
+/// Blank lines are left alone, unless every line is blank.
 fn comment_toggles(text: &Rope, lines: RangeInclusive<usize>, comment: Comment) -> Vec<Edit> {
     let mut lines: Vec<Line> = lines.map(|line| Line::new(text, line)).collect();
     if lines.iter().any(|line| !line.is_blank()) {
@@ -110,8 +106,8 @@ fn comment_toggles(text: &Rope, lines: RangeInclusive<usize>, comment: Comment) 
     }
 }
 
-/// Uncomments `lines` when each starts with `marker`, taking one space after it along. Otherwise
-/// puts `marker` and a space on each, lined up at the shallowest indentation.
+/// Uncommenting takes one space after `marker` along. Commenting lines the markers up at the
+/// shallowest indentation.
 fn line_comment_toggles(lines: &[Line], marker: &'static str) -> Vec<Edit> {
     let commented = |line: &Line| line.text[line.indent..].starts_with(marker);
     if lines.iter().all(commented) {
@@ -130,8 +126,8 @@ fn line_comment_toggles(lines: &[Line], marker: &'static str) -> Vec<Edit> {
     lines.iter().flat_map(comment).collect()
 }
 
-/// Wraps `lines` in one comment, from the first line's text to the last line's, or takes that
-/// comment's markers off when it's there, with the space inside each.
+/// One comment goes from the first line's text to the last line's. Taking it off takes the space
+/// inside each marker too.
 fn block_comment_toggles(lines: &[Line], open: &'static str, close: &'static str) -> Vec<Edit> {
     let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
         return Vec::new();
@@ -158,8 +154,7 @@ fn block_comment_toggles(lines: &[Line], open: &'static str, close: &'static str
     ]
 }
 
-/// Where `offset` is once `edits` apply. Text put in right at `offset` lands before it when
-/// `pushed`, and after it otherwise.
+/// Text put in right at `offset` lands before it when `pushed`, and after it otherwise.
 fn follow(offset: usize, edits: &[Edit], pushed: bool) -> usize {
     let mut moved = offset;
     for (range, text) in edits {
@@ -176,8 +171,7 @@ fn follow(offset: usize, edits: &[Edit], pushed: bool) -> usize {
 }
 
 impl Editor {
-    /// Indents the selected lines when the selection spans more than one, and types one level of
-    /// indentation otherwise.
+    /// A selection within one line is typed over with one level of indentation instead.
     pub(super) fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
@@ -198,8 +192,7 @@ impl Editor {
         self.edit_lines(edits, cx);
     }
 
-    /// Comments the selected lines out, or uncomments them, the way the file's language writes
-    /// a comment. Does nothing in a language without one.
+    /// Does nothing in a language without comments.
     pub(super) fn toggle_comment(
         &mut self,
         _: &ToggleComment,
@@ -218,13 +211,18 @@ impl Editor {
         self.edit_lines(edits, cx);
     }
 
-    /// Applies `edits` as one undo step, and keeps the selection on the text it was on. Does
-    /// nothing in a read-only document.
+    /// One undo step. Does nothing in a read-only document, or where an edit would change a
+    /// conflict's line that doesn't show.
     fn edit_lines(&mut self, edits: Vec<Edit>, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else {
             return;
         };
-        if edits.is_empty() || !self.editable(cx) {
+        let text = document.read(cx).text();
+        let reaches = |(range, _): &Edit| {
+            let line = text.byte_to_line(range.start);
+            self.conflicts.blank_on(line).is_some() || self.hides(line, cx)
+        };
+        if edits.is_empty() || !self.editable(cx) || edits.iter().any(reaches) {
             return;
         }
         self.clear_hover(cx);

@@ -14,7 +14,6 @@ use crate::{AnySetting, Page, Scope};
 
 #[derive(Default)]
 pub struct Settings {
-    /// Each setting with the page it's listed on.
     declared: Vec<(Page, &'static dyn AnySetting)>,
     /// Keys that a second setting tried to declare.
     clashes: BTreeSet<&'static str>,
@@ -26,9 +25,8 @@ pub struct Settings {
     user: File,
     /// Each project's settings file, over the user's, by the project's id.
     projects: HashMap<usize, File>,
-    /// Where edits go.
     editing: Scope,
-    /// The actions at the foot of each select's menu, by the setting's key.
+    /// Keyed by the setting's key.
     actions: HashMap<&'static str, Vec<SelectAction>>,
 }
 
@@ -59,7 +57,6 @@ pub const PROJECT_TABLE: &str = "project";
 struct File {
     source: String,
     values: HashMap<&'static str, toml::Value>,
-    /// The tables declared with `declare_project_table` that the file has.
     tables: HashMap<&'static str, toml::Value>,
 }
 
@@ -121,9 +118,7 @@ impl Settings {
         }
     }
 
-    /// Writes `value` as the table `name` in `project`'s file, starting the file when the project
-    /// has none, and leaving the rest of it as it is. Returns false, writing nothing, while the
-    /// file isn't valid TOML.
+    /// Returns false, writing nothing, while the file isn't valid TOML.
     pub fn set_project_table<T: Serialize>(
         project: usize,
         name: &'static str,
@@ -151,12 +146,11 @@ impl Settings {
         T::deserialize(value.clone()).ok()
     }
 
-    /// Whether `setting` can be set in `scope`.
     pub fn applies(&self, setting: &dyn AnySetting, scope: Scope) -> bool {
         scope != Scope::Everywhere || !self.per_project.contains(setting.key())
     }
 
-    /// Lists `action` at the foot of the menu of the select whose key is `key`.
+    /// Keyed by the select's setting.
     pub fn add_action(key: &'static str, action: SelectAction, cx: &mut App) {
         let store = cx.default_global::<Settings>();
         store.actions.entry(key).or_default().push(action);
@@ -166,7 +160,7 @@ impl Settings {
         self.actions.get(key).map_or(&[], Vec::as_slice)
     }
 
-    /// Every declared setting with its page, in the order they were declared.
+    /// Yields them in the order they were declared.
     pub fn declared(&self) -> impl Iterator<Item = (Page, &'static dyn AnySetting)> {
         self.declared.iter().copied()
     }
@@ -177,18 +171,17 @@ impl Settings {
             .find(|setting| setting.key() == key)
     }
 
-    /// The user's file's text, with any changes made in the app.
+    /// Includes any changes made in the app.
     pub fn source(&self) -> &str {
         &self.user.source
     }
 
-    /// The text of `project`'s file, with any changes made in the app, once it has one.
+    /// Includes any changes made in the app. `None` until the project has a file.
     pub fn project_source(&self, project: usize) -> Option<&str> {
         Some(&self.projects.get(&project)?.source)
     }
 
-    /// Reads `source` as the user's settings file and returns what's wrong with it. When it isn't
-    /// valid TOML, the values stay as they were.
+    /// Returns what's wrong with `source`. When it isn't valid TOML, the values stay as they were.
     pub fn load(source: &str, cx: &mut App) -> Vec<String> {
         cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, cx| {
@@ -204,8 +197,7 @@ impl Settings {
         })
     }
 
-    /// Reads `source` as `project`'s settings file, over the user's, and returns what's wrong with
-    /// it.
+    /// Does what [`Settings::load`] does, for the project's file.
     pub fn load_project(project: usize, source: &str, cx: &mut App) -> Vec<String> {
         cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, cx| {
@@ -216,7 +208,6 @@ impl Settings {
         })
     }
 
-    /// The projects that have settings of their own, by id.
     pub fn projects(&self) -> impl Iterator<Item = usize> + '_ {
         self.projects.keys().copied()
     }
@@ -296,7 +287,7 @@ impl Settings {
         }
     }
 
-    /// `key`'s value in `scope`'s own file, without falling back to the user's.
+    /// Doesn't fall back to the user's settings.
     pub(crate) fn own_value(&self, scope: Scope, key: &str) -> Option<&toml::Value> {
         match scope {
             Scope::Everywhere => self.user.values.get(key),
@@ -304,7 +295,6 @@ impl Settings {
         }
     }
 
-    /// Sets `key` to `value`, or removes it for `None`, in `scope`'s file.
     pub(crate) fn edit(&mut self, scope: Scope, key: &'static str, value: Option<toml::Value>) {
         match scope {
             Scope::Everywhere => self.user.edit(key, value),
@@ -397,8 +387,7 @@ impl File {
     }
 }
 
-/// Writes `value` at the dotted `key`, adding the tables it sits in and keeping the file's comments
-/// and layout.
+/// Adds the tables the dotted `key` sits in, and keeps the file's comments and layout.
 fn write_item(table: &mut dyn TableLike, key: &str, mut value: toml_edit::Value) {
     let Some((parent, rest)) = key.split_once('.') else {
         match table.get_mut(key).and_then(Item::as_value_mut) {

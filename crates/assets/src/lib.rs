@@ -24,6 +24,7 @@ const FILES: &[(&str, &[u8])] = bundled![
     "icons/archive-restore.svg",
     "icons/arrow-down.svg",
     "icons/arrow-down-to-line.svg",
+    "icons/arrow-left.svg",
     "icons/arrow-right-left.svg",
     "icons/arrow-up-from-line.svg",
     "icons/arrow-up.svg",
@@ -142,8 +143,7 @@ pub fn app_icon() -> Arc<RgbaImage> {
     ICON.clone()
 }
 
-/// Serves the bundled files. The app and the mock renderer both install it, so `svg()` can load
-/// icons by path.
+/// Installed by the app and the mock renderer, so `svg()` can load icons by path.
 pub struct Assets;
 
 impl AssetSource for Assets {

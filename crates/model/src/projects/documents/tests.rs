@@ -99,7 +99,7 @@ async fn files_opened_together_share_the_documents_of_ones_opened_alone(cx: &mut
 }
 
 #[gpui::test]
-async fn files_opened_together_each_get_their_own_text(cx: &mut TestAppContext) {
+async fn files_opened_together_each_get_the_version_at_their_path(cx: &mut TestAppContext) {
     let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
     let paths = [COLORS, LANGUAGE_SAMPLE];
     let opened = future::join_all(open_files(&projects, &paths, cx)).await;

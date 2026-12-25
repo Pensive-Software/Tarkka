@@ -4,6 +4,7 @@
 mod branches;
 mod changes;
 mod committing;
+mod conflict_screen;
 mod conflicts;
 mod deleted_side;
 mod discarding;
@@ -18,6 +19,7 @@ mod mocks;
 mod palette;
 mod panels;
 mod reading;
+mod rebase_screen;
 mod removal;
 mod runs;
 mod settings;

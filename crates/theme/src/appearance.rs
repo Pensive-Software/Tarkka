@@ -60,7 +60,7 @@ pub struct ThemeCopy {
     pub project: Option<usize>,
 }
 
-/// A copy of the theme `scope` uses, under a name no theme has yet.
+/// Names the copy something no theme is called yet.
 pub fn copy_of_theme(scope: Scope, cx: &App) -> ThemeCopy {
     let key = THEME.get_in(scope, cx);
     let listed = themes(scope, cx);
@@ -93,7 +93,6 @@ pub fn copy_of_theme(scope: Scope, cx: &App) -> ThemeCopy {
     }
 }
 
-/// The name of the theme `scope` uses.
 pub fn theme_name(scope: Scope, cx: &App) -> SharedString {
     let key = THEME.get_in(scope, cx);
     themes(scope, cx)
@@ -102,7 +101,6 @@ pub fn theme_name(scope: Scope, cx: &App) -> SharedString {
         .map_or(key, |theme| theme.name)
 }
 
-/// Uses the theme called `key`.
 pub fn use_theme(key: &str, cx: &mut App) {
     THEME.set(key.to_string().into(), cx);
 }
@@ -116,12 +114,10 @@ struct Listed<'a> {
 }
 
 impl Listed<'_> {
-    /// Whether a project's repository shares it.
     fn is_shared(&self) -> bool {
         self.folder.is_some_and(|folder| folder.project.is_some())
     }
 
-    /// The choice of it in `scope`, the one it was listed for.
     fn choice<T>(&self, value: T, scope: Scope) -> Choice<T> {
         let choice = Choice::new(value, self.name.clone());
         match self.is_shared() {
@@ -131,7 +127,7 @@ impl Listed<'_> {
     }
 }
 
-/// Every theme `scope` can use: the built-in ones, the user's, then the ones its project shares.
+/// Lists the built-in themes, the user's, then the ones the scope's project shares.
 fn themes(scope: Scope, cx: &App) -> Vec<Listed<'_>> {
     let built_in = BUILT_IN.iter().map(|built_in| Listed {
         key: built_in.key.into(),
@@ -400,12 +396,11 @@ fn build(scope: Scope, cx: &App) -> (Theme, Density, Vec<String>) {
     (theme, density, problems)
 }
 
-/// The window's rem size at the zoom the settings ask for. Everything sized in `Dp` follows it.
+/// Everything sized in `Dp` follows it.
 pub fn rem_size(window: &Window, cx: &App) -> Pixels {
     crate::dp::zoomed_rem(ZOOM.get(window, cx) as f32 / 100.)
 }
 
-/// Sets the density and zoom, as Settings would.
 pub fn set_size(density: DensityPreset, zoom: u32, cx: &mut App) {
     DENSITY.set(density, cx);
     ZOOM.set(zoom, cx);

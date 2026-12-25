@@ -21,8 +21,6 @@ pub(super) fn a_trust_key_is_made_once_and_kept(backend: &dyn GitBackend, worktr
     }
 }
 
-/// A restricted repository reads as it does trusted, and every call that would change it fails
-/// and leaves it as it was.
 pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, worktree: &Path) {
     let read = |trust| Snapshot::of(backend, worktree, trust);
     let before = read(Trusted);
@@ -43,6 +41,14 @@ pub(super) fn a_restricted_repository_is_only_read(backend: &dyn GitBackend, wor
         (
             "deleting a file",
             backend.delete_file(worktree, Restricted, &all[0]),
+        ),
+        (
+            "reopening a conflict",
+            backend.reopen_conflict(worktree, Restricted, &all[0]),
+        ),
+        (
+            "restarting a conflict",
+            backend.restart_conflict(worktree, Restricted, &all[0]),
         ),
         (
             "committing",

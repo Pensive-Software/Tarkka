@@ -64,12 +64,18 @@ impl PtyBackend for Shells {
         builder.env(COMMAND_VARIABLE, command);
         start(builder, folder, size)
     }
+
+    fn left_behind(&self, folder: &Path) -> bool {
+        // Every linked worktree has this file, and Git deletes it with the rest.
+        let link = folder.join(".git").symlink_metadata();
+        let gone = link.is_err_and(|error| error.kind() == ErrorKind::NotFound);
+        gone && folder.parent().is_some_and(Path::is_dir)
+    }
 }
 
 /// Where cmd finds the command a run gives it.
 const COMMAND_VARIABLE: &str = "TARKKA_RUN";
 
-/// Starts `command` in `folder` with a terminal of `size`.
 fn start(mut command: CommandBuilder, folder: &Path, size: GridSize) -> Result<Pty> {
     // portable-pty would start it in the home folder instead.
     if !folder.is_dir() {

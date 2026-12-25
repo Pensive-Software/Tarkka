@@ -12,12 +12,11 @@ use super::{Keyword, PaletteView, Tab, TitleMenu};
 use crate::{editor::Editor, mock_window, root::PALETTE_HEIGHT};
 
 impl PaletteView {
-    /// Selects the row at `index`, as the arrow keys would.
     pub(crate) fn select(&mut self, index: usize) {
         self.selected = index;
     }
 
-    /// Shows the row at `index` deleting what it names, as when Git is still at it.
+    /// Looks as when Git is still at it.
     pub(crate) fn show_deleting(&mut self, index: usize, cx: &mut Context<Self>) {
         let row = self.item(index, cx);
         let deletion = row.and_then(|item| self.deletion(&item.action, cx));
@@ -170,18 +169,15 @@ pub(crate) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// A mock of the palette, in a window with a little room around it.
 fn mock(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) -> Mock {
     Mock::new("palette", name, build).size(640., 560.)
 }
 
-/// Narrows the palette to `keyword`, with `query` typed after it.
 fn narrow(palette: &mut PaletteView, keyword: Keyword, query: &str, cx: &mut Context<PaletteView>) {
     palette.set_keyword(Some(keyword), cx);
     palette.set_query(query, cx);
 }
 
-/// The palette over `project`'s window on the sample projects, set up by `setup`.
 fn on(
     project: ProjectId,
     setup: impl FnOnce(&mut PaletteView, &mut Context<PaletteView>),
@@ -191,7 +187,6 @@ fn on(
     on_projects(fixtures::projects(cx), project, setup, window, cx)
 }
 
-/// [`on`] with `projects`, a variation on the samples.
 fn on_projects(
     projects: Projects,
     project: ProjectId,
@@ -203,8 +198,7 @@ fn on_projects(
     alone(palette, (), cx)
 }
 
-/// The palette on `worktree:` over harbor's window, with the worktrees agents left behind, set up
-/// by `setup`.
+/// Lists harbor's worktrees, with the ones agents left behind.
 fn worktrees(
     setup: fn(&mut PaletteView, &mut Context<PaletteView>),
     window: &mut Window,
@@ -242,7 +236,7 @@ fn palette_on(
     palette
 }
 
-/// Draws `palette` at the height the window gives it, and keeps `held` for as long.
+/// Keeps `held` for as long as the palette shows.
 fn alone<T: 'static>(palette: Entity<PaletteView>, held: T, cx: &mut App) -> AnyView {
     let draw = move |_: &App| {
         let _ = &held;

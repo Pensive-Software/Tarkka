@@ -55,11 +55,6 @@ impl RenderOnce for Sample {
         };
         let none = || [None, None, None];
         let under_taken = || [None, Some(ConflictEdge::new("taken", None)), None];
-        let went_in = match (taken, settled) {
-            (true, _) => "Ours",
-            (false, Some(_)) => "Neither side",
-            (false, None) => "",
-        };
         let landed = match (taken, settled) {
             (false, _) => gap(),
             (true, None) => line(LineKind::Context, None, "    size.round()"),
@@ -86,7 +81,7 @@ impl RenderOnce for Sample {
             .child(
                 PaneRow::new(
                     bar("ours", Pane::Ours, ours, IconName::ChevronsRight),
-                    ResultBar::new(outcome, went_in),
+                    ResultBar::new(outcome),
                     bar("theirs", Pane::Theirs, theirs, IconName::ChevronsLeft),
                 )
                 .edges(edges("top", true), none()),
@@ -175,8 +170,22 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         sample([None, None], false, true),
                     )],
                 )
+                .section(
+                    "Names too long for their panes",
+                    [(
+                        "Faded where the pane ends",
+                        div()
+                            .w(dp(720.))
+                            .child(PaneHeads::new(
+                                "release/2026-winter-stabilization",
+                                "conflict_resolution_settings.rs",
+                                "feat/minimum-size-for-every-density",
+                            ))
+                            .into_any_element(),
+                    )],
+                )
                 .into_any_element()
         })
-        .size(1000., 1800.),
+        .size(1000., 1920.),
     ]
 }

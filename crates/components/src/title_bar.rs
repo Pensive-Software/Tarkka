@@ -32,7 +32,6 @@ const CRUMB_PADDING: Dp = dp(6.);
 /// Kept between a crumb's menu and the window's edges.
 const MENU_MARGIN: Dp = dp(8.);
 
-/// The project shown in the title bar.
 pub struct TitleBarProject {
     /// The letter on its tile.
     pub initial: SharedString,
@@ -78,6 +77,7 @@ pub struct TitleBar {
     activity: Option<AnyElement>,
     terminal: Option<AnyElement>,
     run: Option<AnyElement>,
+    trailing: Option<AnyElement>,
     settings_open: bool,
 }
 
@@ -109,6 +109,7 @@ impl TitleBar {
             activity: None,
             terminal: None,
             run: None,
+            trailing: None,
             settings_open: false,
         }
     }
@@ -200,6 +201,12 @@ impl TitleBar {
     /// The Run button, between the badge and the window controls.
     pub fn run(mut self, run: impl IntoElement) -> Self {
         self.run = Some(run.into_any_element());
+        self
+    }
+
+    /// What a screen that isn't a project shows where Run stands on one.
+    pub fn trailing(mut self, trailing: impl IntoElement) -> Self {
+        self.trailing = Some(trailing.into_any_element());
         self
     }
 }
@@ -488,12 +495,16 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .justify_end()
                     .gap_1p5()
-                    .flex_1()
-                    .min_w_0()
+                    .map(|right| match self.trailing {
+                        // What the screen says on the left takes all the room this leaves.
+                        Some(_) => right.flex_none(),
+                        None => right.flex_1().min_w_0(),
+                    })
                     .children(self.activity)
                     .children(badge)
                     .children(self.terminal)
                     .children(self.run)
+                    .children(self.trailing)
                     .children(controls),
             )
     }

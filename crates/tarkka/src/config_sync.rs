@@ -11,8 +11,7 @@ use model::{
 use settings::{Scope, SelectAction, Settings};
 use theme::{ThemeCopy, UserThemes};
 
-/// Loads the config files through `backend` and keeps them loaded. Call it after every crate has
-/// declared its settings.
+/// Call it after every crate has declared its settings.
 pub fn init(backend: Arc<dyn ConfigBackend>, projects: Entity<Projects>, cx: &mut App) {
     let files = cx.new(|_| ConfigFiles::new(backend));
     ConfigFiles::set_global(files.clone(), cx);
@@ -102,7 +101,6 @@ fn duplicate_theme(
     .detach();
 }
 
-/// Loads the themes `project` shares in its repository into the user's, for that project alone.
 fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App) {
     let projects = projects.read(cx);
     let (Some(project), Some(themes)) = (projects.project(id), projects.themes(id)) else {
@@ -121,7 +119,6 @@ fn load_project_themes(id: ProjectId, projects: &Entity<Projects>, cx: &mut App)
     apply_theme(cx);
 }
 
-/// Installs the theme and density the settings ask for, and reports what went wrong.
 fn apply_theme(cx: &mut App) {
     let problems = theme::apply(cx);
     warn("Theme problem", problems, cx);

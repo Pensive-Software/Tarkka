@@ -1,6 +1,5 @@
-//! The panel's header: how far the branch is from its base, then Fetch, Pull and Push, with the
-//! ways out of a branch that diverged from its upstream or stopped partway through bringing it in,
-//! and the strip under the header that says what's left to finish.
+//! The panel's header: how far the branch is from its base, the buttons that sync, continue or
+//! abort, and the strip that says what's left to finish.
 
 use components::{
     ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
@@ -13,11 +12,9 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 use super::{ChangesEvent, ChangesPanel};
 use crate::{project::Control, view_callback, view_callback_with};
 
-/// The ways the Pull menu offers, in the order it lists them.
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
 
 impl ChangesPanel {
-    /// How far the branch is from its base, then fetch, pull and push.
     pub(super) fn header(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = &cx.theme().colors;
         let density = cx.density();
@@ -92,9 +89,8 @@ impl ChangesPanel {
         view_callback(cx, move |this: &mut Self, _, cx| this.sync(control, cx))
     }
 
-    /// The header's Pull button, with how far behind the upstream the branch is. A click moves
-    /// the branch up to it. When the branch has commits of its own too, a click opens a menu of
-    /// the ways to bring the upstream in.
+    /// A click moves the branch up to its upstream, or opens a menu of ways to bring it in when the
+    /// branch has commits of its own too.
     pub(super) fn render_pull(
         &self,
         changes: &Changes,
@@ -158,19 +154,14 @@ impl ChangesPanel {
         Some(pull.into_any_element())
     }
 
-    /// The header's Abort button, which stands where Pull does while a merge or a rebase is left
-    /// to finish. The first click asks, by name. The second aborts, and a click anywhere else or
-    /// Esc takes the question back.
+    /// Stands where Pull does while a merge or a rebase is left to finish. The first click asks and
+    /// the second aborts.
     pub(super) fn render_abort(
         &self,
         changes: &Changes,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let what = match &changes.in_progress {
-            Some(InProgress::Merge(_)) => Some("merge"),
-            Some(InProgress::Rebase(_)) => Some("rebase"),
-            None => None,
-        };
+        let what = changes.in_progress.as_ref().map(InProgress::name);
         let aborting = self.is_running(Control::Abort, cx);
         // It stays while its outcome shows, though nothing is left to abort by then.
         if what.is_none() && !aborting && self.notice_on(Control::Abort, cx).is_none() {
@@ -202,7 +193,7 @@ impl ChangesPanel {
         )
     }
 
-    /// Takes back the question Abort asks, as Esc does, and says whether it was asking.
+    /// Returns whether Abort was asking.
     pub(crate) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.abort_armed {
             return false;
@@ -212,8 +203,6 @@ impl ChangesPanel {
         true
     }
 
-    /// Brings the upstream in by `how`. A merge that stops on conflicts offers Git's message to
-    /// commit it with.
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {
         self.pull_menu = false;
         self.run_git(
@@ -221,25 +210,31 @@ impl ChangesPanel {
             move |projects, worktree, cx| projects.pull_with(worktree, how, cx),
             |this, merged, cx| {
                 if merged == Merged::Conflicted {
-                    this.offer_merge_message(cx);
+                    // Pull would say it pulled if the merge is aborted at once.
+                    (this.notice).update(cx, |notice, _| notice.clear(Control::Pull));
+                    this.stopped(cx);
                 }
             },
             cx,
         );
     }
 
-    /// Goes on with the rebase left to finish, as the commit box's button does once its
-    /// conflicts are settled.
-    pub(super) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn continue_rebase(&mut self, cx: &mut Context<Self>) {
         self.run_git(
             Control::Commit,
             |projects, worktree, cx| projects.continue_rebase(worktree, cx),
-            |_, _, cx| cx.emit(ChangesEvent::UncommittedTaken),
+            |this, merged, cx| {
+                cx.emit(ChangesEvent::UncommittedTaken);
+                if merged == Merged::Conflicted {
+                    // Commit would say the branch is rebased.
+                    (this.notice).update(cx, |notice, _| notice.clear(Control::Commit));
+                    this.stopped(cx);
+                }
+            },
             cx,
         );
     }
 
-    /// Aborts the merge or the rebase left to finish.
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = false;
         let in_progress = self.worktree.changes(cx).in_progress.clone();
@@ -268,7 +263,6 @@ impl ChangesPanel {
         }
     }
 
-    /// Puts the worktree back as it was before the merge left to finish.
     fn abort_merge(&mut self, cx: &mut Context<Self>) {
         let merge_message = self
             .worktree
@@ -291,15 +285,9 @@ impl ChangesPanel {
     }
 }
 
-/// What a merge or a rebase left to finish is bringing together, and how many conflicted files
-/// are left before it can go on: a warning with the count, or a check once there are none. The
-/// name gets its own line, since a remote branch's is often long. A rebase also says which of the
-/// branch's commits it stopped on.
-pub(super) fn unfinished_strip(
-    unfinished: &InProgress,
-    conflicts: usize,
-    cx: &App,
-) -> impl IntoElement {
+/// For a merge or a rebase that stopped on no conflict, such as a merge asked not to commit. The
+/// name gets its own line, since a remote branch's is often long.
+pub(super) fn unfinished_strip(unfinished: &InProgress, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (colors, density) = (&theme.colors, cx.density());
     let (icon, doing, ready, name, stopped) = match unfinished {
@@ -312,23 +300,14 @@ pub(super) fn unfinished_strip(
         ),
         InProgress::Rebase(rebasing) => {
             let title = rebasing.message.lines().next().unwrap_or_default();
-            let stopped = format!("Commit {} of {} · {title}", rebasing.step, rebasing.total);
             (
                 IconName::GitCommitHorizontal,
                 "Rebasing onto",
                 "Ready to continue",
                 rebasing.onto.clone(),
-                Some(stopped),
+                Some(format!("{} · {title}", rebasing.place())),
             )
         }
-    };
-    let (left_icon, left) = match conflicts {
-        0 => (IconName::Check, ready.to_string()),
-        1 => (IconName::TriangleAlert, "1 conflicted file".to_string()),
-        conflicts => (
-            IconName::TriangleAlert,
-            format!("{conflicts} conflicted files"),
-        ),
     };
     let under_the_name = || div().min_w_0().pl(density.icon_sm + dp(8.));
     let faded = |text: SharedString| FadeText::new(text, |colors| colors.surface_raised);
@@ -367,13 +346,12 @@ pub(super) fn unfinished_strip(
                         .ml_auto()
                         .flex_none()
                         .text_color(colors.text_faint)
-                        .tooltip(text_tooltip(left.into()))
+                        .tooltip(text_tooltip(ready.into()))
                         .child(
-                            Icon::new(left_icon)
+                            Icon::new(IconName::Check)
                                 .size(IconSize::Small)
                                 .color(colors.text_faint),
-                        )
-                        .children((conflicts > 0).then(|| conflicts.to_string())),
+                        ),
                 ),
         )
         .child(

@@ -13,6 +13,7 @@ mod button_row;
 mod card;
 mod checkbox;
 mod closed_panes;
+mod closing_kbd;
 mod command_palette;
 mod comment_box;
 mod comment_card;
@@ -29,6 +30,7 @@ mod diff_stat;
 mod fade_text;
 mod file_icon;
 mod file_nav;
+mod file_preview;
 mod filter_menu;
 mod fix;
 mod fold_row;
@@ -110,6 +112,7 @@ pub use button_row::ButtonRow;
 pub use card::Card;
 pub use checkbox::{Checkbox, Ticked};
 pub use closed_panes::{ClosedConflict, ClosedPanes, ClosedPanesState, CrossingLine, Opening};
+pub use closing_kbd::ClosingKbd;
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };
@@ -120,13 +123,14 @@ pub use comment_text::{Part, Said};
 pub use comment_title::CommentTitle;
 pub use confirm_button::{ConfirmButton, ConfirmState};
 pub use conflict_panes::{AnswerBar, Pane, PaneGap, PaneHeads, PaneRow, ResultBar};
-pub use conflict_row::{ConflictEdge, ConflictEnd, SideLabel, SideName};
+pub use conflict_row::{ConflictEdge, ConflictEnd, CurrentRow, SideLabel, SideName};
 pub use context_menu::ContextMenu;
 pub use diff::{DiffRow, LineKind, Picked};
 pub use diff_stat::DiffStat;
 pub use fade_text::{FadeText, fade_cut};
 pub use file_icon::FileIcon;
 pub use file_nav::{FileNavHighlight, FileNavRow, NavPlace};
+pub use file_preview::{FilePreview, Picture, Preview};
 pub use filter_menu::{FilterChoice, FilterMenu};
 pub use fix::Fix;
 pub use fold_row::FoldRow;
@@ -244,6 +248,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         action_menu::mocks(),
         icon::mocks(),
         file_icon::mocks(),
+        file_preview::mocks(),
         file_nav::mocks(),
         avatar::mocks(),
         kbd::mocks(),

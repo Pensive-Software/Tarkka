@@ -10,8 +10,6 @@ impl FilesPanel {
             .update(cx, |input, cx| input.set_text(text.to_string(), cx));
     }
 
-    /// Opens the menu on the row at `path` with `highlighted` filled, as if it had been
-    /// right-clicked at `position` in the window.
     pub(crate) fn show_tree_menu(
         &mut self,
         path: &str,
@@ -25,7 +23,6 @@ impl FilesPanel {
         self.menu.highlight(highlighted);
     }
 
-    /// Types `name` in the row a new file is being named in, as if it had just been typed.
     pub(crate) fn name_new_file(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Some(row) = &self.new_file {
             row.input
@@ -33,8 +30,7 @@ impl FilesPanel {
         }
     }
 
-    /// Names the new file `name` and presses Enter once the name has been typed, as a person
-    /// would.
+    /// Waits until the name has been typed before pressing Enter, as a person would.
     pub(crate) fn create_new_file(
         &mut self,
         name: &str,

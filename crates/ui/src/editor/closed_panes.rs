@@ -7,6 +7,7 @@ use model::ConflictSide;
 
 use super::{
     Editor,
+    conflicts::Framed,
     pane_render::{EMPTY_RESULT, EmptyResult, pane, result_line},
     panes::SideCell,
     read_only::Look,
@@ -15,7 +16,7 @@ use super::{
 };
 
 impl Editor {
-    /// Follows whether the panes close over an empty result, which changes how tall rows are.
+    /// Closing the panes over an empty result changes how tall rows are.
     pub(super) fn follow_empty_result(&mut self, cx: &App) {
         let closes =
             self.shows_panes() && EMPTY_RESULT.get_in(self.scope, cx) == EmptyResult::Closed;
@@ -25,7 +26,6 @@ impl Editor {
         }
     }
 
-    /// The panes over the list's rows, when they close over an empty result.
     pub(super) fn render_closed_panes(&self, this: &WeakEntity<Self>) -> Option<ClosedPanes> {
         if !self.panes.closes {
             return None;
@@ -36,6 +36,7 @@ impl Editor {
             ClosedConflict {
                 rows: rows.clone(),
                 lines: [our_lines, self.result_lines(nth), their_lines],
+                result_bar: self.conflicts.deletes_file(),
                 answers: [ours, self.conflicts.outcome(nth), theirs],
             }
         });
@@ -71,11 +72,11 @@ impl Editor {
         };
         let state = self.panes.closed.clone();
         let panes = ClosedPanes::new(self.list.clone(), state, conflicts.collect(), cell);
-        Some(panes.opening(opening))
+        Some(panes.current(self.conflicts.current()).opening(opening))
     }
 
-    /// What the `index`th row has in a pane, by where the pane is from the left. None where it has
-    /// nothing in a conflict, which the pane then closes over.
+    /// `pane` counts from the left. `None` where the row has nothing in a conflict, which the pane
+    /// then closes over.
     pub(super) fn closed_cell(
         &self,
         index: usize,
@@ -90,8 +91,11 @@ impl Editor {
             2 => (theirs, ConflictSide::Theirs),
             _ => {
                 let empty = match row {
-                    Row::Bar { .. } => true,
-                    Row::Band { conflict, nth } => *nth >= self.result_lines(*conflict),
+                    Row::Bar { .. } => !self.conflicts.deletes_file(),
+                    Row::Band { conflict, nth } => {
+                        let framed = self.conflicts.framed().get(*conflict);
+                        framed.is_none_or(|framed| *nth >= framed.previewed)
+                    }
                     _ => false,
                 };
                 return (!empty).then(|| self.render_center(index, this, window, cx));
@@ -103,18 +107,8 @@ impl Editor {
         (!empty).then(|| self.render_side(index, cell, side, this, window, cx))
     }
 
-    /// How many lines the result shows in the `conflict`th that shows: what it left once it's
-    /// settled, and until then those of the side accepted first.
     pub(super) fn result_lines(&self, conflict: usize) -> usize {
-        let Some(framed) = self.conflicts.framed().get(conflict) else {
-            return 0;
-        };
-        match framed.landed {
-            Some(_) => framed.lines.len(),
-            None => {
-                let first = self.conflicts.accepted(conflict).next();
-                first.map_or(0, |side| framed.conflict.side(side).len())
-            }
-        }
+        let framed = self.conflicts.framed().get(conflict);
+        framed.map_or(0, Framed::result_lines)
     }
 }

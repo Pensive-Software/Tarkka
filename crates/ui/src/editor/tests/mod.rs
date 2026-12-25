@@ -4,6 +4,7 @@ mod editing;
 mod find;
 mod hover;
 mod lines;
+mod own_text;
 mod pane_view;
 mod saving;
 mod syntax;
@@ -22,8 +23,7 @@ use crate::test_support::secondary;
 
 const PATH: &str = "crates/theme/src/colors.rs";
 
-/// An editor in a window, focused, on tarkka's sample file at `path` from `source`, with the
-/// cursor at its start.
+/// Opens tarkka's sample file at `path`, focused, with the cursor at its start.
 async fn editor_on<'a>(
     source: Source,
     path: &str,
@@ -32,7 +32,7 @@ async fn editor_on<'a>(
     editor_in(TARKKA_ROOT, source, path, cx).await
 }
 
-/// [`editor_on`] a sample file of the repository at `root`.
+/// Opens a file of the repository at `root`.
 async fn editor_in<'a>(
     root: &str,
     source: Source,
@@ -64,7 +64,6 @@ async fn editor_in<'a>(
     (editor, git, cx)
 }
 
-/// [`editor_on`] the uncommitted colors file.
 async fn editor(cx: &mut TestAppContext) -> (Entity<Editor>, Arc<FakeGit>, &mut VisualTestContext) {
     editor_on(Source::Uncommitted, PATH, cx).await
 }
@@ -98,14 +97,12 @@ async fn a_document_shown_again_at_its_place_has_its_cursor_and_scroll_back(
     assert_eq!(editor.read_with(cx, |editor, _| editor.place()), place);
 }
 
-/// Replaces the editor's text with `text`, as selecting everything and typing it does.
 fn retype(text: &str, cx: &mut VisualTestContext) {
     cx.simulate_keystrokes(&secondary("a"));
     cx.simulate_input(text);
 }
 
-/// An editor on the sample file a merge left two conflicts in, told that it's conflicted as
-/// the project view tells it.
+/// The sample file a merge left two conflicts in.
 async fn conflicted_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut VisualTestContext) {
     let source = Source::Uncommitted;
     let (editor, _, cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
@@ -113,7 +110,7 @@ async fn conflicted_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut Vis
     (editor, cx)
 }
 
-/// [`conflicted_editor`] with the file's two sides read, so it shows three panes.
+/// Reads the file's two sides too, so the editor shows three panes.
 async fn three_panes_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut VisualTestContext) {
     let source = Source::Uncommitted;
     let (editor, git, cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
@@ -125,7 +122,7 @@ async fn three_panes_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut Vi
     let sides = read.await.unwrap();
     editor.update(cx, |editor, cx| {
         editor.set_conflicted(true, cx);
-        editor.set_conflict_sides(sides, cx);
+        editor.set_conflict_sides(sides.documents(), cx);
     });
     cx.run_until_parked();
     assert!(editor.read_with(cx, |editor, _| editor.shows_panes()));

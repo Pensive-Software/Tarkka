@@ -36,7 +36,6 @@ impl RunKind {
     /// Both kinds, the project's first, as the picker and Settings list them.
     pub const ALL: [RunKind; 2] = [RunKind::Project, RunKind::Local];
 
-    /// The kind this one isn't.
     pub fn other(self) -> RunKind {
         match self {
             RunKind::Project => RunKind::Local,
@@ -103,7 +102,7 @@ impl ProjectFile {
             Version::Text(text) => Self::parse(&text)?
                 .base_branch
                 .filter(|name| !name.is_empty()),
-            Version::Missing | Version::Binary => None,
+            Version::Missing | Version::Binary(_) => None,
         })
     }
 }

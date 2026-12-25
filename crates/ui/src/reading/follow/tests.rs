@@ -4,8 +4,11 @@ use std::{
     time::Duration,
 };
 
-use gpui::{TestAppContext, VisualTestContext, size};
-use model::{FileStatus, ReviewPlace, fixtures::reading::uncommitted_file};
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, size};
+use model::{
+    FileStatus, ReviewPlace,
+    fixtures::{self, reading::uncommitted_file},
+};
 
 use super::*;
 use crate::{
@@ -33,12 +36,20 @@ fn read_file(path: &str, old: &str, new: &str, cx: &mut App) -> ReadFile {
     }
 }
 
-/// The page of three files, a.rs to c.rs, and what it was given.
+/// Shows three files, a.rs to c.rs, and returns them too.
 fn page(cx: &mut TestAppContext) -> (Entity<ReadingView>, Vec<ReadFile>, &mut VisualTestContext) {
     init(cx);
     let files: Vec<_> = cx.update(|cx| ["a.rs", "b.rs", "c.rs"].map(|it| file(it, cx)).into());
     let (view, cx) = cx.add_window_view(|_, cx| {
-        ReadingView::new(Subject::Uncommitted, files.clone(), Vec::new(), cx).listed_beside()
+        let projects = cx.new(|_| fixtures::clean_projects());
+        ReadingView::new(
+            Subject::Uncommitted,
+            files.clone(),
+            Vec::new(),
+            projects,
+            cx,
+        )
+        .listed_beside()
     });
     cx.simulate_resize(size(px(1000.), px(500.)));
     cx.update(|window, cx| {
@@ -74,7 +85,7 @@ fn comment(view: &Entity<ReadingView>, path: &str, text: &str, cx: &mut VisualTe
     settle(cx);
 }
 
-/// Puts `text` in place of the first `was` of the file at `path`.
+/// Replaces the first `was`.
 fn edit(view: &Entity<ReadingView>, path: &str, was: &str, text: &str, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
         let mut files = view.files.iter();
@@ -94,7 +105,7 @@ fn set_files(view: &Entity<ReadingView>, files: &[&ReadFile], cx: &mut VisualTes
     settle(cx);
 }
 
-/// The one comment that isn't sent.
+/// Reads the one comment that isn't sent.
 fn only<T>(
     view: &Entity<ReadingView>,
     cx: &mut VisualTestContext,
@@ -118,8 +129,8 @@ fn commented(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<S
     })
 }
 
-/// The file being read, and the text of the row at the top of the page with how far past it that
-/// is.
+/// Returns the file being read, and the text of the row at the top of the page with how far past it
+/// that is.
 fn place(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (PathBuf, String, Pixels) {
     view.read_with(cx, |view, _| {
         let (row, past) = view.top().unwrap();

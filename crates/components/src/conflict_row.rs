@@ -11,6 +11,7 @@ use crate::{
     Animate, Answer,
     answer_buttons::{TURN, answer_fill, answer_hue},
     diff::{edge_bar, number_column},
+    fade_cut,
     transition::{mix, transition},
 };
 
@@ -115,13 +116,29 @@ impl RenderOnce for SideLabel {
             Some(Answer::Accepted) => |colors| colors.diff_added,
             Some(Answer::Dismissed) => |colors| colors.text_disabled,
         });
+        let fill: ColorRole = match answer {
+            None => |colors| answer_fill(None, colors),
+            Some(Answer::Accepted) => |colors| answer_fill(Some(Answer::Accepted), colors),
+            Some(Answer::Dismissed) => |colors| answer_fill(Some(Answer::Dismissed), colors),
+        };
+        // The bar's fill is see-through, so a name too long for it fades into what's under it and
+        // then into the fill.
+        let name = div().flex().min_w_0().overflow_hidden().child(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .child(name)
+                .child(fade_cut(|colors| colors.surface_app, cx))
+                .child(fade_cut(fill, cx)),
+        );
         let bar = answer_bar(answer, cx)
             .flex_1()
             .min_w_0()
             .overflow_hidden()
             .pl_3()
-            .child(div().mr(dp(6.)).child(name))
-            .children(self.trailing);
+            .child(name.mr(dp(6.)))
+            .children((self.trailing).map(|trailing| div().flex_none().child(trailing)));
         div()
             .flex()
             .w_full()
@@ -162,6 +179,31 @@ pub(crate) fn answer_bar(answer: Option<Answer>, cx: &App) -> Div {
 
 /// How thick the frame around a conflict is.
 pub(crate) const EDGE: Dp = dp(2.);
+
+/// The mark down the left of the conflict a step went to, as tall as the room it gets.
+pub(crate) fn current_mark(cx: &App) -> Div {
+    div().w(dp(4.)).h_full().bg(cx.theme().colors.accent_solid)
+}
+
+/// A row of the conflict a step went to, with the mark down its left.
+#[derive(IntoElement)]
+pub struct CurrentRow(AnyElement);
+
+impl CurrentRow {
+    pub fn new(row: impl IntoElement) -> Self {
+        Self(row.into_any_element())
+    }
+}
+
+impl RenderOnce for CurrentRow {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        div()
+            .relative()
+            .w_full()
+            .child(self.0)
+            .child(current_mark(cx).absolute().top_0().left_0())
+    }
+}
 
 /// A line of the frame around a conflict, in the hue of the answer it frames.
 #[derive(IntoElement)]

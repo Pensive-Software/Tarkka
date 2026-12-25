@@ -6,7 +6,10 @@ use model::{
 };
 
 use super::*;
-use crate::editor::keys::Undo;
+use crate::editor::{
+    keys::{Redo, Undo},
+    pane_render::ACCEPTS_ONE,
+};
 
 fn conflict_count(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> usize {
     editor.read_with(cx, |editor, _| editor.conflict_count())
@@ -49,6 +52,17 @@ async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(text(&editor, cx), conflicted);
     assert_eq!(conflict_count(&editor, cx), 2);
+    let answers = |cx: &mut VisualTestContext| {
+        let sides = [ConflictSide::Ours, ConflictSide::Theirs];
+        editor.read_with(cx, |editor, _| sides.map(|side| editor.has_answer(1, side)))
+    };
+    // It takes back the answer that settled it, and leaves the one before.
+    assert_eq!(answers(cx), [false, true]);
+
+    editor.update_in(cx, |editor, window, cx| editor.redo(&Redo, window, cx));
+    cx.run_until_parked();
+    assert_eq!(text(&editor, cx), settled);
+    assert_eq!(answers(cx), [true, true]);
 }
 
 #[gpui::test]
@@ -94,6 +108,63 @@ async fn an_answer_can_be_taken_back_until_the_file_is_resolved(cx: &mut TestApp
     assert_ne!(text(&editor, cx), settled, "theirs went in first this time");
     assert_eq!(conflict_count(&editor, cx), 1);
     assert_eq!(side_labels(&editor, cx), 2);
+}
+
+#[gpui::test]
+async fn accepting_a_side_can_settle_its_conflict_with_the_other_left_to_add(
+    cx: &mut TestAppContext,
+) {
+    use Answer::{Accepted, Dismissed};
+    use ConflictSide::{Ours, Theirs};
+
+    let (editor, cx) = conflicted_editor(cx).await;
+    cx.update(|_, cx| ACCEPTS_ONE.set(true, cx));
+    let conflicted = text(&editor, cx);
+    let answers = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            [Ours, Theirs].map(|side| editor.conflicts.answer(0, side))
+        })
+    };
+    let answer = |side, answer, cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| editor.answer(0, side, answer, cx));
+        cx.run_until_parked();
+    };
+    let step = |undo: bool, cx: &mut VisualTestContext| {
+        editor.update_in(cx, |editor, window, cx| match undo {
+            true => editor.undo(&Undo, window, cx),
+            false => editor.redo(&Redo, window, cx),
+        });
+        cx.run_until_parked();
+    };
+
+    answer(Ours, Some(Accepted), cx);
+    let ours = text(&editor, cx);
+    assert_eq!(answers(cx), [Some(Accepted), Some(Dismissed)]);
+    // What was typed in ours stays when theirs is added.
+    editor.update(cx, |editor, cx| {
+        let start = conflicted.find("<<<<<<<").unwrap();
+        editor.edit(start..start, "// ours\n", cx);
+    });
+    answer(Theirs, Some(Accepted), cx);
+    let both = text(&editor, cx);
+    assert_eq!(answers(cx), [Some(Accepted); 2]);
+    assert!(both.contains("// ours\n"));
+
+    step(true, cx);
+    assert_eq!(answers(cx), [Some(Accepted), Some(Dismissed)]);
+    step(false, cx);
+    assert_eq!(
+        (text(&editor, cx), answers(cx)),
+        (both, [Some(Accepted); 2])
+    );
+
+    // One of the two taken back leaves the other, and that one taken back leaves neither.
+    answer(Theirs, None, cx);
+    assert_eq!(answers(cx), [Some(Accepted), Some(Dismissed)]);
+    assert_eq!(text(&editor, cx).replace("// ours\n", ""), ours);
+    answer(Ours, None, cx);
+    assert_eq!(answers(cx), [None; 2]);
+    assert_eq!(text(&editor, cx), conflicted);
 }
 
 #[gpui::test]

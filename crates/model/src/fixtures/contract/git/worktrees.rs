@@ -33,10 +33,6 @@ pub(super) fn every_worktree_reads_the_project_id(backend: &dyn GitBackend, work
     }
 }
 
-/// A worktree is added for a new branch, for one tracking a remote branch, and for one that isn't
-/// checked out, and is listed with its branch at the path the call returns. A branch checked out
-/// in another worktree is refused, and so is a folder that's already a worktree, without leaving
-/// the new branch behind.
 pub(super) fn a_worktree_is_added_with_its_branch(backend: &dyn GitBackend, worktree: &Path) {
     let repository = || backend.repository(worktree, Trusted).unwrap();
     let folder = |branch: &str| repository().worktree_folder(branch, None);
@@ -95,12 +91,8 @@ pub(super) fn a_worktree_is_added_with_its_branch(backend: &dyn GitBackend, work
     add(&Checkout::Existing(free.name.clone())).unwrap();
 }
 
-/// A worktree added here on a new branch lacks the commits this branch lacks, and one more once
-/// it commits a file. A worktree with an uncommitted file is only removed when losing the file is
-/// accepted, and the main worktree never is. Removing a worktree leaves its branch, which a
-/// worktree keeps from being deleted. Without accepting a loss, a branch is deleted exactly when
-/// the base has every commit of it. A commit made on a detached head is on no branch, so its
-/// worktree is only removed when losing the commit is accepted.
+/// A worktree added here on a new branch lacks the commits this branch lacks, and one more once it
+/// commits a file.
 pub(super) fn a_worktree_and_a_branch_go_unless_work_would_be_lost(
     backend: &dyn GitBackend,
     worktree: &Path,

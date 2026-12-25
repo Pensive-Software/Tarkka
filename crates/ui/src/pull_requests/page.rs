@@ -22,11 +22,9 @@ use crate::{
     text_input::{Changed, TextInput},
 };
 
-/// The page's key context.
 pub(super) const CONTEXT: &str = "PullRequests";
 const WIDEST: Dp = dp(1120.);
 
-/// What the list is sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sort {
     /// The one updated last first.
@@ -35,7 +33,6 @@ pub(super) enum Sort {
     Lines,
 }
 
-/// The menus the page opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Menu {
     Filter(By),
@@ -144,7 +141,7 @@ impl Page {
         page
     }
 
-    /// Puts what the finder shows in the fields, where it isn't what they say already.
+    /// Leaves a field alone when it says that already.
     fn follow_finder(&mut self, cx: &mut Context<Self>) {
         let finder = self.finder.read(cx);
         let text = finder.filter().map(|filter| filter.text.clone());
@@ -162,7 +159,6 @@ impl Page {
         self.update_listed(cx);
     }
 
-    /// Changes what narrows the list.
     pub(super) fn narrow(&self, change: impl FnOnce(&mut Filter), cx: &mut Context<Self>) {
         self.finder
             .update(cx, |finder, cx| finder.change(change, cx));
@@ -172,12 +168,11 @@ impl Page {
         self.projects.read(cx).now()
     }
 
-    /// Whether the page shows For you's groups instead of one list.
+    /// For you shows groups instead of one list.
     pub fn lists_groups(&self, cx: &App) -> bool {
         self.finder.read(cx).place() == Place::ForYou
     }
 
-    /// Works out which pull requests the list shows, in its order.
     fn update_listed(&mut self, cx: &mut Context<Self>) {
         let finder = self.finder.read(cx);
         let open = finder.open();
@@ -259,8 +254,8 @@ impl Page {
     }
 }
 
-/// Goes over rows that `glide` scrolls. The one under the pointer moves out from under what it
-/// shows, so that closes.
+/// Goes over rows that `glide` scrolls. Scrolling moves the row under the pointer out from under
+/// what it shows, so that closes.
 pub(super) fn wheel_layer(glide: &SmoothScroll, cx: &Context<Page>) -> impl IntoElement {
     glide.wheel_layer_then(
         cx,
@@ -271,8 +266,8 @@ pub(super) fn wheel_layer(glide: &SmoothScroll, cx: &Context<Page>) -> impl Into
     )
 }
 
-/// Holds a part of the page at a width that keeps a row's ends close enough to read across, with
-/// the rest of a wide window empty on both sides.
+/// Keeps a row's ends close enough to read across, with the rest of a wide window empty on both
+/// sides.
 pub(super) fn centered() -> Div {
     div()
         .flex()
@@ -284,7 +279,6 @@ pub(super) fn centered() -> Div {
         .px_5()
 }
 
-/// Stands in for the rows when there aren't any.
 pub(super) fn nothing(says: &'static str, cx: &App) -> Div {
     div()
         .flex()

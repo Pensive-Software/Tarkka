@@ -23,14 +23,12 @@ fn filled(words: Vec<Range<usize>>, fill: Hsla) -> Fills {
     words.into_iter().map(|range| (range, fill)).collect()
 }
 
-/// The words of `text`, a line of the new text, that aren't in the committed line `pair` it
-/// replaced.
+/// `text` is a line of the new text, and `pair` the committed line it replaced.
 pub(super) fn added_words(document: &Document, text: &str, pair: usize, fill: Hsla) -> Fills {
     filled(changed_words(document.base_line(pair), text).1, fill)
 }
 
-/// The words of committed line `line` that aren't in line `pair` of the new text, which replaced
-/// it.
+/// `line` is a committed line, and `pair` the line of the new text that replaced it.
 pub(super) fn removed_words(document: &Document, line: usize, pair: usize, fill: Hsla) -> Fills {
     if pair >= document.text().len_lines() {
         return Vec::new();
@@ -42,7 +40,7 @@ pub(super) fn removed_words(document: &Document, line: usize, pair: usize, fill:
     )
 }
 
-/// The text of `row` and where it is in its side of `document`, if it's a line.
+/// `None` when it isn't a line.
 fn text_of(document: &Document, row: &Row) -> Option<(DocumentSide, usize, String)> {
     match row {
         Row::Line { line, .. } => {
@@ -58,7 +56,7 @@ fn text_of(document: &Document, row: &Row) -> Option<(DocumentSide, usize, Strin
     }
 }
 
-/// How lines are drawn, which is the same for all of a page's.
+/// Shared by all of a page's lines.
 #[derive(Clone, Copy)]
 pub(crate) struct LineStyle<'a> {
     pub viewport: &'a SyntaxViewport,
@@ -68,7 +66,7 @@ pub(crate) struct LineStyle<'a> {
 }
 
 impl LineStyle<'_> {
-    /// Draws `row` of `document`, or `None` when it isn't a line.
+    /// `None` when `row` isn't a line.
     pub fn draw(&self, document: &Document, row: &Row, cx: &App) -> Option<DiffRow> {
         let colors = &cx.theme().colors;
         let (side, start, text) = text_of(document, row)?;
@@ -114,7 +112,6 @@ impl LineStyle<'_> {
     }
 }
 
-/// How many rows `row` of `document` takes when it wraps `width` wide in `style`.
 pub(crate) fn line_rows(
     document: &Document,
     row: &Row,
@@ -131,8 +128,7 @@ pub(crate) fn line_rows(
     wrapped.rows.count()
 }
 
-/// Asks `document` for the colors of the `shown` rows, and of the rows `around` them when any of
-/// those are missing.
+/// Asks for the rows `around` too when any of those are missing.
 pub(crate) fn request_colors(
     document: &Entity<Document>,
     viewport: &SyntaxViewport,

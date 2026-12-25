@@ -44,7 +44,6 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    /// Where the setting with `key` is on the page.
     pub fn position(&self, key: &str) -> Option<usize> {
         self.settings
             .iter()

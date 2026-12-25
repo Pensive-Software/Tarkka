@@ -7,11 +7,13 @@ use gpui::{
     Animation, AnyElement, App, ElementId, SharedString, Window, div, ease_out_quint, prelude::*,
     relative,
 };
-use theme::{ActiveTheme, HAIRLINE, dp};
+use theme::{ActiveTheme, HAIRLINE, Typeset, dp};
 
 use crate::{
     Animate, Answer, AnswerButtons, ConflictEdge, DiffRow, LineKind, SideName,
-    conflict_row::answer_bar,
+    conflict_row::{answer_bar, current_mark},
+    fade_cut,
+    transition::transition,
 };
 
 /// Which of the side panes something is in.
@@ -30,9 +32,13 @@ pub struct PaneHeads {
     ours: SharedString,
     file: SharedString,
     theirs: SharedString,
+    note: Option<(ElementId, SharedString, bool)>,
 }
 
 impl PaneHeads {
+    /// How long the note takes to fade in or out.
+    const FADE: Duration = Duration::from_millis(180);
+
     /// What Git calls `ours` and `theirs`, and the name of the result's `file`.
     pub fn new(
         ours: impl Into<SharedString>,
@@ -43,12 +49,50 @@ impl PaneHeads {
             ours: ours.into(),
             file: file.into(),
             theirs: theirs.into(),
+            note: None,
         }
+    }
+
+    /// A `note` at the far end of the result's name, which fades in while it's `shown`. `id` names
+    /// the animation.
+    pub fn note(
+        mut self,
+        id: impl Into<ElementId>,
+        note: impl Into<SharedString>,
+        shown: bool,
+    ) -> Self {
+        self.note = Some((id.into(), note.into(), shown));
+        self
     }
 }
 
 impl RenderOnce for PaneHeads {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let note = self.note.map(|(id, note, shown)| {
+            let change = transition(&id, shown, window, cx);
+            let opacity = |shown| if shown { 1. } else { 0. };
+            let (from, to) = (opacity(change.from), opacity(change.to));
+            let note = div()
+                .flex_none()
+                .ml_auto()
+                .pl_2()
+                .pr_3()
+                .font_family(cx.theme().fonts.ui.clone())
+                .typeset(cx.density().small)
+                .text_color(cx.theme().colors.text_faint)
+                .debug_selector(|| format!("pane-note:{note}"))
+                .child(note);
+            match change.moved() {
+                true => note
+                    .animate(
+                        change.animation_id(&id, "fade"),
+                        Animation::new(Self::FADE).with_easing(ease_out_quint()),
+                        move |note, delta| note.opacity(from + (to - from) * delta),
+                    )
+                    .into_any_element(),
+                false => note.opacity(to).into_any_element(),
+            }
+        });
         let colors = &cx.theme().colors;
         let result = SideName::new("Result", self.file).color(|colors| colors.text_strong);
         let head = |name: SideName| {
@@ -60,7 +104,16 @@ impl RenderOnce for PaneHeads {
                 .pl_3()
                 .overflow_hidden()
                 .border_color(colors.border_subtle)
-                .child(name)
+                .child(
+                    div().flex().min_w_0().overflow_hidden().child(
+                        div()
+                            .relative()
+                            .flex()
+                            .flex_none()
+                            .child(name)
+                            .child(fade_cut(|colors| colors.surface_app, cx)),
+                    ),
+                )
         };
         div()
             .flex()
@@ -71,7 +124,7 @@ impl RenderOnce for PaneHeads {
             .border_b_1()
             .border_color(colors.border_subtle)
             .child(head(SideName::new("Ours", self.ours)))
-            .child(head(result).border_l_1())
+            .child(head(result).border_l_1().children(note))
             .child(head(SideName::new("Theirs", self.theirs)).border_l_1())
     }
 }
@@ -93,6 +146,7 @@ pub struct PaneRow {
     bottom: [Option<ConflictEdge>; 3],
     crossing: Option<Crossing>,
     awaits: bool,
+    current: bool,
 }
 
 impl PaneRow {
@@ -110,6 +164,7 @@ impl PaneRow {
             bottom: [None, None, None],
             crossing: None,
             awaits: false,
+            current: false,
         }
     }
 
@@ -140,6 +195,12 @@ impl PaneRow {
             up,
             line: line.into_any_element(),
         });
+        self
+    }
+
+    /// Marks the row as part of the conflict a step went to.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
         self
     }
 
@@ -207,6 +268,9 @@ impl RenderOnce for PaneRow {
             .flex()
             .w_full()
             .children(panes)
+            .when(self.current, |row| {
+                row.child(current_mark(cx).absolute().top_0().left_0())
+            })
             .children(crossing)
     }
 }
@@ -218,6 +282,7 @@ pub struct AnswerBar {
     pane: Pane,
     answer: Option<Answer>,
     buttons: AnswerButtons,
+    note: Option<SharedString>,
 }
 
 impl AnswerBar {
@@ -226,39 +291,58 @@ impl AnswerBar {
             pane,
             answer,
             buttons: buttons.answer(answer).mirrored(pane == Pane::Ours),
+            note: None,
         }
+    }
+
+    /// What the side did, on the far side of the buttons from the result.
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
+        self
     }
 }
 
 impl RenderOnce for AnswerBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        answer_bar(self.answer, cx)
-            .px(dp(6.))
-            .when(self.pane == Pane::Ours, |bar| bar.justify_end())
-            .child(self.buttons)
+        let bar = answer_bar(self.answer, cx).px(dp(6.));
+        match self.pane {
+            Pane::Ours => bar.justify_end().children(self.note).child(self.buttons),
+            Pane::Theirs => bar.child(self.buttons).children(self.note),
+        }
     }
 }
 
-/// The bar over what a conflict leaves in the result, which says what went in.
+/// The bar over what a conflict leaves in the result.
 #[derive(IntoElement)]
 pub struct ResultBar {
     outcome: Option<Answer>,
-    taken: SharedString,
+    note: Option<SharedString>,
 }
 
 impl ResultBar {
     /// `outcome` is dismissed when neither side went in, and None until the conflict is settled.
-    pub fn new(outcome: Option<Answer>, taken: impl Into<SharedString>) -> Self {
+    pub fn new(outcome: Option<Answer>) -> Self {
         Self {
             outcome,
-            taken: taken.into(),
+            note: None,
         }
+    }
+
+    /// What the result can't show by its lines, such as that there's no file.
+    pub fn note(mut self, note: Option<impl Into<SharedString>>) -> Self {
+        self.note = note.map(Into::into);
+        self
     }
 }
 
 impl RenderOnce for ResultBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        answer_bar(self.outcome, cx).px_3().child(self.taken)
+        let note = self.note.map(|note| {
+            div()
+                .debug_selector(|| format!("result-note:{note}"))
+                .child(note)
+        });
+        answer_bar(self.outcome, cx).px_3().children(note)
     }
 }
 

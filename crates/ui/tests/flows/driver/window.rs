@@ -31,6 +31,8 @@ pub enum Area {
     Editor,
     Terminal,
     Menu,
+    /// The conflict screen, whether or not its result has the keyboard.
+    ConflictScreen,
     #[cfg(feature = "mocks")]
     MockBrowser,
 }
@@ -45,6 +47,7 @@ impl Area {
             Area::Editor => "Editor",
             Area::Terminal => "Terminal",
             Area::Menu => "Menu",
+            Area::ConflictScreen => "ConflictScreen",
             #[cfg(feature = "mocks")]
             Area::MockBrowser => "MockBrowser",
         }
@@ -56,7 +59,6 @@ impl Window {
         Self { cx, waits }
     }
 
-    /// Presses `key` once.
     pub fn press(&mut self, key: Key) {
         let main = if cfg!(target_os = "macos") {
             "cmd-"
@@ -76,7 +78,6 @@ impl Window {
         self.press(Key::Confirm);
     }
 
-    /// Types `text` into whatever has the keyboard focus.
     pub fn type_text(&mut self, text: &str) {
         for character in text.split("").filter(|it| !it.is_empty()) {
             self.send_keystroke(character);
@@ -134,13 +135,11 @@ impl Window {
         self.click_at(at);
     }
 
-    /// Clicks at `x`, `y` in window pixels, such as on an empty part of the window.
     pub fn click_at_pixels(&mut self, x: f32, y: f32) {
         let at = point(px(x), px(y));
         self.click_at(at);
     }
 
-    /// Clicks the middle of what's drawn as `selector` with the right button.
     pub fn right_click(&mut self, selector: &str) {
         let at = self.bounds(selector).center();
         self.press_at(at, MouseButton::Right);
@@ -152,7 +151,6 @@ impl Window {
         self.click(&format!("menu-item:{item}"));
     }
 
-    /// Rests the pointer on the middle of what's drawn as `selector`.
     pub fn hover(&mut self, selector: &str) {
         let at = self.bounds(selector).center();
         self.move_to(at, None);
@@ -222,7 +220,6 @@ impl Window {
         self.click("rail:Changes");
     }
 
-    /// Clicks `selector` twice, quickly enough to be a double-click.
     pub fn double_click(&mut self, selector: &str) {
         let at = self.bounds(selector).center();
         self.move_to(at, None);
@@ -243,13 +240,11 @@ impl Window {
         }
     }
 
-    /// Clicks `selector` with the middle button.
     pub fn middle_click(&mut self, selector: &str) {
         let at = self.bounds(selector).center();
         self.press_at(at, MouseButton::Middle);
     }
 
-    /// Drags `selector` to `to` and lets go there.
     pub fn drag(&mut self, selector: &str, to: Point<Pixels>) {
         self.pick_up(selector);
         self.drop_at(to);
@@ -315,12 +310,10 @@ impl Window {
         }));
     }
 
-    /// The text on the clipboard.
     pub fn clipboard(&mut self) -> Option<String> {
         self.cx.read_from_clipboard().and_then(|item| item.text())
     }
 
-    /// Makes the window `width` by `height` window pixels.
     pub fn resize(&mut self, width: f32, height: f32) {
         let size = gpui::size(px(width), px(height));
         self.cx.simulate_resize(size);
@@ -386,12 +379,10 @@ impl Window {
         self.cx.run_until_parked();
     }
 
-    /// Whether the window asked the system for a folder to open.
     pub fn asked_for_a_folder(&mut self) -> bool {
         self.cx.did_prompt_for_paths()
     }
 
-    /// Answers the system's folder picker with `folder`.
     pub fn pick_folder(&mut self, folder: &str) {
         let folder = PathBuf::from(folder);
         self.cx
@@ -399,7 +390,6 @@ impl Window {
         self.settle();
     }
 
-    /// The name of the theme the window draws with.
     pub fn theme(&mut self) -> String {
         self.cx.update(|window, _| window.refresh());
         self.cx.run_until_parked();

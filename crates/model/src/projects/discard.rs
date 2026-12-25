@@ -271,7 +271,6 @@ impl Projects {
         });
     }
 
-    /// Takes the discard whose stash is at `sha` out of `worktree`'s, which its views show.
     fn take_discarded(&mut self, worktree: &Path, sha: &str, cx: &mut App) -> Option<Discarded> {
         self.update_worktree(worktree, cx, |state, cx| {
             let taken = state.take_discarded(sha);

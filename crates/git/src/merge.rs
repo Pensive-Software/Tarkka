@@ -1,11 +1,15 @@
 //! Merges a branch in, and reads or aborts a merge left to finish.
 
-use std::fs;
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+};
 
 use anyhow::Result;
 use model::{InProgress, Merged, Merging, short_sha};
 
-use crate::{command::Runner, conflicts, rebase};
+use crate::{command::Runner, conflicts, parse, rebase};
 
 /// Merges `branch` into the worktree's branch with Git's message. Stopping on conflicts leaves
 /// the merge to finish. Any other failure, such as a hook refusing the commit or a merge already
@@ -25,13 +29,11 @@ pub(crate) fn abort(cli: &Runner<'_>) -> Result<()> {
     cli.git(&["merge", "--abort"]).map(drop)
 }
 
-/// What Git stopped partway through in the worktree, if anything.
 pub(crate) fn in_progress(cli: &Runner<'_>) -> Option<InProgress> {
     let merging = merging(cli).map(InProgress::Merge);
     merging.or_else(|| rebase::rebasing(cli).map(InProgress::Rebase))
 }
 
-/// The merge left to finish in the worktree, if any, named as Git's message for it names it.
 fn merging(cli: &Runner<'_>) -> Option<Merging> {
     let head = text(
         &cli.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
@@ -44,7 +46,45 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
     Some(Merging {
         from: from.into(),
         message: message.into(),
+        conflicted: conflicts::files(cli).unwrap_or_default(),
     })
+}
+
+/// The files that what's `in_progress` brought in without a conflict, by the paths they have here:
+/// what the branch being merged changed since the two split, or the commit a rebase stopped on
+/// changed, and HEAD hasn't changed the same way.
+///
+/// `git merge-tree` would say the same, but it writes the merge into the repository each time and
+/// runs the merge drivers its config names.
+pub(crate) fn brought_in(cli: &Runner<'_>, in_progress: &InProgress) -> Result<HashSet<PathBuf>> {
+    let conflicted = in_progress.conflicted();
+    let (split, theirs) = match in_progress {
+        InProgress::Merge(_) => {
+            let split = cli.git(&["merge-base", "HEAD", "MERGE_HEAD"])?;
+            (text(&split), "MERGE_HEAD")
+        }
+        // It stopped to have the commit edited, or was refused it, so what's staged is the user's.
+        InProgress::Rebase(_) if conflicted.is_empty() => return Ok(HashSet::new()),
+        InProgress::Rebase(_) => ("REBASE_HEAD^".to_owned(), "REBASE_HEAD"),
+    };
+    let since = |commit| -> Result<Vec<parse::Difference>> {
+        let args = [parse::DIFFERENCES, &[&split, commit, "--"]].concat();
+        Ok(parse::differences(&cli.git(&args)?))
+    };
+    let ours = since("HEAD")?;
+    let moved: HashMap<_, _> = (ours.iter())
+        .filter_map(|it| Some((it.renamed_from.as_ref()?, &it.path)))
+        .collect();
+    let ours: HashSet<_> = ours.iter().map(|it| (&it.path, &it.id)).collect();
+    let theirs = since(theirs)?;
+    let theirs = theirs.iter().map(|it| {
+        let path = *moved.get(&it.path).unwrap_or(&&it.path);
+        (path, &it.id)
+    });
+    Ok(theirs
+        .filter(|it| !ours.contains(it) && !conflicted.contains(it.0))
+        .map(|(path, _)| path.clone())
+        .collect())
 }
 
 /// The message in a file Git `wrote` it to for a commit left to make, without the comment lines

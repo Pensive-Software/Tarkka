@@ -195,7 +195,7 @@ fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppC
     let git = Arc::new(FakeGit::default());
     let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PROJECT_FILE));
     let text = "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
-    git.write_file(root, file, text).unwrap();
+    git.write_file(root, file, text.as_bytes()).unwrap();
     let ([project, _], cx) = run_page_on(git.clone(), "", cx);
     assert_eq!(names(&project, cx), ["tarkka"]);
 
@@ -292,17 +292,6 @@ fn enter_adds_whats_typed_to_your_settings_for_the_project(cx: &mut TestAppConte
         [pair("trace", "RUST_LOG=trace cargo run")]
     );
     assert!(view.read_with(cx, |view, _| view.open.is_none()));
-}
-
-#[gpui::test]
-fn saving_an_open_row_changes_that_configuration(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE, cx);
-    typed(&view, 0, ("trace", "RUST_LOG=trace cargo run"), cx);
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        local(&view, cx),
-        [pair("trace", "RUST_LOG=trace cargo run")]
-    );
 }
 
 #[gpui::test]

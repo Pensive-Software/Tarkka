@@ -8,7 +8,6 @@ use model::WorktreeFiles;
 
 use crate::command::Runner;
 
-/// Tracked files, and untracked ones `.gitignore` doesn't leave out.
 const LISTED: &[&str] = &[
     "ls-files",
     "-z",
@@ -45,7 +44,6 @@ pub(crate) fn files(cli: &Runner<'_>) -> Result<WorktreeFiles> {
     })
 }
 
-/// The NUL-separated paths `git ls-files -z` prints.
 fn entries(output: &[u8]) -> impl Iterator<Item = String> + '_ {
     output
         .split(|&byte| byte == 0)

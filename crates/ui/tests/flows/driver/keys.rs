@@ -37,6 +37,8 @@ pub enum Key {
     DeleteRow,
     /// In a text field, selects all of it.
     SelectAll,
+    /// In an editor, takes back the last edit. On the conflict screen, the last answer.
+    Undo,
     /// In a project, commits what's staged with the message typed.
     Commit,
     /// In a project, copies the path of the file the pointer rests on.
@@ -47,8 +49,10 @@ pub enum Key {
     NextConflict,
     /// In the editor, the conflict before, in this file or the conflicted one before.
     PreviousConflict,
-    /// On a page of changes, the next change to read.
+    /// On a page of changes, the next change to read. On the conflict screen, the next conflict.
     StepForward,
+    /// On the conflict screen, the conflict before.
+    StepBack,
     /// The mock browser, from anywhere, and back to it from a mock.
     #[cfg(feature = "mocks")]
     ViewMocks,
@@ -87,11 +91,13 @@ impl Key {
             Key::ConfirmSecondary => "secondary-enter",
             Key::DeleteRow => "shift-delete",
             Key::SelectAll => "secondary-a",
+            Key::Undo => "secondary-z",
             Key::Commit => "secondary-enter",
             Key::CopyPath => "secondary-shift-c",
             Key::NewFile => "secondary-n",
             Key::NextConflict => "f7",
             Key::StepForward => "space",
+            Key::StepBack => "shift-space",
             Key::PreviousConflict => "shift-f7",
             #[cfg(feature = "mocks")]
             Key::ViewMocks => "secondary-shift-m",

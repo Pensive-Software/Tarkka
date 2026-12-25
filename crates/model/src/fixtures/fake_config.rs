@@ -34,7 +34,6 @@ impl FakeConfig {
         self.write_project(name, text).unwrap();
     }
 
-    /// `trusted.toml` as it is now.
     pub fn trusted(&self) -> String {
         self.trusted.lock().unwrap().clone()
     }
@@ -44,7 +43,6 @@ impl FakeConfig {
         *self.trusted.lock().unwrap() = text.into();
     }
 
-    /// `settings.toml` as it is now.
     pub fn settings(&self) -> String {
         self.settings.lock().unwrap().clone()
     }

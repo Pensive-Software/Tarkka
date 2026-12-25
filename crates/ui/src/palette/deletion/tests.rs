@@ -4,7 +4,6 @@ use super::*;
 
 const ROOT: &str = "~/code/harbor";
 
-/// What the trash deletes on a row of harbor's list, in the window on its main worktree.
 fn deletion(projects: &Projects, action: Action) -> Option<Deletion> {
     Deletion::of(projects, Some((HARBOR, Path::new(ROOT))), &action)
 }

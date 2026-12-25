@@ -10,7 +10,6 @@ use crate::{
     text_editing::TextEditing as _,
 };
 
-/// A window on the tarkka sample's view, with the fake Git it reads.
 async fn project_window(cx: &mut TestAppContext) -> ProjectWindow<'_> {
     crate::test_support::project_window_on(FakeGit::default(), TARKKA_ROOT, cx).await
 }

@@ -11,7 +11,6 @@ pub struct Text {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
-    /// The bytes it covers.
     pub range: Range<usize>,
     pub style: Style,
     pub link: Option<Link>,
@@ -70,7 +69,25 @@ impl Text {
         }));
     }
 
-    /// The same, without the space around it.
+    /// The same, all of it strong.
+    pub(crate) fn strengthened(self) -> Self {
+        let strong = |style| Style {
+            strong: true,
+            ..style
+        };
+        let mut all = Self::default();
+        let mut at = 0;
+        for span in &self.spans {
+            let plain = &self.text[at..span.range.start];
+            all.push(plain, strong(Style::default()), None);
+            let text = &self.text[span.range.clone()];
+            all.push(text, strong(span.style), span.link.as_ref());
+            at = span.range.end;
+        }
+        all.push(&self.text[at..], strong(Style::default()), None);
+        all
+    }
+
     pub(crate) fn trimmed(self) -> Self {
         let start = self.text.len() - self.text.trim_start().len();
         let end = start + self.text.trim().len();

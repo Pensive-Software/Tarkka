@@ -27,9 +27,9 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileVersions, GitBackend, Head,
-    Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored,
-    Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
+    Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileVersions,
+    GitBackend, Head, Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository,
+    Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 pub use crate::find::Git;
@@ -39,8 +39,7 @@ const PROJECT_ID: &str = "tarkka.project";
 /// The key in a repository's Git config that holds the key Tarkka trusts it by.
 const TRUST_KEY: &str = "tarkka.trust";
 
-/// What tells the repository at `root` apart. Each part Git can't give is left out: a missing id,
-/// no commits yet, or no remotes.
+/// Each part Git can't give is left out: a missing id, no commits yet, or no remotes.
 fn identity(git: &Runner<'_>) -> Identity {
     let text = |args: &[&str]| {
         git.git(args)
@@ -71,7 +70,6 @@ fn identity(git: &Runner<'_>) -> Identity {
     }
 }
 
-/// The value the repository's own Git config gives `key`, unless it's unset or empty.
 fn local_config(git: &Runner<'_>, key: &str) -> Option<String> {
     let value = git.git(&["config", "--local", "--get", key]).ok()?;
     let value = String::from_utf8_lossy(&value).trim().to_string();
@@ -156,6 +154,24 @@ impl GitBackend for GitCli {
         conflicts::sides(&self.at(worktree, trust)?, path)
     }
 
+    fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        conflicts::reopen(&self.writing(worktree, trust)?, path)
+    }
+
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        conflicts::restart(&self.writing(worktree, trust)?, path)
+    }
+
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()> {
+        conflicts::take(&self.writing(worktree, trust)?, path, side)
+    }
+
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         files::files(&self.at(worktree, trust)?)
     }
@@ -164,8 +180,8 @@ impl GitBackend for GitCli {
         versions::read_file(worktree, path)
     }
 
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
-        disk::replace_file(&worktree.join(path), text)
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
+        disk::replace_file(&worktree.join(path), contents)
     }
 
     fn create_file(&self, worktree: &Path, path: &Path) -> Result<()> {

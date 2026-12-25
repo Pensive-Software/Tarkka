@@ -15,8 +15,7 @@ use image::RgbaImage;
 /// How many frames a view gets to settle, for one that asks for the next in every frame.
 const MOST_FRAMES: usize = 10;
 
-/// Opens a window of `size` on the headless renderer and captures it at twice its size. Panics in a
-/// `#[test]`.
+/// Captures the window at twice its size. Panics in a `#[test]`.
 pub(crate) fn render_headless<V: Render>(
     size: Size<Pixels>,
     build_root: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
@@ -62,13 +61,13 @@ fn refuse_test_thread() {
     let test = thread.name().filter(|name| *name != "main");
     assert!(
         test.is_none(),
-        "{} renders in a #[test], which can't work on macOS. Move it to a test binary that runs on \
-         the main thread, such as crates/components/tests/render",
+        "{} renders in a #[test], which can't work on macOS. Make it a mock, and render it with \
+         `cargo mocks`",
         test.unwrap_or_default()
     );
 }
 
-/// Holds a mock's view so the window has a concrete root type.
+/// Gives the window a concrete root type.
 pub(crate) struct Frame(pub AnyView);
 
 impl Render for Frame {

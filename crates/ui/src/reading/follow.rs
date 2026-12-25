@@ -17,7 +17,7 @@ use super::{
     texts::Moves,
 };
 
-/// Where each file that was on the page went.
+/// Where each file that was on the page went, and its lines.
 pub(super) struct Followed {
     /// Its place now, by the one it had, or `None` once it's gone.
     places: Vec<Option<usize>>,
@@ -30,12 +30,12 @@ impl Followed {
         self.places[file]
     }
 
-    /// Where `file`'s lines went, by its place now, if they changed.
+    /// `file` is its place now. `None` when its lines didn't change.
     pub fn moves(&self, file: usize) -> Option<&Moves> {
         self.moves.get(&file)
     }
 
-    /// `pick` on the lines that now show closest to its own, unless its file has none.
+    /// Moves `pick` to the lines that now show closest to its own. `None` when its file has none.
     pub fn pick(&self, pick: Pick, files: &[PageFile], cx: &App) -> Option<Pick> {
         let file = self.place(pick.file)?;
         let near = |line| match self.moves(file) {
@@ -61,8 +61,8 @@ struct Spot {
 }
 
 impl ReadingView {
-    /// Takes `files` in place of the ones on the page. One with the path of a file that's there, or
-    /// that Git says was renamed from it, is that file.
+    /// Replaces the files on the page. One with the path of a file that's there, or that Git says
+    /// was renamed from it, counts as that file.
     pub fn set_files(&mut self, mut files: Vec<ReadFile>, cx: &mut Context<Self>) {
         if !self.listed_beside {
             outline::sort(&mut files, |file| &file.change.path);
@@ -71,13 +71,13 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Has the next frame follow the documents, all at once however many change before it.
+    /// The next frame follows the documents all at once, however many change before it.
     pub(super) fn document_changed(&mut self, _: Entity<Document>, cx: &mut Context<Self>) {
         self.following = true;
         cx.notify();
     }
 
-    /// Follows the documents that changed since the page was laid out.
+    /// Does nothing when no document changed since the page was laid out.
     pub(super) fn follow_documents(&mut self, cx: &mut Context<Self>) {
         if self.following {
             self.follow(self.read_files(), cx);
@@ -155,7 +155,7 @@ impl ReadingView {
         }
     }
 
-    /// Puts `files` on the page, each keeping what's known of the one it was.
+    /// Each file keeps what's known of the one it was.
     fn take_files(&mut self, files: Vec<ReadFile>, cx: &mut Context<Self>) -> Followed {
         let was = std::mem::take(&mut self.files);
         let mut followed = Followed {
@@ -185,7 +185,7 @@ impl ReadingView {
         followed
     }
 
-    /// The row at the top of the page, and how far past it the page is.
+    /// Returns how far past that row the page is too.
     pub(super) fn top(&self) -> Option<(usize, Pixels)> {
         let measured = self.measured.is_some() && self.geometry.rows() > 0;
         self.held.or_else(|| {
@@ -203,8 +203,7 @@ impl ReadingView {
         })
     }
 
-    /// The row that shows what's closest to `spot` now, or the next file still there once its own
-    /// is gone.
+    /// Finds what's closest to `spot` now, or the next file still there once its own is gone.
     fn row_of_spot(&self, spot: &Spot, followed: &Followed, cx: &App) -> Option<usize> {
         let Some(file) = followed.place(spot.file) else {
             let next = followed.places[spot.file..].iter().flatten().next();
@@ -222,7 +221,7 @@ impl ReadingView {
         Some(moved.unwrap_or_else(|| (rows.start + spot.under).min(rows.end - 1)))
     }
 
-    /// The change `spot` is in or just before.
+    /// Counts a change just after `spot` too.
     fn change_of_spot(&self, spot: Option<Spot>, followed: &Followed, cx: &App) -> usize {
         let Some(row) = spot.and_then(|spot| self.row_of_spot(&spot, followed, cx)) else {
             return 0;
@@ -233,7 +232,7 @@ impl ReadingView {
         (changes.start + before).min(changes.end.saturating_sub(1))
     }
 
-    /// The code from the first to the last of `lines`, as the page shows it.
+    /// Reads the code as the page shows it.
     pub(super) fn code(&self, file: usize, (from, to): (DiffLine, DiffLine)) -> Option<Code> {
         let rows = self.pick_rows(Pick { file, from, to })?;
         let texts = self.files[file].texts.as_ref()?;
@@ -245,7 +244,7 @@ impl ReadingView {
         })
     }
 
-    /// Has every comment go where its file and its lines went.
+    /// Moves dropped comments and the one being written too.
     fn follow_comments(&mut self, followed: &Followed, cx: &App) {
         let dropped = self.dropped.comments_mut();
         let comments = self.comments.iter_mut().chain(dropped);
@@ -268,8 +267,8 @@ impl ReadingView {
         }
     }
 
-    /// Takes the comments you haven't sent off lines that no longer show, now that the page is laid
-    /// out, and notes the code the others are on.
+    /// Takes the comments you haven't sent off lines that no longer show, and notes the code the
+    /// others are on. Call it once the page is laid out.
     fn judge_comments(&mut self, followed: &Followed, cx: &App) {
         let placed: Vec<_> = (self.comments.unsent())
             .filter_map(|comment| Some((comment.id, comment.file?, comment.lines()?)))

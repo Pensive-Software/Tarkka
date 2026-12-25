@@ -1,10 +1,10 @@
-//! Draws the editor: its rows, the folds between them, each conflict's labels, and the text it
-//! scrolls.
+//! Draws the editor's rows and the text it scrolls.
 
 use std::ops::Range;
 
 use components::{
-    ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, FoldRow, LineKind, PaneGap, SideLabel,
+    ClosedPanes, ConflictEdge, ConflictEnd, CurrentRow, DiffRow, FoldRow, LineKind, PaneGap,
+    Picked, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -20,6 +20,7 @@ use super::{
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
+    pane_view::nth_side,
     read_only::Look,
     rows::{Mode, Row, STEP},
     side_lines::SideLine,
@@ -27,7 +28,6 @@ use super::{
 };
 use crate::text_editing::{self, movement};
 
-/// How a line's text is drawn.
 #[derive(Default)]
 struct TextStyle {
     /// Faint, without colors.
@@ -51,10 +51,23 @@ impl Editor {
             return ClosedPanes::measured_row(cells).into_any_element();
         }
         let center = self.render_center(index, this, window, cx);
-        self.beside_sides(index, center, this, window, cx)
+        if self.shows_panes() {
+            return self.beside_sides(index, center, this, window, cx);
+        }
+        let conflict = self.rows.get(index).and_then(|row| match row {
+            Row::Sided { conflict, .. }
+            | Row::SideLabel { conflict, .. }
+            | Row::ConflictEnd { conflict, .. } => Some(*conflict),
+            Row::Line { line, .. } => self.conflicts.result_with(*line),
+            _ => None,
+        });
+        match conflict.is_some() && conflict == self.conflicts.current() {
+            true => CurrentRow::new(center).into_any_element(),
+            false => center,
+        }
     }
 
-    /// The `index`th row by itself, which the three panes put the sides beside.
+    /// The three panes put the sides beside this.
     pub(super) fn render_center(
         &self,
         index: usize,
@@ -108,7 +121,8 @@ impl Editor {
             };
         // A line of the text, which the cursor can sit on.
         let text_line = |line: usize, kind, style: TextStyle| {
-            let (start, text) = movement::line(document.text(), line);
+            let (start, text) = self.shown_line(document.text(), line);
+            let number = self.conflicts.blank_on(line).is_none().then_some(line + 1);
             let end = start + text.len();
             let selected = &self.selection.range;
             let selection = (selected.start <= end
@@ -140,8 +154,10 @@ impl Editor {
                 scroll_x: self.scroll_x,
                 wrap: self.wrap_indent(),
             };
-            let row = DiffRow::new(kind, Some(line + 1), element)
+            let stepped_to = self.conflicts.current_stray() == Some(line);
+            let row = DiffRow::new(kind, number, element)
                 .caret(cursor.is_some())
+                .picked(stepped_to.then_some(Picked::Next))
                 .narrow(panes)
                 .marks(self.marks_rows());
             let Some((x, row_below, card)) = self.hover_card(line, cx) else {
@@ -182,6 +198,14 @@ impl Editor {
                 .into_any_element()
         };
         match row.clone() {
+            Row::Line { line, .. } if self.conflicts.is_stray(line) => {
+                let len = movement::line(document.text(), line).1.len();
+                let style = TextStyle {
+                    foregrounds: Some(vec![(0..len, colors.diff_modified)]),
+                    ..TextStyle::default()
+                };
+                text_line(line, LineKind::Marker, style)
+            }
             Row::Line { line, added, pair } => {
                 let kind = if added && marks {
                     LineKind::Added
@@ -226,12 +250,15 @@ impl Editor {
                     _ => {
                         let look = Look::of(dimmed);
                         let content = self.conflict_line(held, shown, side, look, window, cx);
-                        let row = DiffRow::new(kind, None, div().children(content));
+                        // A file one side deleted has only its own lines to number.
+                        let number = self.conflicts.whole().and(shown.of(side, side));
+                        let number = number.map(|line| line + 1);
+                        let row = DiffRow::new(kind, number, div().children(content));
                         read_only(row.marks(self.marks_rows()))
                     }
                 }
             }
-            Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
+            Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this, cx),
             Row::ConflictEnd { conflict, side } => {
                 let id = ElementId::Name(format!("edge-{conflict}-end").into());
                 let answer = self.conflicts.answer(conflict, side);
@@ -270,13 +297,13 @@ impl Editor {
         }
     }
 
-    /// Whose side of a conflict the lines under it are and what Git calls it, then the buttons
-    /// that answer for it, or the answer it has. The base both sides started from has neither.
+    /// The base both sides started from has no buttons and no answer.
     fn render_side_label(
         &self,
         index: usize,
         side: ConflictSide,
         this: &WeakEntity<Self>,
+        cx: &App,
     ) -> AnyElement {
         let Some(framed) = self.conflicts.framed().get(index) else {
             return div().into_any_element();
@@ -288,14 +315,26 @@ impl Editor {
         };
         let id = ElementId::Name(format!("edge-{index}-{name}").into());
         let edge = ConflictEdge::new(id, self.conflicts.answer(index, side));
-        let label = SideLabel::new(name, framed.conflict.label(side).to_owned(), edge);
-        read_only(match side {
+        let called = match side {
+            ConflictSide::Ours | ConflictSide::Theirs if self.on_conflict_screen => {
+                self.panes.called()[nth_side(side)].clone()
+            }
+            _ => framed.conflict.label(side).to_owned(),
+        };
+        let label = SideLabel::new(name, called, edge);
+        let label = match side {
             ConflictSide::Base => label.muted(true),
-            _ => label.trailing(self.answer_buttons(index, side, this)),
-        })
+            _ => label.trailing(self.answer_buttons(index, side, this, cx)),
+        };
+        let whole = self.conflicts.whole();
+        let deleted = whole.is_some_and(|whole| whole.deleted() == side);
+        read_only(
+            div()
+                .child(label)
+                .children(deleted.then(|| self.render_deleting(cx))),
+        )
     }
 
-    /// The band over hidden lines, whose buttons show them.
     fn render_fold(
         &self,
         lines: Range<usize>,
@@ -320,7 +359,7 @@ impl Editor {
     }
 }
 
-/// A `row` that a click doesn't place the cursor on.
+/// A click on the row doesn't place the cursor there.
 pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
     div()
         .cursor(CursorStyle::Arrow)
@@ -329,8 +368,8 @@ pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// Wavy underlines under the problems on a line, as disjoint ranges of its text. Where problems
-/// overlap, the most severe shows. A hint's isn't drawn: it's in the hover card.
+/// Gives disjoint ranges of the line's text. Where problems overlap, the most severe shows. A
+/// hint's isn't drawn, since it's in the hover card.
 fn problems(
     diagnostics: &[Diagnostic],
     start: usize,
@@ -407,7 +446,6 @@ fn problems(
         .collect()
 }
 
-/// The viewport's inlay hints on a line, as text anchored where each goes.
 pub(super) fn hints(
     document: &Document,
     viewport: &SyntaxViewport,
@@ -441,10 +479,10 @@ pub(super) fn hints(
 }
 
 impl Render for Editor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_wrap(cx);
         self.follow_empty_result(cx);
-        let heads = self.render_pane_heads(cx);
+        let heads = self.render_pane_heads(window, cx);
         // Lines record where they're painted this frame.
         self.layouts.borrow_mut().clear();
         let theme = cx.theme();
@@ -522,7 +560,8 @@ impl Render for Editor {
                             };
                             editor.read(cx).render_row(index, &rows, window, cx)
                         })
-                        .size_full(),
+                        .size_full()
+                        .pb(self.room_below),
                     )
                     .children(closed_panes),
             )

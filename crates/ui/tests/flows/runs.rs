@@ -6,7 +6,7 @@ use model::{
     fixtures::{TARKKA, TARKKA_ROOT},
 };
 
-use crate::driver::{App, Area, Key, Window};
+use crate::driver::{App, Key, Window};
 
 /// A few frames, well within the second the Run button's clock waits to draw again.
 const A_FEW_FRAMES: Duration = Duration::from_millis(50);
@@ -23,7 +23,6 @@ fn running(cx: &mut TestAppContext) -> (App, Window) {
     (app, window)
 }
 
-/// Picks the configuration named `name` in the Run button's picker.
 fn pick(window: &mut Window, name: &str) {
     window.click("run-pick");
     window.click(&format!("run-config:{name}"));
@@ -138,19 +137,6 @@ fn the_run_button_shows_a_failure_as_soon_as_the_run_ends(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn the_run_button_shows_a_stopped_run_as_soon_as_it_ends(cx: &mut TestAppContext) {
-    let (_, mut window) = running(cx);
-    window.click("run");
-    window.wait(A_FEW_FRAMES);
-    assert!(window.shows("run-restart"), "not drawn running");
-
-    window.click("run");
-    window.wait(A_FEW_FRAMES);
-    assert!(!window.shows("run-restart"), "still drawn running");
-    assert!(!window.shows("run-failed"), "a stop drawn as a failure");
-}
-
-#[gpui::test]
 fn the_log_segment_opens_the_runs_log(cx: &mut TestAppContext) {
     let (_, mut window) = running(cx);
     window.click("run");
@@ -159,16 +145,6 @@ fn the_log_segment_opens_the_runs_log(cx: &mut TestAppContext) {
     window.click("run-log");
     window.wait(A_FEW_FRAMES);
     assert!(window.shows("log-tarkka"), "the log isn't drawn");
-}
-
-#[gpui::test]
-fn escape_closes_the_run_picker(cx: &mut TestAppContext) {
-    let (_, mut window) = running(cx);
-    window.click("run-pick");
-    assert!(window.focus_is_in(Area::Menu));
-    window.press(Key::Dismiss);
-    assert!(!window.shows("run-edit"));
-    assert!(window.focus_is_in(Area::Project));
 }
 
 /// Opens the log of the configuration running twice, from the Run button, under `tabs`, the

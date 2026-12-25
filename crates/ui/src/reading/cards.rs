@@ -16,10 +16,10 @@ use super::{
 };
 use crate::{view_callback, view_callback_with, written::Replaced};
 
-/// How tall each comment's card is, which only drawing it tells.
+/// Only drawing a card tells how tall it is.
 #[derive(Default)]
 pub(super) struct CardHeights {
-    /// What they follow from.
+    /// What the known heights were measured from.
     measured: Option<Measured>,
     known: HashMap<CommentId, Pixels>,
 }
@@ -36,7 +36,6 @@ impl CardHeights {
 }
 
 impl ReadingView {
-    /// Opens or closes a comment in the code.
     pub(super) fn toggle_thread(&mut self, id: CommentId, cx: &mut Context<Self>) {
         if let Some(comment) = self.comments.get_mut(id) {
             comment.open = !comment.open;
@@ -45,7 +44,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Opens or closes a part of one of a thread's comments.
     pub(super) fn turn_part(&mut self, id: CommentId, part: (usize, Part), cx: &mut Context<Self>) {
         if let Some(comment) = self.comments.get_mut(id) {
             comment.turn(part);
@@ -54,8 +52,8 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Works out how tall the cards are that haven't been measured as they are now, and has the
-    /// page measured with them. Only for while the page draws.
+    /// Skips cards that were measured as they are now, and has the page measured with the rest.
+    /// Only for while the page draws.
     pub(super) fn measure_cards(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(measured) = self.measurements(window, cx) else {
             return;
@@ -79,8 +77,8 @@ impl ReadingView {
         }
     }
 
-    /// Shows what's suggested in the comments that are new, or on lines that changed, beside those
-    /// lines, and starts coloring their code.
+    /// Takes the comments that are new, or on lines that changed. Shows what they suggest beside
+    /// those lines, and starts coloring their code.
     pub(super) fn color_comments(&mut self, cx: &mut Context<Self>) {
         for id in self.comments.take_uncolored() {
             let Some(comment) = self.comments.get(id) else {
@@ -127,7 +125,7 @@ impl ReadingView {
         }
     }
 
-    /// The lines a suggestion in `comment` would replace, when its file has them all.
+    /// `None` when the file doesn't have all of the lines.
     fn replaced_by(&self, comment: &Comment, cx: &App) -> Option<Replaced> {
         let (DiffLine::New(first), DiffLine::New(last)) = comment.lines()? else {
             return None;
@@ -165,7 +163,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// A comment as a page `width` wide shows it, under its lines.
     pub(super) fn comment_card(
         &self,
         id: CommentId,

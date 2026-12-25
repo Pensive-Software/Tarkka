@@ -1,5 +1,4 @@
-//! Every changed file as one run of rows, header then code, and the changes among them that a
-//! step goes to.
+//! Every changed file as one run of rows, and the changes among them that a step goes to.
 
 use std::{collections::HashMap, ops::Range};
 
@@ -8,7 +7,6 @@ use model::DiffLine;
 
 use crate::editor;
 
-/// One row of the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PageRow {
     /// The file it's in, by its place in the list.
@@ -30,14 +28,13 @@ pub(super) enum RowKind {
     Writing,
 }
 
-/// A row that goes under a line of `file`.
 pub(super) struct Under {
     pub file: usize,
     pub line: DiffLine,
     pub kind: RowKind,
 }
 
-/// The line `row` shows, if it's one to comment on.
+/// `None` for a row that can't be commented on.
 pub(super) fn diff_line(row: &editor::Row) -> Option<DiffLine> {
     match row {
         editor::Row::Line { line, .. } => Some(DiffLine::New(*line)),
@@ -100,7 +97,7 @@ pub(super) enum NoLines {
 }
 
 impl NoLines {
-    /// Whether it has lines to read once something is done about it.
+    /// True when it has lines to read once something is done about it.
     pub fn blocks(self) -> bool {
         matches!(self, Self::Failed | Self::Conflicts(_))
     }
@@ -145,7 +142,7 @@ struct FileLines {
 }
 
 impl Lines {
-    /// The rows of files with these `bodies`, with what goes `under` their lines, in order.
+    /// Puts what goes `under` their lines in order too.
     pub fn new<'a>(
         bodies: impl IntoIterator<Item = &'a Body>,
         under: impl IntoIterator<Item = Under>,
@@ -213,12 +210,11 @@ impl Lines {
         }
     }
 
-    /// The row of `file`'s header.
     pub fn header(&self, file: usize) -> usize {
         self.files[file].header
     }
 
-    /// `file`'s rows, its header among them.
+    /// Counts its header too.
     pub fn rows_of(&self, file: usize) -> Range<usize> {
         let end = match self.files.get(file + 1) {
             Some(next) => next.header,
@@ -227,13 +223,13 @@ impl Lines {
         self.header(file)..end
     }
 
-    /// The row that shows `line` of `file`, unless a fold hides it.
+    /// `None` when a fold hides the line.
     pub fn row_of(&self, file: usize, line: DiffLine) -> Option<usize> {
         self.rows_of(file)
             .find(|&row| self.rows[row].line() == Some(line))
     }
 
-    /// `file`'s changes, among all of them.
+    /// Counts among every file's changes.
     pub fn changes_in(&self, file: usize) -> Range<usize> {
         self.files[file].changes.clone()
     }

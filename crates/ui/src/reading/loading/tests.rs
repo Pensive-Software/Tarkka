@@ -1,7 +1,10 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{App, Entity, Pixels, TestAppContext, VisualTestContext, size};
-use model::{FileStatus, fixtures::reading};
+use model::{
+    FileStatus,
+    fixtures::{self, reading},
+};
 
 use super::*;
 use crate::{
@@ -11,14 +14,16 @@ use crate::{
 
 type Told = Rc<RefCell<Vec<ReadingEvent>>>;
 
-/// A page still reading its files, with what it says.
+/// The page is still reading its files.
 fn page(
     subject: Subject,
     cx: &mut TestAppContext,
 ) -> (Entity<ReadingView>, Told, &mut VisualTestContext) {
     init(cx);
-    let (view, cx) =
-        cx.add_window_view(|_, cx| ReadingView::still_reading(subject, cx).listed_beside());
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let projects = cx.new(|_| fixtures::clean_projects());
+        ReadingView::still_reading(subject, projects, cx).listed_beside()
+    });
     cx.simulate_resize(size(px(1000.), px(800.)));
     let told = Told::default();
     cx.update(|window, cx| {
@@ -33,7 +38,7 @@ fn page(
     (view, told, cx)
 }
 
-/// Finishes reading the everyday sample as uncommitted, after `change` has had it, and lets what
+/// Finishes reading the everyday sample as uncommitted, once `change` has changed it, and lets what
 /// that starts settle.
 fn load(
     view: &Entity<ReadingView>,
@@ -67,7 +72,7 @@ fn arrive(
     });
 }
 
-/// The files it was asked to stage or unstage.
+/// The files the page asked to stage or unstage.
 fn toggled(told: &Told) -> Vec<PathBuf> {
     let told = told.borrow();
     let toggled = told.iter().filter_map(|event| match event {
@@ -110,7 +115,7 @@ fn files_keep_the_order_they_have_beside_the_page(cx: &mut TestAppContext) {
     assert_eq!(first, Some(PathBuf::from("crates/ferry/tests/holds.rs")));
 }
 
-/// It never shows its top on the way, nor glides down from there.
+/// The page never shows its top on the way, nor glides down from there.
 #[gpui::test]
 fn a_page_asked_for_a_file_while_it_reads_opens_there(cx: &mut TestAppContext) {
     let (view, told, cx) = page(Subject::Uncommitted, cx);
@@ -211,8 +216,8 @@ fn files_that_cannot_be_read_yet_are_stepped_to(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |view, _| view.current_file()), 1);
 }
 
-/// The file of the change being read, which of its changes that is, and the row at the top of the
-/// page with how far past it the page is.
+/// Returns the file of the change being read, which of its changes that is, and the row at the top
+/// of the page with how far past it the page is.
 fn place(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (usize, usize, usize, Pixels) {
     view.read_with(cx, |view, _| {
         let file = view.current_file();

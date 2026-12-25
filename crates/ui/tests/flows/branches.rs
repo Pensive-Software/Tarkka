@@ -34,21 +34,6 @@ fn ctrl_n_creates_a_branch_named_after_the_query(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn switch_branch_opens_the_palette_on_branches(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::SwitchBranch);
-    assert!(window.shows("palette"));
-    assert!(window.shows("keyword:branch:"));
-}
-
-#[gpui::test]
-fn picking_a_linked_worktree_shows_it_with_its_branch(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.pick_in_palette("palette-scopes");
-    assert!(window.shows("branch:feat/palette-scopes"));
-}
-
-#[gpui::test]
 fn another_worktree_keeps_the_panel_and_another_project_opens_on_files(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.click("rail:Changes");

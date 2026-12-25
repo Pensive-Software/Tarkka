@@ -112,7 +112,7 @@ async fn changes_are_read_against_the_base_the_project_file_names_and_warns_once
     open.await.unwrap();
     let read = |base: &str, cx: &mut TestAppContext| {
         let file = format!("base_branch = \"{base}\"\n");
-        git.write_file(&root, Path::new(PROJECT_FILE), &file)
+        git.write_file(&root, Path::new(PROJECT_FILE), file.as_bytes())
             .unwrap();
         projects.update(cx, |projects, cx| {
             projects.read_changes(root.clone(), cx).detach();
@@ -150,7 +150,7 @@ async fn a_project_file_that_doesnt_parse_warns_and_changes_still_read(cx: &mut 
     let git = Arc::new(FakeGit::default());
     let projects = cx.new(|_| Projects::new(git.clone()));
     let root = PathBuf::from(fixtures::TARKKA_ROOT);
-    git.write_file(&root, Path::new(PROJECT_FILE), "base_branch = dev\n")
+    git.write_file(&root, Path::new(PROJECT_FILE), b"base_branch = dev\n")
         .unwrap();
     let read = projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx));
     read.await.unwrap();

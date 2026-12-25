@@ -1,6 +1,5 @@
-//! A code editor over a document: it shows the document's diff in one of three modes, edits it
-//! from the keyboard, mouse and input method, settles a conflicted file's conflicts side by side,
-//! and saves as the save setting says.
+//! A code editor over a document. It shows the document's diff in one of three modes, settles a
+//! conflicted file's conflicts side by side, and saves as the save setting says.
 
 mod closed_panes;
 mod conflicts;
@@ -19,6 +18,7 @@ mod lines;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod mouse;
+mod own_text;
 mod pane_render;
 mod pane_view;
 mod panes;
@@ -38,6 +38,7 @@ use std::ops::Range;
 use components::SmoothScroll;
 use conflicts::Conflicts;
 use given::Given;
+pub(crate) use given::other;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
     Subscription, Task, Window, px,
@@ -45,15 +46,21 @@ use gpui::{
 use hover::HoverState;
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
+use theme::{Dp, dp};
 
-pub use conflicts::{ConflictStep, ConflictsPassed, NextConflict, PreviousConflict};
+pub use conflicts::{
+    ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled, NextConflict,
+    PreviousConflict,
+};
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use display_line::local_range;
 pub(crate) use keys::bind_keys;
 use line::Layouts;
 pub use pane_render::ConflictLayout;
-pub(crate) use pane_render::{CONFLICT_LAYOUT, declare_settings as declare_conflict_settings};
+pub(crate) use pane_render::{
+    CONFLICT_LAYOUT, declare_settings as declare_conflict_settings, side_buttons,
+};
 use pane_view::PaneView;
 pub use rows::Mode;
 pub(crate) use rows::{Row, STEP, rows};
@@ -84,7 +91,7 @@ pub(crate) struct Place {
     mode: Mode,
     scroll_top: ListOffset,
     scroll_x: Pixels,
-    /// The answers its conflicts got, and the revision of the text they're for.
+    /// The answers to its conflicts, and the revision of the text they're for.
     given: (usize, Vec<Given>),
 }
 
@@ -97,6 +104,11 @@ pub struct Editor {
     /// outside Plain mode.
     conflicts: Conflicts,
     panes: PaneView,
+    /// Whether it's the conflict screen's, where the panes show whatever the layout setting says,
+    /// and the answers stay once the file is settled, to take back.
+    on_conflict_screen: bool,
+    /// Kept under the last line, for what's over the editor there.
+    room_below: Dp,
     rows: Vec<Row>,
     /// A syntax completion leaves it unchanged, so it only repaints the rows.
     rows_from: Option<LinesStamp>,
@@ -115,14 +127,12 @@ pub struct Editor {
     autoscroll: bool,
     layouts: Layouts,
     find: Option<find::Find>,
-    /// What the pointer rests on, for the hover card.
     hover: Option<HoverState>,
     /// The word under the pointer while Ctrl is held, which a click goes to the definition of.
     link: Option<Range<usize>>,
-    /// Asking the server where a symbol is defined.
     definition: Option<Task<()>>,
     pending_definition: Option<definition::PendingDefinition>,
-    /// The settings it reads, its project's.
+    /// The project's settings.
     scope: Scope,
     focus_handle: FocusHandle,
     _document: Option<[Subscription; 2]>,
@@ -146,6 +156,8 @@ impl Editor {
             revealed: Vec::new(),
             conflicts: Conflicts::default(),
             panes: PaneView::default(),
+            on_conflict_screen: false,
+            room_below: dp(0.),
             rows: Vec::new(),
             rows_from: None,
             scroll: SmoothScroll::of(list.clone()),
@@ -175,14 +187,13 @@ impl Editor {
         self.document.as_ref()
     }
 
-    /// Shows `document` with the cursor on its first change, as a file that isn't conflicted
-    /// until [`Self::set_conflicted`] says so. With auto-save, the document it replaces saves
-    /// first.
+    /// Counts the file as not conflicted until [`Self::set_conflicted`] says so. With auto-save,
+    /// the document it replaces saves first.
     pub fn set_document(&mut self, document: Option<Entity<Document>>, cx: &mut Context<Self>) {
         self.set_document_at(document, None, cx);
     }
 
-    /// [`Self::set_document`], back at `place` unless it opened for a definition.
+    /// Goes back to `place`, unless the document opened for a definition.
     pub(crate) fn set_document_at(
         &mut self,
         document: Option<Entity<Document>>,
@@ -211,9 +222,7 @@ impl Editor {
                     let edits: Vec<_> = edits
                         .map(|edit| (edit.old.clone(), edit.new.clone()))
                         .collect();
-                    this.conflicts.follow(&edits, change.after.revision);
-                    // A search leaves out what a conflict hides, as the text now has it.
-                    this.find_conflicts(cx);
+                    this.follow_edit(&edits, change.after.revision, cx);
                     this.search(cx);
                 }
             });
@@ -258,7 +267,7 @@ impl Editor {
         }
     }
 
-    /// Where the editor is in its document, for [`Self::set_document_at`].
+    /// For [`Self::set_document_at`].
     pub(crate) fn place(&self) -> Place {
         Place {
             selection: self.selection.clone(),
@@ -271,8 +280,7 @@ impl Editor {
         }
     }
 
-    /// Puts the cursor, the lines opened from folds and the scroll back where `place` had them,
-    /// or scrolls to the cursor when the mode changed since.
+    /// Scrolls to the cursor instead when the mode changed since.
     fn return_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.selection = place.selection;
         self.clamp_selection(cx);
@@ -316,15 +324,14 @@ impl Editor {
             .is_some_and(|document| document.read(cx).is_editable())
     }
 
-    /// Keeps the selection inside the text and between characters, for when the text changed
-    /// without the editor, as reloading does.
+    /// Call it when the text changed without the editor, as reloading does.
     fn clamp_selection(&mut self, cx: &App) {
         if let Some(text) = self.text(cx) {
             self.selection.clamp(text);
         }
     }
 
-    /// Rebuilds the rows from the document and tells the list which ones changed height.
+    /// Tells the list only which rows changed height.
     fn update_rows(&mut self, cx: &mut Context<Self>) {
         self.rows_from = self.lines_stamp(cx);
         self.find_conflicts(cx);
@@ -376,6 +383,7 @@ impl Editor {
 
     fn cursor_moved(&mut self, cx: &mut Context<Self>) {
         self.conflicts.forget_step();
+        self.mark_typed_in(cx);
         self.clear_hover(cx);
         if let Some(document) = &self.document {
             document.update(cx, |document, _| document.break_undo_group());
@@ -383,7 +391,7 @@ impl Editor {
         self.reveal_cursor(cx);
     }
 
-    /// Shows the cursor's line, which a fold never hides, then scrolls to it.
+    /// A fold never hides the cursor's line.
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
         let Some(line) = self
             .text(cx)
@@ -406,7 +414,6 @@ impl Editor {
             .position(|row| row.text_line() == Some(line))
     }
 
-    /// Shows lines hidden in a fold.
     fn reveal(&mut self, lines: Range<usize>, cx: &mut Context<Self>) {
         self.revealed.push(lines);
         self.update_rows(cx);
@@ -429,7 +436,8 @@ impl TextEditing for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selection.move_cursor(offset, select);
+        self.selection
+            .move_cursor(self.past_blank(offset, cx), select);
         self.goal = None;
         window.notify_text_selection_changed(&self.focus_handle);
         self.cursor_moved(cx);
@@ -447,6 +455,9 @@ impl TextEditing for Editor {
 
     /// On a wrapped line, the edge of the cursor's row first, then the line's.
     fn line_edge(&self, text: &Rope, offset: usize, end: bool, window: &Window, cx: &App) -> usize {
+        if self.on_blank(cx) {
+            return offset;
+        }
         let line_edge = |offset| {
             if end {
                 movement::end(text, offset)

@@ -147,7 +147,6 @@ impl Projects {
         self.trusts(project) == Some(false)
     }
 
-    /// The repositories trusted, once known.
     pub fn trusted_repositories(&self) -> Option<&TrustedRepositories> {
         self.trusted.as_ref()
     }

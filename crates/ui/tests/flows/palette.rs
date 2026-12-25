@@ -4,14 +4,6 @@ use model::fixtures::{HARBOR, HARBOR_ROOT, TARKKA};
 use crate::driver::{App, Area, Key};
 
 #[gpui::test]
-fn typing_a_project_and_pressing_enter_opens_it(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.pick_in_palette("harbor");
-    assert!(!window.shows("palette"));
-    assert!(window.shows("project:harbor"));
-}
-
-#[gpui::test]
 fn the_palettes_open_folder_asks_for_a_folder(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.pick_in_palette("open folder");

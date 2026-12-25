@@ -27,7 +27,6 @@ use crate::{
 };
 
 impl ProjectView {
-    /// Shows the pull requests `finder` has, and returns their page.
     pub(crate) fn set_pull_requests(
         &mut self,
         finder: Entity<Finder>,
@@ -41,17 +40,14 @@ impl ProjectView {
         page
     }
 
-    /// Shows that `control` isn't wired up yet, as if it had just been used.
     pub fn show_not_wired(&mut self, control: Control, cx: &mut Context<Self>) {
         self.show_lasting(control, Notice::not_wired(control.name()), cx);
     }
 
-    /// Shows `notice` on `control`, as if it had just been used.
     pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
         (self.changes_panel).update(cx, |panel, cx| panel.show_lasting(control, notice, cx));
     }
 
-    /// Picks how the shown panel shows files, as the mode switcher does.
     pub(crate) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.keep_editor_mode(mode, cx);
         let changes_shown = self.panel(cx) == Panel::Changes;
@@ -64,6 +60,7 @@ impl ProjectView {
 pub(crate) fn mocks() -> Vec<Mock> {
     let mut mocks = window_mocks();
     mocks.extend(super::changes_panel::mocks());
+    mocks.extend(super::conflict_screen::mocks());
     mocks.extend(reading_tab::mocks());
     mocks
 }
@@ -259,18 +256,6 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
-        mock_window::mock("project", "merge_stopped", |window, cx| {
-            framed_on(
-                fixtures::projects(cx),
-                HARBOR,
-                |view, _, cx| {
-                    (view.changes_panel).update(cx, |panel, cx| panel.merge_stopped(cx));
-                },
-                window,
-                cx,
-            )
-        }),
-        // The last conflict in the file settled, so it can be marked resolved.
         mock_window::mock("project", "no_conflicts_left", |window, cx| {
             let setup = |main_view: &mut MainView, _: &mut Window, cx: &mut Context<MainView>| {
                 main_view.select_uncommitted(0, cx);
@@ -437,8 +422,7 @@ fn window_mocks() -> Vec<Mock> {
     ]
 }
 
-/// Starts naming a new file `name` in the open file's folder, as Ctrl N and typing do, and
-/// presses Enter once it's typed if `create`.
+/// Presses Enter once the name is typed if `create`.
 fn new_file_named(
     view: &mut ProjectView,
     name: &str,
@@ -453,7 +437,6 @@ fn new_file_named(
     });
 }
 
-/// Harbor's window with the merge stopped on files one side deleted, showing the one at `path`.
 fn deleted_side(path: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
     framed_on(
         fixtures::deleted_side_projects(cx),
@@ -468,14 +451,14 @@ fn deleted_side(path: &'static str, window: &mut Window, cx: &mut App) -> AnyVie
     )
 }
 
-/// The tarkka project's window on `projects`, which it reads its changes from as the app does.
+/// Reads its changes from `projects` as the app does.
 fn reading(projects: Projects, window: &mut Window, cx: &mut App) -> AnyView {
     // A failed read posts a toast, whose timer drains on the notices' clock.
     Notices::global(cx).update(cx, |notices, _| notices.as_of = Some(fixtures::as_of()));
     mock_window::tarkka_on(projects, Some(TARKKA), window, cx).into()
 }
 
-/// The point `x`, `y` in the window, in dp.
+/// Takes `x` and `y` in dp.
 pub(super) fn at(window: &Window, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
     let rem = window.rem_size();
     gpui::point(theme::dp(x).to_pixels(rem), theme::dp(y).to_pixels(rem))
@@ -483,8 +466,7 @@ pub(super) fn at(window: &Window, x: f32, y: f32) -> gpui::Point<gpui::Pixels> {
 
 fn untouched(_: &mut ProjectView, _: &mut Window, _: &mut Context<ProjectView>) {}
 
-/// Opens up to `count` uncommitted files each in a tab, and with `usize::MAX` every commit's files
-/// too, then selects the `selected`th uncommitted one.
+/// With `count` at `usize::MAX`, opens every commit's files too.
 fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Context<ProjectView>) {
     let changes = view.worktree.changes(cx);
     (view.main_view).update(cx, |main_view, cx| {
@@ -504,8 +486,7 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
     });
 }
 
-/// Opens three uncommitted files and the log of `cargo run`, then moves the log into a half of its own, right
-/// of the files or below them.
+/// Shows the files in one half and `cargo run`'s log in the other.
 fn split_log(
     view: &mut ProjectView,
     down: bool,
@@ -521,7 +502,6 @@ fn split_log(
     });
 }
 
-/// The tarkka project's window on the sample changes, with its view set up by `setup`.
 fn framed(
     setup: fn(&mut ProjectView, &mut Window, &mut Context<ProjectView>),
     window: &mut Window,
@@ -530,7 +510,6 @@ fn framed(
     framed_on(fixtures::projects(cx), TARKKA, setup, window, cx)
 }
 
-/// [`framed`] with its main view set up by `setup`.
 fn framed_main(
     setup: fn(&mut MainView, &mut Window, &mut Context<MainView>),
     window: &mut Window,
@@ -545,7 +524,6 @@ fn framed_main(
     )
 }
 
-/// `setup` for the main view, as a setup for the view it's in.
 fn in_main_view(
     setup: fn(&mut MainView, &mut Window, &mut Context<MainView>),
 ) -> impl FnOnce(&mut ProjectView, &mut Window, &mut Context<ProjectView>) {
@@ -554,8 +532,7 @@ fn in_main_view(
     }
 }
 
-/// [`framed`] on `projects`, a variation on the samples, showing `project`.
-fn framed_on(
+pub(super) fn framed_on(
     projects: Projects,
     project: ProjectId,
     setup: impl FnOnce(&mut ProjectView, &mut Window, &mut Context<ProjectView>),

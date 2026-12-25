@@ -28,7 +28,6 @@ pub struct Notices {
     toasts: Vec<(u64, Notice)>,
     /// Toasts under the pointer, by id, with how many windows hold each.
     paused: HashMap<u64, usize>,
-    /// Every error reported, repeats included, so a view can tell a new one arrived.
     errors_reported: usize,
     /// Paused toasts whose time ran out in some window.
     due: HashSet<u64>,
@@ -58,7 +57,6 @@ impl Notices {
         cx.set_global(GlobalNotices(notices));
     }
 
-    /// Reports `notice` to the app's notices.
     pub fn post(notice: Notice, cx: &mut App) {
         Self::global(cx).update(cx, |notices, cx| notices.report(notice, cx));
     }
@@ -115,7 +113,7 @@ impl Notices {
         self.as_of.unwrap_or_else(clock::now)
     }
 
-    /// How many errors were ever reported, counting each repeat a held row only counts.
+    /// Every error ever reported, repeats included, so a view can tell a new one arrived.
     pub fn errors_reported(&self) -> usize {
         self.errors_reported
     }

@@ -13,7 +13,6 @@ use super::{ChangesPanel, StashVerb};
 use crate::project::{Control, show_notice};
 
 impl ChangesPanel {
-    /// Fetches, pulls or pushes, as the header's buttons and the palette do.
     pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
         let sync = match control {
             Control::Fetch => Projects::fetch,
@@ -24,20 +23,17 @@ impl ChangesPanel {
         self.run_git(control, sync, |_, (), _| {}, cx);
     }
 
-    /// Whether Git work `control` starts is running in this worktree, from any window.
+    /// True for work any window started, not only this one.
     pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
         let starts = |work: &GitWork| Control::starting(*work) == control;
-        GitWork::ALL.into_iter().filter(starts).any(|work| {
-            let operation = Operation::git(&self.worktree.path, work);
-            self.worktree.projects.read(cx).running(&operation)
-        })
+        let mut works = GitWork::ALL.into_iter().filter(starts);
+        works.any(|work| self.worktree.is_running(work, cx))
     }
 
-    /// Starts the Git work `start` begins for `control`, unless it's already running, once the
-    /// repository is trusted. Projects runs it to the end, and the control shows busy until then.
-    /// If this panel is still here once Git did it, `done` runs. How it went shows through
-    /// [`Self::finished`]. Whatever picks the work by what's in the worktree asks for trust itself,
-    /// since that may change while the window asks.
+    /// Does nothing while the work is already running, and asks for trust first when the repository
+    /// needs it. `done` runs only if this panel is still here once Git finishes. Whatever picks the
+    /// work by what's in the worktree asks for trust itself, since that may change while the window
+    /// asks.
     pub(super) fn run_git<T: 'static>(
         &mut self,
         control: Control,
@@ -69,8 +65,7 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Shows how Git work in this worktree went on the control that starts it, whichever window
-    /// started it.
+    /// Shows the outcome here whichever window started the work.
     pub(super) fn finished(
         &mut self,
         _: Entity<Projects>,
@@ -85,22 +80,19 @@ impl ChangesPanel {
         }
     }
 
-    /// Shows `notice` beside `control` for a while.
     pub(super) fn show_notice(&self, control: Control, notice: Notice, cx: &mut App) {
         show_notice(&self.notice, control, notice, cx);
     }
 
-    /// The notice on `control`, if it shows one.
     pub(super) fn notice_on<'a>(&self, control: Control, cx: &'a App) -> Option<&'a Notice> {
         self.notice.read(cx).on(control)
     }
 
-    /// Lets go of the claims the last frame made, for a window that no longer draws this panel.
+    /// Call it when the window no longer draws this panel.
     pub(crate) fn release_claims(&mut self) {
         self.claims.get_mut().clear();
     }
 
-    /// The button for `control`, saying `rest` unless how its last use went shows on it.
     pub(super) fn result_button(
         &self,
         id: &'static str,
@@ -112,7 +104,7 @@ impl ChangesPanel {
         Button::new(id, self.result_label(control, rest, cx)).outcome(tone)
     }
 
-    /// What `control` says: `rest`, unless how its last use went shows on it.
+    /// Says `rest`, unless how its last use went shows on it.
     pub(super) fn result_label(
         &self,
         control: Control,
@@ -135,9 +127,8 @@ impl ChangesPanel {
         }
     }
 
-    /// `control` with its notice in a tooltip, above it at the foot of the panel or under it in a
-    /// row, and lined up with the edge of the panel it's nearest. The header's controls share
-    /// [`Self::header_tooltip`]. Drawing it claims the results it shows.
+    /// The header's controls share [`Self::header_tooltip`]. Drawing it claims the results it
+    /// shows.
     pub(super) fn with_notice(
         &self,
         control: Control,
@@ -180,8 +171,7 @@ impl ChangesPanel {
             }))
     }
 
-    /// The tooltip of the header control that says why, under the header's right edge, so it
-    /// stays in the panel however tight the header is.
+    /// Sits under the header's right edge, so it stays in the panel however tight the header is.
     pub(super) fn header_tooltip(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let notices = self.notice.read(cx);
         let says_why = |control: Control| control.in_header() && notices.says_why(control);
@@ -202,7 +192,6 @@ impl ChangesPanel {
     }
 }
 
-/// Where the Changes panel's controls show and which Git work each one stands for.
 impl Control {
     /// Whether it's in the Changes header, whose tooltip shows under the header's right edge.
     pub(super) fn in_header(self) -> bool {
@@ -212,7 +201,7 @@ impl Control {
         )
     }
 
-    /// The Git work it's named for, for a control that runs Git: the first it starts.
+    /// The first kind of work, for a control that starts several.
     pub(in crate::project) fn work(self) -> Option<GitWork> {
         GitWork::ALL
             .into_iter()
@@ -231,7 +220,6 @@ impl Control {
             .collect()
     }
 
-    /// The control that starts `work`.
     pub(super) fn starting(work: GitWork) -> Self {
         match work {
             GitWork::Fetch => Control::Fetch,

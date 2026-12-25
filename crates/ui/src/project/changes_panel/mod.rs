@@ -1,9 +1,9 @@
 //! The Changes panel: the branch as a timeline, with Git's controls in its header and the commit
-//! box pinned under it. The project view holds it, tells it which file shows, and follows what
-//! happens in it through [`ChangesEvent`].
+//! box pinned under it. The view around it follows what happens here through [`ChangesEvent`].
 
 mod amend;
 mod commit_box;
+mod conflict_card;
 mod controls;
 mod description;
 mod discarded;
@@ -30,7 +30,7 @@ use gpui::{
 use model::{Claim, FileKey, Load};
 use theme::ActiveTheme;
 
-pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, stash::StashVerb};
+pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
 use super::{Control, FileLayout, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
@@ -41,13 +41,12 @@ use crate::{
 #[cfg(feature = "mocks")]
 pub(super) use mocks::mocks;
 
-/// What happened in the panel that the view it's in follows.
 pub(crate) enum ChangesEvent {
-    /// A file was picked to show: a row clicked, at the symbol clicked under it, or the first file
-    /// an undone discard brought back.
+    /// A row was clicked, or an undone discard brought this file back first.
     Picked { key: FileKey, symbol: Option<usize> },
-    /// This uncommitted file was asked to be staged while it still has conflict markers, so it's
-    /// left to resolve instead.
+    /// Resolving was asked for, at this file or at the first one left.
+    ResolvePicked(Option<PathBuf>),
+    /// This file was asked to be staged while it still has conflict markers.
     MarkersLeft(PathBuf),
     /// The commit with this sha was opened, so its files show under it.
     CommitOpened(SharedString),
@@ -69,7 +68,6 @@ pub(crate) enum ChangesEvent {
     Answered,
 }
 
-/// The Changes panel of the worktree a project view shows.
 pub(crate) struct ChangesPanel {
     worktree: ShownWorktree,
     /// The notices on the view's controls and on these, one tooltip at a time between them.
@@ -84,19 +82,16 @@ pub(crate) struct ChangesPanel {
 
     layout: FileLayout,
     uncommitted_open: bool,
-    /// Whether every earlier commit read shows, rather than the first few.
+    /// Shows every earlier commit read, rather than the first few.
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
     hovered_commit: Option<SharedString>,
-    /// Files whose symbols are hidden in the symbol layout.
     folded: Vec<FileKey>,
     /// How the editor shows files while this panel shows: their changes, until another mode is
     /// picked here.
     editor_mode: Mode,
     timeline: Timeline,
-    /// The menu on an uncommitted file's row, or the More button's.
     menu: Popover<ChangesMenu>,
-    /// The file row under the pointer.
     hovered: Option<FileKey>,
     /// The file row whose path shows, once the pointer rested on it.
     tooltip: Option<FileKey>,
@@ -105,14 +100,14 @@ pub(crate) struct ChangesPanel {
     copied: Option<Task<()>>,
 
     message: Entity<TextInput>,
+    /// What was typed there when a merge stopped, which is for another commit.
+    typed_before_merge: SharedString,
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
-    /// The warning about changing a pushed commit, while it waits for an answer.
     warning: Popover<Rewrite>,
 
-    /// Whether Abort was pressed once, so it asks before it aborts.
     abort_armed: bool,
-    /// Whether the Pull button's menu is open, and the action filled in it for a mock.
+    /// The highlighted action is for mocks.
     pull_menu: bool,
     pull_menu_highlighted: Option<usize>,
     /// Claims on the results of the Git work behind each control the last frame drew, while the
@@ -134,7 +129,6 @@ impl Focusable for ChangesPanel {
 }
 
 impl ChangesPanel {
-    /// The panel on `worktree`, which wants the earlier commits it shows read from now on.
     pub(super) fn new(
         worktree: ShownWorktree,
         notice: Entity<ControlNotice<Control>>,
@@ -181,6 +175,7 @@ impl ChangesPanel {
             message,
             amending: None,
             warning: Popover::default(),
+            typed_before_merge: SharedString::default(),
             abort_armed: false,
             pull_menu: false,
             pull_menu_highlighted: None,
@@ -190,7 +185,6 @@ impl ChangesPanel {
         }
     }
 
-    /// Shows the rows of the file the view shows, and of the symbol picked in it, as selected.
     pub(super) fn set_selected(
         &mut self,
         selected: Option<FileKey>,
@@ -210,7 +204,6 @@ impl ChangesPanel {
         self.editor_mode = mode;
     }
 
-    /// Reads the worktree's changes again, as Try again does after a read failed.
     pub(super) fn read_changes(&mut self, cx: &mut Context<Self>) {
         let worktree = self.worktree.path.clone();
         self.worktree
@@ -219,8 +212,7 @@ impl ChangesPanel {
             .detach();
     }
 
-    /// What shows in place of the timeline until the changes are read: a spinner, or why the
-    /// read failed. The view starts a read when there's none, so no read yet is one to come.
+    /// The view starts a read when there's none, so no read yet is one to come.
     fn changes_message(&self, cx: &mut Context<Self>) -> Option<PanelMessage> {
         match self.worktree.state.read(cx).changes_load() {
             Some(Load::Ready(_)) => None,
@@ -255,7 +247,12 @@ impl Render for ChangesPanel {
             .bg(colors.surface_panel)
             .child(self.header(&changes, cx))
             .children(changes.in_progress.as_ref().map(|unfinished| {
-                header::unfinished_strip(unfinished, changes.conflicted_count(), cx)
+                match unfinished.conflicted().is_empty() {
+                    true => header::unfinished_strip(unfinished, cx).into_any_element(),
+                    false => self
+                        .conflict_card(unfinished, &changes, cx)
+                        .into_any_element(),
+                }
             }))
             .child(
                 div()

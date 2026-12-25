@@ -1,12 +1,12 @@
 //! The Changes panel's mocks, drawn without the window around it, and what they do to it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
-    FileKey, Notice, Operation, Origin, ProjectId, Projects, Source,
-    fixtures::{self, CONFLICTED_SAMPLE, HARBOR, TARKKA},
+    FileKey, GitBackend as _, Notice, Operation, Origin, ProjectId, Projects, Source, Trust,
+    fixtures::{self, CONFLICTED_SAMPLE, DOTFILES, FakeGit, HARBOR, TARKKA},
     skipped_conflicted,
 };
 use theme::{Dp, dp};
@@ -26,20 +26,17 @@ const LONG_MESSAGE: &str = "fix: keep the tooltip inside the window when its but
     the right edge\n\nIt was placed before its width was known.";
 
 impl ChangesPanel {
-    /// Shows that `control` failed with Git's `error`, as if it had just been used.
     fn show_failure(&mut self, control: Control, error: &str, cx: &mut Context<Self>) {
         let error = anyhow::anyhow!(error.to_owned());
         let failed = control.work().expect("the control runs Git").failed();
         self.show_lasting(control, Notice::failed(failed, Origin::Git, &error), cx);
     }
 
-    /// Shows that Git did what `control` asked, as if it had just answered.
     fn show_done(&mut self, control: Control, cx: &mut Context<Self>) {
         let done = control.work().expect("the control runs Git").done();
         self.show_lasting(control, Notice::done(done, Origin::Git), cx);
     }
 
-    /// Shows the Git command `control` starts running, as if it had just been used.
     fn show_running(&mut self, control: Control, cx: &mut Context<Self>) {
         let work = control.work().expect("the control runs Git");
         let operation = Operation::git(&self.worktree.path, work);
@@ -47,7 +44,6 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Shows `notice` on `control`, as if it had just been used.
     pub fn show_lasting(&mut self, control: Control, notice: Notice, cx: &mut Context<Self>) {
         self.notice.update(cx, |notices, cx| {
             notices.show_lasting(control, notice);
@@ -55,20 +51,17 @@ impl ChangesPanel {
         });
     }
 
-    /// Opens the Pull menu with the action at `highlighted` filled, as the pointer on it does.
     pub fn show_pull_menu(&mut self, highlighted: Option<usize>, cx: &mut Context<Self>) {
         self.pull_menu = true;
         self.pull_menu_highlighted = highlighted;
         cx.notify();
     }
 
-    /// Presses Abort once, which asks before it aborts.
     pub fn arm_abort(&mut self, cx: &mut Context<Self>) {
         self.abort_armed = true;
         cx.notify();
     }
 
-    /// Types `message` in the commit box.
     fn write_message(
         &mut self,
         message: &'static str,
@@ -80,8 +73,6 @@ impl ChangesPanel {
         self.focus_message(window, cx);
     }
 
-    /// Shows the path of the `index`th uncommitted file at once, as if the pointer had rested
-    /// on it.
     pub fn show_path(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(file) = self.worktree.changes(cx).uncommitted.get(index).cloned() else {
             return;
@@ -95,8 +86,6 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Opens the menu on the row of the uncommitted file at `path` with `highlighted` filled, as if
-    /// it had been right-clicked at `position` in the window.
     pub fn show_file_menu(
         &mut self,
         path: &str,
@@ -237,6 +226,19 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             let settled = fixtures::merge_settled_projects(cx);
             panel(settled, TARKKA, PANEL, |_, _, _| {}, window, cx)
         }),
+        // The pointer on a file that work-setup brought in, over one of the user's own, staged.
+        mock("part_of_the_merge", |window, cx| {
+            let stage = |git: &FakeGit, root: &Path| {
+                let own = [".zshrc".into()];
+                git.set_staged(root, Trust::Trusted, &own, true)
+                    .expect("it's changed there")
+            };
+            let merging = fixtures::merging_projects_after(stage, cx);
+            let point = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
+                panel.show_path(6, cx)
+            };
+            panel(merging, DOTFILES, PANEL, point, window, cx)
+        }),
         // The ring that stages everything pressed, with conflict markers left in two files.
         mock("conflicted_files_skipped", |window, cx| {
             let skip = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {
@@ -265,12 +267,11 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// A mock of the panel, with room on each side for the tooltips and menus that run past it.
+/// Leaves room on each side for the tooltips and menus that run past the panel.
 fn mock(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) -> Mock {
     Mock::new("changes_panel", name, build).size(560., 800.)
 }
 
-/// The panel on the tarkka project's sample changes, set up by `setup`.
 fn sample(
     setup: fn(&mut ChangesPanel, &mut Window, &mut Context<ChangesPanel>),
     window: &mut Window,
@@ -279,7 +280,6 @@ fn sample(
     panel(fixtures::projects(cx), TARKKA, PANEL, setup, window, cx)
 }
 
-/// The panel as `project`'s window on `projects` shows it, at `width`, set up by `setup`.
 fn panel(
     projects: Projects,
     project: ProjectId,

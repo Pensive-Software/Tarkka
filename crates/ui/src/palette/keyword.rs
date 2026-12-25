@@ -4,7 +4,7 @@ use components::PaletteChip;
 use model::{ProjectId, Projects};
 use strum::EnumCount;
 
-/// A keyword narrowing the results. While one is set, no tab is selected.
+/// Narrows the results. While one is set, no tab is selected.
 #[derive(Clone, Debug, PartialEq, Eq, EnumCount)]
 pub enum Keyword {
     /// One project's branches and worktrees, or the project list until one is picked.
@@ -114,7 +114,7 @@ impl Keyword {
         self.definition().keeps_query
     }
 
-    /// The chip in the query field, which names the picked project after `project:`.
+    /// Names the picked project after `project:`.
     pub(super) fn chip(&self, projects: &Projects) -> PaletteChip {
         let chip = PaletteChip::new(self.prefix()).removable();
         match self {

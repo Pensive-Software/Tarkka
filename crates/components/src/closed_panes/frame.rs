@@ -10,15 +10,21 @@ use gpui::{
 use theme::ActiveTheme;
 
 use super::{Drawing, RESULT, exactly, layout::Layout, walk::Walk};
-use crate::{Answer, ConflictEdge, answer_buttons::answer_fill, conflict_row::in_hue};
+use crate::{
+    Answer, ConflictEdge,
+    answer_buttons::answer_fill,
+    conflict_row::{current_mark, in_hue},
+};
 
 /// Where a conflict starts and ends in a pane.
 type Ends = [Pixels; 2];
 
-/// Frames the conflicts in view, and gives how tall the result is in each.
+/// Frames the conflicts in view and marks the `current` one, and gives how tall the result is in
+/// each.
 pub(super) fn frame_conflicts(
     walks: &[Walk; 3],
     layout: &Layout,
+    current: Option<usize>,
     drawing: &mut Drawing,
 ) -> HashMap<usize, Pixels> {
     let in_view = walks.each_ref().map(Walk::rows);
@@ -40,6 +46,11 @@ pub(super) fn frame_conflicts(
         }
         for pane in [0, 2] {
             place_band(at, pane, conflict.answers[pane], ends, layout, drawing);
+        }
+        if current == Some(at) {
+            let [top, bottom] = ends[0];
+            let room = size(AvailableSpace::MinContent, (bottom - top).into());
+            drawing.place(current_mark(drawing.cx), point(Pixels::ZERO, top), room);
         }
     }
     results

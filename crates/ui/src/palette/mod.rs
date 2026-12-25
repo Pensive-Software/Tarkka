@@ -112,7 +112,7 @@ impl Tab {
     }
 }
 
-/// A keyword typed at the start of the query, which becomes a chip or switches tab.
+/// A keyword becomes a chip or switches tab.
 #[derive(Debug, PartialEq, Eq)]
 enum Typed {
     Keyword(Keyword),
@@ -120,7 +120,7 @@ enum Typed {
 }
 
 impl Typed {
-    /// The keyword `text` starts with, in any case, and the query after it.
+    /// Matches the keyword in any case, and returns the query after it.
     fn parse(text: &str) -> Option<(Typed, &str)> {
         let keywords = Keyword::TYPED
             .into_iter()
@@ -139,7 +139,6 @@ impl Typed {
     }
 }
 
-/// What choosing a row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Shows the project, at its linked worktree at `worktree` when there's one.
@@ -206,9 +205,9 @@ pub(crate) enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewRepository {
     pub url: Option<String>,
-    /// The folder it makes, which names the repository.
+    /// Names the repository too.
     pub name: String,
-    /// The folder to make it in, or `None` to ask for one.
+    /// `None` asks for a folder.
     pub into: Option<PathBuf>,
 }
 
@@ -275,25 +274,25 @@ pub struct PaletteView {
     projects: Entity<Projects>,
     /// The project open in this window, and the worktree of it shown.
     shown: Option<(ProjectId, PathBuf)>,
-    /// The uncommitted file the window shows, which Discard is offered for.
+    /// Discard is offered for this file.
     open_file: Option<PathBuf>,
-    /// This window's editor, whose file `line:` goes to a line of.
+    /// `line:` goes to a line of its file.
     editor: Option<WeakEntity<Editor>>,
     input: Entity<TextInput>,
     tab: Tab,
     keyword: Option<Keyword>,
-    /// The title bar menu it's shown as, until a row of it goes on to one of the palette's lists.
+    /// Set until a row of the menu goes on to one of the palette's lists.
     menu: Option<TitleMenu>,
     selected: usize,
     scroll: SmoothScroll,
-    /// The menu of the setting dropdown that's open, by the setting's key.
+    /// Keyed by the setting's key.
     menus: Popover<&'static str>,
-    /// The deletion the selected row is asking about, until it's confirmed or the row is left.
+    /// Kept until it's confirmed or the row is left.
     asking: Option<Deletion>,
-    /// Rows deleted from the worktree list, kept while they fold shut.
+    /// Kept while they fold shut.
     leaving: Vec<Leaving>,
     overlay: bool,
-    /// Follows the changes in the worktree shown, which hold its repository's stashes.
+    /// The changes in the shown worktree hold its repository's stashes.
     _changes: Option<Subscription>,
     _subscriptions: [Subscription; 3],
 }
@@ -333,7 +332,6 @@ impl PaletteView {
         palette
     }
 
-    /// Starts over on `tab`, for the project and worktree open in this window and its editor.
     /// `overlay` adds the shadow the palette casts over a window.
     pub fn reset(
         &mut self,
@@ -361,12 +359,12 @@ impl PaletteView {
         self.update_placeholder(cx);
     }
 
-    /// Names the uncommitted file the window shows, after [`Self::reset`], which forgets it.
+    /// Call it after [`Self::reset`], which forgets the file.
     pub fn set_open_file(&mut self, path: Option<PathBuf>) {
         self.open_file = path;
     }
 
-    /// Shows it as `menu` from here on, once [`Self::reset`] has started it over.
+    /// Call it after [`Self::reset`].
     pub fn open_menu(&mut self, menu: TitleMenu, cx: &mut Context<Self>) {
         self.menu = Some(menu);
         self.update_placeholder(cx);
@@ -375,12 +373,11 @@ impl PaletteView {
         }
     }
 
-    /// The title bar menu it's shown as, if it is.
     pub fn menu(&self) -> Option<TitleMenu> {
         self.menu
     }
 
-    /// What the list of worktrees says a delete would discard may have changed since it was read.
+    /// What the list says a delete would discard may have changed since it was read.
     fn read_worktrees(&self, cx: &mut Context<Self>) {
         if let Some((project, _)) = self.shown {
             self.projects
@@ -420,8 +417,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Turns a keyword typed at the start of the query into its chip or tab. A menu has neither,
-    /// so there it's searched for as typed.
+    /// A menu has no chips or tabs, so there a keyword is searched for as typed.
     fn query_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().clone();
         if let Some((typed, rest)) = Typed::parse(&text).filter(|_| self.menu.is_none()) {
@@ -503,7 +499,7 @@ impl PaletteView {
         })
     }
 
-    /// The result at `index`, counting down through every section.
+    /// Counts down through every section.
     fn item(&self, index: usize, cx: &App) -> Option<Item> {
         self.results(cx).into_items().nth(index)
     }
@@ -516,7 +512,7 @@ impl PaletteView {
         self.move_selection(-1, cx);
     }
 
-    /// Moves the selection by `step` rows, wrapping around, and scrolls it into view.
+    /// Wraps around.
     fn move_selection(&mut self, step: isize, cx: &mut Context<Self>) {
         let count = self.results(cx).into_items().count() as isize;
         if count == 0 {
@@ -528,7 +524,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Scrolls the selected row into view, as it was last drawn.
+    /// Goes by where the row was last drawn.
     fn reveal_selected(&mut self, cx: &mut Context<Self>) {
         let results = self.results(cx);
         let sizes = results.sections.iter().map(|s| s.items.len());
@@ -546,8 +542,7 @@ impl PaletteView {
         self.cycle_tab(-1, cx);
     }
 
-    /// Moves `step` tabs over, wrapping around. With a keyword set, Tab drops it and goes to All.
-    /// A menu has no tabs.
+    /// Wraps around. With a keyword set, Tab drops it and goes to All. A menu has no tabs.
     fn cycle_tab(&mut self, step: isize, cx: &mut Context<Self>) {
         if self.menu.is_some() {
             return;
@@ -575,9 +570,8 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Keeps the question on its row once the list has changed, saying what the delete would
-    /// discard now, with the row still selected so that Enter answers it. A row that's gone, or
-    /// that another window is deleting, no longer asks.
+    /// Says what the delete would discard now, and keeps the row selected so that Enter answers it.
+    /// A row that's gone, or that another window is deleting, no longer asks.
     fn keep_asking(&mut self, cx: &App) {
         let Some(asked) = self.asking.take() else {
             return;
@@ -599,8 +593,7 @@ impl PaletteView {
         self.activate(self.selected, true, cx);
     }
 
-    /// Ctrl N: the row that creates a branch from the query where this window is, wherever it is
-    /// in the results.
+    /// Runs the row that creates a branch from the query, wherever it is in the results.
     fn confirm_create(&mut self, _: &CreateBranch, _: &mut Window, cx: &mut Context<Self>) {
         let mut items = self.results(cx).into_items();
         let create = items.position(|item| match item.action {
@@ -614,7 +607,6 @@ impl PaletteView {
         }
     }
 
-    /// Esc takes back a row's question before it closes the palette.
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         match self.asking.take() {
             Some(_) => cx.notify(),
@@ -622,8 +614,7 @@ impl PaletteView {
         }
     }
 
-    /// What the trash deletes on the row that does `action`. Only the lists of worktrees and
-    /// stashes and the worktree menu have one.
+    /// Only the lists of worktrees and stashes and the worktree menu have a trash.
     fn deletion(&self, action: &Action, cx: &App) -> Option<Deletion> {
         let listed = matches!(self.keyword, Some(Keyword::Worktree | Keyword::Stash))
             || self.menu == Some(TitleMenu::Worktrees);
@@ -636,7 +627,7 @@ impl PaletteView {
         self.delete_row(self.selected, cx);
     }
 
-    /// Presses the trash of the row at `index`, if it has one.
+    /// Does nothing when the row has no trash.
     pub(crate) fn delete_row(&mut self, index: usize, cx: &mut Context<Self>) {
         let row = self.item(index, cx);
         if let Some(deletion) = row.and_then(|item| self.deletion(&item.action, cx)) {
@@ -644,8 +635,8 @@ impl PaletteView {
         }
     }
 
-    /// Has the row ask before deleting, selected so that Enter answers it as a second press of its
-    /// trash does. Nothing happens while Git is already deleting it.
+    /// Selects the row, so that Enter answers it as a second press of its trash does. Does nothing
+    /// while Git is already deleting it.
     fn ask(&mut self, deletion: Deletion, cx: &mut Context<Self>) {
         if deletion.running(self.projects.read(cx)) {
             return;
@@ -656,7 +647,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Has Git delete it. A worktree's or a branch's row says so until it's done, then folds shut.
+    /// A worktree's or a branch's row says it's being deleted until it's done, then folds shut.
     fn delete(&mut self, deletion: Deletion, cx: &mut Context<Self>) {
         self.asking = None;
         self.leaving
@@ -666,8 +657,8 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// Once Git has deleted what a row names, the row folds shut and goes, and a branch its
-    /// worktree left behind finishes opening into the list. A row whose delete failed stays.
+    /// The deleted row folds shut and goes, and a branch its worktree left behind finishes opening
+    /// into the list. A row whose delete failed stays.
     fn finished(&mut self, finished: &Finished, cx: &mut Context<Self>) {
         let operation = &finished.operation;
         if !self.leaving.iter().any(|it| it.deletes(operation)) {
@@ -703,7 +694,7 @@ impl PaletteView {
         .detach();
     }
 
-    /// The row with its trash: asking before it deletes, or saying Git is deleting what it names.
+    /// Asks before it deletes, or says Git is deleting what the row names.
     fn deletable(
         &self,
         entry: PaletteEntry,
@@ -758,8 +749,8 @@ impl PaletteView {
         }
     }
 
-    /// Does what the row at `index` does, unless Git is deleting what it names. `secondary` is
-    /// what Ctrl Enter does, or a click with Ctrl held, Cmd on macOS.
+    /// Does nothing while Git is deleting what the row names. `secondary` is what Ctrl Enter does,
+    /// or a click with Ctrl held, Cmd on macOS.
     fn activate(&mut self, index: usize, secondary: bool, cx: &mut Context<Self>) {
         let Some(item) = self.item(index, cx) else {
             return;
@@ -846,8 +837,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    /// ← and → change the selected setting's choice while the query is empty. With text in the
-    /// query, they move the cursor.
+    /// With text in the query, the arrows move the cursor instead.
     fn change_choice(&mut self, step: isize, cx: &mut Context<Self>) -> bool {
         if !self.input.read(cx).text().is_empty() {
             return false;
@@ -869,8 +859,8 @@ impl PaletteView {
         !fixed
     }
 
-    /// → at the end of the query applies the selected row's keyword, such as `project:`, or
-    /// moves the selected setting to its next choice.
+    /// At the end of the query, → applies the selected row's keyword, such as `project:`, or moves
+    /// the selected setting to its next choice.
     fn narrow(&mut self, _: &text_editing::Right, _: &mut Window, cx: &mut Context<Self>) {
         if self.change_choice(1, cx) {
             return;
@@ -914,7 +904,7 @@ fn find_setting(key: &str, cx: &App) -> Option<&'static dyn AnySetting> {
     cx.try_global::<Settings>()?.find(key)
 }
 
-/// The control of the setting with `key`, in the scope of this window's project.
+/// Reads the setting in the scope of this window's project.
 fn setting_control_for(
     palette: &PaletteView,
     key: &str,

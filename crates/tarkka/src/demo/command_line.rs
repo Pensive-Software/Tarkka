@@ -33,7 +33,6 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     Ok(options)
 }
 
-/// `1280x800` as a size in pixels.
 fn parse_size(text: &str) -> Result<Size<Pixels>, String> {
     let (width, height) = text
         .split_once('x')

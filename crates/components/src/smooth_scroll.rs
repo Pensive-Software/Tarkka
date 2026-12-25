@@ -49,7 +49,6 @@ pub trait Scrollable: Clone + 'static {
     }
 }
 
-/// Up and down.
 impl Scrollable for ScrollHandle {
     fn position(&self) -> Pixels {
         self.offset().y

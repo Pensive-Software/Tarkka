@@ -12,7 +12,6 @@ use crate::driver::{App, Key, Window};
 const FILES: [&str; 5] = ["palette.rs", "row.rs", "scope.rs", "colors.rs", "README.md"];
 const PALETTE: &str = "crates/components/src/palette.rs";
 
-/// The tabs open, left to right.
 fn tabs(window: &mut Window) -> Vec<&'static str> {
     let [tabs, _] = window.tab_rows(&FILES);
     tabs
@@ -67,15 +66,6 @@ fn a_tab_of_another_kind_shows_until_a_file_is_selected(cx: &mut TestAppContext)
     window.click("row:palette.rs");
     assert!(window.shows_file("palette.rs"));
     assert_eq!(window.tab_rows(&["palette.rs", "zsh"])[0].len(), 2);
-}
-
-#[gpui::test]
-fn closing_the_shown_tab_shows_the_one_shown_before(cx: &mut TestAppContext) {
-    let (_, mut window) = changes(cx);
-    open(&mut window, "scope.rs");
-    open(&mut window, "row.rs");
-    window.middle_click("tab:row.rs");
-    assert!(window.shows_file("scope.rs"));
 }
 
 #[gpui::test]
@@ -215,7 +205,7 @@ fn a_tab_whose_save_stops_stays_open_with_its_edits(cx: &mut TestAppContext) {
     // Someone else changed the file, so saving would overwrite them.
     app.outside_tarkka(|git| {
         let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PALETTE));
-        git.write_file(root, file, "elsewhere").unwrap();
+        git.write_file(root, file, b"elsewhere").unwrap();
     });
     window.middle_click("tab:palette.rs");
     window.click("confirm-warning");

@@ -12,7 +12,7 @@ async fn a_conflict_opens_read_only_as_each_side_and_their_base_have_it(cx: &mut
     let open = projects.update(cx, |projects, cx| {
         projects.open_conflict_sides(root, path, cx)
     });
-    let opened = open.await.unwrap().unwrap();
+    let opened = open.await.unwrap().documents().unwrap();
     opened.sides.read_with(cx, |sides, _| {
         assert!(!sides.is_editable());
         let ours = sides.base_snapshot().rope().to_string();

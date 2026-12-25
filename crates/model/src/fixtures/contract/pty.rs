@@ -9,14 +9,14 @@ use crate::{Emulator, Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 /// What the PTY checks run on: a shell in `folder`, which must exist, with `pwd` as the command
 /// that prints its working folder there and `size`, when that shell has one, as the command that
 /// prints its rows and columns. What a check types ends with `exit`, so a shell that runs nothing
-/// still ends its events.
+/// still ends its events. `folder` holds a worktree, and the one at `deleted` was deleted.
 pub struct Sample<'a> {
     pub folder: &'a Path,
+    pub deleted: &'a Path,
     pub pwd: &'a str,
     pub size: Option<&'a str>,
 }
 
-/// A check of the PTY contract, run on a backend and its sample.
 pub type Check = fn(&dyn PtyBackend, &Sample);
 
 /// Writes the module `$module` with a test for each check of the PTY contract. `$set_up` is given
@@ -36,6 +36,7 @@ macro_rules! pty_contract {
                 a_dropped_process_ends_the_events,
                 a_command_runs_only_in_a_folder_that_exists,
                 a_run_prints_and_exits_with_its_code,
+                only_a_deleted_worktree_is_left_behind,
             },
         }
     };
@@ -161,6 +162,17 @@ fn a_run_prints_and_exits_with_its_code(backend: &dyn PtyBackend, sample: &Sampl
     } = backend.run(folder, "exit 3", SHELL_SIZE).unwrap();
     let (lines, exit) = shown_until_exit(events, Some(&*process), SHELL_SIZE);
     assert_eq!(exit.code, 3, "{lines:#?}");
+}
+
+fn only_a_deleted_worktree_is_left_behind(backend: &dyn PtyBackend, sample: &Sample) {
+    let Sample {
+        folder, deleted, ..
+    } = *sample;
+    assert!(backend.left_behind(deleted));
+    assert!(!backend.left_behind(folder), "it's still there");
+    // As on a drive that was unplugged, which takes the folder's parent with it.
+    let unreachable = deleted.join("worktree");
+    assert!(!backend.left_behind(&unreachable), "it's out of reach");
 }
 
 /// A shell that reads what was typed before its prompt showed prints its answer after the prompt,

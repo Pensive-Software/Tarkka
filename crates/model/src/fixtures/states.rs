@@ -5,10 +5,10 @@
 //! from [`State::recipe`], so a cell that's wrong fails there. Where `Changes` has a rule for an
 //! action, the rule must agree with the cell, which is how a wrong rule fails too.
 
-use super::fake_git::{ConflictStages, FakeWorktree, SetAside};
+use super::fake_git::{BeforeRebase, ConflictStages, FakeWorktree, SetAside};
 use crate::{
-    Changes, Checkout, FileStatus, GitBackend, InProgress, Merging, Rebasing, Repository, Restore,
-    Staging, Version,
+    Changes, Checkout, FileStatus, GitBackend, InProgress, Merging, Rebasing, Replayed, Repository,
+    Restore, Staging, Version,
 };
 
 /// A worktree partway through something, or not.
@@ -186,15 +186,15 @@ impl State {
         }
     }
 
-    /// The conflicted file as the index holds it in a state that has one: what both sides
-    /// started from, ours, then theirs.
+    /// The file that conflicted as the index holds it, whether its conflict is left or settled:
+    /// what both sides started from, ours, then theirs.
     pub fn sides(self) -> Option<[&'static str; 3]> {
         match self {
-            ConflictsLeft => Some(["base\n", "main\n", "side\n"]),
+            ConflictsLeft | ConflictsResolved => Some(["base\n", "main\n", "side\n"]),
             StashPopConflicts => Some(["main\n", "moved on\n", "popped\n"]),
             // A rebase replays the branch's commit onto the other, so ours is what it's onto.
-            RebaseStopped => Some(["base\n", "side\n", "main\n"]),
-            Clean | ConflictsResolved | Detached | RebaseResolved => None,
+            RebaseStopped | RebaseResolved => Some(["base\n", "side\n", "main\n"]),
+            Clean | Detached => None,
         }
     }
 
@@ -225,22 +225,40 @@ impl State {
         let merging = Some(InProgress::Merge(Merging {
             from: "side".into(),
             message: "Merge branch 'side'".into(),
+            conflicted: Vec::new(),
         }));
         let conflicts = self.sides().map(|[base, _, theirs]| {
-            let (base, theirs) = (text(base), text(theirs));
-            ("f.txt".into(), ConflictStages { base, theirs })
+            let left = ConflictStages {
+                base: text(base),
+                theirs: text(theirs),
+                on_disk: text(match self {
+                    RebaseStopped | RebaseResolved => CONFLICTED_REBASE,
+                    _ => CONFLICTED,
+                }),
+            };
+            ("f.txt".into(), left)
         });
-        worktree.conflicts = conflicts.into_iter().collect();
+        let files = match self {
+            ConflictsResolved | RebaseResolved => &mut worktree.settled,
+            _ => &mut worktree.conflicts,
+        };
+        files.extend(conflicts);
         let rebasing = Some(InProgress::Rebase(Rebasing {
             onto: "side".into(),
-            commit: "0000000".into(),
+            commits: vec![Replayed {
+                sha: "0000000".into(),
+                title: "main".into(),
+            }],
             step: 1,
-            total: 1,
             message: "main".into(),
+            conflicted: Vec::new(),
         }));
         // A rebase starts from the commit it's onto, and keeps the branch's own to go back to.
         let mut rebase = |f: &str, index: &str| {
-            worktree.before_rebase = Some(committed("main\n"));
+            worktree.before_rebase = Some(BeforeRebase {
+                files: committed("main\n"),
+                ..BeforeRebase::default()
+            });
             worktree.head = committed("side\n");
             worktree.index = committed(index);
             worktree.disk = committed(f);

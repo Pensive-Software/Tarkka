@@ -45,7 +45,11 @@ pub(crate) fn worktree(worktree: &Path, changed: bool) -> Option<FakeWorktree> {
             ..WorktreeFiles::default()
         }
     };
-    Some(samples.state(listed, changed))
+    let mut state = samples.state(listed, changed);
+    if worktree == Path::new(super::DOTFILES_ROOT) {
+        state.start_behind(super::WORK_SETUP, super::work_setup());
+    }
+    Some(state)
 }
 
 /// Both versions of the editor sample at `path` in the tarkka sample. They're the one exception
@@ -130,11 +134,14 @@ impl WorktreeSamples {
 
     /// A sample with a conflict is partway through merging its base.
     fn merging(&self) -> Option<Merging> {
-        let conflicted = self.uncommitted.iter().any(|it| it.change.is_conflicted());
-        let base = self.base.as_ref().filter(|_| conflicted)?;
+        let changes = self.uncommitted.iter().map(|sample| &sample.change);
+        let conflicted = changes.filter(|change| change.is_conflicted());
+        let conflicted: Vec<_> = conflicted.map(|change| change.path.clone()).collect();
+        let base = self.base.as_ref().filter(|_| !conflicted.is_empty())?;
         Some(Merging {
             from: base.branch.clone(),
             message: format!("Merge branch '{}'", base.branch).into(),
+            conflicted,
         })
     }
 
@@ -287,6 +294,7 @@ impl Sample {
             let left = ConflictStages {
                 base: self.merge_base,
                 theirs: Version::Text(theirs),
+                on_disk: new.clone(),
             };
             state.conflicts.insert(path.clone(), left);
         }
@@ -785,13 +793,11 @@ fn file(
         Staging::Unstaged => (None, Some(unstaged)),
     };
     FileChange {
-        path: path.into(),
-        renamed_from: None,
         index,
         worktree,
         added,
         removed,
-        symbols: Vec::new(),
+        ..FileChange::at(path.into())
     }
 }
 

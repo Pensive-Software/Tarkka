@@ -1,6 +1,6 @@
 //! Checks every cell of the table in [`crate::fixtures::states`] on a worktree made in that state.
 
-use std::path::Path;
+use std::{path::Path, thread};
 
 use crate::fixtures::states::{self, Outcome, State, Unfinished};
 use crate::{GitBackend, Head, InProgress, Trust::Trusted, Version};
@@ -11,18 +11,26 @@ use super::support::{Snapshot, changes};
 /// state given, then calls back with them, once for each action, so each starts afresh. A write
 /// must go ahead exactly when the table says Git allows it, and a refused one must leave the
 /// worktree as it was. Where `Changes` has a rule for the action, it must agree with the table.
-pub fn states(set_up: &mut dyn FnMut(State, &mut Check)) {
-    for (state, outcomes) in states::TABLE {
-        for (action, outcome) in states::ACTIONS.into_iter().zip(outcomes) {
-            set_up(state, &mut |backend, worktree| {
-                a_write_goes_ahead_as_the_table_says(backend, worktree, state, action, outcome);
+///
+/// Each state has its own thread, since real Git takes most of a minute to make every worktree in
+/// turn.
+pub fn states(set_up: &(dyn Fn(State, &Check) + Sync)) {
+    thread::scope(|scope| {
+        for (state, outcomes) in states::TABLE {
+            scope.spawn(move || {
+                for (action, outcome) in states::ACTIONS.into_iter().zip(outcomes) {
+                    set_up(state, &|backend, worktree| {
+                        a_write_goes_ahead_as_the_table_says(
+                            backend, worktree, state, action, outcome,
+                        );
+                    });
+                }
             });
         }
-    }
+    });
 }
 
-/// Checks a backend with a worktree in it.
-type Check<'a> = dyn FnMut(&dyn GitBackend, &Path) + 'a;
+type Check<'a> = dyn Fn(&dyn GitBackend, &Path) + 'a;
 
 fn a_write_goes_ahead_as_the_table_says(
     backend: &dyn GitBackend,
@@ -76,6 +84,11 @@ fn a_write_goes_ahead_as_the_table_says(
         Err(error) => {
             assert!(!allowed, "{at} was refused, though Git allows it: {error}");
             let after = Snapshot::of(backend, worktree, Trusted);
+            // `git merge` forgets the settled conflicts before it refuses to start.
+            let [after, before] = match action {
+                states::Action::Merge => [after, before].map(Snapshot::without_settled),
+                _ => [after, before],
+            };
             assert_eq!(after, before, "{at} was refused, but changed the worktree");
         }
     }

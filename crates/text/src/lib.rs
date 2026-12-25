@@ -7,8 +7,8 @@ use std::{fmt, ops::Range, sync::Arc};
 
 pub use ropey::Rope;
 
-/// Opaque identity for one source during its owner's lifetime. Cloning retains identity;
-/// constructing a new identity distinguishes reopened files and the two sides of a diff.
+/// Which text an offset belongs to. Cloning keeps the identity, and a new one tells apart a
+/// reopened file, or the two sides of a diff.
 #[derive(Clone, Default)]
 pub struct SourceId(Arc<()>);
 
@@ -28,8 +28,7 @@ impl fmt::Debug for SourceId {
     }
 }
 
-/// Revisions only have meaning together with source identity. They increase monotonically,
-/// including undo/redo, and are never reused for a source. These stamps are process-local.
+/// Revisions of one source only go up, through undo and redo too, and are never reused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceStamp {
     pub source: SourceId,
@@ -37,7 +36,6 @@ pub struct SourceStamp {
 }
 
 impl SourceStamp {
-    /// The next revision of the same source. Exhaustion is an error, never wraparound.
     pub fn next(&self) -> Self {
         Self {
             source: self.source.clone(),
@@ -49,8 +47,7 @@ impl SourceStamp {
     }
 }
 
-/// A cheap Rope clone with a stable source stamp. The owner must issue a new revision
-/// whenever its contents change. Mutating the owner's rope cannot change this value.
+/// A cheap Rope clone. The owner must issue a new revision whenever its contents change.
 #[derive(Clone, Debug)]
 pub struct TextSnapshot {
     stamp: SourceStamp,
@@ -74,16 +71,15 @@ impl TextSnapshot {
     }
 }
 
-/// A zero-based LF line and UTF-8 byte column, suitable for incremental parser edits.
-/// CR is an ordinary byte; the position between CR and LF is valid and preserves both.
+/// A zero-based line and UTF-8 byte column, as incremental parsers take edits. Only LF ends a line,
+/// so CR is an ordinary byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BytePoint {
     pub line: usize,
     pub column: usize,
 }
 
-/// An invalid or reversed range, an out-of-bounds offset, or an offset inside a scalar
-/// (UTF-8) or surrogate pair (UTF-16). Strict boundaries return this instead of rounding.
+/// The range is reversed, or an offset is out of bounds or inside a scalar or surrogate pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidOffset;
 
@@ -95,7 +91,6 @@ impl fmt::Display for InvalidOffset {
 
 impl std::error::Error for InvalidOffset {}
 
-/// Validates a half-open byte range, including order and both scalar boundaries.
 pub fn validate_range(rope: &Rope, range: &Range<usize>) -> Result<(), InvalidOffset> {
     if range.start > range.end {
         return Err(InvalidOffset);
@@ -105,7 +100,6 @@ pub fn validate_range(rope: &Rope, range: &Range<usize>) -> Result<(), InvalidOf
     Ok(())
 }
 
-/// The scalar index at a UTF-8 boundary. Scalar indices are only used at the Rope boundary.
 pub fn byte_to_char(rope: &Rope, byte: usize) -> Result<usize, InvalidOffset> {
     let char = rope.try_byte_to_char(byte).map_err(|_| InvalidOffset)?;
     (rope.char_to_byte(char) == byte)
@@ -117,8 +111,6 @@ pub fn byte_to_utf16(rope: &Rope, byte: usize) -> Result<usize, InvalidOffset> {
     Ok(rope.char_to_utf16_cu(byte_to_char(rope, byte)?))
 }
 
-/// Rejects surrogate interiors and offsets beyond EOF. Platform input adapters may apply
-/// their own documented clamping before entering this strict shared contract.
 pub fn utf16_to_byte(rope: &Rope, utf16: usize) -> Result<usize, InvalidOffset> {
     let char = rope
         .try_utf16_cu_to_char(utf16)
@@ -138,9 +130,9 @@ pub fn byte_to_point(rope: &Rope, byte: usize) -> Result<BytePoint, InvalidOffse
     })
 }
 
-/// One replacement in a transaction. `old`/`old_points` refer to the text immediately
-/// before this edit; `new`/`new_points` refer to the text immediately after it. Later edits
-/// use that resulting text, not the original transaction's coordinate space.
+/// One replacement in a transaction. `old` and `old_points` are in the text just before this edit,
+/// and `new` and `new_points` in the text just after it, so a later edit's `old` counts the earlier
+/// ones.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextEdit {
     pub old: Range<usize>,
@@ -150,7 +142,6 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
-    /// Describes a replacement without mutating or copying the source text.
     pub fn replacement(
         rope: &Rope,
         old: Range<usize>,
@@ -200,17 +191,14 @@ impl TextEdit {
         }
     }
 
-    /// A range in the text before this edit, in the text after it. It grows to cover
-    /// whatever replaced bytes it overlapped or touched.
+    /// The range grows to cover whatever replaced bytes it overlapped or touched.
     pub fn map_range(&self, range: &Range<usize>) -> Range<usize> {
         self.map(range.start, Bias::Before)..self.map(range.end, Bias::After)
     }
 }
 
-/// One atomic publication: one revision for typing/replacement, an entire undo/redo group,
-/// or a disk reload. `edits` are nonempty and in application order (undo reverses history;
-/// redo follows it). No intermediate revision is published. A consumer that missed `before`
-/// must rebuild from a snapshot rather than applying this transaction to unrelated text.
+/// One revision's edits, in the order they apply: a keystroke, a whole undo or redo group, or a
+/// disk reload. A consumer that missed `before` must start over from a snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextChange {
     pub before: SourceStamp,
@@ -219,7 +207,6 @@ pub struct TextChange {
 }
 
 impl TextChange {
-    /// Earliest LF line invalidated by this ordered transaction.
     pub fn first_changed_line(&self) -> usize {
         self.edits
             .iter()
@@ -244,7 +231,7 @@ impl TextChange {
             .fold(offset, |offset, edit| edit.map(offset, bias))
     }
 
-    /// A range in the text at `before`, in the text at `after`, grown over any edit it touched.
+    /// The range grows over any edit it touched.
     pub fn map_range(&self, range: &Range<usize>) -> Range<usize> {
         self.map(range.start, Bias::Before)..self.map(range.end, Bias::After)
     }

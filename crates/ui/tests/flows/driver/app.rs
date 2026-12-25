@@ -173,7 +173,6 @@ impl App {
         window
     }
 
-    /// A window with no project, on the landing screen.
     pub fn open_landing(&mut self) -> Window {
         self.open_window(None)
     }
@@ -272,7 +271,6 @@ impl App {
             .expect("a sample worktree")
     }
 
-    /// The branch checked out in the worktree at `worktree`, as Git has it now.
     pub fn branch(&self, worktree: &str) -> Option<String> {
         let repository = self.repository(worktree);
         let checked_out = repository
@@ -284,16 +282,20 @@ impl App {
 
     /// The text of `file` in the worktree at `worktree`, as it is on disk.
     pub fn file(&self, worktree: &str, file: &str) -> String {
-        match self.git().read_file(Path::new(worktree), Path::new(file)) {
-            Ok(Version::Text(text)) => text,
+        match self.version(worktree, file) {
+            Version::Text(text) => text,
             read => panic!("{file} isn't text on disk: {read:?}"),
         }
     }
 
-    /// Whether `file` is on disk in the worktree at `worktree`.
-    pub fn on_disk(&self, worktree: &str, file: &str) -> bool {
+    /// `file` in the worktree at `worktree` as it is on disk, text or not.
+    pub fn version(&self, worktree: &str, file: &str) -> Version {
         let read = self.git().read_file(Path::new(worktree), Path::new(file));
-        !matches!(read, Ok(Version::Missing))
+        read.expect("the fake reads any file")
+    }
+
+    pub fn on_disk(&self, worktree: &str, file: &str) -> bool {
+        self.version(worktree, file) != Version::Missing
     }
 
     /// The text on the screens of the terminals in the worktree at `worktree`, the one used last
@@ -309,7 +311,6 @@ impl App {
         })
     }
 
-    /// How many terminals' shells are running, started and not yet ended.
     pub fn shells_running(&self) -> usize {
         self.shells.as_ref().expect("the app has a shell").running()
     }

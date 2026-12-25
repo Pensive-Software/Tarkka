@@ -7,7 +7,6 @@ use theme::{ActiveTheme, IconSize, Typeset};
 use super::ChangesPanel;
 use crate::view_callback;
 
-/// What a line says, and what its Undo does.
 pub(super) struct UndoLine<Hold, Undo> {
     /// Tells its lines apart, and names its Undo for tests, as `undo-<kind>`.
     pub kind: &'static str,
@@ -15,7 +14,6 @@ pub(super) struct UndoLine<Hold, Undo> {
     pub icon: IconName,
     /// What happened, such as Discarded.
     pub done: &'static str,
-    /// What it happened to, such as a file's name.
     pub what: SharedString,
     /// Called as the pointer comes onto the line and leaves it, to keep the offer from ending
     /// meanwhile.

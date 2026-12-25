@@ -15,12 +15,10 @@ use crate::{
 pub const PROJECT_THEMES: &str = ".tarkka/themes";
 
 impl Projects {
-    /// The themes `project` shares, once they're read.
     pub fn themes(&self, project: ProjectId) -> Option<&[TomlFile]> {
         self.project_state(project)?.themes.as_deref()
     }
 
-    /// Reads the themes in `project`'s `PROJECT_THEMES` again, off the UI thread.
     pub fn read_themes(&mut self, project: ProjectId, cx: &mut Context<Self>) -> Task<Result<()>> {
         let Some(root) = self.project(project).map(|it| it.repository.root.clone()) else {
             return Task::ready(Ok(()));
@@ -41,8 +39,8 @@ impl Projects {
         })
     }
 
-    /// Adds a theme file called `name` to the ones `project` shares, off the UI thread, then reads
-    /// them again. Fails, leaving the file alone, when one by that name exists.
+    /// Adds a theme file called `name` to the ones `project` shares, then reads them again. Fails,
+    /// leaving the file alone, when one by that name exists.
     pub fn add_theme(
         &mut self,
         project: ProjectId,
@@ -61,7 +59,7 @@ impl Projects {
                 if git.read_file(&worktree, &path)? != Version::Missing {
                     bail!("{} already exists", path.display());
                 }
-                git.write_file(&worktree, &path, &text)
+                git.write_file(&worktree, &path, text.as_bytes())
             },
             cx,
         );
@@ -75,14 +73,13 @@ impl Projects {
         })
     }
 
-    /// The run configurations `project` saves, once read. None until then.
     pub fn run_configs(&self, project: ProjectId) -> &[RunConfig] {
         self.project_state(project)
             .map_or(&[], |state| state.run_configs.as_slice())
     }
 
-    /// Reads the run configurations in the project's `.tarkka/project.toml` off the UI thread.
-    /// A project without the file has none, and a file that doesn't parse posts a notice.
+    /// Reads the run configurations in the project's `.tarkka/project.toml`. A project without the
+    /// file has none, and a file that doesn't parse posts a notice.
     pub fn read_run_configs(
         &mut self,
         project: ProjectId,
@@ -103,7 +100,7 @@ impl Projects {
                     let notice = Notice::failed(title, Origin::Config, error);
                     cx.update(|cx| Notices::post(notice, cx));
                 })?,
-                Version::Missing | Version::Binary => ProjectFile::default(),
+                Version::Missing | Version::Binary(_) => ProjectFile::default(),
             }
             .run;
             this.update(cx, |this, cx| {
@@ -113,10 +110,9 @@ impl Projects {
         })
     }
 
-    /// Makes `configs` the run configurations `project`'s file shares, off the UI thread, then
-    /// reads them again. The rest of the file stays as it was, and a configuration `renamed`
-    /// keeps its table. Fails, changing nothing, in a repository that isn't trusted or while the
-    /// file doesn't parse.
+    /// Makes `configs` the run configurations `project`'s file shares, then reads them again. The
+    /// rest of the file stays as it was, and a configuration `renamed` keeps its table. Fails,
+    /// changing nothing, in a repository that isn't trusted or while the file doesn't parse.
     pub fn set_run_configs(
         &mut self,
         project: ProjectId,
@@ -136,12 +132,12 @@ impl Projects {
                 let text = match git.read_file(root, path)? {
                     Version::Text(text) => text,
                     Version::Missing => String::new(),
-                    Version::Binary => bail!("{PROJECT_FILE} isn't text"),
+                    Version::Binary(_) => bail!("{PROJECT_FILE} isn't text"),
                 };
                 git.write_file(
                     root,
                     path,
-                    &ProjectFile::with_run(&text, &configs, renamed.as_ref())?,
+                    ProjectFile::with_run(&text, &configs, renamed.as_ref())?.as_bytes(),
                 )
             },
             cx,

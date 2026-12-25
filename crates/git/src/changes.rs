@@ -20,7 +20,7 @@ pub(crate) fn changes(
 ) -> Result<Changes> {
     let head = text(cli.git(&["rev-parse", "-q", "--verify", "HEAD"]).ok());
     let branch = text(cli.git(&["symbolic-ref", "-q", "--short", "HEAD"]).ok());
-    let uncommitted = uncommitted(cli, head.is_some())?;
+    let mut uncommitted = uncommitted(cli, head.is_some())?;
     let Some(head) = head else {
         // Before the first commit there's nothing to compare with.
         return Ok(Changes {
@@ -76,6 +76,16 @@ pub(crate) fn changes(
         }
         _ => Vec::new(),
     };
+    let in_progress = merge::in_progress(cli);
+    if let Some(in_progress) = &in_progress {
+        // Branches with no commit in common have none to compare with, and nor does a branch's very
+        // first commit, so none of it is marked.
+        let brought_in = merge::brought_in(cli, in_progress).unwrap_or_default();
+        for file in &mut uncommitted {
+            let brought_in = brought_in.contains(&file.path);
+            file.merged_in = brought_in.then(|| in_progress.joining());
+        }
+    }
     Ok(Changes {
         base: base.map(|(branch, _)| Base {
             branch: branch.into(),
@@ -89,7 +99,7 @@ pub(crate) fn changes(
         uncommitted,
         commits,
         earlier,
-        in_progress: merge::in_progress(cli),
+        in_progress,
         stashes: stash::list(cli)?,
     })
 }
@@ -119,7 +129,6 @@ fn log(
         .collect())
 }
 
-/// Each changed file with its line counts against HEAD, staged and unstaged together.
 fn uncommitted(cli: &Runner<'_>, has_head: bool) -> Result<Vec<FileChange>> {
     let submodules = cli.submodule_args();
     let mut files = parse::uncommitted(&cli.git(&[parse::UNCOMMITTED, submodules].concat())?);
@@ -159,7 +168,6 @@ fn untracked_lines(path: &Path) -> usize {
     }
 }
 
-/// The remote branch `branch` tracks.
 struct Tracking {
     remote: String,
     /// Its full ref, such as `refs/remotes/origin/main`.
@@ -250,14 +258,12 @@ fn base_refs(cli: &Runner<'_>, remote: &str, name: &str) -> Option<(String, Vec<
     (!references.is_empty()).then(|| (name.to_owned(), references))
 }
 
-/// `reference` if it exists.
 pub(crate) fn resolve(cli: &Runner<'_>, reference: &str) -> Option<String> {
     cli.git(&["rev-parse", "-q", "--verify", reference])
         .is_ok()
         .then(|| reference.to_owned())
 }
 
-/// The lines of a command's output.
 pub(crate) fn lines(output: &[u8]) -> impl Iterator<Item = String> + '_ {
     output
         .split(|&byte| byte == b'\n')
@@ -265,7 +271,6 @@ pub(crate) fn lines(output: &[u8]) -> impl Iterator<Item = String> + '_ {
         .map(|line| String::from_utf8_lossy(line).into_owned())
 }
 
-/// The first line of a command's output, if it printed one.
 fn text(output: Option<Vec<u8>>) -> Option<String> {
     lines(&output?).next()
 }

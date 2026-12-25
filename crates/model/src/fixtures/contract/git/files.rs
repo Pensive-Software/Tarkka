@@ -11,14 +11,15 @@ pub(super) fn a_written_file_reads_back(backend: &dyn GitBackend, worktree: &Pat
     let uncommitted = changes(backend, worktree).uncommitted;
     let modified = find(&uncommitted, &[FileStatus::Modified], "a modified file");
     let text = "written by the contract\n";
-    backend.write_file(worktree, &modified.path, text).unwrap();
+    backend
+        .write_file(worktree, &modified.path, text.as_bytes())
+        .unwrap();
     assert_eq!(
         backend.read_file(worktree, &modified.path).unwrap(),
         Version::Text(text.into())
     );
 }
 
-/// An uncommitted file's new version is the file as it is on disk.
 pub(super) fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, worktree: &Path) {
     let uncommitted = changes(backend, worktree).uncommitted;
     find(
@@ -35,7 +36,6 @@ pub(super) fn uncommitted_versions_match_the_files(backend: &dyn GitBackend, wor
     }
 }
 
-/// Every uncommitted file on disk is listed, and a deleted one isn't.
 pub(super) fn files_are_what_is_on_disk(backend: &dyn GitBackend, worktree: &Path) {
     let listed = backend.files(worktree, Trusted).unwrap();
     for file in changes(backend, worktree).uncommitted {
@@ -114,7 +114,7 @@ pub(super) fn a_folder_lists_its_toml_files_as_last_written(
     for text in ["b = 1\n", "a = 2\n"] {
         for file in ["listed.toml", "listed.txt"] {
             backend
-                .write_file(worktree, &folder.join(file), text)
+                .write_file(worktree, &folder.join(file), text.as_bytes())
                 .unwrap();
         }
         assert_eq!(listed(folder), [TomlFile::new("listed", text)]);

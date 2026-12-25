@@ -28,7 +28,6 @@ pub(crate) enum SideLine {
 }
 
 impl SideLine {
-    /// Line `line` of the text, unmarked.
     pub(crate) fn plain(line: usize) -> Self {
         SideLine::Own {
             line,
@@ -38,8 +37,7 @@ impl SideLine {
         }
     }
 
-    /// The line of `file` it is, as `side` shows it: of the side's own file, or for one it
-    /// removed, of the base.
+    /// `None` when `file` isn't the one the line is from. A line `side` removed is from the base.
     pub(crate) fn of(self, file: ConflictSide, side: ConflictSide) -> Option<usize> {
         match self {
             SideLine::Own { in_file, .. } if file == side => in_file,
@@ -48,7 +46,7 @@ impl SideLine {
         }
     }
 
-    /// How the line is marked, which it isn't once its side is `dismissed`.
+    /// A dismissed side's lines aren't marked.
     pub(crate) fn kind(self, dismissed: bool) -> LineKind {
         match self {
             _ if dismissed => LineKind::Context,
@@ -58,7 +56,7 @@ impl SideLine {
         }
     }
 
-    /// The same line with the text's lines counted from `to` where they were from `from`.
+    /// The text's lines count from `to` where they counted from `from`.
     fn moved(self, from: usize, to: usize) -> Self {
         let moved = |line: usize| line - from + to;
         match self {
@@ -81,18 +79,17 @@ impl SideLine {
     }
 }
 
-/// A conflict and what each of [`SIDES`] shows in it.
+/// `sides` and `kept` are in the order of [`SIDES`].
 #[derive(Clone, Debug)]
 pub(crate) struct SidedConflict {
     pub(crate) framed: Framed,
     /// As Git left the conflict, by the lines of the text with no conflict settled.
     pub(crate) sides: [Vec<SideLine>; 2],
     /// As the text has them now, by its lines. None for a dismissed side once the conflict is
-    /// settled, which left the text.
+    /// settled, which left the text, and for lines that were never in it.
     pub(crate) kept: [Option<Vec<SideLine>>; 2],
 }
 
-/// What both sides started from, and what each side's file changed in it.
 pub(crate) struct Base {
     text: Rope,
     changes: [LineDiff; 2],
@@ -107,8 +104,7 @@ impl Base {
         }
     }
 
-    /// Marks a side's `lines` of `text` against the lines of the base that lines
-    /// `in_file` of the side's file came from.
+    /// Marks `lines` against the lines of the base that `in_file` came from.
     fn mark(
         &self,
         side: usize,
@@ -157,8 +153,8 @@ impl Base {
     }
 }
 
-/// The lines of `diff`'s old text that `lines` of the new one came from, with the ones removed at
-/// either end. A change that starts or ends inside `lines` pairs up from its top.
+/// Takes in the old lines removed at either end. A change that starts or ends inside `lines` pairs
+/// up from its top.
 fn came_from(diff: &LineDiff, lines: Range<usize>) -> Range<usize> {
     let old = |at: usize, passed: usize| {
         let Some(change) = passed.checked_sub(1).map(|last| &diff.changes[last]) else {
@@ -176,8 +172,7 @@ fn came_from(diff: &LineDiff, lines: Range<usize>) -> Range<usize> {
     old(lines.start, above)..old(lines.end, through)
 }
 
-/// Says which line of the side's file each of its own `lines` is, given their `numbers` there
-/// from line `start` of the text on.
+/// `numbers` are the lines of the side's file, from line `start` of the text on.
 fn number(lines: &mut [SideLine], start: usize, numbers: &[Option<usize>]) {
     for shown in lines {
         if let SideLine::Own { line, in_file, .. } = shown {
@@ -186,8 +181,6 @@ fn number(lines: &mut [SideLine], start: usize, numbers: &[Option<usize>]) {
     }
 }
 
-/// The conflicts that show with what each side has in them, and how each side's file lines up
-/// with the text.
 pub(crate) struct Sided {
     pub(crate) conflicts: Vec<SidedConflict>,
     /// None until the sides are read.
@@ -206,7 +199,11 @@ impl Sided {
     ) -> Self {
         let files = files.map(|files| {
             [0, 1].map(|nth| {
-                let taken = taking(unsettled, SIDES[nth]);
+                // Markers in a file that's settled are lines of its own.
+                let taken = match framed.is_empty() {
+                    true => text.to_string(),
+                    false => taking(unsettled, SIDES[nth]),
+                };
                 SideFile(LineDiff::new(files[nth], &taken))
             })
         });
@@ -240,6 +237,7 @@ impl Sided {
                 let side = marked(unsettled, lines);
                 let kept = match &framed.landed {
                     Some(landed) => landed[nth].clone().map(|lines| marked(text, lines)),
+                    None if !framed.in_text => None,
                     None => {
                         let moved = |line: &SideLine| line.moved(start, framed.lines.start);
                         Some(side.iter().map(moved).collect())
@@ -265,7 +263,7 @@ impl Sided {
 pub(crate) struct SideFile(LineDiff);
 
 impl SideFile {
-    /// The side's line beside line `at` of the merged text taking this side, if it has one.
+    /// `at` is a line of the merged text as taking this side leaves it.
     pub(crate) fn paired(&self, at: usize) -> Option<usize> {
         let changes = &self.0.changes;
         let after = changes.partition_point(|change| change.new.start <= at);
@@ -280,8 +278,8 @@ impl SideFile {
         }
     }
 
-    /// The side's lines that nothing in the merged text is beside, which come before line `at`
-    /// of it.
+    /// The side's lines that nothing in the merged text is beside, which come before line `at` of
+    /// it.
     pub(crate) fn alone_before(&self, at: usize) -> Range<usize> {
         let changes = &self.0.changes;
         let ends_here = changes.partition_point(|change| change.new.end < at);

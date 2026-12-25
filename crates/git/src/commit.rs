@@ -11,8 +11,7 @@ pub(crate) fn commit(cli: &Runner<'_>, message: &str) -> Result<()> {
         .map(drop)
 }
 
-/// Replaces the newest commit with one that also takes what's staged, under `message`, and
-/// returns the sha of the one it replaced.
+/// Returns the sha of the commit it replaced.
 pub(crate) fn amend(cli: &Runner<'_>, message: &str) -> Result<String> {
     let replaced = cli.git(&["rev-parse", "--verify", "HEAD"])?;
     let amend = ["commit", "--amend", "-q", "--file=-"];
@@ -20,8 +19,7 @@ pub(crate) fn amend(cli: &Runner<'_>, message: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&replaced).trim().to_owned())
 }
 
-/// Moves the branch back to the commit at `sha`, which an amend replaced. The index stays, so
-/// what the amend took is staged again.
+/// The index stays, so what the amend took is staged again.
 pub(crate) fn undo_amend(cli: &Runner<'_>, sha: &str) -> Result<()> {
     cli.git(&["reset", "--soft", "-q", sha]).map(drop)
 }

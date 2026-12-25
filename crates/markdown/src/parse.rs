@@ -1,23 +1,25 @@
 //! Builds a document's blocks from what the markdown parser reads, and from the HTML people write
 //! in between.
 
-use std::mem;
+mod table;
+
+use std::{borrow::Cow, mem};
 
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream,
 };
 
 use crate::{
-    Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text,
+    Alert, Align, Block, Code, Document, Item, Link, Style, Table, Text, emoji,
     html::{self, Part},
     links,
+    parse::table::{Cell, Rows},
 };
 
 /// How far blocks nest inside others. Deeper ones go in the last that fits, so nothing that walks
 /// the blocks runs out of stack.
 const DEEPEST: usize = 16;
 
-/// Reads `markdown`. In a `comment`, a line break stays one and `#12` is a link.
 pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
@@ -40,7 +42,6 @@ pub(crate) fn parse(markdown: &str, comment: bool) -> Document {
     builder.finish()
 }
 
-/// What's open around the text being read.
 #[derive(Default)]
 struct Layer {
     kind: Kind,
@@ -57,6 +58,8 @@ enum Kind {
     Document,
     Quote,
     Alert(Alert),
+    /// What a `<dl>` explains, set apart by its style as there's no block for it.
+    Term,
     List {
         first: Option<u64>,
         items: Vec<Item>,
@@ -68,6 +71,12 @@ enum Kind {
         index: usize,
         summary: Text,
         open: bool,
+    },
+    /// An HTML table. What's in it but in no cell goes before it.
+    Table(Rows),
+    Cell {
+        cell: Cell,
+        code: usize,
     },
 }
 
@@ -87,15 +96,12 @@ struct Builder {
     /// The links open around them, with nothing for one that can't be followed.
     links: Vec<Option<Link>>,
     heading: Option<u8>,
-    /// Whether the last block of code is still being read.
     in_code: bool,
-    /// What the image being read says it shows, and its address.
+    /// The image's description and address.
     image: Option<(String, Option<String>)>,
-    /// The table being read, whose cells hold text and nothing else.
+    /// A markdown table's cells hold text and nothing else.
     table: Option<Table>,
-    /// The cells of its row being read.
     cells: Vec<Text>,
-    /// Whether a section's title is being read.
     summary: bool,
 }
 
@@ -268,7 +274,7 @@ impl Builder {
                     self.image = Some((tag.attribute("alt").unwrap_or_default(), source));
                     self.end_image();
                 }
-                ("hr" | "details" | "summary", _) if self.table.is_some() => {}
+                ("hr" | "details" | "summary", _) if self.table.is_some() => self.break_text(),
                 ("hr", _) => self.add(Block::Rule),
                 ("details", false) => {
                     self.open_tag(Kind::Section {
@@ -283,14 +289,29 @@ impl Builder {
                 }
                 ("summary", false) => {
                     self.finish_text();
-                    self.summary = self.in_section();
+                    self.summary = self.wants_title();
                 }
-                ("summary", true) => self.end_summary(),
+                ("summary", true) => self.finish_text(),
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", closes) => {
                     self.break_text();
                     self.heading = (!closes).then(|| tag.name.as_bytes()[1] - b'0');
                 }
-                ("ul" | "ol" | "li" | "pre", _) if self.holds_text() => self.break_text(),
+                ("blockquote" | "dl" | "dt" | "dd" | "ul" | "ol" | "li" | "pre" | "table", _)
+                    if self.holds_text() =>
+                {
+                    self.break_text()
+                }
+                ("blockquote", false) => self.open_tag(Kind::Quote),
+                ("blockquote", true) => self.close_tag(|kind| matches!(kind, Kind::Quote)),
+                ("dl", false) => self.finish_text(),
+                ("dl" | "dt" | "dd", closes) => {
+                    // The end of a term may be left out.
+                    self.close_tag(|kind| matches!(kind, Kind::Term));
+                    if tag.name == "dt" && !closes {
+                        self.open_tag(Kind::Term);
+                        self.strong += 1;
+                    }
+                }
                 ("ul" | "ol", false) => {
                     let first = tag.attribute("start").and_then(|first| first.parse().ok());
                     self.open_tag(Kind::List {
@@ -310,19 +331,29 @@ impl Builder {
                     self.name_code(tag.attribute("lang").as_deref().and_then(language));
                 }
                 ("pre", true) => self.finish_text(),
-                (
-                    "p" | "div" | "center" | "blockquote" | "dl" | "dt" | "dd" | "table"
-                    | "caption" | "tr" | "th" | "td",
-                    _,
-                ) => self.break_text(),
+                ("table", false) => self.open_tag(Kind::Table(Rows::default())),
+                ("table", true) => self.close_tag(|kind| matches!(kind, Kind::Table(_))),
+                ("caption" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td", closes) => {
+                    match (self.end_cell(), tag.name.as_str()) {
+                        (None, _) | (_, "caption") => {}
+                        (Some(_), "th" | "td") if closes => {}
+                        (Some(_), "th" | "td") => self.open_tag(Kind::Cell {
+                            cell: Cell::new(&tag),
+                            code: self.code.len(),
+                        }),
+                        (Some(rows), _) => rows.read(&tag),
+                    }
+                }
+                ("p" | "div" | "center", _) => self.break_text(),
                 _ => {}
             }
         }
     }
 
-    fn in_section(&self) -> bool {
+    /// Only a section's first `<summary>` is its title.
+    fn wants_title(&self) -> bool {
         let top = self.layers.last().map(|layer| &layer.kind);
-        matches!(top, Some(Kind::Section { .. }))
+        matches!(top, Some(Kind::Section { summary, .. }) if summary.is_empty())
     }
 
     /// Whether what's being read is one text, whatever blocks its tags would make.
@@ -330,7 +361,6 @@ impl Builder {
         self.table.is_some() || self.summary
     }
 
-    /// Adds text as it's written.
     fn words(&mut self, text: &str) {
         if self.in_code {
             return (self.code.last_mut().expect("the code being read"))
@@ -347,16 +377,25 @@ impl Builder {
             code: self.mono > 0,
         };
         let link = self.links.iter().rev().flatten().next();
-        if link.is_some() || style.code {
+        // An address that's shown is shown as it is.
+        let bare = matches!(link, Some(Link::Address(address)) if address == text);
+        if style.code || bare {
             return self.text.push(text, style, link);
+        }
+        let shown = |text| match self.comment {
+            true => Cow::from(emoji::shown(text)),
+            false => Cow::from(text),
+        };
+        if link.is_some() {
+            return self.text.push(&shown(text), style, link);
         }
         let mut at = 0;
         for (range, link) in links::find(text, self.comment) {
-            self.text.push(&text[at..range.start], style, None);
+            self.text.push(&shown(&text[at..range.start]), style, None);
             self.text.push(&text[range.clone()], style, Some(&link));
             at = range.end;
         }
-        self.text.push(&text[at..], style, None);
+        self.text.push(&shown(&text[at..]), style, None);
     }
 
     /// Adds text from HTML, where any amount of space is one outside a `<pre>`.
@@ -438,7 +477,6 @@ impl Builder {
         }
     }
 
-    /// Adds `block` after the words before it.
     fn add(&mut self, block: Block) {
         self.finish_text();
         self.push(block);
@@ -492,7 +530,26 @@ impl Builder {
         }
     }
 
-    /// Closes the innermost layer.
+    /// Closes the cell being read of the innermost table, whose end tag may be left out, and gives
+    /// that table's rows. Outside a table it only ends the text.
+    fn end_cell(&mut self) -> Option<&mut Rows> {
+        let inside = self
+            .tagged()
+            .position(|kind| matches!(kind, Kind::Table(_)));
+        let Some(inside) = inside.filter(|_| !self.holds_text()) else {
+            self.break_text();
+            return None;
+        };
+        self.finish_text();
+        for _ in 0..inside {
+            self.close();
+        }
+        match &mut self.layers.last_mut()?.kind {
+            Kind::Table(rows) => Some(rows),
+            _ => None,
+        }
+    }
+
     fn close(&mut self) {
         let layer = self.layers.pop().expect("a layer to close");
         let around = self.layers.last_mut().expect("the document stays open");
@@ -507,6 +564,26 @@ impl Builder {
                     self.extend(blocks);
                 }
                 return;
+            }
+            Kind::Cell { mut cell, code } => {
+                cell.text = table::cell_text(blocks, &self.code);
+                self.code.truncate(code);
+                if let Kind::Table(rows) = &mut around.kind {
+                    rows.push(cell);
+                }
+                return;
+            }
+            Kind::Table(rows) => {
+                self.extend(blocks);
+                return self.extend(rows.into_blocks());
+            }
+            Kind::Term => {
+                self.strong = self.strong.saturating_sub(1);
+                return self.extend(blocks);
+            }
+            Kind::Section { summary, .. } if layer.flat => {
+                let title = (!summary.is_empty()).then_some(Block::Paragraph(summary));
+                return self.extend(title.into_iter().chain(blocks));
             }
             _ if layer.flat => return self.extend(blocks),
             Kind::Document => return,

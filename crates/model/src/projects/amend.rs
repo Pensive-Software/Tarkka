@@ -25,7 +25,6 @@ pub(super) struct Pending {
 }
 
 impl WorktreeState {
-    /// The amend that can still be undone, if any.
     pub fn amended(&self) -> Option<&Amended> {
         Some(&self.amended.as_ref()?.amended)
     }

@@ -39,7 +39,6 @@ impl SettingMenus {
         }
     }
 
-    /// The dropdown of `setting`, open or not.
     fn select(&self, setting: &'static str, label: impl Into<SharedString>) -> Select {
         let opened = self
             .open

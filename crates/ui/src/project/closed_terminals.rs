@@ -11,8 +11,7 @@ use super::ProjectView;
 use crate::{terminal, view_callback};
 
 impl ProjectView {
-    /// The worktree's closed terminals' toasts at the view's bottom right, the one closed last
-    /// lowest.
+    /// The one closed last is lowest.
     pub(super) fn closed_terminals(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let terminals = Terminals::try_global(cx)?;
         let list = terminals.read(cx);
@@ -45,7 +44,7 @@ impl ProjectView {
         Some(corner.into_any_element())
     }
 
-    /// Undo shows it again, the x ends its shell now, and the pointer on it holds its time.
+    /// The pointer on it holds its time.
     fn closed_terminal(
         &self,
         terminals: &Entity<Terminals>,

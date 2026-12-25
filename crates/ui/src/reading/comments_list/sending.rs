@@ -23,7 +23,7 @@ impl ReadingView {
         }
     }
 
-    /// Shows comments as sent, once the forge has them.
+    /// Call it once the forge has the comments.
     pub(crate) fn comments_sent(&mut self, ids: &[CommentId], cx: &mut Context<Self>) {
         for &id in ids {
             if let Some(comment) = self.comments.get_mut(id) {
@@ -38,7 +38,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// What `comments` ask of an agent.
     pub(super) fn prompt_for(&self, comments: &[&Comment]) -> String {
         let asked: Vec<_> = comments
             .iter()

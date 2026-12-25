@@ -37,8 +37,11 @@ impl Edit {
         )
     }
 
-    /// Whether `self` continues typing or deleting where `last` left off.
+    /// Whether `self` continues typing or deleting where `last` left off, or types on the line
+    /// that `last` put a line break in for.
     fn joins(&self, last: &Edit) -> bool {
+        let on_new_line =
+            self.old.is_empty() && self.start == last.start && matches!(&*last.new, "\n" | "\r\n");
         let typing = last.old.is_empty()
             && self.old.is_empty()
             && self.start == last.start + last.new.len()
@@ -46,7 +49,7 @@ impl Edit {
         let deleting = last.new.is_empty()
             && self.new.is_empty()
             && (self.start + self.old.len() == last.start || self.start == last.start);
-        typing || deleting
+        typing || deleting || on_new_line
     }
 }
 

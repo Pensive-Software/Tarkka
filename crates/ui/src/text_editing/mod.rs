@@ -118,7 +118,6 @@ pub(crate) fn attach<V: TextEditing, E: InteractiveElement>(
         )
 }
 
-/// Moves the cursor to `target`, or with `select` extends the selection there.
 fn motion<V: TextEditing>(
     view: &mut V,
     select: bool,

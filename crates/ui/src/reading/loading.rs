@@ -1,8 +1,10 @@
 //! The page before its files are read, and in place of them when none could be.
 
 use components::PanelMessage;
-use gpui::{AnyElement, Context, IntoElement, SharedString, Styled, Window, div, prelude::*};
-use model::{FileChange, Load, Opened};
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, SharedString, Styled, Window, div, prelude::*,
+};
+use model::{FileChange, Load, Opened, Projects};
 use theme::{ActiveTheme, Typeset};
 
 use super::{ReadFile, ReadingEvent, ReadingView, Subject, noted_bounds};
@@ -26,14 +28,18 @@ pub(super) enum Loading {
 }
 
 impl ReadingView {
-    /// A page whose files [`Self::read`] is about to be told.
-    pub fn still_reading(subject: Subject, cx: &mut Context<Self>) -> Self {
-        let mut view = Self::new(subject, Vec::new(), Vec::new(), cx);
+    /// Its files come from [`Self::read`].
+    pub fn still_reading(
+        subject: Subject,
+        projects: Entity<Projects>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(subject, Vec::new(), Vec::new(), projects, cx);
         view.wait(cx);
         view
     }
 
-    /// Leaves the page blank, and shows a spinner once that has lasted.
+    /// Shows a spinner once it's been blank for a while.
     fn wait(&mut self, cx: &mut Context<Self>) {
         self.loading = Loading::Waiting;
         cx.spawn(async move |this, cx| {
@@ -73,7 +79,7 @@ impl ReadingView {
         }));
     }
 
-    /// Shows the files, or why none of the first ones could be read.
+    /// Says why instead when none of the first files could be read.
     pub(super) fn arrived(&mut self, files: Vec<ReadFile>, cx: &mut Context<Self>) {
         self.tried_again(files.iter().any(|file| file.failed.is_some()), cx);
         if !matches!(self.loading, Loading::Done { .. }) {
@@ -89,7 +95,7 @@ impl ReadingView {
         self.set_files(files, cx);
     }
 
-    /// What shows in place of the files until they're here, or when there are none.
+    /// `None` once there are files to show.
     pub(super) fn instead_of_files(
         &mut self,
         window: &mut Window,
@@ -121,7 +127,7 @@ impl ReadingView {
         Some(instead.into_any_element())
     }
 
-    /// `files`, or something said about them, fading in if they took long enough for a spinner.
+    /// Fades `files` in if they took long enough for a spinner.
     pub(super) fn arriving<E: Styled + IntoElement + 'static>(
         &self,
         files: E,

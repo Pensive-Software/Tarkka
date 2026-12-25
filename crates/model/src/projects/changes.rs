@@ -30,7 +30,8 @@ impl WorktreeState {
     }
 
     fn finish_read(&mut self, ticket: Ticket<ChangesRead>, read: Load<Changes>) -> bool {
-        let replaced = self.reads.current() != ticket;
+        // One that finds the index before a write that shows already is replaced by the read after it.
+        let replaced = self.reads.current() != ticket || self.unwritten > 0;
         let failed_again =
             matches!(read, Load::Failed(_)) && matches!(self.changes, Some(Load::Ready(_)));
         if replaced || failed_again {
@@ -42,7 +43,6 @@ impl WorktreeState {
 }
 
 impl Projects {
-    /// The changes in the worktree at `worktree`, once read.
     pub fn changes<'a>(&self, worktree: &Path, cx: &'a App) -> Option<&'a Arc<Changes>> {
         self.read_worktree(worktree, cx)?.changes()
     }
@@ -95,7 +95,6 @@ impl Projects {
         }
     }
 
-    /// The project with a worktree at `worktree`.
     pub(super) fn project_at(&self, worktree: &Path) -> Option<ProjectId> {
         let project = self.projects.iter().find(|project| {
             let worktrees = &project.repository.worktrees;
@@ -104,13 +103,12 @@ impl Projects {
         project.map(|project| project.id)
     }
 
-    /// Reads the changes in the worktree at `worktree` off the UI thread, replacing what's
-    /// cached, against the base branch picked for its project, else the one its project file
-    /// names. Until the first read succeeds they're loading, and a failure keeps why. After that,
-    /// the last changes read stay while another read runs, and when it fails, since its notice
-    /// says so. Open uncommitted files are read again too, since they may have changed. A commit's
-    /// files never change. Reads can finish in any order, so one that finishes after a newer one
-    /// started is dropped.
+    /// Reads the changes in the worktree at `worktree`, replacing what's cached, against the base
+    /// branch picked for its project, else the one its project file names. Until the first read
+    /// succeeds they're loading, and a failure keeps why. After that, the last changes read stay
+    /// while another read runs, and when it fails, since its notice says so. Open uncommitted files
+    /// are read again too, since they may have changed. A commit's files never change. Reads can
+    /// finish in any order, so one that finishes after a newer one started is dropped.
     pub fn read_changes(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
         let ticket = self.start_read(&worktree, cx);
         let earlier = self.update_worktree(&worktree, cx, |state, cx| {

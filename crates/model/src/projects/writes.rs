@@ -8,29 +8,29 @@ use std::{
 
 use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
-use gpui::{Context, SharedString, Task};
+use gpui::{AppContext as _, Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState};
 use crate::{
-    Checkout, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin, Prompts, Reconcile,
-    Restore, Restored, Rope, Severity, Version, conflict::has_markers,
+    Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
+    Prompts, Reconcile, Restore, Restored, Rope, Severity, Version, conflict::has_markers,
 };
 
 /// How long a fetch in the background waits after the last one.
 const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
 impl WorktreeState {
-    /// Stages `paths` in the cached changes, or unstages them, and returns the pathspecs that
-    /// do the same in Git's index. None before changes are read. A read already running finds
-    /// the index as it was, so it's dropped, and the read after the write takes its place.
-    fn set_staged(&mut self, paths: &[PathBuf], staged: bool) -> Option<Vec<PathBuf>> {
+    /// Runs `change` on the cached changes, ahead of a write that makes it in Git's index, or
+    /// returns false before they're read. Until that write is done a read finds the index as it
+    /// was, so it's dropped, and the one after the write takes its place.
+    fn show(&mut self, change: impl FnOnce(&mut Changes)) -> bool {
         let Some(Load::Ready(changes)) = self.changes.as_mut() else {
-            return None;
+            return false;
         };
         self.reads.advance();
-        let changes = Arc::make_mut(changes);
-        changes.set_staged_paths(paths, staged);
-        Some(changes.staging_pathspecs(paths, staged))
+        self.unwritten += 1;
+        change(Arc::make_mut(changes));
+        true
     }
 }
 
@@ -52,21 +52,29 @@ impl Projects {
         self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
     }
 
-    /// [`Self::set_staged`] for every uncommitted file.
+    /// [`Self::set_staged`] for every uncommitted file but the ones Git stopped on, whose
+    /// conflicts are settled one by one. Returns those still conflicted with the ones left alone.
+    /// Unstaging leaves out what the merge or the rebase brought in too, which its commit needs.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
         staged: bool,
         cx: &mut Context<Self>,
     ) -> Task<Vec<PathBuf>> {
-        let paths = self.changes(worktree, cx).map_or_else(Vec::new, |changes| {
-            changes
-                .uncommitted
-                .iter()
-                .map(|file| file.path.clone())
-                .collect()
-        });
-        self.stage_settled(worktree, paths, staged, cx)
+        let Some(changes) = self.changes(worktree, cx) else {
+            return Task::ready(Vec::new());
+        };
+        let files = changes.uncommitted.iter();
+        let (stopped_on, others): (Vec<_>, Vec<_>) = files
+            .filter(|file| staged || file.merged_in.is_none())
+            .partition(|file| changes.stopped_on(&file.path));
+        let others = others.iter().map(|file| file.path.clone()).collect();
+        let conflicted = stopped_on
+            .iter()
+            .filter(|file| staged && file.is_conflicted());
+        let conflicted: Vec<_> = conflicted.map(|file| file.path.clone()).collect();
+        let left = self.stage_settled(worktree, others, staged, cx);
+        cx.background_spawn(async move { [conflicted, left.await].concat() })
     }
 
     /// Stages the conflicted file at `path` whatever is in it, which records its conflicts as
@@ -133,6 +141,82 @@ impl Projects {
             .spawn(async move { left.await.unwrap_or_default() })
     }
 
+    /// Settles the conflicted file at `path` by deleting it, for one that a side deleted.
+    pub fn resolve_by_deleting(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
+        let deleted = path.to_path_buf();
+        self.write_index(
+            worktree,
+            format!("Couldn't delete {}", path.display()),
+            |changes| changes.delete_file(path),
+            move |git, worktree, trust| git.delete_file(worktree, trust, &deleted),
+            cx,
+        );
+    }
+
+    /// Settles the conflicted file at `path` by taking all of it from `side`, over what's on disk.
+    pub fn take_side(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        side: ConflictSide,
+        cx: &mut Context<Self>,
+    ) {
+        let taken = path.to_path_buf();
+        self.write_index(
+            worktree,
+            format!("Couldn't settle {}", path.display()),
+            |changes| changes.set_staged_paths(&[path.to_path_buf()], true),
+            move |git, worktree, trust| git.take_side(worktree, trust, &taken, side),
+            cx,
+        );
+    }
+
+    /// Makes the file at `path` conflicted again after it was settled, in a merge or a rebase
+    /// that's left to finish. It stays as it is on disk, or goes back to what it `had` before it
+    /// was settled.
+    pub fn reopen_conflict(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        had: Option<Version>,
+        cx: &mut Context<Self>,
+    ) {
+        let reopened = path.to_path_buf();
+        self.write_index(
+            worktree,
+            "Couldn't reopen the conflict",
+            |changes| changes.reopen_conflict(path),
+            move |git, worktree, trust| {
+                git.reopen_conflict(worktree, trust, &reopened)?;
+                // Git brings back its own copy, without edits no commit has.
+                match had.as_ref().and_then(Version::bytes) {
+                    Some(contents)
+                        if git.read_file(worktree, &reopened)?.bytes() != Some(contents) =>
+                    {
+                        git.write_file(worktree, &reopened, contents)
+                    }
+                    _ => Ok(()),
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Puts the file at `path` back as Git left it, conflicted, over what's on disk now. The task
+    /// ends once the changes are read again.
+    pub fn restart_conflict(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let title = format!("Couldn't start {} over", path.display());
+        let path = path.to_path_buf();
+        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
+            git.restart_conflict(worktree, trust, &path)
+        })
+    }
+
     fn write_staging(
         &mut self,
         worktree: &Path,
@@ -140,38 +224,63 @@ impl Projects {
         staged: bool,
         cx: &mut Context<Self>,
     ) {
-        let pathspecs = self.update_worktree(worktree, cx, |state, cx| {
-            let pathspecs = state.set_staged(paths, staged);
-            if pathspecs.is_some() {
-                cx.notify();
-            }
-            pathspecs
-        });
-        let Some(pathspecs) = pathspecs else {
-            return;
-        };
-
         let title = if staged {
             "Couldn't stage"
         } else {
             "Couldn't unstage"
         };
-        let worktree = worktree.to_path_buf();
+        let Some(changes) = self.changes(worktree, cx) else {
+            return;
+        };
+        let pathspecs = changes.staging_pathspecs(paths, staged);
+        self.write_index(
+            worktree,
+            title,
+            |changes| changes.set_staged_paths(paths, staged),
+            move |git, worktree, trust| git.set_staged(worktree, trust, &pathspecs, staged),
+            cx,
+        );
+    }
+
+    /// Shows a change to Git's index in the cached changes with `show`, then makes it with
+    /// `write`, after any write before it, and reads the changes again. Nothing is written before
+    /// the changes are first read.
+    fn write_index(
+        &mut self,
+        worktree: &Path,
+        failure: impl Into<Failure>,
+        show: impl FnOnce(&mut Changes),
+        write: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let state = self.worktree(worktree, cx);
+        let shown = state.update(cx, |state, cx| {
+            let shown = state.show(show);
+            if shown {
+                cx.notify();
+            }
+            shown
+        });
+        if !shown {
+            return;
+        }
+        // Deleting the worktree drops its state, and one added there since counts its own writes.
+        let state = state.downgrade();
+        let (worktree, failure) = (worktree.to_path_buf(), failure.into());
         self.writes.push(
             async move |this, cx| {
-                let Ok(write) = this.update(cx, |this, cx| {
-                    this.call_git(
-                        &worktree,
-                        title,
-                        move |git, path, trust| git.set_staged(path, trust, &pathspecs, staged),
-                        cx,
-                    )
-                }) else {
+                let Ok(write) =
+                    this.update(cx, |this, cx| this.call_git(&worktree, failure, write, cx))
+                else {
                     return;
                 };
                 // The backend reports a write Git refused. The read shows what Git has either way.
                 write.await.ok();
-                if let Ok(read) = this.update(cx, |this, cx| this.read_changes(worktree, cx)) {
+                let read = this.update(cx, |this, cx| {
+                    state.update(cx, |state, _| state.unwritten -= 1).ok();
+                    this.read_changes(worktree, cx)
+                });
+                if let Ok(read) = read {
                     read.await.ok();
                 }
             },
@@ -244,7 +353,6 @@ impl Projects {
         self.project_state_mut(project).fetch_finished = Some(self.now());
     }
 
-    /// Says `project` was last fetched at `at`.
     #[cfg(any(test, feature = "fixtures"))]
     pub(crate) fn insert_fetched(&mut self, project: ProjectId, at: SystemTime) {
         self.project_state_mut(project).fetch_finished = Some(at);
@@ -329,40 +437,32 @@ impl Projects {
     }
 
     /// Brings an upstream `worktree`'s branch has diverged from into it, by a merge or a rebase.
-    /// Stopping on conflicts isn't a failure: it's posted as a warning, and the changes then show
-    /// what's left to finish.
+    /// Stopping on conflicts isn't a failure, and the changes then show what's left to finish, which
+    /// is the caller's to show.
     pub fn pull_with(
         &mut self,
         worktree: &Path,
         how: Reconcile,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        let stopped = move |merged: &Merged| {
-            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(how))
-        };
-        self.write_work_saying(
-            worktree,
-            GitWork::Pull,
-            stopped,
-            cx,
-            move |git, at, trust| git.pull_with(at, trust, how),
-        )
+        self.write_work(worktree, GitWork::Pull, cx, move |git, at, trust| {
+            git.pull_with(at, trust, how)
+        })
     }
 
     /// Goes on with the rebase left to finish in `worktree`. Stopping again on the next commit
-    /// that conflicts isn't a failure, and is posted as a warning.
+    /// that conflicts isn't a failure, as in [`Self::pull_with`].
     pub fn continue_rebase(
         &mut self,
         worktree: &Path,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        let stopped = |merged: &Merged| {
-            (*merged == Merged::Conflicted).then(|| stopped_on_conflicts(Reconcile::Rebase))
-        };
-        let work = GitWork::ContinueRebase;
-        self.write_work_saying(worktree, work, stopped, cx, |git, worktree, trust| {
-            git.continue_rebase(worktree, trust)
-        })
+        self.write_work(
+            worktree,
+            GitWork::ContinueRebase,
+            cx,
+            |git, worktree, trust| git.continue_rebase(worktree, trust),
+        )
     }
 
     /// Puts `worktree` and its branch back as they were before the rebase left to finish.
@@ -501,7 +601,6 @@ impl Projects {
         )
     }
 
-    /// Deletes the stash at `sha` without bringing it back.
     pub fn drop_stash(
         &mut self,
         worktree: &Path,
@@ -526,26 +625,13 @@ impl Projects {
         cx: &mut Context<Self>,
         git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
-        self.write_work_saying(worktree, work, |_| None, cx, git_work)
-    }
-
-    /// [`Self::write_work`], posting what `said` gives for the result in place of the work's own
-    /// word for done.
-    fn write_work_saying<T: Send + 'static>(
-        &mut self,
-        worktree: &Path,
-        work: GitWork,
-        said: impl FnOnce(&T) -> Option<Notice> + 'static,
-        cx: &mut Context<Self>,
-        git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
-    ) -> Task<Result<T>> {
         let project = self.project_at(worktree).filter(|_| work.reaches_remote());
         let state = project.and_then(|project| self.project_states.get(&project));
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
             |this, failure, cx| this.write_after(fetching, worktree, failure, cx, git_work),
-            said,
+            |_| None,
             cx,
         )
     }
@@ -613,26 +699,6 @@ impl Projects {
     }
 }
 
-/// The warning that a pull stopped on conflicts, with a merge or a rebase left to finish.
-pub fn stopped_on_conflicts(how: Reconcile) -> Notice {
-    let (title, detail) = match how {
-        Reconcile::Merge => (
-            "Merge stopped on conflicts",
-            "Settle each file's conflicts, then commit the merge",
-        ),
-        Reconcile::Rebase => (
-            "Rebase stopped on conflicts",
-            "Settle each file's conflicts, then continue",
-        ),
-    };
-    Notice {
-        severity: Severity::Warning,
-        origin: Origin::Git,
-        title: title.into(),
-        detail: Some(detail.into()),
-    }
-}
-
 /// The warning that a stash came back with conflicts to resolve, and was kept.
 pub fn stash_conflicted(restore: Restore) -> Notice {
     let title = match restore {
@@ -661,11 +727,10 @@ pub fn skipped_conflicted(paths: &[PathBuf]) -> Option<Notice> {
         severity: Severity::Warning,
         origin: Origin::Git,
         title,
-        detail: Some(format!("Conflict markers are left in {names}").into()),
+        detail: Some(format!("Left to settle: {names}").into()),
     })
 }
 
-/// The names of the first two `files`, and how many more there are.
 pub(super) fn stash_message<'a>(files: impl IntoIterator<Item = &'a FileChange>) -> String {
     listed(files.into_iter().map(FileChange::name))
 }

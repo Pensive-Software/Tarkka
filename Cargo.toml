@@ -27,11 +27,11 @@ ui = { path = "crates/ui" }
 
 anyhow = "1"
 embed-resource = "3"
+emojis = "0.9"
 etcetera = "0.11"
 futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 imara-diff = "0.2"
-libtest-mimic = "0.8"
 linkify = "0.12"
 log = "0.4"
 notify = "8"

@@ -1,4 +1,5 @@
-//! Reads what Tarkka shows about this computer: the home folder and the file manager's name.
+//! Reads what Tarkka shows about this computer: the folders it has names for, how it writes paths and
+//! the file manager's name.
 
 use model::Desktop;
 
@@ -7,6 +8,8 @@ pub fn read() -> Desktop {
     let default = Desktop::default();
     Desktop {
         home: std::env::home_dir(),
+        windows: cfg!(windows),
+        app_data: std::env::var_os("APPDATA").map(Into::into),
         file_manager: file_manager().map_or(default.file_manager, Into::into),
     }
 }

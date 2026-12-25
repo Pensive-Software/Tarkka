@@ -32,7 +32,7 @@ pub(crate) struct Query<'a> {
     pub projects: &'a Projects,
     /// The project open in this window, and the worktree of it shown.
     pub shown: Option<(ProjectId, &'a Path)>,
-    /// The changes in the worktree shown, once they're read.
+    /// `None` until they're read.
     pub changes: Option<&'a Arc<Changes>>,
     /// The uncommitted file the window shows.
     pub open_file: Option<&'a Path>,
@@ -44,9 +44,9 @@ pub(crate) struct Query<'a> {
     pub desktop: &'a Desktop,
     pub tab: Tab,
     pub keyword: Option<&'a Keyword>,
-    /// Rows deleted from the worktree list, while they fold shut.
+    /// They're listed while they fold shut.
     pub leaving: &'a [Leaving],
-    /// The title bar menu the palette is shown as, which lists in place of a tab or keyword.
+    /// The menu lists in place of a tab or keyword.
     pub menu: Option<TitleMenu>,
     pub text: &'a str,
     pub settings: &'a [SettingRow],
@@ -59,28 +59,25 @@ pub(crate) struct Query<'a> {
 }
 
 impl Query<'_> {
-    /// The project open in this window, if any.
     pub fn current(&self) -> Option<ProjectId> {
         self.shown.map(|(project, _)| project)
     }
 
-    /// The keys bound to `action`, or none when nothing binds it.
+    /// `None` when nothing binds it.
     pub fn keys(&self, action: &dyn gpui::Action) -> Option<SharedString> {
         crate::shortcut::shortcut_in(self.keymap, action)
     }
 
-    /// The worktree this window shows, if any.
     pub fn shown_worktree(&self) -> Option<&Path> {
         self.shown.map(|(_, worktree)| worktree)
     }
 
-    /// The branch checked out in the worktree this window shows.
     pub fn branch(&self) -> Option<&SharedString> {
         let (project, worktree) = self.shown?;
         self.projects.branch(project, worktree)
     }
 
-    /// A hint that the keys bound to `action` do `label`, unless nothing binds them.
+    /// Says that the keys bound to `action` do `label`. `None` when nothing binds them.
     pub fn hint(
         &self,
         action: &dyn gpui::Action,
@@ -90,7 +87,6 @@ impl Query<'_> {
     }
 }
 
-/// A setting, the category it's listed under, and what its control shows now.
 pub(crate) struct SettingRow {
     pub section: &'static str,
     pub setting: &'static dyn AnySetting,
@@ -100,14 +96,14 @@ pub(crate) struct SettingRow {
 pub(crate) struct Item {
     pub entry: PaletteEntry,
     pub action: Action,
-    /// What Ctrl Enter does.
+    /// Ctrl Enter does this.
     pub secondary: Action,
     /// The keyword → applies.
     pub narrow: Option<Keyword>,
 }
 
 impl Item {
-    /// The row of something deleted, folding shut as it leaves the list. It does nothing.
+    /// The row does nothing while it folds shut.
     pub fn leaving(entry: PaletteEntry, id: impl Into<ElementId>) -> Self {
         Self {
             entry: entry.hints([]).leaving(id),
@@ -203,7 +199,6 @@ pub(crate) fn results(query: &Query) -> Results {
     }
 }
 
-/// No rows, and what to say in their place.
 pub(super) fn empty(title: &str, detail: impl Into<SharedString>) -> Results {
     Results {
         empty: Some((title.to_string().into(), detail.into())),
@@ -218,7 +213,7 @@ pub(super) fn one_section(label: &str, items: Vec<Item>) -> Results {
     }
 }
 
-/// A section, or nothing when it has no rows.
+/// `None` when it has no rows.
 pub(super) fn section(label: &str, items: Vec<Item>) -> Option<Section> {
     (!items.is_empty()).then(|| Section {
         label: Some(label.to_string().into()),
@@ -368,7 +363,7 @@ fn in_project(query: &Query, id: ProjectId) -> Results {
     }
 }
 
-/// The row that starts a branch named after the query in project `id`, once there's a query.
+/// `None` until there's a query.
 fn create_branch_row(query: &Query, id: ProjectId) -> Option<Item> {
     let project = query.projects.project(id)?;
     (!query.text.is_empty()).then(|| Item {
@@ -410,7 +405,7 @@ fn setting_results(query: &Query) -> Results {
     }
 }
 
-/// The stashes made on the branch this window shows, then the other branches', each newest first.
+/// Lists the stashes made on the branch this window shows first, each group newest first.
 fn stash_results(query: &Query) -> Results {
     let stashes = query.changes;
     let stashes = stashes.map_or(&[][..], |changes| &changes.stashes);
@@ -536,7 +531,7 @@ fn commands_tab(query: &Query) -> Results {
     }
 }
 
-/// A row that makes a repository named for the query, or why the query can't name one.
+/// Says why when the query can't name a repository.
 fn new_repository(query: &Query) -> Results {
     let name = query.text.trim();
     let into = |name: &str| match query.projects_folder {
@@ -645,7 +640,6 @@ fn available_commands(query: &Query) -> Vec<(Listed, Command)> {
     )
 }
 
-/// `entry` showing `keys` at its end, when there are some.
 pub(super) fn kbd(entry: PaletteEntry, keys: Option<SharedString>) -> PaletteEntry {
     match keys {
         Some(keys) => entry.kbd(keys),
@@ -653,17 +647,16 @@ pub(super) fn kbd(entry: PaletteEntry, keys: Option<SharedString>) -> PaletteEnt
     }
 }
 
-/// A repository named by a pasted clone URL.
 struct Repo {
-    /// The URL to clone, without a query or fragment a browser added.
+    /// Without a query or fragment a browser added.
     url: String,
     /// `owner/name`
     path: String,
     name: String,
 }
 
-/// The repository `text` clones, unless it's a page about one, such as a branch or a pull
-/// request, which would name the wrong folder.
+/// `None` for a page about a repository, such as a branch or a pull request, which would name the
+/// wrong folder.
 fn clone_url(text: &str) -> Option<Repo> {
     let text = text.trim();
     let text = text.split(['?', '#']).next().unwrap_or_default();

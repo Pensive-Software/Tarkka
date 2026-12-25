@@ -21,8 +21,6 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(page, [&FETCH_IN_BACKGROUND as &dyn AnySetting], cx);
 }
 
-/// Fetches the repository with a worktree at `worktree` in the background, when the setting
-/// allows.
 pub(super) fn fetch(projects: &Entity<Projects>, worktree: &Path, cx: &mut App) {
     if FETCH_IN_BACKGROUND.get_in(Scope::Everywhere, cx) {
         projects.update(cx, |projects, cx| {

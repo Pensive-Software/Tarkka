@@ -1,7 +1,9 @@
-//! Draws the rows of the list of comments that are on screen, and scrolls it to show the open
-//! one.
+//! Draws the rows of the list of comments, and scrolls it to show the open one.
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use components::{CommentRow, CommentTitle, draw_again};
 use gpui::{AnyElement, Context, Div, Pixels, Window, canvas, div, prelude::*};
@@ -17,7 +19,7 @@ use super::{
     },
     CommentsList,
 };
-use crate::{view_callback, view_callback_with};
+use crate::{file_icon::file_icon, view_callback, view_callback_with};
 
 const REVEAL: Duration = Duration::from_millis(150);
 
@@ -76,7 +78,7 @@ impl ReadingView {
         items
     }
 
-    /// The rows on screen, between room for the ones before and after them.
+    /// Draws only the rows on screen, between room for the ones before and after them.
     pub(super) fn comment_rows_list(
         &mut self,
         items: &[Item],
@@ -141,8 +143,7 @@ impl ReadingView {
             .children(over)
     }
 
-    /// Scrolls the list so the open comment shows under its title, once it's been drawn and its
-    /// height is known.
+    /// Shows the open comment under its title, once it's been drawn and its height is known.
     fn reveal_comment(
         &mut self,
         items: &[Item],
@@ -191,12 +192,17 @@ impl ReadingView {
         match item {
             Item::Title(id, count) => {
                 let path = self.comments.get(id).map(|comment| &comment.thread.path);
+                let icon = file_icon(
+                    path.map_or(Path::new(""), PathBuf::as_path),
+                    &self.projects,
+                    cx,
+                );
                 let part = |part: Option<&std::ffi::OsStr>| {
                     part.unwrap_or_default().to_string_lossy().into_owned()
                 };
                 let name = part(path.and_then(|path| path.file_name()));
                 let folder = part(path.and_then(|path| Some(path.parent()?.as_os_str())));
-                CommentTitle::file(name, folder, count).into_any_element()
+                CommentTitle::file(icon, name, folder, count).into_any_element()
             }
             Item::Resolved(count) => {
                 let open = self.comment_list.resolved_open;
@@ -257,7 +263,7 @@ impl ReadingView {
         )
     }
 
-    /// Notes how tall the open comment is, and draws the list again when that changed.
+    /// Draws the list again when the open comment's height changed.
     fn noted_height(&self, id: CommentId) -> impl IntoElement + use<> {
         let height = self.comment_list.open_height.clone();
         canvas(

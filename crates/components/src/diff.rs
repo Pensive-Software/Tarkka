@@ -1,5 +1,4 @@
-//! A diff line around content the caller draws: its new-file number, an edge bar and a fill,
-//! running down every row when the content wraps.
+//! One line of a diff, and the colors each kind of line has.
 
 use gpui::{
     AnyElement, App, Bounds, Div, Hsla, Pixels, TransformationMatrix, Window, canvas, div, point,
@@ -14,6 +13,8 @@ pub enum LineKind {
     Context,
     Added,
     Removed,
+    /// One of a conflict's markers, left behind without the rest of them.
+    Marker,
 }
 
 impl LineKind {
@@ -22,15 +23,17 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added),
             LineKind::Removed => Some(colors.diff_removed),
+            LineKind::Marker => Some(colors.diff_modified),
             LineKind::Context => None,
         }
     }
 
-    /// The fill behind an added or removed line.
+    /// The fill behind every line but an unchanged one.
     pub fn line_fill(self, colors: &ThemeColors) -> Option<Hsla> {
         match self {
             LineKind::Added => Some(colors.diff_added_line),
             LineKind::Removed => Some(colors.diff_removed_line),
+            LineKind::Marker => Some(colors.conflict_fill),
             LineKind::Context => None,
         }
     }
@@ -40,7 +43,7 @@ impl LineKind {
         match self {
             LineKind::Added => Some(colors.diff_added_word),
             LineKind::Removed => Some(colors.diff_removed_word),
-            LineKind::Context => None,
+            LineKind::Marker | LineKind::Context => None,
         }
     }
 }
@@ -65,7 +68,7 @@ pub(crate) fn edge_bar(hue: Option<Hsla>) -> Div {
 }
 
 /// One line of a diff around content the caller draws: its new-file number, an edge bar in the
-/// hue of its kind, and a faint fill when it's added or removed. It's one code line tall, or as
+/// hue of its kind, and a faint fill unless it's unchanged. It's one code line tall, or as
 /// many as its content wraps onto.
 #[derive(IntoElement)]
 pub struct DiffRow {

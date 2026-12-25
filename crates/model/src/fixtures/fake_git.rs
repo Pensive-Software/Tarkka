@@ -2,6 +2,7 @@
 //! the samples, along with the repositories' branches and stashes.
 
 mod leftovers;
+mod rebase;
 mod removal;
 mod worktree;
 
@@ -15,18 +16,18 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use gpui::SharedString;
 
-use super::changes;
 use super::states::State;
+use super::{BranchCommit, changes};
 use crate::{
-    Base, Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileSource, FileVersions,
-    FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile,
+    Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
+    FileVersions, FixtureGap, GitBackend, Head, Loss, Merged, Prompts, Rebasing, Reconcile,
     RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
-    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock,
+    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
-use worktree::git_order;
+pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
@@ -79,7 +80,6 @@ pub struct FakeGit {
     /// The trust each worktree's changes, and each file's versions by its path, were last read
     /// with.
     read_with: Mutex<HashMap<(PathBuf, Option<PathBuf>), Trust>>,
-    /// Each fetch, pull and push, in the order they ran.
     reached_remote: Mutex<Vec<RemoteCall>>,
     /// What each branch's base lacks of it, apart from its worktree's commits.
     lacked: Mutex<removal::Lacked>,
@@ -152,9 +152,10 @@ impl FakeGit {
             "    max_entries: usize,",
             "}",
         ]);
-        let unmerged = |base: &Version, theirs| ConflictStages {
-            base: base.clone(),
+        let unmerged = |kept: &Version, theirs| ConflictStages {
+            base: kept.clone(),
             theirs,
+            on_disk: kept.clone(),
         };
         self.in_worktree(root, |state| {
             let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
@@ -172,6 +173,51 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Adds [`super::icon`] to what merging [`super::WORK_SETUP`] brings into the worktree at
+    /// `root`.
+    pub fn bring_in_icon(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            let (branch, mut files) = state.incoming.take().context("nothing to merge")?;
+            files.push(super::icon());
+            state.start_behind(&branch, files);
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
+    /// Has the worktree at `root` follow `upstream`, which has a commit it lacks, so pulling brings
+    /// in what merging that branch does.
+    pub fn fall_behind(&self, root: &Path, upstream: &str) {
+        self.in_worktree(root, |state| {
+            state.upstream = Some(Upstream {
+                remote: upstream.to_owned().into(),
+                behind: 1,
+            });
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
+    /// Switches the dotfiles at `root` to [`super::WORK_SETUP`], with nothing uncommitted and main as
+    /// its upstream. The branch has `commits` main lacks, and main has changes of its own, so
+    /// pulling to rebase stops at the commits that conflict with those.
+    pub fn diverge(&self, root: &Path, commits: Vec<BranchCommit>) {
+        self.in_worktree(root, |state| {
+            state.diverge("main", commits);
+            Ok(())
+        })
+        .expect("a sample worktree");
+        let checkout = Checkout::Existing(super::WORK_SETUP.into());
+        self.check_out(root, Trust::Trusted, &checkout)
+            .expect("nothing is uncommitted there");
+    }
+
+    /// Takes the file at `path` off the disk and leaves the index alone, as another program does.
+    pub fn lose_file(&self, root: &Path, path: &str) {
+        self.in_worktree(root, |state| Ok(state.disk.remove(Path::new(path))))
+            .expect("a sample worktree");
+    }
+
     /// Changes an image in the worktree at `root`, which has no lines to show.
     pub fn change_image(&self, root: &Path) {
         self.in_worktree(root, |state| {
@@ -179,7 +225,7 @@ impl FakeGit {
             let empty = Version::Text(String::new());
             state.head.insert(image.clone(), empty.clone());
             state.index.insert(image.clone(), empty);
-            state.disk.insert(image, Version::Binary);
+            state.disk.insert(image, Version::Binary([0].into()));
             Ok(())
         })
         .expect("a sample repository");
@@ -315,7 +361,6 @@ impl FakeGit {
             .insert(read, trust);
     }
 
-    /// Both versions of one file.
     fn file_versions(
         &self,
         worktree: &Path,
@@ -373,12 +418,28 @@ impl FakeGit {
         Ok(())
     }
 
+    /// Makes the commit the rebase in the worktree at `root` stopped on, as Git has done partway
+    /// through going on with it.
+    pub fn make_stopped_commit(&self, root: &Path) {
+        self.in_worktree(root, FakeWorktree::commit_stopped)
+            .expect("a sample worktree");
+    }
+
+    /// Ends what's in progress in the worktree at `root` and leaves its conflicts, as bringing back
+    /// a stash that conflicts does.
+    pub fn leave_only_conflicts(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            state.in_progress = None;
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Leaves the worktree at `worktree` partway through `rebasing`, as a pull that rebases and
     /// stops on a conflict does. Its files stay as they are, conflicted ones too.
     pub fn start_rebase(&self, worktree: &Path, rebasing: Rebasing) {
         let started = self.in_worktree(worktree, |state| {
-            state.before_rebase = Some(state.head.clone());
-            state.in_progress = Some(InProgress::Rebase(rebasing));
+            state.start_rebase(state.before_rebase(), rebasing);
             Ok(())
         });
         started.expect("a sample worktree");
@@ -682,7 +743,9 @@ impl GitBackend for FakeGit {
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
         self.note_read(worktree, Some(path), trust);
         self.in_worktree(worktree, |state| {
-            let Some(ConflictStages { base, theirs }) = state.conflicts.get(path) else {
+            let left = state.conflicts.get(path);
+            let kept = left.or_else(|| state.settled.get(path));
+            let Some(ConflictStages { base, theirs, .. }) = kept else {
                 bail!("{} has no conflict in the index", path.display());
             };
             let ours = state.head.get(path).cloned();
@@ -692,6 +755,27 @@ impl GitBackend for FakeGit {
                 theirs: theirs.clone(),
             })
         })
+    }
+
+    fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.reopen_conflict(path))
+    }
+
+    fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.restart_conflict(path))
+    }
+
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.take_side(path, side))
     }
 
     fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {
@@ -733,12 +817,12 @@ impl GitBackend for FakeGit {
         })
     }
 
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
         self.refuse_write(RefusedWrite::Save, worktree)?;
         self.in_worktree(worktree, |state| {
             state
                 .disk
-                .insert(path.to_path_buf(), Version::Text(text.to_owned()));
+                .insert(path.to_path_buf(), Version::from_bytes(contents.to_vec()));
             Ok(())
         })
     }
@@ -812,7 +896,6 @@ impl GitBackend for FakeGit {
         })
     }
 
-    /// The samples' upstreams never conflict with their branches.
     fn pull_with(&self, worktree: &Path, trust: Trust, how: Reconcile) -> Result<Merged> {
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Pull);
@@ -831,8 +914,14 @@ impl GitBackend for FakeGit {
             let Some(upstream) = &mut state.upstream else {
                 bail!("the branch has no upstream to pull from");
             };
-            upstream.behind = 0;
-            Ok(Merged::Done)
+            match how {
+                Reconcile::Merge => {
+                    upstream.behind = 0;
+                    let branch = upstream.remote.clone();
+                    state.merge(&branch)
+                }
+                Reconcile::Rebase => state.rebase(),
+            }
         })
     }
 
@@ -840,10 +929,7 @@ impl GitBackend for FakeGit {
         trust.allow_write()?;
         let refused = "no rebase to continue, or a conflict is left to resolve";
         self.refuse_unless(worktree, Changes::can_continue_rebase, refused)?;
-        self.in_worktree(worktree, |state| {
-            state.continue_rebase();
-            Ok(Merged::Done)
-        })
+        self.in_worktree(worktree, |state| state.continue_rebase())
     }
 
     fn abort_rebase(&self, worktree: &Path, trust: Trust) -> Result<()> {
@@ -900,7 +986,8 @@ impl GitBackend for FakeGit {
         Ok(())
     }
 
-    /// The samples share one history, so a merge has nothing to bring in.
+    /// The samples share one history, so a merge has nothing to bring in, except
+    /// [`super::WORK_SETUP`]'s, which stops on conflicts.
     fn merge(&self, worktree: &Path, trust: Trust, branch: &str) -> Result<Merged> {
         trust.allow_write()?;
         self.refuse_unless(
@@ -914,7 +1001,7 @@ impl GitBackend for FakeGit {
         if !local.any(|it| it.name == branch) && !remote.any(|it| it.full_name() == branch) {
             bail!("merge: {branch} - not something we can merge");
         }
-        Ok(Merged::Done)
+        self.in_worktree(worktree, |state| state.merge(branch))
     }
 
     fn abort_merge(&self, worktree: &Path, trust: Trust) -> Result<()> {
@@ -1105,7 +1192,6 @@ impl GitBackend for FakeGit {
     }
 }
 
-/// The sample repository with a worktree at `worktree`.
 fn sample_mut<'a>(
     repositories: &'a mut [Repository],
     worktree: &Path,

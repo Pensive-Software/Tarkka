@@ -1,6 +1,5 @@
 //! The rail of panels down the project view's side, with the gear at its foot, then the panel it
-//! shows at the width that panel's edge was dragged to. The project view holds it, tells it which
-//! panel shows, and follows what's picked on it through [`RailEvent`] and [`GearClicked`].
+//! shows. The view around it follows what's picked here through [`RailEvent`] and [`GearClicked`].
 
 use components::{Rail, RailItem, ResizeHandle};
 use gpui::{AnyView, Context, Entity, EventEmitter, Subscription, Window, div, prelude::*};
@@ -19,9 +18,7 @@ use crate::{
 /// The narrowest the panel drags to. It's never wider than half the window.
 pub(super) const NARROWEST: Dp = dp(200.);
 
-/// What happened on the rail that the view it's in follows.
 pub(crate) enum RailEvent {
-    /// A panel was picked to show.
     PanelPicked(Panel),
 }
 
@@ -33,7 +30,6 @@ pub(crate) struct PanelRail {
     files_panel: AnyView,
     /// `None` while the project has no pull requests to show.
     pull_requests_panel: Option<AnyView>,
-    /// The panel shown beside the rail.
     panel: Panel,
     /// How wide its edge was dragged, before it's kept within the window.
     panel_width: Dp,
@@ -47,7 +43,6 @@ impl EventEmitter<RailEvent> for PanelRail {}
 impl EventEmitter<GearClicked> for PanelRail {}
 
 impl PanelRail {
-    /// The rail beside `changes_panel` or `files_panel`, showing the first panel.
     pub(super) fn new(
         notice: Entity<ControlNotice<Control>>,
         changes_panel: AnyView,
@@ -71,13 +66,12 @@ impl PanelRail {
         self.panel
     }
 
-    /// Shows `panel` beside the rail.
     pub(super) fn show(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.panel = panel;
         cx.notify();
     }
 
-    /// Answers a panel with nothing in it yet with a notice on its button.
+    /// Answers for a panel with nothing in it yet.
     pub(super) fn answer_unwired(&mut self, panel: Panel, cx: &mut Context<Self>) {
         let control = Control::Panel(panel);
         show_notice(&self.notice, control, Notice::not_wired(control.name()), cx);
@@ -91,8 +85,6 @@ impl PanelRail {
         self.panel_width = width;
     }
 
-    /// The panels on the rail, those with nothing in them yet answering with a notice, and the
-    /// gear at the foot.
     fn rail(&self, cx: &mut Context<Self>) -> Rail {
         let items = Panel::VARIANTS
             .iter()
@@ -131,7 +123,6 @@ impl PanelRail {
             }))
     }
 
-    /// The shown panel at the width the user dragged it to.
     fn side_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let panel = match self.panel {
             Panel::Files => self.files_panel.clone(),
@@ -161,7 +152,7 @@ impl PanelRail {
             )
     }
 
-    /// The width it was dragged to, kept within what fits the window now.
+    /// Keeps the width within what fits the window now.
     fn shown_panel_width(&self, window: &Window) -> Dp {
         let window_width = Dp::from_pixels(window.viewport_size().width, window.rem_size());
         self.panel_width.min(window_width / 2.).max(NARROWEST)

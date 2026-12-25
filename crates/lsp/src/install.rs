@@ -64,7 +64,6 @@ impl Release {
     }
 }
 
-/// The servers installed in one cache folder.
 pub(crate) struct Installs {
     directory: PathBuf,
 }
@@ -74,7 +73,6 @@ impl Installs {
         Self { directory }
     }
 
-    /// This cache's release of `kind` for this platform, downloaded first when it isn't here.
     pub fn install_for(&self, kind: ServerKind) -> Result<ServerCommand> {
         let release = Release::for_target(kind, target()?)?;
         self.install(kind, &release, download)

@@ -1,5 +1,4 @@
-//! Draws what's under the open comment in the list: the code it's on, and what can be done with
-//! it.
+//! Draws what's under the open comment in the list.
 
 use std::iter;
 
@@ -25,7 +24,7 @@ use crate::{
 };
 
 impl ReadingView {
-    /// The code the open comment is on, and what can be done with it, `width` wide.
+    /// Has the code the comment is on, and what can be done with it.
     pub(super) fn comment_detail(
         &self,
         comment: &Comment,
@@ -132,7 +131,7 @@ impl ReadingView {
     }
 }
 
-/// A line of code that has changed since, after its `+`, `-` or space.
+/// The code has changed since. `line` starts with its `+`, `-` or space.
 fn outdated_line(line: &str) -> AnyElement {
     let (kind, text) = match line.split_at_checked(1) {
         Some(("+", text)) => (LineKind::Added, text),

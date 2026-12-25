@@ -164,12 +164,12 @@ impl Contents {
         let base = match versions.old {
             Version::Text(text) => text,
             Version::Missing => String::new(),
-            Version::Binary => return None,
+            Version::Binary(_) => return None,
         };
         let (text, deleted) = match versions.new {
             Version::Text(text) => (text, false),
             Version::Missing => (String::new(), true),
-            Version::Binary => return None,
+            Version::Binary(_) => return None,
         };
         Some(Self {
             base_file,
@@ -317,7 +317,6 @@ impl Document {
             .map_or("", |range| &self.base.text[range])
     }
 
-    /// Whether it has edits that aren't on disk yet.
     pub fn is_dirty(&self) -> bool {
         self.revision != self.saved_revision
     }
@@ -520,7 +519,7 @@ impl Document {
                 if current != expected {
                     return Ok(Err(current));
                 }
-                git.write_file(&worktree, &path, &text)?;
+                git.write_file(&worktree, &path, text.as_bytes())?;
                 Ok(Ok(text))
             },
             cx,
@@ -528,7 +527,6 @@ impl Document {
         Some((self.revision, write))
     }
 
-    /// Follows a finished write of `revision`.
     fn written(&mut self, revision: usize, result: Written, cx: &mut Context<Self>) {
         match result {
             Ok(Ok(text)) => {
@@ -562,8 +560,13 @@ impl Document {
 
     /// Reloads an uncommitted file from disk as one undo step and clears its conflict.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reloaded(cx).detach();
+    }
+
+    /// [`Self::reload`], as a task that ends once that's done.
+    pub fn reloaded(&mut self, cx: &mut Context<Self>) -> Task<()> {
         if self.key.source != Source::Uncommitted {
-            return;
+            return Task::ready(());
         }
         self.reloads.advance();
         let stamp = self.reload_stamp();
@@ -579,7 +582,6 @@ impl Document {
             this.update(cx, |this, cx| this.finish_reload(stamp, on_disk, cx))
                 .ok();
         })
-        .detach();
     }
 
     fn reload_stamp(&self) -> ReloadStamp {
@@ -665,7 +667,7 @@ impl Document {
         let text = match &on_disk {
             Version::Text(text) => text.as_str(),
             Version::Missing => "",
-            Version::Binary => return,
+            Version::Binary(_) => return,
         };
         self.conflict = None;
         if self.text != text {

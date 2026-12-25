@@ -19,7 +19,7 @@ pub(super) enum What {
     Draft {
         pick: Pick,
         text: String,
-        /// The comment it was going to change.
+        /// The comment that the one being written was going to change.
         edits: Option<CommentId>,
     },
     Comment(Comment),
@@ -64,7 +64,7 @@ impl Dropped {
 }
 
 impl ReadingView {
-    /// Offers `what`, which was on the lines of `pick`, back until its time runs out.
+    /// `pick` is where it was. The offer lasts until its time runs out.
     pub(super) fn offer_back(&mut self, what: What, pick: Pick, cx: &mut Context<Self>) {
         let name = self.files[pick.file].file.change.name();
         let rows = self.pick_rows(pick);
@@ -76,7 +76,7 @@ impl ReadingView {
         self.offer_back_from(what, place, cx);
     }
 
-    /// The same, for one that was on `place`.
+    /// Takes where it was in words.
     pub(super) fn offer_back_from(&mut self, what: What, place: String, cx: &mut Context<Self>) {
         let id = self.dropped.next;
         self.dropped.next += 1;
@@ -89,7 +89,7 @@ impl ReadingView {
         self.hold_drop(id, false, cx);
     }
 
-    /// Keeps the time from running out while `held`, as while the pointer is on the toast.
+    /// The time doesn't run out while it's `held`, as while the pointer is on the toast.
     fn hold_drop(&mut self, id: usize, held: bool, cx: &mut Context<Self>) {
         let mut drops = self.dropped.all.iter_mut();
         let Some(drop) = drops.find(|drop| drop.id == id) else {
@@ -107,7 +107,6 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Brings back the one dropped last.
     pub(super) fn undo_drop(&mut self, _: &UndoDrop, window: &mut Window, cx: &mut Context<Self>) {
         match self.dropped.all.last().map(|drop| drop.id) {
             Some(id) => self.bring_back(id, window, cx),
@@ -141,7 +140,7 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// The toasts at the bottom right, the one dropped last lowest.
+    /// Puts the one dropped last lowest.
     pub(super) fn dropped_toasts(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if self.dropped.all.is_empty() {
             return None;

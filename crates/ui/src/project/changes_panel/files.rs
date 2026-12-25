@@ -9,8 +9,10 @@ use std::{
 use components::{
     COPIED_FOR, DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip,
 };
-use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Window, div, prelude::*};
-use model::{FileChange, FileStatus, Staging, SymbolKind};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
+};
+use model::{FileChange, FileStatus, Joining, Staging, SymbolKind};
 use theme::{ActiveTheme, ColorRole, IconSize};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -22,10 +24,14 @@ use crate::{
     view_callback, view_callback_with,
 };
 
+/// Why a file that `joining` brought in stays staged.
+pub(crate) fn part_of(joining: Joining) -> SharedString {
+    format!("Part of the {}", joining.name()).into()
+}
+
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
-/// One row of a list of changed files in the current layout.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum FileRow {
     /// The file at this index of the list, `depth` folders in.
@@ -40,8 +46,7 @@ pub(super) enum FileRow {
     Symbol { file: usize, symbol: usize },
 }
 
-/// The rows `files` from `source` lay out as in `layout`, with the symbols of files in `folded`
-/// hidden.
+/// Hides the symbols of files in `folded`.
 pub(super) fn file_rows(
     layout: FileLayout,
     folded: &[FileKey],
@@ -91,18 +96,19 @@ pub(super) fn file_rows(
 }
 
 impl ChangesPanel {
-    /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
-    /// that still has markers opens to be resolved instead.
+    /// A conflicted one that still has markers opens to be resolved instead, and so does one a
+    /// merge or a rebase stopped on, settled or not. One that came in without a conflict stays
+    /// staged.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(staging) = self
-            .worktree
-            .changes(cx)
-            .file(path)
-            .map(FileChange::staging)
-        else {
+        let changes = self.worktree.changes(cx);
+        if changes.stopped_on(path) {
+            return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
+        }
+        let Some(file) = changes.file(path).filter(|file| !file.is_held()) else {
             return;
         };
-        self.set_staged(path.to_path_buf(), staging != Staging::Staged, cx);
+        let staged = file.staging() != Staging::Staged;
+        self.set_staged(path.to_path_buf(), staged, cx);
     }
 
     fn set_staged(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
@@ -129,8 +135,7 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Forgets the row the pointer rests on, with its path, as when the pointer leaves it or the
-    /// panel is hidden, where no row hears the pointer leave.
+    /// Needed when the panel is hidden, where no row hears the pointer leave.
     pub(in crate::project) fn forget_hover(&mut self, cx: &mut Context<Self>) {
         self.hovered = None;
         self.tooltip = None;
@@ -139,7 +144,6 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    /// Starts the delay before the path shows, or hides it when the pointer leaves.
     fn hover(&mut self, key: FileKey, hovered: bool, cx: &mut Context<Self>) {
         if !hovered {
             if self.hovered.as_ref() == Some(&key) {
@@ -167,7 +171,7 @@ impl ChangesPanel {
         }));
     }
 
-    /// Copies the path that shows, as Ctrl Shift C does, and says whether one showed.
+    /// Returns whether a path showed.
     pub(crate) fn copy_path(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(file) = (self.tooltip.as_ref()).and_then(|key| self.worktree.file(key, cx)) else {
             return false;
@@ -178,7 +182,6 @@ impl ChangesPanel {
         true
     }
 
-    /// Draws `row` of the list `files` from `source`.
     pub(super) fn render_file_row(
         &self,
         source: &Source,
@@ -240,6 +243,7 @@ impl ChangesPanel {
         };
         let ring =
             StatusRing::new(element_id("ring", &key), fill).color(status_color(file.status()));
+        let ring = ring.locked(file.is_held());
         let ring = if key.source == Source::Uncommitted {
             let path = key.path.clone();
             ring.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
@@ -288,8 +292,10 @@ impl ChangesPanel {
             row.below(Tooltip::new(says).tone(Tone::Success))
         } else {
             let copy = shortcut(&CopyPath, cx);
+            let held = file.merged_in.filter(|_| file.is_held());
             row.below(
                 Tooltip::new(path_label(file, cx))
+                    .when_some(held, |it, joining| it.detail(part_of(joining)))
                     .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
             )
         }
@@ -339,7 +345,6 @@ impl ChangesPanel {
     }
 }
 
-/// New files are green, changed or moved ones amber, and deleted or conflicted ones red.
 fn status_color(status: FileStatus) -> ColorRole {
     match status {
         FileStatus::Added | FileStatus::Untracked => |colors| colors.diff_added,
@@ -348,7 +353,6 @@ fn status_color(status: FileStatus) -> ColorRole {
     }
 }
 
-/// The file's folder in faint text, then its name.
 fn path_label(file: &FileChange, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let folder = file.folder();

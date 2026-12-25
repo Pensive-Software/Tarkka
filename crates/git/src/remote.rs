@@ -5,8 +5,7 @@ use model::{Merged, Reconcile};
 
 use crate::{command::Runner, conflicts, merge};
 
-/// Downloads what the remotes have that this repository doesn't, without changing any branch,
-/// and returns whether a remote branch moved.
+/// Returns whether a remote branch moved.
 pub(crate) fn fetch(cli: &Runner<'_>) -> Result<bool> {
     let remote_branches = || {
         let format = "--format=%(objectname) %(refname)";

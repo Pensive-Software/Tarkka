@@ -11,9 +11,8 @@ use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::ActiveTheme;
 
 use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
-use crate::text_editing::movement;
 
-/// How many columns past its line's indentation a hanging continuation row starts.
+/// Columns past the line's indentation that a hanging continuation row starts.
 const HANG: f32 = 4.;
 
 /// How many columns a row keeps free at its right edge, so its text never meets the pane's.
@@ -80,7 +79,6 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(Page::new(&CATEGORY, "Display"), settings, cx);
 }
 
-/// How the editor wraps its lines, as its settings say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Wrap {
     pub(super) indent: WrapIndent,
@@ -89,7 +87,7 @@ pub(crate) struct Wrap {
 }
 
 impl Wrap {
-    /// How lines wrap in `scope`, or `None` when they don't.
+    /// `None` when lines don't wrap.
     pub fn of(scope: Scope, cx: &App) -> Option<Self> {
         SOFT_WRAP.get_in(scope, cx).then(|| Self {
             indent: WRAP_INDENT.get_in(scope, cx),
@@ -98,7 +96,7 @@ impl Wrap {
     }
 }
 
-/// The style code is drawn in, for a line made outside the element that sets it.
+/// For a line made outside the element that sets the code style.
 pub(crate) fn code_style(window: &Window, cx: &App) -> TextStyle {
     let code = cx.density().code;
     let mut style = window.text_style();
@@ -114,7 +112,7 @@ pub(crate) fn code_style(window: &Window, cx: &App) -> TextStyle {
 }
 
 impl Editor {
-    /// Takes up a change to the wrap settings, which changes every line's height.
+    /// The wrap settings change every line's height.
     pub(super) fn follow_wrap(&mut self, cx: &App) {
         let wrap = Wrap::of(self.scope, cx);
         if wrap != self.wrap {
@@ -124,25 +122,23 @@ impl Editor {
         }
     }
 
-    /// Where the rows after a wrapped line's first start, while lines wrap.
+    /// `None` while lines don't wrap.
     pub(super) fn wrap_indent(&self) -> Option<WrapIndent> {
         self.wrap.map(|wrap| wrap.indent)
     }
 
-    /// Whether the gutter marks the rows after a wrapped line's first.
     pub(super) fn marks_rows(&self) -> bool {
         self.wrap.is_some_and(|wrap| wrap.marks)
     }
 
-    /// Line `line` of the text, laid out on rows as the editor draws it while lines wrap. `None`
-    /// while they don't, or before the editor has drawn a line to take the width from. Every run
-    /// of a drawn line has the same font, so one run of it shapes the line as it's drawn.
+    /// `None` while lines don't wrap, or before the editor has drawn a line to take the width from.
+    /// Every run of a drawn line has the same font, so one run of it shapes the line as it's drawn.
     pub(super) fn wrapped(&self, line: usize, window: &Window, cx: &App) -> Option<WrappedLine> {
         let wrap = self.wrap?;
         let width = self.layouts.borrow().first()?.bounds.size.width;
         let document = self.document.as_ref()?.read(cx);
         let style = code_style(window, cx);
-        let (start, text) = movement::line(document.text(), line);
+        let (start, text) = self.shown_line(document.text(), line);
         let base = style.to_run(text.len());
         let hints = render::hints(
             document,
@@ -174,18 +170,18 @@ impl Rows {
         self.breaks.len() + 1
     }
 
-    /// The row display byte `index` is on. A break's byte starts the row below it.
+    /// A break's byte starts the row below it.
     pub fn row_of(&self, index: usize) -> usize {
         self.breaks.partition_point(|&start| start <= index)
     }
 
-    /// The display bytes on `row`, of a line `len` bytes long.
+    /// `len` is the whole line's.
     pub fn range(&self, row: usize, len: usize) -> Range<usize> {
         let start = row.checked_sub(1).map_or(0, |before| self.breaks[before]);
         start..self.breaks.get(row).copied().unwrap_or(len)
     }
 
-    /// How far right of the line's left edge `row` starts.
+    /// From the line's left edge.
     pub fn indent(&self, row: usize) -> Pixels {
         if row == 0 { Pixels::ZERO } else { self.indent }
     }
@@ -203,10 +199,10 @@ pub(super) fn stops(line: &LineLayout) -> Vec<(usize, Pixels)> {
     stops
 }
 
-/// Where `text` breaks into rows `width` wide, given each glyph's `stops` on one unbroken row.
-/// A row breaks after the last run of spaces that starts on it, past the line's indentation, so
-/// the spaces hang past the edge. A word too long for a whole row breaks where the row ends. The
-/// rows after the first are `indent` narrower.
+/// Breaks `text` into rows `width` wide, given each glyph's `stops` on one unbroken row. A row
+/// breaks after the last run of spaces that starts on it, past the line's indentation, so the
+/// spaces hang past the edge. A word too long for a whole row breaks where the row ends. The rows
+/// after the first are `indent` narrower.
 pub(super) fn breaks(
     text: &str,
     stops: &[(usize, Pixels)],
@@ -222,7 +218,7 @@ pub(super) fn breaks(
     let mut room = width;
     while at + 1 < stops.len() {
         let (start, origin) = stops[at];
-        // The row takes one glyph at least, and as many more as fit.
+        // The row takes one glyph at least.
         let mut fits = at + 1;
         while stops
             .get(fits + 1)
@@ -268,8 +264,7 @@ pub(super) struct WrappedLine {
 }
 
 impl WrappedLine {
-    /// `shaped`, the shape of `display`, broken into rows `width` wide with `wrap`, or kept on one
-    /// row without. `space` is how wide a space is.
+    /// Without `wrap`, everything stays on one row. `space` is how wide a space is.
     pub fn new(
         display: Rc<DisplayLine>,
         shaped: ShapedLine,
@@ -298,31 +293,29 @@ impl WrappedLine {
         self.display.text.len()
     }
 
-    /// The display bytes on `row`.
     pub fn row_range(&self, row: usize) -> Range<usize> {
         self.rows.range(row, self.len())
     }
 
-    /// Where display byte `index` is drawn: its row, and how far right of the line's left edge.
+    /// Returns its row, and how far right of the line's left edge it is.
     pub fn display_position(&self, index: usize) -> (usize, Pixels) {
         let row = self.rows.row_of(index);
         (row, self.x_on(row, index))
     }
 
-    /// How far right of the line's left edge display byte `index` is drawn on `row`, which may
-    /// be the row it ends.
+    /// From the line's left edge. `row` may be the row that `index` ends.
     pub fn x_on(&self, row: usize, index: usize) -> Pixels {
         let start = self.row_range(row).start;
         self.rows.indent(row) + self.x_at(index) - self.x_at(start)
     }
 
-    /// Where document byte `offset` is drawn, as [`Self::display_position`].
+    /// Does what [`Self::display_position`] does, for a document byte.
     pub fn position(&self, offset: usize) -> (usize, Pixels) {
         self.display_position(self.display.display_offset(offset))
     }
 
-    /// The display byte on `row` closest to `x`, from the line's left edge. A row that continues
-    /// on the next stops short of its break, which belongs to the row below.
+    /// `x` is from the line's left edge. A row that continues on the next stops short of its break,
+    /// which belongs to the row below.
     fn display_at(&self, row: usize, x: Pixels) -> usize {
         let range = self.row_range(row);
         let x = x - self.rows.indent(row) + self.x_at(range.start);
@@ -350,13 +343,12 @@ impl WrappedLine {
         closest
     }
 
-    /// The document byte on `row` closest to `x`, from the line's left edge.
+    /// `x` is from the line's left edge.
     pub fn offset_at(&self, row: usize, x: Pixels) -> usize {
         self.display.source_offset(self.display_at(row, x))
     }
 
-    /// The document byte of the source character under `x` on `row`. `None` past the row's text
-    /// or over anchored text, such as an inlay hint.
+    /// `None` past the row's text or over anchored text, such as an inlay hint.
     pub fn source_under(&self, row: usize, x: Pixels) -> Option<usize> {
         let range = self.row_range(row);
         let x = x - self.rows.indent(row) + self.x_at(range.start);
@@ -368,8 +360,7 @@ impl WrappedLine {
         self.display.source_at(index)
     }
 
-    /// The document byte that ends `row` for the cursor: its last character's start on a row
-    /// that continues, and the line's end on its last.
+    /// The last character's start on a row that continues, and the line's end on its last.
     pub fn row_end(&self, row: usize) -> usize {
         self.offset_at(row, self.rows.indent(row) + self.shaped.width)
     }
@@ -385,7 +376,6 @@ impl WrappedLine {
     }
 }
 
-/// The rows of `text`, `width` wide, given its glyphs' `stops` and how wide a space is.
 fn rows(
     text: &str,
     stops: &[(usize, Pixels)],
@@ -410,7 +400,7 @@ fn rows(
     }
 }
 
-/// How many rows `text` takes `width` wide, for measuring a line before it's painted.
+/// For measuring a line before it's painted.
 pub(super) fn row_count(
     text: &str,
     stops: &[(usize, Pixels)],

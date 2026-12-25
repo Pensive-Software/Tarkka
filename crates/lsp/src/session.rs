@@ -58,7 +58,6 @@ struct State {
     loading: bool,
     next_id: u64,
     backlog: Vec<Value>,
-    /// By [`uri::key`].
     files: HashMap<String, OpenFile>,
     requests: HashMap<u64, Request>,
     /// Taken when the session stops, or when it's closed on purpose so nothing reports it.
@@ -376,7 +375,6 @@ impl SessionFile for File {
     }
 }
 
-/// Answers a request about `text` with `value`, or with why the server failed it.
 fn answer_with<T>(
     answer: Answer<T>,
     text: &TextSnapshot,

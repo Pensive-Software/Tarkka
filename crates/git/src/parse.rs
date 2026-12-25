@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use model::{Branch, FileChange, FileStatus, Tracking};
+use model::{Branch, ConflictSide, FileChange, FileStatus, Tracking};
 
 pub(crate) const WORKTREES: &[&str] = &["worktree", "list", "--porcelain", "-z"];
 
@@ -20,7 +20,6 @@ pub(crate) struct ListedWorktree {
     pub checked_out: bool,
 }
 
-/// The main worktree, or the bare repository, comes first.
 pub(crate) fn worktrees(output: &[u8]) -> Vec<ListedWorktree> {
     let mut worktrees = Vec::new();
     for field in output.split(|&byte| byte == 0) {
@@ -57,7 +56,6 @@ pub(crate) const BRANCHES: &[&str] = &[
     "refs/heads",
 ];
 
-/// Reads `BRANCHES`: each local branch with its last commit, and how it compares with its upstream.
 pub(crate) fn branches(output: &[u8]) -> impl Iterator<Item = Branch> {
     output.split(|&byte| byte == b'\n').filter_map(|line| {
         let line = String::from_utf8_lossy(line);
@@ -106,7 +104,24 @@ pub(crate) const COMMIT_TIMES: &[&str] = &[
     "--end-of-options",
 ];
 
-/// Reads `REMOTE_BRANCHES` and `COMMIT_TIMES`: a name and a Unix time on each line.
+/// Followed by the commits to look up.
+pub(crate) const COMMIT_TITLES: &[&str] = &[
+    "log",
+    "--no-walk=unsorted",
+    "--format=%H%x00%s",
+    // As in `LOG`.
+    "--no-show-signature",
+    "--end-of-options",
+];
+
+pub(crate) fn commit_titles(output: &[u8]) -> HashMap<String, String> {
+    let listed = String::from_utf8_lossy(output);
+    let named = listed.lines().filter_map(|line| line.split_once('\0'));
+    named
+        .map(|(sha, title)| (sha.to_owned(), title.to_owned()))
+        .collect()
+}
+
 pub(crate) fn named_times(output: &[u8]) -> impl Iterator<Item = (String, SystemTime)> {
     output.split(|&byte| byte == b'\n').filter_map(|line| {
         let separator = line.iter().position(|&byte| byte == 0)?;
@@ -132,7 +147,6 @@ pub(crate) const UNCOMMITTED: &[&str] = &[
     "--find-renames",
 ];
 
-/// Reads `UNCOMMITTED`: each changed file, with no line counts yet.
 pub(crate) fn uncommitted(output: &[u8]) -> Vec<FileChange> {
     let mut files: Vec<FileChange> = Vec::new();
     let mut fields = output.split(|&byte| byte == 0);
@@ -177,7 +191,6 @@ pub(crate) fn uncommitted(output: &[u8]) -> Vec<FileChange> {
     files
 }
 
-/// The staged and unstaged sides of a status's two letters.
 fn sides(letters: &[u8]) -> (Option<FileStatus>, Option<FileStatus>) {
     (status(letters[0]), status(letters[1]))
 }
@@ -202,13 +215,10 @@ fn file(
     worktree: Option<FileStatus>,
 ) -> FileChange {
     FileChange {
-        path: path_from(path),
         renamed_from,
         index,
         worktree,
-        added: 0,
-        removed: 0,
-        symbols: Vec::new(),
+        ..FileChange::at(path_from(path))
     }
 }
 
@@ -225,7 +235,6 @@ fn nth_rest(entry: &[u8], n: usize) -> Option<&[u8]> {
 /// After `diff` or `diff-index`, and followed by what to compare with.
 pub(crate) const LINE_COUNTS: &[&str] = &["-M", "--numstat", "-z"];
 
-/// Reads `LINE_COUNTS`: lines added and removed, by each file's new path.
 pub(crate) fn line_counts(output: &[u8]) -> HashMap<PathBuf, (usize, usize)> {
     let mut counts = HashMap::new();
     let mut fields = output.split(|&byte| byte == 0);
@@ -287,15 +296,12 @@ pub(crate) const LOG: &[&str] = &[
 
 pub(crate) struct LoggedCommit {
     pub sha: String,
-    /// Whether it has more than one parent.
     pub merge: bool,
     pub title: String,
     pub description: Option<String>,
     pub files: Vec<FileChange>,
 }
 
-/// Reads `LOG`: each commit's fields, its files from `--raw`, then their counts from
-/// `--numstat`.
 pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
     output
         .split(|&byte| byte == RECORD)
@@ -325,28 +331,70 @@ pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
         .collect()
 }
 
-/// The `--raw` entries of one commit, each `:modes oids STATUS` then its path, or for a rename
-/// or copy its old and new paths, followed by the `--numstat` entries for the same files.
+struct Raw<'a> {
+    path: &'a [u8],
+    renamed_from: Option<PathBuf>,
+    letter: u8,
+    /// The contents it leaves the file with, all zeros for one it deletes.
+    id: &'a [u8],
+}
+
+/// The `--raw` entry that starts with `field`: `:modes ids STATUS` then its path, or for a rename
+/// or copy its old and new paths, as the next `fields`.
+fn raw<'a>(field: &'a [u8], fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Raw<'a>> {
+    let mut parts = field.strip_prefix(b":")?.rsplit(|&byte| byte == b' ');
+    let letter = *parts.next()?.first()?;
+    let id = parts.next()?;
+    let from = match letter {
+        b'R' | b'C' => fields.next().map(path_from),
+        _ => None,
+    };
+    Some(Raw {
+        path: fields.next()?,
+        renamed_from: from.filter(|_| letter == b'R'),
+        letter,
+        id,
+    })
+}
+
+pub(crate) const DIFFERENCES: &[&str] = &["diff-tree", "-r", "-z", "-M", "--raw"];
+
+pub(crate) struct Difference {
+    pub path: PathBuf,
+    pub renamed_from: Option<PathBuf>,
+    /// Its contents, all zeros when it's deleted.
+    pub id: String,
+}
+
+pub(crate) fn differences(output: &[u8]) -> Vec<Difference> {
+    let mut fields = output.split(|&byte| byte == 0);
+    let mut differences = Vec::new();
+    while let Some(field) = fields.next() {
+        differences.extend(raw(field, &mut fields).map(|raw| Difference {
+            path: path_from(raw.path),
+            renamed_from: raw.renamed_from,
+            id: String::from_utf8_lossy(raw.id).into_owned(),
+        }));
+    }
+    differences
+}
+
+/// The `--raw` entries of one commit, followed by the `--numstat` entries for the same files.
 fn logged_files(entries: &[u8]) -> Vec<FileChange> {
     let mut files: Vec<FileChange> = Vec::new();
     let mut by_path = HashMap::new();
     let mut fields = entries.split(|&byte| byte == 0);
     while let Some(field) = fields.next() {
         let field = field.trim_ascii_start();
-        if let Some(raw) = field.strip_prefix(b":") {
-            let letters = raw.rsplit(|&byte| byte == b' ').next().unwrap_or_default();
-            let Some(&letter) = letters.first() else {
-                continue;
-            };
-            let from = matches!(letter, b'R' | b'C')
-                .then(|| fields.next().map(path_from))
-                .flatten();
-            let Some(path) = fields.next() else {
-                break;
-            };
-            let from = from.filter(|_| letter == b'R');
+        if let Some(Raw {
+            path,
+            renamed_from,
+            letter,
+            ..
+        }) = raw(field, &mut fields)
+        {
             by_path.insert(path_from(path), files.len());
-            files.push(file(path, from, status(letter), None));
+            files.push(file(path, renamed_from, status(letter), None));
         } else if let Some(((added, removed), path)) = numstat(field, &mut fields)
             && let Some(&index) = by_path.get(&path)
         {
@@ -355,6 +403,53 @@ fn logged_files(entries: &[u8]) -> Vec<FileChange> {
         }
     }
     files
+}
+
+/// Lists each side Git keeps of a conflicted file, with `--unmerged` for the conflicts left and
+/// `--resolve-undo` for the settled ones.
+pub(crate) const CONFLICTS: &[&str] = &["--literal-pathspecs", "ls-files", "-z"];
+
+pub(crate) struct Conflicting {
+    pub path: PathBuf,
+    pub side: ConflictSide,
+    pub id: String,
+}
+
+/// Reads `CONFLICTS`, whose entries are `mode id stage`, a tab and the path.
+pub(crate) fn conflicts(output: &[u8]) -> impl Iterator<Item = Conflicting> {
+    output.split(|&byte| byte == 0).filter_map(|entry| {
+        let (fields, path) = split_tab(entry)?;
+        let fields = String::from_utf8_lossy(fields);
+        let mut fields = fields.split(' ').skip(1);
+        let id = fields.next()?.to_owned();
+        let side = match fields.next()? {
+            "1" => ConflictSide::Base,
+            "2" => ConflictSide::Ours,
+            "3" => ConflictSide::Theirs,
+            _ => return None,
+        };
+        Some(Conflicting {
+            path: path_from(path),
+            side,
+            id,
+        })
+    })
+}
+
+/// What `git update-index -z --index-info` takes to put back `kept`, the sides `CONFLICTS` listed
+/// of one settled file: first an entry with a mode of 0, which takes the settled file out.
+pub(crate) fn put_back(kept: &[u8]) -> Option<Vec<u8>> {
+    let (fields, path) = split_tab(kept.split(|&byte| byte == 0).next()?)?;
+    let id = fields.split(|&byte| byte == b' ').nth(1)?;
+    let mut input = b"0 ".to_vec();
+    input.resize(input.len() + id.len(), b'0');
+    input.extend([b"\t", path, b"\0", kept].concat());
+    Some(input)
+}
+
+fn split_tab(entry: &[u8]) -> Option<(&[u8], &[u8])> {
+    let tab = entry.iter().position(|&byte| byte == b'\t')?;
+    Some((&entry[..tab], &entry[tab + 1..]))
 }
 
 /// Git prints paths as the file system stores them, which on Unix need not be UTF-8.
@@ -371,10 +466,9 @@ pub(crate) fn blobs(output: &[u8]) -> impl Iterator<Item = (PathBuf, String)> + 
     // Each entry is `<mode> <type> <id>\t<path>`.
     let entries = output.split(|&byte| byte == 0);
     entries.filter_map(|entry| {
-        let tab = entry.iter().position(|&byte| byte == b'\t')?;
-        let object = str::from_utf8(&entry[..tab]).ok()?;
-        let (_, id) = object.split_once(" blob ")?;
-        Some((path_from(&entry[tab + 1..]), id.to_owned()))
+        let (object, path) = split_tab(entry)?;
+        let (_, id) = str::from_utf8(object).ok()?.split_once(" blob ")?;
+        Some((path_from(path), id.to_owned()))
     })
 }
 
