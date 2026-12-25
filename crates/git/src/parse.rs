@@ -94,25 +94,21 @@ pub(crate) const REMOTE_BRANCHES: &[&str] = &[
     "refs/remotes",
 ];
 
-/// Followed by the commits to look up.
-pub(crate) const COMMIT_TIMES: &[&str] = &[
-    "log",
-    "--no-walk=unsorted",
-    "--format=%H%x00%ct",
-    // As in `LOG`.
-    "--no-show-signature",
-    "--end-of-options",
-];
+/// `log.showSignature` would run the signing program on every commit and print what it says.
+const LOG: &[&str] = &["log", "--no-show-signature"];
 
-/// Followed by the commits to look up.
-pub(crate) const COMMIT_TITLES: &[&str] = &[
-    "log",
-    "--no-walk=unsorted",
-    "--format=%H%x00%s",
-    // As in `LOG`.
-    "--no-show-signature",
-    "--end-of-options",
-];
+pub(crate) fn commit_times_args<'a>(commits: &[&'a str]) -> Vec<&'a str> {
+    each_commit_args("--format=%H%x00%ct", commits)
+}
+
+pub(crate) fn commit_titles_args<'a>(commits: &[&'a str]) -> Vec<&'a str> {
+    each_commit_args("--format=%H%x00%s", commits)
+}
+
+fn each_commit_args<'a>(format: &'a str, commits: &[&'a str]) -> Vec<&'a str> {
+    let options = ["--no-walk=unsorted", format, "--end-of-options"];
+    [LOG, &options, commits].concat()
+}
 
 pub(crate) fn commit_titles(output: &[u8]) -> HashMap<String, String> {
     let listed = String::from_utf8_lossy(output);
@@ -277,22 +273,27 @@ const RECORD: u8 = 0x1e;
 /// Separates a commit's fields.
 const FIELD: u8 = 0x1f;
 
-/// Followed by the commits to list. Lists the commits a merge brought in as well as the merge,
-/// newest first but never a commit before its children. Each commit's files compare it with its
-/// first parent, so a merge's are everything it brought in.
-pub(crate) const LOG: &[&str] = &[
-    "log",
-    "-z",
-    "--date-order",
-    "--diff-merges=first-parent",
-    "--root",
-    "-M",
-    "--raw",
-    "--numstat",
-    // `log.showSignature` would run the signing program on every commit and print what it says.
-    "--no-show-signature",
-    "--format=%x1e%H%x1f%P%x1f%s%x1f%b",
-];
+/// Lists up to `count` of the commits `picked` names, a range with any options that narrow it. The
+/// commits a merge brought in are listed as well as the merge, newest first but never a commit
+/// before its children. Each commit's files compare it with its first parent, so a merge's are
+/// everything it brought in.
+pub(crate) fn log_args(count: usize, picked: impl IntoIterator<Item = String>) -> Vec<String> {
+    let options = [
+        "-z",
+        "--date-order",
+        "--diff-merges=first-parent",
+        "--root",
+        "-M",
+        "--raw",
+        "--numstat",
+        "--format=%x1e%H%x1f%P%x1f%s%x1f%b",
+    ];
+    let mut args: Vec<String> = LOG.iter().chain(&options).map(|&arg| arg.into()).collect();
+    args.push(format!("--max-count={count}"));
+    args.extend(picked);
+    args.push("--".into());
+    args
+}
 
 pub(crate) struct LoggedCommit {
     pub sha: String,

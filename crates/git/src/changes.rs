@@ -104,19 +104,14 @@ pub(crate) fn changes(
     })
 }
 
-/// Up to `count` of the commits `picked` names, newest first, with `pushed` telling which the
-/// upstream has. `picked` is a range, with any options that narrow it.
+/// The commits [`parse::log_args`] lists, with `pushed` telling which the upstream has.
 fn log(
     cli: &Runner<'_>,
     count: usize,
     picked: impl IntoIterator<Item = String>,
     pushed: impl Fn(&str) -> bool,
 ) -> Result<Vec<Commit>> {
-    let mut args: Vec<String> = parse::LOG.iter().map(|arg| arg.to_string()).collect();
-    args.push(format!("--max-count={count}"));
-    args.extend(picked);
-    args.push("--".to_owned());
-    Ok(parse::log(&cli.git(&args)?)
+    Ok(parse::log(&cli.git(&parse::log_args(count, picked))?)
         .into_iter()
         .map(|logged| Commit {
             pushed: pushed(&logged.sha),
