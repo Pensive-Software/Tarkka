@@ -2,7 +2,7 @@
 
 use gpui::{Context, Pixels, Point, Window};
 
-use super::{FilesPanel, new_file::CreateFile};
+use super::{Clicked, FilesPanel, new_file::CreateFile};
 
 impl FilesPanel {
     pub(crate) fn set_file_filter(&mut self, text: &str, cx: &mut Context<Self>) {
@@ -12,14 +12,13 @@ impl FilesPanel {
 
     pub(crate) fn show_tree_menu(
         &mut self,
-        path: &str,
-        folder: bool,
+        clicked: Clicked,
         position: Point<Pixels>,
         highlighted: Option<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_tree_menu(path.into(), folder, position, window, cx);
+        self.open_tree_menu(clicked, position, window, cx);
         self.menu.highlight(highlighted);
     }
 

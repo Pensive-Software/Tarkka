@@ -7,7 +7,7 @@ use model::{
     fixtures::{self, reading},
 };
 
-use super::*;
+use super::{comments::Status, *};
 use crate::test_support::{click, init, px, run_frames, secondary};
 
 type Page<'a> = (Entity<ReadingView>, &'a mut VisualTestContext);
@@ -792,7 +792,7 @@ fn page_keys_scroll_the_list_of_comments_while_it_is_open(cx: &mut TestAppContex
     let (view, cx) = page(1400., cx);
     press(cx, "pagedown");
     let page = scrolled(&view, cx);
-    view.update_in(cx, |view, _, cx| view.open_comments(true, cx));
+    view.update_in(cx, |view, _, cx| view.open_comments(Status::OnForge, cx));
     settle(cx);
     let listed = |cx: &mut VisualTestContext| {
         view.update(cx, |view, _| view.comment_list.shown_scroll().headed())

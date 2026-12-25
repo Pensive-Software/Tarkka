@@ -20,6 +20,13 @@ const YOU: &str = "You";
 /// Names a comment while the page is open.
 pub(crate) type CommentId = usize;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Status {
+    #[default]
+    Unsent,
+    OnForge,
+}
+
 pub(super) struct Comment {
     pub id: CommentId,
     /// The file it's on, by its place in the list, if it's one of those being read.
@@ -30,7 +37,7 @@ pub(super) struct Comment {
     pub coloring: Option<Coloring>,
     /// The parts of each that were opened or closed.
     turned: BTreeSet<(usize, Part)>,
-    pub unsent: bool,
+    pub status: Status,
     /// Whether it goes in what's sent or copied.
     pub included: bool,
     /// Whether it's open in the code.
@@ -166,7 +173,7 @@ impl Comments {
     /// A copy includes the thread unless it's resolved.
     pub fn add_thread(&mut self, file: Option<usize>, thread: ReviewThread) {
         let included = !thread.resolved;
-        self.add(file, thread, false, included);
+        self.add(file, thread, Status::OnForge, included);
     }
 
     /// The comment isn't sent yet.
@@ -187,7 +194,7 @@ impl Comments {
             }],
             resolved: false,
         };
-        let id = self.add(Some(file), thread, true, true);
+        let id = self.add(Some(file), thread, Status::Unsent, true);
         self.all.last_mut().expect("it was just added").code = code;
         id
     }
@@ -196,7 +203,7 @@ impl Comments {
         &mut self,
         file: Option<usize>,
         thread: ReviewThread,
-        unsent: bool,
+        status: Status,
         included: bool,
     ) -> CommentId {
         let id = self.next;
@@ -211,9 +218,9 @@ impl Comments {
             coloring: None,
             turned: BTreeSet::new(),
             thread,
-            unsent,
+            status,
             included,
-            open: unsent,
+            open: status == Status::Unsent,
             code: None,
         });
         id
@@ -262,13 +269,14 @@ impl Comments {
 
     /// In the order the page has them.
     pub fn unsent(&self) -> impl Iterator<Item = &Comment> {
-        self.in_order().filter(|comment| comment.unsent)
+        self.in_order()
+            .filter(|comment| comment.status == Status::Unsent)
     }
 
     /// In the order the page has them. Leaves out the ones that aren't sent.
     pub fn unresolved(&self) -> impl Iterator<Item = &Comment> {
         self.in_order()
-            .filter(|comment| !comment.unsent && !comment.thread.resolved)
+            .filter(|comment| comment.status == Status::OnForge && !comment.thread.resolved)
     }
 
     pub fn resolved(&self) -> impl Iterator<Item = &Comment> {

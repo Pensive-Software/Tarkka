@@ -7,7 +7,9 @@ use anyhow::Result;
 use futures::{StreamExt, channel::mpsc};
 use gpui::{App, Context, Entity, EventEmitter, Global, Task};
 
-use crate::{Backend, Claims, Failure, Notice, Notices, Origin, Severity, TomlFile, queue::Queue};
+use crate::{
+    Backend, Claims, Failure, Notice, Notices, Origin, Severity, TomlFile, queue::Queue, save::Save,
+};
 
 /// Calls block, so models run them off the UI thread.
 pub trait ConfigBackend: Send + Sync + Debug {
@@ -302,38 +304,32 @@ impl ConfigFiles {
         // A write takes the newest text when it starts, so the writes queued behind it find none.
         self.writes.push(
             async move |this, cx| {
-                let Ok(Some((text, write))) = this.update(cx, |this, cx| this.write_unsaved(cx))
-                else {
+                let Ok(Some(write)) = this.update(cx, |this, cx| this.write_unsaved(cx)) else {
                     return;
                 };
                 let result = write.await;
-                this.update(cx, |this, cx| this.written(text, result, cx))
-                    .ok();
+                this.update(cx, |this, cx| this.written(result, cx)).ok();
             },
             cx,
         );
     }
 
     /// Starts writing the newest unsaved text, if there is any.
-    fn write_unsaved(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(String, Task<Result<Option<String>>>)> {
+    fn write_unsaved(&mut self, cx: &mut Context<Self>) -> Option<Task<Result<Save<String>>>> {
         let text = self.unsaved.take()?;
-        let (last_read, written) = (self.settings.clone(), text.clone());
-        let write = self.backend.call(
+        let last_read = self.settings.clone();
+        Some(self.backend.call(
             "Couldn't save settings.toml",
-            move |backend| write_if_unchanged(backend, &last_read, &written),
+            move |backend| write_if_unchanged(backend, &last_read, text),
             cx,
-        );
-        Some((text, write))
+        ))
     }
 
-    /// Follows a finished write of `text`. When the file changed on disk first, the file wins.
-    fn written(&mut self, text: String, result: Result<Option<String>>, cx: &mut Context<Self>) {
+    /// When the file changed on disk before the write, the file wins.
+    fn written(&mut self, result: Result<Save<String>>, cx: &mut Context<Self>) {
         match result {
-            Ok(None) => self.settings = text,
-            Ok(Some(on_disk)) => {
+            Ok(Save::Written(text)) => self.settings = text,
+            Ok(Save::ChangedOnDisk(on_disk)) => {
                 self.unsaved = None;
                 self.settings = on_disk;
                 let notice = Notice {
@@ -353,19 +349,18 @@ impl ConfigFiles {
     }
 }
 
-/// Writes `text` unless the file no longer holds `last_read`. Returns the file's text when it
-/// changed.
+/// Writes `text` unless the file no longer holds `last_read`.
 fn write_if_unchanged(
     backend: &dyn ConfigBackend,
     last_read: &str,
-    text: &str,
-) -> Result<Option<String>> {
+    text: String,
+) -> Result<Save<String>> {
     let on_disk = backend.read_settings()?;
     if on_disk != last_read {
-        return Ok(Some(on_disk));
+        return Ok(Save::ChangedOnDisk(on_disk));
     }
-    backend.write_settings(text)?;
-    Ok(None)
+    backend.write_settings(&text)?;
+    Ok(Save::Written(text))
 }
 
 #[cfg(test)]

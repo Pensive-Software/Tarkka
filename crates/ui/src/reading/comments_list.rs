@@ -11,7 +11,7 @@ use gpui::{Bounds, Context, Pixels, SharedString, Task, Window};
 
 use super::{
     GoToLines, ReadingView, ToggleIncluded,
-    comments::{Comment, CommentId},
+    comments::{Comment, CommentId, Status},
     picking::{Pick, PickedBy},
     step_bar::{Along, count_of},
 };
@@ -35,8 +35,7 @@ pub(super) struct Home {
 #[derive(Default)]
 pub(super) struct CommentsList {
     pub home: Option<Home>,
-    /// Shows the ones on the forge rather than the ones not sent.
-    sent: bool,
+    lists: Status,
     /// Shows only the threads this person is in.
     person: Option<SharedString>,
     chosen: Option<CommentId>,
@@ -83,7 +82,7 @@ impl CommentsList {
 impl ReadingView {
     /// Only a pull request has comments on the forge.
     fn lists_sent(&self) -> bool {
-        self.comment_list.sent && self.subject.number().is_some()
+        self.comment_list.lists == Status::OnForge && self.subject.number().is_some()
     }
 
     /// Puts the resolved ones last, when they show.
@@ -135,18 +134,21 @@ impl ReadingView {
         if self.comment_list.is_open() {
             self.close_comments(true, window, cx);
         } else {
-            let sent = self.comments.unsent().next().is_none();
-            self.open_comments(sent, cx);
+            let status = match self.comments.unsent().next() {
+                Some(_) => Status::Unsent,
+                None => Status::OnForge,
+            };
+            self.open_comments(status, cx);
         }
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Opens on the forge's comments when `sent`, or on yours.
-    pub(super) fn open_comments(&mut self, sent: bool, cx: &mut Context<Self>) {
+    /// Lists the comments with `status`.
+    pub(super) fn open_comments(&mut self, status: Status, cx: &mut Context<Self>) {
         self.keys_open = false;
         let top = self.top();
         let list = &mut self.comment_list;
-        list.sent = sent;
+        list.lists = status;
         list.chosen = None;
         if list.home.is_none() {
             list.home = Some(Home {
@@ -166,7 +168,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         self.comment_list.person = Some(person.into());
-        self.open_comments(true, cx);
+        self.open_comments(Status::OnForge, cx);
     }
 
     /// `back` goes to where the page was before the list opened.

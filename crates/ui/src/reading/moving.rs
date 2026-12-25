@@ -7,6 +7,7 @@ use theme::{Dp, dp};
 
 use super::{
     ReadingEvent, ReadingView, StepBack, StepForward,
+    comments::Status,
     loading::Loading,
     steps::{Back, Next},
 };
@@ -128,7 +129,7 @@ impl ReadingView {
             Next::More { scroll, .. } => self.glide(scroll, window, cx),
             Next::Change(change) => self.go_to_change(change, window, cx),
             Next::Done if self.comments.unsent().next().is_none() => {}
-            Next::Done => self.open_comments(false, cx),
+            Next::Done => self.open_comments(Status::Unsent, cx),
         }
         cx.notify();
     }

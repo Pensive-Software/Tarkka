@@ -7,7 +7,7 @@ use theme::{ActiveTheme, dp};
 
 use super::{
     ReadingView, UndoDrop,
-    comments::{Comment, CommentId},
+    comments::{Comment, CommentId, Status},
     lines::RowKind,
     picking::Pick,
     snippet::numbers,
@@ -123,7 +123,8 @@ impl ReadingView {
                 self.close_comments(false, window, cx);
                 // One that's being written makes way, and is offered back in turn.
                 self.cancel_writing(window, cx);
-                let was = edits.filter(|&id| self.comments.get(id).is_some_and(|was| was.unsent));
+                let unsent = |was: &Comment| was.status == Status::Unsent;
+                let was = edits.filter(|&id| self.comments.get(id).is_some_and(unsent));
                 let was = was.and_then(|id| self.comments.remove(id));
                 self.start_writing(pick, text, was, window, cx);
             }

@@ -12,7 +12,7 @@ use theme::{ActiveTheme, Typeset};
 use super::{
     super::{
         GoToLines, ReadingView,
-        comments::Comment,
+        comments::{Comment, Status},
         snippet::{SnippetRow, shortened, snippet},
     },
     Copying,
@@ -41,7 +41,7 @@ impl ReadingView {
                     this.go_to_lines(&GoToLines, window, cx)
                 }))
         });
-        let changes = comment.unsent.then(|| {
+        let changes = (comment.status == Status::Unsent).then(|| {
             let edit = comment.lines().map(|_| {
                 Button::new("edit-comment", "Edit").on_click(view_callback(
                     cx,

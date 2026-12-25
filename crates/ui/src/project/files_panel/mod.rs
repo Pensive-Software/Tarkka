@@ -24,6 +24,7 @@ use model::{Changes, FileStatus, WorktreeFiles};
 use settings::Scope;
 use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
+pub(super) use self::menu::Clicked;
 use self::{
     file_tree::{TreeOptions, ancestors, folders, rows},
     menu::TreeMenu,
@@ -356,11 +357,11 @@ impl Render for FilesPanel {
                         let glide = &self.tree.glide;
                         glide.wheel_layer_then(cx, popover::close_on_scroll::<TreeMenu, _>(cx))
                     })
-                    // A row takes its own right click, so this is the space under the rows.
+                    // A row takes its own right click.
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            this.open_tree_menu(PathBuf::new(), true, event.position, window, cx)
+                            this.open_tree_menu(Clicked::Space, event.position, window, cx)
                         }),
                     ),
             )
@@ -477,7 +478,7 @@ impl FilesPanel {
                 };
                 let path = row.path.clone();
                 let icon = |icon: FileIcon| icon.mono(icons == FileIcons::Mono).dimmed(row.ignored);
-                let menu_on = |menu: &TreeMenu| menu.path == row.path;
+                let menu_on = |menu: &TreeMenu| menu.clicked.path() == Some(&row.path);
                 let base = ListRow::new(index, row.name.clone())
                     .depth(row.depth)
                     .dimmed(row.ignored)
@@ -485,8 +486,12 @@ impl FilesPanel {
                     .hovered(self.menu.key().is_some_and(menu_on))
                     .on_secondary_click({
                         let path = path.clone();
+                        let clicked = match folder {
+                            true => Clicked::Folder(path),
+                            false => Clicked::File(path),
+                        };
                         view_callback_with(cx, move |this: &mut Self, position, window, cx| {
-                            this.open_tree_menu(path.clone(), folder, position, window, cx)
+                            this.open_tree_menu(clicked.clone(), position, window, cx)
                         })
                     });
                 let base = match status.and_then(|status| status_color(status, style)) {
