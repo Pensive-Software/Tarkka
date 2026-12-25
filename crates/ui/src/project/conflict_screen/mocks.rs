@@ -63,6 +63,13 @@ impl ConflictScreen {
 
 pub(in crate::project) fn mocks() -> Vec<Mock> {
     vec![
+        // KEEP: the demo people are shown, played by hand from the pull to the merge commit. It
+        // earns its place by working, not by its picture, so a mock audit doesn't apply to it.
+        // `cargo demo -- --mock conflict_screen/working_demo` starts on it.
+        mock_window::mock("conflict_screen", "working_demo", |window, cx| {
+            let projects = fixtures::conflicting_pull_projects(cx);
+            mock_window::tarkka_on(projects, Some(DOTFILES), window, cx).into()
+        }),
         mock_window::mock("conflict_screen", "opened", |window, cx| {
             on_screen(".gitconfig", |_, _, _| {}, window, cx)
         }),

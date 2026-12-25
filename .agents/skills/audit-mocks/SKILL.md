@@ -14,6 +14,9 @@ cases come down to one question: which other picture already shows this?
 Audit the mocks named in the request. If none are named, audit the mocks the current branch adds or changes compared to
 its base.
 
+Leave out a mock named `working_demo`. It's there to be clicked through in front of people, so its picture is allowed to
+show nothing new.
+
 ## Look first
 
 Run `cargo mocks <subject>/` and open the subject's atlas, `target/mocks/<subject>.png` and any `-2`, `-3` pages after

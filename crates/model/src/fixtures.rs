@@ -88,18 +88,17 @@ pub fn leftover_projects(cx: &mut App) -> Projects {
 /// The samples with harbor's merge also stopped on [`DELETED_ON_THEIRS`] and [`DELETED_ON_OURS`],
 /// which one side changed and the other deleted.
 pub fn deleted_side_projects(cx: &mut App) -> Projects {
+    projects_after(HARBOR_ROOT, FakeGit::delete_on_each_side, cx)
+}
+
+/// The samples once `change` has been done in the worktree at `root`, with its changes read again.
+fn projects_after(root: &str, change: impl FnOnce(&FakeGit, &Path), cx: &mut App) -> Projects {
+    let root = Path::new(root);
     let git = FakeGit::default();
-    git.delete_on_each_side(Path::new(HARBOR_ROOT));
-    let changes = git
-        .changes(
-            Path::new(HARBOR_ROOT),
-            Trust::Trusted,
-            Earlier::up_to(usize::MAX),
-            None,
-        )
-        .expect("a sample repository");
+    change(&git, root);
+    let changes = all_changes(&git, root);
     let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(Path::new(HARBOR_ROOT), Load::Ready(changes), cx);
+    projects.insert_changes(root, Load::Ready(changes), cx);
     projects
 }
 
@@ -228,13 +227,7 @@ pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> P
 
 /// The same projects, with an image first among tarkka's uncommitted files.
 pub fn image_projects(cx: &mut App) -> Projects {
-    let root = Path::new(TARKKA_ROOT);
-    let git = FakeGit::default();
-    git.change_image(root);
-    let changes = all_changes(&git, root);
-    let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(root, Load::Ready(changes), cx);
-    projects
+    projects_after(TARKKA_ROOT, FakeGit::change_image, cx)
 }
 
 /// The rebase the samples stop partway through: onto harbor's upstream, on the first of the
@@ -251,25 +244,26 @@ pub fn rebasing() -> Rebasing {
 
 /// The same projects with harbor partway through [`rebasing`] in place of its merge.
 pub fn rebasing_projects(cx: &mut App) -> Projects {
-    let root = Path::new(HARBOR_ROOT);
-    let git = FakeGit::default();
-    git.start_rebase(root, rebasing());
-    let changes = all_changes(&git, root);
-    let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(root, Load::Ready(changes), cx);
-    projects
+    projects_after(
+        HARBOR_ROOT,
+        |git, root| git.start_rebase(root, rebasing()),
+        cx,
+    )
 }
 
 /// The same projects with [`LAPTOP`] merging into the dotfiles' main, stopped on its conflicts.
 pub fn merging_projects(cx: &mut App) -> Projects {
-    let root = Path::new(DOTFILES_ROOT);
-    let git = FakeGit::default();
-    git.merge(root, Trust::Trusted, LAPTOP)
-        .expect("nothing is staged there");
-    let changes = all_changes(&git, root);
-    let mut projects = with_samples_read(projects_on(git), cx);
-    projects.insert_changes(root, Load::Ready(changes), cx);
-    projects
+    let merge = |git: &FakeGit, root: &Path| {
+        git.merge(root, Trust::Trusted, LAPTOP)
+            .expect("nothing is staged there");
+    };
+    projects_after(DOTFILES_ROOT, merge, cx)
+}
+
+/// The same projects before that merge, with the dotfiles' main one commit behind [`LAPTOP`], so
+/// pulling is what stops on the conflicts.
+pub fn conflicting_pull_projects(cx: &mut App) -> Projects {
+    projects_after(DOTFILES_ROOT, |git, root| git.fall_behind(root, LAPTOP), cx)
 }
 
 /// The same projects with tarkka's detached worktree read. It has the main worktree's changes,
