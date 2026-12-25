@@ -1,6 +1,5 @@
-//! Reads a set of changed files from top to bottom, such as a pull request's or a commit's: every
-//! file's changes in one scroll that Space steps through, beside a list of the files that
-//! follows along. Comments go on its lines, and a list has all of them.
+//! Reads a set of changed files from top to bottom, such as a pull request's or a commit's, in one
+//! scroll that Space steps through.
 
 mod blocked;
 mod cards;
@@ -139,14 +138,13 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Asks for these comments to be sent to the pull request.
 pub(crate) struct SendComments(pub Vec<CommentId>);
 
-/// What the page asks of what it's in, or tells it.
 #[derive(Clone, Debug)]
 pub(crate) enum ReadingEvent {
-    /// Stage all of a file, or unstage it once it's fully staged.
+    /// Unstages the file once it's fully staged.
     ToggleStaged(PathBuf),
-    /// Open a file on its own, to edit it or to resolve its conflicts.
+    /// Opens the file on its own, to edit it or to resolve its conflicts.
     Open(PathBuf),
-    /// Read the files again, after some or all of them failed, for [`ReadingView::read`].
+    /// Some or all of the files failed. Answer it with [`ReadingView::read`].
     ReadAgain,
     /// Another file is the one being read.
     Moved,
@@ -161,7 +159,7 @@ pub(crate) struct ReadingView {
     /// Waits for the files that take the place of the ones on the page.
     incoming: Option<Task<()>>,
     retry: Retry,
-    /// Whether what it's in lists the files beside it, so it has no list of its own.
+    /// What the view is in lists the files beside it, so it has no list of its own.
     listed_beside: bool,
     files: Vec<PageFile>,
     list: FilesList,
@@ -173,12 +171,12 @@ pub(crate) struct ReadingView {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The change being read.
     current: usize,
-    /// Whether a document changed since the page was laid out.
+    /// Set when a document changed since the page was laid out.
     following: bool,
     /// The focus of a comment box that was put away as its file went, which the page takes back
     /// if the box still has it.
     put_away: Option<FocusHandle>,
-    /// Whether `current` was stepped to, which it stays until the page is scrolled some other way.
+    /// Set when `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
     /// Where to scroll once the page is laid out.
     pending: Option<Pixels>,
@@ -189,16 +187,15 @@ pub(crate) struct ReadingView {
     held: Option<(usize, Pixels)>,
     scroll: SmoothScroll,
     viewport: SyntaxViewport,
-    /// The documents of the files whose lines were colored for the last frame.
+    /// Their lines were colored for the last frame.
     colored: Vec<WeakEntity<Document>>,
-    /// The file whose title the pointer is on.
     hovered_title: Option<usize>,
     find: Entity<TextInput>,
     keys_open: bool,
     comments: Comments,
     card_heights: CardHeights,
     comment_list: CommentsList,
-    /// The lines a comment would go on.
+    /// A comment would go on these lines.
     pick: Option<Pick>,
     picked_by: PickedBy,
     drag: Option<Drag>,
@@ -224,7 +221,7 @@ impl ReadingView {
         Self::in_order(subject, files, threads, projects, cx)
     }
 
-    /// The view with `files` in the order they came.
+    /// Keeps `files` in the order they came.
     fn in_order(
         subject: Subject,
         files: Vec<ReadFile>,
@@ -305,12 +302,12 @@ impl ReadingView {
         self
     }
 
-    /// Where its files are from, unless that's a pull request.
+    /// `None` for a pull request.
     pub fn source(&self) -> Option<Source> {
         self.subject.source()
     }
 
-    /// Whether it has comments that weren't sent, counting one that's still being written.
+    /// Counts one that's still being written.
     pub fn has_unsent(&self, cx: &App) -> bool {
         let writing = self.writing.as_ref();
         self.comments.unsent().next().is_some() || writing.is_some_and(|it| it.has_unsent(cx))
@@ -322,7 +319,7 @@ impl ReadingView {
         Some(&file.file.change.path)
     }
 
-    /// Puts the page together again, as when what goes under its lines changed.
+    /// Call it when what goes under the lines changed.
     fn lay_out(&mut self) {
         let under = self.comments.rows().chain(self.writing_row());
         self.lines = Lines::new(self.files.iter().map(|file| &file.body), under);
@@ -331,7 +328,6 @@ impl ReadingView {
         self.measured = None;
     }
 
-    /// Shows lines hidden in a fold of `file`.
     fn reveal(&mut self, file: usize, lines: Range<usize>, cx: &mut Context<Self>) {
         self.files[file].revealed.push(lines);
         self.follow_documents(cx);
@@ -341,13 +337,11 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// The file being read.
     fn current_file(&self) -> usize {
         let change = self.lines.changes.get(self.current);
         change.map_or(0, |change| change.file)
     }
 
-    /// How far the page is scrolled down.
     fn scroll_top(&self) -> Pixels {
         -self.scroll.handle().offset().y
     }
@@ -364,8 +358,8 @@ impl ReadingView {
         window.focus(&self.find.focus_handle(cx), cx);
     }
 
-    /// Closes the keys, then the search while its field has focus, then the comments, then what's
-    /// being written, then what a search left in the list.
+    /// Closes one thing at a time. The keys go first, then the search while its field has focus,
+    /// then the comments, then what's being written, then what a search left in the list.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         let finding = self.find.focus_handle(cx).is_focused(window);
         if self.keys_open {
@@ -456,7 +450,7 @@ impl Render for ReadingView {
 }
 
 impl ReadingView {
-    /// The page, beside its own list of files if it has one.
+    /// Leaves out its own list when the files are listed beside it.
     fn files_and_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = self.page(window, cx);
         let list = (!self.listed_beside).then(|| self.files_panel(window, cx));

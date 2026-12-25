@@ -17,18 +17,16 @@ use crate::editor;
 /// How many unchanged lines show on each side of ones with a comment.
 const AROUND_COMMENT: usize = 3;
 
-/// A changed file to read.
 #[derive(Clone)]
 pub(crate) struct ReadFile {
     pub change: FileChange,
     /// Both of its versions, or `None` for a file with no lines, such as an image.
     pub document: Option<Entity<Document>>,
-    /// Why its versions couldn't be read, if they couldn't.
+    /// Why its versions couldn't be read.
     pub failed: Option<SharedString>,
 }
 
 impl ReadFile {
-    /// `change`, with how opening it went.
     pub fn new(change: FileChange, opened: Load<Opened>) -> Self {
         Self {
             change,
@@ -41,7 +39,6 @@ impl ReadFile {
     }
 }
 
-/// A file and what the page shows of it.
 pub(super) struct PageFile {
     pub file: ReadFile,
     pub body: Body,
@@ -104,7 +101,6 @@ impl PageFile {
         Some(moves)
     }
 
-    /// Both texts, unless something is in the way of reading its changes.
     fn read_texts(&self, cx: &App) -> Option<Texts> {
         let document = self.file.document.as_ref()?;
         let blocked = self.file.failed.is_some() || self.file.change.is_conflicted();
@@ -144,7 +140,6 @@ impl PageFile {
         from.next().or_else(|| lines().next_back())
     }
 
-    /// Lays the file's lines out again, with what's revealed.
     pub fn update_body(&mut self, cx: &App) {
         let document = self.file.document.as_ref();
         if self.file.failed.is_some() {
@@ -201,7 +196,6 @@ fn stamp(file: &ReadFile, cx: &App) -> Option<LinesStamp> {
     Some(document.read(cx).lines_stamp())
 }
 
-/// Tells the page when the lines of `file`'s document change.
 fn follow(file: &ReadFile, cx: &mut Context<ReadingView>) -> Option<Subscription> {
     let document = file.document.as_ref()?;
     Some(cx.observe(document, ReadingView::document_changed))

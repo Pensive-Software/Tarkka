@@ -33,7 +33,6 @@ fn discards(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// Shows `file` the way a user picks it, by its row in the Changes panel.
 fn show(window: &mut Window, file: &str) {
     window.click(&format!("row:{file}"));
 }
@@ -86,8 +85,6 @@ fn discarding_a_file_that_isnt_shown_leaves_the_selection(cx: &mut TestAppContex
     assert!(window.shows_page_at("colors.rs"));
 }
 
-/// Discarding everything from the palette sets every file aside in one discard, which one Undo
-/// brings back.
 #[gpui::test]
 fn discarding_everything_is_one_discard(cx: &mut TestAppContext) {
     let mut app = App::new(cx);

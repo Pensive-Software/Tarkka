@@ -1,5 +1,4 @@
-//! The panel beside the rail: All open, For you, the person's own filters and the suggested ones,
-//! each with how many it finds.
+//! The panel beside the rail, which lists the filters with how many each finds.
 
 use components::{Icon, IconName, ListRow};
 use gpui::{AnyElement, Context, Div, ElementId, Entity, FontWeight, Window, div, prelude::*};

@@ -2,7 +2,6 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 
-/// A window that shows what mock mode shows, as the root view does.
 struct Host(MockMode);
 
 impl Render for Host {

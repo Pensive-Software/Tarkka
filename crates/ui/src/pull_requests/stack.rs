@@ -1,5 +1,4 @@
-//! The icon a row starts with, which says whether its pull request is a draft, and where a stacked
-//! one is in its stack.
+//! The icon a row starts with, and a stacked pull request's place in its stack.
 
 use components::{FadeText, Icon, IconName};
 use gpui::{Context, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*};
@@ -19,8 +18,7 @@ const TALL_ICON: Dp = dp(24.);
 /// The ring of the row's fill that keeps the badge apart from the icon under it.
 const BADGE_RING: Dp = dp(2.);
 
-/// A stacked pull request, with the numbers of those in its stack, the one that merges first
-/// first.
+/// `stack` has the numbers of those in its stack, the one that merges first first.
 #[derive(Clone, Copy)]
 struct Stacked<'a> {
     pulls: &'a PullRequests,
@@ -35,7 +33,7 @@ impl Stacked<'_> {
         format!("{}/{}", before.count() + 1, self.stack.len()).into()
     }
 
-    /// Each one's title, with the one that merges first at the bottom.
+    /// Puts the one that merges first at the bottom.
     fn card(self, colors: &ThemeColors) -> Div {
         let pulls = (self.stack.iter().rev()).filter_map(|&number| self.pulls.get(number));
         let lines = pulls.map(|pull| {
@@ -79,7 +77,6 @@ fn color(pull: &PullRequest, colors: &ThemeColors) -> Hsla {
     }
 }
 
-/// `place` on the bottom right corner of what it's in.
 fn badge(place: SharedString, fill: Hsla, background: Hsla) -> Div {
     div()
         .absolute()
@@ -118,8 +115,8 @@ impl Page {
         })
     }
 
-    /// The icon, which shows the stack under the pointer. On two lines it has its place in the
-    /// stack on its corner.
+    /// Shows the stack under the pointer. On two lines, the icon has its place in the stack on its
+    /// corner.
     pub(super) fn state(
         &self,
         id: RowId,
@@ -157,7 +154,7 @@ impl Page {
         }
     }
 
-    /// Its place in the stack, for a row of one line.
+    /// For a row of one line.
     pub(super) fn stack_place(&self, id: RowId, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let stacked = self.stacked(id.number, cx)?;
         let colors = &cx.theme().colors;

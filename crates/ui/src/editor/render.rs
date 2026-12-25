@@ -1,5 +1,4 @@
-//! Draws the editor: its rows, the folds between them, each conflict's labels, and the text it
-//! scrolls.
+//! Draws the editor's rows and the text it scrolls.
 
 use std::ops::Range;
 
@@ -29,7 +28,6 @@ use super::{
 };
 use crate::text_editing::{self, movement};
 
-/// How a line's text is drawn.
 #[derive(Default)]
 struct TextStyle {
     /// Faint, without colors.
@@ -69,7 +67,7 @@ impl Editor {
         }
     }
 
-    /// The `index`th row by itself, which the three panes put the sides beside.
+    /// The three panes put the sides beside this.
     pub(super) fn render_center(
         &self,
         index: usize,
@@ -299,8 +297,7 @@ impl Editor {
         }
     }
 
-    /// Whose side of a conflict the lines under it are and what Git calls it, then the buttons
-    /// that answer for it, or the answer it has. The base both sides started from has neither.
+    /// The base both sides started from has no buttons and no answer.
     fn render_side_label(
         &self,
         index: usize,
@@ -338,7 +335,6 @@ impl Editor {
         )
     }
 
-    /// The band over hidden lines, whose buttons show them.
     fn render_fold(
         &self,
         lines: Range<usize>,
@@ -363,7 +359,7 @@ impl Editor {
     }
 }
 
-/// A `row` that a click doesn't place the cursor on.
+/// A click on the row doesn't place the cursor there.
 pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
     div()
         .cursor(CursorStyle::Arrow)
@@ -372,8 +368,8 @@ pub(super) fn read_only(row: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// Wavy underlines under the problems on a line, as disjoint ranges of its text. Where problems
-/// overlap, the most severe shows. A hint's isn't drawn: it's in the hover card.
+/// Gives disjoint ranges of the line's text. Where problems overlap, the most severe shows. A
+/// hint's isn't drawn, since it's in the hover card.
 fn problems(
     diagnostics: &[Diagnostic],
     start: usize,
@@ -450,7 +446,6 @@ fn problems(
         .collect()
 }
 
-/// The viewport's inlay hints on a line, as text anchored where each goes.
 pub(super) fn hints(
     document: &Document,
     viewport: &SyntaxViewport,

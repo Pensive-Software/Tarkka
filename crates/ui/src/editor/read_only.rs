@@ -17,14 +17,12 @@ use super::{
 };
 use crate::text_editing::movement;
 
-/// A line's text, from the byte it starts at of what `spans` color.
 struct Source<'a> {
     spans: &'a [TokenSpan],
     start: usize,
     text: String,
 }
 
-/// How a line of a conflict is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Look {
     /// With its changed words filled.
@@ -36,7 +34,6 @@ pub(super) enum Look {
 }
 
 impl Look {
-    /// How a side's lines are drawn in the conflict.
     pub(super) fn of(dismissed: bool) -> Self {
         if dismissed {
             Look::Dismissed
@@ -47,7 +44,7 @@ impl Look {
 }
 
 impl Editor {
-    /// What `side` of a conflict shows on `line`, which counts the lines of `text`.
+    /// `line` counts the lines of `text`.
     pub(super) fn conflict_line(
         &self,
         text: &Rope,
@@ -79,8 +76,7 @@ impl Editor {
         Some(self.read_only(source, &words, look == Look::Dismissed, window, cx))
     }
 
-    /// The words of `line` of `text` that differ from the line it pairs with, and the fill behind
-    /// them.
+    /// Returns the changed words, each with the fill behind it.
     pub(super) fn changed_in(
         &self,
         text: &Rope,
@@ -101,9 +97,9 @@ impl Editor {
         Some(words.into_iter().map(|range| (range, fill)).collect())
     }
 
-    /// The colors of a line of a conflict reading `text`, which is line `in_file` of `side`'s
-    /// file. The markers around it in the merged text keep that from being parsed as code. None
-    /// when the line was edited since, so it's no longer the side's.
+    /// The markers around the line in the merged text keep it from being parsed as code, so its
+    /// colors come from line `in_file` of `side`'s file. `None` when the line was edited since, so
+    /// it's no longer the side's.
     pub(super) fn side_foregrounds(
         &self,
         side: ConflictSide,
@@ -131,7 +127,6 @@ impl Editor {
         })
     }
 
-    /// Line `line` of `side`'s file, from the panes' sides.
     pub(super) fn side_line(
         &self,
         side: ConflictSide,

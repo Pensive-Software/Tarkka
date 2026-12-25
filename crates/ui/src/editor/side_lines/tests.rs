@@ -9,7 +9,6 @@ fn shown(base: Option<&str>, merged: &str) -> [Vec<String>; 2] {
     shown_from(base, files.each_ref().map(String::as_str), merged)
 }
 
-/// [`shown`], with the sides' files given.
 fn shown_from(base: Option<&str>, files: [&str; 2], merged: &str) -> [Vec<String>; 2] {
     let text = Rope::from_str(merged);
     let started = base.map(|base| Base::new(Rope::from_str(base), files));

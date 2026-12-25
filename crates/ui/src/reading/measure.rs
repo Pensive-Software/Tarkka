@@ -1,5 +1,4 @@
-//! Measures the page: how tall each row is, wrapped as the editor wraps it, and so where each one
-//! is.
+//! Measures how tall each row is and where it goes, wrapped as the editor wraps it.
 
 use components::{DiffRow, FoldRow};
 use gpui::{App, Bounds, Context, Pixels, TextStyle, Window};
@@ -15,7 +14,7 @@ use super::{
 };
 use crate::editor::{self, Wrap, code_style, line_rows};
 
-/// What the height of every row follows.
+/// The height of every row follows from these.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Measured {
     pub width: Pixels,
@@ -26,10 +25,9 @@ pub(super) struct Measured {
     wrap: Option<Wrap>,
 }
 
-/// Works out how many rows a line takes, shaping only the ones that may not fit on one.
+/// Shapes only the lines that may not fit on one row.
 struct Wrapping<'a> {
     wrap: Wrap,
-    /// How wide the code is.
     width: Pixels,
     /// How wide every plain character is, in the code font.
     column: Pixels,
@@ -58,7 +56,7 @@ impl Wrapping<'_> {
         line_rows(document, row, wrap, &self.style, self.window)
     }
 
-    /// The most room a line of these `bytes` can take, unless only shaping it can tell.
+    /// `None` when only shaping the line can tell.
     fn widest(&self, bytes: impl Iterator<Item = u8>) -> Option<Pixels> {
         let (mut columns, mut tabs) = (0, 0);
         for byte in bytes {
@@ -83,13 +81,12 @@ const NARROW: Dp = dp(440.);
 /// Under this much, a title's buttons take the place of what the list of files says too.
 const TIGHT: Dp = dp(300.);
 
-/// How tall the bar over each file is.
 pub(super) fn header_height(density: &Density) -> Dp {
     density.row_height + dp(8.)
 }
 
 impl ReadingView {
-    /// What the page's rows are measured by, once it's been painted.
+    /// `None` until the page has been painted.
     pub(super) fn measurements(&self, window: &Window, cx: &App) -> Option<Measured> {
         let density = cx.density();
         Some(Measured {
@@ -102,7 +99,7 @@ impl ReadingView {
         })
     }
 
-    /// Works out where every row is, when something that changes their heights has.
+    /// Does nothing when nothing that changes the rows' heights has changed.
     pub(super) fn measure(&mut self, window: &Window, cx: &Context<Self>) {
         let Some(measured) = self.measurements(window, cx) else {
             return;
@@ -190,15 +187,15 @@ impl ReadingView {
         self.measured.is_some()
     }
 
-    /// Whether the page has been laid out with every row, so it can scroll to any of them.
+    /// True once the page has been laid out with every row, so it can scroll to any of them.
     pub(super) fn scroll_ready(&self) -> bool {
         let fits = |bounds: Bounds<Pixels>| self.page_height(bounds) <= bounds.size.height;
         let scrolls = self.scroll.handle().max_offset().y > Pixels::ZERO;
         self.measured.is_some() && (scrolls || self.bounds.get().is_some_and(fits))
     }
 
-    /// How tall all of the page is where `bounds` of it show, with room under the last file for
-    /// its first change to land where the others do.
+    /// `bounds` are the page's on screen. Leaves room under the last file for its first change to
+    /// land where the others do.
     pub(super) fn page_height(&self, bounds: Bounds<Pixels>) -> Pixels {
         self.geometry.height() + bounds.size.height * 0.75
     }
@@ -211,12 +208,12 @@ impl ReadingView {
         }
     }
 
-    /// The part of the page to read in, once it's laid out.
+    /// `None` until the page is laid out.
     pub(super) fn band(&self, window: &Window, cx: &App) -> Option<Band> {
         self.band_at(self.scroll_top(), window, cx)
     }
 
-    /// The same, for where a glide is taking the page, so steps in a row each go on from the last.
+    /// Goes by where a glide is taking the page, so steps in a row each go on from the last.
     pub(super) fn band_ahead(&self, window: &Window, cx: &App) -> Option<Band> {
         self.band_at(-self.scroll.headed(), window, cx)
     }

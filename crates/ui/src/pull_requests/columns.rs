@@ -14,8 +14,8 @@ use super::{
 };
 use crate::view_callback_with;
 
-/// How wide the column is that takes the place of Checks and Review where a file is why a pull
-/// request is recommended.
+/// The column takes the place of Checks and Review where a file is why a pull request is
+/// recommended.
 pub(super) const FILE: Dp = dp(190.);
 /// The widest a column drags to.
 const WIDEST: Dp = dp(240.);
@@ -124,7 +124,6 @@ impl Columns {
         self.dragged[column as usize].unwrap_or(self.fit.width(column))
     }
 
-    /// Whether Review says what its mark means in words.
     pub fn words_reviews(&self) -> bool {
         self.width(Column::Review) >= self.fit.worded_from()
     }
@@ -139,8 +138,8 @@ impl Columns {
 }
 
 impl Page {
-    /// The headings after `first`, which fills the title's. With `shares_files`, one for the file
-    /// stands where Checks and Review do.
+    /// `first` fills the title's place. With `shares_files`, one heading for the file stands where
+    /// Checks and Review do.
     pub(super) fn headings(
         &self,
         group: usize,
@@ -264,7 +263,6 @@ fn heading_text(density: &Density) -> TextSize {
     }
 }
 
-/// What each mark in the Review column means.
 fn review_legend(cx: &Context<Page>) -> Div {
     let colors = &cx.theme().colors;
     let marks = [

@@ -19,13 +19,12 @@ const TRACKING_LINE: Dp = dp(60.);
 /// A file to go to once it's on the page and laid out.
 pub(super) struct Wanted {
     path: PathBuf,
-    /// Whether no files showed yet when it was asked for, so the page opens there.
+    /// Set when no files showed yet as it was asked for, so the page opens there.
     opens: bool,
 }
 
 impl ReadingView {
-    /// Glides to `scroll`. From far away it starts two screens off, so the glide still shows which
-    /// way it went.
+    /// From far away the glide starts two screens off, so it still shows which way it went.
     pub(super) fn glide(&mut self, scroll: Pixels, window: &Window, cx: &mut Context<Self>) {
         self.pinned = true;
         let Some(bounds) = self.bounds.get() else {
@@ -57,19 +56,19 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Goes to the file at `path`, once it's there if it's still being read.
+    /// Waits for the file while it's still being read.
     pub fn go_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let opens = !matches!(self.loading, Loading::Done { .. });
         self.wanted = Some(Wanted { path, opens });
         cx.notify();
     }
 
-    /// Whether the page is about to open somewhere other than its top.
+    /// True until the page has opened on the file it was asked for.
     pub(super) fn opens_elsewhere(&self) -> bool {
         self.wanted.as_ref().is_some_and(|wanted| wanted.opens)
     }
 
-    /// Goes to the file asked for, now that the page can scroll to it.
+    /// Call it once the page can scroll to the file.
     pub(super) fn go_to_wanted(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(wanted) = self.wanted.take() else {
             return;
@@ -150,8 +149,8 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Makes the change under the top of the page current, unless it was stepped to: the last
-    /// one there of the last file whose header has passed `TRACKING_LINE`.
+    /// Takes the last change above the top of the page, in the last file whose header has passed
+    /// `TRACKING_LINE`. Does nothing after a step.
     pub(super) fn track(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.pinned || self.geometry.rows() == 0 {
             return;

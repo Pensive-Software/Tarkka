@@ -18,7 +18,7 @@ impl ReadingView {
         self.find.update(cx, |input, cx| input.set_text("", cx));
     }
 
-    /// The files whose path has every word that's searched for.
+    /// A path matches when it has every word that's searched for.
     pub(super) fn matches(&self, cx: &App) -> Vec<usize> {
         let query = self.query(cx);
         let words: Vec<_> = query.split_whitespace().collect();

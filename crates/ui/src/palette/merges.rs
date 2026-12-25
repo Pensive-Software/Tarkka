@@ -1,5 +1,4 @@
-//! What the `merge:` keyword lists: the local and remote branches to merge into the branch
-//! this window shows.
+//! What the `merge:` keyword lists.
 
 use std::ops::Range;
 
@@ -12,7 +11,6 @@ use super::{
     results::{Item, Query, Results, Section, section},
 };
 
-/// A branch to merge in.
 pub(super) struct MergeFrom<'a> {
     project: ProjectId,
     branch: ListedBranch<'a>,

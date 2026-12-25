@@ -5,7 +5,6 @@ use model::fixtures::TARKKA;
 use super::MockBrowser;
 use crate::{mock_window, root::Tarkka};
 
-/// The tarkka project's window after Ctrl Shift M, set up by `setup`.
 fn browsing(
     setup: fn(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
     window: &mut Window,

@@ -1,5 +1,4 @@
-//! Draws the rows of the list of comments that are on screen, and scrolls it to show the open
-//! one.
+//! Draws the rows of the list of comments, and scrolls it to show the open one.
 
 use std::{
     path::{Path, PathBuf},
@@ -79,7 +78,7 @@ impl ReadingView {
         items
     }
 
-    /// The rows on screen, between room for the ones before and after them.
+    /// Draws only the rows on screen, between room for the ones before and after them.
     pub(super) fn comment_rows_list(
         &mut self,
         items: &[Item],
@@ -144,8 +143,7 @@ impl ReadingView {
             .children(over)
     }
 
-    /// Scrolls the list so the open comment shows under its title, once it's been drawn and its
-    /// height is known.
+    /// Shows the open comment under its title, once it's been drawn and its height is known.
     fn reveal_comment(
         &mut self,
         items: &[Item],
@@ -265,7 +263,7 @@ impl ReadingView {
         )
     }
 
-    /// Notes how tall the open comment is, and draws the list again when that changed.
+    /// Draws the list again when the open comment's height changed.
     fn noted_height(&self, id: CommentId) -> impl IntoElement + use<> {
         let height = self.comment_list.open_height.clone();
         canvas(

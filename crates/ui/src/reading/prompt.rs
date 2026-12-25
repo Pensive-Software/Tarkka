@@ -10,7 +10,6 @@ pub(super) struct Asked<'a> {
     pub path: String,
     /// Which lines, such as "53-55", or `None` when they're gone.
     pub lines: Option<String>,
-    /// Whether the code has changed since.
     pub outdated: bool,
     pub diff: String,
     pub comments: &'a [ReviewComment],

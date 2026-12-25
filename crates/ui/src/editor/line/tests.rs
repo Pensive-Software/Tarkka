@@ -3,7 +3,7 @@ use gpui::{FontStyle, TestAppContext};
 use super::*;
 use crate::editor::display_line::InlineText;
 
-/// Where `display` lands, laid out `width` wide with a hanging indent, or on one row.
+/// Without a `width`, everything is on one row.
 fn layout(display: Rc<DisplayLine>, width: Option<Pixels>, window: &Window) -> LineLayout {
     let wrap = width.map(|width| (WrapIndent::Hanging, width));
     LineLayout {

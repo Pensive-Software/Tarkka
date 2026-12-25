@@ -1,6 +1,4 @@
-//! A popover a view shows, such as a menu or a dialog: focused while it's open, closed by Escape,
-//! a click outside it, losing the focus or a scroll under it, and handing the focus back when it
-//! closes.
+//! A popover a view shows, such as a menu or a dialog, with its focus and the ways it closes.
 
 use components::{MENU_CONTEXT, Opened};
 use gpui::{
@@ -38,7 +36,6 @@ impl<K> Default for Popover<K> {
 }
 
 impl<K> Popover<K> {
-    /// What it's open on, and how it shows.
     pub fn shown(&self) -> Option<(&K, Opened)> {
         let open = self.open.as_ref()?;
         let opened = Opened {
@@ -48,12 +45,11 @@ impl<K> Popover<K> {
         Some((&open.key, opened))
     }
 
-    /// What it's open on.
     pub fn key(&self) -> Option<&K> {
         self.open.as_ref().map(|open| &open.key)
     }
 
-    /// How it shows, while it's open on `key`.
+    /// `None` unless it's open on `key`.
     pub fn opened(&self, key: &K) -> Option<Opened>
     where
         K: PartialEq,
@@ -63,13 +59,12 @@ impl<K> Popover<K> {
     }
 }
 
-/// A view that shows a popover open on a `K`, and implements this once for each kind it shows.
-/// Its own focus is where the focus goes when the popover closes and whatever had it before is
-/// gone.
+/// Implement this once for each kind of popover a view shows. The view's own focus is where the
+/// focus goes when the popover closes and whatever had it before is gone.
 pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
     fn popover(&mut self) -> &mut Popover<K>;
 
-    /// Opens the popover on `key` and focuses it, in place of any already open.
+    /// Takes the place of any popover already open.
     fn open_popover(&mut self, key: K, window: &mut Window, cx: &mut Context<Self>) {
         let back = match self.popover().open.take() {
             Some(open) => open.back,
@@ -90,8 +85,8 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
         cx.notify();
     }
 
-    /// Closes the popover. While it or a field in it has the focus, the focus goes back to what
-    /// had it before, or to this view when that's gone.
+    /// While the popover or a field in it has the focus, the focus goes back to what had it before,
+    /// or to this view when that's gone.
     fn close_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.popover().open.take() else {
             return;
@@ -103,22 +98,22 @@ pub(crate) trait PopoverHost<K: 'static>: Focusable + Sized + 'static {
     }
 }
 
-/// Closes the popover on Escape, for any element the popover is drawn inside.
+/// Works for any element the popover is drawn inside.
 pub(crate) fn close_on_escape<K: 'static, V: PopoverHost<K>>(
     cx: &Context<V>,
 ) -> impl Fn(&ClosePopover, &mut Window, &mut App) + 'static {
     cx.listener(|view: &mut V, _: &ClosePopover, window, cx| view.close_popover(window, cx))
 }
 
-/// Closes the popover, for a click outside it or a row picked.
+/// For a click outside the popover, or a row picked.
 pub(crate) fn dismiss<K: 'static, V: PopoverHost<K>>(
     cx: &Context<V>,
 ) -> impl Fn(&mut Window, &mut App) + 'static {
     view_callback(cx, <V as PopoverHost<K>>::close_popover)
 }
 
-/// `dialog` over the whole window, on the scrim, as the popover open as `opened`. Escape or a
-/// click beside the dialog closes it.
+/// Draws `dialog` over the whole window, on the scrim. Escape or a click beside the dialog closes
+/// it.
 pub(crate) fn modal<K: 'static, V: PopoverHost<K>>(
     dialog: impl IntoElement,
     opened: Opened,
@@ -146,7 +141,7 @@ pub(crate) fn modal<K: 'static, V: PopoverHost<K>>(
         .into_any_element()
 }
 
-/// Closes the popover when what it's anchored to scrolls, for the scroll container's wheel.
+/// For the wheel of the scroll container that the popover is anchored in.
 pub(crate) fn close_on_scroll<K: 'static, V: PopoverHost<K>>(
     cx: &Context<V>,
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {

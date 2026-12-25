@@ -14,15 +14,14 @@ use super::{
 };
 use crate::text_editing::{Selection, TextEditing};
 
-/// How many times `document`'s text has changed, undoing and redoing included.
+/// Counts undoing and redoing too.
 pub(super) fn revision(document: &Document) -> usize {
     document.snapshot().stamp().revision
 }
 
 impl Editor {
-    /// Replaces the selection, or the bytes in `range`, with `text`, and puts the cursor after
-    /// it. Does nothing in a read-only document, or where it would reach into a conflict's
-    /// marker line.
+    /// Without a `range`, replaces the selection. Does nothing in a read-only document, or where it
+    /// would reach into a conflict's marker line.
     pub(super) fn insert(
         &mut self,
         range: Option<Range<usize>>,
@@ -38,7 +37,6 @@ impl Editor {
         }
     }
 
-    /// Replaces the bytes in `range` with `text` and puts the cursor after it.
     pub(super) fn edit(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let Some(document) = self.document.clone() else {
             return;
@@ -66,8 +64,8 @@ impl Editor {
         self.reveal_cursor(cx);
     }
 
-    /// Moves the revealed lines below line `first` along, after an edit there that replaced
-    /// `removed` line breaks with `added`, so they stay on the same text.
+    /// Keeps the revealed lines below `first` on the same text after an edit there replaced
+    /// `removed` line breaks with `added`.
     fn shift_revealed(&mut self, first: usize, removed: usize, added: usize) {
         let shift = |line: usize| {
             if line <= first {
@@ -82,7 +80,7 @@ impl Editor {
         self.revealed.retain(|range| !range.is_empty());
     }
 
-    /// Starts a new line with the current line's indentation and line ending.
+    /// Keeps the current line's indentation and line ending.
     pub(super) fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;

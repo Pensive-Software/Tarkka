@@ -19,7 +19,6 @@ use super::{
     worktrees::{FreeBranch, ListedWorktree},
 };
 
-/// Something the query can match, turned into a row once its matches are known.
 pub(super) enum Candidate<'a> {
     Project(&'a Project),
     /// Work, with its project name as the detail.
@@ -57,8 +56,7 @@ impl Candidate<'_> {
         }
     }
 
-    /// What the row shows beside its label that a search finds too, though only the label's
-    /// matches are highlighted.
+    /// A search finds this too, though only the label's matches are highlighted.
     fn detail(&self) -> Option<&str> {
         match self {
             Self::StashElsewhere(stash) => stash.branch.as_deref(),
@@ -121,7 +119,7 @@ impl Candidate<'_> {
     }
 }
 
-/// Every candidate in order when the query is empty, otherwise the matches, best first.
+/// Keeps the order when the query is empty, and otherwise puts the best matches first.
 pub(super) fn rank<'a>(
     query: &Query,
     candidates: impl IntoIterator<Item = Candidate<'a>>,
@@ -150,7 +148,6 @@ pub(super) fn rank<'a>(
         .collect()
 }
 
-/// A local or remote branch a row offers.
 #[derive(Clone, Copy)]
 pub(super) enum ListedBranch<'a> {
     Local(&'a Branch),
@@ -158,7 +155,7 @@ pub(super) enum ListedBranch<'a> {
 }
 
 impl<'a> ListedBranch<'a> {
-    /// What the row shows and the query matches: a remote branch's full name.
+    /// A remote branch shows its full name.
     pub fn label(self) -> &'a SharedString {
         match self {
             Self::Local(branch) => &branch.name,
@@ -166,7 +163,7 @@ impl<'a> ListedBranch<'a> {
         }
     }
 
-    /// The name a local branch of it has.
+    /// A remote branch's local one has its name without the remote's.
     pub fn local_name(self) -> &'a str {
         match self {
             Self::Local(branch) => &branch.name,
@@ -181,7 +178,7 @@ impl<'a> ListedBranch<'a> {
         }
     }
 
-    /// How it's checked out: a remote branch as a new local one that tracks it.
+    /// A remote branch is checked out as a new local one that tracks it.
     pub fn checkout(self) -> Checkout {
         match self {
             Self::Local(branch) => Checkout::Existing(branch.name.clone()),
@@ -193,7 +190,7 @@ impl<'a> ListedBranch<'a> {
     }
 }
 
-/// The remote branches with no local branch of their name. Of several remotes' copies of one
+/// Leaves out a remote branch with a local one of its name. Of several remotes' copies of one
 /// branch, the newest is listed.
 pub(super) fn remote_only(repository: &Repository) -> Vec<&RemoteBranch> {
     let local_exists = |name: &str| repository.branches.iter().any(|it| it.name == name);
@@ -211,8 +208,7 @@ pub(super) fn remote_only(repository: &Repository) -> Vec<&RemoteBranch> {
     remote
 }
 
-/// A local or remote branch of `project`, with its last commit's age. A local one also says how
-/// it compares with its upstream.
+/// A local branch also says how it compares with its upstream.
 pub(super) fn branch_entry(
     query: &Query,
     project: ProjectId,
@@ -233,10 +229,9 @@ pub(super) fn branch_entry(
         .when(age(query.projects.now(), branch.last_commit()))
 }
 
-/// What a local branch's row says beside its age: the commits its upstream lacks and the ones it
-/// lacks, with the Push and Pull buttons' arrows, or why there's nothing to compare. A branch with
-/// no upstream is only called unpushed when no remote has a branch of its name, and a repository
-/// with no remote branches says nothing at all.
+/// The commits its upstream lacks and the ones it lacks, with the Push and Pull buttons' arrows, or
+/// why there's nothing to compare. A branch with no upstream is only called unpushed when no remote
+/// has a branch of its name, and a repository with no remote branches says nothing at all.
 pub(super) fn upstream_marks(
     query: &Query,
     project: ProjectId,
@@ -343,8 +338,7 @@ fn stash_item(
     }
 }
 
-/// A setting. The palette adds its control as it draws the row, since it keeps the control's
-/// menu.
+/// The palette adds the setting's control as it draws the row, since it keeps the control's menu.
 fn setting_item(query: &Query, row: &SettingRow, matches: Vec<Range<usize>>) -> Item {
     let setting = row.setting;
     let id = setting.key();
@@ -366,8 +360,7 @@ fn setting_item(query: &Query, row: &SettingRow, matches: Vec<Range<usize>>) -> 
     }
 }
 
-/// Switching to a branch checks it out, and switching to a worktree shows it. Only a worktree
-/// opens in a new window, since a branch isn't checked out anywhere to show.
+/// Only a worktree opens in a new window, since a branch isn't checked out anywhere to show.
 fn work_item(
     query: &Query,
     work: Work,

@@ -11,7 +11,7 @@ fn declared(cx: &mut TestAppContext) {
     cx.update(|cx| declare_settings(&FakeLanguageServers.providers(), cx));
 }
 
-/// The keys listed for `scope`, in order, on the page called `page`.
+/// In the order they're listed.
 fn listed(page: &str, scope: Scope, cx: &App) -> Vec<&'static str> {
     let outline = crate::settings::outline_for_tests(scope, None, cx);
     let languages = outline

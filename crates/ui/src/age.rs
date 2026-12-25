@@ -25,8 +25,7 @@ pub(crate) fn age(now: SystemTime, time: SystemTime) -> SharedString {
     text.into()
 }
 
-/// How long something has gone on since `since`, such as a run: `0:42`, or `1:02:03` once it has
-/// hours.
+/// `0:42`, or `1:02:03` once it has hours.
 pub(crate) fn elapsed(now: SystemTime, since: SystemTime) -> SharedString {
     let seconds = now.duration_since(since).unwrap_or_default().as_secs();
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);

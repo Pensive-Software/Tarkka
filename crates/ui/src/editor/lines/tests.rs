@@ -1,6 +1,5 @@
 use super::*;
 
-/// `text` after `edits`.
 fn edited(text: &str, edits: &[Edit]) -> String {
     let mut text = text.to_owned();
     for (range, replacement) in edits.iter().rev() {
@@ -40,7 +39,6 @@ fn indenting_skips_blank_lines_and_follows_the_lines_tabs() {
     assert_eq!(edited(source, &edits), "\tone\n\t\ttwo");
 }
 
-/// `source` with every line's comment toggled.
 fn toggled(source: &str, comment: Comment) -> String {
     let text = Rope::from_str(source);
     let lines = 0..=text.len_lines() - 1;

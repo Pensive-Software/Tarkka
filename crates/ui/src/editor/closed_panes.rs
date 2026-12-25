@@ -16,7 +16,7 @@ use super::{
 };
 
 impl Editor {
-    /// Follows whether the panes close over an empty result, which changes how tall rows are.
+    /// Closing the panes over an empty result changes how tall rows are.
     pub(super) fn follow_empty_result(&mut self, cx: &App) {
         let closes =
             self.shows_panes() && EMPTY_RESULT.get_in(self.scope, cx) == EmptyResult::Closed;
@@ -26,7 +26,6 @@ impl Editor {
         }
     }
 
-    /// The panes over the list's rows, when they close over an empty result.
     pub(super) fn render_closed_panes(&self, this: &WeakEntity<Self>) -> Option<ClosedPanes> {
         if !self.panes.closes {
             return None;
@@ -76,8 +75,8 @@ impl Editor {
         Some(panes.current(self.conflicts.current()).opening(opening))
     }
 
-    /// What the `index`th row has in a pane, by where the pane is from the left. None where it has
-    /// nothing in a conflict, which the pane then closes over.
+    /// `pane` counts from the left. `None` where the row has nothing in a conflict, which the pane
+    /// then closes over.
     pub(super) fn closed_cell(
         &self,
         index: usize,
@@ -108,7 +107,6 @@ impl Editor {
         (!empty).then(|| self.render_side(index, cell, side, this, window, cx))
     }
 
-    /// How many lines the result shows in the `conflict`th that shows.
     pub(super) fn result_lines(&self, conflict: usize) -> usize {
         let framed = self.conflicts.framed().get(conflict);
         framed.map_or(0, Framed::result_lines)

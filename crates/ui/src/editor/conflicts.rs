@@ -22,18 +22,16 @@ use super::{
 
 actions!(editor, [NextConflict, PreviousConflict]);
 
-/// How many lines show above a conflict that's scrolled to, so it's seen in its place.
+/// How many lines show above a conflict that's scrolled to.
 const LINES_ABOVE: usize = 4;
 
-/// Which conflict to go to from the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConflictStep {
     Next,
     Previous,
 }
 
-/// A step ran out of conflicts in the file, so whoever shows the files can go on to another
-/// conflicted one.
+/// A step ran out of conflicts in the file, so the view can go on to another file.
 pub struct ConflictsPassed(pub ConflictStep);
 
 impl EventEmitter<ConflictsPassed> for Editor {}
@@ -78,12 +76,11 @@ pub(crate) struct Framed {
 }
 
 impl Framed {
-    /// How many lines the result shows.
     pub(crate) fn result_lines(&self) -> usize {
         self.result.len() + self.previewed + usize::from(self.blank)
     }
 
-    /// How many lines of the user's own are over the conflict.
+    /// Counts the user's own lines over the conflict.
     pub(crate) fn own_lines(&self) -> usize {
         self.lines.start - self.result.start
     }
@@ -136,29 +133,27 @@ impl Conflicts {
         self.conflicted
     }
 
-    /// Whether the file has conflicts to show, or ones settled that can still be taken back.
+    /// Counts settled ones that can still be taken back.
     pub(super) fn has_any(&self) -> bool {
         let whole = self.whole.as_ref().and_then(WholeFile::accepted);
         self.conflicted || !self.given.is_empty() || whole.is_some()
     }
 
-    /// The file one side deleted, where it shows as one conflict.
     pub(super) fn whole(&self) -> Option<&WholeFile> {
         self.whole.as_ref()
     }
 
-    /// Whether the answer to a file one side deleted is to delete it.
     pub(super) fn deletes_file(&self) -> bool {
         self.whole.as_ref().is_some_and(WholeFile::is_deleted)
     }
 
-    /// Whether the text doesn't show, as in a file one side deleted until it's kept.
+    /// True for a file one side deleted, until it's kept.
     pub(super) fn hides_text(&self) -> bool {
         self.whole.as_ref().is_some_and(|whole| !whole.is_kept())
     }
 
-    /// Says whether Git has the file as conflicted, and returns whether that changed. Once it
-    /// doesn't, there's nothing left to take back unless the answers are `kept`.
+    /// Returns whether that changed. Once the file isn't conflicted, there's nothing left to take
+    /// back unless the answers are `kept`.
     fn set_conflicted(&mut self, conflicted: bool, kept: bool) -> bool {
         let changed = self.conflicted != conflicted;
         if changed && !conflicted && !kept {
@@ -168,17 +163,17 @@ impl Conflicts {
         changed
     }
 
-    /// Forgets where the last step went, as moving the cursor or editing does.
+    /// Call it when the cursor moves or the text is edited.
     pub(crate) fn forget_step(&mut self) {
         self.stepped_to = None;
     }
 
-    /// The answers given so far, and the revision of the text they're for.
+    /// Returns the revision of the text the answers are for, too.
     pub(crate) fn given(&self) -> (usize, Vec<Given>) {
         (self.followed, self.given.clone())
     }
 
-    /// Conflicts with the answers from [`Self::given`], which only fit the text as it was then.
+    /// Drops the answers if `revision` isn't the one they're for.
     pub(crate) fn with_given((followed, given): (usize, Vec<Given>), revision: usize) -> Self {
         Self {
             given: if followed == revision {
@@ -191,8 +186,8 @@ impl Conflicts {
         }
     }
 
-    /// Finds the conflicts in `text` again, or forgets them without one, though not their answers.
-    /// Only ones `shown` as their sides are framed.
+    /// Keeps the answers. Without a `text` it only forgets the conflicts, and only ones `shown` as
+    /// their sides are framed.
     pub(crate) fn find(&mut self, text: Option<&Rope>, shown: Shown) {
         let conflicted = text.filter(|_| self.conflicted);
         self.found = conflicted.map(conflicts).unwrap_or_default();
@@ -285,9 +280,8 @@ impl Conflicts {
             .collect();
     }
 
-    /// Follows an edit that put `new` where `old` was and left the text at `revision`, so each
-    /// answer stays with its conflict. An edit that changes what was answered for forgets it. An
-    /// edit already followed is left out.
+    /// Moves each answer with its conflict through an edit that put `new` where `old` was. An edit
+    /// that changes what was answered for forgets the answer. An edit already followed is left out.
     pub(crate) fn follow(&mut self, edits: &[(Range<usize>, Range<usize>)], revision: usize) {
         if revision <= self.followed {
             return;
@@ -314,13 +308,12 @@ impl Conflicts {
         self.conflicted |= self.given.iter().any(|given| given.now.settled.is_none());
     }
 
-    /// The conflicts left to settle.
     pub(crate) fn all(&self) -> &[Conflict] {
         &self.found
     }
 
-    /// The lines each step goes to: the conflicts left to settle, or once there are none, the
-    /// markers left behind.
+    /// Each step goes to a conflict left to settle, or once there are none, to a marker left
+    /// behind.
     fn stops(&self) -> Vec<Range<usize>> {
         match self.found.is_empty() {
             true => self.strays.iter().map(|line| *line..line + 1).collect(),
@@ -328,13 +321,12 @@ impl Conflicts {
         }
     }
 
-    /// Every conflict that shows, the settled ones too.
+    /// Settled ones too.
     pub(crate) fn framed(&self) -> &[Framed] {
         &self.framed
     }
 
-    /// Which of those that show, and then of the markers left behind, is marked as the one being
-    /// settled.
+    /// Counts through the framed conflicts, then the markers left behind.
     pub(crate) fn current(&self) -> Option<usize> {
         let last = (self.framed.len() + self.strays.len()).checked_sub(1)?;
         self.current.map(|current| current.min(last))
@@ -347,28 +339,25 @@ impl Conflicts {
             .copied()
     }
 
-    /// The line of the marker left behind that's marked as the one to settle.
     pub(super) fn current_stray(&self) -> Option<usize> {
         self.stray_at(self.current()?)
     }
 
-    /// Whether `line` has a marker that's in no whole conflict.
     pub(super) fn is_stray(&self, line: usize) -> bool {
         self.strays.binary_search(&line).is_ok()
     }
 
-    /// The text as it would be with no conflict settled, whose lines [`Framed::conflict`] counts.
+    /// [`Framed::conflict`] counts the lines of this text, where no conflict is settled.
     pub(crate) fn unsettled(&self) -> &Rope {
         &self.unsettled
     }
 
-    /// Which of those that show is the `nth` left to settle.
+    /// `nth` counts only the ones left to settle.
     pub(super) fn framed_at(&self, nth: usize) -> Option<usize> {
         let mut waiting = (0..self.framed.len()).filter(|&at| self.framed[at].landed.is_none());
         waiting.nth(nth)
     }
 
-    /// The answer `side` of the `conflict`th that shows has.
     pub(crate) fn answer(&self, conflict: usize, side: ConflictSide) -> Option<Answer> {
         let framed = self.framed.get(conflict)?;
         if let Some(whole) = &self.whole {
@@ -377,16 +366,15 @@ impl Conflicts {
         self.given[framed.given?].answer(side)
     }
 
-    /// The sides of the `conflict`th that shows that were accepted, in the order they were.
+    /// In the order they were accepted.
     pub(crate) fn accepted(&self, conflict: usize) -> impl Iterator<Item = ConflictSide> {
         let given = self.framed.get(conflict).and_then(|it| it.given);
         let accepted = given.into_iter().flat_map(|nth| self.given[nth].accepted());
         accepted.chain(self.whole.as_ref().and_then(WholeFile::accepted))
     }
 
-    /// How the `conflict`th that shows came out: accepted when either side went into the result,
-    /// and dismissed when nothing did, as in a file that's deleted.
-    /// None until it's settled.
+    /// Accepted when either side went into the result, and dismissed when nothing did, as in a file
+    /// that's deleted. `None` until it's settled.
     pub(crate) fn outcome(&self, conflict: usize) -> Option<Answer> {
         self.framed.get(conflict)?.landed.as_ref()?;
         let taken = self.accepted(conflict).next().is_some();
@@ -397,12 +385,11 @@ impl Conflicts {
         })
     }
 
-    /// Whether `side` of the `conflict`th that shows was dismissed.
     pub(crate) fn dismissed(&self, conflict: usize, side: ConflictSide) -> bool {
         self.answer(conflict, side) == Some(Answer::Dismissed)
     }
 
-    /// The conflict left to settle that `line` is in, on a marker line or a side's.
+    /// Matches marker lines as well as the sides' lines.
     fn at(&self, line: usize) -> Option<&Conflict> {
         let after = self
             .found
@@ -411,22 +398,20 @@ impl Conflicts {
         conflict.lines().contains(&line).then_some(conflict)
     }
 
-    /// Whether `line` is in a conflict left to settle.
     pub(crate) fn holds(&self, line: usize) -> bool {
         self.hides_text() || self.at(line).is_some()
     }
 
-    /// Whether `line` is one of a conflict's marker lines, which a label stands in for.
+    /// A label stands in for each marker line.
     pub(crate) fn is_marker(&self, line: usize) -> bool {
         self.at(line)
             .is_some_and(|conflict| conflict.side_of(line).is_none())
     }
 
-    /// Gives `side` of the `conflict`th that shows its `answer`, or takes back the one it has. The
-    /// conflict is settled while both sides have theirs, which with `one` accepting a side is enough
-    /// for, as [`Given::give`] says. Returns the edit that takes: the bytes to replace, and either
-    /// the accepted sides in the order they were answered, or the conflict as Git left it. None
-    /// while it only waits.
+    /// An `answer` of `None` takes back the one `side` has. The conflict is settled while both
+    /// sides have an answer, and with `one`, accepting a side is enough, as [`Given::give`] says.
+    /// Returns the bytes to replace, and either the accepted sides in the order they were answered
+    /// or the conflict as Git left it. `None` while it only waits.
     pub(crate) fn give(
         &mut self,
         conflict: usize,
@@ -489,8 +474,7 @@ impl Conflicts {
         Some((covers, with))
     }
 
-    /// Where what's kept of the `conflict`th that shows is in `given`, put there with no answers
-    /// when nothing was.
+    /// Adds an entry with no answers when there was none.
     pub(super) fn slot(&mut self, conflict: usize, text: &Rope) -> Option<usize> {
         let framed = self.framed.get(conflict)?;
         if framed.given.is_some() {
@@ -510,8 +494,7 @@ impl Conflicts {
 }
 
 impl Editor {
-    /// Says whether Git has the document's file as conflicted, which shows the conflicts in its
-    /// text as their sides.
+    /// Conflicts show as their sides only in a conflicted file.
     pub fn set_conflicted(&mut self, conflicted: bool, cx: &mut Context<Self>) {
         let kept = self.on_conflict_screen;
         if self.conflicts.set_conflicted(conflicted, kept) {
@@ -520,8 +503,8 @@ impl Editor {
         }
     }
 
-    /// Finds a conflicted file's conflicts in the text as it is now. They show as their sides in
-    /// the three panes whatever the mode, and inline outside Plain mode.
+    /// They show as their sides in the three panes whatever the mode, and inline outside Plain
+    /// mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
         let whole = self.conflicts.whole().is_some();
         let inline = self.mode != Mode::Plain && (self.editable(cx) || whole);
@@ -533,7 +516,6 @@ impl Editor {
         self.conflicts.find(self.text(cx), shown);
     }
 
-    /// Follows an edit's `changes`, which left the text at `revision`.
     pub(super) fn follow_edit(
         &mut self,
         changes: &[(Range<usize>, Range<usize>)],
@@ -559,7 +541,7 @@ impl Editor {
         }
     }
 
-    /// Shows a file one side deleted as one conflict over all of it, or stops when neither did.
+    /// The file shows as one conflict over all of it.
     pub(super) fn find_whole_file(&mut self, cx: &App) {
         let deleted = self.panes.deleted_side(cx);
         let kept = deleted.and_then(|deleted| {
@@ -572,8 +554,8 @@ impl Editor {
         self.follow_settled_file(cx);
     }
 
-    /// Takes the answer to a file one side deleted from whether it's there, for one that was
-    /// settled before this showed it or outside Tarkka.
+    /// For a file one side deleted that was settled before this showed it or outside Tarkka, takes
+    /// the answer from whether the file is there.
     fn follow_settled_file(&mut self, cx: &App) {
         let present = self.editable(cx);
         let settled = !self.conflicts.conflicted;
@@ -582,18 +564,16 @@ impl Editor {
         }
     }
 
-    /// Whether the answer to a file one side deleted is to delete it.
     pub fn deletes_file(&self) -> bool {
         self.conflicts.deletes_file()
     }
 
-    /// Whether the answer to a file one side deleted is to keep it, though it's gone from the disk.
+    /// True when the answer is to keep the file, though it's gone from the disk.
     pub fn keeps_missing_file(&self, cx: &App) -> bool {
         self.conflicts.whole().is_some_and(WholeFile::is_kept) && !self.editable(cx)
     }
 
-    /// Keeps or deletes a file one side deleted, or takes that answer back. The text stays as it
-    /// is, so only the rows change.
+    /// The text stays as it is, so only the rows change. `None` takes the answer back.
     fn answer_whole_file(&mut self, accepted: Option<ConflictSide>, cx: &mut Context<Self>) {
         if let Some(whole) = &mut self.conflicts.whole {
             whole.accept(accepted);
@@ -604,19 +584,17 @@ impl Editor {
         }
     }
 
-    /// How many conflicts the conflicted file has left to settle.
     pub fn conflict_count(&self) -> usize {
         self.conflicts.all().len()
     }
 
-    /// How many markers the conflicted file has that are in no whole conflict.
+    /// Counts markers that are in no whole conflict.
     pub fn stray_marker_count(&self) -> usize {
         self.conflicts.strays.len()
     }
 
-    /// Moves the cursor into the conflict after it, or the one before it, or once they're all
-    /// settled, to a marker left behind. With none that way in the file, says so with
-    /// [`ConflictsPassed`].
+    /// Once every conflict is settled, goes to a marker left behind. With none that way in the
+    /// file, says so with [`ConflictsPassed`].
     pub fn step_conflict(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
@@ -640,8 +618,7 @@ impl Editor {
         }
     }
 
-    /// Moves the cursor to the first place a step goes to, or the last when stepping back, as
-    /// arriving from another file does.
+    /// Goes to the first stop, or the last when stepping back, as when arriving from another file.
     pub fn enter_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let stop = match step {
             ConflictStep::Next => 0,
@@ -650,8 +627,7 @@ impl Editor {
         self.enter_stop(stop, cx);
     }
 
-    /// Puts the cursor on the first line that shows from the start of the `nth` of the
-    /// [`Conflicts::stops`], with a conflict's top in view.
+    /// Keeps a conflict's top in view.
     fn enter_stop(&mut self, nth: usize, cx: &mut Context<Self>) {
         let stops = self.conflicts.stops();
         let (Some(text), Some(stop)) = (self.text(cx), stops.get(nth)) else {
@@ -754,26 +730,23 @@ impl Editor {
         })
     }
 
-    /// Whether each conflict of the file has both its answers, from the top. Empty for a file with
-    /// none to answer.
+    /// From the top. Empty for a file with none to answer.
     pub fn answered_conflicts(&self) -> Vec<bool> {
         let framed = self.conflicts.framed().iter();
         framed.map(|framed| framed.landed.is_some()).collect()
     }
 
-    /// Whether `side` of the `conflict`th conflict from the top has its answer.
     pub fn has_answer(&self, conflict: usize, side: ConflictSide) -> bool {
         self.conflicts.answer(conflict, side).is_some()
     }
 
-    /// Which conflict is marked as the one being settled, by where it is from the top, once
-    /// [`Self::show_conflict`] has marked one. Markers left behind count on from the conflicts.
+    /// Counts from the top, with markers left behind after the conflicts. `None` until
+    /// [`Self::show_conflict`] marks one.
     pub fn current_conflict(&self) -> Option<usize> {
         self.conflicts.current()
     }
 
-    /// Marks the `nth` conflict from the top as the one being settled, as [`Self::current_conflict`]
-    /// counts them, and scrolls to it unless all of it is in view.
+    /// Counts as [`Self::current_conflict`] does. Scrolls to it unless all of it is in view.
     pub fn show_conflict(&mut self, nth: usize, cx: &mut Context<Self>) {
         self.conflicts.current = Some(nth);
         let stray = self.conflicts.stray_at(nth);
@@ -807,16 +780,15 @@ impl Editor {
             })
     }
 
-    /// Moves the mark to the `conflict`th that shows, where one is marked.
+    /// Does nothing when none is marked.
     pub(super) fn mark_conflict(&mut self, conflict: Option<usize>) {
         if self.conflicts.current.is_some() {
             self.conflicts.current = conflict.or(self.conflicts.current);
         }
     }
 
-    /// Gives a side of the `conflict`th conflict that shows its answer, or takes back the one it
-    /// has, with what [`ACCEPTS_ONE`] adds. Settling a conflict, and bringing a settled one back,
-    /// is one undo step.
+    /// `None` takes the answer back. Settling a conflict, or bringing a settled one back, is one
+    /// undo step.
     pub(crate) fn answer(
         &mut self,
         conflict: usize,
@@ -884,7 +856,7 @@ impl Editor {
     }
 }
 
-/// The bytes of whole `lines`, line endings included.
+/// Line endings included.
 fn bytes(text: &Rope, lines: Range<usize>) -> Range<usize> {
     text.line_to_byte(lines.start)..text.line_to_byte(lines.end)
 }

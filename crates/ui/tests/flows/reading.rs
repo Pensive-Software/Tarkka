@@ -10,7 +10,6 @@ use crate::driver::{App, Key, Window};
 
 const COLORS: &str = "crates/theme/src/colors.rs";
 
-/// The tabs open, left to right.
 fn tabs(window: &mut Window) -> Vec<&'static str> {
     let [tabs, _] = window.tab_rows(&["Uncommitted", "Commit", "palette.rs", "colors.rs"]);
     tabs

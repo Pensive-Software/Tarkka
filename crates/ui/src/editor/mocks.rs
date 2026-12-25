@@ -25,12 +25,10 @@ use super::{
 };
 
 impl Editor {
-    /// Types `text` at `offset`, as clicking there and typing would.
     pub fn type_at(&mut self, offset: usize, text: &str, cx: &mut Context<Self>) {
         self.insert(Some(offset..offset), text, cx);
     }
 
-    /// Types `text` in the empty result of the `conflict`th conflict.
     pub fn type_in_result(&mut self, conflict: usize, text: &str, cx: &mut Context<Self>) {
         let line = self.conflicts.framed()[conflict].lines.start;
         if let Some(offset) = self.text(cx).map(|it| it.line_to_byte(line)) {
@@ -38,7 +36,6 @@ impl Editor {
         }
     }
 
-    /// Opens the find field on `query`, as typing it there does.
     fn find_text(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_find(&OpenFind, window, cx);
         if let Some(find) = &self.find {
@@ -49,14 +46,12 @@ impl Editor {
         self.find_typed(cx);
     }
 
-    /// Underlines the word at `offset`, as holding Ctrl with the pointer on it does.
     pub fn show_link(&mut self, offset: usize, cx: &mut Context<Self>) {
         self.link = self.text(cx).map(|text| word_at(text, offset));
         cx.notify();
     }
 
-    /// Settles every conflict by accepting ours and dismissing theirs, as clicking through them
-    /// does.
+    /// Accepts ours and dismisses theirs in each.
     pub fn settle_conflicts(&mut self, cx: &mut Context<Self>) {
         while let Some(conflict) = self.conflicts.framed_at(0) {
             self.answer(conflict, ConflictSide::Ours, Some(Answer::Accepted), cx);
@@ -81,7 +76,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
             editor(window, cx)
         })
         .size(320., 390.),
-        // The find field over the code, with the first match from the cursor selected.
         Mock::new("editor", "find", |window, cx| {
             finding("preview", window, cx)
         })
@@ -153,7 +147,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
     ]
 }
 
-/// The syntax sample's changes.
 fn editor(window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
@@ -165,7 +158,6 @@ fn editor(window: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
-/// The sample file a merge left two conflicts in, inline.
 fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
     let editor = panes(&[], window, cx);
     CONFLICT_LAYOUT.set(ConflictLayout::Inline, cx);
@@ -173,13 +165,13 @@ fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 impl Editor {
-    /// Lands an accepted side's lines at once, since a mock is the state at rest.
+    /// A mock is the state at rest, so accepted lines land at once.
     pub(crate) fn land_lines(&mut self) {
         self.panes.stop_sliding();
     }
 }
 
-/// [`conflicted`], in three panes, after the first conflict's sides got `answers`.
+/// Shows [`conflicted`] in three panes, after the first conflict's sides got `answers`.
 fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &mut App) -> AnyView {
     open(
         HARBOR_ROOT,
@@ -211,7 +203,6 @@ fn panes(answers: &'static [(ConflictSide, Answer)], window: &mut Window, cx: &m
     )
 }
 
-/// The syntax sample's changes, with the find field open on `query`.
 fn finding(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
@@ -223,7 +214,7 @@ fn finding(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
-/// [`finding`], then a step back from the match the query selected.
+/// Steps back from the match the query selected.
 fn finding_back(query: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
@@ -238,8 +229,6 @@ fn finding_back(query: &'static str, window: &mut Window, cx: &mut App) -> AnyVi
     )
 }
 
-/// What happens once the sample is open: the pointer rests on the first occurrence of some
-/// text, or holds Ctrl there, or the find field opens on a query.
 #[derive(Clone, Copy)]
 enum Then {
     Rests(&'static str),
@@ -265,7 +254,6 @@ impl Then {
     }
 }
 
-/// The Rust sample, analyzed by the fake language server, and what happens `then`.
 fn language(then: Option<Then>, window: &mut Window, cx: &mut App) -> AnyView {
     open(
         TARKKA_ROOT,
@@ -281,8 +269,7 @@ fn language(then: Option<Then>, window: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
-/// An editor in `mode` on the sample file at `path` in the repository at `root`. Once the file
-/// is open, `then` puts the editor in the state to show.
+/// `then` runs once the file is open.
 fn open(
     root: &'static str,
     path: &str,
