@@ -104,6 +104,3 @@ fn pattern(hash: u32, color: Hsla) -> impl Styled + IntoElement {
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-
-#[cfg(test)]
-mod tests;

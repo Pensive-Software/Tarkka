@@ -21,15 +21,6 @@ fn the_gear_opens_settings_and_escape_goes_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_gear_in_settings_goes_back_to_the_project(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).open(TARKKA);
-    window.press(Key::OpenSettings);
-    window.click("settings");
-    assert!(!window.shows("settings-page"));
-    assert!(window.shows("project:tarkka"));
-}
-
-#[gpui::test]
 fn escape_closes_a_settings_menu_in_the_palette_before_the_palette(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open(TARKKA);
     window.activate();

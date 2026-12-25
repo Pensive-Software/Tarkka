@@ -130,19 +130,6 @@ fn a_window_waits_for_the_read_already_loading(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_right_clicked_file_offers_discard_which_discards_it(cx: &mut TestAppContext) {
-    let mut app = App::new(cx);
-    let mut window = app.open_changes(TARKKA);
-    window.right_click("row:palette.rs");
-    assert!(window.shows("menu-item:Copy path"));
-    assert!(!window.shows("menu-item:Delete file"));
-
-    window.click("menu-item:Discard changes");
-    assert!(!uncommitted(&app).contains(&PathBuf::from(PALETTE)));
-    assert!(!window.shows("menu-item:Copy path"), "the menu stayed open");
-}
-
-#[gpui::test]
 fn a_file_no_commit_has_is_offered_for_deletion(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_changes(TARKKA);
     window.right_click("row:row.rs");

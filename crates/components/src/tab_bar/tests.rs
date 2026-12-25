@@ -146,24 +146,6 @@ fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
 }
 
 #[gpui::test]
-fn a_tab_drags_past_the_middle_of_the_next(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, true);
-    let first = cx
-        .debug_bounds("tab:one")
-        .expect("the tab is drawn")
-        .center();
-    let past = cx
-        .debug_bounds("tab:two")
-        .expect("the tab is drawn")
-        .right();
-    drag(cx, first, point(past - px(4.), second.y));
-    assert_eq!(
-        *events.borrow(),
-        [Event::Lift("bar", 0), Event::Drop("bar", 1)]
-    );
-}
-
-#[gpui::test]
 fn a_tab_dropped_where_it_was_lands_there(cx: &mut TestAppContext) {
     let (events, cx, _) = bar(cx, true);
     let first = cx

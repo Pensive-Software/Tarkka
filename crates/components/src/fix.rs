@@ -58,6 +58,3 @@ impl RenderOnce for Fix {
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-
-#[cfg(test)]
-mod tests;

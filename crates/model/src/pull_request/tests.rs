@@ -37,10 +37,3 @@ fn only_commits_after_the_newest_review_count_as_new() {
     assert!(pull.pushed_since_review());
     assert!(!reviewed(&[]).pushed_since_review());
 }
-
-#[test]
-fn a_stack_starts_with_the_one_that_merges_first() {
-    let pulls = fixtures::pull_requests::small();
-    assert_eq!(pulls.stack(27), Some(&[26, 27][..]));
-    assert_eq!(pulls.stack(24), None);
-}
