@@ -17,11 +17,10 @@ fn hidden_merges_leave_the_timeline_and_origin_stays_where_pushed_work_starts() 
             discarded: Vec::new(),
             amended: None,
             merges,
-            layout: FileLayout::List,
+            layout: FileLayout::Flat,
             uncommitted_open: false,
             earlier_expanded: true,
             open_commit: None,
-            folded: Vec::new(),
         };
         let items = timeline_items(&changes, &inputs);
         let rows = items.into_iter().filter_map(|item| match item {

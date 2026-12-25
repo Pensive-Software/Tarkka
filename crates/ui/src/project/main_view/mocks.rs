@@ -67,12 +67,6 @@ impl MainView {
         .detach();
     }
 
-    pub(crate) fn select_symbol(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(key) = self.selected().cloned() {
-            self.select(key, Some(index), cx);
-        }
-    }
-
     /// Waits until the files are open.
     pub fn ask_to_close(
         &mut self,

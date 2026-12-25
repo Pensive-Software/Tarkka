@@ -72,7 +72,7 @@ impl ChangesPanel {
                     path,
                 });
                 if let Some(key) = key.filter(|key| this.worktree.changes(cx).find(key).is_some()) {
-                    cx.emit(ChangesEvent::Picked { key, symbol: None });
+                    cx.emit(ChangesEvent::Picked(key));
                 }
             })
             .ok();

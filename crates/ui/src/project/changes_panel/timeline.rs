@@ -12,8 +12,7 @@ use gpui::{
     SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, FileKey, InProgress, Source, Staging, short_sha,
-    skipped_conflicted,
+    Amended, Changes, Commit, Discarded, InProgress, Source, Staging, short_sha, skipped_conflicted,
 };
 use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
@@ -27,7 +26,7 @@ use super::{
 use crate::{
     list_splice::splice_keyed,
     popover,
-    project::{Control, FileLayout},
+    project::{Control, file_layout::FileLayout},
     view_callback, view_callback_with,
 };
 
@@ -51,12 +50,6 @@ pub(super) fn earlier_to_read(expanded: bool) -> usize {
 }
 
 impl ChangesPanel {
-    pub fn set_layout(&mut self, layout: FileLayout, cx: &mut Context<Self>) {
-        self.layout = layout;
-        cx.emit(ChangesEvent::LayoutChanged);
-        cx.notify();
-    }
-
     pub fn set_uncommitted_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.uncommitted_open = open;
         cx.notify();
@@ -91,19 +84,6 @@ impl ChangesPanel {
 
     fn is_open(&self, sha: &SharedString) -> bool {
         self.open_commit.as_ref() == Some(sha)
-    }
-
-    pub(super) fn is_folded(&self, key: &FileKey) -> bool {
-        self.folded.contains(key)
-    }
-
-    pub(super) fn toggle_folded(&mut self, key: FileKey) {
-        match self.folded.iter().position(|folded| *folded == key) {
-            Some(position) => {
-                self.folded.remove(position);
-            }
-            None => self.folded.push(key),
-        }
     }
 
     /// Tracks the commit title under the pointer, whose fade must end in the hover color.
@@ -160,11 +140,10 @@ impl ChangesPanel {
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
             merges: self.shows_merges(cx),
-            layout: self.layout,
+            layout: FileLayout::shown_in(self.worktree.scope(), cx),
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
             open_commit: self.open_commit.clone(),
-            folded: self.folded.clone(),
         };
         if self.timeline.inputs.as_ref() == Some(&inputs) {
             return;
@@ -299,7 +278,7 @@ impl ChangesPanel {
         let open = self.uncommitted_open;
         let layout = FileLayout::VARIANTS
             .iter()
-            .position(|layout| *layout == self.layout);
+            .position(|layout| *layout == FileLayout::shown_in(self.worktree.scope(), cx));
         TimelineRow::new()
             .items_center()
             .h(density.row_height + dp(8.))
@@ -384,7 +363,7 @@ impl ChangesPanel {
                 .on_select(view_callback_with(
                     cx,
                     |this: &mut Self, index: usize, _, cx| {
-                        this.set_layout(FileLayout::VARIANTS[index], cx)
+                        FileLayout::VARIANTS[index].show_in(this.worktree.scope(), cx)
                     },
                 )),
             )
@@ -539,7 +518,7 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     items.push(Item::Uncommitted);
     if inputs.uncommitted_open {
         let files = &changes.uncommitted;
-        let rows = file_rows(inputs.layout, &inputs.folded, &Source::Uncommitted, files);
+        let rows = file_rows(inputs.layout, files);
         let mut rows: Vec<_> = rows.into_iter().map(Item::UncommittedFile).collect();
         for discarded in discarded {
             // Before the file that came after them, or last once that one is gone too.
@@ -603,9 +582,8 @@ fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut 
         open,
     });
     if open {
-        let source = Source::Commit(commit.sha.clone());
         items.extend(
-            file_rows(inputs.layout, &inputs.folded, &source, &commit.files)
+            file_rows(inputs.layout, &commit.files)
                 .into_iter()
                 .map(|row| Item::CommitFile {
                     sha: commit.sha.clone(),
@@ -707,7 +685,6 @@ struct TimelineInputs {
     uncommitted_open: bool,
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
-    folded: Vec<FileKey>,
 }
 
 impl PartialEq for TimelineInputs {
@@ -722,7 +699,6 @@ impl PartialEq for TimelineInputs {
             && self.uncommitted_open == other.uncommitted_open
             && self.earlier_expanded == other.earlier_expanded
             && self.open_commit == other.open_commit
-            && self.folded == other.folded
     }
 }
 

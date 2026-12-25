@@ -17,15 +17,10 @@ use crate::{
 
 impl MainView {
     /// Shows the file on its source's page, or in the editor when it has conflicts to settle.
-    pub(in crate::project) fn show_change(
-        &mut self,
-        key: FileKey,
-        symbol: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(in crate::project) fn show_change(&mut self, key: FileKey, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if (changes.find(&key)).is_some_and(|file| file.is_conflicted()) {
-            return self.select(key, symbol, cx);
+            return self.select(key, cx);
         }
         let Some(page) = self.open_page(&key.source, cx) else {
             return;
@@ -115,7 +110,7 @@ impl MainView {
                     source: source.clone(),
                     path: path.clone(),
                 };
-                self.select(key, None, cx);
+                self.select(key, cx);
             }
             ReadingEvent::ReadAgain => self.read_page(source, page, cx),
             ReadingEvent::Moved => self.report_selection(cx),

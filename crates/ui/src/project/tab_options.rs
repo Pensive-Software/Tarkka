@@ -38,7 +38,7 @@ pub(crate) static TABS: Setting<TabsMode> = Setting {
 pub(crate) static PATH_ROW: Setting<bool> = Setting {
     key: "editor.path_row",
     name: "Path row",
-    description: "Shows the file's folders and the symbol you picked under the tabs. Without it, \
+    description: "Shows the file's folders under the tabs. Without it, \
                   the file's controls sit at the end of the tab row, and resting on a tab shows \
                   its path. Always on while tabs are off",
     default: true,

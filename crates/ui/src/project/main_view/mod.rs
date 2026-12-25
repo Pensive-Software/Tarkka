@@ -47,10 +47,7 @@ pub(crate) enum MainViewEvent {
     /// A file was picked in a panel, by its tab, at a definition, or by a step between conflicts.
     Picked(FileKey),
     /// Follows the half used last. The file may be one that's read on a page.
-    SelectionChanged {
-        file: Option<FileKey>,
-        symbol: Option<usize>,
-    },
+    SelectionChanged(Option<FileKey>),
     /// Goes to the panel beside the main view, which keeps the mode.
     ModePicked(Mode),
     /// Unstages the file once it's fully staged.
@@ -79,8 +76,8 @@ pub(crate) struct MainView {
     mode: Mode,
     /// The changes whose uncommitted files their page shows, or is reading.
     followed: Arc<Changes>,
-    /// The file and symbol last reported.
-    reported: (Option<FileKey>, Option<usize>),
+    /// The file last reported.
+    reported: Option<FileKey>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -122,7 +119,7 @@ impl MainView {
             changes_shown: false,
             mode: Mode::Plain,
             followed: Arc::default(),
-            reported: (None, None),
+            reported: None,
             _subscriptions,
         }
     }
@@ -142,14 +139,12 @@ impl MainView {
         cx.notify()
     }
 
-    /// Reports only when they're not what was last reported.
+    /// Reports only when it's not what was last reported.
     fn report_selection(&mut self, cx: &mut Context<Self>) {
-        let symbol = self.selected().and(self.half.selected_symbol);
-        let shown = (self.shown_file(cx), symbol);
+        let shown = self.shown_file(cx);
         if shown != self.reported {
             self.reported = shown.clone();
-            let (file, symbol) = shown;
-            cx.emit(MainViewEvent::SelectionChanged { file, symbol });
+            cx.emit(MainViewEvent::SelectionChanged(shown));
         }
     }
 
@@ -185,11 +180,6 @@ impl MainView {
         self.emptied = false;
     }
 
-    pub(super) fn forget_symbol(&mut self, cx: &mut Context<Self>) {
-        self.half.selected_symbol = None;
-        cx.notify();
-    }
-
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
         if self.shown_file(cx).is_none() {
             self.open_page(&Source::Uncommitted, cx);
@@ -210,7 +200,7 @@ impl MainView {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
             this.use_half_of(&editor);
-            this.select(key.clone(), None, cx)
+            this.select(key.clone(), cx)
         });
         let conflicts = cx.subscribe(editor, |this, editor, ConflictsPassed(step), cx| {
             this.use_half_of(&editor);
@@ -236,7 +226,7 @@ impl MainView {
     }
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
-    pub(super) fn select(&mut self, key: FileKey, symbol: Option<usize>, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
         self.emptied = false;
         self.use_half_with(&TabId::File(key.clone()));
         match self.half.tabs.position(&TabId::File(key.clone())) {
@@ -269,7 +259,6 @@ impl MainView {
         self.half
             .entering_conflicts
             .take_if(|(entering, _)| *entering != key);
-        self.half.selected_symbol = symbol;
         self.half.resolving = None;
         self.half.leaving_markers = None;
         self.half.delete_file = ConfirmState::Idle;
@@ -354,7 +343,7 @@ impl MainView {
 
     fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         match self.half.tabs.get(index) {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
+            Some(Tab::File(tab)) => self.select(tab.key.clone(), cx),
             Some(Tab::Item(_)) => {
                 self.half.tabs.select(index);
                 self.show_selected(cx);
@@ -401,7 +390,7 @@ impl MainView {
             return cx.notify();
         }
         match self.half.tabs.selected() {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), None, cx),
+            Some(Tab::File(tab)) => self.select(tab.key.clone(), cx),
             Some(Tab::Item(_)) | None => self.show_selected(cx),
         }
         cx.notify();

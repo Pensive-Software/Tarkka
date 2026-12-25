@@ -28,11 +28,12 @@ use gpui::{
     Window, div, prelude::*,
 };
 use model::{Claim, FileKey, Load};
+use settings::Settings;
 use theme::ActiveTheme;
 
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{menu::ChangesMenu, timeline::Timeline};
-use super::{Control, FileLayout, TrustWanted, shown_worktree::ShownWorktree};
+use super::{Control, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
     control_notice::ControlNotice, editor::Mode, popover::Popover, text_input::TextInput,
     view_callback,
@@ -43,15 +44,13 @@ pub(super) use mocks::mocks;
 
 pub(crate) enum ChangesEvent {
     /// A row was clicked, or an undone discard brought this file back first.
-    Picked { key: FileKey, symbol: Option<usize> },
+    Picked(FileKey),
     /// Resolving was asked for, at this file or at the first one left.
     ResolvePicked(Option<PathBuf>),
     /// This file was asked to be staged while it still has conflict markers.
     MarkersLeft(PathBuf),
     /// The commit with this sha was opened, so its files show under it.
     CommitOpened(SharedString),
-    /// The files were laid out another way, so no symbol is picked.
-    LayoutChanged,
     /// Discard was picked for these uncommitted files.
     DiscardPicked(Vec<PathBuf>),
     /// Discard all was picked.
@@ -77,16 +76,12 @@ pub(crate) struct ChangesPanel {
 
     /// The file the main view shows, which the view tells it whenever it changes.
     selected: Option<FileKey>,
-    /// The symbol picked in the file the view shows.
-    selected_symbol: Option<usize>,
 
-    layout: FileLayout,
     uncommitted_open: bool,
     /// Shows every earlier commit read, rather than the first few.
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
     hovered_commit: Option<SharedString>,
-    folded: Vec<FileKey>,
     /// How the editor shows files while this panel shows: their changes, until another mode is
     /// picked here.
     editor_mode: Mode,
@@ -115,7 +110,7 @@ pub(crate) struct ChangesPanel {
     claims: RefCell<Vec<Claim>>,
     /// Whether the frame being drawn claims, as it does while the window is active.
     claiming: Cell<bool>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -152,19 +147,17 @@ impl ChangesPanel {
             cx.observe(projects, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(projects, Self::finished),
+            cx.observe_global::<Settings>(|_, cx| cx.notify()),
         ];
         Self {
             worktree,
             notice,
             focus_handle,
             selected: None,
-            selected_symbol: None,
-            layout: FileLayout::List,
             uncommitted_open: true,
             earlier_expanded: false,
             open_commit: None,
             hovered_commit: None,
-            folded: Vec::new(),
             editor_mode: Mode::Changes,
             timeline: Timeline::new(),
             menu: Popover::default(),
@@ -185,14 +178,8 @@ impl ChangesPanel {
         }
     }
 
-    pub(super) fn set_selected(
-        &mut self,
-        selected: Option<FileKey>,
-        symbol: Option<usize>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn set_selected(&mut self, selected: Option<FileKey>, cx: &mut Context<Self>) {
         self.selected = selected;
-        self.selected_symbol = symbol;
         cx.notify();
     }
 

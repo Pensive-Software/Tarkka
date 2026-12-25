@@ -155,7 +155,7 @@ fn show(view: &mut ProjectView, name: &str, cx: &mut Context<ProjectView>) {
         source: Source::Uncommitted,
         path: file.expect("the sample changes it").path.clone(),
     };
-    (view.main_view).update(cx, |main_view, cx| main_view.show_change(key, None, cx));
+    (view.main_view).update(cx, |main_view, cx| main_view.show_change(key, cx));
 }
 
 /// Makes the page show what `reading` gives for each file, until it reads them again.

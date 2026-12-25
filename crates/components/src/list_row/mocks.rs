@@ -71,34 +71,18 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .section(
                     "Nested, with guides",
-                    [
-                        (
-                            "Folders and files",
-                            column(vec![
-                                ListRow::new("d", "crates/ui/src").disclosure(true).muted(),
-                                ListRow::new("e", "palette")
-                                    .depth(1)
-                                    .disclosure(true)
-                                    .muted(),
-                                file("f", "fuzzy.rs", RingFill::Empty).depth(2),
-                                file("g", "root.rs", RingFill::Empty).depth(1),
-                            ]),
-                        ),
-                        (
-                            "A file's symbols",
-                            column(vec![
-                                file("h", "root.rs", RingFill::Empty).disclosure(true),
-                                ListRow::new("i", "Tarkka::render")
-                                    .depth(1)
-                                    .compact()
-                                    .code()
-                                    .leading(
-                                        crate::Icon::new(IconName::Braces).size(IconSize::Small),
-                                    )
-                                    .trailing(DiffStat::new(9, 2)),
-                            ]),
-                        ),
-                    ],
+                    [(
+                        "Folders and files",
+                        column(vec![
+                            ListRow::new("d", "crates/ui/src").disclosure(true).muted(),
+                            ListRow::new("e", "palette")
+                                .depth(1)
+                                .disclosure(true)
+                                .muted(),
+                            file("f", "fuzzy.rs", RingFill::Empty).depth(2),
+                            file("g", "root.rs", RingFill::Empty).depth(1),
+                        ]),
+                    )],
                 )
                 .section(
                     "A project's tree",

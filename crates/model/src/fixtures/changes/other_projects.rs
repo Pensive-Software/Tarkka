@@ -2,7 +2,7 @@
 //! merging master, so it has the statuses tarkka's samples don't.
 
 use super::{Build, SampleCommit, WorktreeSamples, base, file, origin};
-use crate::{FileStatus, Staging, SymbolKind, fixtures::CONFLICTED_SAMPLE};
+use crate::{FileStatus, Staging, fixtures::CONFLICTED_SAMPLE};
 
 pub(super) fn harbor() -> WorktreeSamples {
     WorktreeSamples {
@@ -15,7 +15,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                 (4, 0),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Function, "row_height", (4, 0))
             .lines(&[
                 (' ', "pub fn row_height(metrics: &Metrics) -> f32 {"),
                 ('+', "<<<<<<< HEAD"),
@@ -36,8 +35,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                 (11, 0),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Function, "ui_scale", (4, 0))
-            .symbol(SymbolKind::Function, "font_size", (5, 0))
             .lines(&[
                 (
                     ' ',
@@ -79,7 +76,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                 Staging::Staged,
             )
             .renamed_from("src/gui/metrics.rs")
-            .symbol(SymbolKind::Type, "Metrics", (1, 1))
             .lines(&[
                 (' ', "pub struct Metrics {"),
                 ('-', "    pub row_height: u32,"),
@@ -92,7 +88,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                 (2, 1),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Function, "Tooltip::place", (2, 1))
             .lines(&[
                 (' ', "impl Tooltip {"),
                 (
@@ -111,7 +106,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                 (3, 0),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Type, "ScaleSlider", (3, 0))
             .added(&["pub struct ScaleSlider {", "    pub value: f32,", "}"]),
             file(
                 "src/gui/zoom.rs",
@@ -139,7 +133,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                         Staging::Staged,
                     )
                     .renamed_from("src/gui/dpi.rs")
-                    .symbol(SymbolKind::Function, "ui_scale", (1, 1))
                     .lines(&[
                         ('-', "pub fn dpi(window: &Window) -> f32 {"),
                         (
@@ -170,7 +163,6 @@ pub(super) fn harbor() -> WorktreeSamples {
                         (1, 1),
                         Staging::Staged,
                     )
-                    .symbol(SymbolKind::Function, "Tooltip::show", (1, 1))
                     .lines(&[
                         (' ', "fn show(&mut self, anchor: Rect) {"),
                         ('-', "    self.origin = anchor.top_left();"),
@@ -194,7 +186,6 @@ pub(super) fn lantern() -> WorktreeSamples {
                 (2, 1),
                 Staging::Partly,
             )
-            .symbol(SymbolKind::Function, "Batch::run", (2, 1))
             .lines(&[
                 (' ', "impl Batch {"),
                 ('-', "    pub fn run(self) {"),
@@ -203,9 +194,11 @@ pub(super) fn lantern() -> WorktreeSamples {
                 (' ', "    }"),
                 (' ', "}"),
             ]),
-            file("src/queue.rs", FileStatus::Added, (3, 0), Staging::Staged)
-                .symbol(SymbolKind::Type, "Queue", (3, 0))
-                .added(&["pub struct Queue {", "    workers: usize,", "}"]),
+            file("src/queue.rs", FileStatus::Added, (3, 0), Staging::Staged).added(&[
+                "pub struct Queue {",
+                "    workers: usize,",
+                "}",
+            ]),
         ],
         earlier: Vec::new(),
         commits: vec![
@@ -220,7 +213,6 @@ pub(super) fn lantern() -> WorktreeSamples {
                         (1, 1),
                         Staging::Staged,
                     )
-                    .symbol(SymbolKind::Function, "generate", (1, 1))
                     .lines(&[
                         ('-', "pub fn generate(image: &Image) -> Thumbnail {"),
                         ('+', "pub fn generate(images: &[Image]) -> Vec<Thumbnail> {"),
@@ -240,7 +232,6 @@ pub(super) fn lantern() -> WorktreeSamples {
                         (1, 0),
                         Staging::Staged,
                     )
-                    .symbol(SymbolKind::Type, "Image", (1, 0))
                     .lines(&[
                         (' ', "pub struct Image {"),
                         ('+', "    pub size: Size,"),
@@ -263,7 +254,6 @@ pub(super) fn glyph_ui() -> WorktreeSamples {
                 (1, 1),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Function, "Button", (1, 1))
             .lines(&[
                 (' ', "export function Button({ tone }: ButtonProps) {"),
                 ('-', "  return <button className={tone} />;"),
@@ -390,7 +380,6 @@ pub(super) fn zed() -> WorktreeSamples {
                 (1, 1),
                 Staging::Unstaged,
             )
-            .symbol(SymbolKind::Function, "Cursor::blink", (1, 1))
             .lines(&[
                 (' ', "impl Cursor {"),
                 ('-', "    const BLINK_MS: u64 = 500;"),
@@ -403,7 +392,6 @@ pub(super) fn zed() -> WorktreeSamples {
                 (2, 0),
                 Staging::Staged,
             )
-            .symbol(SymbolKind::Heading, "Cursor", (2, 0))
             .lines(&[
                 (' ', "## Cursor"),
                 ('+', ""),
@@ -423,7 +411,6 @@ pub(super) fn zed() -> WorktreeSamples {
                         (1, 0),
                         Staging::Staged,
                     )
-                    .symbol(SymbolKind::Function, "Cursor::on_input", (1, 0))
                     .lines(&[
                         (' ', "fn on_input(&mut self) {"),
                         ('+', "    self.blink_paused = true;"),
@@ -442,7 +429,6 @@ pub(super) fn zed() -> WorktreeSamples {
                         (1, 0),
                         Staging::Staged,
                     )
-                    .symbol(SymbolKind::Heading, "Editor", (1, 0))
                     .lines(&[(' ', "## Editor"), ('+', "- `cursor_blink`")]),
                 ],
             ),

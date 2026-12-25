@@ -105,7 +105,9 @@ impl MainView {
                 let shared = names[&tab.key.path.file_name()] > 1;
                 self.file_tab(tab, shared, cx)
                     .preview(tab.preview && mode == TabsMode::Preview)
-                    .when(!path_row, |row| row.tooltip(self.tab_tooltip(tab, cx)))
+                    .when(!path_row, |row| {
+                        row.tooltip(tab.key.path.display().to_string())
+                    })
             }
             Tab::Item(item) => components::Tab::new(item.label(cx))
                 .leading(Icon::new(item.icon(cx)).size(IconSize::Medium))
@@ -174,19 +176,6 @@ impl MainView {
             .when(conflicted, |tab| {
                 tab.label_color(|colors| colors.diff_removed)
             })
-    }
-
-    /// Shows only while the path row doesn't.
-    fn tab_tooltip(&self, tab: &FileTab, cx: &App) -> String {
-        let path = tab.key.path.display();
-        let symbol = (self.selected() == Some(&tab.key))
-            .then(|| self.worktree.file(&tab.key, cx))
-            .flatten()
-            .and_then(|file| Some(file.symbols.get(self.half.selected_symbol?)?.name.clone()));
-        match symbol {
-            Some(symbol) => format!("{path} › {symbol}"),
-            None => path.to_string(),
-        }
     }
 
     fn render_file(
@@ -291,10 +280,6 @@ impl MainView {
     ) -> Vec<AnyElement> {
         let theme = cx.theme();
         let colors = &theme.colors;
-        let symbol = self
-            .half
-            .selected_symbol
-            .and_then(|index| file.symbols.get(index));
         let mut crumbs = Vec::new();
         if let Source::Commit(sha) = source {
             crumbs.push(
@@ -327,11 +312,7 @@ impl MainView {
             div()
                 .flex()
                 .items_center()
-                .text_color(if symbol.is_some() {
-                    colors.text_muted
-                } else {
-                    colors.text_strong
-                })
+                .text_color(colors.text_strong)
                 .child(file.name())
                 .when(unsaved, |name| {
                     name.child(
@@ -347,15 +328,6 @@ impl MainView {
                 })
                 .into_any_element(),
         );
-        if let Some(symbol) = symbol {
-            crumbs.push(
-                div()
-                    .font_family(theme.fonts.code.clone())
-                    .text_color(colors.text_strong)
-                    .child(symbol.name.clone())
-                    .into_any_element(),
-            );
-        }
         crumbs
     }
 }
