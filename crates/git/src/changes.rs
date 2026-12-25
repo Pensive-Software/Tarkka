@@ -83,7 +83,7 @@ pub(crate) fn changes(
         let brought_in = merge::brought_in(cli, in_progress).unwrap_or_default();
         for file in &mut uncommitted {
             let brought_in = brought_in.contains(&file.path);
-            file.merged_in = brought_in.then(|| in_progress.joining());
+            file.merged_in = in_progress.joining().filter(|_| brought_in);
         }
     }
     Ok(Changes {

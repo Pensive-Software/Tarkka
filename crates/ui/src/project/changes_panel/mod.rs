@@ -54,8 +54,6 @@ pub(crate) enum ChangesEvent {
     Picked(FileKey),
     /// Resolving was asked for, at this file or at the first one left.
     ResolvePicked(Option<PathBuf>),
-    /// This file was asked to be staged while it still has conflict markers.
-    MarkersLeft(PathBuf),
     /// The commit with this sha was opened, so its files show under it.
     CommitOpened(SharedString),
     /// Discard was picked for these uncommitted files.

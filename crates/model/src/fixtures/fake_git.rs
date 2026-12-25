@@ -249,6 +249,7 @@ impl FakeGit {
         let git = Self::default();
         let popped = git.in_worktree(Path::new(super::TARKKA_ROOT), |state| {
             changes::pop_conflicting_stash(state);
+            state.leave_as_popped();
             Ok(())
         });
         popped.expect("a sample worktree");
@@ -429,7 +430,7 @@ impl FakeGit {
     /// a stash that conflicts does.
     pub fn leave_only_conflicts(&self, root: &Path) {
         self.in_worktree(root, |state| {
-            state.in_progress = None;
+            state.leave_as_popped();
             Ok(())
         })
         .expect("a sample worktree");
@@ -1073,6 +1074,16 @@ impl GitBackend for FakeGit {
 
     fn unmerged(&self, path: &Path, _trust: Trust, base: Option<&str>) -> Result<Unmerged> {
         Ok(self.unmerged_in(&self.sample(path)?, base))
+    }
+
+    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()> {
+        trust.allow_write()?;
+        let allows = |changes: &Changes| changes.conflicted_count() == 0;
+        self.refuse_unless(worktree, allows, "a conflict is left to settle")?;
+        self.in_worktree(worktree, |state| {
+            state.end_settling();
+            Ok(())
+        })
     }
 
     fn stash(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {

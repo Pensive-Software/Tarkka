@@ -379,6 +379,7 @@ impl RenderOnce for TitleBar {
                 .into_any_element()
         });
         // With no project, Settings stands alone.
+        let titled = self.location.is_some();
         let location = self.location.or(location).or(settings);
 
         let (errors, warnings) = self.notices;
@@ -495,10 +496,10 @@ impl RenderOnce for TitleBar {
                     .items_center()
                     .justify_end()
                     .gap_1p5()
-                    .map(|right| match self.trailing {
+                    .map(|right| match titled {
                         // What the screen says on the left takes all the room this leaves.
-                        Some(_) => right.flex_none(),
-                        None => right.flex_1().min_w_0(),
+                        true => right.flex_none(),
+                        false => right.flex_1().min_w_0(),
                     })
                     .children(self.activity)
                     .children(badge)

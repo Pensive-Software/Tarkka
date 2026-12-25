@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, Entity, Window};
-use model::{ConflictSide, Document, Version};
+use model::{ConflictSide, Document, Staging, Version};
 
 use super::{ConflictScreen, TakeBack, file::Contents, starting_over::Before, stops::Stop};
 use crate::editor::ConflictAnswered;
@@ -162,7 +162,11 @@ impl ConflictScreen {
             return;
         };
         let kept = (file.text()).is_some_and(|text| !text.editor.read(cx).deletes_file());
-        if kept && file.is_settled(&self.worktree, cx) && self.worktree.trusted(cx) {
+        let changes = self.worktree.changes(cx);
+        // One a stash brought back can be unstaged once it's settled, to leave out of a commit.
+        let left_out = changes.unfinished().is_none()
+            && (changes.file(path)).is_some_and(|file| file.staging() == Staging::Unstaged);
+        if kept && !left_out && file.is_settled(&self.worktree, cx) && self.worktree.trusted(cx) {
             let worktree = self.worktree.path.clone();
             self.worktree.projects.update(cx, |projects, cx| {
                 projects.mark_resolved(&worktree, path, cx)

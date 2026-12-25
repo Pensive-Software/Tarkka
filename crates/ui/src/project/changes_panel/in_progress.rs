@@ -1,4 +1,4 @@
-//! Starts a merge, and finishes or aborts the merge or the rebase that Git stopped partway through.
+//! Starts a merge, and finishes or aborts what Git stopped partway through.
 
 use gpui::{Context, SharedString};
 use model::{InProgress, Merged, Projects};
@@ -44,11 +44,15 @@ impl ChangesPanel {
 
     /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. A merge takes
     /// the message typed here, or else Git's. Without the `box_shows`, as on the conflict screen,
-    /// what was typed before the merge is for another commit.
+    /// what was typed before the merge is for another commit. Conflicts left by anything else are
+    /// just ended, and committed from here when the user likes.
     pub(crate) fn finish(&mut self, box_shows: bool, cx: &mut Context<Self>) {
         let again = move |this: &mut Self, cx: &mut Context<Self>| this.finish(box_shows, cx);
         let merging = match self.trusted_in_progress(again, cx) {
             None => return,
+            Some(InProgress::Settling(_)) => {
+                return self.run_git(Control::Commit, Projects::end_settling, |_, (), _| {}, cx);
+            }
             Some(InProgress::Merge(merging)) => merging,
             Some(InProgress::Rebase(_)) => {
                 return self.run_git(
@@ -89,6 +93,7 @@ impl ChangesPanel {
         let abort = match in_progress {
             InProgress::Merge(_) => Projects::abort_merge,
             InProgress::Rebase(_) => Projects::abort_rebase,
+            InProgress::Settling(_) => return,
         };
         let merging = self.worktree.changes(cx).merging().cloned();
         let done = move |this: &mut Self, (), cx: &mut Context<Self>| {

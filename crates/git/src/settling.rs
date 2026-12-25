@@ -1,0 +1,79 @@
+//! Reads the conflicts left by something other than a merge or a rebase, and ends them. Git
+//! remembers a merge until it's committed, but of a stash it keeps only the conflicted files.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Result, bail};
+use model::{ConflictSide, LeftBy, Settling};
+
+use crate::{command::Runner, conflicts, parse::Conflicting, stash};
+
+/// `None` without conflicts, left or settled. Git keeps its record of settled ones past the commit,
+/// but not the tree it merged, so without that tree only conflicts that are left count.
+pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
+    let kept = conflicts::kept(cli)?;
+    if kept.is_empty() {
+        return Ok(None);
+    }
+    let merged = cli.git(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
+    let merged = merged.ok().map(|tree| text(&tree).into());
+    if merged.is_none() && !conflicts::any(cli)? {
+        return Ok(None);
+    }
+    Ok(Some(Settling {
+        left_by: left_by(cli, &kept)?,
+        merged,
+        conflicted: conflicts::paths(kept),
+    }))
+}
+
+/// Forgets the settled conflicts, which then can't be reopened, and changes no file. Fails while
+/// one is left.
+pub(crate) fn end(cli: &Runner<'_>) -> Result<()> {
+    if conflicts::any(cli)? {
+        bail!("a conflict is left to settle");
+    }
+    let forget = ["update-index", "--clear-resolve-undo"];
+    cli.git(&forget).map(drop)
+}
+
+/// A stash left them if one has, for one of the files, both versions Git kept: theirs, and in the
+/// commit it was made on, what both sides started from.
+fn left_by(cli: &Runner<'_>, kept: &[Conflicting]) -> Result<LeftBy> {
+    let mut files = BTreeMap::<_, [Option<&str>; 2]>::new();
+    for Conflicting { path, side, id } in kept {
+        // `cat-file` reads one object a line.
+        let Some(path) = path.to_str().filter(|path| !path.contains('\n')) else {
+            continue;
+        };
+        let [base, theirs] = files.entry(path).or_default();
+        match side {
+            ConflictSide::Base => *base = Some(id),
+            ConflictSide::Theirs => *theirs = Some(id),
+            ConflictSide::Ours => {}
+        }
+    }
+    let stashes = stash::list(cli)?;
+    let asked: String = (stashes.iter())
+        .flat_map(|stash| files.keys().map(move |path| (&stash.sha, path)))
+        .map(|(sha, path)| format!("{sha}^1:{path}\n{sha}:{path}\n"))
+        .collect();
+    if asked.is_empty() {
+        return Ok(LeftBy::Unknown);
+    }
+    let check = ["cat-file", "--batch-check=%(objectname)"];
+    let found = text(&cli.git_with_input(&check, Some(asked.as_bytes()))?);
+    // One that isn't there says so after its name.
+    let found: Vec<_> = (found.lines())
+        .map(|line| Some(line).filter(|line| !line.ends_with(" missing")))
+        .collect();
+    let mut found = found.chunks(2).zip(files.values().cycle());
+    Ok(match found.any(|(found, versions)| found == versions) {
+        true => LeftBy::Stash,
+        false => LeftBy::Unknown,
+    })
+}
+
+fn text(output: &[u8]) -> String {
+    String::from_utf8_lossy(output).trim().to_owned()
+}

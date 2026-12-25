@@ -212,7 +212,7 @@ pub(crate) fn commands(
     }
     // Abort takes Merge's place, and a merge can be left to finish on a detached head too, as
     // a rebase always is.
-    let unfinished = changes.and_then(|changes| changes.in_progress.as_ref());
+    let unfinished = changes.and_then(Changes::unfinished);
     if let Some(unfinished) = unfinished {
         let abort = command(
             IconName::RotateCcw,

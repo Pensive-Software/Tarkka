@@ -12,8 +12,8 @@ use gpui::{
     Pixels, SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, FileChange, FileKey, InProgress, Source, Staging,
-    short_sha, skipped_conflicted,
+    Amended, Changes, Commit, Discarded, FileChange, FileKey, Source, Staging, short_sha,
+    skipped_conflicted,
 };
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
@@ -317,7 +317,7 @@ impl ChangesPanel {
             ring
         };
         let held = changes.is_held();
-        let joining = changes.in_progress.as_ref().map(InProgress::joining);
+        let joining = changes.unfinished();
         let ring = div()
             .id("stage-all-held")
             .when_some(joining.filter(|_| held), |ring, joining| {

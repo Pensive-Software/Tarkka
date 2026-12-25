@@ -41,7 +41,7 @@ impl ConflictScreen {
     }
 
     pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
-        self.worktree.changes(cx).can_finish()
+        self.worktree.changes(cx).is_settled()
             && !self.is_ending(cx)
             && !self.round.texts().any(TextFile::is_starting_over)
     }

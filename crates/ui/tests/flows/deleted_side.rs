@@ -22,7 +22,7 @@ fn showing(git: FakeGit, save: &str, file: &str, cx: &mut TestAppContext) -> (Ap
     let mut app = App::on_git(git, cx);
     app.user_settings(&format!("editor.save = \"{save}\"\n"));
     let mut window = app.open_changes(HARBOR);
-    window.click(&format!("row:{file}"));
+    window.open_in_editor(file);
     (app, window)
 }
 
@@ -46,7 +46,7 @@ fn delete(window: &mut Window) {
 #[gpui::test]
 fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "hidpi.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on theirs"));
+    assert!(window.shows("deleted-on:Deleted on your stash"));
     let kept = app.file(HARBOR_ROOT, DELETED_ON_THEIRS);
 
     window.click("button:Keep");
@@ -59,7 +59,7 @@ fn keep_stages_the_file_and_goes_on_to_the_next_conflicted_one(cx: &mut TestAppC
 #[gpui::test]
 fn delete_with_nothing_to_lose_deletes_at_once_and_goes_on(cx: &mut TestAppContext) {
     let (app, mut window) = showing(deleted_on_each_side(), "auto", "font_cache.rs", cx);
-    assert!(window.shows("deleted-on:Deleted on ours"));
+    assert!(window.shows("deleted-on:Deleted on morgan/ui-scaling"));
 
     window.click("confirm:Delete file");
     assert!(!app.on_disk(HARBOR_ROOT, DELETED_ON_OURS));

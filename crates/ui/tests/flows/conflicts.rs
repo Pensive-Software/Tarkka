@@ -19,7 +19,7 @@ fn conflicted(layout: &str, cx: &mut TestAppContext) -> (App, Window) {
     let mut app = App::on_git(git, cx);
     app.user_settings(&format!("editor.conflict_layout = \"{layout}\"\n"));
     let mut window = app.open_changes(HARBOR);
-    window.click("row:layout.rs");
+    window.open_in_editor("layout.rs");
     (app, window)
 }
 
@@ -223,39 +223,6 @@ fn a_file_whose_conflicts_came_back_after_its_save_failed_stays_conflicted(
 #[gpui::test]
 fn a_file_that_got_a_marker_after_its_save_failed_stays_conflicted(cx: &mut TestAppContext) {
     save_after_a_failed_resolve(">>>>>>> master", cx);
-}
-
-fn click_ring(window: &mut Window, path: &str) {
-    window.click(&format!("ring:uncommitted-{path}-ring"));
-}
-
-#[gpui::test]
-fn staging_a_file_with_conflicts_from_the_panel_opens_it_at_the_first_one(cx: &mut TestAppContext) {
-    let (app, mut window) = conflicted("inline", cx);
-    window.click("row:scale.rs");
-    go_to_line(&mut window, 19);
-    click_ring(&mut window, CONFLICTED_SAMPLE);
-    // From the last line, a step would leave the file. From its first conflict, it's to the second.
-    window.click("icon-button:Next conflict (F7)");
-    assert!(window.shows_file("scale.rs"));
-    click_ring(&mut window, OTHER);
-    assert!(window.shows_file("layout.rs"));
-    assert!(is_conflicted(&app, CONFLICTED_SAMPLE) && is_conflicted(&app, OTHER));
-}
-
-#[gpui::test]
-fn staging_a_file_from_the_panel_waits_for_its_last_marker_to_go(cx: &mut TestAppContext) {
-    let (app, mut window) = conflicted("inline", cx);
-    let mut stage_with = |text| {
-        retype(&mut window, text);
-        // Leaving the window saves the file.
-        window.deactivate();
-        window.activate();
-        click_ring(&mut window, OTHER);
-        !is_conflicted(&app, OTHER)
-    };
-    assert!(!stage_with("fn a() {}\n>>>>>>> master\n"));
-    assert!(stage_with("fn a() {}\n"));
 }
 
 #[gpui::test]

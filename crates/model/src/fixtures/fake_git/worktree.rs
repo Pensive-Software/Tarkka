@@ -12,8 +12,8 @@ use gpui::SharedString;
 use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
-    FileStatus, FileVersions, Head, InProgress, Joining, LineDiff, Merged, Merging, Source,
-    Tracking, Upstream, Version, fixtures::Incoming, git_order,
+    FileStatus, FileVersions, Head, InProgress, Joining, LeftBy, LineDiff, Merged, Merging,
+    Settling, Source, Tracking, Upstream, Version, fixtures::Incoming, git_order,
 };
 
 /// Each file's contents, by its path.
@@ -113,11 +113,7 @@ impl FakeWorktree {
     /// What's in progress, with the files it stopped on, settled or not.
     fn in_progress_now(&self) -> Option<InProgress> {
         let mut in_progress = self.in_progress.clone();
-        let conflicted = match &mut in_progress {
-            Some(InProgress::Merge(merging)) => &mut merging.conflicted,
-            Some(InProgress::Rebase(rebasing)) => &mut rebasing.conflicted,
-            None => return None,
-        };
+        let conflicted = in_progress.as_mut()?.conflicted_mut();
         let files = self.conflicts.keys().chain(self.settled.keys());
         *conflicted = files.cloned().collect();
         conflicted.sort_by(|a, b| git_order(a).cmp(git_order(b)));
@@ -193,8 +189,9 @@ impl FakeWorktree {
                     && !stopped_on().any(|it| it == path)
                     && self.changed_by(rebasing).any(|it| it == path)
             }
+            InProgress::Settling(_) => false,
         };
-        brought_in.then(|| in_progress.joining())
+        in_progress.joining().filter(|_| brought_in)
     }
 
     /// `file` with the line counts a sample gives its versions, or else its lines
@@ -473,11 +470,31 @@ impl FakeWorktree {
         Ok(Recorded { commit, versions })
     }
 
-    /// Ends a merge left to finish, as a commit or a stash does. A rebase stays.
+    /// Ends a merge left to finish or conflicts left to settle, as a commit or a stash does. A
+    /// rebase stays.
     fn end_merge(&mut self) {
-        if matches!(self.in_progress, Some(InProgress::Merge(_))) {
+        if !matches!(self.in_progress, Some(InProgress::Rebase(_))) {
             self.in_progress = None;
         }
+    }
+
+    /// Makes the conflicts here ones a stash left, with the marker lines Git writes for those.
+    pub fn leave_as_popped(&mut self) {
+        self.in_progress = Some(settling(LeftBy::Stash));
+        for (path, stages) in &mut self.conflicts {
+            let on_disk = self.disk.get_mut(path);
+            for version in on_disk.into_iter().chain([&mut stages.on_disk]) {
+                if let Version::Text(text) = version {
+                    *text = named_by_stash(text);
+                }
+            }
+        }
+    }
+
+    /// Forgets the conflicts a stash left, which are settled.
+    pub fn end_settling(&mut self) {
+        self.settled.clear();
+        self.end_merge();
     }
 
     /// Commits what `files` have before `branch` is merged, which has the rest of their changes.
@@ -578,6 +595,10 @@ impl FakeWorktree {
             set(&mut self.index, path, index.clone());
             set(&mut self.disk, path, disk.clone());
         }
+        // Git forgets settled conflicts whenever it brings back a stash.
+        if let Some(InProgress::Settling(_)) = self.in_progress {
+            self.end_settling();
+        }
         Ok(())
     }
 
@@ -598,6 +619,24 @@ impl FakeWorktree {
             .cloned()
             .collect()
     }
+}
+
+/// Conflicts with no merge or rebase to finish. The files are added when they're read.
+fn settling(left_by: LeftBy) -> InProgress {
+    InProgress::Settling(Settling {
+        left_by,
+        merged: Some("0000000".into()),
+        conflicted: Vec::new(),
+    })
+}
+
+fn named_by_stash(text: &str) -> String {
+    let named = |line| match line {
+        line if str::starts_with(line, "<<<<<<< ") => "<<<<<<< Updated upstream\n",
+        line if str::starts_with(line, ">>>>>>> ") => ">>>>>>> Stashed changes\n",
+        line => line,
+    };
+    text.split_inclusive('\n').map(named).collect()
 }
 
 /// What `to` changes against `from`, as each path, the path a rename came from, and its status.

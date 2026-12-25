@@ -1,6 +1,5 @@
-//! The screen that settles the conflicts of a merge or a rebase, in place of the whole window. The
-//! project view keeps it until the merge or the rebase ends, so what was answered is there to come
-//! back to.
+//! The screen that settles the conflicts of what's in progress, in place of the whole window. The
+//! project view keeps it until that ends, so what was answered is there to come back to.
 
 mod binary_file;
 mod binary_panes;
@@ -26,7 +25,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Window,
     actions, div, prelude::*,
 };
-use model::{InProgress, Rebasing};
+use model::InProgress;
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
@@ -65,7 +64,8 @@ pub(super) fn bind_keys(cx: &mut App) {
 pub(super) enum ScreenEvent {
     /// The user went back to the project, with everything as they left it.
     Left,
-    /// Sent once every file is settled and saved. In a rebase this goes on to the next commit.
+    /// Sent once every file is settled and saved. In a rebase this goes on to the next commit, and
+    /// a stash's conflicts just end.
     CommitWanted,
     AbortWanted,
 }
@@ -134,17 +134,16 @@ impl ConflictScreen {
     /// Keeps what's open of the files it has already, unless it's another round.
     fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        let rebasing = changes.rebasing();
-        let commit = rebasing.and_then(Rebasing::stopped);
-        if self.round.commit.as_ref() != commit {
-            self.finished_a_round |= self.round.commit.is_some();
+        let in_progress = changes.in_progress.as_ref();
+        let round = in_progress.and_then(Round::id_in);
+        if self.round.id != round {
+            self.finished_a_round |= self.round.id.is_some();
             drop_pictures(&self.round.files, cx);
-            self.round = Round::new(commit.cloned());
-            if let Some(rebasing) = rebasing {
+            self.round = Round::new(round);
+            if let Some(rebasing) = changes.rebasing() {
                 (self.commits_scroll).scroll_to_item(rebasing.step.saturating_sub(1));
             }
         }
-        let in_progress = changes.in_progress.as_ref();
         let paths = in_progress.map_or(&[][..], InProgress::conflicted);
         if self.round.files.iter().map(|file| &file.path).eq(paths) {
             return;

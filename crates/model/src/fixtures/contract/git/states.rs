@@ -51,6 +51,7 @@ fn a_write_goes_ahead_as_the_table_says(
         None => Unfinished::Nothing,
         Some(InProgress::Merge(_)) => Unfinished::Merge,
         Some(InProgress::Rebase(_)) => Unfinished::Rebase,
+        Some(InProgress::Settling(_)) => Unfinished::Settling,
     };
     assert_eq!(
         read_unfinished, unfinished,

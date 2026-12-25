@@ -1,14 +1,15 @@
-//! What the project's views call a merge or a rebase that's left to finish.
+//! What the project's views call what's in progress: a merge, a rebase or conflicts left to settle.
 
 use components::IconName;
 use gpui::SharedString;
-use model::InProgress;
+use model::{InProgress, LeftBy};
 
 pub(super) struct Wording {
     pub icon: IconName,
     /// Goes before `name`, as in "Rebasing onto main".
     pub doing: &'static str,
-    /// The branch being merged in, or the one a rebase puts its commits on.
+    /// The branch being merged in, the one a rebase puts its commits on, or what's being brought
+    /// back.
     pub name: SharedString,
     /// Which commit a rebase stopped on, as in "Commit 1 of 3".
     pub stopped: Option<String>,
@@ -50,7 +51,28 @@ impl Wording {
                 },
                 deleted: "Deleted in this commit",
             },
+            InProgress::Settling(settling) => {
+                let (icon, doing, name) = settling_words(settling.left_by);
+                Self {
+                    icon,
+                    doing,
+                    name: name.into(),
+                    stopped: None,
+                    ready: "Ready to finish",
+                    finish: "Done",
+                    finishing: "Finishing…",
+                    last_step: ["Done"; 2],
+                    deleted: "Deleted",
+                }
+            }
         }
+    }
+}
+
+fn settling_words(left_by: LeftBy) -> (IconName, &'static str, &'static str) {
+    match left_by {
+        LeftBy::Stash => (IconName::ArchiveRestore, "Restoring", "your stash"),
+        LeftBy::Unknown => (IconName::GitMerge, "Settling", "conflicts"),
     }
 }
 
@@ -70,5 +92,9 @@ pub(super) fn title(in_progress: &InProgress, branch: SharedString) -> [SharedSt
             "onto".into(),
             rebasing.onto.clone(),
         ],
+        InProgress::Settling(settling) => {
+            let (_, doing, name) = settling_words(settling.left_by);
+            [doing.into(), name.into(), "on".into(), branch]
+        }
     }
 }

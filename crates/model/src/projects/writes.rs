@@ -52,9 +52,10 @@ impl Projects {
         self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
     }
 
-    /// [`Self::set_staged`] for every uncommitted file but the ones Git stopped on, whose
-    /// conflicts are settled one by one. Returns those still conflicted with the ones left alone.
-    /// Unstaging leaves out what the merge or the rebase brought in too, which its commit needs.
+    /// [`Self::set_staged`] for every uncommitted file but the ones that
+    /// [stage by settling](Changes::stages_by_settling), one by one. Returns those still conflicted
+    /// with the ones left alone. Unstaging leaves out what the merge or the rebase brought in too,
+    /// which its commit needs.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
@@ -67,7 +68,7 @@ impl Projects {
         let files = changes.uncommitted.iter();
         let (stopped_on, others): (Vec<_>, Vec<_>) = files
             .filter(|file| staged || file.merged_in.is_none())
-            .partition(|file| changes.stopped_on(&file.path));
+            .partition(|file| changes.stages_by_settling(&file.path));
         let others = others.iter().map(|file| file.path.clone()).collect();
         let conflicted = stopped_on
             .iter()
@@ -564,6 +565,18 @@ impl Projects {
         self.write_work(worktree, GitWork::AbortMerge, cx, |git, worktree, trust| {
             git.abort_merge(worktree, trust)
         })
+    }
+
+    /// Ends the settled conflicts that no merge or rebase left in `worktree`, whose files stay as
+    /// they are.
+    pub fn end_settling(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+        self.write_work_saying(
+            |()| Says::Nothing,
+            worktree,
+            GitWork::EndSettling,
+            cx,
+            |git, worktree, trust| git.end_settling(worktree, trust),
+        )
     }
 
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
