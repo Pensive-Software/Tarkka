@@ -14,6 +14,7 @@ use self::whole_file::WholeFile;
 use super::{
     Editor, Mode,
     given::{Given, Settled},
+    pane_render::ACCEPTS_ONE,
     pane_view::Landing,
     rows::Row,
     side_lines::SIDES,
@@ -47,8 +48,8 @@ pub struct ConflictAnswered {
 
 impl EventEmitter<ConflictAnswered> for Editor {}
 
-/// An edit changed which of the conflicts have both their answers, as answering one does, or
-/// undoing that.
+/// An edit changed which of the conflicts have both their answers, or which sides one of those
+/// accepted, as answering one does, or undoing that.
 pub struct ConflictsSettled;
 
 impl EventEmitter<ConflictsSettled> for Editor {}
@@ -115,8 +116,9 @@ pub(crate) struct Conflicts {
     whole: Option<WholeFile>,
     /// What the edit about to happen leaves of the conflict it replaces, and its place in `given`.
     arriving: Option<(usize, Given)>,
-    /// Which had both their answers when [`ConflictsSettled`] last said that changed.
-    settled: Vec<bool>,
+    /// The sides each accepted when [`ConflictsSettled`] last said that changed. None for one that
+    /// waited.
+    settled: Vec<Option<Vec<ConflictSide>>>,
     /// The revision of the text that edits have been followed to.
     followed: usize,
     /// Which of [`Self::stops`] the last step went to, until the cursor moves again.
@@ -203,22 +205,23 @@ impl Conflicts {
         let found: Vec<_> = (self.found.iter())
             .map(|conflict| bytes(text, conflict.lines()))
             .collect();
-        self.given.retain(|given| match given.settled {
+        self.given.retain(|given| match given.now.settled {
             Some(_) => {
-                let apart =
-                    |it: &Range<usize>| it.end <= given.bytes.start || given.bytes.end <= it.start;
+                let apart = |it: &Range<usize>| {
+                    it.end <= given.now.bytes.start || given.now.bytes.end <= it.start
+                };
                 given.covers_lines(text) && found.iter().all(apart)
             }
-            None => found.contains(&given.bytes),
+            None => found.contains(&given.now.bytes),
         });
         self.given
-            .sort_by_key(|given| (given.bytes.start, given.bytes.end));
+            .sort_by_key(|given| (given.now.bytes.start, given.now.bytes.end));
         let mut spans: Vec<_> = (self.given.iter().enumerate())
-            .filter(|(_, given)| given.settled.is_some())
-            .map(|(nth, given)| (given.bytes.clone(), Some(nth)))
+            .filter(|(_, given)| given.now.settled.is_some())
+            .map(|(nth, given)| (given.now.bytes.clone(), Some(nth)))
             .collect();
         spans.extend(found.into_iter().map(|bytes| {
-            let given = self.given.iter().position(|it| it.bytes == bytes);
+            let given = self.given.iter().position(|it| it.now.bytes == bytes);
             (bytes, given)
         }));
         spans.sort_by_key(|(bytes, _)| (bytes.start, bytes.end));
@@ -230,7 +233,7 @@ impl Conflicts {
             };
             let chars =
                 |bytes: Range<usize>| text.byte_to_char(bytes.start)..text.byte_to_char(bytes.end);
-            if let Some(settled) = &given.settled {
+            if let Some(settled) = &given.now.settled {
                 let covered = chars(bytes.clone());
                 self.unsettled.remove(covered.clone());
                 self.unsettled.insert(covered.start, &settled.original);
@@ -254,7 +257,7 @@ impl Conflicts {
             .zip(spans)
             .map(|(conflict, (bytes, given))| {
                 let answers = given.map(|nth| &self.given[nth]);
-                let settled = answers.filter(|given| given.settled.is_some());
+                let settled = answers.filter(|given| given.now.settled.is_some());
                 let lines_of = lines(&bytes);
                 let first = answers.map_or(lines_of.start, |given| given.first_line(text));
                 let end = settled.map_or(lines_of.start, |_| lines_of.end);
@@ -303,7 +306,7 @@ impl Conflicts {
             self.given.insert(at.min(self.given.len()), given);
         }
         // Undoing what settled a conflict brings it back, whatever Git has the file as by then.
-        self.conflicted |= self.given.iter().any(|given| given.settled.is_none());
+        self.conflicted |= self.given.iter().any(|given| given.now.settled.is_none());
     }
 
     /// The conflicts left to settle.
@@ -396,66 +399,71 @@ impl Conflicts {
             .is_some_and(|conflict| conflict.side_of(line).is_none())
     }
 
-    /// Gives `side` of the `conflict`th that shows its `answer`, or takes back the one it has.
-    /// The first answer waits for the other. The second settles the conflict, and taking one back
-    /// after that brings the conflict back. Both return the edit that does it: the bytes to
-    /// replace, and either the accepted sides in the order they were answered, or the conflict as
-    /// Git left it.
+    /// Gives `side` of the `conflict`th that shows its `answer`, or takes back the one it has. The
+    /// conflict is settled while both sides have theirs, which with `one` accepting a side is enough
+    /// for, as [`Given::give`] says. Returns the edit that takes: the bytes to replace, and either
+    /// the accepted sides in the order they were answered, or the conflict as Git left it. None
+    /// while it only waits.
     pub(crate) fn give(
         &mut self,
         conflict: usize,
-        side: ConflictSide,
-        answer: Option<Answer>,
+        (side, answer): (ConflictSide, Option<Answer>),
+        one: bool,
         text: &Rope,
     ) -> Option<(Range<usize>, String)> {
         let slot = self.slot(conflict, text)?;
         let framed = &self.framed[conflict];
-        let bytes_of = bytes(text, framed.lines.clone());
-        let mut given = self.given[slot].clone();
-        given.answers.retain(|(of, _)| *of != side);
-        given.answers.extend(answer.map(|answer| (side, answer)));
-        let edit = match (given.settled.take(), given.answers.len() == SIDES.len()) {
-            (None, true) => {
-                let lines = |side| {
-                    let lines = self
-                        .found
-                        .iter()
-                        .find(|it| it.lines() == framed.lines)?
-                        .side(side);
-                    Some(text.byte_slice(bytes(text, lines)).to_string())
+        let covers = bytes(text, framed.lines.clone());
+        let was = &self.given[slot];
+        let mut given = was.clone();
+        given.give(side, answer, one);
+        let settles = given.now.answers.len() == SIDES.len();
+        let with = match given.now.settled.take() {
+            Some(settled) if !settles => settled.original,
+            None if !settles => {
+                self.given[slot] = given;
+                return None;
+            }
+            settled => {
+                // One that's in the text already stays as it was edited there.
+                let lines = |side| match was.landed(side) {
+                    Some(landed) => text.byte_slice(landed).to_string(),
+                    None => {
+                        let lines = bytes(&self.unsettled, framed.conflict.side(side));
+                        self.unsettled.byte_slice(lines).to_string()
+                    }
                 };
                 let mut with = String::new();
-                let mut second = bytes_of.start;
-                for (nth, (side, answer)) in given.answers.iter().enumerate() {
+                let mut second = covers.start;
+                for (nth, (side, answer)) in given.now.answers.iter().enumerate() {
                     if nth == 1 {
+                        if !with.is_empty() && !with.ends_with('\n') {
+                            with.push('\n');
+                        }
                         second += with.len();
                     }
                     if *answer == Answer::Accepted {
-                        with += &lines(*side)?;
+                        with += &lines(*side);
                     }
                 }
-                given.settled = Some(Settled {
-                    original: text.byte_slice(bytes_of.clone()).to_string(),
+                let original = settled.map(|settled| settled.original);
+                given.now.settled = Some(Settled {
+                    original: original
+                        .unwrap_or_else(|| text.byte_slice(covers.clone()).to_string()),
                     second,
                 });
-                Some(with)
-            }
-            (Some(settled), false) => Some(settled.original),
-            (settled, _) => {
-                given.settled = settled;
-                None
+                with
             }
         };
-        let Some(with) = edit else {
+        if covers.is_empty() && with.is_empty() {
             self.given[slot] = given;
             return None;
-        };
+        }
+        given.changed(was.now.clone(), covers.start..covers.start + with.len());
         self.given.remove(slot);
-        let covers = bytes_of.start..bytes_of.start + with.len();
-        let given = given.covering(covers);
-        self.conflicted |= given.settled.is_none();
+        self.conflicted |= given.now.settled.is_none();
         self.arriving = Some((slot, given));
-        Some((bytes_of, with))
+        Some((covers, with))
     }
 
     /// Where what's kept of the `conflict`th that shows is in `given`, put there with no answers
@@ -517,7 +525,12 @@ impl Editor {
     }
 
     fn say_settled(&mut self, cx: &mut Context<Self>) {
-        let settled = self.answered_conflicts();
+        let framed = self.conflicts.framed().iter().enumerate();
+        let settled = framed.map(|(conflict, framed)| {
+            let landed = framed.landed.as_ref();
+            landed.map(|_| self.conflicts.accepted(conflict).collect())
+        });
+        let settled: Vec<_> = settled.collect();
         if settled != self.conflicts.settled {
             self.conflicts.settled = settled;
             cx.emit(ConflictsSettled);
@@ -766,7 +779,8 @@ impl Editor {
     }
 
     /// Gives a side of the `conflict`th conflict that shows its answer, or takes back the one it
-    /// has. Settling a conflict, and bringing a settled one back, is one undo step.
+    /// has, with what [`ACCEPTS_ONE`] adds. Settling a conflict, and bringing a settled one back,
+    /// is one undo step.
     pub(crate) fn answer(
         &mut self,
         conflict: usize,
@@ -789,7 +803,11 @@ impl Editor {
         let framed = self.conflicts.framed().get(conflict);
         let rows = framed.and_then(|framed| {
             let count = |side| framed.conflict.side(side).len();
-            let above = framed.own_lines() + first.map_or(0, count);
+            let above = match &framed.landed {
+                Some(landed) => landed.iter().flatten().map(Range::len).sum(),
+                None => first.map_or(0, count),
+            };
+            let above = framed.own_lines() + above;
             // Nothing crosses otherwise, but the result closes over what leaves it.
             let closes = self.panes.closes && (answer.is_none() || framed.blank);
             match answer {
@@ -803,7 +821,8 @@ impl Editor {
             None
         } else {
             let text = document.read(cx).text();
-            self.conflicts.give(conflict, side, answer, text)
+            let one = ACCEPTS_ONE.get_in(self.scope, cx);
+            self.conflicts.give(conflict, (side, answer), one, text)
         };
         match edit {
             Some((range, with)) => {

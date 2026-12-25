@@ -272,6 +272,25 @@ fn undo_takes_back_the_last_answer_from_whichever_file_shows(cx: &mut TestAppCon
     assert!(window.shows("accept:answer-0-ours"));
 }
 
+#[gpui::test]
+fn one_click_can_settle_a_conflict_and_one_undo_takes_it_back(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving(".tmux.conf", cx);
+    app.user_settings("editor.accepting_dismisses_other_side = true\n");
+    window.click("accept:answer-0-ours");
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+    let ours = app.file(DOTFILES_ROOT, ".tmux.conf");
+    window.click("accept:answer-0-theirs");
+    let both = app.file(DOTFILES_ROOT, ".tmux.conf");
+    assert!(both.len() > ours.len());
+
+    window.press(Key::Undo);
+    assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), ours);
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+    window.press(Key::Undo);
+    assert!(is_conflicted(&app, ".tmux.conf"));
+    assert!(window.shows("dismiss:answer-0-ours") && window.shows("dismiss:answer-0-theirs"));
+}
+
 /// While the result has the keyboard, undo is the text's own.
 #[gpui::test]
 fn undoing_the_text_that_settled_a_file_reopens_it(cx: &mut TestAppContext) {

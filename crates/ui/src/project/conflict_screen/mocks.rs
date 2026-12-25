@@ -8,6 +8,7 @@ use model::{
     ConflictSide,
     fixtures::{self, DOTFILES},
 };
+use settings::Settings;
 use theme::Theme;
 
 use super::{ConflictScreen, file::ConflictFile};
@@ -81,6 +82,15 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
                 screen.type_in_result(0, "    email = sam@doe.example", window, cx);
             };
             on_screen(".gitconfig", typing, window, cx)
+        }),
+        // One click settled the first conflict, and theirs keeps its arrow to go in too.
+        mock_window::mock("conflict_screen", "accepting_settles", |window, cx| {
+            let answer = |screen: &mut ConflictScreen, _: &mut Window, cx: &mut Context<_>| {
+                // Opening the window put the settings back to their defaults.
+                Settings::load("editor.accepting_dismisses_other_side = true\n", cx);
+                screen.answer(0, ConflictSide::Ours, Answer::Accepted, cx);
+            };
+            on_screen(".gitconfig", answer, window, cx)
         }),
         // Its last answer settles the file, which marks the step to the next one.
         mock_window::mock("conflict_screen", "settled_light", |window, cx| {

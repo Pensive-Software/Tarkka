@@ -232,7 +232,7 @@ impl Editor {
                     }
                 }
             }
-            Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this),
+            Row::SideLabel { conflict, side } => self.render_side_label(conflict, side, this, cx),
             Row::ConflictEnd { conflict, side } => {
                 let id = ElementId::Name(format!("edge-{conflict}-end").into());
                 let answer = self.conflicts.answer(conflict, side);
@@ -278,6 +278,7 @@ impl Editor {
         index: usize,
         side: ConflictSide,
         this: &WeakEntity<Self>,
+        cx: &App,
     ) -> AnyElement {
         let Some(framed) = self.conflicts.framed().get(index) else {
             return div().into_any_element();
@@ -292,7 +293,7 @@ impl Editor {
         let label = SideLabel::new(name, framed.conflict.label(side).to_owned(), edge);
         read_only(match side {
             ConflictSide::Base => label.muted(true),
-            _ => label.trailing(self.answer_buttons(index, side, this)),
+            _ => label.trailing(self.answer_buttons(index, side, this, cx)),
         })
     }
 

@@ -2,8 +2,8 @@
 //! and what each has on a row.
 
 use components::{
-    AnswerBar, AnswerButtons, ConflictEdge, DiffRow, IconName, LineKind, Pane, PaneGap, PaneHeads,
-    PaneRow, ResultBar, after_layout,
+    Answer, AnswerBar, AnswerButtons, ConflictEdge, DiffRow, IconName, LineKind, Pane, PaneGap,
+    PaneHeads, PaneRow, ResultBar, after_layout,
 };
 use gpui::{
     AnyElement, App, Context, ElementId, SharedString, WeakEntity, Window, div, prelude::*,
@@ -15,6 +15,7 @@ use theme::Dp;
 
 use super::{
     CATEGORY, Editor,
+    given::other,
     line::LineElement,
     pane_view::{Landing, NARROW},
     panes::{InBand, SideCell},
@@ -73,8 +74,18 @@ pub(crate) static EMPTY_RESULT: Setting<EmptyResult> = Setting {
     }),
 };
 
+/// Whether accepting one side of a conflict settles it, with the other side dismissed.
+pub(crate) static ACCEPTS_ONE: Setting<bool> = Setting {
+    key: "editor.accepting_dismisses_other_side",
+    name: "Accepting dismisses the other side",
+    description: "Accepting one side of a conflict settles it. The arrow stays on the side that \
+                  was dismissed, to add its lines too",
+    default: false,
+    control: Control::Toggle,
+};
+
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 2] = [&CONFLICT_LAYOUT, &EMPTY_RESULT];
+    let settings: [&'static dyn AnySetting; 3] = [&CONFLICT_LAYOUT, &EMPTY_RESULT, &ACCEPTS_ONE];
     Settings::declare(Page::new(&CATEGORY, "Conflicts"), settings, cx);
 }
 
@@ -297,6 +308,7 @@ impl Editor {
         conflict: usize,
         side: ConflictSide,
         this: &WeakEntity<Self>,
+        cx: &App,
     ) -> AnswerButtons {
         let (name, arrow) = match side {
             ConflictSide::Theirs => ("theirs", IconName::ChevronsLeft),
@@ -304,8 +316,12 @@ impl Editor {
         };
         let this = this.clone();
         let id = ElementId::Name(format!("answer-{conflict}-{name}").into());
+        let accepted = self.conflicts.answer(conflict, other(side)) == Some(Answer::Accepted);
+        let joins =
+            accepted && self.conflicts.whole().is_none() && ACCEPTS_ONE.get_in(self.scope, cx);
         AnswerButtons::new(id, arrow)
             .answer(self.conflicts.answer(conflict, side))
+            .joins(joins)
             .on_answer(move |answer, _, cx| {
                 this.update(cx, |this, cx| this.answer(conflict, side, answer, cx))
                     .ok();
@@ -330,7 +346,7 @@ impl Editor {
             return self.render_side_cell(index, cell, side, window, cx);
         };
         let answer = self.conflicts.answer(*conflict, side);
-        let buttons = self.answer_buttons(*conflict, side, this);
+        let buttons = self.answer_buttons(*conflict, side, this, cx);
         let did = whole
             .filter(|_| answer.is_none())
             .map(|whole| match whole.deleted() == side {

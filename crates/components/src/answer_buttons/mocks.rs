@@ -8,13 +8,18 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
         mock::Mock::component("answer_buttons", "gallery", || {
             let sample = |label: &'static str, arrow, mirrored| {
                 let answers = [None, Some(Answer::Accepted), Some(Answer::Dismissed)];
-                answers.map(|answer| {
-                    let word = answer.map_or("Waiting", <&str>::from);
-                    let buttons = AnswerButtons::new(format!("{label}-{word}"), arrow)
+                let buttons = |word: &'static str, answer| {
+                    AnswerButtons::new(format!("{label}-{word}"), arrow)
                         .answer(answer)
-                        .mirrored(mirrored);
-                    (word, buttons.into_any_element())
-                })
+                        .mirrored(mirrored)
+                };
+                let answered = answers.into_iter().map(|answer| {
+                    let word = answer.map_or("Waiting", <&str>::from);
+                    (word, buttons(word, answer).into_any_element())
+                });
+                let joins = "Dismissed, to accept too";
+                let joining = buttons(joins, Some(Answer::Dismissed)).joins(true);
+                (answered.chain([(joins, joining.into_any_element())])).collect::<Vec<_>>()
             };
             crate::Gallery::new("AnswerButtons")
                 .section(
@@ -27,6 +32,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(560., 320.),
+        .size(740., 340.),
     ]
 }

@@ -57,7 +57,8 @@ impl ConflictScreen {
     }
 
     /// Settles the file at `path` in Git once every conflict it had has its answers, or leaves it
-    /// conflicted there again when one no longer does. Does nothing while the two agree.
+    /// conflicted there again when one no longer does. One settled already is saved and staged again
+    /// when an answer changed its text. Does nothing while the two agree.
     pub(super) fn follow_answers(&mut self, path: &Path, cx: &mut Context<Self>) {
         let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
             return;
@@ -67,7 +68,10 @@ impl ConflictScreen {
         if !done {
             file.settling = None;
         }
-        if answered.is_empty() || done == file.is_settled(&self.worktree, cx) {
+        let settled = file.is_settled(&self.worktree, cx);
+        let unsaved = file.editor.read(cx).document();
+        let unsaved = unsaved.is_some_and(|document| document.read(cx).is_dirty());
+        if answered.is_empty() || (done == settled && !(done && unsaved)) {
             return;
         }
         let again = path.to_path_buf();

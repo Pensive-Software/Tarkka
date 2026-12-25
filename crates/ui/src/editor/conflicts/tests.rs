@@ -30,7 +30,7 @@ fn give(
     conflict: usize,
     (side, answer): (ConflictSide, Option<Answer>),
 ) {
-    if let Some((old, with)) = conflicts.give(conflict, side, answer, text) {
+    if let Some((old, with)) = conflicts.give(conflict, (side, answer), false, text) {
         edit(conflicts, text, old, &with);
     }
     assert_eq!(conflicts.answer(conflict, side), answer);
