@@ -3,9 +3,7 @@
 use std::{collections::HashSet, fs, path::Path};
 
 use anyhow::Result;
-use model::{
-    Base, Changes, Commit, Earlier, FileChange, FileStatus, InProgress, Upstream, Version,
-};
+use model::{Base, Changes, Commit, Earlier, FileChange, FileStatus, Upstream, Version};
 
 use crate::{command::Runner, merge, parse, stash};
 
@@ -79,12 +77,13 @@ pub(crate) fn changes(
         _ => Vec::new(),
     };
     let in_progress = merge::in_progress(cli);
-    if let Some(InProgress::Merge(merging)) = &in_progress {
-        // Branches with no commit in common have none to compare with, so none of it is marked.
-        let brought_in = merge::brought_in(cli).unwrap_or_default();
+    if let Some(in_progress) = &in_progress {
+        // Branches with no commit in common have none to compare with, and nor does a branch's very
+        // first commit, so none of it is marked.
+        let brought_in = merge::brought_in(cli, in_progress).unwrap_or_default();
         for file in &mut uncommitted {
-            file.merged_in =
-                brought_in.contains(&file.path) && !merging.conflicted.contains(&file.path);
+            let brought_in = brought_in.contains(&file.path);
+            file.merged_in = brought_in.then(|| in_progress.joining());
         }
     }
     Ok(Changes {

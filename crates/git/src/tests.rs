@@ -468,7 +468,10 @@ fn a_merge_marks_the_files_it_brought_in_and_no_others() {
     repo.set_staged(&own.map(PathBuf::from), true).unwrap();
 
     let changes = repo.changes();
-    let brought_in = changes.uncommitted.iter().filter(|file| file.merged_in);
+    let brought_in = changes
+        .uncommitted
+        .iter()
+        .filter(|file| file.merged_in.is_some());
     let brought_in: Vec<_> = brought_in
         .map(|file| file.path.display().to_string())
         .collect();
@@ -497,7 +500,7 @@ fn a_merge_of_an_unrelated_branch_marks_nothing() {
     ]);
     let changes = repo.changes();
     assert!(changes.merging().is_some());
-    assert!(!changes.uncommitted[0].merged_in);
+    assert_eq!(changes.uncommitted[0].merged_in, None);
 }
 
 /// A file one side changed and the other deleted is kept by staging it, or deleted, edits and
@@ -1520,6 +1523,30 @@ fn a_rebase_edited_by_hand_counts_only_its_commits() {
     assert_eq!(titles, ["ours", "later"]);
     let stopped = rebasing.stopped().unwrap();
     assert_eq!(stopped.sha, repo.rev_parse("REBASE_HEAD")[..7]);
+}
+
+/// The commit is made already, so what's staged over it is the user's, even once they've amended it.
+#[test]
+fn a_rebase_stopped_to_edit_a_commit_marks_nothing() {
+    let repo = Repo::new();
+    repo.write("a.rs", "first\n");
+    repo.commit_all("first");
+    repo.write("a.rs", "second\n");
+    repo.commit_all("second");
+    let mut rebase = repo.command();
+    rebase.args(["rebase", "-q", "-i", "HEAD^"]);
+    rebase.env("GIT_SEQUENCE_EDITOR", "sed -i.bak -e 's/^pick/edit/'");
+    assert!(rebase.output().unwrap().status.success());
+    repo.write("a.rs", "amended\n");
+    repo.run(&["commit", "-qa", "--amend", "--no-edit"]);
+    repo.write("a.rs", "edited\n");
+    repo.set_staged(&[PathBuf::from("a.rs")], true).unwrap();
+    let changes = repo.changes();
+    assert_eq!(
+        changes.rebasing().unwrap().stopped().unwrap().title,
+        "second"
+    );
+    assert_eq!(changes.uncommitted[0].merged_in, None);
 }
 
 /// Git lists a commit it refused to pick twice too.

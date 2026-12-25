@@ -53,14 +53,23 @@ fn merging(cli: &Runner<'_>) -> Option<Merging> {
     })
 }
 
-/// The files the merge left to finish takes from the branch being merged, by the paths they have
-/// here: what that branch changed since the two split and this one hasn't changed the same way. The
-/// ones it stopped on are among them.
+/// The files that what's `in_progress` brought in without a conflict, by the paths they have here:
+/// what the branch being merged changed since the two split, or the commit a rebase stopped on
+/// changed, and HEAD hasn't changed the same way.
 ///
 /// `git merge-tree` would say the same, but it writes the merge into the repository each time and
 /// runs the merge drivers its config names.
-pub(crate) fn brought_in(cli: &Runner<'_>) -> Result<HashSet<PathBuf>> {
-    let split = text(&cli.git(&["merge-base", "HEAD", "MERGE_HEAD"])?);
+pub(crate) fn brought_in(cli: &Runner<'_>, in_progress: &InProgress) -> Result<HashSet<PathBuf>> {
+    let conflicted = in_progress.conflicted();
+    let (split, theirs) = match in_progress {
+        InProgress::Merge(_) => {
+            let split = cli.git(&["merge-base", "HEAD", "MERGE_HEAD"])?;
+            (text(&split), "MERGE_HEAD")
+        }
+        // It stopped to have the commit edited, or was refused it, so what's staged is the user's.
+        InProgress::Rebase(_) if conflicted.is_empty() => return Ok(HashSet::new()),
+        InProgress::Rebase(_) => ("REBASE_HEAD^".to_owned(), "REBASE_HEAD"),
+    };
     let since = |commit| -> Result<Vec<parse::Difference>> {
         let args = [parse::DIFFERENCES, &[&split, commit, "--"]].concat();
         Ok(parse::differences(&cli.git(&args)?))
@@ -70,13 +79,13 @@ pub(crate) fn brought_in(cli: &Runner<'_>) -> Result<HashSet<PathBuf>> {
         .filter_map(|it| Some((it.renamed_from.as_ref()?, &it.path)))
         .collect();
     let ours: HashSet<_> = ours.iter().map(|it| (&it.path, &it.id)).collect();
-    let theirs = since("MERGE_HEAD")?;
+    let theirs = since(theirs)?;
     let theirs = theirs.iter().map(|it| {
         let path = *moved.get(&it.path).unwrap_or(&&it.path);
         (path, &it.id)
     });
     Ok(theirs
-        .filter(|it| !ours.contains(it))
+        .filter(|it| !ours.contains(it) && !conflicted.contains(it.0))
         .map(|(path, _)| path.clone())
         .collect())
 }

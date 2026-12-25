@@ -52,9 +52,9 @@ impl Projects {
         self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
     }
 
-    /// [`Self::set_staged`] for every uncommitted file but the ones a merge stopped on, whose
+    /// [`Self::set_staged`] for every uncommitted file but the ones Git stopped on, whose
     /// conflicts are settled one by one. Returns those still conflicted with the ones left alone.
-    /// Unstaging leaves out what the merge brought in too, which its commit needs.
+    /// Unstaging leaves out what the merge or the rebase brought in too, which its commit needs.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
@@ -66,7 +66,7 @@ impl Projects {
         };
         let files = changes.uncommitted.iter();
         let (stopped_on, others): (Vec<_>, Vec<_>) = files
-            .filter(|file| staged || !file.merged_in)
+            .filter(|file| staged || file.merged_in.is_none())
             .partition(|file| changes.stopped_on(&file.path));
         let others = others.iter().map(|file| file.path.clone()).collect();
         let conflicted = stopped_on

@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    Changes, FileChange, GitBackend as _, Reconcile, Trust,
+    Changes, FileChange, GitBackend as _, Reconcile, Staging, Trust,
     fixtures::{BranchCommit, DOTFILES, DOTFILES_ROOT, FakeGit, WORK_SETUP, work_setup_commits},
 };
 
@@ -194,6 +194,26 @@ fn a_commit_git_refuses_leaves_for_changes_and_says_why(cx: &mut TestAppContext)
     });
     window.click("button:Continue rebase");
     assert!(at_commit(&mut window, 3, 3));
+}
+
+#[gpui::test]
+fn a_file_the_commit_brought_in_stays_staged(cx: &mut TestAppContext) {
+    let (app, mut window) = stopped(cx);
+    window.press(Key::Dismiss);
+    let staging = |file: &str| {
+        let changes = app.changes(DOTFILES_ROOT);
+        changes.file(Path::new(file)).unwrap().staging()
+    };
+    let brought_in = ".config/git/allowed_signers";
+    window.click(&format!("ring:uncommitted-{brought_in}-ring"));
+    assert_eq!(staging(brought_in), Staging::Staged);
+
+    window.click("conflict-card:0 of 1 settled");
+    settle(&mut window);
+    window.press(Key::Dismiss);
+    window.click("ring:stage-all");
+    assert_eq!(staging(brought_in), Staging::Staged);
+    assert_eq!(staging(".gitconfig"), Staging::Staged);
 }
 
 /// The repository is opened again with the rebase left as it was.

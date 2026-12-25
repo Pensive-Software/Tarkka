@@ -154,7 +154,7 @@ impl ReadingView {
             Staging::Unstaged => None,
         };
         let whole = change.staging() == Staging::Staged;
-        let held = change.is_held_by_merge();
+        let held = change.merged_in.filter(|_| change.is_held());
         let unstage = view_callback(cx, toggle);
         let staged = staged.filter(|_| !tight).map(|label| {
             let colors = &cx.theme().colors;
@@ -176,10 +176,10 @@ impl ReadingView {
                         .into_any_element(),
                 })
                 .children((!narrow).then(|| SharedString::from(label)))
-                .when(held, |staged| {
-                    staged.tooltip(text_tooltip(crate::project::PART_OF_MERGE.into()))
+                .when_some(held, |staged, joining| {
+                    staged.tooltip(text_tooltip(crate::project::part_of(joining)))
                 })
-                .when(whole && !held, |staged| {
+                .when(whole && held.is_none(), |staged| {
                     staged
                         .cursor_pointer()
                         .tooltip(text_tooltip("Unstage".into()))

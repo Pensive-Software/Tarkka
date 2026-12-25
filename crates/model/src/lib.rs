@@ -38,7 +38,7 @@ mod worktree_files;
 pub use backend::{Backend, Failure};
 pub use binary_conflict::BinaryConflict;
 pub use changes::{
-    Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Merging, Rebasing,
+    Base, Changes, Commit, FileChange, FileKey, FileStatus, InProgress, Joining, Merging, Rebasing,
     Replayed, Source, Staging, Stash, Symbol, SymbolKind, Upstream, git_order, short_sha,
 };
 pub use claims::{Claim, Claims};
