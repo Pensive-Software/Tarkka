@@ -1,5 +1,4 @@
-//! Moving the cursor between rows: Up and Down with the goal they keep across shorter lines, Page
-//! Up and Page Down, Top, Bottom, and going to a line.
+//! Moving the cursor between rows, with the goal it keeps across shorter lines.
 
 use gpui::{App, Context, Pixels, Window};
 use model::Rope;
@@ -22,8 +21,7 @@ pub(super) enum Goal {
 }
 
 impl Editor {
-    /// The offset `rows` text rows away from the cursor, aiming for the goal column, or for the
-    /// goal's distance from the left edge on rows that wrap.
+    /// Aims for the goal column, or on rows that wrap, for the goal's distance from the left edge.
     fn vertical(&mut self, rows: isize, window: &Window, cx: &App) -> Option<usize> {
         let text = self.text(cx)?;
         let cursor = self.selection.cursor();
@@ -89,7 +87,6 @@ impl Editor {
         self.goal = goal;
     }
 
-    /// Text rows that fit in the viewport, for Page Up and Page Down.
     fn page(&self, window: &Window, cx: &App) -> isize {
         let height = self.list.viewport_bounds().size.height;
         let line_height = window
@@ -139,8 +136,7 @@ impl Editor {
         self.move_vertically(self.page(window, cx), false, window, cx);
     }
 
-    /// Puts the cursor at the start of `line`, counted from zero, or of the last line when the
-    /// file has fewer, and scrolls to it.
+    /// `line` counts from zero. Goes to the last line when the file has fewer.
     pub fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;

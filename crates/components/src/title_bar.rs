@@ -32,7 +32,6 @@ const CRUMB_PADDING: Dp = dp(6.);
 /// Kept between a crumb's menu and the window's edges.
 const MENU_MARGIN: Dp = dp(8.);
 
-/// The project shown in the title bar.
 pub struct TitleBarProject {
     /// The letter on its tile.
     pub initial: SharedString,

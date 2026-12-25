@@ -20,7 +20,6 @@ pub(super) struct Pick {
     pub to: DiffLine,
 }
 
-/// What put the pick where it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum PickedBy {
     /// Stepping or scrolling, which leaves it on a line nobody chose.
@@ -48,7 +47,6 @@ pub(super) struct Marked {
 }
 
 impl Marked {
-    /// How `row` is marked, if it is.
     pub fn at(&self, row: usize) -> Option<Picked> {
         let within = |rows: &Option<RangeInclusive<usize>>| {
             rows.as_ref().is_some_and(|rows| rows.contains(&row))
@@ -86,12 +84,10 @@ impl ReadingView {
         self.picked_by = by;
     }
 
-    /// The rows of the lines that are picked.
     pub(super) fn picked_rows(&self) -> Option<RangeInclusive<usize>> {
         self.pick_rows(self.pick?)
     }
 
-    /// The rows of the lines in `pick`.
     pub(super) fn pick_rows(&self, pick: Pick) -> Option<RangeInclusive<usize>> {
         let row = |line| self.lines.row_of(pick.file, line);
         let (from, to) = (row(pick.from)?, row(pick.to)?);
@@ -274,7 +270,6 @@ impl ReadingView {
         }
     }
 
-    /// `line`, drawn in `row`, taking the pointer that picks it.
     pub(super) fn pickable(
         &self,
         row: usize,

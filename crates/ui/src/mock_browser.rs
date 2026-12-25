@@ -1,5 +1,4 @@
-//! The mock browser: every mock by subject with its thumbnail, and the mock opened from it in
-//! place of the window's content.
+//! The mock browser, and the mock opened from it in place of the window's content.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -50,7 +49,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Each mock's thumbnail by its id, filled in as they render.
+/// Keyed by the mock's id, and filled in as they render.
 #[derive(Default)]
 pub struct MockThumbnails(HashMap<String, Arc<RenderImage>>);
 
@@ -145,7 +144,7 @@ impl MockBrowser {
         }
     }
 
-    /// The mocks of `subject` whose `<subject>/<name>` contains the filter, in any case.
+    /// Matches `<subject>/<name>` in any case.
     fn matching<'a>(&self, subject: &'a Subject, cx: &App) -> Vec<&'a Mock> {
         let filter = self.input.read(cx).text().to_lowercase();
         subject
@@ -155,7 +154,7 @@ impl MockBrowser {
             .collect()
     }
 
-    /// Indexes of the subjects with a mock that matches the filter.
+    /// Leaves out subjects with no mock that matches the filter.
     fn visible(&self, cx: &App) -> Vec<usize> {
         (0..self.subjects.len())
             .filter(|&index| !self.matching(&self.subjects[index], cx).is_empty())
@@ -172,7 +171,6 @@ impl MockBrowser {
         self.select(self.selected, cx);
     }
 
-    /// Shows the subject called `name`, as clicking it in the list does.
     pub fn select_subject(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Some(index) = self
             .subjects
@@ -189,7 +187,6 @@ impl MockBrowser {
         self.filter_changed(cx);
     }
 
-    /// Selects the mock whose id is `id`.
     pub fn select_mock(&mut self, id: &str, cx: &mut Context<Self>) {
         let place = self.visible(cx).into_iter().find_map(|index| {
             let mocks = self.matching(&self.subjects[index], cx);
@@ -229,8 +226,7 @@ impl MockBrowser {
         self.focus_mock(to, cx);
     }
 
-    /// Moves a row up or down the grid. Down from above a gap in the last row goes to the last
-    /// mock.
+    /// Down from above a gap in the last row goes to the last mock.
     fn step_row(&mut self, step: isize, cx: &mut Context<Self>) {
         let count = self.count(self.selected, cx);
         let columns = grid::columns(count);
@@ -241,13 +237,11 @@ impl MockBrowser {
         }
     }
 
-    /// How many of `subject`'s mocks match the filter.
     fn count(&self, subject: usize, cx: &App) -> usize {
         self.matching(&self.subjects[subject], cx).len()
     }
 
-    /// The mock before or after the selected one, in the next subject over past the end of its
-    /// own.
+    /// Goes on to the next subject over past the end of the selected one's.
     fn beside(&self, forward: bool, cx: &App) -> Option<(usize, usize)> {
         let visible = self.visible(cx);
         let at = visible.iter().position(|&index| index == self.selected)?;
@@ -265,7 +259,7 @@ impl MockBrowser {
         }
     }
 
-    /// Opens the mock [`Self::beside`] the selected one.
+    /// Opens the mock before or after the selected one, as [`Self::beside`] finds it.
     pub(crate) fn open_beside(&mut self, forward: bool, cx: &mut Context<Self>) {
         if let Some((subject, mock)) = self.beside(forward, cx) {
             self.select(subject, cx);
@@ -273,7 +267,6 @@ impl MockBrowser {
         }
     }
 
-    /// Selects and opens the selected subject's mock at `index`.
     fn open(&mut self, index: usize, cx: &mut Context<Self>) {
         self.focus_mock(index, cx);
         let subject = &self.subjects[self.selected];
@@ -285,7 +278,7 @@ impl MockBrowser {
         }
     }
 
-    /// The bar that steps through the mocks while one is open, from the selected one.
+    /// Shows while a mock is open.
     pub(crate) fn step_bar(&self, cx: &App) -> StepBar {
         let step = |label, action: &dyn Action, forward| {
             Step::new(label, shortcut(action, cx)).enabled(self.beside(forward, cx).is_some())
@@ -482,8 +475,8 @@ impl MockBrowser {
     }
 }
 
-/// A list scrolled by `scroll`, which brings its child at `selected` into view once `moved` is
-/// set. The child's place is known only once it's laid out, so that takes another frame.
+/// Brings its child at `selected` into view once `moved` is set. The child's place is known only
+/// once it's laid out, so that takes another frame.
 fn list<V: 'static>(
     id: &'static str,
     scroll: &SmoothScroll,
@@ -563,8 +556,7 @@ impl Render for MockBrowser {
     }
 }
 
-/// The title bar over the mocks, with the window controls and a breadcrumb from Mocks down
-/// through `place`.
+/// The breadcrumb goes from Mocks down through `place`.
 fn title_bar(place: &[&'static str], window: &Window, cx: &App) -> TitleBar {
     let colors = &cx.theme().colors;
     let crumbs = std::iter::once("Mocks")
@@ -586,7 +578,6 @@ fn title_bar(place: &[&'static str], window: &Window, cx: &App) -> TitleBar {
         .controls(draws_window_controls(window))
 }
 
-/// A mock opened from the browser.
 pub(crate) struct ShownMock {
     mock: Mock,
     view: AnyView,
@@ -598,8 +589,7 @@ pub(crate) struct ShownMock {
 pub(crate) struct MockMode {
     pub browser: Entity<MockBrowser>,
     pub shown: Option<ShownMock>,
-    /// Whether the bar that steps through the mocks shows under the open one. A demo that starts
-    /// on a mock shows it alone, as recordings do.
+    /// A demo that starts on a mock shows it alone, as recordings do.
     pub steps_shown: bool,
     /// Whether the list of keys shows over the bar.
     pub keys_open: bool,
@@ -653,8 +643,7 @@ impl MockMode {
         }
     }
 
-    /// Opens `mock` on the theme and density the window had before the mocks, with notices of its
-    /// own.
+    /// Mocks open on the theme and density the window had before, with notices of their own.
     pub fn show(&mut self, mock: Mock, component: bool, window: &mut Window, cx: &mut App) {
         self.restore(cx);
         Notices::set_global(cx.new(|_| Notices::default()), cx);
@@ -666,7 +655,7 @@ impl MockMode {
         });
     }
 
-    /// Back to the browser, or out of the mocks when `self` is dropped next.
+    /// Goes back to the browser, or out of the mocks when `self` is dropped next.
     pub fn restore(&mut self, cx: &mut App) {
         self.shown = None;
         self.saved.restore(cx);

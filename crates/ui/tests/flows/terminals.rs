@@ -34,7 +34,6 @@ fn choose(window: &mut Window, index: usize) {
     window.click(&format!("terminal-row:{index}"));
 }
 
-/// Shows a file in place of the terminal.
 fn show_a_file(window: &mut Window) {
     window.click("row:row.rs");
 }

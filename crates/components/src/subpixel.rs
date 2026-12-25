@@ -92,7 +92,6 @@ pub(crate) fn weight(image: &RgbaImage, x: u32, y: u32) -> u32 {
         .sum()
 }
 
-/// Every shape in `image`.
 pub(crate) fn shapes(image: &RgbaImage) -> Vec<Shape> {
     let weight = |x, y| weight(image, x, y);
     let mut seen = HashSet::new();

@@ -14,7 +14,6 @@ use crate::{
     staging::{PATHS_FROM_STDIN, nul_separated},
 };
 
-/// Every stash in the repository, newest first.
 pub(crate) fn list(cli: &Runner<'_>) -> Result<Vec<Stash>> {
     let listed = cli.git(&["stash", "list", "--format=%H%x09%ct%x09%gs"])?;
     Ok(String::from_utf8_lossy(&listed)
@@ -45,7 +44,6 @@ fn parse(line: &str) -> Option<Stash> {
     })
 }
 
-/// Stashes every uncommitted change, untracked files too.
 pub(crate) fn stash(cli: &Runner<'_>, message: &str) -> Result<()> {
     push(cli, &[], message).map(drop)
 }
@@ -128,7 +126,6 @@ pub(crate) fn restore(cli: &Runner<'_>, sha: &str, restore: Restore) -> Result<R
     }
 }
 
-/// Drops the stash at `sha`.
 pub(crate) fn drop_stash(cli: &Runner<'_>, sha: &str) -> Result<()> {
     let position = position(cli, sha)?;
     cli.git(&["stash", "drop", "--quiet", &position]).map(drop)

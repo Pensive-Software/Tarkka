@@ -8,7 +8,6 @@ use super::{
 };
 use std::{ops::Range, sync::Arc};
 
-/// Keywords that start a primitive class literal or primitive array reference.
 fn is_primitive_type_keyword(text: &str) -> bool {
     matches!(
         text,
@@ -135,8 +134,7 @@ pub(crate) fn parse(
     })
 }
 
-/// A parser continuation yields without a runtime or a worker thread. Hosts poll
-/// it according to their frame budget; no partial tree can escape publication.
+/// Yields once without a runtime, so whoever polls the parser can budget its time.
 struct Yield(bool);
 impl std::future::Future for Yield {
     type Output = ();
@@ -179,9 +177,8 @@ struct Parser<'a> {
     work: usize,
 }
 impl Parser<'_> {
-    /// Delimiter ownership is computed once, without recursive descent. A
-    /// mismatched closer invalidates outer pairs, so recovery is never hidden
-    /// behind a deferred region whose boundary has not been proved.
+    /// Pairs up the delimiters once, without recursive descent. A mismatched closer invalidates the
+    /// pairs around it.
     async fn prepare_delimiters(&mut self) {
         self.delimiter_ends = vec![None; self.tokens.len()];
         let mut stack = vec![];
@@ -207,15 +204,13 @@ impl Parser<'_> {
             }
         }
     }
-    /// A job owns one complete delimiter pair. Parsing resumes at depth zero;
-    /// the same opener cannot defer itself again. Nested jobs therefore shrink
-    /// strictly and their count is bounded by the original token inventory.
+    /// A job owns one delimiter pair, parsed from depth zero. The same opener can't defer itself
+    /// again, so nested jobs always shrink.
     async fn defer_balanced(&mut self, kind: DeferredKind) -> Option<usize> {
         if self.depth < 32 || self.cancellation.is_cancelled() {
             return None;
         }
-        // Built on first use, so shallow files never pay for the delimiter
-        // inventory or its second token walk.
+        // Built on first use, so shallow files never pay for a second walk over the tokens.
         if self.delimiter_ends.is_empty() {
             self.prepare_delimiters().await;
         }
@@ -241,9 +236,8 @@ impl Parser<'_> {
         self.at = end;
         Some(hole)
     }
-    /// Temporary holes never leave this parser. Each job uses the original
-    /// token vector and its exact bounded region. The final iterative postorder
-    /// copy restores the arena invariant that every child precedes its parent.
+    /// Each job parses its own region of the original tokens. The final copy restores the arena's
+    /// rule that every child comes before its parent.
     async fn finish_deferred(&mut self) -> bool {
         if self.deferred.is_empty() {
             return !self.cancellation.is_cancelled();
@@ -266,9 +260,8 @@ impl Parser<'_> {
                 DeferredKind::Block => Box::pin(self.block()).await,
                 DeferredKind::Arguments => Box::pin(self.arguments()).await,
             };
-            // Invalid contents may stop argument recovery before its closing
-            // delimiter. Keep all remaining owned tokens as errors, rather
-            // than publishing an incomplete placeholder as a complete parse.
+            // Argument recovery can stop before the closing delimiter, so what's left of the region
+            // is kept as errors.
             if !self.eof() {
                 let mut children = vec![node];
                 while !self.eof() {
@@ -1403,12 +1396,10 @@ impl Parser<'_> {
             let child = Box::pin(self.statement()).await;
             return self.node("labeled_statement", start, vec![child], vec![]);
         }
-        // `yield` is a restricted identifier, so a yield expression must be
-        // recognized before the ambiguous `type name;` local-declaration shape.
-        // It can still name a variable in assignment/member/array statements.
-        // A switch rule body is an expression, block or throw (JLS 14.11.1), so
-        // a `yield` directly after the arrow is an identifier operand. A
-        // following operand is still recovered as the statement it was meant as.
+        // `yield` is a restricted identifier, so a yield expression must be recognized before the
+        // ambiguous `type name;` local-declaration shape. It can still name a variable in
+        // assignment/member/array statements. A switch rule body is an expression, block or throw
+        // (JLS 14.11.1), so a `yield` directly after the arrow is an identifier operand.
         let after_arrow = self
             .at
             .checked_sub(1)
@@ -1485,7 +1476,6 @@ impl Parser<'_> {
         self.expect(";", &mut children).await;
         self.node(statement_kind, start, children, vec![])
     }
-    /// One label of a `case`: `default`, a pattern, or a constant expression.
     async fn case_label(&mut self) -> Option<usize> {
         if self.text() == "default" {
             return Some(self.bump().await);

@@ -47,7 +47,6 @@ pub(super) fn earlier_commits_stop_at_the_count(backend: &dyn GitBackend, worktr
     assert!(shas(0).is_empty());
 }
 
-/// Leaving merges out of the base's commits lists the others as they were.
 pub(super) fn earlier_commits_leave_out_merges_when_asked(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -66,7 +65,6 @@ pub(super) fn earlier_commits_leave_out_merges_when_asked(
     assert_eq!(listed(false), kept);
 }
 
-/// Naming a base branch that doesn't exist reads the changes as naming none does, and says so.
 pub(super) fn a_base_the_repository_lacks_is_reported_and_guessed(
     backend: &dyn GitBackend,
     worktree: &Path,

@@ -1,5 +1,4 @@
-//! How notices look: as a tooltip on the control they're about, as toasts in the window's
-//! corner, and as the list the badge opens.
+//! How notices look, on the control they're about, as toasts and as the list the badge opens.
 
 use std::time::Duration;
 
@@ -49,7 +48,6 @@ fn fixes(detail: &Detail) -> impl Iterator<Item = Fix> {
 
 pub(crate) static CATEGORY: Category = Category::new("Notices", "Toasts and the badge");
 
-/// How long a toast shows before it folds into the badge.
 pub(crate) static TOAST_SECONDS: Setting<u32> = Setting {
     key: "notices.toast_seconds",
     name: "Toast duration",
@@ -67,7 +65,7 @@ pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare(Page::new(&CATEGORY, "Toasts"), settings, cx);
 }
 
-/// A toast on screen, and how much of its time is left. It drains unless the pointer holds it.
+/// A toast on screen. It drains unless the pointer holds it.
 struct Shown {
     id: u64,
     notice: Notice,
@@ -81,7 +79,6 @@ impl Shown {
     }
 }
 
-/// The toasts in a window's corner, and the list of held notices that the badge opens.
 pub(crate) struct NoticeOverlay {
     notices: Entity<Notices>,
     toasts: Vec<Shown>,
@@ -115,13 +112,13 @@ impl NoticeOverlay {
         overlay
     }
 
-    /// How many errors and warnings the badge shows, and whether their list is open.
+    /// Counts the errors, then the warnings, then says whether their list is open.
     pub fn badge(&self, cx: &App) -> (usize, usize, bool) {
         let (errors, warnings) = self.notices.read(cx).counts();
         (errors, warnings, self.list_open)
     }
 
-    /// How many errors have arrived, repeats included, for the badge to pulse at each.
+    /// Counts repeats too, for the badge to pulse at each.
     pub fn errors_reported(&self, cx: &App) -> usize {
         self.notices.read(cx).errors_reported()
     }
@@ -131,7 +128,7 @@ impl NoticeOverlay {
         cx.notify();
     }
 
-    /// Shows the toasts the model has that aren't on screen yet, and drops the ones it folded.
+    /// Adds the toasts that aren't on screen yet, and drops the ones the model folded.
     fn sync(&mut self, window: &Window, cx: &mut Context<Self>) {
         let waiting = self.notices.read(cx).toasts().to_vec();
         self.toasts
@@ -164,8 +161,7 @@ impl NoticeOverlay {
         });
     }
 
-    /// Holds a toast while the pointer is on it, in every window, and lets it drain again when
-    /// the pointer leaves.
+    /// Holds the toast in every window, and lets it drain again when the pointer leaves.
     fn hover(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
         let Some(shown) = self.toasts.iter_mut().find(|shown| shown.id == id) else {
             return;

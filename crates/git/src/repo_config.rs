@@ -39,7 +39,6 @@ pub(crate) fn overrides(listed: &[u8]) -> Vec<(OsString, &'static str)> {
     overrides
 }
 
-/// `filter.<driver>`, when `key` gives that filter driver a command.
 fn filter_section(key: &[u8]) -> Option<&[u8]> {
     [&b".clean"[..], b".smudge", b".process"]
         .iter()

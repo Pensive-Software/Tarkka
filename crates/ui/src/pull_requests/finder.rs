@@ -1,5 +1,5 @@
-//! What the panel and the page share: the open pull requests, the filters a person has, and which
-//! one shows. A filter keeps the changes made to it until they're saved or undone.
+//! What the panel and the page share: the open pull requests, the filters and which one shows. A
+//! filter keeps the changes made to it until they're saved or undone.
 
 use std::time::SystemTime;
 
@@ -53,7 +53,7 @@ impl Entry {
         !self.saved.finds_same_as(&self.shown)
     }
 
-    /// Its name, or what it filters by while its name is cleared.
+    /// What it filters by stands in while its name is cleared.
     fn title(&self) -> SharedString {
         match self.name.trim().is_empty() {
             true => self.saved.name(),
@@ -75,7 +75,6 @@ pub struct Finder {
     /// What narrows All open, which is never saved.
     all: Filter,
     entries: Vec<Entry>,
-    /// The id the next filter gets.
     next: usize,
 }
 
@@ -144,14 +143,14 @@ impl Finder {
         self.place
     }
 
-    /// The filters of `kind`, in the panel's order.
+    /// In the panel's order. Leaves out the suggested ones when there are few pull requests.
     pub fn entries(&self, kind: Kind) -> impl Iterator<Item = &Entry> {
         let few = kind == Kind::Suggested
             && (self.pulls.as_ref()).is_some_and(|pulls| pulls.open.len() < WORTH_SUGGESTING);
         (self.entries.iter()).filter(move |entry| entry.kind == kind && !few)
     }
 
-    /// The filter that shows, unless All open or For you does.
+    /// `None` while All open or For you shows.
     pub fn entry(&self) -> Option<&Entry> {
         let Place::Filter(id) = self.place else {
             return None;
@@ -159,7 +158,6 @@ impl Finder {
         self.entries.iter().find(|entry| entry.id == id)
     }
 
-    /// What `place` is called, and how it looks.
     pub fn title(&self, place: Place) -> (SharedString, Look) {
         match place {
             Place::All => ("All open".into(), ALL_OPEN),
@@ -178,7 +176,7 @@ impl Finder {
         self.entries.iter_mut().find(|entry| entry.id == id)
     }
 
-    /// What narrows the list that shows. For you isn't narrowed.
+    /// `None` for For you, which isn't narrowed.
     pub fn filter(&self) -> Option<&Filter> {
         match self.place {
             Place::All => Some(&self.all),
@@ -194,7 +192,7 @@ impl Finder {
             .count()
     }
 
-    /// Shows `place`. A filter being made is dropped, unless it's what shows.
+    /// Drops a filter that's being made, unless it's what shows.
     pub fn show(&mut self, place: Place, cx: &mut Context<Self>) {
         self.place = place;
         self.entries
@@ -202,7 +200,6 @@ impl Finder {
         cx.notify();
     }
 
-    /// Changes what narrows the list that shows.
     pub fn change(&mut self, change: impl FnOnce(&mut Filter), cx: &mut Context<Self>) {
         let filter = match self.place {
             Place::All => &mut self.all,
@@ -219,12 +216,12 @@ impl Finder {
         }
     }
 
-    /// The color for the next filter a person makes, going around so neighbors differ.
+    /// Goes around, so neighbors differ.
     fn next_color(&self) -> usize {
         1 + self.entries(Kind::Own).count() % (COLORS.len() - 1)
     }
 
-    /// Starts a filter with nothing in it, unless one is being made already.
+    /// Does nothing while one is being made already.
     pub fn start_new(&mut self, cx: &mut Context<Self>) {
         if self.entries(Kind::New).next().is_some() {
             return;
@@ -238,8 +235,8 @@ impl Finder {
         self.show(Place::Filter(id), cx);
     }
 
-    /// Keeps what shows as one of the person's own filters, with the changes made to it. From
-    /// All open that's a new filter, which leaves All open whole again.
+    /// Saves the changes to the filter that shows. From All open that makes a new filter, which
+    /// leaves All open whole again.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         if self.place == Place::All {
             let filter = std::mem::take(&mut self.all);
@@ -260,7 +257,7 @@ impl Finder {
         }
     }
 
-    /// Takes the filter that shows out of the panel, and shows All open.
+    /// Shows All open in its place.
     pub fn remove(&mut self, cx: &mut Context<Self>) {
         let place = self.place;
         self.entries

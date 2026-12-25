@@ -58,7 +58,7 @@ pub(crate) struct ConflictStages {
     /// What both sides started from.
     pub base: Version,
     pub theirs: Version,
-    /// The file as the merge left it.
+    /// The file as Git left it.
     pub on_disk: Version,
 }
 
@@ -326,7 +326,7 @@ impl FakeWorktree {
         Ok(())
     }
 
-    /// [`Self::reopen_conflict`], with the file on disk as the merge left it.
+    /// [`Self::reopen_conflict`], with the file on disk as Git left it.
     pub fn restart_conflict(&mut self, path: &Path) -> Result<()> {
         self.reopen_conflict(path)?;
         let on_disk = self.conflicts[path].on_disk.clone();
@@ -551,7 +551,6 @@ impl FakeWorktree {
         self.leave_as_committed(changed)
     }
 
-    /// Whether one of `paths` is a committed file the index no longer has.
     pub fn deletion_is_staged(&self, paths: &[PathBuf]) -> bool {
         let staged =
             |path: &&PathBuf| self.head.contains_key(*path) && !self.index.contains_key(*path);
@@ -583,14 +582,12 @@ impl FakeWorktree {
         Ok(())
     }
 
-    /// Paths whose index differs from HEAD's.
     fn staged_paths(&self) -> BTreeSet<PathBuf> {
         let mut paths = self.changed_paths();
         paths.retain(|path| self.index.get(path) != self.head.get(path));
         paths
     }
 
-    /// Paths whose index or disk differs from HEAD's.
     fn changed_paths(&self) -> BTreeSet<PathBuf> {
         let trees = [&self.disk, &self.index, &self.head];
         let paths = trees.into_iter().flat_map(BTreeMap::keys);
@@ -664,12 +661,10 @@ fn line_counts(old: &Version, new: &Version) -> (usize, usize) {
     (counted(|it| it.new.len()), counted(|it| it.old.len()))
 }
 
-/// Where `file` was before its change.
 pub(crate) fn old_path(file: &FileChange) -> &Path {
     file.renamed_from.as_deref().unwrap_or(&file.path)
 }
 
-/// The file at `path` in `tree`, or missing.
 pub(crate) fn read(tree: &Tree, path: &Path) -> Version {
     tree.get(path).cloned().unwrap_or(Version::Missing)
 }

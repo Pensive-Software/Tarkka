@@ -11,7 +11,6 @@ const MOST_CELLS: usize = 1 << 16;
 /// The most columns one cell may cover, as in a browser.
 const MOST_COVERED: usize = 1000;
 
-/// The rows of an HTML table being read.
 #[derive(Default)]
 pub(super) struct Rows {
     rows: Vec<Row>,
@@ -27,10 +26,8 @@ struct Row {
 }
 
 pub(super) struct Cell {
-    /// Whether it's a `<th>`.
     title: bool,
     align: Option<Align>,
-    /// How many columns and rows it covers.
     columns: usize,
     rows: usize,
     /// The first of those columns, known once every cell is read.

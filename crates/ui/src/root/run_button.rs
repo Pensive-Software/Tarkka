@@ -70,7 +70,6 @@ impl Tarkka {
         Some((status, runs.now()))
     }
 
-    /// The worktree shown, and the configuration its Run button runs.
     pub(super) fn shown_config(&self, cx: &App) -> Option<(std::path::PathBuf, RunConfig)> {
         let shown = self.screen.project()?;
         let mut configs = run_configs(self.projects.read(cx), shown.id, cx);

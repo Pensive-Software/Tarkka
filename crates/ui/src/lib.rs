@@ -73,21 +73,18 @@ pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge
 pub use root::{Tarkka, open_window};
 pub use terminal::options::declare_settings as declare_terminal_settings;
 
-/// A view's panel beside the rail, such as the project's changes or Settings' pages. Every view
-/// uses one width, so switching between them reads as a change of view rather than a new place.
+/// The width of a view's panel beside the rail. Every view uses it, so switching between them reads
+/// as a change of view rather than a new place.
 const PANEL: Dp = dp(280.);
 
-/// Where Git's settings are listed: a project's base branch and worktrees, and where new
-/// repositories go.
 pub(crate) static GIT: Category = Category::new("Git", "Branches, worktrees and repositories");
 
-/// Binds every view's keys and declares the views' settings.
 pub fn init(cx: &mut App) {
     declare_settings(cx);
     bind_keys(cx);
 }
 
-/// Binds every view's keys, which the shortcut labels are read from.
+/// The shortcut labels are read from these bindings too.
 fn bind_keys(cx: &mut App) {
     text_editing::bind_keys(cx);
     text_input::bind_keys(cx);
@@ -105,8 +102,8 @@ fn bind_keys(cx: &mut App) {
     mock_browser::bind_keys(cx);
 }
 
-/// Declares every view's settings, so the palette and the settings view list them. Declaring them
-/// again lists each once.
+/// The palette and the settings view list what's declared here. Declaring settings again lists each
+/// once.
 fn declare_settings(cx: &mut App) {
     palette::declare_settings(cx);
     notices::declare_settings(cx);
@@ -124,8 +121,7 @@ fn declare_settings(cx: &mut App) {
     components::declare_scroll_settings(cx);
 }
 
-/// Binds `keys` to `action` in `context`. Unlike `KeyBinding::new`, it reads `secondary-` as Cmd
-/// on macOS and Ctrl elsewhere.
+/// Reads `secondary-` as Cmd on macOS and Ctrl elsewhere, unlike `KeyBinding::new`.
 fn key_binding(keys: &str, action: impl Action, context: Option<&str>, cx: &App) -> KeyBinding {
     let context = context.map(|context| {
         Rc::new(KeyBindingContextPredicate::parse(context).expect("the key context is valid"))
@@ -134,8 +130,7 @@ fn key_binding(keys: &str, action: impl Action, context: Option<&str>, cx: &App)
         .expect("the keystrokes are valid")
 }
 
-/// Calls `handler` on the view behind `cx` when a component reports an event that carries no
-/// value, such as a click.
+/// For a component's event that carries no value, such as a click.
 fn view_callback<V: 'static>(
     cx: &Context<V>,
     handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
@@ -146,7 +141,7 @@ fn view_callback<V: 'static>(
     }
 }
 
-/// [`view_callback`] for events that carry a value, such as a selected index.
+/// For events that carry a value, such as a selected index.
 fn view_callback_with<V: 'static, T: 'static>(
     cx: &Context<V>,
     handler: impl Fn(&mut V, T, &mut Window, &mut Context<V>) + 'static,
@@ -158,7 +153,7 @@ fn view_callback_with<V: 'static, T: 'static>(
     }
 }
 
-/// Runs `clear` on the view once `duration` has passed, unless the task is dropped first.
+/// Dropping the task cancels it.
 fn clear_after<V: 'static>(duration: Duration, clear: fn(&mut V), cx: &mut Context<V>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(duration).await;
@@ -170,7 +165,6 @@ fn clear_after<V: 'static>(duration: Duration, clear: fn(&mut V), cx: &mut Conte
     })
 }
 
-/// Every view's mocks.
 #[cfg(feature = "mocks")]
 pub fn mocks() -> Vec<mock::Mock> {
     [
@@ -192,7 +186,6 @@ pub fn mocks() -> Vec<mock::Mock> {
     .collect()
 }
 
-/// Every component's mocks, then every view's.
 #[cfg(feature = "mocks")]
 pub fn every_mock() -> Vec<mock::Mock> {
     components::mocks().into_iter().chain(mocks()).collect()

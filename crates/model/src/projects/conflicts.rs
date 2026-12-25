@@ -32,7 +32,6 @@ pub enum ConflictedFile {
 }
 
 impl ConflictedFile {
-    /// Its sides, unless it's binary.
     pub fn documents(self) -> Option<ConflictDocuments> {
         match self {
             Self::Text(documents) => Some(documents),
@@ -42,8 +41,7 @@ impl ConflictedFile {
 }
 
 impl Projects {
-    /// Reads the conflicted file at `path` as each branch has it and as both started from it, off
-    /// the UI thread.
+    /// Reads the conflicted file at `path` as each branch has it and as both started from it.
     pub fn open_conflict_sides(
         &self,
         worktree: &Path,
@@ -111,7 +109,7 @@ impl Projects {
         })
     }
 
-    /// Reads the file at `path` in `worktree` as it is on disk, off the UI thread.
+    /// Reads the file at `path` in `worktree` as it is on disk.
     pub fn read_on_disk(
         &self,
         worktree: &Path,

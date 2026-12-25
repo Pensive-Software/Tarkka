@@ -30,7 +30,6 @@ pub(crate) struct Answered {
     pub(super) settled: Option<Settled>,
 }
 
-/// What's kept of a conflict whose sides both have their answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settled {
     /// The conflict as Git left it, markers included.
@@ -39,7 +38,6 @@ pub(crate) struct Settled {
     pub(super) second: usize,
 }
 
-/// The side across from `side`.
 pub(crate) fn other(side: ConflictSide) -> ConflictSide {
     match side {
         ConflictSide::Ours => ConflictSide::Theirs,
@@ -48,7 +46,6 @@ pub(crate) fn other(side: ConflictSide) -> ConflictSide {
 }
 
 impl Given {
-    /// A conflict that covers `bytes`, with no answers.
     pub(super) fn new(bytes: Range<usize>) -> Self {
         Self {
             own: bytes.start,
@@ -63,8 +60,8 @@ impl Given {
         }
     }
 
-    /// Gives `side` its `answer`, or takes back the one it has. With `one`, accepting it dismisses a
-    /// side that waits, and taking back one of two accepted sides leaves the other accepted alone.
+    /// `None` takes the answer back. With `one`, accepting a side dismisses the other if it waits,
+    /// and taking back one of two accepted sides leaves the other accepted alone.
     pub(super) fn give(&mut self, side: ConflictSide, answer: Option<Answer>, one: bool) {
         let [was, others] = [side, other(side)].map(|side| self.answer(side));
         let (accepted, dismissed) = (Some(Answer::Accepted), Some(Answer::Dismissed));
@@ -88,8 +85,7 @@ impl Given {
         }
     }
 
-    /// Follows the edit its last answer made to the text, which now has it over `bytes`, from how
-    /// it `was`.
+    /// Call it after an answer changed the text, with how the conflict `was`.
     pub(super) fn changed(&mut self, was: Answered, bytes: Range<usize>) {
         self.now.bytes = bytes;
         self.before.push(was);
@@ -101,21 +97,21 @@ impl Given {
         answers.find(|(of, _)| *of == side).map(|(_, it)| *it)
     }
 
-    /// The sides that were accepted, in the order they were.
+    /// In the order they were accepted.
     pub(super) fn accepted(&self) -> impl Iterator<Item = ConflictSide> {
         let accepted = |(side, answer): &(_, _)| (*answer == Answer::Accepted).then_some(*side);
         self.now.answers.iter().filter_map(accepted)
     }
 
-    /// The first line of `text` that's all the user's own, or the conflict's without any. An edit
-    /// that joins the start of theirs onto a line above leaves that one out.
+    /// The conflict's first line when nothing of the user's own is over it. An edit that joins the
+    /// start of theirs onto a line above leaves that line out.
     pub(super) fn first_line(&self, text: &Rope) -> usize {
         let line = text.byte_to_line(self.own);
         let joined = text.line_to_byte(line) < self.own;
         (line + usize::from(joined)).min(text.byte_to_line(self.now.bytes.start))
     }
 
-    /// The bytes `side`'s lines are at, once the conflict is settled with the side accepted.
+    /// `None` unless the conflict is settled with `side` accepted.
     pub(super) fn landed(&self, side: ConflictSide) -> Option<Range<usize>> {
         let second = self.now.settled.as_ref()?.second;
         let nth = self.now.answers.iter().position(|(of, _)| *of == side)?;
@@ -126,10 +122,9 @@ impl Given {
         })
     }
 
-    /// Follows an edit that put `new` where `old` was. `above` says the edit is one above it even
-    /// where they touch, which otherwise is the user's own text over a conflict that waits. False
-    /// when the edit undoes what was answered for: any change inside a conflict that waits, or one
-    /// that reaches over a settled one's edge.
+    /// `above` puts an edit that touches the conflict's start above it. Otherwise that edit is the
+    /// user's own text over a conflict that waits. False when the edit undoes what was answered
+    /// for, by changing the inside of a conflict that waits or reaching over a settled one's edge.
     pub(super) fn follow(&mut self, old: &Range<usize>, new: &Range<usize>, above: bool) -> bool {
         let moved = |offset: usize| offset - old.end + new.end;
         let Range { start, end } = self.now.bytes;
@@ -166,8 +161,7 @@ impl Given {
         true
     }
 
-    /// Follows an edit that undoes the last answer that changed the text, or does it again after
-    /// that, as a redo does. False for any other.
+    /// True when the edit undoes the last answer that changed the text, or redoes it.
     pub(super) fn undo_or_redo(&mut self, old: &Range<usize>, new: &Range<usize>) -> bool {
         if *old != self.now.bytes {
             return false;
@@ -183,8 +177,8 @@ impl Given {
         true
     }
 
-    /// Whether it still covers whole lines of `text`, which joining a line onto its first or last
-    /// one ends, as does a line under a conflict that ended the file without a line break.
+    /// Joining a line onto its first or last one ends that, and so does a line under a conflict
+    /// that ended the file without a line break.
     pub(super) fn covers_lines(&self, text: &Rope) -> bool {
         let last = |byte| byte == text.len_bytes();
         let starts = |byte| last(byte) || text.line_to_byte(text.byte_to_line(byte)) == byte;

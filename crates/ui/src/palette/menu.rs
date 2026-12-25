@@ -14,9 +14,7 @@ use super::{
 };
 use crate::{age::age, root::OpenFolder};
 
-/// How many local branches, and how many remote ones, show before anything is typed.
 const RECENT_BRANCHES: usize = 4;
-/// How many projects show before anything is typed.
 const RECENT_PROJECTS: usize = 8;
 
 /// A menu the palette shows under a part of the title bar.
@@ -39,8 +37,8 @@ impl TitleMenu {
         }
     }
 
-    /// Each is as wide as its rows need. A worktree's has its folder and the most marks, so
-    /// its menu is as wide as the palette, whose list it is.
+    /// Each is as wide as its rows need. A worktree's row has its folder and the most marks, so its
+    /// menu is as wide as the palette.
     pub(super) fn width(self) -> Dp {
         match self {
             Self::Project => dp(470.),
@@ -68,7 +66,7 @@ pub(super) fn results(query: &Query, menu: TitleMenu) -> Results {
     }
 }
 
-/// The window's project, then the ones opened last.
+/// Lists the window's project, then the ones opened last.
 fn projects(query: &Query) -> Results {
     let mut projects = query.projects.recent();
     projects.sort_by_key(|project| Some(project.id) != query.current());
@@ -85,10 +83,10 @@ fn projects(query: &Query) -> Results {
     )
 }
 
-/// Before anything is typed: the newest few local branches no worktree has and then the base,
+/// Before anything is typed, lists the newest few local branches no worktree has and then the base,
 /// since that's the one most switched to, and the newest few remote branches with no local one.
-/// Typing searches every branch and worktree of the project. A branch another worktree has shows
-/// as that worktree, since Git won't check it out twice.
+/// Typing searches every branch and worktree of the project. A branch another worktree has shows as
+/// that worktree, since Git won't check it out twice.
 fn branches(query: &Query, project: &Project) -> Results {
     let work = query.projects.work().into_iter();
     let mut work: Vec<_> = work.filter(|work| work.project == project.id).collect();
@@ -149,8 +147,8 @@ fn branches(query: &Query, project: &Project) -> Results {
     )
 }
 
-/// The sections that have rows, then `command` under a rule. With something typed that no row
-/// matches, it says that no `what` does and where it `searched`.
+/// Puts `command` under a rule. With something typed that no row matches, says that no `what` does
+/// and where it `searched`.
 fn listed(
     query: &Query,
     sections: impl IntoIterator<Item = Option<Section>>,
@@ -173,7 +171,7 @@ fn listed(
     Results { empty, sections }
 }
 
-/// A row under the rule, naming the keys bound to `keys`.
+/// The row names the keys bound to `keys`.
 fn command(
     query: &Query,
     name: impl Into<SharedString>,

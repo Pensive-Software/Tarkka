@@ -8,7 +8,6 @@ pub(crate) enum ServerKind {
     TsGo,
 }
 
-/// An executable to start, and its arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ServerCommand {
     pub program: PathBuf,

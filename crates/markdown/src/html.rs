@@ -50,7 +50,6 @@ impl Tag<'_> {
     }
 }
 
-/// The tags and text of `html`, without its comments.
 pub(crate) fn parts(html: &str) -> Vec<Part<'_>> {
     let mut parts = Vec::new();
     let mut text = String::new();
@@ -78,7 +77,6 @@ pub(crate) fn parts(html: &str) -> Vec<Part<'_>> {
     parts
 }
 
-/// The tag `html` starts with, and what's after it.
 fn tag(html: &str) -> Option<(Tag<'_>, &str)> {
     let inside = html.strip_prefix('<')?;
     let (closes, inside) = match inside.strip_prefix('/') {

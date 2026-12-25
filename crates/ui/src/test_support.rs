@@ -80,7 +80,6 @@ pub(crate) const fn px(pixels: f32) -> Pixels {
     gpui::px(pixels)
 }
 
-/// Moves the pointer to `position` and clicks there.
 pub(crate) fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
     cx.simulate_mouse_move(position, None, Modifiers::none());
     cx.simulate_click(position, Modifiers::none());

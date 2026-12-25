@@ -16,7 +16,6 @@ fn harbor() -> Changes {
     .unwrap()
 }
 
-/// Mid-merge, the commands Git would refuse aren't listed.
 #[gpui::test]
 fn mid_merge_only_what_git_allows_is_listed(cx: &mut TestAppContext) {
     crate::test_support::init(cx);

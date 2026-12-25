@@ -38,7 +38,6 @@ fn window(
     window_on(Some(TARKKA), setup, window, cx)
 }
 
-/// [`window`] on `project`, or on the landing screen.
 fn window_on(
     project: Option<ProjectId>,
     setup: fn(&mut SettingsView, &mut Context<SettingsView>),
@@ -86,7 +85,6 @@ fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
 fn untouched(_: &mut SettingsView, _: &mut Context<SettingsView>) {}
 
 impl SettingsView {
-    /// Types `query` while reading `category`.
     fn search_in(&mut self, category: usize, query: &str, cx: &mut Context<Self>) {
         self.current = Spot { category, page: 0 };
         self.search

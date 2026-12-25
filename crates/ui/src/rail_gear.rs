@@ -1,20 +1,18 @@
-//! The gear at the foot of every view's rail, which opens Settings, closes it, or opens it in a
-//! new window.
+//! The gear at the foot of every view's rail, which opens and closes Settings.
 
 use components::{IconName, RailButton};
 use gpui::{AnyElement, Context, EventEmitter, div, prelude::*};
 
 use crate::view_callback_with;
 
-/// The gear was clicked. The window opens Settings, or closes it when it's open. With Ctrl (Cmd
-/// on macOS) held, it opens Settings in a new window instead.
+/// The window opens Settings, or closes it when it's open. With Ctrl (Cmd on macOS) held, it opens
+/// Settings in a new window instead.
 pub(crate) struct GearClicked {
     pub new_window: bool,
 }
 
-/// The gear for the rail of the view behind `cx`. `open` fills it, as Settings does to show
-/// where you are, and `named` puts its name beside it. The view keeps whether it's hovered, and
-/// `set_hovered` stores it.
+/// `open` fills the gear, as Settings does to show where you are, and `named` puts its name beside
+/// it. The view keeps whether it's hovered, and `set_hovered` stores it.
 pub(crate) fn rail_gear<V: EventEmitter<GearClicked>>(
     open: bool,
     named: bool,

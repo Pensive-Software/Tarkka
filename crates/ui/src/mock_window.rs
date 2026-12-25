@@ -8,9 +8,8 @@ use theme::ActiveTheme;
 
 use crate::{project::Panel, root::Tarkka};
 
-/// Tarkka on the sample projects with `project` open on its Changes panel, after declaring every
-/// view's settings as the app does, so the palette and Settings list the same settings in a mock
-/// as in the app.
+/// Opens `project` on its Changes panel. Declares every view's settings as the app does, so the
+/// palette and Settings list the same settings in a mock as in the app.
 pub(crate) fn tarkka(
     project: Option<ProjectId>,
     window: &mut Window,
@@ -19,7 +18,6 @@ pub(crate) fn tarkka(
     tarkka_on(fixtures::projects(cx), project, window, cx)
 }
 
-/// [`tarkka`] on `projects`, a variation on the samples.
 pub(crate) fn tarkka_on(
     projects: Projects,
     project: Option<ProjectId>,
@@ -30,7 +28,7 @@ pub(crate) fn tarkka_on(
     on_changes(opened_with(projects, project, window, cx), cx)
 }
 
-/// [`tarkka`] with no repository trusted yet.
+/// Trusts no repository yet.
 pub(crate) fn untrusted(
     project: Option<ProjectId>,
     window: &mut Window,
@@ -45,7 +43,7 @@ pub(crate) fn untrusted(
     tarkka
 }
 
-/// [`tarkka_on`] with `project` on the panel the app opens it on.
+/// Opens `project` on the panel the app opens it on.
 pub(crate) fn opened_on(
     projects: Projects,
     project: Option<ProjectId>,
@@ -70,14 +68,14 @@ fn opened_with(
     cx.new(|cx| Tarkka::new(projects, project, window, cx))
 }
 
-/// Declares every view's settings as the app does, with the branches of `projects` to pick from.
+/// The settings offer the branches of `projects` to pick from.
 pub(crate) fn declare_settings(projects: &Entity<Projects>, cx: &mut App) {
     crate::declare_settings(cx);
     crate::languages::declare_settings(&fixtures::FakeLanguageServers.providers(), cx);
     crate::project::base_branch::list_branches_unless_listed(projects.clone(), cx);
 }
 
-/// Draws one part of a window by itself, in the font and on the background a window gives it.
+/// Gives the part the font and the background a window gives it.
 pub(crate) fn alone(draw: impl Fn(&App) -> AnyElement + 'static, cx: &mut App) -> AnyView {
     cx.new(|_| Alone(draw)).into()
 }
@@ -103,7 +101,7 @@ fn on_changes(tarkka: Entity<Tarkka>, cx: &mut App) -> Entity<Tarkka> {
     tarkka
 }
 
-/// A mock of a whole window, at 1920 × 1080, that the matrix also renders at other sizes.
+/// Renders at 1920 × 1080, and the matrix renders it at other sizes too.
 pub(crate) fn mock(
     subject: &'static str,
     name: &'static str,
@@ -112,8 +110,8 @@ pub(crate) fn mock(
     fixed(subject, name, build).in_matrix()
 }
 
-/// A mock of a whole window that the matrix leaves out, because it sets its own density or zoom
-/// or isn't a screen people use.
+/// The matrix leaves this mock out, because it sets its own density or zoom or isn't a screen
+/// people use.
 pub(crate) fn fixed(
     subject: &'static str,
     name: &'static str,

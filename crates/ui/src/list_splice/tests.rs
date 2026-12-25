@@ -1,6 +1,5 @@
 use super::*;
 
-/// Applies `runs` to `old` with `new`'s rows, as the list would.
 fn apply(old: &[char], new: &[char], runs: &[(Range<usize>, usize)]) -> Vec<char> {
     let mut result = Vec::new();
     let (mut at_old, mut at_new) = (0, 0);

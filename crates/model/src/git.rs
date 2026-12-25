@@ -61,9 +61,9 @@ pub trait GitBackend: Send + Sync + Debug {
     /// or the rebase that left it has gone on.
     fn reopen_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
-    /// Puts the file at `path` back as the merge left it, on disk and conflicted, whatever became
-    /// of it since. The names its markers give the sides can differ. Fails as
-    /// [`Self::reopen_conflict`] does.
+    /// Puts the file at `path` back as Git left it, on disk and conflicted, whatever became of it
+    /// since. The names its markers give the sides can differ. Fails as [`Self::reopen_conflict`]
+    /// does.
     fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
     /// Settles the conflict of the file at `path` by taking all of it from `side`, over what's on

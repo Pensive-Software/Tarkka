@@ -47,7 +47,7 @@ actions!(settings_view, [Dismiss, FocusSearch]);
 const CONTEXT: &str = "SettingsView";
 /// A page or a setting becomes current once its top crosses this far below the top of the page.
 const TRACKING_LINE: Dp = dp(60.);
-/// Rows stop here, so a control stays near its name on a wide window. PEN-40 revisits it.
+/// Rows stop here, so a control stays near its name on a wide window.
 const READING_WIDTH: Dp = dp(680.);
 /// How long a click takes to glide to its heading.
 const CLICK_GLIDE: Duration = Duration::from_millis(200);
@@ -167,7 +167,6 @@ pub(crate) struct SettingsView {
     /// The menu of the setting dropdown that's open, by the setting's key.
     menus: Popover<&'static str>,
     scroll: SmoothScroll,
-    /// The list of pages or search results beside the page.
     list_scroll: SmoothScroll,
     /// The scroll's children as of the last render, which the scroll's bounds describe.
     anchors: Vec<Anchor>,
@@ -191,11 +190,9 @@ pub(crate) struct SettingsView {
     /// Where each setting of the current category starts as last painted, unscrolled, by its
     /// page and its place on it.
     setting_tops: Rc<RefCell<HashMap<(Spot, usize), Pixels>>>,
-    /// The next card docking or leaving, until it's done.
     docking: Option<Task<()>>,
     /// Counts the next card's moves, so each one's slide starts over.
     dock_moves: usize,
-    /// What to show as soon as the scroll has laid every page out again.
     pending: Option<Pending>,
     /// The category being read, and the scroll position, when a search started.
     search_from: Option<(usize, Point<Pixels>)>,
@@ -219,7 +216,8 @@ impl EventEmitter<SettingsEvent> for SettingsView {}
 impl EventEmitter<GearClicked> for SettingsView {}
 
 impl SettingsView {
-    /// Everyone's settings, which can switch to the window's `project`'s, one of `projects`.
+    /// Shows everyone's settings. The view can switch to those of `project`, the window's, which is
+    /// one of `projects`.
     pub fn new(
         project: Option<(usize, SharedString)>,
         projects: Entity<Projects>,
@@ -315,7 +313,6 @@ impl SettingsView {
         }
     }
 
-    /// The table of `kind`'s run configurations, when there's a project.
     #[cfg(any(test, feature = "mocks"))]
     pub(crate) fn run_configs_view(&self, kind: RunKind) -> Option<Entity<RunConfigsView>> {
         let (_, view) = self.run_configs.iter().find(|(known, _)| *known == kind)?;
@@ -328,12 +325,10 @@ impl SettingsView {
         (scope == Scope::Project(*id)).then(|| name.clone())
     }
 
-    /// What the view lists, switched as it is.
     fn outline(&self, cx: &App) -> Vec<Category> {
         self.outline_in(self.scope, cx)
     }
 
-    /// What the view lists, switched to `scope`.
     fn outline_in(&self, scope: Scope, cx: &App) -> Vec<Category> {
         outline(scope, self.project.as_ref().map(|(id, _)| *id), cx)
     }
@@ -488,7 +483,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Scrolls so `spot`'s page is at the top.
     fn scroll_to_page(
         &mut self,
         spot: Spot,
@@ -600,7 +594,6 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Clears the search and shows `spot`, or `setting` on it, in its category.
     fn show_after_search(&mut self, spot: Spot, setting: Option<usize>, cx: &mut Context<Self>) {
         self.search_from = None;
         self.search.update(cx, |input, cx| input.set_text("", cx));

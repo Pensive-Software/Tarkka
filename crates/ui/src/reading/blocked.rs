@@ -1,4 +1,4 @@
-//! What stands in for the lines of a file that can't be read yet: why not, and the way past it.
+//! What stands in for the lines of a file that can't be read yet.
 
 use components::{Button, ButtonStyle, DiffRow, FadeText, IconName, LineKind, Tone};
 use gpui::{AnyElement, Context, Window, div, prelude::*};
@@ -10,15 +10,14 @@ use crate::view_callback;
 /// Under this much of the page, its button goes on a line of its own.
 pub(super) const ONE_LINE: Dp = dp(370.);
 
-/// How tall it is, with room around its button.
+/// Leaves room around its button.
 pub(super) fn height(density: &Density, two_lines: bool) -> Dp {
     let lines = if two_lines { 2. } else { 1. };
     density.row_height * lines + dp(24.)
 }
 
 impl ReadingView {
-    /// The row under `file`'s title, which is `why` it has no lines, or `None` when nothing
-    /// blocks it.
+    /// `why` says why `file` has no lines. `None` when nothing blocks it.
     pub(super) fn blocked_row(
         &self,
         file: usize,

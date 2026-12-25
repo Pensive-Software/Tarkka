@@ -17,7 +17,6 @@ use super::{
     wrap::{WrapIndent, WrappedLine, row_count, stops},
 };
 
-/// How wide a selected line ending shows.
 const NEWLINE_WIDTH: Dp = dp(6.);
 /// How close to the edge the cursor may get before the text scrolls sideways.
 const SCROLL_MARGIN: Dp = dp(24.);
@@ -31,37 +30,36 @@ pub(super) struct LineLayout {
 }
 
 impl LineLayout {
-    /// The row under `y`, a window position, or the nearest one.
+    /// `y` is a window position. Takes the nearest row when none is under it.
     fn row_at(&self, y: Pixels) -> usize {
         let row = ((y - self.bounds.top()) / self.line_height).max(0.) as usize;
         row.min(self.wrapped.rows.count() - 1)
     }
 
-    /// The text offset closest to `position`, a window position.
+    /// `position` is a window position.
     pub fn offset_at(&self, position: Point<Pixels>, scroll_x: Pixels) -> usize {
         let x = position.x - self.bounds.left() + scroll_x;
         self.wrapped.offset_at(self.row_at(position.y), x)
     }
 
-    /// The document offset of the source character under `position`, a window position. `None`
-    /// past the end of the text or over anchored text, such as an inlay hint.
+    /// `position` is a window position. `None` past the end of the text or over anchored text, such
+    /// as an inlay hint.
     pub fn source_under(&self, position: Point<Pixels>, scroll_x: Pixels) -> Option<usize> {
         let x = position.x - self.bounds.left() + scroll_x;
         self.wrapped.source_under(self.row_at(position.y), x)
     }
 
-    /// Which of the line's rows a document offset is drawn on.
     pub fn row_of(&self, offset: usize) -> usize {
         self.wrapped.position(offset).0
     }
 
-    /// What the line shows, with its anchored text.
+    /// Includes its anchored text.
     #[cfg(test)]
     pub fn text(&self) -> &str {
         &self.wrapped.display.text
     }
 
-    /// The window position of the top of a document offset, clamped to this line.
+    /// A window position. `offset` is clamped to this line.
     pub fn position_of(&self, offset: usize, scroll_x: Pixels) -> Point<Pixels> {
         let (row, x) = self.wrapped.position(offset);
         point(
@@ -70,7 +68,7 @@ impl LineLayout {
         )
     }
 
-    /// How tall one of its rows is.
+    /// The height of one of its rows.
     pub fn line_height(&self) -> Pixels {
         self.line_height
     }
@@ -100,7 +98,6 @@ pub(super) fn shape(display: &DisplayLine, style: &TextStyle, window: &Window) -
     shaped
 }
 
-/// How wide a space is in `style`.
 fn space_width(style: &TextStyle, window: &Window) -> Pixels {
     let text_system = window.text_system();
     let font = text_system.resolve_font(&style.font());
@@ -110,8 +107,7 @@ fn space_width(style: &TextStyle, window: &Window) -> Pixels {
         .map_or(Pixels::ZERO, |advance| advance.width)
 }
 
-/// `display` shaped in `style` and laid out on rows, as a line element draws it, `width` wide with
-/// `wrap`.
+/// Lays the line out as a line element draws it.
 pub(super) fn wrapped_line(
     display: Rc<DisplayLine>,
     wrap: Option<(WrapIndent, Pixels)>,
@@ -140,7 +136,7 @@ pub(super) struct LineInteraction {
     pub selection: Option<(Range<usize>, bool)>,
     /// Where the cursor is on this line, while the editor has focus.
     pub cursor: Option<usize>,
-    /// Whether to scroll sideways so the cursor shows.
+    /// Set to scroll sideways so the cursor shows.
     pub autoscroll: Option<WeakEntity<Editor>>,
     pub layouts: Layouts,
 }
@@ -329,8 +325,7 @@ impl Element for LineElement {
 }
 
 impl LineElement {
-    /// Moves the text sideways when the cursor at `cursor_x` is outside `bounds`, from the next
-    /// frame, since a change made while painting doesn't draw another.
+    /// Scrolls from the next frame, since a change made while painting doesn't draw another.
     fn scroll_to_show(
         &self,
         editor: &WeakEntity<Editor>,

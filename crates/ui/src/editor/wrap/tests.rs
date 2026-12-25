@@ -2,7 +2,7 @@ use crate::test_support::px;
 
 use super::*;
 
-/// A stop for every byte of `text`, as a font where each is 10 wide draws it.
+/// Draws `text` in a font where each byte is 10 wide.
 fn mono(text: &str) -> Vec<(usize, Pixels)> {
     (0..=text.len())
         .map(|index| (index, px(index as f32 * 10.)))

@@ -136,7 +136,6 @@ impl CommentCard {
         natural_width(line, window, cx) <= self.inside(window) - padding
     }
 
-    /// How wide the card is inside its border.
     fn inside(&self, window: &Window) -> Pixels {
         width_inside(self.width, window)
     }

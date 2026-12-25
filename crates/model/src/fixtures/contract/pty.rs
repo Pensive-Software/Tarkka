@@ -17,7 +17,6 @@ pub struct Sample<'a> {
     pub size: Option<&'a str>,
 }
 
-/// A check of the PTY contract, run on a backend and its sample.
 pub type Check = fn(&dyn PtyBackend, &Sample);
 
 /// Writes the module `$module` with a test for each check of the PTY contract. `$set_up` is given

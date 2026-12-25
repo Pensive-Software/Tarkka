@@ -1,5 +1,4 @@
-//! Every comment on the page: the threads others started and the ones you haven't sent, where
-//! each is, and whether it goes in what's sent or copied.
+//! Every comment on the page: the threads others started and the ones you haven't sent.
 
 use std::{collections::BTreeSet, rc::Rc};
 
@@ -26,7 +25,7 @@ pub(super) struct Comment {
     /// The file it's on, by its place in the list, if it's one of those being read.
     pub file: Option<usize>,
     pub thread: ReviewThread,
-    /// The text of each of the thread's comments.
+    /// One for each of the thread's comments.
     pub written: Vec<Written>,
     pub coloring: Option<Coloring>,
     /// The parts of each that were opened or closed.
@@ -46,7 +45,7 @@ pub(super) struct Code {
     pub diff: String,
 }
 
-/// The work that colors a comment's code, which ends when it's dropped.
+/// Dropping it ends the work that colors a comment's code.
 pub(super) struct Coloring {
     /// The lines its suggestions were compared with.
     pub replaced: Option<Replaced>,
@@ -54,7 +53,7 @@ pub(super) struct Coloring {
 }
 
 impl Comment {
-    /// The first and last lines it's on, unless the code has changed since.
+    /// `None` once the code has changed since.
     pub fn lines(&self) -> Option<(DiffLine, DiffLine)> {
         match self.thread.place {
             ReviewPlace::Lines { first, last } => Some((first, last)),
@@ -62,8 +61,8 @@ impl Comment {
         }
     }
 
-    /// Goes where its file went, and its lines there. Once any of them changed, it's on old code. One
-    /// that's sent stays where the forge has it.
+    /// Goes where its file went, and its lines there. Once any of them changed, it's on old code.
+    /// One that's sent stays where the forge has it.
     pub fn follow(&mut self, followed: &Followed, files: &mut [PageFile], cx: &App) {
         let Some(file) = self.file else {
             return;
@@ -92,7 +91,7 @@ impl Comment {
         code.lines = lines;
     }
 
-    /// Leaves its lines, which changed or went, for the code as it was.
+    /// Its lines changed or went, so it keeps the code as it was.
     pub fn outdate(&mut self) {
         if let Some(code) = self.code.take() {
             self.thread.place = ReviewPlace::Outdated(code.diff);
@@ -109,7 +108,6 @@ impl Comment {
         })
     }
 
-    /// Opens or closes a part of the comment at `index` of the thread's.
     pub fn turn(&mut self, turned: (usize, Part)) {
         if !self.turned.remove(&turned) {
             self.turned.insert(turned);
@@ -122,7 +120,6 @@ impl Comment {
         }
     }
 
-    /// All that's said in it, for changing it.
     pub fn text(&self) -> String {
         let texts: Vec<_> = (self.thread.comments.iter())
             .map(|comment| comment.text.as_str())
@@ -130,7 +127,6 @@ impl Comment {
         texts.join("\n")
     }
 
-    /// Whether `person` said any of it.
     pub fn is_by(&self, person: &str) -> bool {
         let mut comments = self.thread.comments.iter();
         comments.any(|comment| comment.author == person)
@@ -141,9 +137,9 @@ impl Comment {
 pub(super) struct Comments {
     /// By id.
     all: Vec<Comment>,
-    /// The same, in the order the page has them.
+    /// In the order the page has them.
     order: Vec<CommentId>,
-    /// Those to compare with the lines they're on and color, as they're new or those changed.
+    /// New comments, and those whose lines changed, to compare with the lines they're on and color.
     uncolored: Vec<CommentId>,
     next: CommentId,
 }
@@ -167,13 +163,13 @@ impl Comments {
             .ok()
     }
 
-    /// Adds a thread others started, which goes in a copy unless it's resolved.
+    /// A copy includes the thread unless it's resolved.
     pub fn add_thread(&mut self, file: Option<usize>, thread: ReviewThread) {
         let included = !thread.resolved;
         self.add(file, thread, false, included);
     }
 
-    /// Adds `text` on `lines` of `file`, not sent yet.
+    /// The comment isn't sent yet.
     pub fn write(
         &mut self,
         file: usize,
@@ -223,12 +219,12 @@ impl Comments {
         id
     }
 
-    /// The comments to color, which then count as colored.
+    /// The comments count as colored from then on.
     pub fn take_uncolored(&mut self) -> Vec<CommentId> {
         std::mem::take(&mut self.uncolored)
     }
 
-    /// Has the comments on `file` compared with its lines again, once those changed or arrived.
+    /// Call it once the lines of `file` changed or arrived.
     pub fn color_again(&mut self, file: usize) {
         let on_file = self.all.iter().filter(|comment| comment.file == Some(file));
         self.uncolored.extend(on_file.map(|comment| comment.id));
@@ -238,7 +234,6 @@ impl Comments {
         Some(self.all.remove(self.place(id)?))
     }
 
-    /// Puts back a comment that was removed.
     pub fn restore(&mut self, mut comment: Comment) {
         // Its lines may have changed since, or it was removed before it had its colors.
         comment.coloring = None;
@@ -247,7 +242,7 @@ impl Comments {
         self.all.insert(at, comment);
     }
 
-    /// Works out the order of the comments among `lines`, once either has changed.
+    /// Call it once the comments or the lines have changed.
     pub fn put_in_order(&mut self, lines: &Lines) {
         let mut comments: Vec<_> = self.all.iter().collect();
         comments.sort_by_cached_key(|comment| {
@@ -265,12 +260,12 @@ impl Comments {
         self.order.iter().filter_map(|&id| self.get(id))
     }
 
-    /// Those not sent, in the order the page has them.
+    /// In the order the page has them.
     pub fn unsent(&self) -> impl Iterator<Item = &Comment> {
         self.in_order().filter(|comment| comment.unsent)
     }
 
-    /// Those on the forge that aren't resolved, in the order the page has them.
+    /// In the order the page has them. Leaves out the ones that aren't sent.
     pub fn unresolved(&self) -> impl Iterator<Item = &Comment> {
         self.in_order()
             .filter(|comment| !comment.unsent && !comment.thread.resolved)
@@ -280,13 +275,13 @@ impl Comments {
         self.in_order().filter(|comment| comment.thread.resolved)
     }
 
-    /// How many on `file` are waiting for something: to be resolved, or to be sent.
+    /// Counts those waiting to be resolved or sent.
     pub fn waiting_on(&self, file: usize) -> usize {
         let on_file = |comment: &&Comment| comment.file == Some(file) && !comment.thread.resolved;
         self.all.iter().filter(on_file).count()
     }
 
-    /// The rows the page shows them in. Resolved ones are only in the list.
+    /// Leaves out resolved ones, which are only in the list.
     pub fn rows(&self) -> impl Iterator<Item = Under> {
         self.all.iter().filter_map(|comment| {
             let (file, (_, line)) = comment.file.zip(comment.lines())?;

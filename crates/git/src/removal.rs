@@ -94,7 +94,6 @@ pub(crate) fn commits_only_at(cli: &Runner<'_>, head: &str) -> Result<usize> {
     Ok(String::from_utf8_lossy(&count).trim().parse()?)
 }
 
-/// How many commits `branch` has that none of `references` has.
 fn commits_lacked(cli: &Runner<'_>, branch: &str, references: &[String]) -> Result<usize> {
     let branch = format!("refs/heads/{branch}");
     let excluded = references.iter().map(|reference| format!("^{reference}"));

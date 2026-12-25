@@ -10,7 +10,7 @@ use model::Rope;
 use super::{Editor, conflicts::Conflicts};
 use crate::text_editing::{Selection, movement};
 
-/// The line break `line` of `text` ends with, or would.
+/// A plain line break for a last line that ends without one.
 pub(super) fn line_ending(text: &Rope, line: usize) -> &'static str {
     match text.line(line).to_string().ends_with("\r\n") {
         true => "\r\n",
@@ -27,7 +27,6 @@ impl Conflicts {
             .position(|it| it.blank && it.lines.start == line)
     }
 
-    /// The conflict whose result `line` shows in.
     pub(super) fn result_with(&self, line: usize) -> Option<usize> {
         let framed = self.framed();
         let result = framed.iter().position(|it| it.result.contains(&line));
@@ -36,14 +35,13 @@ impl Conflicts {
 }
 
 impl Editor {
-    /// Whether any conflict that shows has text of the user's own in its result.
     pub fn has_own_text(&self) -> bool {
         let mut framed = self.conflicts.framed().iter();
         framed.any(|framed| framed.own_lines() > 0)
     }
 
-    /// Line `line` of `text` without its line ending, and the byte it starts at, as it shows. The
-    /// one an empty result shows to type on is a conflict's marker line in the text.
+    /// Leaves out the line ending, and returns the byte the line starts at too. The line an empty
+    /// result shows to type on is a conflict's marker line in the text.
     pub(super) fn shown_line(&self, text: &Rope, line: usize) -> (usize, String) {
         match self.conflicts.blank_on(line) {
             Some(_) => (text.line_to_byte(line), String::new()),
@@ -51,7 +49,7 @@ impl Editor {
         }
     }
 
-    /// Whether the cursor sits on the line an empty result shows to type on.
+    /// True on the line an empty result shows to type on.
     pub(super) fn on_blank(&self, cx: &App) -> bool {
         self.text(cx).is_some_and(|text| {
             let line = text.byte_to_line(self.selection.cursor());
@@ -59,8 +57,8 @@ impl Editor {
         })
     }
 
-    /// Where the cursor goes for `offset`. From an empty result's line, anywhere further along the
-    /// marker line it stands in for is past the conflict.
+    /// From an empty result's line, anywhere further along the marker line it stands in for is past
+    /// the conflict.
     pub(super) fn past_blank(&self, offset: usize, cx: &App) -> usize {
         let Some(text) = self.text(cx).filter(|_| self.on_blank(cx)) else {
             return offset;
@@ -73,15 +71,15 @@ impl Editor {
         }
     }
 
-    /// Marks the conflict whose result the cursor is in, where one is marked.
+    /// Does nothing when no conflict is marked.
     pub(super) fn mark_typed_in(&mut self, cx: &App) {
         let line = (self.text(cx)).map(|text| text.byte_to_line(self.selection.cursor()));
         let conflict = line.and_then(|line| self.conflicts.result_with(line));
         self.mark_conflict(conflict);
     }
 
-    /// Replaces the bytes in `range` with `text` where that starts or ends the user's own text over
-    /// a conflict, keeping that on whole lines. False for any other edit.
+    /// Handles an edit that starts or ends the user's own text over a conflict, and keeps that text
+    /// on whole lines. False for any other edit.
     pub(super) fn edit_own_text(
         &mut self,
         range: &Range<usize>,
@@ -110,7 +108,7 @@ impl Editor {
         empties
     }
 
-    /// Replaces `range`, which ends at the empty line of the `conflict`th that shows.
+    /// `range` ends at the empty line of the `conflict`th that shows.
     fn edit_at_blank(
         &mut self,
         conflict: usize,

@@ -5,7 +5,6 @@ use super::*;
 
 const ONE: &str = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n";
 
-/// The conflicts in `text`, before any has an answer.
 pub(crate) fn found(text: &str) -> (Conflicts, Rope) {
     let text = Rope::from_str(text);
     let mut conflicts = Conflicts::default();
@@ -14,7 +13,6 @@ pub(crate) fn found(text: &str) -> (Conflicts, Rope) {
     (conflicts, text)
 }
 
-/// Replaces `old` with `with`, as the document does, and tells `conflicts`.
 fn edit(conflicts: &mut Conflicts, text: &mut Rope, old: Range<usize>, with: &str) {
     text.remove(text.byte_to_char(old.start)..text.byte_to_char(old.end));
     text.insert(text.byte_to_char(old.start), with);
@@ -23,7 +21,6 @@ fn edit(conflicts: &mut Conflicts, text: &mut Rope, old: Range<usize>, with: &st
     conflicts.find(Some(text), Shown::Sides);
 }
 
-/// Gives a side of the `conflict`th that shows its `answer`, with the edit that takes.
 fn give(
     conflicts: &mut Conflicts,
     text: &mut Rope,
@@ -36,7 +33,6 @@ fn give(
     assert_eq!(conflicts.answer(conflict, side), answer);
 }
 
-/// Gives the `conflict`th's sides `answers` in that order, which settles it.
 pub(crate) fn settle(
     conflicts: &mut Conflicts,
     text: &mut Rope,
@@ -119,7 +115,6 @@ fn taking_an_answer_back_brings_the_conflict_back_as_it_was() {
     assert_eq!(conflicts.answer(0, Theirs), Some(Dismissed));
 }
 
-/// Types `own` on a line over the `conflict`th that shows, as its result takes text.
 pub(crate) fn type_over(
     conflicts: &mut Conflicts,
     text: &mut Rope,

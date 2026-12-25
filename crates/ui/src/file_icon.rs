@@ -6,7 +6,6 @@ use components::FileIcon;
 use gpui::{App, Entity};
 use model::Projects;
 
-/// The icon of the file at `path` in a worktree.
 pub(crate) fn file_icon(path: &Path, projects: &Entity<Projects>, cx: &App) -> FileIcon {
     let language = projects.read(cx).language(path);
     let path = path.to_string_lossy();

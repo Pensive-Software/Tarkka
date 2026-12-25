@@ -28,7 +28,6 @@ impl Retry {
         matches!(self, Retry::Asked { .. } | Retry::Slow)
     }
 
-    /// `button`, showing how it goes.
     pub fn shown_on(&self, button: Button) -> Button {
         button
             .disabled(self.is_running())
@@ -41,7 +40,6 @@ impl Retry {
 }
 
 impl ReadingView {
-    /// Asks for the files to be read again.
     pub(super) fn try_again(&mut self, cx: &mut Context<Self>) {
         let slow = self.retry_after(SLOW, Retry::Slow, cx);
         self.retry = Retry::Asked { _slow: slow };
@@ -49,7 +47,7 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Ends a try, now that the files were read and some of them `failed` or none did.
+    /// Ends a try once the files were read. `failed` is whether some still couldn't be.
     pub(super) fn tried_again(&mut self, failed: bool, cx: &mut Context<Self>) {
         if !self.retry.is_running() {
             return;

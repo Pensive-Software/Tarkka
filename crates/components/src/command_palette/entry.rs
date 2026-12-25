@@ -57,7 +57,6 @@ impl TrailingText {
     }
 }
 
-/// How long a leaving row takes to fold shut.
 const FOLD: Duration = Duration::from_millis(220);
 /// How long a leaving row's content takes to fade.
 const FADE: Duration = Duration::from_millis(160);

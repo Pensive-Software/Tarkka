@@ -32,7 +32,6 @@ pub(super) struct ShownProject {
     /// The run configuration picked for the Run button, by kind and name, so it stays picked as
     /// others come and go. None until one is picked.
     pub(super) run_choice: Option<(RunKind, String)>,
-    /// Hearing the view's gear and its wish for trust.
     _subscriptions: [Subscription; 2],
 }
 

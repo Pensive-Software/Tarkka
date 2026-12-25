@@ -321,7 +321,6 @@ impl ReadingView {
         }
     }
 
-    /// The rows of the lines the comment being written is on.
     pub(super) fn written_rows(&self) -> Option<RangeInclusive<usize>> {
         self.pick_rows(self.writing.as_ref()?.pick)
     }

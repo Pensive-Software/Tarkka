@@ -21,7 +21,6 @@ pub(super) enum Made {
 }
 
 impl Made {
-    /// What the activity says when Git refused.
     fn failed(self) -> &'static str {
         match self {
             Made::Clone => "Couldn't clone",
@@ -29,7 +28,6 @@ impl Made {
         }
     }
 
-    /// The folder picker's button.
     fn prompt(self) -> &'static str {
         match self {
             Made::Clone => "Clone Here",

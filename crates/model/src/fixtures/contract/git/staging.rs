@@ -7,7 +7,6 @@ use Trust::Trusted;
 
 use super::support::{assert_staged, changes, paths};
 
-/// Staging all of the files, none of them, then one, shows that way when the changes are read.
 pub(super) fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &Path) {
     let set_staged = |files: &[FileChange], staged| {
         let paths = paths(files, staged);

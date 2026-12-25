@@ -11,7 +11,6 @@ pub struct Text {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Span {
-    /// The bytes it covers.
     pub range: Range<usize>,
     pub style: Style,
     pub link: Option<Link>,
@@ -89,7 +88,6 @@ impl Text {
         all
     }
 
-    /// The same, without the space around it.
     pub(crate) fn trimmed(self) -> Self {
         let start = self.text.len() - self.text.trim_start().len();
         let end = start + self.text.trim().len();

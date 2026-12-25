@@ -20,7 +20,6 @@ pub(crate) struct ListedWorktree {
     pub checked_out: bool,
 }
 
-/// The main worktree, or the bare repository, comes first.
 pub(crate) fn worktrees(output: &[u8]) -> Vec<ListedWorktree> {
     let mut worktrees = Vec::new();
     for field in output.split(|&byte| byte == 0) {
@@ -57,7 +56,6 @@ pub(crate) const BRANCHES: &[&str] = &[
     "refs/heads",
 ];
 
-/// Reads `BRANCHES`: each local branch with its last commit, and how it compares with its upstream.
 pub(crate) fn branches(output: &[u8]) -> impl Iterator<Item = Branch> {
     output.split(|&byte| byte == b'\n').filter_map(|line| {
         let line = String::from_utf8_lossy(line);
@@ -116,7 +114,6 @@ pub(crate) const COMMIT_TITLES: &[&str] = &[
     "--end-of-options",
 ];
 
-/// Reads `COMMIT_TITLES`: each commit's title, by its SHA.
 pub(crate) fn commit_titles(output: &[u8]) -> HashMap<String, String> {
     let listed = String::from_utf8_lossy(output);
     let named = listed.lines().filter_map(|line| line.split_once('\0'));
@@ -125,7 +122,6 @@ pub(crate) fn commit_titles(output: &[u8]) -> HashMap<String, String> {
         .collect()
 }
 
-/// Reads `REMOTE_BRANCHES` and `COMMIT_TIMES`: a name and a Unix time on each line.
 pub(crate) fn named_times(output: &[u8]) -> impl Iterator<Item = (String, SystemTime)> {
     output.split(|&byte| byte == b'\n').filter_map(|line| {
         let separator = line.iter().position(|&byte| byte == 0)?;
@@ -151,7 +147,6 @@ pub(crate) const UNCOMMITTED: &[&str] = &[
     "--find-renames",
 ];
 
-/// Reads `UNCOMMITTED`: each changed file, with no line counts yet.
 pub(crate) fn uncommitted(output: &[u8]) -> Vec<FileChange> {
     let mut files: Vec<FileChange> = Vec::new();
     let mut fields = output.split(|&byte| byte == 0);
@@ -196,7 +191,6 @@ pub(crate) fn uncommitted(output: &[u8]) -> Vec<FileChange> {
     files
 }
 
-/// The staged and unstaged sides of a status's two letters.
 fn sides(letters: &[u8]) -> (Option<FileStatus>, Option<FileStatus>) {
     (status(letters[0]), status(letters[1]))
 }
@@ -241,7 +235,6 @@ fn nth_rest(entry: &[u8], n: usize) -> Option<&[u8]> {
 /// After `diff` or `diff-index`, and followed by what to compare with.
 pub(crate) const LINE_COUNTS: &[&str] = &["-M", "--numstat", "-z"];
 
-/// Reads `LINE_COUNTS`: lines added and removed, by each file's new path.
 pub(crate) fn line_counts(output: &[u8]) -> HashMap<PathBuf, (usize, usize)> {
     let mut counts = HashMap::new();
     let mut fields = output.split(|&byte| byte == 0);
@@ -303,15 +296,12 @@ pub(crate) const LOG: &[&str] = &[
 
 pub(crate) struct LoggedCommit {
     pub sha: String,
-    /// Whether it has more than one parent.
     pub merge: bool,
     pub title: String,
     pub description: Option<String>,
     pub files: Vec<FileChange>,
 }
 
-/// Reads `LOG`: each commit's fields, its files from `--raw`, then their counts from
-/// `--numstat`.
 pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
     output
         .split(|&byte| byte == RECORD)
@@ -341,7 +331,6 @@ pub(crate) fn log(output: &[u8]) -> Vec<LoggedCommit> {
         .collect()
 }
 
-/// One `--raw` entry.
 struct Raw<'a> {
     path: &'a [u8],
     renamed_from: Option<PathBuf>,
@@ -368,10 +357,8 @@ fn raw<'a>(field: &'a [u8], fields: &mut impl Iterator<Item = &'a [u8]>) -> Opti
     })
 }
 
-/// Followed by two commits, for [`differences`] between them.
 pub(crate) const DIFFERENCES: &[&str] = &["diff-tree", "-r", "-z", "-M", "--raw"];
 
-/// How one commit has a file that another has otherwise.
 pub(crate) struct Difference {
     pub path: PathBuf,
     pub renamed_from: Option<PathBuf>,
@@ -379,7 +366,6 @@ pub(crate) struct Difference {
     pub id: String,
 }
 
-/// Reads [`DIFFERENCES`].
 pub(crate) fn differences(output: &[u8]) -> Vec<Difference> {
     let mut fields = output.split(|&byte| byte == 0);
     let mut differences = Vec::new();
@@ -423,7 +409,6 @@ fn logged_files(entries: &[u8]) -> Vec<FileChange> {
 /// `--resolve-undo` for the settled ones.
 pub(crate) const CONFLICTS: &[&str] = &["--literal-pathspecs", "ls-files", "-z"];
 
-/// One side of a conflicted file, as the index keeps it.
 pub(crate) struct Conflicting {
     pub path: PathBuf,
     pub side: ConflictSide,

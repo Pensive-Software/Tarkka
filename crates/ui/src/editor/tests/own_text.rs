@@ -8,8 +8,8 @@ use crate::{
     test_support::secondary,
 };
 
-/// Three panes on the conflict screen, with the cursor on the empty line of the first conflict's
-/// result, and where that line starts.
+/// Puts the cursor on the empty line of the first conflict's result, and returns where that line
+/// starts.
 async fn on_empty_result(
     cx: &mut TestAppContext,
 ) -> (Entity<Editor>, usize, &mut VisualTestContext) {
