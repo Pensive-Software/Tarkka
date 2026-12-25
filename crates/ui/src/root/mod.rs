@@ -1051,6 +1051,7 @@ impl Render for Tarkka {
         // Settings and the theme follow this window's project.
         let scope = self.scope();
         scope.show_in(window, cx);
+        theme::begin_draw(cx);
         theme::install(scope, cx);
         window.set_rem_size(theme::rem_size(window, cx));
         self.keep_run_time(cx);
