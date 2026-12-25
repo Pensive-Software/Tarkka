@@ -20,7 +20,7 @@ use crate::{
     view_callback, view_callback_with,
 };
 
-actions!(run_configs, [SaveRunConfig, CloseRunConfig]);
+actions!(run_configs, [SaveRunConfig, CloseRunConfig, OtherField]);
 
 const CONTEXT: &str = "RunConfigRow";
 
@@ -28,6 +28,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         key_binding("enter", SaveRunConfig, Some(CONTEXT), cx),
         key_binding("escape", CloseRunConfig, Some(CONTEXT), cx),
+        // With two fields, the next one is also the one before.
+        key_binding("tab", OtherField, Some(CONTEXT), cx),
+        key_binding("shift-tab", OtherField, Some(CONTEXT), cx),
     ]);
 }
 
@@ -203,6 +206,18 @@ impl RunConfigsView {
     fn close(&mut self, _: &CloseRunConfig, _: &mut Window, cx: &mut Context<Self>) {
         self.open = None;
         cx.notify();
+    }
+
+    /// Moves between the open row's name and command.
+    fn other_field(&mut self, _: &OtherField, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else { return };
+        let (name, command) = (open.name.focus_handle(cx), open.command.focus_handle(cx));
+        let other = if name.is_focused(window) {
+            command
+        } else {
+            name
+        };
+        window.focus(&other, cx);
     }
 
     /// Saves what the open row holds, as the kind its For switch says, or says on it why it
@@ -564,6 +579,7 @@ impl Render for RunConfigsView {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::close))
+            .on_action(cx.listener(Self::other_field))
             .flex()
             .flex_col()
             .gap_2()
