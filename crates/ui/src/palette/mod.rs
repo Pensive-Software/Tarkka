@@ -27,7 +27,7 @@ use gpui::{
 };
 use model::{Checkout, Desktop, Finished, Loss, ProjectId, Projects, Severity};
 use serde::{Deserialize, Serialize};
-use settings::{AnySetting, ControlState, Scope, Settings};
+use settings::{AnySetting, ControlState, EditTarget, Scope, Settings};
 
 use crate::{
     editor::Editor,
@@ -404,6 +404,16 @@ impl PaletteView {
             .map_or(Scope::Everywhere, |(project, _)| Scope::Project(project.0))
     }
 
+    /// Shows the setting as this window's project reads it, and changes it where that value comes
+    /// from, so the change shows.
+    fn edit_target(&self, key: &str, cx: &App) -> EditTarget {
+        let shown = self.scope();
+        EditTarget {
+            shown,
+            edited: cx.global::<Settings>().owner(shown, key),
+        }
+    }
+
     fn results(&self, cx: &App) -> Results {
         let text = self.input.read(cx).text();
         let shown = self.scope();
@@ -732,7 +742,7 @@ impl PaletteView {
             Action::ClearKeyword => self.set_keyword(None, cx),
             Action::Step(key) => self.step_setting(key, 1, cx),
             Action::ShowSetting(key) => {
-                let scope = cx.global::<Settings>().owner(self.scope(), key);
+                let scope = self.edit_target(key, cx).edited;
                 cx.emit(PaletteEvent::OpenSettings {
                     at: Some(Place::Setting { key, scope }),
                 })
@@ -741,17 +751,15 @@ impl PaletteView {
         }
     }
 
-    /// Steps the setting where its value comes from in this window's project, so the change shows.
     fn step_setting(&mut self, key: &str, step: isize, cx: &mut Context<Self>) {
         let Some(setting) = find_setting(key, cx) else {
             return;
         };
-        let shown = self.scope();
-        let scope = cx.global::<Settings>().owner(shown, key);
-        if matches!(setting.state(shown, cx), ControlState::Folder { .. }) {
-            crate::setting_control::pick_folder(setting, scope, cx);
+        let target = self.edit_target(key, cx);
+        if matches!(setting.state(target.shown, cx), ControlState::Folder { .. }) {
+            crate::setting_control::pick_folder(setting, target.edited, cx);
         } else {
-            Settings::edit_in(scope, cx, |cx| setting.step(step, shown, cx));
+            setting.step(step, target, cx);
         }
         cx.notify();
     }
@@ -823,7 +831,6 @@ fn find_setting(key: &str, cx: &App) -> Option<&'static dyn AnySetting> {
     cx.try_global::<Settings>()?.find(key)
 }
 
-/// Reads the setting in the scope of this window's project.
 fn setting_control_for(
     palette: &PaletteView,
     key: &str,
@@ -831,10 +838,9 @@ fn setting_control_for(
     cx: &App,
 ) -> Option<AnyElement> {
     let setting = find_setting(key, cx)?;
-    let shown = palette.scope();
-    let scope = cx.global::<Settings>().owner(shown, key);
-    let state = setting.state(shown, cx);
-    Some(setting_control(setting, &state, shown, scope, menus))
+    let target = palette.edit_target(key, cx);
+    let state = setting.state(target.shown, cx);
+    Some(setting_control(setting, &state, target, menus))
 }
 
 impl PopoverHost<&'static str> for PaletteView {

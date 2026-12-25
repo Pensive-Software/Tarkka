@@ -37,7 +37,7 @@ impl FileLayout {
         let owner = cx
             .default_global::<Settings>()
             .owner(scope, FILE_LAYOUT.key);
-        Settings::edit_in(owner, cx, |cx| FILE_LAYOUT.set(self, cx));
+        FILE_LAYOUT.set_in(self, owner, cx);
     }
 
     pub fn icon(self) -> IconName {

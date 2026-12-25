@@ -26,7 +26,7 @@ fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContex
             let choices = choices(project, cx);
             let wanted = branch.map(SharedString::from);
             let index = choices.iter().position(|it| it.value == wanted).unwrap();
-            BASE_BRANCH.choose(index, project, cx);
+            BASE_BRANCH.choose(index, project.into(), cx);
         });
     };
     // Checked out in the root, so it has no base of its own.

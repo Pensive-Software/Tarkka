@@ -12,6 +12,25 @@ pub enum Scope {
     Project(usize),
 }
 
+/// Where a control's edits go. The palette changes a setting wherever its value comes from, which
+/// can be everyone's file while it shows a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditTarget {
+    /// Whose value and choices the control shows.
+    pub shown: Scope,
+    /// Whose file an edit changes.
+    pub edited: Scope,
+}
+
+impl From<Scope> for EditTarget {
+    fn from(scope: Scope) -> Self {
+        Self {
+            shown: scope,
+            edited: scope,
+        }
+    }
+}
+
 #[derive(Default)]
 struct WindowScopes(HashMap<WindowId, Scope>);
 

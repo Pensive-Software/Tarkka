@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, SharedString, UpdateGlobal, Window};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned, de::Error as _};
 
-use crate::{Scope, Settings};
+use crate::{EditTarget, Scope, Settings};
 
 /// A group of pages, such as Appearance, declared as a `static` in the crate that owns it.
 #[derive(Debug, PartialEq, Eq)]
@@ -225,7 +225,7 @@ impl<T> Choice<T> {
     }
 
     /// Makes the choice only make sense in `scope`, such as a project's own theme, so picking it
-    /// always sets it there, wherever edits go otherwise.
+    /// always sets it there, whatever the control's target.
     pub fn only_in(mut self, scope: Scope) -> Self {
         self.only_in = Some(scope);
         self
@@ -318,13 +318,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
         }
     }
 
-    /// Changes the value where edits go. Setting what it would fall back to removes the key, so
-    /// each file only holds changes. A value TOML can't hold, such as `None`, removes it too.
+    /// Changes everyone's value, as [`Setting::set_in`] does.
     pub fn set(&self, value: T, cx: &mut App) {
-        let scope = cx.default_global::<Settings>().editing();
+        self.set_in(value, Scope::Everywhere, cx);
+    }
+
+    /// Changes the value in `scope`'s file. Setting what it would fall back to removes the key, so
+    /// each file only holds changes. A value TOML can't hold, such as `None`, removes it too.
+    pub fn set_in(&self, value: T, scope: Scope, cx: &mut App) {
         let value = (value != self.underneath(scope, cx))
             .then(|| toml::Value::try_from(value).ok())
             .flatten();
+        cx.default_global::<Settings>();
         Settings::update_global(cx, |settings, _| settings.edit(scope, self.key, value));
     }
 
@@ -360,14 +365,14 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
         }
     }
 
-    /// Moves `step` choices over from the value where edits go, among the choices its control
-    /// shows in `scope`, around the ends when `wrap` is set. It passes over choices that only make
-    /// sense in another scope, so stepping never moves where the setting is set.
-    fn move_by(&self, step: isize, wrap: bool, scope: Scope, cx: &mut App) {
-        let editing = cx.default_global::<Settings>().editing();
-        let value = self.get_in(editing, cx);
-        let mut choices = self.choices(scope, cx);
-        choices.retain(|choice| choice.only_in.is_none_or(|scope| scope == editing));
+    /// Moves `step` choices over, around the ends when `wrap` is set. It passes over choices that
+    /// only make sense in another scope than the edited one, so stepping never moves where the
+    /// setting is set.
+    fn move_by(&self, step: isize, wrap: bool, target: EditTarget, cx: &mut App) {
+        let EditTarget { shown, edited } = target;
+        let value = self.get_in(edited, cx);
+        let mut choices = self.choices(shown, cx);
+        choices.retain(|choice| choice.only_in.is_none_or(|scope| scope == edited));
         if choices.is_empty() {
             return;
         }
@@ -377,7 +382,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
             Some(index) => (index as isize + step).clamp(0, last),
             None => 0,
         };
-        self.set(choices.swap_remove(index as usize).value, cx);
+        self.set_in(choices.swap_remove(index as usize).value, edited, cx);
     }
 }
 
@@ -403,24 +408,23 @@ pub trait AnySetting: Sync {
     fn name(&self) -> &'static str;
     fn description(&self) -> &'static str;
     fn state(&self, scope: Scope, cx: &App) -> ControlState;
-    /// Flips a toggle, or moves `step` of the choices its control shows in `scope` over, where
-    /// edits go. A stepper stops at either end, and the others wrap around.
-    fn step(&self, step: isize, scope: Scope, cx: &mut App);
+    /// Flips a toggle, or moves `step` of the choices its control shows over. A stepper stops at
+    /// either end, and the others wrap around.
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App);
     /// Like [`AnySetting::step`], but every control stops at the first and last choice.
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App);
-    /// Picks the choice at `index` of those its control shows in `scope`.
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App);
-    /// Sets a folder control to `folder`. Other controls ignore it.
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App);
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App);
+    /// Picks the choice at `index` of those its control shows.
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App);
+    /// Sets a folder control to `folder` in `scope`. Other controls ignore it.
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App);
     /// What the value falls back to in `scope`, as a label, when that scope's own file changes it.
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString>;
     /// The note of the choice the setting holds in `scope`, if it has one.
     fn note(&self, scope: Scope, cx: &App) -> Option<Note>;
-    /// Runs the action at `index` at the foot of a select's menu, as its control shows in `scope`.
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App);
-    /// Goes back to what the value falls back to where edits go, which removes the key from that
-    /// file.
-    fn reset(&self, cx: &mut App);
+    /// Runs the action at `index` at the foot of a select's menu.
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App);
+    /// Goes back to what the value falls back to in `scope`, which removes the key from its file.
+    fn reset(&self, scope: Scope, cx: &mut App);
     /// Whether `scope`'s file can give this setting `value`, and why not.
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String>;
     /// Whether the settings view and the palette list it in `scope`, which a setting that only
@@ -456,20 +460,20 @@ impl<S: AnySetting> AnySetting for ShownWhen<S> {
         self.setting.state(scope, cx)
     }
 
-    fn step(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.setting.step(step, scope, cx)
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.setting.step(step, target, cx)
     }
 
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.setting.step_clamped(step, scope, cx)
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.setting.step_clamped(step, target, cx)
     }
 
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App) {
-        self.setting.choose(index, scope, cx)
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App) {
+        self.setting.choose(index, target, cx)
     }
 
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App) {
-        self.setting.pick_folder(folder, cx)
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
+        self.setting.pick_folder(folder, scope, cx)
     }
 
     fn changed_from(&self, scope: Scope, cx: &App) -> Option<SharedString> {
@@ -480,12 +484,12 @@ impl<S: AnySetting> AnySetting for ShownWhen<S> {
         self.setting.note(scope, cx)
     }
 
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App) {
-        self.setting.run_action(index, scope, cx)
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App) {
+        self.setting.run_action(index, target, cx)
     }
 
-    fn reset(&self, cx: &mut App) {
-        self.setting.reset(cx)
+    fn reset(&self, scope: Scope, cx: &mut App) {
+        self.setting.reset(scope, cx)
     }
 
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String> {
@@ -544,28 +548,26 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
         }
     }
 
-    fn step(&self, step: isize, scope: Scope, cx: &mut App) {
+    fn step(&self, step: isize, target: EditTarget, cx: &mut App) {
         let wrap = !matches!(self.control, Control::Stepper(_));
-        self.move_by(step, wrap, scope, cx);
+        self.move_by(step, wrap, target, cx);
     }
 
-    fn step_clamped(&self, step: isize, scope: Scope, cx: &mut App) {
-        self.move_by(step, false, scope, cx);
+    fn step_clamped(&self, step: isize, target: EditTarget, cx: &mut App) {
+        self.move_by(step, false, target, cx);
     }
 
-    fn choose(&self, index: usize, scope: Scope, cx: &mut App) {
-        let Some(choice) = self.choices(scope, cx).into_iter().nth(index) else {
+    fn choose(&self, index: usize, target: EditTarget, cx: &mut App) {
+        let Some(choice) = self.choices(target.shown, cx).into_iter().nth(index) else {
             return;
         };
-        match choice.only_in {
-            Some(scope) => Settings::edit_in(scope, cx, |cx| self.set(choice.value, cx)),
-            None => self.set(choice.value, cx),
-        }
+        let scope = choice.only_in.unwrap_or(target.edited);
+        self.set_in(choice.value, scope, cx);
     }
 
-    fn pick_folder(&self, folder: PathBuf, cx: &mut App) {
+    fn pick_folder(&self, folder: PathBuf, scope: Scope, cx: &mut App) {
         if let Control::Folder { pick, .. } = self.control {
-            self.set(pick(folder), cx);
+            self.set_in(pick(folder), scope, cx);
         }
     }
 
@@ -586,19 +588,18 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> AnySetting for 
             .and_then(|choice| choice.note)
     }
 
-    fn run_action(&self, index: usize, scope: Scope, cx: &mut App) {
+    fn run_action(&self, index: usize, target: EditTarget, cx: &mut App) {
         let run = cx
             .try_global::<Settings>()
             .and_then(|settings| settings.actions(self.key).get(index))
             .map(|action| action.run.clone());
         if let Some(run) = run {
-            run(scope, cx);
+            run(target, cx);
         }
     }
 
-    fn reset(&self, cx: &mut App) {
-        let scope = cx.default_global::<Settings>().editing();
-        self.set(self.underneath(scope, cx), cx);
+    fn reset(&self, scope: Scope, cx: &mut App) {
+        self.set_in(self.underneath(scope, cx), scope, cx);
     }
 
     fn check(&self, value: &toml::Value, scope: Scope, cx: &App) -> Result<(), String> {

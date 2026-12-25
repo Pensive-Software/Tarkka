@@ -10,7 +10,7 @@ use gpui::{App, Global, SharedString, UpdateGlobal};
 use serde::{Serialize, de::DeserializeOwned};
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{AnySetting, Page, Scope, Scopes};
+use crate::{AnySetting, EditTarget, Page, Scope, Scopes};
 
 #[derive(Default)]
 pub struct Settings {
@@ -23,7 +23,6 @@ pub struct Settings {
     user: File,
     /// Each project's settings file, over the user's, by the project's id.
     projects: HashMap<usize, File>,
-    editing: Scope,
     /// Keyed by the setting's key.
     actions: HashMap<&'static str, Vec<SelectAction>>,
 }
@@ -42,11 +41,10 @@ pub struct SelectAction {
     pub icon: &'static str,
     /// Its label for the select as it shows in a scope.
     pub label: fn(Scope, &App) -> SharedString,
-    /// Runs it for the select as it shows in a scope.
     pub run: Rc<RunAction>,
 }
 
-type RunAction = dyn Fn(Scope, &mut App);
+type RunAction = dyn Fn(EditTarget, &mut App);
 
 /// What's wrong with a table's value, if anything.
 type CheckTable = fn(&toml::Value) -> Option<String>;
@@ -228,27 +226,6 @@ impl Settings {
 
     pub fn projects(&self) -> impl Iterator<Item = usize> + '_ {
         self.projects.keys().copied()
-    }
-
-    /// Where edits go: everywhere, except while `edit_in` runs an edit in a project.
-    pub fn editing(&self) -> Scope {
-        self.editing
-    }
-
-    /// Runs `edit` with edits going to `scope`, then sends them back where they went before. A
-    /// control showing a project's settings edits through it, so a palette toggle or the zoom
-    /// keys never land in a project.
-    pub fn edit_in<R>(scope: Scope, cx: &mut App, edit: impl FnOnce(&mut App) -> R) -> R {
-        let before = cx.default_global::<Settings>().editing;
-        let set = |scope, cx: &mut App| {
-            if cx.global::<Settings>().editing != scope {
-                Settings::update_global(cx, |settings, _| settings.editing = scope);
-            }
-        };
-        set(scope, cx);
-        let edited = edit(cx);
-        set(before, cx);
-        edited
     }
 
     /// Keeps `source` in `file`, the file of `scope`, and its values when it's valid TOML. A

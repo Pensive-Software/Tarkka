@@ -1,7 +1,7 @@
 use gpui::TestAppContext;
 use std::path::PathBuf;
 
-use settings::{AnySetting, ControlState, Note};
+use settings::{AnySetting, ControlState, EditTarget, Note};
 
 use super::*;
 use crate::{ActiveTheme, Dp};
@@ -23,12 +23,12 @@ fn code_size_follows_density_until_it_is_set(cx: &mut TestAppContext) {
         );
         assert_eq!(label(cx), format!("{calm} px"));
 
-        CODE_SIZE.step(1, Scope::Everywhere, cx);
+        CODE_SIZE.step(1, Scope::Everywhere.into(), cx);
         apply(cx);
         assert_eq!(CODE_SIZE.get_in(Scope::Everywhere, cx), Some(calm + 1));
         assert_eq!(cx.density().code.size, Dp((calm + 1) as f32));
 
-        CODE_SIZE.step(-1, Scope::Everywhere, cx);
+        CODE_SIZE.step(-1, Scope::Everywhere.into(), cx);
         assert_eq!(CODE_SIZE.get_in(Scope::Everywhere, cx), None);
         DENSITY.set(DensityPreset::Dense, cx);
         assert_eq!(label(cx), format!("{dense} px"));
@@ -133,7 +133,7 @@ fn a_user_theme_says_where_its_file_is(cx: &mut TestAppContext) {
         cx.default_global::<UserThemes>()
             .load([("nord".to_string(), String::new())], Some(folder.clone()));
         assert_eq!(THEME.note(Scope::Everywhere, cx), None);
-        use_theme("nord", cx);
+        THEME.set("nord".into(), cx);
         assert_eq!(
             THEME.note(Scope::Everywhere, cx),
             Some(Note::File {
@@ -162,7 +162,11 @@ fn a_projects_themes_are_listed_and_set_only_in_that_project(cx: &mut TestAppCon
         assert!(!options(Scope::Everywhere, cx).contains(&"dusk".into()));
         let listed = options(project, cx);
         let dusk = listed.iter().position(|option| *option == "dusk").unwrap();
-        THEME.choose(dusk, project, cx);
+        let target = EditTarget {
+            shown: project,
+            edited: Scope::Everywhere,
+        };
+        THEME.choose(dusk, target, cx);
         assert_eq!(THEME.get_in(project, cx), "project/dusk");
         let copy = copy_of_theme(project, cx);
         assert_eq!(copy.key, "project/dusk-copy");

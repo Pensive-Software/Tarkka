@@ -101,10 +101,6 @@ pub fn theme_name(scope: Scope, cx: &App) -> SharedString {
         .map_or(key, |theme| theme.name)
 }
 
-pub fn use_theme(key: &str, cx: &mut App) {
-    THEME.set(key.to_string().into(), cx);
-}
-
 /// A theme the settings can pick: the name they use, the name the app shows, and the folder it's
 /// in unless it's built in.
 struct Listed<'a> {
@@ -409,12 +405,12 @@ pub fn set_size(density: DensityPreset, zoom: u32, cx: &mut App) {
 
 /// Moves the zoom `step` levels, stopping at the smallest and largest.
 pub fn step_zoom(step: isize, cx: &mut App) {
-    ZOOM.step(step, Scope::Everywhere, cx);
+    ZOOM.step(step, Scope::Everywhere.into(), cx);
     cx.refresh_windows();
 }
 
 pub fn reset_zoom(cx: &mut App) {
-    ZOOM.reset(cx);
+    ZOOM.reset(Scope::Everywhere, cx);
     cx.refresh_windows();
 }
 

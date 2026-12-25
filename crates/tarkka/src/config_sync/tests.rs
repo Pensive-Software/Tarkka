@@ -58,7 +58,11 @@ fn picking_a_theme_a_project_shares_sets_it_only_in_that_project(cx: &mut TestAp
             .iter()
             .position(|option| *option == "team-dusk")
             .unwrap();
-        theme.choose(dusk, project, cx);
+        let target = EditTarget {
+            shown: project,
+            edited: Scope::Everywhere,
+        };
+        theme.choose(dusk, target, cx);
     });
     cx.run_until_parked();
     cx.update(|cx| assert_eq!(cx.theme().name, "project/team-dusk"));
@@ -77,7 +81,7 @@ fn the_first_edit_in_a_project_starts_its_file(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let density = cx.global::<Settings>().find("density").unwrap();
         let project = Scope::Project(TARKKA.0);
-        Settings::edit_in(project, cx, |cx| density.step(1, project, cx));
+        density.step(1, project.into(), cx);
     });
     cx.run_until_parked();
     let saved = config.read_projects().unwrap();
@@ -97,7 +101,7 @@ fn a_setting_changed_in_the_app_is_saved_to_the_file(cx: &mut TestAppContext) {
     synced(&config, cx);
     cx.update(|cx| {
         let density = cx.global::<Settings>().find("density").unwrap();
-        density.step(1, Scope::Everywhere, cx);
+        density.step(1, Scope::Everywhere.into(), cx);
     });
     cx.run_until_parked();
     let saved = config.settings();
@@ -111,7 +115,7 @@ fn duplicating_the_theme_saves_a_copy_and_uses_it(cx: &mut TestAppContext) {
     synced(&config, cx);
     cx.update(|cx| {
         let theme = cx.global::<Settings>().find("theme").unwrap();
-        theme.run_action(0, Scope::Everywhere, cx);
+        theme.run_action(0, Scope::Everywhere.into(), cx);
     });
     cx.run_until_parked();
     let themes = config.read_themes().unwrap();
@@ -130,7 +134,7 @@ fn duplicating_everywheres_theme_leaves_the_projects_alone(cx: &mut TestAppConte
         let theme = cx.global::<Settings>().find("theme").unwrap();
         Settings::load_project(TARKKA.0, "theme = \"tarkka-paper\"\n", cx);
         theme::install(project, cx);
-        theme.run_action(0, Scope::Everywhere, cx);
+        theme.run_action(0, Scope::Everywhere.into(), cx);
     });
     cx.run_until_parked();
     let TomlFile { name, text } = config.read_themes().unwrap().remove(0);
@@ -151,7 +155,7 @@ fn duplicating_a_projects_theme_uses_the_copy_in_the_project(cx: &mut TestAppCon
         let project = Scope::Project(TARKKA.0);
         let theme = cx.global::<Settings>().find("theme").unwrap();
         Settings::load_project(TARKKA.0, "theme = \"tarkka-paper\"\n", cx);
-        Settings::edit_in(project, cx, |cx| theme.run_action(0, project, cx));
+        theme.run_action(0, project.into(), cx);
     });
     cx.run_until_parked();
     assert_eq!(config.settings(), "");
@@ -176,7 +180,11 @@ fn duplicating_a_shared_theme_keeps_the_copy_in_its_project(cx: &mut TestAppCont
         cx.update(|cx| {
             let theme = cx.global::<Settings>().find("theme").unwrap();
             Settings::load_project(TARKKA.0, "theme = \"project/team-dusk\"\n", cx);
-            theme.run_action(0, Scope::Project(TARKKA.0), cx);
+            let target = EditTarget {
+                shown: Scope::Project(TARKKA.0),
+                edited: Scope::Everywhere,
+            };
+            theme.run_action(0, target, cx);
         });
         cx.run_until_parked();
     }

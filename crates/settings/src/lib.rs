@@ -8,7 +8,7 @@ mod scope;
 mod setting;
 mod store;
 
-pub use scope::Scope;
+pub use scope::{EditTarget, Scope};
 pub use setting::{
     AnySetting, Category, Choice, Choices, Control, ControlState, Folder, Note, Page, Scopes,
     Setting, ShownWhen,
