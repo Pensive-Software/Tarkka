@@ -42,6 +42,7 @@ impl Editor {
         if event.click_count == 2
             && !event.modifiers.shift
             && let Some(text) = self.text(cx)
+            && self.conflicts.blank_on(text.byte_to_line(offset)).is_none()
         {
             let start = movement::previous_word(text, movement::next(text, offset));
             let end = movement::next_word(text, start);

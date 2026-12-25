@@ -10,7 +10,7 @@ pub(crate) fn found(text: &str) -> (Conflicts, Rope) {
     let text = Rope::from_str(text);
     let mut conflicts = Conflicts::default();
     conflicts.set_conflicted(true, false);
-    conflicts.find(Some(&text), true);
+    conflicts.find(Some(&text), Shown::Sides);
     (conflicts, text)
 }
 
@@ -20,7 +20,7 @@ fn edit(conflicts: &mut Conflicts, text: &mut Rope, old: Range<usize>, with: &st
     text.insert(text.byte_to_char(old.start), with);
     let new = old.start..old.start + with.len();
     conflicts.follow(&[(old, new)], conflicts.followed + 1);
-    conflicts.find(Some(text), true);
+    conflicts.find(Some(text), Shown::Sides);
 }
 
 /// Gives a side of the `conflict`th that shows its `answer`, with the edit that takes.
@@ -117,6 +117,41 @@ fn taking_an_answer_back_brings_the_conflict_back_as_it_was() {
     give(&mut conflicts, &mut text, 0, (Ours, None));
     assert_eq!(text.to_string(), conflicted);
     assert_eq!(conflicts.answer(0, Theirs), Some(Dismissed));
+}
+
+/// Types `own` on a line over the `conflict`th that shows, as its result takes text.
+pub(crate) fn type_over(
+    conflicts: &mut Conflicts,
+    text: &mut Rope,
+    conflict: usize,
+    own: &'static str,
+) {
+    let at = text.line_to_byte(conflicts.framed()[conflict].lines.start);
+    conflicts.slot(conflict, text);
+    edit(conflicts, text, at..at, &format!("{own}\n"));
+}
+
+#[test]
+fn own_text_stays_with_its_conflict_when_one_right_above_changes() {
+    let (mut conflicts, mut text) = found(&format!("{ONE}{ONE}"));
+    type_over(&mut conflicts, &mut text, 1, "mine");
+    let own = |conflicts: &Conflicts| {
+        let framed = conflicts.framed().iter();
+        framed.map(Framed::own_lines).collect::<Vec<_>>()
+    };
+    // Nothing is left of the first, so the second's own text starts where the first was.
+    let neither = [(Ours, Dismissed), (Theirs, Dismissed)];
+    settle(&mut conflicts, &mut text, 0, neither);
+    assert_eq!(text.to_string(), format!("mine\n{ONE}"));
+    assert_eq!(own(&conflicts), [0, 1]);
+    // An undo puts the first back there.
+    edit(&mut conflicts, &mut text, 0..0, ONE);
+    assert_eq!(own(&conflicts), [0, 1]);
+    assert_eq!(conflicts.outcome(0), None);
+
+    settle(&mut conflicts, &mut text, 1, neither);
+    assert_eq!(text.to_string(), format!("{ONE}mine\n"));
+    assert_eq!(own(&conflicts), [0, 1]);
 }
 
 #[test]

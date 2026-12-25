@@ -43,6 +43,9 @@ fn nth_side(side: ConflictSide) -> usize {
     usize::from(side != ConflictSide::Ours)
 }
 
+/// The text's lines and its conflicts as they show.
+type SidedFrom = (LinesStamp, Vec<Framed>);
+
 #[derive(Default)]
 pub(super) struct PaneView {
     /// The conflicted file's two sides, ours as the document's base and theirs as its text.
@@ -54,11 +57,10 @@ pub(super) struct PaneView {
     /// Where each side comes from, ours then theirs, while Git is partway through something.
     places: Option<[SharedString; 2]>,
     viewport: SyntaxViewport,
-    /// What each side shows in the conflicts, and the lines and how many conflicts it was worked
-    /// out from.
-    sided: Option<((LinesStamp, usize), Rc<Sided>)>,
-    /// The rows, and the lines they were lined up from, while the panes show.
-    aligned: Option<(LinesStamp, Panes)>,
+    /// What each side shows in the conflicts, and what it was worked out from.
+    sided: Option<(SidedFrom, Rc<Sided>)>,
+    /// The rows, and what they were lined up from, while the panes show.
+    aligned: Option<(Rc<Sided>, Panes)>,
     /// What Git calls ours and theirs, kept once the last conflict that says so is settled.
     names: [String; 2],
     /// Whether the editor is too slim for three panes, so the conflicts show inline.
@@ -155,15 +157,16 @@ impl PaneView {
     }
 
     /// What each side shows in the `conflicts` of `document`, worked out again only when its lines
-    /// or which conflicts show changed.
+    /// or how a conflict shows changed.
     pub(super) fn sided(
         &mut self,
         document: &Document,
         conflicts: &Conflicts,
         cx: &App,
     ) -> Rc<Sided> {
-        let from = (document.lines_stamp(), conflicts.framed().len());
-        if let Some((_, sided)) = self.sided.as_ref().filter(|(at, _)| *at == from) {
+        let (stamp, framed) = (document.lines_stamp(), conflicts.framed());
+        let kept = self.sided.as_ref();
+        if let Some((_, sided)) = kept.filter(|((at, of), _)| *at == stamp && of == framed) {
             return sided.clone();
         }
         let files = self.sides.as_ref().map(|sides| {
@@ -179,7 +182,7 @@ impl PaneView {
                 .map(|files| files.each_ref().map(String::as_str)),
             self.changes.as_ref(),
         ));
-        self.sided = Some((from, sided.clone()));
+        self.sided = Some(((stamp, framed.to_vec()), sided.clone()));
         sided
     }
 
@@ -196,16 +199,16 @@ impl PaneView {
     }
 
     /// The panes' rows for `document` and its `conflicts` as they are now, lined up again only
-    /// when its lines changed.
+    /// when its lines or how a conflict shows changed.
     pub(super) fn rows(
         &mut self,
         document: &Document,
         conflicts: &Conflicts,
         cx: &App,
     ) -> Option<Vec<Row>> {
-        let stamp = document.lines_stamp();
-        if self.aligned.as_ref().map(|(from, _)| *from) != Some(stamp) {
-            let sided = self.sided(document, conflicts, cx);
+        let sided = self.sided(document, conflicts, cx);
+        let kept = self.aligned.as_ref();
+        if kept.is_none_or(|(from, _)| !Rc::ptr_eq(from, &sided)) {
             let changes = &document.diff().changes;
             let added = |line: usize| {
                 let after = changes.partition_point(|change| change.new.end <= line);
@@ -219,14 +222,9 @@ impl PaneView {
                 sided.files.as_ref()?,
                 added,
             );
-            self.aligned = Some((stamp, panes));
+            self.aligned = Some((sided, panes));
         }
         Some(self.aligned.as_ref()?.1.rows.clone())
-    }
-
-    /// Has the rows lined up again though no line changed, as when the text starts to show.
-    pub(super) fn line_up_again(&mut self) {
-        (self.sided, self.aligned) = (None, None);
     }
 
     /// Stops showing the panes.

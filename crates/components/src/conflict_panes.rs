@@ -7,11 +7,12 @@ use gpui::{
     Animation, AnyElement, App, ElementId, SharedString, Window, div, ease_out_quint, prelude::*,
     relative,
 };
-use theme::{ActiveTheme, HAIRLINE, dp};
+use theme::{ActiveTheme, HAIRLINE, Typeset, dp};
 
 use crate::{
     Animate, Answer, AnswerButtons, ConflictEdge, DiffRow, LineKind, SideName,
     conflict_row::{answer_bar, current_mark},
+    transition::transition,
 };
 
 /// Which of the side panes something is in.
@@ -30,9 +31,13 @@ pub struct PaneHeads {
     ours: SharedString,
     file: SharedString,
     theirs: SharedString,
+    note: Option<(ElementId, SharedString, bool)>,
 }
 
 impl PaneHeads {
+    /// How long the note takes to fade in or out.
+    const FADE: Duration = Duration::from_millis(180);
+
     /// What Git calls `ours` and `theirs`, and the name of the result's `file`.
     pub fn new(
         ours: impl Into<SharedString>,
@@ -43,12 +48,50 @@ impl PaneHeads {
             ours: ours.into(),
             file: file.into(),
             theirs: theirs.into(),
+            note: None,
         }
+    }
+
+    /// A `note` at the far end of the result's name, which fades in while it's `shown`. `id` names
+    /// the animation.
+    pub fn note(
+        mut self,
+        id: impl Into<ElementId>,
+        note: impl Into<SharedString>,
+        shown: bool,
+    ) -> Self {
+        self.note = Some((id.into(), note.into(), shown));
+        self
     }
 }
 
 impl RenderOnce for PaneHeads {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let note = self.note.map(|(id, note, shown)| {
+            let change = transition(&id, shown, window, cx);
+            let opacity = |shown| if shown { 1. } else { 0. };
+            let (from, to) = (opacity(change.from), opacity(change.to));
+            let note = div()
+                .flex_none()
+                .ml_auto()
+                .pl_2()
+                .pr_3()
+                .font_family(cx.theme().fonts.ui.clone())
+                .typeset(cx.density().small)
+                .text_color(cx.theme().colors.text_faint)
+                .debug_selector(|| format!("pane-note:{note}"))
+                .child(note);
+            match change.moved() {
+                true => note
+                    .animate(
+                        change.animation_id(&id, "fade"),
+                        Animation::new(Self::FADE).with_easing(ease_out_quint()),
+                        move |note, delta| note.opacity(from + (to - from) * delta),
+                    )
+                    .into_any_element(),
+                false => note.opacity(to).into_any_element(),
+            }
+        });
         let colors = &cx.theme().colors;
         let result = SideName::new("Result", self.file).color(|colors| colors.text_strong);
         let head = |name: SideName| {
@@ -71,7 +114,7 @@ impl RenderOnce for PaneHeads {
             .border_b_1()
             .border_color(colors.border_subtle)
             .child(head(SideName::new("Ours", self.ours)))
-            .child(head(result).border_l_1())
+            .child(head(result).border_l_1().children(note))
             .child(head(SideName::new("Theirs", self.theirs)).border_l_1())
     }
 }

@@ -18,7 +18,6 @@ use super::{
     rows::Row,
     side_lines::SIDES,
 };
-use crate::text_editing::movement;
 
 actions!(editor, [NextConflict, PreviousConflict]);
 
@@ -55,18 +54,46 @@ pub struct ConflictsSettled;
 impl EventEmitter<ConflictsSettled> for Editor {}
 
 /// A conflict as it shows, settled or not.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Framed {
     /// By its lines in [`Conflicts::unsettled`].
     pub(crate) conflict: Conflict,
     /// The lines of the text it covers, markers included until it's settled.
     pub(crate) lines: Range<usize>,
-    /// Those of them that show as its result, which are none until it's settled.
+    /// The lines that show as its result: the user's own text over `lines`, and once it's
+    /// settled, `lines` too.
     pub(crate) result: Range<usize>,
+    /// How many lines of the side accepted first show under those, while the other side waits.
+    pub(crate) previewed: usize,
+    /// Whether nothing is in the result yet and it shows an empty line, to type on.
+    pub(crate) blank: bool,
     /// The lines of the text each accepted side left, ours then theirs, once it's settled.
     pub(crate) landed: Option<[Option<Range<usize>>; 2]>,
     /// Which of the answers given is its.
     given: Option<usize>,
+}
+
+impl Framed {
+    /// How many lines the result shows.
+    pub(crate) fn result_lines(&self) -> usize {
+        self.result.len() + self.previewed + usize::from(self.blank)
+    }
+
+    /// How many lines of the user's own are over the conflict.
+    pub(crate) fn own_lines(&self) -> usize {
+        self.lines.start - self.result.start
+    }
+}
+
+/// How a conflicted file's conflicts show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// As the text they are.
+    Text,
+    /// As their sides.
+    Sides,
+    /// As their sides, beside a result to type in before they're settled.
+    TypedIn,
 }
 
 #[derive(Default)]
@@ -160,12 +187,12 @@ impl Conflicts {
 
     /// Finds the conflicts in `text` again, or forgets them without one, though not their answers.
     /// Only ones `shown` as their sides are framed.
-    pub(crate) fn find(&mut self, text: Option<&Rope>, shown: bool) {
+    pub(crate) fn find(&mut self, text: Option<&Rope>, shown: Shown) {
         let conflicted = text.filter(|_| self.conflicted);
         self.found = conflicted.map(conflicts).unwrap_or_default();
         self.strays = conflicted.map(stray_markers).unwrap_or_default();
         self.framed = Vec::new();
-        let Some(text) = text.filter(|_| shown && self.has_any()) else {
+        let Some(text) = text.filter(|_| shown != Shown::Text && self.has_any()) else {
             return;
         };
         if let Some(whole) = &self.whole {
@@ -198,12 +225,18 @@ impl Conflicts {
 
         self.unsettled = text.clone();
         for (bytes, given) in spans.iter().rev() {
-            let settled = given.and_then(|nth| self.given[nth].settled.as_ref());
-            if let Some(settled) = settled {
-                let chars = text.byte_to_char(bytes.start)..text.byte_to_char(bytes.end);
-                self.unsettled.remove(chars.clone());
-                self.unsettled.insert(chars.start, &settled.original);
+            let Some(given) = given.map(|nth| &self.given[nth]) else {
+                continue;
+            };
+            let chars =
+                |bytes: Range<usize>| text.byte_to_char(bytes.start)..text.byte_to_char(bytes.end);
+            if let Some(settled) = &given.settled {
+                let covered = chars(bytes.clone());
+                self.unsettled.remove(covered.clone());
+                self.unsettled.insert(covered.start, &settled.original);
             }
+            let own = text.line_to_byte(given.first_line(text));
+            self.unsettled.remove(chars(own..bytes.start));
         }
         let lines = |bytes: &Range<usize>| {
             let end = text.byte_to_line(bytes.end);
@@ -211,7 +244,7 @@ impl Conflicts {
             let partly = text.line_to_byte(end) < bytes.end;
             text.byte_to_line(bytes.start)..end + usize::from(partly)
         };
-        let unsettled = if spans.len() == self.found.len() {
+        let unsettled = if self.unsettled == *text {
             self.found.clone()
         } else {
             conflicts(&self.unsettled)
@@ -223,9 +256,18 @@ impl Conflicts {
                 let answers = given.map(|nth| &self.given[nth]);
                 let settled = answers.filter(|given| given.settled.is_some());
                 let lines_of = lines(&bytes);
+                let first = answers.map_or(lines_of.start, |given| given.first_line(text));
+                let end = settled.map_or(lines_of.start, |_| lines_of.end);
+                let accepted = answers.and_then(|given| given.accepted().next());
+                let previewed = accepted.filter(|_| settled.is_none());
                 Framed {
+                    previewed: previewed.map_or(0, |side| conflict.side(side).len()),
+                    blank: shown == Shown::TypedIn
+                        && settled.is_none()
+                        && accepted.is_none()
+                        && first == end,
                     conflict,
-                    result: settled.map_or(0..0, |_| lines_of.clone()),
+                    result: first..end,
                     lines: lines_of,
                     landed: settled
                         .map(|given| SIDES.map(|side| given.landed(side).as_ref().map(lines))),
@@ -246,11 +288,15 @@ impl Conflicts {
         let arriving = self.arriving.take();
         for (old, new) in edits {
             let mut nth = 0;
+            // Whether it's an edit to one above, which the rest only move with.
+            let mut above = false;
             self.given.retain_mut(|given| {
-                let above = arriving.as_ref().is_some_and(|(at, _)| *at <= nth);
+                above |= arriving.as_ref().is_some_and(|(at, _)| *at <= nth);
                 nth += 1;
-                (arriving.is_none() && given.undo_or_redo(old, new))
-                    || given.follow(old, new, above)
+                let took = arriving.is_none() && !above && given.undo_or_redo(old, new);
+                let stays = took || given.follow(old, new, above);
+                above |= took;
+                stays
             });
         }
         if let Some((at, given)) = arriving {
@@ -308,10 +354,7 @@ impl Conflicts {
     /// The sides of the `conflict`th that shows that were accepted, in the order they were.
     pub(crate) fn accepted(&self, conflict: usize) -> impl Iterator<Item = ConflictSide> {
         let given = self.framed.get(conflict).and_then(|it| it.given);
-        let answers = given.into_iter().flat_map(|nth| &self.given[nth].answers);
-        let accepted = answers
-            .filter(|(_, answer)| *answer == Answer::Accepted)
-            .map(|(side, _)| *side);
+        let accepted = given.into_iter().flat_map(|nth| self.given[nth].accepted());
         accepted.chain(self.whole.as_ref().and_then(WholeFile::accepted))
     }
 
@@ -365,14 +408,10 @@ impl Conflicts {
         answer: Option<Answer>,
         text: &Rope,
     ) -> Option<(Range<usize>, String)> {
-        let framed = self.framed.get(conflict)?;
+        let slot = self.slot(conflict, text)?;
+        let framed = &self.framed[conflict];
         let bytes_of = bytes(text, framed.lines.clone());
-        let above = &self.framed[..conflict];
-        let slot = above.iter().filter(|it| it.given.is_some()).count();
-        let mut given = match framed.given {
-            Some(nth) => self.given[nth].clone(),
-            None => Given::new(bytes_of.clone(), Vec::new(), None),
-        };
+        let mut given = self.given[slot].clone();
         given.answers.retain(|(of, _)| *of != side);
         given.answers.extend(answer.map(|answer| (side, answer)));
         let edit = match (given.settled.take(), given.answers.len() == SIDES.len()) {
@@ -407,24 +446,35 @@ impl Conflicts {
                 None
             }
         };
-        if framed.given.is_some() {
-            self.given.remove(slot);
-        }
         let Some(with) = edit else {
-            let kept = !given.answers.is_empty();
-            if kept {
-                self.given.insert(slot, given);
-            }
-            self.framed[conflict].given = kept.then_some(slot);
-            let numbered = self.framed.iter_mut().filter_map(|it| it.given.as_mut());
-            numbered.enumerate().for_each(|(nth, given)| *given = nth);
+            self.given[slot] = given;
             return None;
         };
+        self.given.remove(slot);
         let covers = bytes_of.start..bytes_of.start + with.len();
-        let given = Given::new(covers, given.answers, given.settled);
+        let given = given.covering(covers);
         self.conflicted |= given.settled.is_none();
         self.arriving = Some((slot, given));
         Some((bytes_of, with))
+    }
+
+    /// Where what's kept of the `conflict`th that shows is in `given`, put there with no answers
+    /// when nothing was.
+    pub(super) fn slot(&mut self, conflict: usize, text: &Rope) -> Option<usize> {
+        let framed = self.framed.get(conflict)?;
+        if framed.given.is_some() {
+            return framed.given;
+        }
+        let covers = bytes(text, framed.lines.clone());
+        let above = &self.framed[..conflict];
+        let slot = above.iter().filter(|it| it.given.is_some()).count();
+        self.given.insert(slot, Given::new(covers));
+        self.framed[conflict].given = Some(slot);
+        let below = self.framed[conflict + 1..].iter_mut();
+        below
+            .filter_map(|it| it.given.as_mut())
+            .for_each(|given| *given += 1);
+        Some(slot)
     }
 }
 
@@ -444,7 +494,12 @@ impl Editor {
         let inline = self.mode != Mode::Plain && self.editable(cx);
         // A file one side deleted has no markers to show it by, so it takes the panes.
         let whole = self.conflicts.whole().is_some();
-        let shown = (inline && !whole) || self.wants_panes(cx);
+        let shown = match self.wants_panes(cx) {
+            true if self.on_conflict_screen => Shown::TypedIn,
+            true => Shown::Sides,
+            false if inline && !whole => Shown::Sides,
+            false => Shown::Text,
+        };
         self.conflicts.find(self.text(cx), shown);
     }
 
@@ -498,7 +553,6 @@ impl Editor {
             whole.accept(accepted);
             // Git is about to have it as conflicted again.
             self.conflicts.conflicted |= accepted.is_none();
-            self.panes.line_up_again();
             self.update_rows(cx);
             self.say_settled(cx);
         }
@@ -596,10 +650,11 @@ impl Editor {
 
     /// Whether `line` of the text doesn't show as a line the cursor can sit on: every line of a
     /// conflict in the three panes, where the sides show them, and outside Plain mode a marker
-    /// line, which a label stands in for.
-    fn hides(&self, line: usize, cx: &App) -> bool {
+    /// line, which a label stands in for. An empty result's line to type on does show, in place of
+    /// the first of the conflict's.
+    pub(super) fn hides(&self, line: usize, cx: &App) -> bool {
         if self.wants_panes(cx) {
-            self.conflicts.holds(line)
+            self.conflicts.holds(line) && self.conflicts.blank_on(line).is_none()
         } else {
             self.mode != Mode::Plain && self.conflicts.is_marker(line)
         }
@@ -614,21 +669,24 @@ impl Editor {
         };
         let cursor = self.selection.cursor();
         let line = text.byte_to_line(cursor);
-        if !self.hides(line, cx) {
-            return;
-        }
-        let shows = |line: &usize| !self.hides(*line, cx);
-        let after = (line + 1..text.len_lines())
-            .find(shows)
-            .map(|line| text.line_to_byte(line));
-        let before = (0..line)
-            .rev()
-            .find(shows)
-            .map(|line| movement::end(text, text.line_to_byte(line)));
-        let to = if cursor == text.line_to_byte(line) {
-            after.or(before)
+        let start = text.line_to_byte(line);
+        let to = if self.conflicts.blank_on(line).is_some() && cursor != start {
+            Some(start)
+        } else if self.hides(line, cx) {
+            let shows = |line: &usize| !self.hides(*line, cx);
+            let after = (line + 1..text.len_lines())
+                .find(shows)
+                .map(|line| text.line_to_byte(line));
+            let before = (0..line).rev().find(shows).map(|line| {
+                let (start, line) = self.shown_line(text, line);
+                start + line.len()
+            });
+            match cursor == start {
+                true => after.or(before),
+                false => before.or(after),
+            }
         } else {
-            before.or(after)
+            None
         };
         if let Some(to) = to {
             let selecting = !self.selection.range.is_empty();
@@ -640,9 +698,11 @@ impl Editor {
     /// text, so nothing typed or deleted reaches into one.
     pub(super) fn reaches_marker(&self, range: &Range<usize>, cx: &App) -> bool {
         self.text(cx).is_some_and(|text| {
-            [range.start, range.end]
-                .into_iter()
-                .any(|offset| self.hides(text.byte_to_line(offset), cx))
+            [range.start, range.end].into_iter().any(|offset| {
+                let line = text.byte_to_line(offset);
+                let past = || offset > text.line_to_byte(line);
+                self.hides(line, cx) || (self.conflicts.blank_on(line).is_some() && past())
+            })
         })
     }
 
@@ -699,7 +759,7 @@ impl Editor {
     }
 
     /// Moves the mark to the `conflict`th that shows, where one is marked.
-    fn mark_conflict(&mut self, conflict: Option<usize>) {
+    pub(super) fn mark_conflict(&mut self, conflict: Option<usize>) {
         if self.conflicts.current.is_some() {
             self.conflicts.current = conflict.or(self.conflicts.current);
         }
@@ -729,12 +789,12 @@ impl Editor {
         let framed = self.conflicts.framed().get(conflict);
         let rows = framed.and_then(|framed| {
             let count = |side| framed.conflict.side(side).len();
-            let above = first.map_or(0, count);
+            let above = framed.own_lines() + first.map_or(0, count);
+            // Nothing crosses otherwise, but the result closes over what leaves it.
+            let closes = self.panes.closes && (answer.is_none() || framed.blank);
             match answer {
                 Some(Answer::Accepted) => Some(above..above + count(side)),
-                Some(Answer::Dismissed) => None,
-                // Nothing crosses, but the result closes over what leaves it.
-                None => self.panes.closes.then_some(0..0),
+                _ => closes.then_some(0..0),
             }
         });
         let landing = rows.map(|rows| Landing { conflict, rows });
@@ -755,7 +815,7 @@ impl Editor {
                 if answer.is_none() {
                     self.panes.stop_sliding();
                 }
-                cx.notify();
+                self.update_rows(cx);
             }
         }
         if let Some(landing) = landing {

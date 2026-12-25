@@ -67,10 +67,24 @@ fn is_committed(app: &App) -> bool {
 
 /// Types `text` at the top of the result.
 fn type_in_result(window: &mut Window, text: &str) {
+    type_on_line(window, 1, text);
+}
+
+fn type_on_line(window: &mut Window, line: usize, text: &str) {
     window.press(Key::GoToLine);
-    window.type_text("1");
+    window.type_text(&line.to_string());
     window.press(Key::Confirm);
     window.type_text(text);
+}
+
+/// The line each conflict of `file` starts on, counted from 1.
+fn conflicts_in(app: &App, file: &str) -> Vec<usize> {
+    let text = app.file(DOTFILES_ROOT, file);
+    let lines = text.lines().enumerate();
+    lines
+        .filter(|(_, line)| line.starts_with("<<<<<<<"))
+        .map(|(nth, _)| nth + 1)
+        .collect()
 }
 
 /// Clicks the ring that stages `file`, in the Changes panel.
@@ -154,6 +168,35 @@ fn a_space_in_the_result_is_typed_and_esc_stops_typing_before_it_leaves(cx: &mut
     window.press(Key::Dismiss);
     assert!(!is_open(&mut window));
     assert!(app.file(DOTFILES_ROOT, ".tmux.conf").starts_with("# a b"));
+}
+
+#[gpui::test]
+fn a_conflict_with_both_sides_dismissed_leaves_whats_typed_in_its_result(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    let line = conflicts_in(&app, ".tmux.conf")[0];
+    type_on_line(&mut window, line, "set -g status off");
+    assert!(
+        window.shows("conflict-file:1 conflict"),
+        "typing settled it"
+    );
+
+    window.click("dismiss:answer-0-ours");
+    window.click("dismiss:answer-0-theirs");
+    assert!(window.shows("conflict-file:Settled"));
+    let settled = app.file(DOTFILES_ROOT, ".tmux.conf");
+    assert_eq!(settled.lines().nth(line - 1), Some("set -g status off"));
+    assert!(!is_conflicted(&app, ".tmux.conf"));
+}
+
+#[gpui::test]
+fn the_steps_go_on_from_the_result_last_typed_in(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".gitconfig", cx);
+    let second = conflicts_in(&app, ".gitconfig")[1];
+    assert!(window.shows("next:Next conflict"));
+    type_on_line(&mut window, second, "x");
+    window.press(Key::Dismiss);
+    window.press(Key::StepForward);
+    assert!(window.shows("editor:.tmux.conf"));
 }
 
 #[gpui::test]
@@ -512,6 +555,15 @@ fn abort_asks_and_esc_takes_the_question_back_before_it_leaves(cx: &mut TestAppC
     assert!(!is_open(&mut window));
     assert!(window.shows("confirm:Aborted"));
     assert!(window.focus_is_in(Area::Project));
+}
+
+#[gpui::test]
+fn abort_warns_of_losing_whats_typed_in_a_result(cx: &mut TestAppContext) {
+    let (app, mut window) = resolving(".tmux.conf", cx);
+    let line = conflicts_in(&app, ".tmux.conf")[0];
+    type_on_line(&mut window, line, "x");
+    window.click("confirm:Abort merge");
+    assert!(window.shows("confirm:Abort and lose your answers?"));
 }
 
 /// Its tab has the same text, with the answers in it.

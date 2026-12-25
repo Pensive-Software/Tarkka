@@ -44,8 +44,8 @@ pub(crate) struct InBand {
 
 impl Panes {
     /// Lines up each side's file with the `text` and the `conflicts` that show in it. A conflict
-    /// is a bar over a band as tall as the longest of its sides and what it left in the text, each
-    /// from the band's top. `added` says which of the text's lines to mark as added.
+    /// is a bar over a band as tall as the longest of its sides and its result, each from the
+    /// band's top. `added` says which of the text's lines to mark as added.
     pub(crate) fn new(
         text: &Rope,
         conflicts: &[SidedConflict],
@@ -70,7 +70,8 @@ impl Panes {
                 true => sides[side].alone_before(at[side]),
                 false => 0..0,
             }));
-            if let Some((index, sided)) = conflicts.next_if(|(_, it)| it.framed.lines.start == line)
+            if let Some((index, sided)) =
+                conflicts.next_if(|(_, it)| it.framed.result.start == line)
             {
                 panes.push_band(index, sided);
                 for side in [0, 1] {
@@ -129,16 +130,21 @@ impl Panes {
     fn push_band(&mut self, conflict: usize, SidedConflict { framed, sides, .. }: &SidedConflict) {
         let start = self.rows.len();
         self.push(Row::Bar { conflict }, [SideCell::Gap; 2]);
-        let result = framed.result.clone();
-        let tallest = sides[0].len().max(sides[1].len()).max(result.len());
+        let blank = framed.blank.then_some(framed.lines.start);
+        let result: Vec<_> = framed.result.clone().chain(blank).collect();
+        let tallest = sides[0].len().max(sides[1].len());
+        let tallest = tallest.max(framed.result_lines());
         for nth in 0..tallest.max(1) {
             let side = |side: usize| {
                 let line = sides[side].get(nth).copied();
                 line.map_or(SideCell::Gap, SideCell::Conflict)
             };
-            let row = match result.clone().nth(nth) {
-                Some(line) => text_line(line, false),
-                None => Row::Band { conflict, nth },
+            let row = match result.get(nth) {
+                Some(line) => text_line(*line, false),
+                None => Row::Band {
+                    conflict,
+                    nth: nth - result.len(),
+                },
             };
             self.push(row, [side(0), side(1)]);
         }

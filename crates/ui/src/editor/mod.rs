@@ -19,6 +19,7 @@ mod lines;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod mouse;
+mod own_text;
 mod pane_render;
 mod pane_view;
 mod panes;
@@ -385,6 +386,7 @@ impl Editor {
 
     fn cursor_moved(&mut self, cx: &mut Context<Self>) {
         self.conflicts.forget_step();
+        self.mark_typed_in(cx);
         self.clear_hover(cx);
         if let Some(document) = &self.document {
             document.update(cx, |document, _| document.break_undo_group());
@@ -438,7 +440,8 @@ impl TextEditing for Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selection.move_cursor(offset, select);
+        self.selection
+            .move_cursor(self.past_blank(offset, cx), select);
         self.goal = None;
         window.notify_text_selection_changed(&self.focus_handle);
         self.cursor_moved(cx);
@@ -456,6 +459,9 @@ impl TextEditing for Editor {
 
     /// On a wrapped line, the edge of the cursor's row first, then the line's.
     fn line_edge(&self, text: &Rope, offset: usize, end: bool, window: &Window, cx: &App) -> usize {
+        if self.on_blank(cx) {
+            return offset;
+        }
         let line_edge = |offset| {
             if end {
                 movement::end(text, offset)

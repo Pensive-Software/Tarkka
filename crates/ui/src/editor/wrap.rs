@@ -11,7 +11,6 @@ use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
 use theme::ActiveTheme;
 
 use super::{CATEGORY, Editor, display_line::DisplayLine, line, render};
-use crate::text_editing::movement;
 
 /// How many columns past its line's indentation a hanging continuation row starts.
 const HANG: f32 = 4.;
@@ -142,7 +141,7 @@ impl Editor {
         let width = self.layouts.borrow().first()?.bounds.size.width;
         let document = self.document.as_ref()?.read(cx);
         let style = code_style(window, cx);
-        let (start, text) = movement::line(document.text(), line);
+        let (start, text) = self.shown_line(document.text(), line);
         let base = style.to_run(text.len());
         let hints = render::hints(
             document,

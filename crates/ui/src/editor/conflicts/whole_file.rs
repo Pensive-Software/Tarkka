@@ -102,6 +102,8 @@ impl WholeFile {
             },
             lines,
             landed,
+            previewed: 0,
+            blank: false,
             given: None,
         }
     }

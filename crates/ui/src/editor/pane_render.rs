@@ -204,14 +204,17 @@ impl Editor {
     }
 
     /// Whose text each pane holds, over the panes.
-    pub(super) fn render_pane_heads(&self, cx: &App) -> Option<PaneHeads> {
+    pub(super) fn render_pane_heads(&self, window: &Window, cx: &App) -> Option<PaneHeads> {
         let [ours, theirs] = self.panes.names()?;
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
-        Some(PaneHeads::new(
-            ours,
-            file.to_string_lossy().into_owned(),
-            theirs,
-        ))
+        let heads = PaneHeads::new(ours, file.to_string_lossy().into_owned(), theirs);
+        Some(match self.on_conflict_screen {
+            true => {
+                let typing = self.focus_handle.is_focused(window);
+                heads.note("esc-stops-typing", "Esc stops typing", typing)
+            }
+            false => heads,
+        })
     }
 
     /// The result's `center` on row `index` with ours to its left and theirs to its right, when
@@ -258,7 +261,7 @@ impl Editor {
 
     /// Draws the frame around a conflict where it runs along `row`: over its first row and under
     /// its last, though under the result only once it's settled. Until then a line runs under
-    /// what the first accepted side put there, where the other's lines would go.
+    /// what's in the result, where the lines of the side that waits would go.
     fn frame(
         &self,
         row: PaneRow,
@@ -278,10 +281,9 @@ impl Editor {
             });
             std::array::from_fn(|_| panes.next().flatten())
         };
-        let taken = self.conflicts.accepted(conflict).next().is_some();
         let result = match outcome {
             Some(_) => last,
-            None => taken && down == self.result_lines(conflict),
+            None => down > 0 && down == self.result_lines(conflict),
         };
         row.edges(
             edges("top", [down == 0; 3]),
@@ -374,8 +376,8 @@ impl Editor {
         read_only(bar.note(deletes.then_some("Deletes the file")))
     }
 
-    /// The result's part of a conflict on the `nth` row under its bar, where the text has no
-    /// line: one of the side accepted first, as it'll land, until the other has its answer.
+    /// The result's part of a conflict on the `nth` row under the lines the text has there: one of
+    /// the side accepted first, as it'll land, until the other has its answer.
     pub(super) fn render_band(
         &self,
         conflict: usize,

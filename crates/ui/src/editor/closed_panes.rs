@@ -7,6 +7,7 @@ use model::ConflictSide;
 
 use super::{
     Editor,
+    conflicts::Framed,
     pane_render::{EMPTY_RESULT, EmptyResult, pane, result_line},
     panes::SideCell,
     read_only::Look,
@@ -92,7 +93,10 @@ impl Editor {
             _ => {
                 let empty = match row {
                     Row::Bar { .. } => !self.conflicts.deletes_file(),
-                    Row::Band { conflict, nth } => *nth >= self.result_lines(*conflict),
+                    Row::Band { conflict, nth } => {
+                        let framed = self.conflicts.framed().get(*conflict);
+                        framed.is_none_or(|framed| *nth >= framed.previewed)
+                    }
                     _ => false,
                 };
                 return (!empty).then(|| self.render_center(index, this, window, cx));
@@ -104,18 +108,9 @@ impl Editor {
         (!empty).then(|| self.render_side(index, cell, side, this, window, cx))
     }
 
-    /// How many lines the result shows in the `conflict`th that shows: what it left once it's
-    /// settled, and until then those of the side accepted first.
+    /// How many lines the result shows in the `conflict`th that shows.
     pub(super) fn result_lines(&self, conflict: usize) -> usize {
-        let Some(framed) = self.conflicts.framed().get(conflict) else {
-            return 0;
-        };
-        match framed.landed {
-            Some(_) => framed.result.len(),
-            None => {
-                let first = self.conflicts.accepted(conflict).next();
-                first.map_or(0, |side| framed.conflict.side(side).len())
-            }
-        }
+        let framed = self.conflicts.framed().get(conflict);
+        framed.map_or(0, Framed::result_lines)
     }
 }
