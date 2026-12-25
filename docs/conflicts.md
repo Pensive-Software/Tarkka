@@ -33,7 +33,7 @@ That record outlives the merge commit, so it only means something while a merge 
 
 No ring in Changes stages or unstages a file Git stopped on. Clicking one opens the screen at that file, and staging or unstaging everything leaves those files alone. A file with no conflict to answer, such as one put right in another program, has Mark resolved on the screen instead.
 
-A file the merge brought in without a conflict stays staged too, with a faded ring that says it's part of the merge. Unstaged, the merge commit would leave out what the other branch did to it, and Git would still count that branch as merged. Edits made to it since can be staged. `FileChange::merged_in` marks these files. Git doesn't record them, so `merge::brought_in` works them out from what each branch changed since the two split. One it can't tell keeps a ring that works.
+A file the merge brought in without a conflict stays staged too, with a faded ring that says it's part of the merge. Unstaged, the merge commit would leave out what the other branch did to it, and Git would still count that branch as merged. Edits made to it since can be staged. `FileChange::merged_in` marks these files. Git doesn't record them, so `merge::brought_in` works them out from what each branch changed since the two split. One it can't tell keeps a ring that works. A rebase holds what the stopped commit brought in the same way, worked out from what that commit changed, since Git won't go on with any of it unstaged.
 
 ### Rebases
 

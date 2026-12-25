@@ -1,9 +1,12 @@
 //! Checks a rebase, from the pull that starts it to the last of its commits.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    slice,
+};
 
 use crate::{
-    ConflictSide, GitBackend, Merged, Rebasing, Reconcile, Trust, Version,
+    ConflictSide, GitBackend, Joining, Merged, Rebasing, Reconcile, Trust, Version,
     fixtures::{BranchCommit, work_setup_commits},
 };
 use Trust::Trusted;
@@ -57,7 +60,17 @@ pub fn a_rebase_that_stops_twice(
         backend.take_side(worktree, Trusted, &path, side).unwrap();
         let settled = changes(backend, worktree);
         assert_eq!(settled.conflicted_count(), 0);
-        assert_eq!(settled.rebasing().unwrap().conflicted, [path]);
+        assert_eq!(
+            settled.rebasing().unwrap().conflicted,
+            slice::from_ref(&path)
+        );
+        let files = settled.uncommitted.iter();
+        let (stopped_on, others): (Vec<_>, Vec<_>) = files.partition(|it| it.path == path);
+        assert!(stopped_on.iter().all(|it| it.merged_in.is_none()));
+        assert_eq!(others.len(), commits[at].files.len() - 1);
+        for file in others {
+            assert_eq!(file.merged_in, Some(Joining::Rebase), "{:?}", file.path);
+        }
     };
     let last = commits.len() - 1;
 

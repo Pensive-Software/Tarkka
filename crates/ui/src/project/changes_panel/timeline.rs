@@ -12,7 +12,8 @@ use gpui::{
     SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, FileKey, Source, Staging, short_sha, skipped_conflicted,
+    Amended, Changes, Commit, Discarded, FileKey, InProgress, Source, Staging, short_sha,
+    skipped_conflicted,
 };
 use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
@@ -20,7 +21,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, PART_OF_MERGE, file_rows},
+    files::{FileRow, file_rows, part_of},
     menu::ChangesMenu,
 };
 use crate::{
@@ -289,11 +290,12 @@ impl ChangesPanel {
         } else {
             ring
         };
-        let held = changes.is_held_by_merge();
+        let held = changes.is_held();
+        let joining = changes.in_progress.as_ref().map(InProgress::joining);
         let ring = div()
             .id("stage-all-held")
-            .when(held, |ring| {
-                ring.tooltip(text_tooltip(PART_OF_MERGE.into()))
+            .when_some(joining.filter(|_| held), |ring, joining| {
+                ring.tooltip(text_tooltip(part_of(joining)))
             })
             .child(ring.locked(held));
         let ring = self

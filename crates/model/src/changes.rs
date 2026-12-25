@@ -64,8 +64,9 @@ pub struct FileChange {
     pub added: usize,
     pub removed: usize,
     pub symbols: Vec<Symbol>,
-    /// Whether the merge left to finish brought it in without a conflict.
-    pub merged_in: bool,
+    /// What brought it in without a conflict: the merge left to finish, or a rebase, in the commit
+    /// it stopped on.
+    pub merged_in: Option<Joining>,
 }
 
 impl FileChange {
@@ -79,7 +80,7 @@ impl FileChange {
             added: 0,
             removed: 0,
             symbols: Vec::new(),
-            merged_in: false,
+            merged_in: None,
         }
     }
 
@@ -124,10 +125,11 @@ impl FileChange {
         }
     }
 
-    /// Whether the merge commit takes all of it as the merge has it. Unstaged, the commit would
-    /// still join the two branches, but without what the other one did to this file.
-    pub fn is_held_by_merge(&self) -> bool {
-        self.merged_in && self.staging() == Staging::Staged
+    /// Whether the commit left to make takes all of it as Git merged it. Unstaged, a merge would
+    /// still join the two branches, but without what the other one did to this file, and a rebase
+    /// wouldn't go on.
+    pub fn is_held(&self) -> bool {
+        self.merged_in.is_some() && self.staging() == Staging::Staged
     }
 
     /// Moves the whole change into the index, or all of it back out. Either resolves a conflict,
@@ -231,13 +233,33 @@ pub enum InProgress {
     Rebase(Rebasing),
 }
 
-impl InProgress {
+/// A way Git joins one branch's changes to another's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Joining {
+    Merge,
+    Rebase,
+}
+
+impl Joining {
     /// What it's called, as in "Abort merge".
-    pub fn name(&self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            InProgress::Merge(_) => "merge",
-            InProgress::Rebase(_) => "rebase",
+            Joining::Merge => "merge",
+            Joining::Rebase => "rebase",
         }
+    }
+}
+
+impl InProgress {
+    pub fn joining(&self) -> Joining {
+        match self {
+            InProgress::Merge(_) => Joining::Merge,
+            InProgress::Rebase(_) => Joining::Rebase,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        self.joining().name()
     }
 
     /// Every file it stopped on, settled or not.
@@ -377,10 +399,10 @@ impl Changes {
         in_progress.is_some_and(|it| it.conflicted().iter().any(|it| it == path))
     }
 
-    /// Whether every file is staged and belongs to the merge left to finish, so none of them can be
-    /// unstaged.
-    pub fn is_held_by_merge(&self) -> bool {
-        let held = |file: &FileChange| file.merged_in || self.stopped_on(&file.path);
+    /// Whether every file is staged and belongs to the merge or the rebase left to finish, so none
+    /// of them can be unstaged.
+    pub fn is_held(&self) -> bool {
+        let held = |file: &FileChange| file.merged_in.is_some() || self.stopped_on(&file.path);
         self.staging() == Staging::Staged && self.uncommitted.iter().all(held)
     }
 

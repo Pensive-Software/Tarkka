@@ -190,6 +190,13 @@ impl FakeWorktree {
         Ok(Merged::Done)
     }
 
+    /// The files changed by the commit that `rebasing` stopped on.
+    pub fn changed_by(&self, rebasing: &Rebasing) -> impl Iterator<Item = &PathBuf> {
+        let commits = self.diverged.iter().flat_map(|it| &it.commits);
+        let stopped = commits.skip(rebasing.step.saturating_sub(1)).take(1);
+        stopped.flat_map(|commit| commit.changes.iter().map(|(path, ..)| path))
+    }
+
     fn replay_file(&mut self, path: PathBuf, base: Version, theirs: Version) {
         let ours = read(&self.head, &path);
         let (merged, conflicted) = match (&base, &ours, &theirs) {

@@ -9,8 +9,10 @@ use std::{
 use components::{
     COPIED_FOR, DiffStat, Icon, IconName, ListRow, RingFill, StatusRing, Tone, Tooltip,
 };
-use gpui::{AnyElement, App, ClipboardItem, Context, ElementId, Window, div, prelude::*};
-use model::{FileChange, FileStatus, Staging, SymbolKind};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
+};
+use model::{FileChange, FileStatus, Joining, Staging, SymbolKind};
 use theme::{ActiveTheme, ColorRole, IconSize};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -22,8 +24,10 @@ use crate::{
     view_callback, view_callback_with,
 };
 
-/// Why a file stays staged.
-pub(crate) const PART_OF_MERGE: &str = "Part of the merge";
+/// Why a file that `joining` brought in stays staged.
+pub(crate) fn part_of(joining: Joining) -> SharedString {
+    format!("Part of the {}", joining.name()).into()
+}
 
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
@@ -96,13 +100,13 @@ pub(super) fn file_rows(
 impl ChangesPanel {
     /// Stages all of the file at `path`, or unstages it once it's fully staged. A conflicted one
     /// that still has markers opens to be resolved instead, and so does one a merge or a rebase
-    /// stopped on, settled or not. One the merge holds stays staged.
+    /// stopped on, settled or not. One that came in without a conflict stays staged.
     pub(in crate::project) fn toggle_staged(&mut self, path: &Path, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         if changes.stopped_on(path) {
             return cx.emit(ChangesEvent::ResolvePicked(Some(path.to_path_buf())));
         }
-        let Some(file) = changes.file(path).filter(|file| !file.is_held_by_merge()) else {
+        let Some(file) = changes.file(path).filter(|file| !file.is_held()) else {
             return;
         };
         let staged = file.staging() != Staging::Staged;
@@ -244,7 +248,7 @@ impl ChangesPanel {
         };
         let ring =
             StatusRing::new(element_id("ring", &key), fill).color(status_color(file.status()));
-        let ring = ring.locked(file.is_held_by_merge());
+        let ring = ring.locked(file.is_held());
         let ring = if key.source == Source::Uncommitted {
             let path = key.path.clone();
             ring.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
@@ -293,9 +297,10 @@ impl ChangesPanel {
             row.below(Tooltip::new(says).tone(Tone::Success))
         } else {
             let copy = shortcut(&CopyPath, cx);
+            let held = file.merged_in.filter(|_| file.is_held());
             row.below(
                 Tooltip::new(path_label(file, cx))
-                    .when(file.is_held_by_merge(), |it| it.detail(PART_OF_MERGE))
+                    .when_some(held, |it, joining| it.detail(part_of(joining)))
                     .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
             )
         }

@@ -12,8 +12,8 @@ use gpui::SharedString;
 use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
-    FileStatus, FileVersions, Head, InProgress, LineDiff, Merged, Merging, Source, Tracking,
-    Upstream, Version, fixtures::Incoming, git_order,
+    FileStatus, FileVersions, Head, InProgress, Joining, LineDiff, Merged, Merging, Source,
+    Tracking, Upstream, Version, fixtures::Incoming, git_order,
 };
 
 /// Each file's contents, by its path.
@@ -176,15 +176,25 @@ impl FakeWorktree {
         files
     }
 
-    /// Whether the merge left to finish brought in the file at `path` without a conflict.
-    fn merged_in(&self, path: &Path) -> bool {
-        let Some(InProgress::Merge(merging)) = &self.in_progress else {
-            return false;
+    /// What brought in the file at `path` without a conflict, if anything did.
+    fn merged_in(&self, path: &Path) -> Option<Joining> {
+        let in_progress = self.in_progress.as_ref()?;
+        let brought_in = match in_progress {
+            InProgress::Merge(merging) => {
+                let incoming = self.incoming.as_ref();
+                let incoming = incoming.filter(|(from, _)| *from == merging.from);
+                incoming.is_some_and(|(_, files)| {
+                    files.iter().any(|it| it.path == path && !it.conflicted)
+                })
+            }
+            InProgress::Rebase(rebasing) => {
+                let stopped_on = || self.conflicts.keys().chain(self.settled.keys());
+                stopped_on().next().is_some()
+                    && !stopped_on().any(|it| it == path)
+                    && self.changed_by(rebasing).any(|it| it == path)
+            }
         };
-        let incoming = self.incoming.as_ref();
-        incoming
-            .filter(|(from, _)| *from == merging.from)
-            .is_some_and(|(_, files)| files.iter().any(|it| it.path == path && !it.conflicted))
+        brought_in.then(|| in_progress.joining())
     }
 
     /// `file` with the line counts and symbols a sample gives its versions, or else its lines
