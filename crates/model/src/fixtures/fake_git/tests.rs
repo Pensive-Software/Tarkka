@@ -59,8 +59,17 @@ fn keeps_the_contract_for_a_merge_that_stops() {
 #[test]
 fn keeps_the_contract_for_a_rebase_that_stops_twice() {
     let (git, dotfiles) = (FakeGit::default(), Path::new(DOTFILES_ROOT));
-    git.diverge(dotfiles);
-    contract::git::a_rebase_that_stops_twice(&git, dotfiles, "main", &work_setup_commits());
+    let commits = work_setup_commits();
+    git.diverge(dotfiles, commits.clone());
+    contract::git::a_rebase_that_stops_twice(&git, dotfiles, "main", &commits);
+}
+
+#[test]
+fn keeps_the_contract_for_a_rebase_git_refuses_to_go_on_with() {
+    let (git, dotfiles) = (FakeGit::default(), Path::new(DOTFILES_ROOT));
+    contract::git::a_rebase_refused_partway(&git, dotfiles, |commits| {
+        git.diverge(dotfiles, commits);
+    });
 }
 
 #[test]

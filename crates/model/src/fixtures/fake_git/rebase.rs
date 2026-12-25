@@ -3,7 +3,7 @@
 
 use std::{collections::VecDeque, mem, ops::Range, path::PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use gpui::SharedString;
 
 use super::{
@@ -156,10 +156,15 @@ impl FakeWorktree {
     fn replay_rest(&mut self) -> Result<Merged> {
         while let Some(next) = self.replaying.pop_front() {
             if let Some(InProgress::Rebase(rebasing)) = &mut self.in_progress {
-                rebasing.step += 1;
+                rebasing.step = rebasing.commits.len() - self.replaying.len();
                 rebasing.message = next.message.clone();
             }
             self.settled.clear();
+            let untracked = |path| self.disk.contains_key(path) && !self.index.contains_key(path);
+            if next.changes.iter().any(|(path, ..)| untracked(path)) {
+                self.replaying.push_front(next);
+                bail!("untracked working tree files would be overwritten by merge");
+            }
             for (path, before, after) in next.changes {
                 self.replay_file(path, before, after);
             }

@@ -41,34 +41,43 @@ pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
     let onto = read(&folder, "onto")?;
     let read = |name| read(&folder, name).unwrap_or_default();
     let (done, left) = (read("done"), read("git-rebase-todo"));
-    let commits: Vec<&str> = [&done, &left]
-        .into_iter()
-        .flat_map(|it| replayed(it))
-        .collect();
+    let (mut done, mut left): (Vec<_>, Vec<_>) = (done.lines().collect(), left.lines().collect());
+    // Each time Git refuses to pick a commit, such as one that adds a file that's there untracked,
+    // it lists the commit as done and leaves it on the list too.
+    done.dedup();
+    let still_left = done.last().is_some_and(|last| left.first() == Some(last));
+    let refused = still_left && !folder.join("stopped-sha").exists();
+    if refused {
+        left.remove(0);
+    }
+    let step = done.iter().filter_map(|it| replayed(it)).count();
+    let commits: Vec<&str> = done.into_iter().chain(left).filter_map(replayed).collect();
     Some(Rebasing {
         onto: named(cli, &onto).into(),
         commits: titled(cli, &commits),
-        step: replayed(&done).count(),
+        step,
         message: message(&read("message")).into(),
-        conflicted: conflicts::files(cli).unwrap_or_default(),
+        // Git still has the last commit's conflicts then, and they're settled.
+        conflicted: match refused {
+            true => Vec::new(),
+            false => conflicts::files(cli).unwrap_or_default(),
+        },
     })
 }
 
-/// The commits that the lines of a rebase's `list` make again. Its other lines run a command, drop
-/// a commit or move HEAD.
-fn replayed(list: &str) -> impl Iterator<Item = &str> {
-    list.lines().filter_map(|line| {
-        let mut words = line.split_whitespace();
-        let command = words.next()?;
-        let picks = ["pick", "reword", "edit", "squash", "fixup"];
-        let mut commit = words.next()?;
-        // `fixup -C` takes the commit's message too, and only `merge -C` takes a merge there was.
-        let flagged = commit.starts_with('-');
-        if flagged {
-            commit = words.next()?;
-        }
-        (picks.contains(&command) || command == "merge" && flagged).then_some(commit)
-    })
+/// The commit that a `line` of a rebase's list makes again. Other lines run a command, drop a
+/// commit or move HEAD.
+fn replayed(line: &str) -> Option<&str> {
+    let mut words = line.split_whitespace();
+    let command = words.next()?;
+    let picks = ["pick", "reword", "edit", "squash", "fixup"];
+    let mut commit = words.next()?;
+    // `fixup -C` takes the commit's message too, and only `merge -C` takes a merge there was.
+    let flagged = commit.starts_with('-');
+    if flagged {
+        commit = words.next()?;
+    }
+    (picks.contains(&command) || command == "merge" && flagged).then_some(commit)
 }
 
 fn titled(cli: &Runner<'_>, commits: &[&str]) -> Vec<Replayed> {

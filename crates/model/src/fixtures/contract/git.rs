@@ -18,7 +18,7 @@ use std::path::Path;
 use crate::GitBackend;
 
 pub use merges::{a_merge_that_stops, merge_commit};
-pub use rebases::a_rebase_that_stops_twice;
+pub use rebases::{a_rebase_refused_partway, a_rebase_that_stops_twice};
 pub use states::states;
 
 /// A check of the Git contract, run on a backend and the main worktree of its sample.

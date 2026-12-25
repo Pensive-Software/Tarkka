@@ -19,8 +19,8 @@ use std::{
 use anyhow::{Context as _, Result, bail};
 use gpui::SharedString;
 
-use super::changes;
 use super::states::State;
+use super::{BranchCommit, changes};
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
     FileVersions, FixtureGap, GitBackend, Head, Loss, Merged, Prompts, Rebasing, Reconcile,
@@ -200,10 +200,11 @@ impl FakeGit {
     }
 
     /// Switches the dotfiles at `root` to [`super::WORK_SETUP`], with nothing uncommitted and main as
-    /// its upstream. Each has commits the other lacks, so pulling to rebase stops at two of them.
-    pub fn diverge(&self, root: &Path) {
+    /// its upstream. The branch has `commits` main lacks, and main has changes of its own, so
+    /// pulling to rebase stops at the commits that conflict with those.
+    pub fn diverge(&self, root: &Path, commits: Vec<BranchCommit>) {
         self.in_worktree(root, |state| {
-            state.diverge("main", super::work_setup_commits());
+            state.diverge("main", commits);
             Ok(())
         })
         .expect("a sample worktree");

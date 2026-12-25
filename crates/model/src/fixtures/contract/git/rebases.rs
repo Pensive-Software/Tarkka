@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    ConflictSide, GitBackend, Merged, Rebasing, Reconcile, Trust, Version, fixtures::BranchCommit,
+    ConflictSide, GitBackend, Merged, Rebasing, Reconcile, Trust, Version,
+    fixtures::{BranchCommit, work_setup_commits},
 };
 use Trust::Trusted;
 
@@ -95,6 +96,53 @@ pub fn a_rebase_that_stops_twice(
     assert_eq!(after.upstream.unwrap().behind, 0);
     let made: Vec<_> = after.commits.iter().map(|it| it.title.as_ref()).collect();
     assert_eq!(made, commits.iter().rev().map(title).collect::<Vec<_>>());
+}
+
+/// Checks a rebase that Git refuses to go on with, since the next commit adds a file that's there
+/// untracked. `diverge` leaves the worktree on a branch with the commits given, which its upstream
+/// lacks, where the first of the sample's conflicts.
+///
+/// The rebase waits at the commit that was refused, counted once and with nothing conflicted, and
+/// goes on once the file is out of the way.
+pub fn a_rebase_refused_partway(
+    backend: &dyn GitBackend,
+    worktree: &Path,
+    diverge: impl FnOnce(Vec<BranchCommit>),
+) {
+    let [first, _, last] = <[BranchCommit; 3]>::try_from(work_setup_commits()).unwrap();
+    let in_the_way = PathBuf::from("notes.md");
+    let conflicted = PathBuf::from(first.files[0].0);
+    let adds = BranchCommit {
+        message: "Add notes",
+        files: vec![("notes.md", "Notes\n".to_owned())],
+    };
+    diverge(vec![first, adds, last]);
+    let pulled = backend.pull_with(worktree, Trusted, Reconcile::Rebase);
+    assert_eq!(pulled.unwrap(), Merged::Conflicted);
+    let theirs = ConflictSide::Theirs;
+    backend
+        .take_side(worktree, Trusted, &conflicted, theirs)
+        .unwrap();
+    backend
+        .write_file(worktree, &in_the_way, b"mine\n")
+        .unwrap();
+
+    for _ in 0..2 {
+        assert!(backend.continue_rebase(worktree, Trusted).is_err());
+        let refused = changes(backend, worktree);
+        let rebasing = refused.rebasing().expect("the rebase is left to finish");
+        assert_eq!((rebasing.step, rebasing.commits.len()), (2, 3));
+        assert_eq!(rebasing.stopped().unwrap().title, "Add notes");
+        assert_eq!(rebasing.conflicted, Vec::<PathBuf>::new());
+    }
+    backend
+        .discard(worktree, Trusted, &[in_the_way], "Notes")
+        .unwrap();
+    let went_on = backend.continue_rebase(worktree, Trusted);
+    assert_eq!(went_on.unwrap(), Merged::Conflicted);
+    let stopped = changes(backend, worktree);
+    let rebasing = stopped.rebasing().unwrap();
+    assert_eq!((rebasing.step, rebasing.commits.len()), (3, 3));
 }
 
 /// Git names the sides in its markers differently once it writes them again.
