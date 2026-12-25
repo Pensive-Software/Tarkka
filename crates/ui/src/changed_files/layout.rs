@@ -1,7 +1,7 @@
 //! The setting for how changed files are listed, flat or as a tree, which the switch over them
 //! changes too.
 
-use components::IconName;
+use components::{IconName, SegmentedControl};
 use gpui::App;
 use serde::{Deserialize, Serialize};
 use settings::{AnySetting, Choice, Control, Page, Scope, Setting, Settings};
@@ -40,14 +40,23 @@ impl FileLayout {
         FILE_LAYOUT.set_in(self, owner, cx);
     }
 
-    pub fn icon(self) -> IconName {
+    /// The switch between the two, for the row over the list it changes.
+    pub fn switch(scope: Scope, cx: &App) -> SegmentedControl {
+        let shown = Self::shown_in(scope, cx);
+        let at = Self::VARIANTS.iter().position(|layout| *layout == shown);
+        SegmentedControl::icons("file-layout", Self::VARIANTS.iter().map(|it| it.icon()), at)
+            .tooltips(Self::VARIANTS.iter().map(|it| it.label()))
+            .on_select(move |index, _, cx| Self::VARIANTS[index].show_in(scope, cx))
+    }
+
+    fn icon(self) -> IconName {
         match self {
             FileLayout::Flat => IconName::List,
             FileLayout::Tree => IconName::ListTree,
         }
     }
 
-    pub fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
             FileLayout::Flat => "Flat",
             FileLayout::Tree => "Tree",

@@ -4,18 +4,22 @@ mod find;
 
 use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
-use components::{FileNavHighlight, FileNavRow, NavPlace, SmoothScroll};
-use gpui::{AnyElement, Bounds, Context, Div, ElementId, Pixels, Task, Window, div, prelude::*};
-use model::FileStatus;
-use theme::{ActiveTheme, Typeset};
-
-use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds,
-    outline::{self, Entry, Folder, Toggled},
+use components::{DiffStat, Icon, IconName, ListRow, ListRowHighlight, RowPlace, SmoothScroll};
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, ElementId, Pixels, Task, Window, div, prelude::*,
 };
+use model::FileStatus;
+use settings::Scope;
+use theme::{ActiveTheme, IconSize, Typeset, dp};
+
+use super::{FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, noted_bounds};
 use crate::{
-    clear_after, file_icon::file_icon, search_field::search_field, shortcut::shortcut,
-    view_callback,
+    changed_files::{Entry, FileLayout, Folder, Toggled, count, folder_row, outline},
+    clear_after,
+    file_icon::file_icon,
+    search_field::search_field,
+    shortcut::shortcut,
+    view_callback_with,
 };
 
 /// How long the highlight and the list's own scroll take to follow, with a frame to spare.
@@ -27,35 +31,40 @@ const ROWS_UNDER: usize = 2;
 /// A slide of the highlight, which starts where it was on screen. That file's own row won't do:
 /// its folder may have closed, and the rows under it moved up.
 struct Slide {
-    from: NavPlace,
+    from: RowPlace,
     /// How far the list was scrolled then, until a frame shows how far that has moved it.
     scrolled: Option<Pixels>,
     _done: Task<()>,
 }
 
 pub(super) struct FilesList {
+    paths: Vec<PathBuf>,
+    layout: FileLayout,
     entries: Vec<Entry>,
     toggled: Toggled,
     scroll: SmoothScroll,
     /// Where the list was painted last.
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the highlight was drawn last, or is sliding to.
-    at: Option<NavPlace>,
+    at: Option<RowPlace>,
     slide: Option<Slide>,
     /// Counts the highlight's moves, so each one's slide starts over.
     moves: usize,
     /// Brings the file being read into view.
     follow: bool,
-    /// The entries or matches it showed in the last frame.
-    rows: Vec<usize>,
+    /// The rows it had in the last frame.
+    rows: Vec<Entry>,
     /// Counts among the files a search found.
     picked: usize,
 }
 
 impl FilesList {
-    pub fn new(paths: &[PathBuf]) -> Self {
+    pub fn new(paths: Vec<PathBuf>, cx: &App) -> Self {
+        let layout = FileLayout::shown_in(Scope::Everywhere, cx);
         Self {
-            entries: outline::entries(paths),
+            entries: outline::entries(layout, paths.iter().map(PathBuf::as_path)),
+            paths,
+            layout,
             toggled: Toggled::new(),
             scroll: SmoothScroll::new(),
             bounds: Rc::default(),
@@ -69,9 +78,25 @@ impl FilesList {
     }
 
     /// Keeps the folders that were opened or closed as they are.
-    pub fn set_files(&mut self, paths: &[PathBuf]) {
-        self.entries = outline::entries(paths);
+    pub fn set_files(&mut self, paths: Vec<PathBuf>) {
+        self.paths = paths;
+        self.list_again();
+    }
+
+    fn list_again(&mut self) {
+        self.entries = outline::entries(self.layout, self.paths.iter().map(PathBuf::as_path));
         self.slide = None;
+    }
+
+    fn show_as(&mut self, layout: FileLayout) {
+        if layout == self.layout {
+            return;
+        }
+        self.layout = layout;
+        self.toggled.clear();
+        self.rows.clear();
+        self.follow = true;
+        self.list_again();
     }
 
     /// `from` is the file that was being read, and `to` the one that now is.
@@ -79,7 +104,7 @@ impl FilesList {
         if from == to {
             return;
         }
-        outline::moved(&self.entries, from, to, &mut self.toggled);
+        outline::moved(&self.entries, Some(from), Some(to), &mut self.toggled);
         self.moves += 1;
         self.follow = true;
         self.slide = self.at.map(|from| Slide {
@@ -100,16 +125,6 @@ impl FilesList {
     fn scrolled(&self) -> Pixels {
         (-self.scroll.handle().offset().y).max(Pixels::ZERO)
     }
-
-    /// A file in a closed folder has the folder's row.
-    fn place_of(&self, file: usize, shown: &[usize]) -> Option<NavPlace> {
-        let row = shown
-            .iter()
-            .rposition(|&entry| self.entries[entry].files().contains(&file))?;
-        let depth = self.entries[shown[row]].depth();
-        let row = row as f32;
-        Some(NavPlace { row, depth })
-    }
 }
 
 impl ReadingView {
@@ -121,15 +136,9 @@ impl ReadingView {
     }
 
     fn toggle_folder(&mut self, folder: &Folder, cx: &mut Context<Self>) {
-        let open = self.is_open(folder);
-        self.list.toggled.insert(folder.path.clone(), !open);
+        self.list.toggled.insert(folder.path.clone(), !folder.open);
         self.list.slide = None;
         cx.notify();
-    }
-
-    fn is_open(&self, folder: &Folder) -> bool {
-        let reading = self.current_file();
-        outline::is_open(folder, reading, &self.list.toggled)
     }
 
     pub(super) fn files_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -168,13 +177,19 @@ impl ReadingView {
             .child(field)
             .child(
                 div()
+                    .flex()
                     .flex_none()
-                    .px(density.row_padding)
-                    .pt_2p5()
-                    .pb_2()
+                    .items_center()
+                    .justify_between()
+                    .h(density.row_height + dp(8.))
+                    .mt_1()
+                    .pl_4()
+                    .pr_2p5()
                     .typeset(density.small)
                     .text_color(colors.text_muted)
-                    .child(summary),
+                    .child(summary)
+                    // What a search finds is always flat.
+                    .children((!finding).then(|| FileLayout::switch(Scope::Everywhere, cx))),
             )
             .child(list)
             .into_any_element()
@@ -183,7 +198,7 @@ impl ReadingView {
     /// Brings row `current` into view first, if it's to be followed.
     fn rows_on_screen(
         &mut self,
-        rows: &[usize],
+        rows: &[Entry],
         current: Option<f32>,
         window: &Window,
         cx: &mut Context<Self>,
@@ -261,16 +276,23 @@ impl ReadingView {
                     .scroll
                     .scrolls(div().id("files"), cx)
                     .size_full()
+                    .px_2()
                     .child(content),
             )
             .child(noted_bounds(&self.list.bounds))
     }
 
     fn tree_list(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let entries = outline::shown(&self.list.entries, |folder| self.is_open(folder));
-        let place = self.list.place_of(self.current_file(), &entries);
-        let rows = entries.len();
-        let shown = self.rows_on_screen(&entries, place.map(|place| place.row), window, cx);
+        self.list
+            .show_as(FileLayout::shown_in(Scope::Everywhere, cx));
+        let reading = self.current_file();
+        let rows = outline::shown(&self.list.entries, Some(reading), &self.list.toggled);
+        let at = rows.iter().position(|row| row.stands_for(reading));
+        let place = at.map(|at| RowPlace {
+            row: at as f32,
+            depth: rows[at].depth(),
+        });
+        let shown = self.rows_on_screen(&rows, place.map(|place| place.row), window, cx);
         let height = cx.density().row_height.to_pixels(window.rem_size());
         let scrolled = self.list.scrolled();
         self.list.at = place;
@@ -280,72 +302,113 @@ impl ReadingView {
             }
             (slide.from, self.list.moves)
         });
-        let drawn = entries[shown.clone()]
+        let drawn = rows[shown.clone()]
             .iter()
-            .map(|&entry| self.entry_row(entry, cx).into_any_element())
+            .map(|row| {
+                self.list_row(row, reading, cx)
+                    .without_fill()
+                    .into_any_element()
+            })
             .collect();
-        let fill = place.map(|at| FileNavHighlight::fill(at).from(from).into_any_element());
-        let guide = place.map(|at| FileNavHighlight::guide(at).from(from).into_any_element());
+        let fill = place.map(|at| ListRowHighlight::fill(at).from(from).into_any_element());
+        let guide = place.map(|at| ListRowHighlight::guide(at).from(from).into_any_element());
         // The outermost folder that the rows at the top are in stays over them.
-        let over = entries[..(shown.start + 1).min(rows)]
+        let over = rows[..(shown.start + 1).min(rows.len())]
             .iter()
-            .rposition(|&entry| self.list.entries[entry].depth() == 0)
+            .rposition(|row| matches!(row, Entry::Folder(folder) if folder.depth == 0))
             .filter(|&row| scrolled > height * row as f32)
             .map(|row| {
-                let filled = place.is_some_and(|place| place.row == row as f32);
                 div()
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
+                    .px_2()
                     .bg(cx.theme().colors.surface_panel)
                     .occlude()
-                    .child(self.entry_row(entries[row], cx).filled(filled))
+                    .child(self.list_row(&rows[row], reading, cx))
             });
-        self.list(rows, shown, drawn, [fill, guide], cx)
+        self.list(rows.len(), shown, drawn, [fill, guide], cx)
             .children(over)
             .into_any_element()
     }
 
-    fn entry_row(&self, entry: usize, cx: &mut Context<Self>) -> FileNavRow {
-        let reading = self.current_file();
-        match &self.list.entries[entry] {
-            Entry::File { index, depth } => self.file_row(*index, cx).depth(*depth),
+    /// The row of file `reading`, or of the closed folder it's in, is the selected one.
+    fn list_row(&self, row: &Entry, reading: usize, cx: &mut Context<Self>) -> ListRow {
+        match row {
+            Entry::File {
+                index,
+                depth,
+                place,
+            } => self
+                .file_row(*index, cx)
+                .depth(*depth)
+                .when_some(place.clone(), ListRow::detail),
             Entry::Folder(folder) => {
-                let open = self.is_open(folder);
-                let files = folder.files.clone();
-                let comments = files.clone().map(|file| self.comments.waiting_on(file));
+                let id = format!("folder-{}", folder.path.display());
                 let toggled = folder.clone();
-                FileNavRow::folder(
-                    ElementId::Name(format!("folder-{}", folder.path.display()).into()),
-                    folder.name.clone(),
-                    open,
-                    files.len(),
-                )
-                .depth(folder.depth)
-                .comments(if open { 0 } else { comments.sum() })
-                .current(files.contains(&reading))
-                .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                    this.toggle_folder(&toggled, cx)
-                }))
+                folder_row(ElementId::Name(id.into()), folder)
+                    .when(!folder.open, |row| {
+                        let files = folder.files.clone();
+                        let comments = files.map(|file| self.comments.waiting_on(file)).sum();
+                        let files = count(folder.files.len(), |colors| colors.text_muted, cx);
+                        row.trailing(after_comments(comments, files, cx))
+                    })
+                    .on_click(view_callback_with(
+                        cx,
+                        move |this: &mut Self, _: usize, _, cx| this.toggle_folder(&toggled, cx),
+                    ))
             }
         }
+        .selected(row.stands_for(reading))
     }
 
-    fn file_row(&self, index: usize, cx: &mut Context<Self>) -> FileNavRow {
-        let file = &self.files[index].file;
-        let change = &file.change;
-        let icon = file_icon(&change.path, &self.projects, cx);
-        FileNavRow::file(("file", index), icon, change.name())
-            .lines(change.added, change.removed)
-            .when_some(self.files[index].body.no_lines(), |row, why| {
-                row.note(why.word())
-            })
-            .deleted(change.status() == FileStatus::Deleted)
-            .comments(self.comments.waiting_on(index))
-            .current(index == self.current_file())
-            .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
-                this.open_file(index, window, cx)
-            }))
+    fn file_row(&self, index: usize, cx: &mut Context<Self>) -> ListRow {
+        let file = &self.files[index];
+        let change = &file.file.change;
+        let ends_with = match file.body.no_lines() {
+            Some(why) => div()
+                .typeset(cx.density().small)
+                .text_color(cx.theme().colors.text_muted)
+                .child(why.word())
+                .into_any_element(),
+            None => DiffStat::new(change.added, change.removed).into_any_element(),
+        };
+        ListRow::new(("file", index), change.name())
+            .narrow()
+            .leading(file_icon(&change.path, &self.projects, cx))
+            .crossed_out(change.status() == FileStatus::Deleted)
+            .trailing(after_comments(
+                self.comments.waiting_on(index),
+                ends_with,
+                cx,
+            ))
+            .on_click(view_callback_with(
+                cx,
+                move |this: &mut Self, _: usize, window, cx| this.open_file(index, window, cx),
+            ))
     }
 }
+
+/// How many `comments` wait on what a row is for, if any do, before what else it ends with.
+fn after_comments(comments: usize, ends_with: impl IntoElement, cx: &App) -> Div {
+    let icon = Icon::new(IconName::MessageSquare)
+        .size(IconSize::Small)
+        .color(cx.theme().colors.text_muted);
+    let comments = (comments > 0).then(|| {
+        div().flex().items_center().gap_1().child(icon).child(count(
+            comments,
+            |colors| colors.text,
+            cx,
+        ))
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .children(comments)
+        .child(ends_with)
+}
+
+#[cfg(test)]
+mod tests;

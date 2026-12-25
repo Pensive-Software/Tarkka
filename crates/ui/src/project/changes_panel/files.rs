@@ -11,14 +11,14 @@ use gpui::{
     AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
 };
 use model::{FileChange, FileStatus, Joining, Staging};
-use theme::{ActiveTheme, ColorRole};
+use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
+    changed_files::{Entry, count, folder_row},
     clear_after,
-    project::{CopyPath, FileKey, Source, file_layout::FileLayout},
+    project::{CopyPath, FileKey, Source},
     shortcut::shortcut,
-    tree::{Entry, Open, RowKind, Shape, rows},
     view_callback, view_callback_with,
 };
 
@@ -29,48 +29,6 @@ pub(crate) fn part_of(joining: Joining) -> SharedString {
 
 /// How long the pointer rests on a file before its path shows.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(super) enum FileRow {
-    /// The file at this index of the list, `depth` folders in.
-    File { index: usize, depth: usize },
-    /// A folder of the tree layout, at `position` among its rows.
-    Folder {
-        name: String,
-        depth: usize,
-        position: usize,
-    },
-}
-
-pub(super) fn file_rows(layout: FileLayout, files: &[FileChange]) -> Vec<FileRow> {
-    match layout {
-        FileLayout::Flat => (0..files.len())
-            .map(|index| FileRow::File { index, depth: 0 })
-            .collect(),
-        FileLayout::Tree => {
-            let shape = Shape {
-                open: Open::All,
-                fold: true,
-                sort: None,
-            };
-            rows(files.iter().map(|file| Entry::file(&file.path)), &shape)
-                .into_iter()
-                .enumerate()
-                .map(|(position, row)| match row.kind {
-                    RowKind::Folder { .. } => FileRow::Folder {
-                        name: row.name,
-                        depth: row.depth,
-                        position,
-                    },
-                    RowKind::File { index } => FileRow::File {
-                        index,
-                        depth: row.depth,
-                    },
-                })
-                .collect()
-        }
-    }
-}
 
 impl ChangesPanel {
     /// A conflicted one that still has markers opens to be resolved instead, and so does one a
@@ -163,59 +121,82 @@ impl ChangesPanel {
         &self,
         source: &Source,
         files: &[FileChange],
-        row: &FileRow,
+        row: &Entry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            FileRow::Folder {
-                name,
+            Entry::Folder(folder) => {
+                let key = FileKey {
+                    source: source.clone(),
+                    path: folder.path.clone(),
+                };
+                let reading = index_in(source, files, self.selected.as_ref());
+                let (open, toggled) = (folder.open, folder.path.clone());
+                let source = source.clone();
+                folder_row(element_id("folder", &key), folder)
+                    .when(!open, |row| {
+                        row.trailing(count(folder.files.len(), |colors| colors.text_muted, cx))
+                    })
+                    .selected(!open && folder.holds(reading))
+                    .on_click(view_callback_with(
+                        cx,
+                        move |this: &mut Self, _: usize, _, cx| {
+                            let folders = this.toggled.entry(source.clone()).or_default();
+                            folders.insert(toggled.clone(), !open);
+                            cx.notify()
+                        },
+                    ))
+                    .into_any_element()
+            }
+            Entry::File {
+                index,
                 depth,
-                position,
-            } => ListRow::new(("folder", *position), name.clone())
-                .depth(*depth)
-                .disclosure(true)
-                .muted()
-                .into_any_element(),
-            FileRow::File { index, depth } => {
+                place,
+            } => {
                 let Some(file) = files.get(*index) else {
                     return div().into_any_element();
                 };
                 let key = file_key(source, file);
-                self.file_row(key, file, *depth, cx).into_any_element()
+                self.file_row(key, file, cx)
+                    .depth(*depth)
+                    .when_some(place.clone(), ListRow::detail)
+                    .into_any_element()
             }
         }
     }
 
-    fn file_row(
-        &self,
-        key: FileKey,
-        file: &FileChange,
-        depth: usize,
-        cx: &mut Context<Self>,
-    ) -> ListRow {
-        let fill = match file.staging() {
-            Staging::Unstaged => RingFill::Empty,
-            Staging::Partly => RingFill::Half,
-            Staging::Staged => RingFill::Full,
+    fn file_row(&self, key: FileKey, file: &FileChange, cx: &mut Context<Self>) -> ListRow {
+        let uncommitted = key.source == Source::Uncommitted;
+        let fill = match uncommitted {
+            true => ring_fill(file.staging()),
+            false => RingFill::Full,
         };
-        let ring =
-            StatusRing::new(element_id("ring", &key), fill).color(status_color(file.status()));
-        let ring = ring.locked(file.is_held());
-        let ring = if key.source == Source::Uncommitted {
+        let ring = StatusRing::new(element_id("ring", &key), fill)
+            .color(status_color(file.status()))
+            .locked(file.is_held());
+        let ring = if uncommitted {
             let path = key.path.clone();
             ring.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.toggle_staged(&path, cx)
             }))
         } else {
-            ring
+            ring.size(dp(10.))
         };
         let selected = self.selected.as_ref() == Some(&key);
-        let uncommitted = key.source == Source::Uncommitted;
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let row = ListRow::new(element_id("file", &key), file.name())
-            .depth(depth)
+            .narrow()
             .leading(ring)
-            .trailing(DiffStat::new(file.added, file.removed))
+            .when(fill == RingFill::Checked, ListRow::muted)
+            .map(|row| match file.is_conflicted() {
+                true => row.trailing(
+                    div()
+                        .typeset(cx.density().small)
+                        .text_color(cx.theme().colors.diff_removed)
+                        .child("Conflict"),
+                ),
+                false => row.trailing(DiffStat::new(file.added, file.removed)),
+            })
             .selected(selected)
             .hovered(menu_open || self.hovered.as_ref() == Some(&key))
             .when(uncommitted, |row| {
@@ -259,7 +240,25 @@ impl ChangesPanel {
     }
 }
 
-fn status_color(status: FileStatus) -> ColorRole {
+/// Where the file that `key` names is among `files`, which are the ones in `source`.
+pub(super) fn index_in(
+    source: &Source,
+    files: &[FileChange],
+    key: Option<&FileKey>,
+) -> Option<usize> {
+    let key = key.filter(|key| key.source == *source)?;
+    files.iter().position(|file| file.path == key.path)
+}
+
+pub(super) fn ring_fill(staging: Staging) -> RingFill {
+    match staging {
+        Staging::Unstaged => RingFill::Empty,
+        Staging::Partly => RingFill::Half,
+        Staging::Staged => RingFill::Checked,
+    }
+}
+
+pub(in crate::project) fn status_color(status: FileStatus) -> ColorRole {
     match status {
         FileStatus::Added | FileStatus::Untracked => |colors| colors.diff_added,
         FileStatus::Modified | FileStatus::Renamed => |colors| colors.diff_modified,

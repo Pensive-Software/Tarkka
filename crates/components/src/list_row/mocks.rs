@@ -1,8 +1,10 @@
-use gpui::{div, prelude::*};
+use gpui::{AnyElement, div, prelude::*};
 use theme::{IconSize, dp};
 
-use super::ListRow;
-use crate::{DiffStat, IconName, RingFill, StatusMark, StatusRing, Tone, Tooltip, gallery::Panel};
+use super::{ListRow, ListRowHighlight, RowPlace};
+use crate::{
+    DiffStat, FileIcon, IconName, RingFill, StatusMark, StatusRing, Tone, Tooltip, gallery::Panel,
+};
 
 fn tree() -> Vec<ListRow> {
     let folder = |id: &'static str, name: &'static str, depth, open| {
@@ -28,6 +30,32 @@ fn tree() -> Vec<ListRow> {
             .trailing(StatusMark::Letter('M', |colors| colors.diff_modified)),
         file("readme", "README.md", 0),
     ]
+}
+
+/// The selected row's fill and guide, drawn apart from it.
+fn sliding() -> AnyElement {
+    let at = RowPlace { row: 2., depth: 1 };
+    let file = |name: &'static str| {
+        ListRow::new(name, name)
+            .narrow()
+            .without_fill()
+            .leading(FileIcon::file(name, "rust"))
+            .trailing(DiffStat::new(12, 3))
+    };
+    div()
+        .relative()
+        .child(ListRowHighlight::fill(at))
+        .child(
+            ListRow::new("rules", "rules")
+                .narrow()
+                .disclosure(true)
+                .muted(),
+        )
+        .child(file("old_rules.rs").depth(1).crossed_out(true))
+        .child(file("late_train.rs").depth(1).selected(true))
+        .child(file("tides.rs"))
+        .child(ListRowHighlight::guide(at))
+        .into_any_element()
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -85,6 +113,53 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     )],
                 )
                 .section(
+                    "In a narrow sidebar",
+                    [
+                        (
+                            "Levels step in by less",
+                            column(vec![
+                                ListRow::new("p", "ui/src")
+                                    .narrow()
+                                    .disclosure(true)
+                                    .muted(),
+                                ListRow::new("q", "project")
+                                    .narrow()
+                                    .depth(1)
+                                    .disclosure(true)
+                                    .muted(),
+                                file("r", "header.rs", RingFill::Checked)
+                                    .narrow()
+                                    .depth(2)
+                                    .muted(),
+                                file("s", "mod.rs", RingFill::Half)
+                                    .narrow()
+                                    .depth(2)
+                                    .selected(true),
+                                ListRow::new("t", "reading")
+                                    .narrow()
+                                    .depth(1)
+                                    .disclosure(false)
+                                    .muted(),
+                            ]),
+                        ),
+                        (
+                            "With the folder each is in",
+                            column(vec![
+                                file("u", "mod.rs", RingFill::Empty).detail("project"),
+                                file("v", "mod.rs", RingFill::Half)
+                                    .detail("reading")
+                                    .selected(true),
+                                file("w", "mod.rs", RingFill::Empty)
+                                    .detail("project/changes_panel/timeline"),
+                            ]),
+                        ),
+                        (
+                            "The highlight drawn apart, to slide",
+                            Panel::new(dp(256.), [sliding()]).into_any_element(),
+                        ),
+                    ],
+                )
+                .section(
                     "A project's tree",
                     [
                         ("Status as color, a letter on Cargo.lock", column(tree())),
@@ -139,6 +214,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(960., 1440.),
+        .size(960., 1720.),
     ]
 }

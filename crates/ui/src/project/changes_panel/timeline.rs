@@ -1,33 +1,34 @@
 //! The timeline: the work stashed on the branch, the uncommitted work and its files, then the
 //! branch's commits and the base's before them, each commit opening on its files.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use components::{
-    Button, ButtonStyle, FadeText, Icon, IconName, RingFill, SegmentedControl, SmoothScroll,
-    StatusRing, TimelineLine, TimelineNode, TimelineRow, on_line, text_tooltip,
+    Button, ButtonStyle, FadeText, Icon, IconName, SmoothScroll, StatusRing, TimelineLine,
+    TimelineNode, TimelineRow, on_line, text_tooltip,
 };
 use gpui::{
-    AnyElement, App, Context, ListAlignment, ListState, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Window, div, list, prelude::*, px,
+    AnyElement, App, Context, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent,
+    Pixels, SharedString, Window, div, list, prelude::*, px,
 };
 use model::{
-    Amended, Changes, Commit, Discarded, InProgress, Source, Staging, short_sha, skipped_conflicted,
+    Amended, Changes, Commit, Discarded, FileChange, FileKey, InProgress, Source, Staging,
+    short_sha, skipped_conflicted,
 };
-use strum::VariantArray;
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     ChangesEvent, ChangesPanel,
     description::unwrapped,
-    files::{FileRow, file_rows, part_of},
+    files::{index_in, part_of, ring_fill},
     menu::ChangesMenu,
 };
 use crate::{
+    changed_files::{Entry, FileLayout, Toggled, outline},
     list_splice::splice_keyed,
     popover,
-    project::{Control, file_layout::FileLayout},
-    view_callback, view_callback_with,
+    project::Control,
+    view_callback,
 };
 
 /// How far past the panel the timeline lays out rows, so scrolling doesn't show gaps.
@@ -38,6 +39,9 @@ use crate::{
 const OVERDRAW: Pixels = px(200.);
 /// The base's commits shown under the branch's until Expand, the last of them fading.
 const EARLIER_FOLDED: usize = 4;
+/// How long the list takes to bring the file being read into view, and how far down it puts it.
+const FOLLOW: Duration = Duration::from_millis(150);
+const REVEALED: f32 = 0.35;
 
 /// How many of the base's commits Git lists: all of them when `expanded`, or else one more than
 /// shows, to tell whether there are more to expand.
@@ -134,13 +138,17 @@ impl ChangesPanel {
             self.timeline.list.remeasure();
         }
         let state = self.worktree.state.read(cx);
+        let layout = FileLayout::shown_in(self.worktree.scope(), cx);
         let inputs = TimelineInputs {
             changes: changes.clone(),
             branch: self.worktree.branch(cx),
             discarded: state.discarded().cloned().collect(),
             amended: state.amended().cloned(),
             merges: self.shows_merges(cx),
-            layout: FileLayout::shown_in(self.worktree.scope(), cx),
+            layout,
+            // A flat list is the same whatever is being read.
+            reading: (self.selected.clone()).filter(|_| layout == FileLayout::Tree),
+            toggled: self.toggled.clone(),
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
             open_commit: self.open_commit.clone(),
@@ -148,10 +156,61 @@ impl ChangesPanel {
         if self.timeline.inputs.as_ref() == Some(&inputs) {
             return;
         }
+        let was = self.timeline.inputs.as_ref();
+        self.timeline.follow |= was.is_some_and(|was| was.layout != layout);
         let items = timeline_items(changes, &inputs);
         splice_keyed(&self.timeline.list, &self.timeline.items, &items);
         self.timeline.items = items;
         self.timeline.inputs = Some(inputs);
+    }
+
+    /// Brings the row of the file being read into view, unless all of it is.
+    pub(super) fn follow_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = &self.selected else {
+            return;
+        };
+        let changes = self.worktree.changes(cx);
+        let files = changes.files(&key.source);
+        let Some(file) = index_in(&key.source, files, Some(key)) else {
+            return;
+        };
+        let row = self.timeline.items.iter().position(|item| match item {
+            Item::UncommittedFile(row) => key.source == Source::Uncommitted && row.stands_for(file),
+            Item::CommitFile { sha, row, .. } => {
+                key.source == Source::Commit(sha.clone()) && row.stands_for(file)
+            }
+            _ => false,
+        });
+        let Some(row) = row else {
+            return;
+        };
+        let (list, scroll) = (&self.timeline.list, &self.timeline.scroll);
+        let page = list.viewport_bounds();
+        let height = cx.density().row_height.to_pixels(window.rem_size());
+        let from_top = match list.bounds_for_item(row) {
+            Some(bounds) => bounds.top() - page.top(),
+            // It's out of view, past rows that are nearly all this tall.
+            None => {
+                let top = list.logical_scroll_top();
+                height * (row as f32 - top.item_ix as f32) - top.offset_in_item
+            }
+        };
+        let page = page.size.height;
+        if from_top >= Pixels::ZERO && from_top + height <= page {
+            return;
+        }
+        let above = page * REVEALED;
+        if cx.reduce_motion() || from_top.abs() > page * 2. {
+            scroll.stop();
+            list.scroll_to(ListOffset {
+                item_ix: row.saturating_sub((above / height) as usize),
+                offset_in_item: Pixels::ZERO,
+            });
+            cx.notify();
+        } else {
+            let at = list.scroll_px_offset_for_scrollbar().y;
+            scroll.glide_to(at - (from_top - above), FOLLOW, window, cx);
+        }
     }
 
     pub(super) fn timeline(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -247,12 +306,7 @@ impl ChangesPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let total = changes.uncommitted.len();
-        let fill = match changes.staging() {
-            Staging::Unstaged => RingFill::Empty,
-            Staging::Partly => RingFill::Half,
-            Staging::Staged => RingFill::Full,
-        };
-        let ring = StatusRing::new("stage-all", fill)
+        let ring = StatusRing::new("stage-all", ring_fill(changes.staging()))
             .color(|colors| colors.diff_modified)
             .size(on_line(dp(14.), window));
         let ring = if total > 0 {
@@ -276,9 +330,6 @@ impl ChangesPanel {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let open = self.uncommitted_open;
-        let layout = FileLayout::VARIANTS
-            .iter()
-            .position(|layout| *layout == FileLayout::shown_in(self.worktree.scope(), cx));
         TimelineRow::new()
             .items_center()
             .h(density.row_height + dp(8.))
@@ -353,20 +404,7 @@ impl ChangesPanel {
                     }),
             )
             .children(self.more_button(changes.offers_stash(), cx))
-            .child(
-                SegmentedControl::icons(
-                    "file-layout",
-                    FileLayout::VARIANTS.iter().map(|layout| layout.icon()),
-                    layout,
-                )
-                .tooltips(FileLayout::VARIANTS.iter().map(|layout| layout.label()))
-                .on_select(view_callback_with(
-                    cx,
-                    |this: &mut Self, index: usize, _, cx| {
-                        FileLayout::VARIANTS[index].show_in(this.worktree.scope(), cx)
-                    },
-                )),
-            )
+            .child(FileLayout::switch(self.worktree.scope(), cx))
     }
 
     fn earlier_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -518,14 +556,14 @@ fn timeline_items(changes: &Changes, inputs: &TimelineInputs) -> Vec<Item> {
     items.push(Item::Uncommitted);
     if inputs.uncommitted_open {
         let files = &changes.uncommitted;
-        let rows = file_rows(inputs.layout, files);
+        let rows = inputs.file_rows(Source::Uncommitted, files);
         let mut rows: Vec<_> = rows.into_iter().map(Item::UncommittedFile).collect();
         for discarded in discarded {
             // Before the file that came after them, or last once that one is gone too.
+            let before = discarded.before.as_ref();
+            let before = files.iter().position(|file| Some(&file.path) == before);
             let after = |row: &Item| match row {
-                Item::UncommittedFile(FileRow::File { index, .. }) => {
-                    Some(&files[*index].path) == discarded.before.as_ref()
-                }
+                Item::UncommittedFile(row) => before.is_some_and(|file| row.stands_for(file)),
                 _ => false,
             };
             let at = rows.iter().position(after).unwrap_or(rows.len());
@@ -583,7 +621,8 @@ fn commit_items(commit: &Commit, era: Era, inputs: &TimelineInputs, items: &mut 
     });
     if open {
         items.extend(
-            file_rows(inputs.layout, &commit.files)
+            inputs
+                .file_rows(Source::Commit(commit.sha.clone()), &commit.files)
                 .into_iter()
                 .map(|row| Item::CommitFile {
                     sha: commit.sha.clone(),
@@ -604,7 +643,7 @@ enum Item {
     Stashed,
     /// The node that stages everything, the label that folds the files, and the layout switcher.
     Uncommitted,
-    UncommittedFile(FileRow),
+    UncommittedFile(Entry),
     /// Holds the sha of the discard's stash.
     Discarded(SharedString),
     /// The line under the commit with this sha, which an amend just made.
@@ -621,7 +660,7 @@ enum Item {
     CommitFile {
         sha: SharedString,
         era: Era,
-        row: FileRow,
+        row: Entry,
     },
     /// The space under the open commit's files.
     CommitFilesEnd {
@@ -638,6 +677,8 @@ pub(super) struct Timeline {
     /// What `items` came from, to lay them out again only when it changes.
     inputs: Option<TimelineInputs>,
     measured_at: Option<RowMetrics>,
+    /// Brings the file being read into view.
+    pub(super) follow: bool,
 }
 
 impl Timeline {
@@ -649,6 +690,7 @@ impl Timeline {
             items: Vec::new(),
             inputs: None,
             measured_at: None,
+            follow: false,
         }
     }
 }
@@ -682,6 +724,8 @@ struct TimelineInputs {
     amended: Option<Amended>,
     merges: bool,
     layout: FileLayout,
+    reading: Option<FileKey>,
+    toggled: HashMap<Source, Toggled>,
     uncommitted_open: bool,
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
@@ -696,9 +740,21 @@ impl PartialEq for TimelineInputs {
             && self.amended == other.amended
             && self.merges == other.merges
             && self.layout == other.layout
+            && self.reading == other.reading
+            && self.toggled == other.toggled
             && self.uncommitted_open == other.uncommitted_open
             && self.earlier_expanded == other.earlier_expanded
             && self.open_commit == other.open_commit
+    }
+}
+
+impl TimelineInputs {
+    fn file_rows(&self, source: Source, files: &[FileChange]) -> Vec<Entry> {
+        let reading = index_in(&source, files, self.reading.as_ref());
+        let none = Toggled::new();
+        let toggled = self.toggled.get(&source).unwrap_or(&none);
+        let paths = files.iter().map(|file| file.path.as_path());
+        outline::shown(&outline::entries(self.layout, paths), reading, toggled)
     }
 }
 

@@ -12,7 +12,7 @@ use gpui::{Context, SharedString, Task};
 
 use processes::end_processes_in;
 
-use super::{Operation, ProjectId, Projects};
+use super::{Operation, ProjectId, Projects, operations::Says};
 use crate::{GitBackend, Loss, ProjectFile, Unmerged};
 
 impl Projects {
@@ -99,7 +99,7 @@ impl Projects {
                 });
                 this.then_read_repository(project, write, cx)
             },
-            |()| None,
+            |()| Says::Done,
             cx,
         );
         cx.spawn(async move |this, cx| {
@@ -141,7 +141,7 @@ impl Projects {
                 });
                 this.then_read_repository(project, write, cx)
             },
-            |()| None,
+            |()| Says::Done,
             cx,
         )
     }

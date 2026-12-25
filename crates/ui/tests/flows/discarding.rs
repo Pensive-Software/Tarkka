@@ -10,8 +10,8 @@ const FILES: [&str; 7] = [
     "row.rs",
     "scope.rs",
     "colors.rs",
-    "fuzzy.rs",
     "root.rs",
+    "fuzzy.rs",
     "design.md",
 ];
 
@@ -60,11 +60,11 @@ fn the_file_under_a_discarded_one_is_shown_or_else_the_one_above(cx: &mut TestAp
     let mut window = App::new(cx).open_changes(TARKKA);
     show(&mut window, "colors.rs");
     discard(&mut window, "colors.rs");
-    assert!(window.shows_page_at("fuzzy.rs"));
+    assert!(window.shows_page_at("root.rs"));
 
     show(&mut window, "design.md");
     discard(&mut window, "design.md");
-    assert!(window.shows_page_at("root.rs"));
+    assert!(window.shows_page_at("fuzzy.rs"));
 }
 
 #[gpui::test]

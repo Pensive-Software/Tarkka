@@ -2,7 +2,7 @@
 
 use components::{DiffRow, FoldRow};
 use gpui::{App, Bounds, Context, Pixels, TextStyle, Window};
-use theme::{ActiveTheme, Density, Dp, dp};
+use theme::{Density, Dp, WindowTheme, dp};
 
 use super::{
     ReadingView, blocked,
@@ -88,7 +88,7 @@ pub(super) fn header_height(density: &Density) -> Dp {
 impl ReadingView {
     /// `None` until the page has been painted.
     pub(super) fn measurements(&self, window: &Window, cx: &App) -> Option<Measured> {
-        let density = cx.density();
+        let density = window.density(cx);
         Some(Measured {
             width: self.bounds.get()?.size.width,
             rem: window.rem_size(),
@@ -105,7 +105,7 @@ impl ReadingView {
             return;
         };
         let Measured { width, rem, .. } = measured;
-        let density = cx.density();
+        let density = window.density(cx);
         if self.measured == Some(measured) {
             return;
         }
@@ -201,10 +201,11 @@ impl ReadingView {
     }
 
     pub(super) fn steps(&self, window: &Window, cx: &App) -> Steps<'_> {
+        let density = window.density(cx);
         Steps {
             lines: &self.lines,
             geometry: &self.geometry,
-            lengths: Lengths::new(header_height(cx.density()), cx.density(), window),
+            lengths: Lengths::new(header_height(density), density, window),
         }
     }
 
@@ -222,7 +223,7 @@ impl ReadingView {
         let height = self.bounds.get()?.size.height;
         self.measured?;
         let rem = window.rem_size();
-        let density = cx.density();
+        let density = window.density(cx);
         let bar = step_bar::room(density);
         Some(Band {
             scroll,

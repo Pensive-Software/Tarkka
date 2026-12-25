@@ -1,6 +1,7 @@
 //! Views: the screens and panels that read models and own their view state.
 
 mod age;
+mod changed_files;
 mod control_notice;
 #[cfg(feature = "mocks")]
 mod demo_window;
@@ -116,7 +117,7 @@ fn declare_settings(cx: &mut App) {
     project::tab_options::declare_settings(cx);
     project::base_branch::declare_settings(cx);
     project::merge_commits::declare_settings(cx);
-    project::file_layout::declare_settings(cx);
+    changed_files::layout::declare_settings(cx);
     project::worktree_folder::declare_settings(cx);
     projects_folder::declare_settings(cx);
     project::background_fetch::declare_settings(cx);

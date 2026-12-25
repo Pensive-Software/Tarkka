@@ -135,7 +135,8 @@ impl Projects {
                     None => ProjectFile::base_branch_in(git, path),
                 };
                 let base = named.as_ref().ok().cloned().flatten();
-                let changes = git.changes(path, trust, earlier, base.as_deref())?;
+                let mut changes = git.changes(path, trust, earlier, base.as_deref())?;
+                changes.sort_files();
                 Ok((changes, named.err()))
             },
             cx,
@@ -239,7 +240,15 @@ impl Projects {
     }
 
     #[cfg(any(test, feature = "fixtures"))]
-    pub(crate) fn insert_changes(&mut self, worktree: &Path, changes: Load<Changes>, cx: &mut App) {
+    pub(crate) fn insert_changes(
+        &mut self,
+        worktree: &Path,
+        mut changes: Load<Changes>,
+        cx: &mut App,
+    ) {
+        if let Load::Ready(changes) = &mut changes {
+            changes.sort_files();
+        }
         self.update_worktree(worktree, cx, |state, cx| {
             state.changes = Some(changes.map(Arc::new));
             cx.notify();
