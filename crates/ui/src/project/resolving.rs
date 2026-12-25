@@ -4,10 +4,9 @@
 use std::path::PathBuf;
 
 use gpui::{Context, Entity, Focusable, Subscription, Window, prelude::*};
-use model::GitWork;
 
 use super::{
-    Panel, ProjectView, TrustWanted,
+    Control, Panel, ProjectView, TrustWanted,
     conflict_screen::{ConflictScreen, ScreenEvent},
 };
 
@@ -83,11 +82,7 @@ impl ProjectView {
                 window.focus(&self.focus_handle, cx);
             }
             ScreenEvent::CommitWanted => {
-                let rebasing = self.worktree.changes(cx).rebasing().is_some();
-                self.changes_panel.update(cx, |panel, cx| match rebasing {
-                    true => panel.continue_rebase(cx),
-                    false => panel.commit_merge(cx),
-                })
+                (self.changes_panel).update(cx, |panel, cx| panel.finish(false, cx))
             }
             ScreenEvent::AbortWanted => self.abort(cx),
         }
@@ -100,7 +95,7 @@ impl ProjectView {
         let changes = self.worktree.changes(cx);
         if let Some(in_progress) = &changes.in_progress {
             let open = self.resolving.as_ref().is_some_and(|it| it.open);
-            let waits = !self.worktree.is_running(GitWork::ContinueRebase, cx);
+            let waits = !self.worktree.is_running(Control::Commit, cx);
             if open && waits && in_progress.conflicted().is_empty() {
                 self.show_panel(Panel::Changes, cx);
             }

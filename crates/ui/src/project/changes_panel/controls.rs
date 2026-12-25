@@ -7,7 +7,7 @@ use components::Button;
 use gpui::{
     Anchor, App, Context, Entity, SharedString, Task, Window, anchored, deferred, div, prelude::*,
 };
-use model::{Finished, GitWork, Notice, Operation, Projects, Severity};
+use model::{Finished, GitWork, Notice, Projects, Severity};
 
 use super::{ChangesPanel, StashVerb};
 use crate::project::{Control, show_notice};
@@ -23,13 +23,6 @@ impl ChangesPanel {
         self.run_git(control, sync, |_, (), _| {}, cx);
     }
 
-    /// True for work any window started, not only this one.
-    pub(crate) fn is_running(&self, control: Control, cx: &App) -> bool {
-        let starts = |work: &GitWork| Control::starting(*work) == control;
-        let mut works = GitWork::ALL.into_iter().filter(starts);
-        works.any(|work| self.worktree.is_running(work, cx))
-    }
-
     /// Does nothing while the work is already running, and asks for trust first when the repository
     /// needs it. `done` runs only if this panel is still here once Git finishes. Whatever picks the
     /// work by what's in the worktree asks for trust itself, since that may change while the window
@@ -42,7 +35,7 @@ impl ChangesPanel {
         done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.is_running(control, cx) {
+        if self.worktree.is_running(control, cx) {
             return;
         }
         if !self.worktree.trusted(cx) {
@@ -72,11 +65,8 @@ impl ChangesPanel {
         finished: &Finished,
         cx: &mut Context<Self>,
     ) {
-        let Operation::Git { worktree, work } = &finished.operation else {
-            return;
-        };
-        if *worktree == self.worktree.path {
-            self.show_notice(Control::starting(*work), finished.notice.clone(), cx);
+        if let Some(control) = self.worktree.finished(finished) {
+            self.show_notice(control, finished.notice.clone(), cx);
         }
     }
 
@@ -220,7 +210,7 @@ impl Control {
             .collect()
     }
 
-    pub(super) fn starting(work: GitWork) -> Self {
+    pub(in crate::project) fn starting(work: GitWork) -> Self {
         match work {
             GitWork::Fetch => Control::Fetch,
             GitWork::Pull => Control::Pull,

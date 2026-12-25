@@ -88,7 +88,7 @@ impl ChangesPanel {
         };
         let busy = [StashVerb::Pop, StashVerb::Apply, StashVerb::Drop]
             .into_iter()
-            .any(|verb| self.is_running(Control::Stashed(verb), cx));
+            .any(|verb| self.worktree.is_running(Control::Stashed(verb), cx));
         TimelineRow::new()
             .items_center()
             .h(density.row_height + dp(4.))

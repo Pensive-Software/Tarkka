@@ -24,7 +24,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
     Window, actions, div, prelude::*,
 };
-use model::{Finished, GitWork, InProgress, Rebasing, Replayed};
+use model::{Finished, InProgress, Rebasing, Replayed};
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
@@ -35,7 +35,7 @@ use self::{
     settling::Given,
     stops::{Stop, Stops},
 };
-use super::{CommitStaged, TrustWanted, shown_worktree::ShownWorktree};
+use super::{CommitStaged, Control, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
     editor::{ConflictStep, ConflictsPassed, Editor},
     key_binding,
@@ -117,7 +117,7 @@ impl ConflictScreen {
                 &worktree.projects,
                 window,
                 |this, _, finished: &Finished, window, cx| {
-                    if this.worktree.went_on(finished) {
+                    if this.worktree.finished(finished) == Some(Control::Commit) {
                         this.follow_worktree(window, cx)
                     }
                 },
@@ -212,7 +212,7 @@ impl ConflictScreen {
     /// While Git makes a rebase's commits, the files stay the ones settled here until it stops on
     /// another.
     fn follow_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.worktree.is_running(GitWork::ContinueRebase, cx) {
+        if self.worktree.is_running(Control::Commit, cx) {
             return;
         }
         self.list_files(window, cx);

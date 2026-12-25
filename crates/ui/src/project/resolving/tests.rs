@@ -39,7 +39,7 @@ async fn the_screen_stays_when_the_changes_are_read_between_two_commits(cx: &mut
         })
     });
     view.update(cx, |view, cx| {
-        (view.changes_panel).update(cx, |panel, cx| panel.continue_rebase(cx))
+        (view.changes_panel).update(cx, |panel, cx| panel.finish(false, cx))
     });
     git.make_stopped_commit(root);
     projects.update(cx, |projects, cx| {

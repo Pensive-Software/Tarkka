@@ -9,6 +9,7 @@ mod description;
 mod discarded;
 mod files;
 mod header;
+mod in_progress;
 mod menu;
 pub(crate) mod merge_commits;
 #[cfg(feature = "mocks")]

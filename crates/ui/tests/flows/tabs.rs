@@ -2,8 +2,8 @@ use std::path::Path;
 
 use gpui::TestAppContext;
 use model::{
-    GitBackend as _,
-    fixtures::{FAKE_SERVER, TARKKA, TARKKA_ROOT},
+    GitBackend as _, Trust,
+    fixtures::{DOTFILES, DOTFILES_ROOT, FAKE_SERVER, FakeGit, TARKKA, TARKKA_ROOT, WORK_SETUP},
 };
 
 use crate::driver::{App, Key, Window};
@@ -135,6 +135,24 @@ fn a_commit_closes_the_tabs_of_the_files_it_took(cx: &mut TestAppContext) {
     window.type_text("Commit from the view");
     window.press(Key::Commit);
     assert_eq!(tabs(&mut window), ["palette.rs", "colors.rs", "README.md"]);
+}
+
+/// The merge brought in Brewfile, and .zshrc has a change of its own.
+#[gpui::test]
+fn aborting_a_merge_closes_the_tabs_of_the_files_it_brought_in(cx: &mut TestAppContext) {
+    let git = FakeGit::default();
+    git.merge(Path::new(DOTFILES_ROOT), Trust::Trusted, WORK_SETUP)
+        .unwrap();
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    let files = [".zshrc", "Brewfile"];
+    for file in files {
+        open(&mut window, file);
+    }
+    assert_eq!(window.tab_rows(&files)[0], files);
+    window.click("Abort");
+    window.click("Abort");
+    assert_eq!(window.tab_rows(&files)[0], [".zshrc"]);
 }
 
 #[gpui::test]

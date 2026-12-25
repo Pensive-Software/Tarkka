@@ -1,5 +1,4 @@
-//! The commit box: the message and the Commit button, and what commits from it or fills the
-//! message, such as a merge that stopped on conflicts.
+//! The commit box: the message, the Commit button, and committing or amending from it.
 
 use std::ops::RangeInclusive;
 
@@ -7,7 +6,7 @@ use components::{Button, ButtonStyle};
 use gpui::{
     AvailableSpace, Context, Focusable as _, SharedString, Window, container_query, div, prelude::*,
 };
-use model::{Changes, Merged, Notice};
+use model::{Changes, Notice};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -24,13 +23,15 @@ impl ChangesPanel {
     /// With nothing staged or no message, the button says so instead, and a pushed commit being
     /// amended warns first.
     pub(crate) fn commit_staged(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_running(Control::Commit, cx) {
+        if self.worktree.is_running(Control::Commit, cx) {
             return;
         }
         let amending = self.amending(cx);
         let changes = self.worktree.changes(cx);
-        let continues = amending.is_none() && changes.can_continue_rebase();
-        if amending.is_none() && !continues && !changes.offers_commit() {
+        if changes.can_finish() {
+            return self.finish(true, cx);
+        }
+        if amending.is_none() && !changes.offers_commit() {
             return self.hint_on_commit(
                 match changes.conflicted_count() {
                     0 => "Stage a file to commit",
@@ -40,8 +41,7 @@ impl ChangesPanel {
             );
         }
         let typed = self.message.read(cx).text().to_string();
-        let merging = changes.merging().filter(|_| amending.is_none());
-        if typed.trim().is_empty() && merging.is_none() && !continues {
+        if typed.trim().is_empty() {
             window.focus(&self.message.focus_handle(cx), cx);
             return self.hint_on_commit("Write a commit message first", cx);
         }
@@ -58,16 +58,9 @@ impl ChangesPanel {
         if let Some(commit) = amending {
             return self.amend_typed(&commit, window, cx);
         }
-        if continues {
-            return self.continue_rebase(cx);
-        }
-        let message = match merging {
-            Some(merging) if typed.trim().is_empty() => merging.message.to_string(),
-            _ => typed,
-        };
         self.run_git(
             Control::Commit,
-            |projects, worktree, cx| projects.commit(worktree, message, cx),
+            |projects, worktree, cx| projects.commit(worktree, typed, cx),
             |this, (), cx| this.committed(cx),
             cx,
         );
@@ -88,77 +81,6 @@ impl ChangesPanel {
         window.focus(&self.message.focus_handle(cx), cx);
     }
 
-    /// For the conflict screen, where the message doesn't show, so it commits with Git's unless one
-    /// was typed here for the merge.
-    pub(crate) fn commit_merge(&mut self, cx: &mut Context<Self>) {
-        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
-            return;
-        };
-        let asked = merging.clone();
-        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
-            // What took its place since wasn't asked about.
-            if this.worktree.changes(cx).merging() == Some(&asked) {
-                this.commit_merge(cx)
-            }
-        });
-        if !trusted {
-            return;
-        }
-        let typed = self.message.read(cx).text().to_string();
-        let for_merge = !typed.trim().is_empty() && typed != self.typed_before_merge;
-        self.run_git(
-            Control::Commit,
-            move |projects, worktree, cx| {
-                let message = match for_merge {
-                    true => typed,
-                    false => merging.message.to_string(),
-                };
-                projects.commit(worktree, message, cx)
-            },
-            move |this, (), cx| match for_merge {
-                true => this.committed(cx),
-                // What was typed there is for another commit.
-                false => cx.emit(ChangesEvent::UncommittedTaken),
-            },
-            cx,
-        );
-    }
-
-    pub(crate) fn merge(&mut self, branch: SharedString, cx: &mut Context<Self>) {
-        let again = branch.clone();
-        let trusted = self
-            .worktree
-            .trusted_or_ask(cx, |this, _, cx| this.merge(again, cx));
-        if !trusted {
-            return;
-        }
-        let worktree = self.worktree.path.clone();
-        let merge = self
-            .worktree
-            .projects
-            .update(cx, |projects, cx| projects.merge(&worktree, branch, cx));
-        cx.spawn(async move |this, cx| {
-            if merge.await.ok() != Some(Merged::Conflicted) {
-                return;
-            }
-            this.update(cx, |this, cx| this.stopped(cx)).ok();
-        })
-        .detach();
-    }
-
-    /// A merge has Git's message ready here to commit it with, unless something else is typed.
-    pub(super) fn stopped(&mut self, cx: &mut Context<Self>) {
-        if let Some(merging) = self.worktree.changes(cx).merging().cloned() {
-            self.typed_before_merge = self.message.read(cx).text().to_string().into();
-            if self.typed_before_merge.is_empty() {
-                (self.message).update(cx, |message, cx| {
-                    message.set_text_from_top(merging.message.clone(), cx)
-                });
-            }
-        }
-        cx.emit(ChangesEvent::ResolvePicked(None));
-    }
-
     pub(super) fn commit_box(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
         let amending = self.amending(cx);
         let amending_line = amending
@@ -167,7 +89,7 @@ impl ChangesPanel {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let staged = changes.staged_count();
-        let committing = self.is_running(Control::Commit, cx);
+        let committing = self.worktree.is_running(Control::Commit, cx);
         let rebasing = changes.rebasing();
         let label = match staged {
             _ if committing && rebasing.is_some() => "Continuing…".to_string(),
@@ -183,7 +105,7 @@ impl ChangesPanel {
             staged => format!("Commit {staged} files"),
         };
         let shown = self.notice_on(Control::Commit, cx).is_some();
-        let ready = changes.offers_commit() || changes.can_continue_rebase();
+        let ready = changes.offers_commit() || changes.can_finish();
         let enabled = ready || amending.is_some() || committing || shown;
         div()
             .flex()

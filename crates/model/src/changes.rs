@@ -494,6 +494,11 @@ impl Changes {
         self.rebasing().is_some()
     }
 
+    /// Whether the merge can be committed, or the rebase go on: nothing is conflicted.
+    pub fn can_finish(&self) -> bool {
+        self.in_progress.is_some() && self.conflicted_count() == 0
+    }
+
     /// Files with at least part of their change staged.
     pub fn staged_count(&self) -> usize {
         self.uncommitted
