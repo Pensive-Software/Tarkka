@@ -6,12 +6,12 @@ use components::{
     Callback, FolderField, IconName, Opened, ScrollToChange, SegmentedControl, Select, Stepper,
     Toggle,
 };
-use gpui::{AnyElement, App, Context, IntoElement, PathPromptOptions, SharedString};
-use model::{Notice, Notices, Origin};
+use gpui::{AnyElement, App, Context, IntoElement, SharedString};
 use settings::{AnySetting, ControlState, Scope, Settings};
 use strum::VariantArray;
 
 use crate::{
+    folder_dialog::ask_for_folder,
     popover::{self, Popover, PopoverHost},
     view_callback_with,
 };
@@ -125,24 +125,9 @@ fn icon_named(name: &str) -> Option<IconName> {
 /// Asks for a folder with the system's dialog, then sets `setting` to it in `scope`. Closing the
 /// dialog leaves the setting as it was.
 pub(crate) fn pick_folder(setting: &'static dyn AnySetting, scope: Scope, cx: &mut App) {
-    let picked = cx.prompt_for_paths(PathPromptOptions {
-        files: false,
-        directories: true,
-        multiple: false,
-        prompt: Some("Choose".into()),
-    });
+    let picked = ask_for_folder("Choose", cx);
     cx.spawn(async move |cx| {
-        let folder = match picked.await {
-            Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
-            Ok(Err(error)) => {
-                let notice = Notice::failed("Couldn't ask for a folder", Origin::Ui, &error);
-                cx.update(|cx| Notices::post(notice, cx));
-                None
-            }
-            // The dialog went away without an answer.
-            Err(_) => None,
-        };
-        if let Some(folder) = folder {
+        if let Some(folder) = picked.await {
             cx.update(|cx| Settings::edit_in(scope, cx, |cx| setting.pick_folder(folder, cx)));
         }
     })

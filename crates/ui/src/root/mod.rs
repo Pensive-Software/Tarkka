@@ -19,14 +19,12 @@ use std::path::{Path, PathBuf};
 
 use components::{TitleBar, TitleBarHead, TitleBarProject, TrustDialog};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, PathPromptOptions,
-    SharedString, Subscription, Task, Window, actions, div, prelude::*, svg,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, SharedString,
+    Subscription, Task, Window, actions, div, prelude::*, svg,
 };
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
-use model::{
-    Checkout, Claim, Desktop, Head, Notice, Notices, Origin, ProjectId, Projects, short_sha,
-};
+use model::{Checkout, Claim, Desktop, Head, ProjectId, Projects, short_sha};
 use screen::{Launch, Screen, ShownSettings};
 use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
@@ -40,6 +38,7 @@ use crate::mock_browser::MockMode;
 use crate::{
     control_notice::ControlNotice,
     focus_back::FocusBack,
+    folder_dialog::ask_for_folder,
     key_binding,
     notices::NoticeOverlay,
     palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, TitleMenu, scrim},
@@ -618,31 +617,10 @@ impl Tarkka {
             .into_any_element()
     }
 
-    /// Asks for a folder with the system's dialog, its button saying `prompt`. Nothing comes back
-    /// when the dialog is dismissed, or fails, which is reported.
-    fn ask_for_folder(&self, prompt: &str, cx: &mut Context<Self>) -> Task<Option<PathBuf>> {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(prompt.to_string().into()),
-        });
-        cx.spawn(async move |_, cx| match picked.await {
-            Ok(Ok(paths)) => paths.and_then(|paths| paths.into_iter().next()),
-            Ok(Err(error)) => {
-                let notice = Notice::failed("Couldn't ask for a folder", Origin::Ui, &error);
-                cx.update(|cx| Notices::post(notice, cx));
-                None
-            }
-            // The dialog went away without an answer.
-            Err(_) => None,
-        })
-    }
-
     /// Asks for a folder, then shows the worktree it's in. A folder outside any repository leaves
     /// the window as it was, and Projects reports why.
     fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = self.ask_for_folder("Open", cx);
+        let picked = ask_for_folder("Open", cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(path) = picked.await else {
                 return;

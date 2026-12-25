@@ -7,6 +7,7 @@ mod demo_window;
 mod editor;
 mod file_icon;
 mod focus_back;
+mod folder_dialog;
 mod fuzzy;
 mod languages;
 mod list_splice;
