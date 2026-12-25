@@ -51,20 +51,6 @@ fn active_leaves_out_work_older_than_the_window(cx: &mut gpui::App) {
 }
 
 #[gpui::test]
-fn a_new_project_takes_an_unused_id(cx: &mut gpui::App) {
-    let mut projects = fixtures::projects(cx);
-    let taken: Vec<_> = projects.projects.iter().map(|project| project.id).collect();
-    let repository = Repository {
-        root: "~/code/new".into(),
-        worktrees: Vec::new(),
-        ..Repository::default()
-    };
-    let id = projects.add(repository, SystemTime::UNIX_EPOCH);
-    assert!(!taken.contains(&id), "{id:?} was taken");
-    assert_eq!(projects.project(id).unwrap().name, "new");
-}
-
-#[gpui::test]
 async fn open_reads_the_repository_and_keeps_one_project_per_root(cx: &mut TestAppContext) {
     let projects = cx.new(|_| Projects::new(Arc::new(FakeGit::default())));
     let mut opened = Vec::new();

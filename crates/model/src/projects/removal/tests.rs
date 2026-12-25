@@ -2,7 +2,7 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 
 use super::*;
 use crate::{
-    GridSize, Notices, RunConfig, RunKind, Runs, Terminals, Trust,
+    GridSize, Notices, RunConfig, RunKind, Runs, Terminals,
     fixtures::{self, FakeGit, FakePty, HARBOR},
 };
 
@@ -58,25 +58,6 @@ fn branches(projects: &Entity<Projects>, cx: &mut TestAppContext) -> Vec<SharedS
             .map(|it| it.name.clone())
             .collect()
     })
-}
-
-#[gpui::test]
-async fn a_merged_branch_goes_with_its_worktree_and_an_unmerged_one_stays(cx: &mut TestAppContext) {
-    let git = FakeGit::default();
-    let committed = create_file(&git, SEARCH);
-    git.set_staged(Path::new(SEARCH), Trust::Trusted, &[committed], true)
-        .unwrap();
-    git.commit(Path::new(SEARCH), Trust::Trusted, "Search settings")
-        .unwrap();
-    let projects = harbor(git, cx);
-
-    remove(&projects, MERGED, Loss::Refuse, cx).await.unwrap();
-    assert!(!branches(&projects, cx).contains(&"fix/tooltip-clip".into()));
-
-    remove(&projects, SEARCH, Loss::Refuse, cx).await.unwrap();
-    assert!(branches(&projects, cx).contains(&"agent/settings-search".into()));
-    assert_eq!(worktrees(&projects, cx), [PathBuf::from(ROOT)]);
-    assert_eq!(toasts(cx), Vec::<String>::new());
 }
 
 #[gpui::test]

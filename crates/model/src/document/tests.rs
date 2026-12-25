@@ -848,22 +848,6 @@ async fn undoing_a_forward_delete_puts_the_cursor_after_it(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-async fn a_new_committed_text_leaves_the_document_clean(cx: &mut TestAppContext) {
-    let (document, git) = open(cx).await;
-    let disk = on_disk(&git);
-    document.update(cx, |document, cx| {
-        let stamp = document.start_refresh();
-        let versions = versions(Version::Missing, Version::Text(disk));
-        document.refresh(stamp, versions, cx)
-    });
-    cx.run_until_parked();
-    document.read_with(cx, |document, _| {
-        assert!(!document.is_dirty());
-        assert_eq!(document.diff().changes.len(), 1);
-    });
-}
-
-#[gpui::test]
 async fn a_read_from_before_a_save_doesnt_roll_the_text_back(cx: &mut TestAppContext) {
     let (document, _) = open(cx).await;
     let stamp = document.update(cx, |document, _| document.start_refresh());

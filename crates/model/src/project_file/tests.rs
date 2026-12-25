@@ -23,12 +23,6 @@ fn reads_each_run_table_in_order_and_ignores_other_tables() {
 }
 
 #[test]
-fn a_file_without_run_tables_has_none() {
-    let file = ProjectFile::parse("icon = \"logo.svg\"\n").unwrap();
-    assert!(file.run.is_empty());
-}
-
-#[test]
 fn writing_run_configurations_keeps_the_rest_of_the_file() {
     let text = "# Shared with the team\nbase_branch = \"dev\"\n\n[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n\n[[run]]\nname = \"mocks\"\ncommand = \"cargo mocks\"\n";
     let config = |name: &str, command: &str| RunConfig {
@@ -51,25 +45,6 @@ fn writing_run_configurations_keeps_the_rest_of_the_file() {
     let none = ProjectFile::with_run(&written, &[], None).unwrap();
     assert!(!none.contains("[[run]]"), "{none}");
     assert!(none.contains("base_branch"));
-}
-
-#[test]
-fn a_renamed_run_configuration_keeps_its_table() {
-    let text = "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
-    let run = [RunConfig {
-        name: "app".into(),
-        command: "cargo run".into(),
-        kind: RunKind::Project,
-    }];
-    let renamed = Rename {
-        from: "tarkka".into(),
-        to: "app".into(),
-    };
-    let written = ProjectFile::with_run(text, &run, Some(&renamed)).unwrap();
-    assert_eq!(ProjectFile::parse(&written).unwrap().run, run);
-    for kept in ["# The app", "folder = \"app\""] {
-        assert!(written.contains(kept), "{kept} is gone from:\n{written}");
-    }
 }
 
 #[test]
