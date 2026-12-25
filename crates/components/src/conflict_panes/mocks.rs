@@ -170,8 +170,22 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         sample([None, None], false, true),
                     )],
                 )
+                .section(
+                    "Names too long for their panes",
+                    [(
+                        "Faded where the pane ends",
+                        div()
+                            .w(dp(720.))
+                            .child(PaneHeads::new(
+                                "release/2026-winter-stabilization",
+                                "conflict_resolution_settings.rs",
+                                "feat/minimum-size-for-every-density",
+                            ))
+                            .into_any_element(),
+                    )],
+                )
                 .into_any_element()
         })
-        .size(1000., 1800.),
+        .size(1000., 1920.),
     ]
 }

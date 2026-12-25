@@ -4,7 +4,8 @@
 use std::ops::Range;
 
 use components::{
-    ClosedPanes, ConflictEdge, ConflictEnd, DiffRow, FoldRow, LineKind, PaneGap, Picked, SideLabel,
+    ClosedPanes, ConflictEdge, ConflictEnd, CurrentRow, DiffRow, FoldRow, LineKind, PaneGap,
+    Picked, SideLabel,
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
@@ -20,6 +21,7 @@ use super::{
     display_line::{DisplayLine, InlineText, Underlines, local_range, runs},
     keys::CONTEXT,
     line::{LineElement, LineInteraction},
+    pane_view::nth_side,
     read_only::Look,
     rows::{Mode, Row, STEP},
     side_lines::SideLine,
@@ -51,7 +53,20 @@ impl Editor {
             return ClosedPanes::measured_row(cells).into_any_element();
         }
         let center = self.render_center(index, this, window, cx);
-        self.beside_sides(index, center, this, window, cx)
+        if self.shows_panes() {
+            return self.beside_sides(index, center, this, window, cx);
+        }
+        let conflict = self.rows.get(index).and_then(|row| match row {
+            Row::Sided { conflict, .. }
+            | Row::SideLabel { conflict, .. }
+            | Row::ConflictEnd { conflict, .. } => Some(*conflict),
+            Row::Line { line, .. } => self.conflicts.result_with(*line),
+            _ => None,
+        });
+        match conflict.is_some() && conflict == self.conflicts.current() {
+            true => CurrentRow::new(center).into_any_element(),
+            false => center,
+        }
     }
 
     /// The `index`th row by itself, which the three panes put the sides beside.
@@ -237,7 +252,10 @@ impl Editor {
                     _ => {
                         let look = Look::of(dimmed);
                         let content = self.conflict_line(held, shown, side, look, window, cx);
-                        let row = DiffRow::new(kind, None, div().children(content));
+                        // A file one side deleted has only its own lines to number.
+                        let number = self.conflicts.whole().and(shown.of(side, side));
+                        let number = number.map(|line| line + 1);
+                        let row = DiffRow::new(kind, number, div().children(content));
                         read_only(row.marks(self.marks_rows()))
                     }
                 }
@@ -300,11 +318,24 @@ impl Editor {
         };
         let id = ElementId::Name(format!("edge-{index}-{name}").into());
         let edge = ConflictEdge::new(id, self.conflicts.answer(index, side));
-        let label = SideLabel::new(name, framed.conflict.label(side).to_owned(), edge);
-        read_only(match side {
+        let called = match side {
+            ConflictSide::Ours | ConflictSide::Theirs if self.on_conflict_screen => {
+                self.panes.called()[nth_side(side)].clone()
+            }
+            _ => framed.conflict.label(side).to_owned(),
+        };
+        let label = SideLabel::new(name, called, edge);
+        let label = match side {
             ConflictSide::Base => label.muted(true),
             _ => label.trailing(self.answer_buttons(index, side, this, cx)),
-        })
+        };
+        let whole = self.conflicts.whole();
+        let deleted = whole.is_some_and(|whole| whole.deleted() == side);
+        read_only(
+            div()
+                .child(label)
+                .children(deleted.then(|| self.render_deleting(cx))),
+        )
     }
 
     /// The band over hidden lines, whose buttons show them.

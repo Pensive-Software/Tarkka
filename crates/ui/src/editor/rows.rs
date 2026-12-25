@@ -226,7 +226,8 @@ fn frame_conflicts(rows: Vec<Row>, conflicts: &[SidedConflict]) -> Vec<Row> {
 }
 
 /// Pushes the `index`th conflict as its sides: a label over each one, its lines, and an edge under
-/// the last. Once it's settled, the sides go in the order their lines have in the text.
+/// the last, all under the empty line to type on when it shows one. Once it's settled, the sides go
+/// in the order their lines have in the text.
 fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
     let SidedConflict {
         framed,
@@ -234,6 +235,13 @@ fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
         kept,
     } = sided;
     let conflict = &framed.conflict;
+    if framed.blank {
+        rows.push(Row::Line {
+            line: framed.lines.start,
+            added: false,
+            pair: None,
+        });
+    }
     let (ours, base, theirs) = (ConflictSide::Ours, ConflictSide::Base, ConflictSide::Theirs);
     let order = match &framed.landed {
         None if conflict.marker(base).is_some() => vec![ours, base, theirs],
@@ -264,6 +272,10 @@ fn push_sides(rows: &mut Vec<Row>, index: usize, sided: &SidedConflict) {
             rows.extend(lines.map(line(true)));
             continue;
         };
+        // Its label says that it deleted the file, in place of every line.
+        if !framed.in_text && conflict.side(side).is_empty() {
+            continue;
+        }
         match &kept[nth] {
             Some(kept) => rows.extend(kept.iter().copied().map(line(true))),
             None => rows.extend(sides[nth].iter().copied().map(line(false))),

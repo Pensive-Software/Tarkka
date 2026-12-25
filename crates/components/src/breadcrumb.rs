@@ -74,6 +74,7 @@ impl RenderOnce for Breadcrumb {
         // Laid out in reverse, so crumbs that don't fit run off the start rather than the end,
         // and the spacer keeps crumbs that fit at the start.
         row.relative()
+            .gap_0()
             .flex_row_reverse()
             .overflow_hidden()
             .child(div().flex_1())

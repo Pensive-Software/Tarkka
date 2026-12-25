@@ -2,6 +2,7 @@
 //! the line its empty pane shows, and whether deleting the file too would lose work Git has no
 //! copy of.
 
+use components::DiffRow;
 use gpui::{AnyElement, App, SharedString, div, prelude::*};
 use model::ConflictSide;
 use theme::{ActiveTheme, Typeset};
@@ -40,6 +41,27 @@ impl Editor {
             None => return false,
         };
         document.is_dirty() || kept != Some(document.text())
+    }
+
+    /// What the deleted side shows inline in place of lines, and what accepting it does.
+    pub(super) fn render_deleting(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let density = cx.density();
+        let says = match self.conflicts.deletes_file() {
+            true => "Deletes the file",
+            false => "Deleted the file",
+        };
+        div()
+            .debug_selector(|| format!("deleted-side:{says}"))
+            .flex()
+            .items_center()
+            .h(density.code.line_height)
+            .pl(DiffRow::CONTENT_START)
+            .font_family(theme.fonts.ui.clone())
+            .typeset(density.small)
+            .text_color(theme.colors.text_faint)
+            .child(says)
+            .into_any_element()
     }
 
     /// The line the deleted side's pane shows in place of the file.

@@ -61,6 +61,9 @@ pub(crate) struct Framed {
     pub(crate) conflict: Conflict,
     /// The lines of the text it covers, markers included until it's settled.
     pub(crate) lines: Range<usize>,
+    /// Whether `lines` are the conflict's own, with its markers. Those of a file one side deleted
+    /// are the whole file, which has none.
+    pub(crate) in_text: bool,
     /// The lines that show as its result: the user's own text over `lines`, and once it's
     /// settled, `lines` too.
     pub(crate) result: Range<usize>,
@@ -93,7 +96,8 @@ pub(crate) enum Shown {
     Text,
     /// As their sides.
     Sides,
-    /// As their sides, beside a result to type in before they're settled.
+    /// As their sides, with a line to type on before they're settled: in the result, or inline over
+    /// the conflict.
     TypedIn,
 }
 
@@ -272,6 +276,7 @@ impl Conflicts {
                     conflict,
                     result: first..end,
                     lines: lines_of,
+                    in_text: true,
                     landed: settled
                         .map(|given| SIDES.map(|side| given.landed(side).as_ref().map(lines))),
                     given,
@@ -518,13 +523,11 @@ impl Editor {
     /// Finds a conflicted file's conflicts in the text as it is now. They show as their sides in
     /// the three panes whatever the mode, and inline outside Plain mode.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
-        let inline = self.mode != Mode::Plain && self.editable(cx);
-        // A file one side deleted has no markers to show it by, so it takes the panes.
         let whole = self.conflicts.whole().is_some();
-        let shown = match self.wants_panes(cx) {
+        let inline = self.mode != Mode::Plain && (self.editable(cx) || whole);
+        let shown = match self.wants_panes(cx) || inline {
             true if self.on_conflict_screen => Shown::TypedIn,
             true => Shown::Sides,
-            false if inline && !whole => Shown::Sides,
             false => Shown::Text,
         };
         self.conflicts.find(self.text(cx), shown);
@@ -699,7 +702,9 @@ impl Editor {
         if self.wants_panes(cx) {
             self.conflicts.holds(line) && self.conflicts.blank_on(line).is_none()
         } else {
-            self.mode != Mode::Plain && self.conflicts.is_marker(line)
+            self.mode != Mode::Plain
+                && self.conflicts.is_marker(line)
+                && self.conflicts.blank_on(line).is_none()
         }
     }
 

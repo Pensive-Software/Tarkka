@@ -108,6 +108,7 @@ impl WholeFile {
                 false => 0..0,
             },
             lines,
+            in_text: false,
             landed,
             previewed: 0,
             blank: false,

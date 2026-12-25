@@ -150,6 +150,17 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             let lose = |git: &FakeGit, root: &Path| git.lose_file(root, ".tmux.conf");
             after_outside(".tmux.conf", lose, window, cx)
         }),
+        // Three panes don't fit, so each side goes over the other, under the line to type on.
+        mock_window::mock("conflict_screen", "narrow", |window, cx| {
+            on_screen(".gitconfig", |_, _, _| {}, window, cx)
+        })
+        .size(900., 700.),
+        mock_window::mock(
+            "conflict_screen",
+            "narrow_deleted_on_theirs",
+            |window, cx| on_screen(".wezterm.lua", |_, _, _| {}, window, cx),
+        )
+        .size(900., 700.),
         // Every file settled, so the last step commits the merge.
         mock_window::mock("conflict_screen", "ready_to_commit", |window, cx| {
             on_screen(
