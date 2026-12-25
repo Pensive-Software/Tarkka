@@ -55,11 +55,6 @@ impl RenderOnce for Sample {
         };
         let none = || [None, None, None];
         let under_taken = || [None, Some(ConflictEdge::new("taken", None)), None];
-        let went_in = match (taken, settled) {
-            (true, _) => "Ours",
-            (false, Some(_)) => "Neither side",
-            (false, None) => "",
-        };
         let landed = match (taken, settled) {
             (false, _) => gap(),
             (true, None) => line(LineKind::Context, None, "    size.round()"),
@@ -86,7 +81,7 @@ impl RenderOnce for Sample {
             .child(
                 PaneRow::new(
                     bar("ours", Pane::Ours, ours, IconName::ChevronsRight),
-                    ResultBar::new(outcome, went_in),
+                    ResultBar::new(outcome),
                     bar("theirs", Pane::Theirs, theirs, IconName::ChevronsLeft),
                 )
                 .edges(edges("top", true), none()),

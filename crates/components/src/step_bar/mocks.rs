@@ -8,6 +8,15 @@ fn bar(id: &'static str, back: bool, next: &'static str, on: bool, help: bool) -
     let next = Step::new(next, on.then(|| "Space".into())).enabled(on);
     StepBar::new(id, back, next, "4 of 23")
         .help_open(help)
+        .on_help(|_, _| {})
+        .into_any_element()
+}
+
+/// The bar of the conflict screen, which has no list of keys.
+fn settling(id: &'static str, next: Step, typing: bool) -> AnyElement {
+    let back = Step::new("Back", Some("Shift Space".into()));
+    StepBar::new(id, back, next, "2 of 4")
+        .typing(typing)
         .into_any_element()
 }
 
@@ -21,9 +30,18 @@ impl RenderOnce for Within {
         let next = Step::new("Next change", Some("Space".into())).short("Next");
         let bar = StepBar::new("within", back, next, "4 of 23")
             .short_count("4/23")
+            .on_help(|_, _| {})
             .room(Some(self.0.to_pixels(window.rem_size())));
         div().flex().w(self.0).child(bar)
     }
+}
+
+fn next_file() -> Step {
+    Step::new("Next file", Some("Space".into()))
+}
+
+fn commit() -> Step {
+    Step::new("Commit merge", Some("Ctrl Enter".into())).works_while_typing(true)
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -50,6 +68,20 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ],
                 )
                 .section(
+                    "Ready for the next step",
+                    [
+                        ("Ready", settling("ready", next_file().ready(true), false)),
+                        (
+                            "While typing",
+                            settling("typing", next_file().ready(true), true),
+                        ),
+                        (
+                            "While typing, with keys that still work",
+                            settling("commit", commit().ready(true), true),
+                        ),
+                    ],
+                )
+                .section(
                     "Where there's little room",
                     [
                         ("360", Within(dp(360.)).into_any_element()),
@@ -60,6 +92,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(1160., 480.),
+        .size(1160., 660.),
     ]
 }

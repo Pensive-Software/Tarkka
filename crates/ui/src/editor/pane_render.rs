@@ -346,19 +346,9 @@ impl Editor {
         read_only(line.narrow(true).marks(self.marks_rows()))
     }
 
-    /// The result's part of the bar over a conflict: whose lines went in, in what order.
+    /// The result's part of the bar over a conflict.
     pub(super) fn render_result_bar(&self, conflict: usize) -> AnyElement {
-        let outcome = self.conflicts.outcome(conflict);
-        let taken: Vec<_> = self.conflicts.accepted(conflict).collect();
-        let taken = match (taken.as_slice(), outcome) {
-            ([], None) => "",
-            ([], Some(_)) => "Neither side",
-            ([ConflictSide::Theirs], _) => "Theirs",
-            ([_], _) => "Ours",
-            ([ConflictSide::Theirs, ..], _) => "Theirs, then ours",
-            _ => "Ours, then theirs",
-        };
-        read_only(ResultBar::new(outcome, taken))
+        read_only(ResultBar::new(self.conflicts.outcome(conflict)))
     }
 
     /// The result's part of a conflict on the `nth` row under its bar, where the text has no

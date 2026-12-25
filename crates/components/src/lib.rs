@@ -13,6 +13,7 @@ mod button_row;
 mod card;
 mod checkbox;
 mod closed_panes;
+mod closing_kbd;
 mod command_palette;
 mod comment_box;
 mod comment_card;
@@ -112,6 +113,7 @@ pub use button_row::ButtonRow;
 pub use card::Card;
 pub use checkbox::{Checkbox, Ticked};
 pub use closed_panes::{ClosedConflict, ClosedPanes, ClosedPanesState, CrossingLine, Opening};
+pub use closing_kbd::ClosingKbd;
 pub use command_palette::{
     CommandPalette, KeyHint, Leading, PaletteChip, PaletteEntry, PaletteSection, TrailingText,
 };

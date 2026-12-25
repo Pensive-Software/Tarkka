@@ -3,7 +3,7 @@
 use gpui::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div};
 use theme::{ActiveTheme, Typeset};
 
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct Kbd {
     keys: SharedString,
     bright: bool,
