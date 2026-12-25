@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use crate::{
-    ConflictSide, ConflictSides, FileStatus, GitBackend, Merged, Staging, Trust, Version,
-    fixtures::Incoming, taking,
+    ConflictSide, ConflictSides, FileChange, FileStatus, GitBackend, Merged, Staging, Trust,
+    Version, fixtures::Incoming, taking,
 };
 use Trust::Trusted;
 
@@ -38,8 +38,9 @@ pub fn merge_commit(backend: &dyn GitBackend, worktree: &Path) {
 ///
 /// Edits the merge would overwrite are refused. The merge leaves each file as `files` say, and
 /// aborting it puts the worktree back as it was, though a file is settled by then. A settled file
-/// can be made conflicted again, and any of them put back as the merge left it. Once every conflict is settled the merge commits, and merging the
-/// branch again brings nothing in.
+/// can be made conflicted again, and any of them put back as the merge left it, or taken from either
+/// side. Once every conflict is settled the merge commits, and merging the branch again brings
+/// nothing in.
 pub fn a_merge_that_stops(
     backend: &dyn GitBackend,
     worktree: &Path,
@@ -50,13 +51,13 @@ pub fn a_merge_that_stops(
     let snapshot = || Snapshot::of(backend, worktree, Trusted);
     let clean = files.iter().find(|file| !file.conflicted).unwrap();
     let conflicted: Vec<_> = files.iter().filter(|file| file.conflicted).collect();
-    let settle = |file: &Incoming| match &file.theirs {
-        Version::Text(theirs) => {
+    let settle = |file: &Incoming| match file.theirs.bytes() {
+        Some(theirs) => {
             backend.write_file(worktree, &file.path, theirs).unwrap();
             let paths = [file.path.clone()];
             backend.set_staged(worktree, Trusted, &paths, true).unwrap();
         }
-        _ => backend.delete_file(worktree, Trusted, &file.path).unwrap(),
+        None => backend.delete_file(worktree, Trusted, &file.path).unwrap(),
     };
 
     // Whether Git has it conflicted, with each side in its markers whatever they call them.
@@ -139,7 +140,20 @@ pub fn a_merge_that_stops(
         restart(&file.path).unwrap();
         assert!(is_as_merged(file), "{}, settled", file.path.display());
 
-        settle(file);
+        for (side, has) in [
+            (ConflictSide::Ours, &file.ours),
+            (ConflictSide::Theirs, &file.theirs),
+        ] {
+            backend
+                .take_side(worktree, Trusted, &file.path, side)
+                .unwrap();
+            assert_eq!(backend.read_file(worktree, &file.path).unwrap(), *has);
+            let taken = changes(backend, worktree);
+            assert_eq!(taken.conflicted_count(), left - 1);
+            let unstaged = |file: &FileChange| file.staging() != Staging::Staged;
+            assert!(!taken.file(&file.path).is_some_and(unstaged));
+        }
+
         let settled = changes(backend, worktree);
         assert_eq!(settled.conflicted_count(), left - 1);
         let merging = settled.merging().unwrap();
@@ -147,7 +161,8 @@ pub fn a_merge_that_stops(
         let sides = backend.conflict_sides(worktree, Trusted, &file.path);
         assert_eq!(sides.unwrap().theirs, file.theirs);
     }
-    for had_none in [reopen(&clean.path), restart(&clean.path)] {
+    let take = backend.take_side(worktree, Trusted, &clean.path, ConflictSide::Ours);
+    for had_none in [reopen(&clean.path), restart(&clean.path), take] {
         assert!(had_none.is_err(), "it had no conflict");
     }
     backend.commit(worktree, Trusted, &merging.message).unwrap();

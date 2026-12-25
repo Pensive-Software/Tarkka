@@ -195,7 +195,7 @@ fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppC
     let git = Arc::new(FakeGit::default());
     let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PROJECT_FILE));
     let text = "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
-    git.write_file(root, file, text).unwrap();
+    git.write_file(root, file, text.as_bytes()).unwrap();
     let ([project, _], cx) = run_page_on(git.clone(), "", cx);
     assert_eq!(names(&project, cx), ["tarkka"]);
 

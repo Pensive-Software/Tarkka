@@ -67,7 +67,7 @@ fn a_file_the_tree_doesnt_list_yet_is_refused_by_the_backend(cx: &mut TestAppCon
     let unlisted = format!("{FOLDER}/unlisted.rs");
     app.outside_tarkka(|git| {
         let root = Path::new(TARKKA_ROOT);
-        git.write_file(root, Path::new(&unlisted), "kept\n")
+        git.write_file(root, Path::new(&unlisted), b"kept\n")
             .unwrap();
     });
 

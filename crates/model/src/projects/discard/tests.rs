@@ -243,7 +243,7 @@ async fn a_file_that_cant_be_saved_stops_the_discard(cx: &mut TestAppContext) {
     document.update(cx, |document, cx| document.edit(0..0, "// typed\n", cx));
     let elsewhere = "changed by another program\n";
     (sample.git)
-        .write_file(&sample.root, Path::new(COLORS), elsewhere)
+        .write_file(&sample.root, Path::new(COLORS), elsewhere.as_bytes())
         .unwrap();
 
     let discard = sample.projects.update(cx, |projects, cx| {

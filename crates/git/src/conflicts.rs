@@ -1,5 +1,6 @@
 //! What Git's index keeps of conflicts: whether a command stopped on any, the files a merge stopped
-//! on, each side of one, making a settled one conflicted again, and putting one back as it was.
+//! on, each side of one, making a settled one conflicted again, putting one back as it was, and
+//! taking all of one from a side.
 
 use std::{
     ffi::OsString,
@@ -11,7 +12,7 @@ use model::{ConflictSide, ConflictSides, Version, git_order};
 
 use crate::{
     command::Runner,
-    parse,
+    parse, staging,
     versions::{Blob, blobs},
 };
 
@@ -78,6 +79,22 @@ pub(crate) fn restart(cli: &Runner<'_>, path: &Path) -> Result<()> {
         Some(stage) => check_out(cli, &["checkout-index", "--force", stage], path),
         None => check_out(cli, &["--literal-pathspecs", "checkout", "--merge"], path),
     }
+}
+
+/// Settles the file at `path` as `side` has it, whatever is on disk: checked out and staged, or
+/// deleted when that side deleted it.
+pub(crate) fn take(cli: &Runner<'_>, path: &Path, side: ConflictSide) -> Result<()> {
+    let only_side = put_back(cli, path)?;
+    let stage = match side {
+        ConflictSide::Ours => "--stage=2",
+        ConflictSide::Base => "--stage=1",
+        ConflictSide::Theirs => "--stage=3",
+    };
+    if only_side.is_some_and(|only| only != stage) {
+        return staging::delete(cli, path);
+    }
+    check_out(cli, &["checkout-index", "--force", stage], path)?;
+    staging::set_staged(cli, &[path.to_path_buf()], true)
 }
 
 /// Puts back the index's entries for the conflict of the file at `path`, and says which one it has

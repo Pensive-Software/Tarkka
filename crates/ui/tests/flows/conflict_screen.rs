@@ -91,7 +91,7 @@ fn conflicts_in(app: &App, file: &str) -> Vec<usize> {
 fn write_outside(app: &mut App, window: &mut Window, file: &str, text: &str) {
     window.deactivate();
     app.outside_tarkka(|git| {
-        git.write_file(Path::new(DOTFILES_ROOT), Path::new(file), text)
+        git.write_file(Path::new(DOTFILES_ROOT), Path::new(file), text.as_bytes())
             .unwrap();
     });
     window.activate();

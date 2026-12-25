@@ -11,7 +11,9 @@ pub(super) fn a_written_file_reads_back(backend: &dyn GitBackend, worktree: &Pat
     let uncommitted = changes(backend, worktree).uncommitted;
     let modified = find(&uncommitted, &[FileStatus::Modified], "a modified file");
     let text = "written by the contract\n";
-    backend.write_file(worktree, &modified.path, text).unwrap();
+    backend
+        .write_file(worktree, &modified.path, text.as_bytes())
+        .unwrap();
     assert_eq!(
         backend.read_file(worktree, &modified.path).unwrap(),
         Version::Text(text.into())
@@ -114,7 +116,7 @@ pub(super) fn a_folder_lists_its_toml_files_as_last_written(
     for text in ["b = 1\n", "a = 2\n"] {
         for file in ["listed.toml", "listed.txt"] {
             backend
-                .write_file(worktree, &folder.join(file), text)
+                .write_file(worktree, &folder.join(file), text.as_bytes())
                 .unwrap();
         }
         assert_eq!(listed(folder), [TomlFile::new("listed", text)]);

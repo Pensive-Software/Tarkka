@@ -27,9 +27,9 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use model::{
-    Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileVersions, GitBackend, Head,
-    Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository, Restore, Restored,
-    Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
+    Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileVersions,
+    GitBackend, Head, Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository,
+    Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 pub use crate::find::Git;
@@ -164,6 +164,16 @@ impl GitBackend for GitCli {
         conflicts::restart(&self.writing(worktree, trust)?, path)
     }
 
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()> {
+        conflicts::take(&self.writing(worktree, trust)?, path, side)
+    }
+
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         files::files(&self.at(worktree, trust)?)
     }
@@ -172,8 +182,8 @@ impl GitBackend for GitCli {
         versions::read_file(worktree, path)
     }
 
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
-        disk::replace_file(&worktree.join(path), text)
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
+        disk::replace_file(&worktree.join(path), contents)
     }
 
     fn create_file(&self, worktree: &Path, path: &Path) -> Result<()> {

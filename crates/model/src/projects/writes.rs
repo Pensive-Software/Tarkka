@@ -172,7 +172,7 @@ impl Projects {
                     Some(text)
                         if git.read_file(worktree, &reopened)? != Version::Text(text.clone()) =>
                     {
-                        git.write_file(worktree, &reopened, &text)
+                        git.write_file(worktree, &reopened, text.as_bytes())
                     }
                     _ => Ok(()),
                 }

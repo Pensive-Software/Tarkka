@@ -15,16 +15,16 @@ use std::{
     time::SystemTime,
 };
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use gpui::SharedString;
 
 use super::changes;
 use super::states::State;
 use crate::{
-    Base, Branch, ChangedFile, Changes, Checkout, ConflictSides, Earlier, FileSource, FileVersions,
-    FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing, Reconcile,
-    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
-    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
+    Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
+    FileVersions, FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Prompts, Rebasing,
+    Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking,
+    Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
 
@@ -172,6 +172,18 @@ impl FakeGit {
         .expect("a sample repository");
     }
 
+    /// Adds [`super::icon`] to what merging [`super::WORK_SETUP`] brings into the worktree at
+    /// `root`.
+    pub fn bring_in_icon(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            let (branch, mut files) = state.incoming.take().context("nothing to merge")?;
+            files.push(super::icon());
+            state.start_behind(&branch, files);
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
     /// Has the worktree at `root` follow `upstream`, which has a commit it lacks, so pulling brings
     /// in what merging that branch does.
     pub fn fall_behind(&self, root: &Path, upstream: &str) {
@@ -198,7 +210,7 @@ impl FakeGit {
             let empty = Version::Text(String::new());
             state.head.insert(image.clone(), empty.clone());
             state.index.insert(image.clone(), empty);
-            state.disk.insert(image, Version::Binary);
+            state.disk.insert(image, Version::Binary([0].into()));
             Ok(())
         })
         .expect("a sample repository");
@@ -725,6 +737,17 @@ impl GitBackend for FakeGit {
         self.in_worktree(worktree, |state| state.restart_conflict(path))
     }
 
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()> {
+        trust.allow_write()?;
+        self.in_worktree(worktree, |state| state.take_side(path, side))
+    }
+
     fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {
         self.in_worktree(worktree, |state| {
             let mut files: Vec<_> = state.disk.keys().cloned().collect();
@@ -764,12 +787,12 @@ impl GitBackend for FakeGit {
         })
     }
 
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()> {
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()> {
         self.refuse_write(RefusedWrite::Save, worktree)?;
         self.in_worktree(worktree, |state| {
             state
                 .disk
-                .insert(path.to_path_buf(), Version::Text(text.to_owned()));
+                .insert(path.to_path_buf(), Version::from_bytes(contents.to_vec()));
             Ok(())
         })
     }

@@ -36,18 +36,18 @@ pub fn toml_files(folder: &Path) -> Result<Vec<TomlFile>> {
 /// target is replaced, even one that doesn't exist yet, so the link survives, and the file keeps
 /// its permissions. A new file is created with the default permissions, along with any folder it
 /// needs.
-pub fn replace_file(path: &Path, text: &str) -> Result<()> {
+pub fn replace_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     let target = link_target(path);
     let folder = target
         .parent()
         .with_context(|| format!("{} has no folder", target.display()))?;
     let Ok(metadata) = fs::metadata(&target) else {
         fs::create_dir_all(folder)?;
-        fs::write(&target, text)?;
+        fs::write(&target, contents)?;
         return Ok(());
     };
     let mut temporary = tempfile::NamedTempFile::new_in(folder)?;
-    temporary.write_all(text.as_bytes())?;
+    temporary.write_all(contents.as_ref())?;
     temporary
         .as_file()
         .set_permissions(metadata.permissions())?;

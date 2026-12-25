@@ -186,7 +186,7 @@ fn write_tmux_conf(git: &FakeGit, root: &Path, between: &str, after: &str) {
         "# Number windows from 1, like the keyboard.\nset -g base-index 1\nset -g mouse on\n\
          {between}set -g history-limit 50000\n{after}bind r source-file ~/.tmux.conf\n"
     );
-    git.write_file(root, Path::new(".tmux.conf"), &text)
+    git.write_file(root, Path::new(".tmux.conf"), text.as_bytes())
         .expect("it's a sample");
 }
 

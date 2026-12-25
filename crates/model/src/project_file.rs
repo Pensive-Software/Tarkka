@@ -103,7 +103,7 @@ impl ProjectFile {
             Version::Text(text) => Self::parse(&text)?
                 .base_branch
                 .filter(|name| !name.is_empty()),
-            Version::Missing | Version::Binary => None,
+            Version::Missing | Version::Binary(_) => None,
         })
     }
 }

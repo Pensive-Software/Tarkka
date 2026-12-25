@@ -215,7 +215,7 @@ fn a_tab_whose_save_stops_stays_open_with_its_edits(cx: &mut TestAppContext) {
     // Someone else changed the file, so saving would overwrite them.
     app.outside_tarkka(|git| {
         let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PALETTE));
-        git.write_file(root, file, "elsewhere").unwrap();
+        git.write_file(root, file, b"elsewhere").unwrap();
     });
     window.middle_click("tab:palette.rs");
     window.click("confirm-warning");

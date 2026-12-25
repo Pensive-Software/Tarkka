@@ -284,16 +284,21 @@ impl App {
 
     /// The text of `file` in the worktree at `worktree`, as it is on disk.
     pub fn file(&self, worktree: &str, file: &str) -> String {
-        match self.git().read_file(Path::new(worktree), Path::new(file)) {
-            Ok(Version::Text(text)) => text,
+        match self.version(worktree, file) {
+            Version::Text(text) => text,
             read => panic!("{file} isn't text on disk: {read:?}"),
         }
     }
 
+    /// `file` in the worktree at `worktree` as it is on disk, text or not.
+    pub fn version(&self, worktree: &str, file: &str) -> Version {
+        let read = self.git().read_file(Path::new(worktree), Path::new(file));
+        read.expect("the fake reads any file")
+    }
+
     /// Whether `file` is on disk in the worktree at `worktree`.
     pub fn on_disk(&self, worktree: &str, file: &str) -> bool {
-        let read = self.git().read_file(Path::new(worktree), Path::new(file));
-        !matches!(read, Ok(Version::Missing))
+        self.version(worktree, file) != Version::Missing
     }
 
     /// The text on the screens of the terminals in the worktree at `worktree`, the one used last

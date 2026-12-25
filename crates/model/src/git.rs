@@ -9,8 +9,8 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Branch, Changes, FileChange, FileVersions, Loss, RemoteBranch, Source, TomlFile, Trust,
-    Unmerged, Version, Worktree, WorktreeFiles,
+    Branch, Changes, ConflictSide, FileChange, FileVersions, Loss, RemoteBranch, Source, TomlFile,
+    Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// Calls block, so models run them off the UI thread. Each call that runs Git takes the
@@ -65,6 +65,17 @@ pub trait GitBackend: Send + Sync + Debug {
     /// [`Self::reopen_conflict`] does.
     fn restart_conflict(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
+    /// Settles the conflict of the file at `path` by taking all of it from `side`, over what's on
+    /// disk. It's staged as that side has it, or deleted when that side deleted it. Fails as
+    /// [`Self::reopen_conflict`] does.
+    fn take_side(
+        &self,
+        worktree: &Path,
+        trust: Trust,
+        path: &Path,
+        side: ConflictSide,
+    ) -> Result<()>;
+
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
 
@@ -74,8 +85,8 @@ pub trait GitBackend: Send + Sync + Debug {
     /// Each `.toml` file in the worktree's `folder`, sorted by name. Unreadable files are left out, and a folder that doesn't exist has none.
     fn toml_files(&self, worktree: &Path, folder: &Path) -> Result<Vec<TomlFile>>;
 
-    /// Replaces the file at `path` in the worktree with `text`.
-    fn write_file(&self, worktree: &Path, path: &Path, text: &str) -> Result<()>;
+    /// Replaces what the file at `path` in the worktree has with `contents`.
+    fn write_file(&self, worktree: &Path, path: &Path, contents: &[u8]) -> Result<()>;
 
     /// Creates an empty file at `path` in the worktree, along with any folder it needs. Fails,
     /// leaving it alone, when a file or folder is already there.
