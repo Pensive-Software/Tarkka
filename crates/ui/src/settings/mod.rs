@@ -193,7 +193,6 @@ pub(crate) struct SettingsView {
     search_from: Option<(usize, Point<Pixels>)>,
     hovered: Option<usize>,
     hovered_tool: Option<Tool>,
-    gear_hovered: bool,
     notice: ControlNotice<Tool>,
     /// Claimed while Settings is open, since its Open file button says why it couldn't.
     open_file_claims: Claims,
@@ -292,7 +291,6 @@ impl SettingsView {
             search_from: None,
             hovered: None,
             hovered_tool: None,
-            gear_hovered: false,
             notice: ControlNotice::default(),
             open_file_claims,
             _open_file_claim: open_file_claim,

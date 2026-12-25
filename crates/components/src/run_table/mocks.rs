@@ -4,6 +4,13 @@ use theme::dp;
 use super::{Arrival, RunField, RunRow, RunTable};
 use crate::{Button, ButtonStyle, IconName, Kbd, SegmentedControl};
 
+impl RunTable {
+    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
+        self.hovered = hovered;
+        self
+    }
+}
+
 /// The gallery's arriving copy, held still over the row it lands on.
 #[expect(
     clippy::disallowed_methods,

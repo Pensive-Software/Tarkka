@@ -36,12 +36,6 @@ impl Toggle {
         }
     }
 
-    /// Draws the outline as hovered, for a mock.
-    pub fn hovered(mut self, hovered: bool) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
     /// Called with the new value when the switch is clicked.
     pub fn on_change(mut self, handler: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(handler));

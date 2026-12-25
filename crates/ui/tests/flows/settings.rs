@@ -110,3 +110,14 @@ fn show_setting(window: &mut Window, name: &str) {
     window.type_text(&format!("setting:{name}"));
     window.press(Key::ConfirmSecondary);
 }
+
+#[gpui::test]
+fn the_gear_isnt_hovered_after_escape_with_the_pointer_elsewhere(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open(TARKKA);
+    window.hover("settings");
+    assert!(window.shows("rail-tooltip:Settings"));
+    window.click("settings");
+    window.hover("settings-page");
+    window.press(Key::Dismiss);
+    assert!(!window.shows("rail-tooltip:Settings"));
+}

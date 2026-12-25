@@ -109,12 +109,6 @@ impl SegmentedControl {
         self
     }
 
-    /// Draws an option as hovered, for a mock.
-    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
     /// Called with the index of the option that was clicked.
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));

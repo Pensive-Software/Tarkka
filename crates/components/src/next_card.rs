@@ -32,12 +32,6 @@ impl NextCard {
         }
     }
 
-    /// Shows the hover state without a pointer, for mocks.
-    pub fn hovered(mut self, hovered: bool) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(callback(handler));
         self

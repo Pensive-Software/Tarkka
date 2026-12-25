@@ -4,6 +4,19 @@ use theme::{ActiveTheme, IconSize, dp};
 use super::{LiftedTab, Tab, TabBar};
 use crate::{DiffStat, FileIcon, Icon, IconName, SegmentedControl};
 
+impl Tab {
+    pub fn hovered(mut self, hovered: bool) -> Self {
+        self.hovered = hovered;
+        self
+    }
+
+    pub fn close_hovered(mut self, close_hovered: bool) -> Self {
+        self.close_hovered = close_hovered;
+        self.hovered |= close_hovered;
+        self
+    }
+}
+
 fn file(name: &'static str) -> Tab {
     let language = match name {
         "Cargo.toml" => "toml",

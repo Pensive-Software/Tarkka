@@ -9,8 +9,7 @@ use theme::{Dp, dp};
 /// How far the popup is from its control, and at least from the window's top and bottom.
 const GAP: Dp = dp(4.);
 
-/// `popup`, which is given the most it can be tall, on the control it's a child of. The control
-/// must be `relative`.
+/// `popup`, which is given the most it can be tall, on the control it's a child of.
 pub(crate) fn hanging(
     popup: impl FnOnce(Pixels, &mut Window, &mut App) -> AnyElement + 'static,
 ) -> impl IntoElement {

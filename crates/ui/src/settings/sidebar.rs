@@ -111,13 +111,7 @@ impl SettingsView {
             .tools([
                 tool(Tool::OpenFile, IconName::FileCog, "Open settings.toml"),
                 tool(Tool::ShowNames, IconName::PanelLeft, toggle_names),
-                rail_gear(
-                    true,
-                    named,
-                    self.gear_hovered,
-                    |view: &mut Self, hovered| view.gear_hovered = hovered,
-                    cx,
-                ),
+                rail_gear(true, named, cx),
             ])
             .on_select(view_callback_with(
                 cx,

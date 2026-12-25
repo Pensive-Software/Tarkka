@@ -76,12 +76,6 @@ impl NavList {
         self
     }
 
-    /// Shows the hover state without a pointer, for mocks.
-    pub fn hovered(mut self, hovered: Option<usize>) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
     pub fn on_select(mut self, handler: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self

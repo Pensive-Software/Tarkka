@@ -270,19 +270,6 @@ impl Tab {
         self.tooltip = Some(tooltip.into());
         self
     }
-
-    /// Shows the hover state without a pointer, for mocks.
-    pub fn hovered(mut self, hovered: bool) -> Self {
-        self.hovered = hovered;
-        self
-    }
-
-    /// Shows the pointer on the x, for mocks.
-    pub fn close_hovered(mut self, close_hovered: bool) -> Self {
-        self.close_hovered = close_hovered;
-        self.hovered |= close_hovered;
-        self
-    }
 }
 
 impl Kept {
