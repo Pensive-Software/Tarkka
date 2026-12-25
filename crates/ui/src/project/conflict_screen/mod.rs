@@ -11,6 +11,7 @@ mod finishing;
 #[cfg(feature = "mocks")]
 mod mocks;
 mod picture;
+mod round;
 mod settling;
 mod shown_file;
 mod starting_over;
@@ -18,26 +19,25 @@ mod step_bar;
 mod stops;
 mod title;
 
-use std::{cmp::Ordering, path::Path};
+use std::path::Path;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Task,
-    Window, actions, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle, Subscription, Window,
+    actions, div, prelude::*,
 };
-use model::{Finished, InProgress, Rebasing, Replayed};
+use model::{InProgress, Rebasing};
 use theme::{ActiveTheme, Dp, dp};
 
 #[cfg(feature = "mocks")]
 pub(super) use self::mocks::mocks;
 use self::{
     file::ConflictFile,
-    finishing::Ending,
-    settling::Given,
+    round::{Round, drop_pictures},
     stops::{Stop, Stops},
 };
-use super::{CommitStaged, Control, TrustWanted, shown_worktree::ShownWorktree};
+use super::{CommitStaged, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
-    editor::{ConflictStep, ConflictsPassed, Editor},
+    editor::{ConflictStep, Editor},
     key_binding,
     slow_load::fade_in,
 };
@@ -71,26 +71,12 @@ pub(super) enum ScreenEvent {
 
 pub(crate) struct ConflictScreen {
     worktree: ShownWorktree,
-    /// The commit the rebase stopped on, whose files these are. None in a merge.
-    commit: Option<Replayed>,
+    round: Round,
     /// Whether this rebase went on from a commit settled here, which only aborting undoes.
-    went_on: bool,
+    finished_a_round: bool,
     commits_scroll: ScrollHandle,
-    /// Every file it stopped on, settled or not, in Git's order.
-    files: Vec<ConflictFile>,
-    shown: usize,
-    /// Which way the last step to another file went, and how many there have been.
-    turned: Option<(ConflictStep, usize)>,
-    /// Whether the shown file goes to the first conflict it has left once it's read.
-    arriving: bool,
-    /// Reads the files one after another, the shown one first.
-    reading: Option<Task<()>>,
-    /// What Cmd Z takes back, the latest last.
-    given: Vec<Given>,
-    ending: Ending,
     focus_handle: FocusHandle,
-    _editors: Vec<Subscription>,
-    _followed: [Subscription; 3],
+    _projects_changed: Subscription,
 }
 
 impl EventEmitter<ScreenEvent> for ConflictScreen {}
@@ -105,118 +91,39 @@ impl Focusable for ConflictScreen {
 
 impl ConflictScreen {
     pub fn new(worktree: ShownWorktree, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let followed = [
-            cx.observe_in(&worktree.state, window, |this, _, window, cx| {
-                this.follow_worktree(window, cx)
-            }),
-            cx.observe_in(&worktree.projects, window, |this, _, window, cx| {
-                this.stop_typing(window, cx);
-                cx.notify()
-            }),
-            cx.subscribe_in(
-                &worktree.projects,
-                window,
-                |this, _, finished: &Finished, window, cx| {
-                    if this.worktree.finished(finished) == Some(Control::Commit) {
-                        this.follow_worktree(window, cx)
-                    }
-                },
-            ),
-        ];
+        let projects_changed = cx.observe_in(&worktree.projects, window, |this, _, window, cx| {
+            this.stop_typing(window, cx);
+            cx.notify()
+        });
         let mut screen = Self {
             worktree,
-            commit: None,
-            went_on: false,
+            round: Round::new(None),
+            finished_a_round: false,
             commits_scroll: ScrollHandle::new(),
-            files: Vec::new(),
-            shown: 0,
-            turned: None,
-            arriving: true,
-            reading: None,
-            given: Vec::new(),
-            ending: Ending::default(),
             focus_handle: cx.focus_handle(),
-            _editors: Vec::new(),
-            _followed: followed,
+            _projects_changed: projects_changed,
         };
         screen.list_files(window, cx);
-        cx.on_release(Self::drop_pictures).detach();
+        cx.on_release(|screen, cx| drop_pictures(&screen.round.files, cx))
+            .detach();
         screen
     }
 
     /// Without a path, shows the first file that's left.
     pub fn open(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
         let file = match path {
-            Some(path) => self.files.iter().position(|file| file.path == path),
-            None => (self.files.iter()).position(|file| !file.is_settled(&self.worktree, cx)),
+            Some(path) => self.round.position(path),
+            None => (self.round.files.iter()).position(|file| !file.is_settled(&self.worktree, cx)),
         };
-        let last = self.files.len().saturating_sub(1);
+        let last = self.round.files.len().saturating_sub(1);
         self.show_file(file.unwrap_or(last), cx);
-        self.turned = None;
+        self.round.turned = None;
     }
 
-    /// Keeps what's open of the files it has already. The next commit a rebase stops on starts
-    /// afresh, even with a file the last one had.
-    fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let changes = self.worktree.changes(cx);
-        let in_progress = changes.in_progress.as_ref();
-        let paths = in_progress.map_or(&[][..], InProgress::conflicted).to_vec();
-        self.follow_commit(changes.rebasing());
-        if self.files.iter().map(|file| &file.path).eq(paths.iter()) {
-            return;
-        }
-        let shown = self.files.get(self.shown).map(|file| file.path.clone());
-        let mut had = std::mem::take(&mut self.files);
-        for path in paths {
-            let kept = had.iter().position(|file| file.path == path);
-            let file = match kept {
-                Some(at) => had.remove(at),
-                None => ConflictFile::new(path, &self.worktree, window, cx),
-            };
-            self.files.push(file);
-        }
-        self._editors = (self.files.iter())
-            .flat_map(|file| {
-                [
-                    cx.observe(&file.editor, |_, _, cx| cx.notify()),
-                    cx.subscribe_in(&file.editor, window, Self::answered),
-                    cx.subscribe(&file.editor, Self::conflicts_settled),
-                    cx.subscribe(&file.editor, |this, _, ConflictsPassed(step), cx| {
-                        this.step(*step, cx)
-                    }),
-                ]
-            })
-            .collect();
-        let shown = shown.and_then(|path| self.files.iter().position(|file| file.path == path));
-        self.shown = shown.unwrap_or(0);
-        self.read_files(cx);
-    }
-
-    fn follow_commit(&mut self, rebasing: Option<&Rebasing>) {
-        let commit = rebasing.and_then(Rebasing::stopped);
-        if self.commit.as_ref() == commit {
-            return;
-        }
-        self.went_on = self.commit.is_some();
-        self.commit = commit.cloned();
-        if let Some(rebasing) = rebasing {
-            (self.commits_scroll).scroll_to_item(rebasing.step.saturating_sub(1));
-        }
-        self.files.clear();
-        self.given.clear();
-        self.ending = Ending::default();
-        self.turned = None;
-        self.arriving = true;
-    }
-
-    /// While Git makes a rebase's commits, the files stay the ones settled here until it stops on
-    /// another.
-    fn follow_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.worktree.is_running(Control::Commit, cx) {
-            return;
-        }
+    /// Shows the round Git is in now. The project calls it once what Git did has been read.
+    pub fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.list_files(window, cx);
-        for file in &self.files {
+        for file in &self.round.files {
             let settled = file.is_settled(&self.worktree, cx);
             (file.editor).update(cx, |editor, cx| editor.set_conflicted(!settled, cx));
         }
@@ -224,19 +131,52 @@ impl ConflictScreen {
         cx.notify();
     }
 
+    /// Keeps what's open of the files it has already, unless it's another round.
+    fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        let rebasing = changes.rebasing();
+        let commit = rebasing.and_then(Rebasing::stopped);
+        if self.round.commit.as_ref() != commit {
+            self.finished_a_round |= self.round.commit.is_some();
+            drop_pictures(&self.round.files, cx);
+            self.round = Round::new(commit.cloned());
+            if let Some(rebasing) = rebasing {
+                (self.commits_scroll).scroll_to_item(rebasing.step.saturating_sub(1));
+            }
+        }
+        let in_progress = changes.in_progress.as_ref();
+        let paths = in_progress.map_or(&[][..], InProgress::conflicted);
+        if self.round.files.iter().map(|file| &file.path).eq(paths) {
+            return;
+        }
+        let shown = self.shown_path().map(Path::to_path_buf);
+        let mut had = std::mem::take(&mut self.round.files);
+        for path in paths {
+            let kept = had.iter().position(|file| file.path == *path);
+            let file = match kept {
+                Some(at) => had.remove(at),
+                None => ConflictFile::new(path.clone(), &self.worktree, window, cx),
+            };
+            self.round.files.push(file);
+        }
+        drop_pictures(&had, cx);
+        let shown = shown.and_then(|path| self.round.position(&path));
+        self.round.shown = shown.unwrap_or(0);
+        self.read_files(cx);
+    }
+
     /// Reads the files that haven't been, one at a time, so having many doesn't start a Git
     /// for each at once.
     fn read_files(&mut self, cx: &mut Context<Self>) {
-        self.reading = Some(cx.spawn(async move |this, cx| {
+        self.round.reading = Some(cx.spawn(async move |this, cx| {
             while let Ok(Some((path, read))) = this.update(cx, |this, cx| {
-                let shown = first_unread(&this.files, this.shown)?;
-                let file = &mut this.files[shown];
+                let file = this.round.next_unread()?;
                 Some((file.path.clone(), file.read(&this.worktree, cx)))
             }) {
                 let read = read.await;
                 let arrived = this.update(cx, |this, cx| {
-                    if let Some(at) = this.files.iter().position(|file| file.path == path) {
-                        this.files[at].show(read, &this.worktree, cx);
+                    if let Some(file) = this.round.file_mut(&path) {
+                        file.show(read, &this.worktree, cx);
                         this.arrive(cx);
                     }
                     cx.notify();
@@ -249,53 +189,37 @@ impl ConflictScreen {
     }
 
     fn arrive(&mut self, cx: &mut Context<Self>) {
-        if self.arriving && self.is_read() {
-            self.arriving = false;
-            let stop = self.stops(cx).first_in(self.shown);
+        let read = self.round.shown_file().is_some_and(ConflictFile::is_read);
+        if self.round.arriving && read {
+            self.round.arriving = false;
+            let stop = self.stops(cx).first_in(self.round.shown);
             self.mark(stop, cx);
             // One that couldn't be saved or staged when it was answered gets another try.
-            self.follow_answers(&self.files[self.shown].path.clone(), cx);
+            self.follow_answers(&self.round.files[self.round.shown].path.clone(), cx);
         }
     }
 
-    fn is_read(&self) -> bool {
-        self.files
-            .get(self.shown)
-            .is_some_and(ConflictFile::is_read)
-    }
-
     fn mark(&mut self, stop: Stop, cx: &mut Context<Self>) {
-        (self.files[stop.file].editor)
+        (self.round.files[stop.file].editor)
             .update(cx, |editor, cx| editor.show_conflict(stop.conflict, cx));
     }
 
     fn show_file(&mut self, file: usize, cx: &mut Context<Self>) {
-        self.turn_to(file);
-        self.arriving = true;
+        self.round.turn_to(file);
+        self.round.arriving = true;
         self.arrive(cx);
         cx.notify();
     }
 
-    fn turn_to(&mut self, file: usize) {
-        let turns = self.turned.map_or(0, |(_, turns)| turns);
-        let way = match file.cmp(&self.shown) {
-            Ordering::Equal => return,
-            Ordering::Greater => ConflictStep::Next,
-            Ordering::Less => ConflictStep::Previous,
-        };
-        self.turned = Some((way, turns + 1));
-        self.shown = file;
-    }
-
     fn stops(&self, cx: &App) -> Stops {
-        let files = self.files.iter();
+        let files = self.round.files.iter();
         Stops::new(files.map(|file| file.answered(file.is_settled(&self.worktree, cx), cx)))
     }
 
     fn at(&self, cx: &App) -> Stop {
-        let editor = self.files.get(self.shown).map(|file| file.editor.read(cx));
+        let editor = self.round.shown_file().map(|file| file.editor.read(cx));
         Stop {
-            file: self.shown,
+            file: self.round.shown,
             conflict: editor.and_then(|it| it.current_conflict()).unwrap_or(0),
         }
     }
@@ -313,8 +237,8 @@ impl ConflictScreen {
     }
 
     fn go_to(&mut self, stop: Stop, cx: &mut Context<Self>) {
-        self.turn_to(stop.file);
-        self.arriving = false;
+        self.round.turn_to(stop.file);
+        self.round.arriving = false;
         self.mark(stop, cx);
         cx.notify();
     }
@@ -352,19 +276,12 @@ impl ConflictScreen {
     }
 
     pub fn editor(&self) -> Option<&Entity<Editor>> {
-        self.files.get(self.shown).map(|file| &file.editor)
+        self.round.shown_file().map(|file| &file.editor)
     }
 
     pub fn shown_path(&self) -> Option<&Path> {
-        self.files.get(self.shown).map(|file| file.path.as_path())
+        self.round.shown_file().map(|file| file.path.as_path())
     }
-}
-
-fn first_unread(files: &[ConflictFile], shown: usize) -> Option<usize> {
-    let unread = |&at: &usize| files.get(at).is_some_and(|file| file.opened.is_none());
-    Some(shown)
-        .filter(unread)
-        .or_else(|| (0..files.len()).find(unread))
 }
 
 impl Render for ConflictScreen {

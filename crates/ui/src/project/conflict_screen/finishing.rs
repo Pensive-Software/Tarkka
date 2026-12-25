@@ -20,7 +20,7 @@ pub(super) enum Ending {
 impl ConflictScreen {
     /// True from the save just before the commit.
     pub(super) fn is_committing(&self, cx: &Context<Self>) -> bool {
-        matches!(self.ending, Ending::Saving { .. })
+        matches!(self.round.ending, Ending::Saving { .. })
             || self.worktree.is_running(Control::Commit, cx)
     }
 
@@ -43,7 +43,7 @@ impl ConflictScreen {
     pub(super) fn can_commit(&self, cx: &Context<Self>) -> bool {
         self.worktree.changes(cx).can_finish()
             && !self.is_ending(cx)
-            && !self.files.iter().any(ConflictFile::is_starting_over)
+            && !self.round.files.iter().any(ConflictFile::is_starting_over)
     }
 
     pub(super) fn commit_staged(
@@ -61,7 +61,7 @@ impl ConflictScreen {
         if !self.can_commit(cx) {
             return;
         }
-        let editors = self.files.iter().map(|file| file.editor.read(cx));
+        let editors = self.round.files.iter().map(|file| file.editor.read(cx));
         let unsaved: Vec<_> = editors
             .filter(|editor| !editor.deletes_file())
             .filter_map(|editor| editor.document().cloned())
@@ -77,7 +77,7 @@ impl ConflictScreen {
                 saved &= save.await;
             }
             this.update(cx, |this, cx| {
-                this.ending = Ending::Not;
+                this.round.ending = Ending::Not;
                 if saved {
                     cx.emit(ScreenEvent::CommitWanted);
                 }
@@ -85,23 +85,23 @@ impl ConflictScreen {
             })
             .ok();
         });
-        self.ending = Ending::Saving { _task: task };
+        self.round.ending = Ending::Saving { _task: task };
         self.stop_typing(window, cx);
         cx.notify();
     }
 
     pub(super) fn arm_abort(&mut self, cx: &mut Context<Self>) {
         if !self.is_committing(cx) {
-            self.ending = Ending::AbortArmed;
+            self.round.ending = Ending::AbortArmed;
             cx.notify();
         }
     }
 
     /// Returns whether Abort was asking.
     pub(super) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
-        let armed = matches!(self.ending, Ending::AbortArmed);
+        let armed = matches!(self.round.ending, Ending::AbortArmed);
         if armed {
-            self.ending = Ending::Not;
+            self.round.ending = Ending::Not;
             cx.notify();
         }
         armed
@@ -125,7 +125,9 @@ impl ConflictScreen {
                 || file.editor.read(cx).has_own_text()
                 || file.binary.as_ref().is_some_and(BinaryFile::is_own)
         };
-        self.went_on || !self.given.is_empty() || self.files.iter().any(worked_on)
+        self.finished_a_round
+            || !self.round.given.is_empty()
+            || self.round.files.iter().any(worked_on)
     }
 
     /// Lets go of the answers that weren't saved once an abort put the files back, so they never
@@ -146,7 +148,7 @@ impl ConflictScreen {
     }
 
     fn documents(&self, cx: &Context<Self>) -> Vec<Entity<Document>> {
-        let files = self.files.iter();
+        let files = self.round.files.iter();
         files
             .filter_map(|file| file.editor.read(cx).document().cloned())
             .collect()

@@ -25,14 +25,14 @@ impl ConflictScreen {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let file = self.files.get(self.shown);
+        let file = self.round.shown_file();
         let header = file.map(|file| self.file_header(file, cx).into_any_element());
         let panes = file.map(|file| {
             let panes = div()
                 .relative()
                 .size_full()
                 .child(self.panes(file, window, cx));
-            let Some((way, turns)) = self.turned else {
+            let Some((way, turns)) = self.round.turned else {
                 return panes.into_any_element();
             };
             let from = match way {
@@ -133,11 +133,11 @@ impl ConflictScreen {
         }
         match &file.opened {
             Some(Load::Failed(why)) => {
-                let title = format!("Couldn't open {}", file.label(&self.files));
+                let title = format!("Couldn't open {}", file.label(&self.round.files));
                 PanelMessage::failed("conflict-file-message", title, why.clone())
                     .on_retry(view_callback(cx, |this: &mut Self, _, cx| {
-                        let shown = this.shown;
-                        this.files[shown].opened = None;
+                        let shown = this.round.shown;
+                        this.round.files[shown].opened = None;
                         this.show_file(shown, cx);
                         this.read_files(cx);
                     }))

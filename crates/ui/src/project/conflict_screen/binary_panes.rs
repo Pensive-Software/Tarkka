@@ -96,7 +96,7 @@ impl ConflictScreen {
             centered(side_shown(binary, ConflictSide::Theirs, settled, cx)),
         );
         div()
-            .child(PaneHeads::new(ours, file.label(&self.files), theirs))
+            .child(PaneHeads::new(ours, file.label(&self.round.files), theirs))
             .child(bars.edges(edges("top"), none()).current(true))
             .child(shown.edges(none(), edges("bottom")).current(true))
     }

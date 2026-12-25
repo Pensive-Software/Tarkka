@@ -16,10 +16,11 @@ impl ConflictScreen {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let settled = self
+            .round
             .files
             .iter()
             .filter(|it| it.is_settled(&self.worktree, cx));
-        let says = match (settled.count(), self.files.len()) {
+        let says = match (settled.count(), self.round.files.len()) {
             (settled, all) if settled == all => "All settled".to_owned(),
             (settled, 1) => format!("{settled} of 1 file settled"),
             (settled, all) => format!("{settled} of {all} files settled"),
@@ -59,7 +60,8 @@ impl ConflictScreen {
                     .min_h_0()
                     .overflow_y_scroll()
                     .children(
-                        (self.files.iter().enumerate()).map(|(at, file)| self.row(at, file, cx)),
+                        (self.round.files.iter().enumerate())
+                            .map(|(at, file)| self.row(at, file, cx)),
                     ),
             )
             .children(clean.map(|clean| clean.py_1().text_color(colors.text_faint)))
@@ -70,8 +72,8 @@ impl ConflictScreen {
         let density = cx.density();
         let id = |part: &str| ElementId::Name(format!("conflict-file-{part}-{at}").into());
         let settled = file.is_settled(&self.worktree, cx);
-        let row = ListRow::new(id("row"), file.label(&self.files))
-            .selected(at == self.shown)
+        let row = ListRow::new(id("row"), file.label(&self.round.files))
+            .selected(at == self.round.shown)
             .on_click(view_callback_with(
                 cx,
                 move |this: &mut Self, _: usize, window, cx| {
@@ -108,7 +110,7 @@ impl ConflictScreen {
         let clean = changes.uncommitted.iter().filter(|file| {
             file.staging() != Staging::Unstaged
                 && !file.is_conflicted()
-                && !self.files.iter().any(|it| it.path == file.path)
+                && !self.round.files.iter().any(|it| it.path == file.path)
         });
         match clean.count() {
             0 => None,

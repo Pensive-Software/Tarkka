@@ -88,27 +88,30 @@ impl ProjectView {
         }
     }
 
-    /// Lets the screen go once its merge or rebase has ended, and shows Changes where it was, as it
-    /// does when a rebase waits with nothing to settle. While Git is still making commits, the next
-    /// one may stop.
-    pub(super) fn follow_conflicts(&mut self, cx: &mut Context<Self>) {
+    /// Takes the screen to where Git is now, and lets it go once the merge or the rebase has ended.
+    /// Changes shows in its place then, and when a rebase waits with nothing to settle. While Git is
+    /// still making commits, the screen stays as it is, since the next one may stop.
+    pub(super) fn follow_conflicts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        if let Some(in_progress) = &changes.in_progress {
-            let open = self.resolving.as_ref().is_some_and(|it| it.open);
-            let waits = !self.worktree.is_running(Control::Commit, cx);
-            if open && waits && in_progress.conflicted().is_empty() {
-                self.show_panel(Panel::Changes, cx);
+        let Some(in_progress) = &changes.in_progress else {
+            if let Some(Resolving { screen, open, .. }) = self.resolving.take() {
+                screen.update(cx, |screen, cx| screen.ended(cx));
+                if open {
+                    self.show_panel(Panel::Changes, cx);
+                }
+                cx.notify();
             }
             return;
-        }
-        let Some(resolving) = self.resolving.take() else {
-            return;
         };
-        (resolving.screen).update(cx, |screen, cx| screen.ended(cx));
-        if resolving.open {
-            self.show_panel(Panel::Changes, cx);
+        if self.worktree.is_running(Control::Commit, cx) {
+            return;
         }
-        cx.notify();
+        if let Some(Resolving { screen, open, .. }) = &self.resolving {
+            screen.update(cx, |screen, cx| screen.follow(window, cx));
+            if *open && in_progress.conflicted().is_empty() {
+                self.show_panel(Panel::Changes, cx);
+            }
+        }
     }
 }
 

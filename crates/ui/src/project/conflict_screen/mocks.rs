@@ -45,9 +45,14 @@ impl ConflictScreen {
 
     /// Accepts both sides of every conflict, and deletes the file that theirs deletes.
     fn settle_all(&mut self, cx: &mut Context<Self>) {
-        let editors: Vec<_> = self.files.iter().map(|file| file.editor.clone()).collect();
+        let editors: Vec<_> = self
+            .round
+            .files
+            .iter()
+            .map(|file| file.editor.clone())
+            .collect();
         for (at, editor) in editors.into_iter().enumerate() {
-            let deleted = self.files[at].path.ends_with(".wezterm.lua");
+            let deleted = self.round.files[at].path.ends_with(".wezterm.lua");
             editor.update(cx, |editor, cx| {
                 for conflict in 0..editor.answered_conflicts().len() {
                     editor.answer(conflict, ConflictSide::Theirs, Some(Answer::Accepted), cx);
@@ -275,7 +280,12 @@ fn screen_of(
         let screen = view.conflict_screen().expect("Git stopped").clone();
         let mut done = false;
         cx.observe_in(&screen, window, move |_, screen, window, cx| {
-            let read = screen.read(cx).files.iter().all(ConflictFile::is_read);
+            let read = screen
+                .read(cx)
+                .round
+                .files
+                .iter()
+                .all(ConflictFile::is_read);
             if read && !done {
                 done = true;
                 screen.update(cx, |screen, cx| then(screen, window, cx));

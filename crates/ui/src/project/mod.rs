@@ -225,12 +225,18 @@ impl ProjectView {
                 new_window: gear.new_window,
             })
         });
-        let merge_ended = cx.observe(&worktree_state, |this, _, cx| this.follow_conflicts(cx));
-        let went_on = cx.subscribe(&projects, |this, _, finished: &Finished, cx| {
-            if this.worktree.finished(finished) == Some(Control::Commit) {
-                this.follow_conflicts(cx)
-            }
+        let changes_read = cx.observe_in(&worktree_state, window, |this, _, window, cx| {
+            this.follow_conflicts(window, cx)
         });
+        let committed = cx.subscribe_in(
+            &projects,
+            window,
+            |this, _, finished: &Finished, window, cx| {
+                if this.worktree.finished(finished) == Some(Control::Commit) {
+                    this.follow_conflicts(window, cx)
+                }
+            },
+        );
         if worktree_state.read(cx).files().is_none() {
             projects
                 .update(cx, |projects, cx| projects.read_files(worktree.clone(), cx))
@@ -266,8 +272,8 @@ impl ProjectView {
                 main_view_trust,
                 rail_picked,
                 gear_clicked,
-                merge_ended,
-                went_on,
+                changes_read,
+                committed,
             ],
         };
         view.show_panel(Panel::VARIANTS[0], cx);

@@ -8,7 +8,11 @@ use components::{Answer, Preview};
 use gpui::{App, AppContext as _, Context, RenderImage, Task};
 use model::{BinaryConflict, ConflictSide, Rope, Version, conflicts};
 
-use super::{ConflictScreen, picture::preview, settling::Given};
+use super::{
+    ConflictScreen,
+    picture::{let_go, preview},
+    settling::Given,
+};
 use crate::editor::other;
 
 pub(super) struct BinaryFile {
@@ -99,7 +103,7 @@ impl BinaryFile {
         *self.conflict.side(side) == Version::Missing
     }
 
-    fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
+    pub fn images(&self) -> impl Iterator<Item = Arc<RenderImage>> {
         let previews = [&self.ours, &self.theirs, &self.on_disk];
         let pictures = (previews.into_iter().flatten()).filter_map(|it| it.picture.as_ref());
         pictures.map(|picture| picture.image.clone())
@@ -127,8 +131,7 @@ impl BinaryFile {
         self.conflict.on_disk = on_disk;
         let was = std::mem::replace(&mut self.on_disk, shows);
         if let Some(picture) = was.and_then(|was| was.picture) {
-            // Later, since the window being updated isn't there to let go of it until then.
-            cx.defer(move |cx| cx.drop_image(picture.image, None));
+            let_go(picture.image, cx);
         }
         self.holds = Holds::of(&self.conflict);
         if self.is_only_on_disk() {
@@ -151,15 +154,14 @@ impl ConflictScreen {
         let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
             this.answer_binary(&again, side, answer, cx)
         });
-        let file = self.files.iter_mut().find(|file| file.path == path);
-        let Some(binary) = file.and_then(|file| file.binary.as_mut()) else {
-            return;
-        };
         if !trusted {
             return;
         }
         let of = |given: &Given| matches!(given, Given::Answer(at, ..) if at == path);
-        self.given.retain(|given| !of(given));
+        self.round.given.retain(|given| !of(given));
+        let Some(binary) = self.round.binary_mut(path) else {
+            return;
+        };
         let worktree = self.worktree.path.clone();
         let Some(answer) = answer else {
             let had = binary.before();
@@ -174,7 +176,9 @@ impl ConflictScreen {
             Answer::Dismissed => other(side),
         };
         binary.take(taken, cx);
-        self.given.push(Given::Answer(path.to_path_buf(), 0, taken));
+        self.round
+            .given
+            .push(Given::Answer(path.to_path_buf(), 0, taken));
         self.worktree.projects.update(cx, |projects, cx| {
             projects.take_side(&worktree, path, taken, cx)
         });
@@ -186,7 +190,7 @@ impl ConflictScreen {
             return;
         }
         let worktree = self.worktree.clone();
-        for file in &mut self.files {
+        for file in &mut self.round.files {
             let path = file.path.clone();
             let Some(binary) = &mut file.binary else {
                 continue;
@@ -207,22 +211,13 @@ impl ConflictScreen {
                     })
                     .await;
                 this.update(cx, |this, cx| {
-                    let file = this.files.iter_mut().find(|file| file.path == path);
-                    if let Some(binary) = file.and_then(|file| file.binary.as_mut()) {
+                    if let Some(binary) = this.round.binary_mut(&path) {
                         binary.put(on_disk, shows, cx);
                         cx.notify();
                     }
                 })
                 .ok();
             }));
-        }
-    }
-
-    /// Lets go of the pictures, which GPUI keeps until it's told to.
-    pub(super) fn drop_pictures(&mut self, cx: &mut App) {
-        let binaries = self.files.iter().filter_map(|file| file.binary.as_ref());
-        for image in binaries.flat_map(BinaryFile::images) {
-            cx.drop_image(image, None);
         }
     }
 }

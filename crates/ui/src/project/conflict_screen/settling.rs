@@ -19,11 +19,11 @@ impl ConflictScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(file) = self.files.iter().find(|file| file.editor == *editor) {
+        if let Some(file) = self.round.files.iter().find(|file| file.editor == *editor) {
             let answer = Given::Answer(file.path.clone(), answered.conflict, answered.side);
-            self.given.retain(|given| *given != answer);
+            self.round.given.retain(|given| *given != answer);
             if answered.given {
-                self.given.push(answer);
+                self.round.given.push(answer);
             }
         }
         window.focus(&self.focus_handle, cx);
@@ -36,22 +36,22 @@ impl ConflictScreen {
         if self.is_ending(cx) {
             return;
         }
-        while let Some(given) = self.given.pop() {
+        while let Some(given) = self.round.given.pop() {
             let (path, conflict, side) = match given {
                 Given::Answer(path, conflict, side) => (path, conflict, side),
                 Given::StartOver(before) => return self.take_back_start_over(before, cx),
             };
-            let Some(file) = self.files.iter().position(|file| file.path == path) else {
+            let Some(file) = self.round.position(&path) else {
                 continue;
             };
-            if self.files[file].binary.is_some() {
-                if self.files[file].is_settled(&self.worktree, cx) {
+            if self.round.files[file].binary.is_some() {
+                if self.round.files[file].is_settled(&self.worktree, cx) {
                     self.go_to(Stop { file, conflict }, cx);
                     return self.answer_binary(&path, side, None, cx);
                 }
                 continue;
             }
-            let editor = self.files[file].editor.clone();
+            let editor = self.round.files[file].editor.clone();
             if editor.read(cx).has_answer(conflict, side) {
                 self.go_to(Stop { file, conflict }, cx);
                 return editor.update(cx, |editor, cx| editor.answer(conflict, side, None, cx));
@@ -65,7 +65,7 @@ impl ConflictScreen {
         _: &ConflictsSettled,
         cx: &mut Context<Self>,
     ) {
-        if let Some(file) = self.files.iter().find(|file| file.editor == editor) {
+        if let Some(file) = self.round.files.iter().find(|file| file.editor == editor) {
             self.follow_answers(&file.path.clone(), cx);
         }
     }
@@ -77,7 +77,7 @@ impl ConflictScreen {
         if self.is_ending(cx) {
             return;
         }
-        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
+        let Some(file) = self.round.file_mut(path) else {
             return;
         };
         let editor = file.editor.read(cx);
@@ -142,13 +142,13 @@ impl ConflictScreen {
                 this.update(cx, |this, cx| this.record(&of, cx)).ok();
             }
         });
-        if let Some(file) = self.files.iter_mut().find(|file| file.path == path) {
+        if let Some(file) = self.round.file_mut(path) {
             file.settling = Some(settling);
         }
     }
 
     fn record(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(file) = self.files.iter_mut().find(|file| file.path == path) else {
+        let Some(file) = self.round.file_mut(path) else {
             return;
         };
         let editor = file.editor.read(cx);
@@ -175,7 +175,7 @@ impl ConflictScreen {
     /// Without this, the merge or the rebase would take the file as it was when it settled, without
     /// what's been saved since.
     pub(super) fn stage_again(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(file) = self.files.iter().find(|file| file.path == path) else {
+        let Some(file) = self.round.file(path) else {
             return;
         };
         let kept = !file.editor.read(cx).deletes_file();
@@ -188,7 +188,7 @@ impl ConflictScreen {
     }
 
     pub(super) fn document_at(&self, path: &Path, cx: &Context<Self>) -> Option<Entity<Document>> {
-        let file = self.files.iter().find(|file| file.path == path)?;
+        let file = self.round.file(path)?;
         file.editor.read(cx).document().cloned()
     }
 }
