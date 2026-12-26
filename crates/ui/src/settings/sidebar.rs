@@ -133,7 +133,7 @@ impl SettingsView {
         let (id, name) = self.project.clone()?;
         if project_only {
             let notice =
-                SegmentedControl::notice("scope", IconName::FolderGit2, format!("For {name} only"));
+                SegmentedControl::notice("scope", IconName::FolderGit2, format!("Only for {name}"));
             return Some(div().mx_2p5().mb_2p5().child(notice).into_any_element());
         }
         let project = Scope::Project(id);

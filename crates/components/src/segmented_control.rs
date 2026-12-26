@@ -1,16 +1,21 @@
 //! A row of mutually exclusive options in a track, labeled with text or icons, with at most one
-//! selected. Every option is as wide as the widest, and the selection stretches toward a new
-//! option: its leading edge leaves first and the trailing edge follows. As a notice, it's one
-//! selected option that stays still.
+//! selected. Every option is as wide as the widest, and text too long for its option fades out. The
+//! selection stretches toward a new option: its leading edge leaves first and the trailing edge
+//! follows. As a notice, it's one selected option that stays still.
 
 use std::{rc::Rc, time::Duration};
 
 use gpui::{
     Animation, App, Div, ElementId, SharedString, Window, div, ease_out_quint, prelude::*, relative,
 };
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 
-use crate::{Animate, Callback, Icon, IconName, tooltip::text_tooltip, transition::transition};
+use crate::{
+    Animate, Callback, FadeText, Icon, IconName, child_id,
+    hover::{TracksHover, hover_state},
+    tooltip::text_tooltip,
+    transition::transition,
+};
 
 /// How long each edge of the selection takes to reach a new option.
 const EDGE: Duration = Duration::from_millis(150);
@@ -119,6 +124,9 @@ impl SegmentedControl {
 impl RenderOnce for SegmentedControl {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let change = transition(&self.id, self.selected, window, cx);
+        let pointed: Vec<_> = (0..self.options.len())
+            .map(|index| hover_state(&child_id(&self.id, index.to_string()), window, cx))
+            .collect();
         let colors = &cx.theme().colors;
         let density = cx.density();
         let count = self.options.len().max(1) as f32;
@@ -186,8 +194,18 @@ impl RenderOnce for SegmentedControl {
             let tooltip = tooltips.next();
             let selected = self.selected == Some(index);
             let hovered = !selected && self.hovered == Some(index);
+            let pointed = pointed[index].clone();
+            let under_pointer = self.hovered == Some(index) || *pointed.read(cx);
+            let background: ColorRole = match (selected, under_pointer && !self.still) {
+                (true, true) => |colors| colors.border_subtle,
+                (true, false) => |colors| colors.surface_selected,
+                (false, true) => |colors| colors.surface_hover,
+                (false, false) => |colors| colors.surface_app,
+            };
+            let label = |text| FadeText::new(text, background).whole_in_tooltip("label");
             let segment = div()
                 .id(index)
+                .track_hover(pointed)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -203,14 +221,13 @@ impl RenderOnce for SegmentedControl {
                 Segment::Labeled(icon, text) => segment
                     .gap_2()
                     .px_2p5()
-                    .whitespace_nowrap()
                     .text_color(colors.text_strong)
                     .child(
                         Icon::new(icon)
                             .size(IconSize::Small)
                             .color(colors.text_muted),
                     )
-                    .child(text),
+                    .child(label(text)),
                 Segment::Text(text) => segment
                     .when(selected, |segment| {
                         segment.debug_selector(|| format!("selected:{text}"))
@@ -220,7 +237,6 @@ impl RenderOnce for SegmentedControl {
                         |segment| segment.px_2(),
                         |segment| segment.min_w(dp(64.)).px_2p5(),
                     )
-                    .whitespace_nowrap()
                     .text_color(if selected {
                         colors.text_strong
                     } else if hovered {
@@ -228,7 +244,7 @@ impl RenderOnce for SegmentedControl {
                     } else {
                         colors.text_muted
                     })
-                    .child(text),
+                    .child(label(text)),
                 Segment::Icon(icon) => segment
                     .when_some(tooltip.as_ref(), |segment, tooltip| {
                         let state = if selected { "selected" } else { "segment" };
