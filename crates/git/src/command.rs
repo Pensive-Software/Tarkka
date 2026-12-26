@@ -12,7 +12,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use model::{Prompts, Trust};
+use model::{GitBackend as _, Prompts, Trust};
 
 use crate::{GitCli, parse, repo_config};
 
@@ -102,11 +102,25 @@ pub(crate) struct Runner<'a> {
 const UNATTENDED_LIMIT: Duration = Duration::from_secs(60);
 
 impl<'a> Runner<'a> {
-    pub(crate) fn at<'b>(&self, dir: &'b Path) -> Result<Runner<'b>>
+    /// Runs Git in the worktree Git lists at `dir`, for a repository that keeps `trust_key`. Git
+    /// goes on listing one after another repository takes its place, which keeps another key or
+    /// none, and is restricted.
+    pub(crate) fn at_worktree<'b>(
+        &self,
+        dir: &'b Path,
+        trust_key: Option<&str>,
+    ) -> Result<Runner<'b>>
     where
         'a: 'b,
     {
-        self.cli.at(dir, self.trust)
+        let replaced = self.trust == Trust::Trusted
+            && dir != self.dir
+            && self.cli.trust_key(dir).as_deref() != trust_key;
+        let trust = match replaced {
+            true => Trust::Restricted,
+            false => self.trust,
+        };
+        self.cli.at(dir, trust)
     }
 
     /// Lets Git open a window to ask for a password, or stops it, with a time limit then.

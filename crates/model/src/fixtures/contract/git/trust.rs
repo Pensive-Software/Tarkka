@@ -18,6 +18,7 @@ pub(super) fn a_trust_key_is_made_once_and_kept(backend: &dyn GitBackend, worktr
     for path in [worktree, &linked] {
         let kept = backend.repository(path, Trusted).unwrap().trust_key;
         assert_eq!(kept.as_ref(), Some(&key), "from {}", path.display());
+        assert_eq!(backend.trust_key(path), kept, "from {}", path.display());
     }
 }
 

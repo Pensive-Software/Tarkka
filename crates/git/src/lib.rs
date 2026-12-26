@@ -105,12 +105,13 @@ impl GitBackend for GitCli {
             .filter(|worktree| worktree.checked_out && worktree.path.is_dir())
             .collect();
         let git = self.at(&root, trust)?;
+        let trust_key = local_config(&git, TRUST_KEY);
         Ok(Repository {
-            worktrees: worktrees(&git, listed)?,
+            worktrees: worktrees(&git, listed, trust_key.as_deref())?,
             branches: branches(&git)?,
             remote_branches: remote_branches(&git)?,
             identity: identity(&git),
-            trust_key: local_config(&git, TRUST_KEY),
+            trust_key,
             root,
         })
     }
@@ -129,6 +130,11 @@ impl GitBackend for GitCli {
         let key = random_hex()?;
         git.git(&["config", "--local", TRUST_KEY, &key])?;
         Ok(key)
+    }
+
+    fn trust_key(&self, path: &Path) -> Option<String> {
+        // Reading one setting runs nothing the config names, so there's nothing to restrict.
+        local_config(&self.at(path, Trust::Trusted).ok()?, TRUST_KEY)
     }
 
     fn changes(
@@ -335,7 +341,11 @@ impl GitBackend for GitCli {
     }
 }
 
-fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktree>> {
+fn worktrees(
+    git: &Runner<'_>,
+    listed: Vec<ListedWorktree>,
+    trust_key: Option<&str>,
+) -> Result<Vec<Worktree>> {
     let heads: Vec<&str> = listed
         .iter()
         .filter_map(|worktree| worktree.head.as_deref())
@@ -353,14 +363,14 @@ fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktr
             let commits_only_here = detached
                 .and_then(|head| removal::commits_only_at(git, head).ok())
                 .unwrap_or(0);
-            let head = head(git, &worktree);
+            let here = git.at_worktree(&worktree.path, trust_key).ok();
+            let head = head(here.as_ref(), &worktree);
             let committed = worktree
                 .head
                 .and_then(|head| commit_times.get(&head).copied());
             // A worktree whose status Git can't read still shows, dated by its commit.
-            let (uncommitted, changed) = git
-                .at(&worktree.path)
-                .and_then(|git| uncommitted(&git))
+            let (uncommitted, changed) = here
+                .and_then(|here| uncommitted(&here).ok())
                 .unwrap_or_default();
             Worktree {
                 path: worktree.path,
@@ -373,13 +383,12 @@ fn worktrees(git: &Runner<'_>, listed: Vec<ListedWorktree>) -> Result<Vec<Worktr
         .collect())
 }
 
-/// Git lists a worktree partway through a rebase as detached.
-fn head(git: &Runner<'_>, worktree: &ListedWorktree) -> Head {
+/// Git lists a worktree partway through a rebase as detached. `here` runs in the worktree.
+fn head(here: Option<&Runner<'_>>, worktree: &ListedWorktree) -> Head {
     if let Some(branch) = &worktree.branch {
         return Head::Branch(branch.clone().into());
     }
-    let rebasing = git.at(&worktree.path).ok();
-    match rebasing.and_then(|git| rebase::branch(&git)) {
+    match here.and_then(rebase::branch) {
         Some(branch) => Head::Rebasing(branch.into()),
         None => Head::Detached(worktree.head.clone().unwrap_or_default().into()),
     }
