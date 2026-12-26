@@ -42,6 +42,7 @@ fn a_log_follows_its_configuration_into_the_terminal_a_new_command_prints_in(
             name: "app".into(),
             command: command.into(),
             kind: RunKind::Project,
+            script: None,
         };
         runs.update(cx, |runs, cx| runs.run(folder, &config, None, cx));
         cx.run_until_parked();

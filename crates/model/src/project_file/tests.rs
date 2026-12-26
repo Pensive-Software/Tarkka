@@ -29,6 +29,7 @@ fn writing_run_configurations_keeps_the_rest_of_the_file() {
         name: name.into(),
         command: command.into(),
         kind: RunKind::Project,
+        script: None,
     };
     let run = [
         config("tarkka", "cargo run --release"),

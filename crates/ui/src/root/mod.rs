@@ -48,6 +48,7 @@ use crate::{
     settings::{Place, SettingsEvent, SettingsView},
     shortcut::shortcut,
     slow_load::{SLOW, fade_in, spinner},
+    text_input::TextInput,
     ticking::Ticking,
     view_callback,
     window_frame::{draws_window_controls, window_frame},
@@ -80,6 +81,7 @@ const PALETTE_OVERLAY: &str = "PaletteOverlay";
 const TRUST_PROMPT: &str = "TrustPrompt";
 
 pub(crate) fn bind_keys(cx: &mut App) {
+    run_button::bind_keys(cx);
     cx.bind_keys([
         key_binding("secondary-k", OpenPalette, None, cx),
         key_binding("secondary-shift-k", OpenActive, None, cx),
@@ -124,6 +126,8 @@ pub struct Tarkka {
     run_notice: ControlNotice<RunControl>,
     run_clock: Ticking,
     button_menu: Popover<ButtonMenu>,
+    /// Narrows the choices in the Run button's menu.
+    run_find: Entity<TextInput>,
     made_notice: ControlNotice<Made>,
     /// New repositories this window asked for, until Git has made them.
     creating: Vec<PathBuf>,
@@ -223,6 +227,7 @@ impl Tarkka {
             run_notice: ControlNotice::default(),
             run_clock: Ticking::default(),
             button_menu: Popover::default(),
+            run_find: Self::run_find(cx),
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
             made_claims: Vec::new(),
@@ -454,7 +459,7 @@ impl Tarkka {
             );
             self.projects.update(cx, |projects, cx| {
                 if new_project {
-                    projects.read_run_configs(project, cx).detach();
+                    projects.read_runnable(project, cx);
                     projects.read_themes(project, cx).detach();
                 }
                 projects.shown(project, worktree, cx);
@@ -978,7 +983,7 @@ impl Tarkka {
             self.projects.read(cx).untrusted(shown.id) && self.asking_trust(cx).is_none();
         let title_bar = title_bar
             .when_some(self.terminal_button(shown, cx), TitleBar::terminal)
-            .run(self.run_button(shown, cx))
+            .run(self.run_button(shown, window, cx))
             .restricted(restricted)
             .on_restricted(view_callback(cx, |this: &mut Self, window, cx| {
                 this.ask_trust(window, cx)

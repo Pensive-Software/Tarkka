@@ -12,6 +12,7 @@ fn config(name: &str, command: &str) -> RunConfig {
         name: name.into(),
         command: command.into(),
         kind: RunKind::Project,
+        script: None,
     }
 }
 

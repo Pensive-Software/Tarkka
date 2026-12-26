@@ -152,6 +152,7 @@ fn start_processes(folders: &[&str], cx: &mut TestAppContext) -> Arc<FakePty> {
         name: "app".into(),
         command: "cargo run".into(),
         kind: RunKind::Project,
+        script: None,
     };
     cx.update(|cx| {
         let terminals = cx.new(|_| Terminals::new(Some(pty.clone())));

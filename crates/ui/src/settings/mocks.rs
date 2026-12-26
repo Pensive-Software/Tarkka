@@ -6,7 +6,7 @@ use gpui::{AnyView, App, Context, Entity, Window};
 use mock::Mock;
 use model::{
     ProjectId, RunKind,
-    fixtures::{FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
+    fixtures::{self, FAKE_JAVA_SERVERS, SAMPLE_PROJECT_THEME, TARKKA, TARKKA_ROOT},
 };
 use settings::{Scope, Settings};
 use theme::DensityPreset;
@@ -78,6 +78,13 @@ fn run(
     view.into()
 }
 
+/// Settings open on Run, in a project whose package.json holds `package`.
+fn run_scripts(package: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    let projects = fixtures::packaged_projects(package, cx);
+    let view = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
+    run(view, None, window, cx)
+}
+
 fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     view.show_scope(Scope::Project(TARKKA), cx);
 }
@@ -121,6 +128,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("settings", "run_untrusted", |w, cx| {
             let view = mock_window::untrusted(Some(TARKKA), w, cx);
             run(view, None, w, cx)
+        }),
+        mock_window::mock("settings", "run_scripts", |w, cx| {
+            let scripts = r#"{ "scripts": { "dev": "vite --host", "build": "tsc -b && vite build", "test": "vitest run" } }"#;
+            run_scripts(scripts, w, cx)
+        }),
+        mock_window::mock("settings", "run_scripts_invalid", |w, cx| {
+            run_scripts(r#"{ "scripts": {"#, w, cx)
         }),
         mock_window::mock("settings", "names_hidden", |w, cx| {
             window(

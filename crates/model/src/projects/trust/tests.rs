@@ -114,11 +114,13 @@ async fn a_repository_replaced_while_open_stops_being_trusted(cx: &mut TestAppCo
     let git = Arc::new(FakeGit::default());
     let (projects, document) = open_sample(git.clone(), fixtures::trusted(), cx).await;
     assert_eq!(server(&document, cx).as_deref(), Some(FAKE_SERVER));
+    let read = projects.update(cx, |projects, cx| {
+        projects.read_changes(TARKKA_ROOT.into(), cx)
+    });
+    read.await.unwrap();
 
     git.replace(Path::new(TARKKA_ROOT));
-    projects.update(cx, |projects, cx| {
-        projects.refresh(TARKKA, TARKKA_ROOT.into(), cx)
-    });
+    projects.update(cx, |projects, cx| projects.read_worktrees(TARKKA, cx));
     cx.run_until_parked();
     projects.read_with(cx, |projects, _| {
         assert_eq!(projects.trusts(TARKKA), Some(false))

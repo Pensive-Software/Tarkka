@@ -3,7 +3,7 @@
 
 use components::IconName;
 use gpui::App;
-use model::{ProjectId, RunKind};
+use model::{PACKAGE_FILE, ProjectId, RunKind};
 use settings::{AnySetting, Scope, Scopes, Settings};
 
 use crate::{editor, languages, notices, palette, project, run_configs, terminal};
@@ -35,7 +35,7 @@ pub(crate) struct Category {
 
 pub(crate) struct Page {
     pub name: &'static str,
-    /// The kind of run configurations the page lists in place of settings.
+    /// The kind of run configurations the page lists after its settings.
     pub run_configs: Option<RunKind>,
     /// Those of the first card, then each labeled card's.
     pub settings: Vec<&'static dyn AnySetting>,
@@ -44,6 +44,15 @@ pub(crate) struct Page {
 }
 
 impl Page {
+    fn new(name: &'static str) -> Self {
+        Self {
+            name,
+            run_configs: None,
+            settings: Vec::new(),
+            cards: Vec::new(),
+        }
+    }
+
     pub fn position(&self, key: &str) -> Option<usize> {
         self.settings
             .iter()
@@ -78,10 +87,12 @@ impl Page {
     }
 }
 
-/// Pages that list run configurations rather than settings, by category and name.
-static RUN_PAGES: [(&settings::Category, &str, RunKind); 2] = [
+/// Pages that list run configurations, under any settings they have, by category and name. They're
+/// their category's last, in this order.
+static RUN_PAGES: [(&settings::Category, &str, RunKind); 3] = [
     (&run_configs::CATEGORY, "Project", RunKind::Project),
     (&run_configs::CATEGORY, "Local", RunKind::Local),
+    (&run_configs::CATEGORY, PACKAGE_FILE, RunKind::Script),
 ];
 
 /// A page by its category's name and its own.
@@ -136,12 +147,7 @@ pub(crate) fn outline(chosen: Scope, project: Option<ProjectId>, cx: &App) -> Ve
         let category = listed_category(&mut categories, declared, scope);
         let listing = (declared.name(), page.name);
         if !category.pages.iter().any(|known| known.name == page.name) {
-            category.pages.push(Page {
-                name: page.name,
-                run_configs: None,
-                settings: Vec::new(),
-                cards: Vec::new(),
-            });
+            category.pages.push(Page::new(page.name));
         }
         let card = (page.card, setting);
         match listed.iter_mut().find(|(known, _)| *known == listing) {
@@ -151,14 +157,15 @@ pub(crate) fn outline(chosen: Scope, project: Option<ProjectId>, cx: &App) -> Ve
     }
     for (declared, name, kind) in &RUN_PAGES {
         if let Some(scope) = declared.shown_in(chosen, project) {
-            listed_category(&mut categories, declared, scope)
-                .pages
-                .push(Page {
-                    name,
-                    run_configs: Some(*kind),
-                    settings: Vec::new(),
-                    cards: Vec::new(),
-                });
+            let pages = &mut listed_category(&mut categories, declared, scope).pages;
+            let page = match pages.iter().position(|page| page.name == *name) {
+                Some(index) => pages.remove(index),
+                None => Page::new(name),
+            };
+            pages.push(Page {
+                run_configs: Some(*kind),
+                ..page
+            });
         }
     }
     for category in &mut categories {

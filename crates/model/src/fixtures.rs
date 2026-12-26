@@ -33,8 +33,9 @@ use gpui::App;
 
 use crate::{
     Branch, Changes, Earlier, FileChange, GitBackend, Head, Identity, InProgress, LeftBy, Load,
-    Merging, Picked, ProjectId, Projects, Rebasing, RemoteBranch, Replayed, Repository, Staging,
-    Stash, Tracking, Trust, TrustedRepositories, Worktree, WorktreeFiles,
+    Merging, PACKAGE_FILE, PackageFile, Picked, ProjectId, Projects, Rebasing, RemoteBranch,
+    Replayed, Repository, Staging, Stash, Tracking, Trust, TrustedRepositories, Worktree,
+    WorktreeFiles,
 };
 
 const MINUTE: u64 = 60;
@@ -111,6 +112,53 @@ fn with_samples_read(mut projects: Projects, cx: &mut App) -> Projects {
     projects.insert_run_configs(TARKKA, file.run);
     projects
 }
+
+/// The samples, with `text` as tarkka's package.json.
+pub fn packaged_projects(text: &str, cx: &mut App) -> Projects {
+    let (git, root) = (FakeGit::default(), Path::new(TARKKA_ROOT));
+    git.write_file(root, Path::new(PACKAGE_FILE), text.as_bytes())
+        .expect("a sample repository");
+    let package = PackageFile::read_in(&git, root).expect("a sample repository");
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.insert_package_file(TARKKA, package);
+    projects
+}
+
+/// A web project's package.json, with more scripts than fit in a menu.
+pub const MANY_SCRIPTS: &str = r#"{
+  "packageManager": "pnpm@9.1.0",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc -b && vite build",
+    "test": "vitest run",
+    "lint": "eslint . --max-warnings 0",
+    "preview": "vite preview",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "test:coverage": "vitest run --coverage",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "storybook": "storybook dev -p 6006",
+    "storybook:build": "storybook build",
+    "db:up": "docker compose up -d db",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsx scripts/seed.ts",
+    "db:studio": "drizzle-kit studio",
+    "codegen": "graphql-codegen",
+    "codegen:watch": "graphql-codegen --watch",
+    "i18n:extract": "lingui extract",
+    "i18n:compile": "lingui compile",
+    "analyze": "vite-bundle-visualizer",
+    "clean": "rimraf dist coverage",
+    "release": "changeset publish",
+    "version": "changeset version",
+    "prepare": "husky"
+  }
+}
+"#;
 
 /// The changes `git` reads in the sample worktree at `root`, with every earlier commit.
 fn all_changes(git: &FakeGit, root: &Path) -> Changes {

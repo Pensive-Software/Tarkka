@@ -39,9 +39,9 @@ pub use trust::{Trust, TrustedRepositories};
 pub use writes::skipped_conflicted;
 
 use crate::{
-    Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, Popped, RecentProject,
-    Repository, RunConfig, TomlFile, Unmerged, WorktreeFiles, clock, generation::Generation,
-    queue::Queue,
+    Backend, Changes, Claims, Failure, FileKey, GitBackend, Load, Origin, PackageFile, Popped,
+    RecentProject, Repository, RunConfig, TomlFile, Unmerged, Version, WorktreeFiles, clock,
+    generation::Generation, queue::Queue,
 };
 
 /// A repository Tarkka has opened.
@@ -219,6 +219,9 @@ pub const UNDO_FOR: Duration = Duration::from_secs(8);
 #[derive(Default)]
 struct ProjectState {
     run_configs: Vec<RunConfig>,
+    /// The project file as last read, so reading it again reports a mistake in it only once.
+    project_file: Option<Version>,
+    package_file: PackageFile,
     /// Picked by the user, over the one the project file names.
     chosen_base: Option<SharedString>,
     /// Whether its earlier commits leave out merges, listing only the commits they brought in.
@@ -387,11 +390,13 @@ impl Projects {
     }
 
     /// Reads again what Git may have changed outside Tarkka, as a commit or checkout in a
-    /// terminal does: the project's worktrees, branches and themes, and the changes and files of
-    /// the worktree at `worktree`, with its open uncommitted files. Each failure is reported.
+    /// terminal does: the project's worktrees, branches, themes and what it offers to run, and the
+    /// changes and files of the worktree at `worktree`, with its open uncommitted files. Each
+    /// failure is reported.
     pub fn refresh(&mut self, project: ProjectId, worktree: PathBuf, cx: &mut Context<Self>) {
         self.read_repository(project, cx).detach();
         self.read_themes(project, cx).detach();
+        self.read_runnable(project, cx);
         self.read_changes(worktree.clone(), cx).detach();
         self.read_files(worktree, cx).detach();
     }

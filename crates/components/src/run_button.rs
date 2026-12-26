@@ -6,13 +6,16 @@
 use std::rc::Rc;
 
 use gpui::{AnyElement, App, ElementId, SharedString, Window, deferred, div, prelude::*};
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use crate::{
     Callback, FadeText, Icon, IconName, Opened, Tone, callback,
     hover::{TracksHover as _, hover_state},
-    menu::{Leading, OpensMenu as _, menu, menu_divider, menu_row, menu_section, pick},
+    menu::{Around, Leading, OpensMenu as _, menu_around, menu_row, menu_section, pick},
 };
+
+/// A long list of choices leaves most of the window in view.
+const TALLEST_ROWS: Dp = dp(430.);
 
 /// Where the last run got to.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,8 +47,8 @@ pub enum RunAction {
 pub struct RunChoice {
     pub name: SharedString,
     pub command: SharedString,
-    /// The user's own, which the picker lists under Local after the project's.
-    pub local: bool,
+    /// Names the group it's listed in. A group's choices follow each other.
+    pub section: SharedString,
 }
 
 #[derive(IntoElement)]
@@ -54,6 +57,7 @@ pub struct RunButton {
     selected: Option<usize>,
     state: RunState,
     opened: Option<Opened>,
+    find: Option<(AnyElement, SharedString)>,
     notice: Option<AnyElement>,
     outcome: Tone,
     on_action: Option<Callback<RunAction>>,
@@ -69,6 +73,7 @@ impl RunButton {
             selected,
             state: RunState::Idle,
             opened: None,
+            find: None,
             notice: None,
             outcome: Tone::Neutral,
             on_action: None,
@@ -86,6 +91,12 @@ impl RunButton {
     /// after the choices is Edit run configurations. It never shows while a run is going.
     pub fn opened(mut self, opened: Option<Opened>) -> Self {
         self.opened = opened;
+        self
+    }
+
+    /// A field at the top of the picker, which lists only the choices whose name has `typed` in it.
+    pub fn find(mut self, field: impl IntoElement, typed: impl Into<SharedString>) -> Self {
+        self.find = Some((field.into_any_element(), typed.into()));
         self
     }
 
@@ -122,6 +133,13 @@ impl RunButton {
     }
 }
 
+impl RunChoice {
+    /// Whether its name has `typed` in it, in either case.
+    pub fn found_by(&self, typed: &str) -> bool {
+        self.name.to_lowercase().contains(&typed.to_lowercase())
+    }
+}
+
 impl RenderOnce for RunButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let running = matches!(self.state, RunState::Running { .. });
@@ -142,26 +160,31 @@ impl RenderOnce for RunButton {
         };
         let menu = opened.map(|opened| {
             let mut rows: Vec<AnyElement> = Vec::new();
-            if self.choices.is_empty() {
-                rows.push(menu_section("Saved", cx));
-                rows.push(
-                    div()
-                        .px_2()
-                        .h(cx.density().row_height)
-                        .flex()
-                        .items_center()
-                        .text_color(cx.theme().colors.text_faint)
-                        .child("No saved configurations")
-                        .into_any_element(),
-                );
-            }
+            let none = |why: &'static str| {
+                div()
+                    .px_2()
+                    .h(cx.density().row_height)
+                    .flex()
+                    .items_center()
+                    .text_color(cx.theme().colors.text_faint)
+                    .child(why)
+                    .into_any_element()
+            };
             let count = self.choices.len();
+            let (find, typed) = self.find.unzip();
+            let typed = typed.unwrap_or_default();
+            if count == 0 {
+                rows.push(menu_section("Saved", cx));
+                rows.push(none("No saved configurations"));
+            } else if !self.choices.iter().any(|choice| choice.found_by(&typed)) {
+                rows.push(none("Nothing matches"));
+            }
             let mut section = None;
-            for (index, choice) in self.choices.into_iter().enumerate() {
-                if section != Some(choice.local) {
-                    section = Some(choice.local);
-                    let name = if choice.local { "Local" } else { "Project" };
-                    rows.push(menu_section(name, cx));
+            let choices = self.choices.into_iter().enumerate();
+            for (index, choice) in choices.filter(|(_, choice)| choice.found_by(&typed)) {
+                if section.as_ref() != Some(&choice.section) {
+                    rows.push(menu_section(choice.section.clone(), cx));
+                    section = Some(choice.section);
                 }
                 let id = ElementId::from(("run-choice", index));
                 let pointed = hover_state(&id, window, cx);
@@ -200,24 +223,26 @@ impl RenderOnce for RunButton {
                         .into_any_element(),
                 );
             }
-            rows.push(menu_divider(cx));
-            rows.push(
-                menu_row(
-                    "edit",
-                    Leading::Icon(IconName::FileCog),
-                    opened.highlighted == Some(count),
-                    cx,
-                )
-                .debug_selector(|| "run-edit".into())
-                .child("Edit run configurations")
-                .on_click(pick(
-                    RunAction::EditConfigs,
-                    &self.on_action,
-                    &self.on_close,
-                ))
-                .into_any_element(),
-            );
-            menu(rows, opened.focus, self.on_close.clone()).into_any_element()
+            let edit = menu_row(
+                "edit",
+                Leading::Icon(IconName::FileCog),
+                opened.highlighted == Some(count),
+                cx,
+            )
+            .debug_selector(|| "run-edit".into())
+            .child("Edit run configurations")
+            .on_click(pick(
+                RunAction::EditConfigs,
+                &self.on_action,
+                &self.on_close,
+            ))
+            .into_any_element();
+            let around = Around {
+                head: find,
+                foot: Some(edit),
+                tallest_rows: Some(TALLEST_ROWS),
+            };
+            menu_around(around, rows, opened.focus, self.on_close.clone()).into_any_element()
         });
         let theme = cx.theme();
         let colors = &theme.colors;
