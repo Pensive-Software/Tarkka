@@ -1,13 +1,15 @@
 //! One line of text that fades out at its end when it doesn't fit, instead of ending in an
 //! ellipsis.
 
-use std::ops::Range;
+use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, HighlightStyle, Hsla, Pixels, SharedString, StyledText, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::*,
+    App, Bounds, ElementId, Empty, HighlightStyle, Hsla, Pixels, SharedString, StyledText, Window,
+    canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::*,
 };
 use theme::{ActiveTheme, ColorRole, Dp, dp};
+
+use crate::tooltip::text_tooltip;
 
 /// How far before the end the fade starts.
 pub(crate) const FADE: Dp = dp(28.);
@@ -17,6 +19,7 @@ pub struct FadeText {
     text: SharedString,
     background: ColorRole,
     highlights: Vec<(Range<usize>, HighlightStyle)>,
+    tooltip: Option<ElementId>,
 }
 
 impl FadeText {
@@ -27,7 +30,14 @@ impl FadeText {
             text: text.into(),
             background,
             highlights: Vec::new(),
+            tooltip: None,
         }
+    }
+
+    /// Shows the whole text in a tooltip when it doesn't fit.
+    pub fn whole_in_tooltip(mut self, id: impl Into<ElementId>) -> Self {
+        self.tooltip = Some(id.into());
+        self
     }
 
     /// Styles byte ranges of the text, in order, in ways that don't change its width.
@@ -45,7 +55,17 @@ impl RenderOnce for FadeText {
         let background = (self.background)(&cx.theme().colors);
         let text = self.text.clone();
         let len = text.len();
-        div()
+        let cut = Rc::new(Cell::new(false));
+        let tooltip = self.tooltip.map(|id| {
+            let (cut, whole) = (cut.clone(), text_tooltip(self.text.clone()));
+            (id, move |window: &mut Window, cx: &mut App| {
+                match cut.get() {
+                    true => whole(window, cx),
+                    false => cx.new(|_| Empty).into(),
+                }
+            })
+        });
+        let line = div()
             .relative()
             .min_w_0()
             .overflow_hidden()
@@ -63,7 +83,8 @@ impl RenderOnce for FadeText {
                             &[style.to_run(len)],
                             None,
                         );
-                        line.width > bounds.size.width
+                        cut.set(line.width > bounds.size.width);
+                        cut.get()
                     },
                     move |bounds, overflows, window, _| {
                         if overflows {
@@ -73,7 +94,11 @@ impl RenderOnce for FadeText {
                 )
                 .absolute()
                 .inset_0(),
-            )
+            );
+        match tooltip {
+            Some((id, tooltip)) => line.id(id).tooltip(tooltip).into_any_element(),
+            None => line.into_any_element(),
+        }
     }
 }
 
@@ -144,3 +169,10 @@ pub(crate) fn paint_fade(
 mod mocks;
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "tests hover and click at window pixels"
+)]
+mod tests;

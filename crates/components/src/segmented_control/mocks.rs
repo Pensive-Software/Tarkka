@@ -15,6 +15,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
     vec![
         mock::Mock::component("segmented_control", "gallery", || {
             const OPTIONS: [&str; 3] = ["Off", "New file", "Both"];
+            const LONG_NAME: &str = "lighthouse-keeper-weather-station";
             crate::Gallery::new("SegmentedControl")
                 .section(
                     "Selected",
@@ -49,18 +50,28 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .section(
                     "Filling its container",
-                    [("A settings scope", 1)].map(|(label, index)| {
-                        let control =
-                            SegmentedControl::new(label, ["Everywhere", "tarkka"], index).fill();
+                    [
+                        ("A settings scope", "tarkka", None),
+                        ("Too long, fades out", LONG_NAME, None),
+                        ("Too long, hovered", LONG_NAME, Some(1)),
+                    ]
+                    .map(|(label, name, hovered)| {
+                        let control = SegmentedControl::new(label, ["Everywhere", name], 1)
+                            .hovered(hovered)
+                            .fill();
                         (label, div().w(dp(240.)).child(control).into_any_element())
                     }),
                 )
                 .section(
                     "A notice",
-                    [("No choice to make", "For tarkka only")].map(|(label, text)| {
-                        let notice = SegmentedControl::notice(label, IconName::FolderGit2, text);
-                        (label, div().w(dp(240.)).child(notice).into_any_element())
-                    }),
+                    [("No choice to make", "tarkka"), ("Too long", LONG_NAME)].map(
+                        |(label, name)| {
+                            let text = format!("Only for {name}");
+                            let notice =
+                                SegmentedControl::notice(label, IconName::FolderGit2, text);
+                            (label, div().w(dp(240.)).child(notice).into_any_element())
+                        },
+                    ),
                 )
                 .section(
                     "Icons",
@@ -74,6 +85,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(640., 720.),
+        .size(640., 800.),
     ]
 }
