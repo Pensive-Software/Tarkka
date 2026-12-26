@@ -15,7 +15,7 @@ fn leaving_a_mock_puts_back_the_settings_it_changed(cx: &mut TestAppContext) {
     // Every mock, the whole windows among them, since those change density and zoom.
     crate::test_support::allow_whole_window();
     crate::test_support::init(cx);
-    let (host, cx) = cx.add_window_view(|window, cx| {
+    let (host, ref mut cx) = cx.add_window_view(|window, cx| {
         let browser = cx.new(MockBrowser::new);
         Host(MockMode::new(browser, Subscription::new(|| {}), window, cx))
     });
@@ -28,12 +28,12 @@ fn leaving_a_mock_puts_back_the_settings_it_changed(cx: &mut TestAppContext) {
             host.0.show(mock, false, window, cx);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         host.update(cx, |host, cx| {
             host.0.restore(cx);
             cx.notify();
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         assert_eq!(source(cx), before, "{id} left its settings behind");
     }
 }

@@ -10,11 +10,11 @@ use model::{
 use super::{comments::Status, *};
 use crate::test_support::{click, init, px, run_frames, secondary};
 
-type Page<'a> = (Entity<ReadingView>, &'a mut VisualTestContext);
+type Page = (Entity<ReadingView>, VisualTestContext);
 type Sample = fn(&mut App) -> (Vec<reading::ChangedFile>, Vec<ReviewThread>);
 
 /// The everyday sample as a pull request, with every thread on it, in a window `width` wide.
-fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
+fn page(width: f32, cx: &mut TestAppContext) -> Page {
     page_of(
         |cx| {
             let files = reading::everyday(cx);
@@ -26,9 +26,9 @@ fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
     )
 }
 
-pub(super) fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page<'_> {
+pub(super) fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Page {
     init(cx);
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, mut window) = cx.add_window_view(|_, cx| {
         let (files, threads) = sample(cx);
         let files = files.into_iter().map(|file| ReadFile {
             change: file.change,
@@ -42,10 +42,11 @@ pub(super) fn page_of(sample: Sample, width: f32, cx: &mut TestAppContext) -> Pa
         let projects = cx.new(|_| fixtures::clean_projects());
         ReadingView::new(subject, files.collect(), threads, projects, cx)
     });
+    let cx = &mut window;
     cx.simulate_resize(size(px(width), px(900.)));
     view.update_in(cx, |view, window, cx| window.focus(&view.focus_handle, cx));
     settle(cx);
-    (view, cx)
+    (view, window)
 }
 
 pub(super) fn settle(cx: &mut VisualTestContext) {
@@ -94,7 +95,7 @@ pub(super) fn read_again(
 
 #[gpui::test]
 fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let mut there = vec![current(&view, cx)];
     for _ in 0..12 {
         press(cx, "space");
@@ -118,7 +119,7 @@ fn space_and_shift_space_go_through_the_same_changes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn steps_before_the_next_frame_go_by_where_the_rows_are_now(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     view.update_in(cx, |view, window, cx| {
         view.write_comment(&WriteComment, window, cx);
         view.type_comment("One\nTwo\nThree", cx);
@@ -149,7 +150,7 @@ fn row_and_card(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (Pixe
 #[gpui::test]
 fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
     for width in [720., 1000., 1400.] {
-        let (view, cx) = page(width, cx);
+        let (view, ref mut cx) = page(width, cx);
         let id = view.update(cx, |view, cx| {
             // Only one, on the first line, so the card that's drawn is its card.
             view.comments = Comments::default();
@@ -187,7 +188,7 @@ fn a_comments_row_is_as_tall_as_its_card(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_comments_row_closes_with_its_card_once_its_sent(cx: &mut TestAppContext) {
-    let (view, cx) = page_of(|cx| (reading::everyday(cx), Vec::new()), 1000., cx);
+    let (view, ref mut cx) = page_of(|cx| (reading::everyday(cx), Vec::new()), 1000., cx);
     press(cx, "down c");
     cx.simulate_input("Say which c this is");
     press(cx, &secondary("enter"));
@@ -218,7 +219,7 @@ fn assert_inside(around: &'static str, buttons: &[&str], cx: &mut VisualTestCont
 fn a_narrow_page_makes_room_for_the_buttons_that_wrap_where_a_comment_is_written(
     cx: &mut TestAppContext,
 ) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     press(cx, "space c");
     let heights = |cx: &mut VisualTestContext| {
         let buttons = ["Add line above", "Add line below", "Cancel", "Add comment"];
@@ -241,7 +242,7 @@ fn a_narrow_page_makes_room_for_the_buttons_that_wrap_where_a_comment_is_written
 
 #[gpui::test]
 fn the_rest_of_a_long_comment_shows_and_hides_without_closing_it(cx: &mut TestAppContext) {
-    let (view, cx) = page(1000., cx);
+    let (view, ref mut cx) = page(1000., cx);
     view.update(cx, |view, cx| {
         view.comments = Comments::default();
         let long = "One of them moving would be easy to miss.\n\n".repeat(20);
@@ -295,7 +296,7 @@ fn taken_out(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(
 fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
     cx: &mut TestAppContext,
 ) {
-    let (view, cx) = page(1000., cx);
+    let (view, ref mut cx) = page(1000., cx);
     let (id, file, line) = view.read_with(cx, |view, _| {
         let mut comments = view.comments.unresolved();
         let is_suggestion = |comment: &&comments::Comment| {
@@ -352,7 +353,7 @@ fn a_suggestion_is_compared_with_its_lines_once_they_load_and_when_they_change(
 
 #[gpui::test]
 fn picking_lines_and_commenting_on_them_with_the_keys(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     press(cx, "down shift-down shift-down c");
     cx.simulate_input("Say which c this is? x");
     press(cx, "enter");
@@ -374,7 +375,7 @@ fn picking_lines_and_commenting_on_them_with_the_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     press(cx, "space space");
     let before = view.read_with(cx, |view, _| (view.current, view.scroll_top()));
     view.update_in(cx, ReadingView::toggle_comments);
@@ -423,7 +424,7 @@ fn current_change(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (Pi
 
 #[gpui::test]
 fn a_step_goes_to_a_change_that_opening_a_fold_pushed_down(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     // One whose first change is a page of unchanged lines down.
     let file = view.read_with(cx, |view, _| {
         let is_it = |file: &PageFile| file.file.change.name() == "crossing.rs";
@@ -458,7 +459,7 @@ fn a_step_goes_to_a_change_that_opening_a_fold_pushed_down(cx: &mut TestAppConte
 
 #[gpui::test]
 fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let slowly: Vec<_> = (0..8)
         .map(|_| {
             press(cx, "space");
@@ -468,7 +469,7 @@ fn steps_faster_than_the_page_glides_each_go_on(cx: &mut TestAppContext) {
             )
         })
         .collect();
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     for _ in 0..8 {
         cx.simulate_keystrokes("space");
         run_frames(cx, Duration::from_millis(20));
@@ -497,7 +498,7 @@ fn add_draft(view: &Entity<ReadingView>, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn a_draft_stays_on_its_lines_while_the_list_goes_to_others(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = draft(cx);
     view.update_in(cx, ReadingView::toggle_comments);
     press(cx, "space space enter");
@@ -509,7 +510,7 @@ fn a_draft_stays_on_its_lines_while_the_list_goes_to_others(cx: &mut TestAppCont
 
 #[gpui::test]
 fn escape_closes_the_list_before_the_draft_under_it(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     draft(cx);
     view.update_in(cx, ReadingView::toggle_comments);
     press(cx, "space escape");
@@ -523,7 +524,7 @@ fn escape_closes_the_list_before_the_draft_under_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_leaves_the_search_before_the_draft_on_the_page(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     draft(cx);
     press(cx, &secondary("p"));
     cx.simulate_input("hold");
@@ -535,7 +536,7 @@ fn escape_leaves_the_search_before_the_draft_on_the_page(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_draft_stays_on_its_lines_while_the_keys_move_on_the_page(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = draft(cx);
     view.update_in(cx, |view, window, cx| view.go_to_file(3, window, cx));
     press(cx, "down down shift-down");
@@ -559,7 +560,7 @@ fn click_undo(cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn undo_opens_a_discarded_draft_on_its_lines(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = draft(cx);
     let typed = Some(("Which one is this?".to_string(), lines));
     press(cx, "escape");
@@ -580,7 +581,7 @@ fn undo_opens_a_discarded_draft_on_its_lines(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn undo_brings_back_a_changed_comment_and_a_deleted_one(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = draft(cx);
     add_draft(&view, cx);
     let before = unsent(&view, cx);
@@ -612,7 +613,7 @@ fn undo_brings_back_a_changed_comment_and_a_deleted_one(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn giving_up_on_nothing_offers_nothing_back(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     press(cx, "c escape");
     assert_eq!(cx.debug_bounds("toast"), None);
     press(cx, "c space escape");
@@ -629,7 +630,7 @@ fn giving_up_on_nothing_offers_nothing_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn each_dropped_comment_has_its_own_time(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let left = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.dropped.len());
     let drop = |text: &str, cx: &mut VisualTestContext| {
         press(cx, "c");
@@ -680,7 +681,7 @@ fn picked(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Option<(Dif
 
 #[gpui::test]
 fn shift_clicking_numbers_only_picks_lines(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = |from, to| Some((DiffLine::New(from), DiffLine::New(to)));
     let click = |line, modifiers, cx: &mut VisualTestContext| {
         let at = number(0, DiffLine::New(line), &view, cx);
@@ -708,7 +709,7 @@ fn shift_clicking_numbers_only_picks_lines(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_drag_over_numbers_comments_unless_shift_is_held(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let lines = (DiffLine::New(3), DiffLine::New(5));
     let drag = |modifiers, cx: &mut VisualTestContext| {
         let from = number(0, lines.0, &view, cx);
@@ -730,7 +731,7 @@ fn a_drag_over_numbers_comments_unless_shift_is_held(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_shift_click_gives_a_draft_more_lines(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     draft(cx);
     let text = "Which one is this?".to_string();
     let last = number(0, DiffLine::New(5), &view, cx);
@@ -756,7 +757,7 @@ fn scrolled(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Pixels {
 
 #[gpui::test]
 fn page_keys_and_home_and_end_scroll_the_page(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     let band = |cx: &mut VisualTestContext| {
         view.update_in(cx, |view, window, cx| view.band_ahead(window, cx).unwrap())
     };
@@ -788,7 +789,7 @@ fn page_keys_and_home_and_end_scroll_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn page_keys_scroll_the_list_of_comments_while_it_is_open(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let (view, ref mut cx) = page(1400., cx);
     press(cx, "pagedown");
     let page = scrolled(&view, cx);
     view.update_in(cx, |view, _, cx| view.open_comments(Status::OnForge, cx));

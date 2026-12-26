@@ -78,7 +78,7 @@ impl App {
         self.projects.update(&mut self.cx, |projects, cx| {
             projects.set_trusted_repositories(TrustedRepositories::default(), cx)
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// Gives terminals and runs the sample shell, which the browser build doesn't have, and
@@ -140,7 +140,7 @@ impl App {
             theme::apply(cx);
             cx.refresh_windows();
         });
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// Opens Git's repository at `root` as a project, as Open Folder would.
@@ -205,6 +205,7 @@ impl App {
         let projects = self.projects.clone();
         self.cx
             .update(|cx| ui::open_demo_window(projects, Some(mock), Some(size), cx))?;
+        self.cx.run_until_parked_with_frame();
         let window = self
             .cx
             .windows()
@@ -228,7 +229,7 @@ impl App {
 
     fn window(&mut self, window: gpui::AnyWindowHandle) -> Window {
         let cx = VisualTestContext::from_window(window, &self.cx);
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         Window::new(cx, self.waits.clone())
     }
 
@@ -238,14 +239,14 @@ impl App {
         self.waits.set(false);
         act();
         self.waits.set(true);
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// Changes the repositories with `act` as a command run outside Tarkka would, which a window
     /// learns of when it's next looked at.
     pub fn outside_tarkka(&mut self, act: impl FnOnce(&FakeGit)) {
         act(self.git());
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// The repository at `root` as Git has it now.

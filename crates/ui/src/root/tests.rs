@@ -21,7 +21,7 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
     allow_whole_window();
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
-    let (view, cx) =
+    let (view, ref mut cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.update(|_, cx| {
         settings::Settings::load_project(HARBOR, "palette.open_on = \"commands\"\n", cx);
@@ -43,7 +43,7 @@ fn escape_closes_the_palette_wherever_focus_is(cx: &mut TestAppContext) {
     allow_whole_window();
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
-    let (view, cx) =
+    let (view, ref mut cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.dispatch_action(OpenPalette);
     view.update_in(cx, |tarkka, window, cx| {

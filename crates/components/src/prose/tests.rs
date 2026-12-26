@@ -27,11 +27,11 @@ impl Render for Card {
 fn a_link_opens_and_keeps_the_click_from_what_it_is_on(cx: &mut TestAppContext) {
     cx.update(theme::init);
     let clicks = Rc::new(Cell::new(0));
-    let (_, cx) = cx.add_window_view(|_, _| Card(clicks.clone()));
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Card(clicks.clone()));
     cx.simulate_resize(size(px(400.), px(300.)));
     cx.simulate_click(point(px(150.), px(10.)), Modifiers::none());
-    assert_eq!((cx.opened_url(), clicks.get()), (None, 1));
+    assert_eq!((cx.platform().opened_url(), clicks.get()), (None, 1));
     cx.simulate_click(point(px(10.), px(10.)), Modifiers::none());
     let address = Some("https://example.com/a".to_string());
-    assert_eq!((cx.opened_url(), clicks.get()), (address, 1));
+    assert_eq!((cx.platform().opened_url(), clicks.get()), (address, 1));
 }

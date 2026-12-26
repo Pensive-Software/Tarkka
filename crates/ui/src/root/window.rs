@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use components::TitleBar;
 use gpui::{
-    App, Bounds, DisplayId, Entity, Pixels, Size, Task, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, prelude::*, px, size,
+    App, Bounds, DisplayId, Entity, Pixels, Result, Size, Task, TitlebarOptions, Window,
+    WindowBounds, WindowDecorations, WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use model::{ProjectId, Projects};
 
@@ -36,10 +36,11 @@ pub fn open_window(
     opening: Task<Option<(ProjectId, PathBuf)>>,
     cx: &mut App,
 ) {
-    cx.open_window(window_options(first_window_bounds(cx)), |window, cx| {
-        cx.new(|cx| Tarkka::launching(projects, opening, window, cx))
-    })
-    .expect("failed to open a window");
+    let opened = cx.open_window(
+        window_options(first_window_bounds(cx)),
+        move |window, cx| cx.new(|cx| Tarkka::launching(projects, opening, window, cx)),
+    );
+    expect_window(opened, cx);
 }
 
 /// Opens a window on `project`, with Settings open in it if `settings`. It opens windowed on
@@ -96,6 +97,14 @@ pub(crate) fn window_options(bounds: WindowBounds) -> WindowOptions {
     }
 }
 
+/// Panics if `opened` fails, since the app has no other way to say so.
+pub(crate) fn expect_window(opened: Task<Result<WindowHandle<Tarkka>>>, cx: &App) {
+    cx.spawn(async move |_| {
+        opened.await.expect("failed to open a window");
+    })
+    .detach();
+}
+
 /// Opens a window at `bounds` on `project` or the landing screen, with Settings open in it if
 /// `settings`.
 #[expect(
@@ -110,7 +119,7 @@ fn open_with(
     bounds: WindowBounds,
     cx: &mut App,
 ) {
-    cx.open_window(window_options(bounds), |window, cx| {
+    let opened = cx.open_window(window_options(bounds), move |window, cx| {
         cx.new(|cx| {
             let mut tarkka = Tarkka::new(projects, project, window, cx);
             if let (Some(project), Some(worktree)) = (project, worktree) {
@@ -121,6 +130,6 @@ fn open_with(
             }
             tarkka
         })
-    })
-    .expect("failed to open a window");
+    });
+    expect_window(opened, cx);
 }

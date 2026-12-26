@@ -8,7 +8,7 @@ pub(crate) mod utf16;
 
 use std::ops::Range;
 
-use gpui::{App, ClipboardItem, Context, InteractiveElement, Window};
+use gpui::{App, ClipboardItem, ClipboardKind, Context, InteractiveElement, Window};
 use model::Rope;
 
 pub(crate) use keys::*;
@@ -112,8 +112,9 @@ pub(crate) fn attach<V: TextEditing, E: InteractiveElement>(
         .on_action(cx.listener(cut))
         .on_action(cx.listener(paste))
         .on_action(
-            cx.listener(|_: &mut V, _: &ShowCharacterPalette, window, _| {
-                window.show_character_palette()
+            cx.listener(|_: &mut V, _: &ShowCharacterPalette, _window, _| {
+                #[cfg(target_os = "macos")]
+                _window.show_character_palette()
             }),
         )
 }
@@ -193,19 +194,22 @@ fn selected_text<V: TextEditing>(view: &V, cx: &App) -> Option<String> {
 
 fn copy<V: TextEditing>(view: &mut V, _: &Copy, _: &mut Window, cx: &mut Context<V>) {
     if let Some(text) = selected_text(view, cx) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(text));
     }
 }
 
 fn cut<V: TextEditing>(view: &mut V, _: &Cut, window: &mut Window, cx: &mut Context<V>) {
     if let Some(text) = selected_text(view, cx) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(text));
         view.replace(None, "", window, cx);
     }
 }
 
 fn paste<V: TextEditing>(view: &mut V, _: &Paste, window: &mut Window, cx: &mut Context<V>) {
-    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+    if let Some(text) = cx
+        .read_clipboard(ClipboardKind::Standard)
+        .and_then(|item| item.text())
+    {
         view.replace(None, &text, window, cx);
     }
 }

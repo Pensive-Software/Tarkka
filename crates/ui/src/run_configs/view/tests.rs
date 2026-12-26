@@ -71,10 +71,10 @@ fn a_name_is_refused_where_another_configuration_has_it() {
 }
 
 /// A window on tarkka's local configurations, `local` being the user's settings for it.
-fn local_window<'a>(
+fn local_window(
     local: &str,
-    cx: &'a mut TestAppContext,
-) -> (Entity<RunConfigsView>, &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> (Entity<RunConfigsView>, VisualTestContext) {
     crate::test_support::init(cx);
     cx.update(|cx| Settings::load_project(TARKKA, local, cx));
     let projects = cx.new(|cx| fixtures::projects(cx));
@@ -83,21 +83,21 @@ fn local_window<'a>(
 
 /// Settings open on Run, `local` being the user's settings for tarkka, and the tables of
 /// both kinds.
-fn run_page<'a>(
+fn run_page(
     local: &str,
-    cx: &'a mut TestAppContext,
-) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> ([Entity<RunConfigsView>; 2], VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
     run_page_of(projects, local, cx)
 }
 
 /// [`run_page`] on the sample projects as `git` reads them.
-fn run_page_on<'a>(
+fn run_page_on(
     git: Arc<FakeGit>,
     local: &str,
-    cx: &'a mut TestAppContext,
-) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> ([Entity<RunConfigsView>; 2], VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|_| fixtures::trusting(git));
     projects
@@ -106,21 +106,22 @@ fn run_page_on<'a>(
     run_page_of(projects, local, cx)
 }
 
-fn run_page_of<'a>(
+fn run_page_of(
     projects: Entity<Projects>,
     local: &str,
-    cx: &'a mut TestAppContext,
-) -> ([Entity<RunConfigsView>; 2], &'a mut VisualTestContext) {
+    cx: &mut TestAppContext,
+) -> ([Entity<RunConfigsView>; 2], VisualTestContext) {
     cx.update(|cx| Settings::load_project(TARKKA, local, cx));
-    let (settings, cx) = crate::test_support::settings_window(projects, cx);
+    let (settings, mut window) = crate::test_support::settings_window(projects, cx);
+    let cx = &mut window;
     settings.update(cx, |view, cx| {
         view.jump_to_place(Place::Category(&super::super::CATEGORY), cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let tables = settings.read_with(cx, |settings, _| {
         RunKind::ALL.map(|kind| settings.run_configs_view(kind).unwrap())
     });
-    (tables, cx)
+    (tables, window)
 }
 
 fn names(view: &Entity<RunConfigsView>, cx: &mut VisualTestContext) -> Vec<String> {
@@ -137,16 +138,16 @@ fn move_to(view: &Entity<RunConfigsView>, row: usize, kind: RunKind, cx: &mut Vi
         view.open(row, window, cx);
         view.save_as(kind, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn for_only_you_moves_a_project_configuration_to_yours_and_slides_it_there(
     cx: &mut TestAppContext,
 ) {
-    let ([project, local], cx) = run_page(TRACE, cx);
+    let ([project, local], ref mut cx) = run_page(TRACE, cx);
     move_to(&project, 1, RunKind::Local, cx);
     assert_eq!(names(&project, cx), ["tarkka", "mocks"]);
     assert_eq!(names(&local, cx), ["trace", "demo"]);
@@ -176,7 +177,7 @@ fn for_only_you_moves_a_project_configuration_to_yours_and_slides_it_there(
 
 #[gpui::test]
 fn for_everyone_moves_your_configuration_into_the_project_file(cx: &mut TestAppContext) {
-    let ([project, local], cx) = run_page(TRACE, cx);
+    let ([project, local], ref mut cx) = run_page(TRACE, cx);
     move_to(&local, 0, RunKind::Project, cx);
     assert_eq!(names(&project, cx), ["tarkka", "demo", "mocks", "trace"]);
     assert_eq!(names(&local, cx), Vec::<String>::new());
@@ -196,12 +197,12 @@ fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppC
     let (root, file) = (Path::new(TARKKA_ROOT), Path::new(PROJECT_FILE));
     let text = "[[run]]\n# The app\nname = \"tarkka\"\ncommand = \"cargo run\"\nfolder = \"app\"\n";
     git.write_file(root, file, text.as_bytes()).unwrap();
-    let ([project, _], cx) = run_page_on(git.clone(), "", cx);
+    let ([project, _], ref mut cx) = run_page_on(git.clone(), "", cx);
     assert_eq!(names(&project, cx), ["tarkka"]);
 
     typed(&project, 0, ("app", "cargo run"), cx);
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(names(&project, cx), ["app"]);
     let Version::Text(written) = git.read_file(root, file).unwrap() else {
         panic!("{PROJECT_FILE} isn't text");
@@ -213,10 +214,10 @@ fn a_renamed_project_configuration_keeps_its_table_in_the_file(cx: &mut TestAppC
 
 #[gpui::test]
 fn a_move_the_project_file_refuses_leaves_yours_as_they_were(cx: &mut TestAppContext) {
-    let ([project, local], cx) = run_page(TRACE, cx);
+    let ([project, local], ref mut cx) = run_page(TRACE, cx);
     let projects = project.read_with(cx, |view, _| view.projects.clone());
     let untrust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, false, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     drop(untrust);
     move_to(&local, 0, RunKind::Project, cx);
     assert_eq!(names(&local, cx), ["trace"]);
@@ -237,14 +238,14 @@ fn a_move_the_project_file_refuses_leaves_yours_as_they_were(cx: &mut TestAppCon
 
 #[gpui::test]
 fn an_untrusted_projects_configurations_cant_be_changed_until_its_trusted(cx: &mut TestAppContext) {
-    let ([project, _], cx) = run_page("", cx);
+    let ([project, _], ref mut cx) = run_page("", cx);
     let projects = project.read_with(cx, |view, _| view.projects.clone());
     let can_change = |cx: &mut VisualTestContext| {
         project.read_with(cx, |view, cx| view.can_change(RunKind::Project, cx))
     };
     assert!(can_change(cx));
     let untrust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, false, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     drop(untrust);
     assert!(!can_change(cx));
     assert!(
@@ -252,7 +253,7 @@ fn an_untrusted_projects_configurations_cant_be_changed_until_its_trusted(cx: &m
         "the row offers trust"
     );
     let trust = projects.update(cx, |projects, cx| projects.set_trust(TARKKA, true, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     drop(trust);
     assert!(can_change(cx));
 }
@@ -273,7 +274,7 @@ fn typed(
     cx: &mut VisualTestContext,
 ) {
     view.update_in(cx, |view, window, cx| view.typed(row, text, window, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 fn pair(name: &str, command: &str) -> (String, String) {
@@ -284,7 +285,7 @@ const TRACE: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=debug cargo
 
 #[gpui::test]
 fn enter_adds_whats_typed_to_your_settings_for_the_project(cx: &mut TestAppContext) {
-    let (view, cx) = local_window("", cx);
+    let (view, ref mut cx) = local_window("", cx);
     typed(&view, 0, ("trace", "RUST_LOG=trace cargo run"), cx);
     cx.simulate_keystrokes("enter");
     assert_eq!(
@@ -296,7 +297,7 @@ fn enter_adds_whats_typed_to_your_settings_for_the_project(cx: &mut TestAppConte
 
 #[gpui::test]
 fn delete_removes_the_open_configuration(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE, cx);
+    let (view, ref mut cx) = local_window(TRACE, cx);
     typed(&view, 0, ("trace", "RUST_LOG=debug cargo run"), cx);
     view.update(cx, |view, cx| view.delete(cx));
     assert_eq!(local(&view, cx), []);
@@ -304,7 +305,7 @@ fn delete_removes_the_open_configuration(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn escape_leaves_the_configurations_as_they_were(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE, cx);
+    let (view, ref mut cx) = local_window(TRACE, cx);
     typed(&view, 0, ("trace", "echo changed"), cx);
     cx.simulate_keystrokes("escape");
     assert_eq!(
@@ -318,12 +319,12 @@ const TRACE_AND_DOCS: &str = "[[run]]\nname = \"trace\"\ncommand = \"RUST_LOG=de
 
 fn load(local: &str, cx: &mut VisualTestContext) {
     cx.update(|_, cx| Settings::load_project(TARKKA, local, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 #[gpui::test]
 fn an_open_row_saves_its_configuration_after_one_above_it_goes(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE_AND_DOCS, cx);
+    let (view, ref mut cx) = local_window(TRACE_AND_DOCS, cx);
     typed(&view, 1, ("docs", "mdbook serve"), cx);
     load(&TRACE_AND_DOCS[TRACE.len() + 1..], cx);
     cx.simulate_keystrokes("enter");
@@ -332,7 +333,7 @@ fn an_open_row_saves_its_configuration_after_one_above_it_goes(cx: &mut TestAppC
 
 #[gpui::test]
 fn an_open_row_closes_when_its_configuration_goes(cx: &mut TestAppContext) {
-    let (view, cx) = local_window(TRACE_AND_DOCS, cx);
+    let (view, ref mut cx) = local_window(TRACE_AND_DOCS, cx);
     typed(&view, 0, ("trace", "echo changed"), cx);
     load(&TRACE_AND_DOCS[TRACE.len() + 1..], cx);
     assert!(view.read_with(cx, |view, _| view.open.is_none()));
@@ -343,7 +344,7 @@ fn an_open_row_closes_when_its_configuration_goes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_refused_name_keeps_the_row_open_and_saves_nothing(cx: &mut TestAppContext) {
-    let (view, cx) = local_window("", cx);
+    let (view, ref mut cx) = local_window("", cx);
     typed(&view, 0, ("tarkka", "echo mine"), cx);
     cx.simulate_keystrokes("enter");
     assert_eq!(local(&view, cx), []);

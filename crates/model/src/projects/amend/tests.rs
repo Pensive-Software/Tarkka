@@ -31,7 +31,7 @@ async fn an_amend_cant_be_undone_once_undo_for_passes_or_after_another_commit(
         })
     };
     let wait = |time: Duration, cx: &mut TestAppContext| {
-        cx.executor().advance_clock(time);
+        cx.advance_clock(time);
         cx.run_until_parked();
     };
 

@@ -1,7 +1,7 @@
 //! Sends the ticked comments to the pull request, or copies them for an agent.
 
 use components::COPIED_FOR;
-use gpui::{ClipboardItem, Context};
+use gpui::{ClipboardItem, ClipboardKind, Context};
 use model::ReviewPlace;
 
 use super::{
@@ -75,7 +75,7 @@ impl ReadingView {
             return;
         }
         let text = self.prompt_for(&comments);
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(text));
         let done = clear_after(
             COPIED_FOR,
             |view: &mut Self| view.comment_list.copied = None,

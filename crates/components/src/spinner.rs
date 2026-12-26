@@ -4,7 +4,7 @@ mod arc;
 
 use std::time::Duration;
 
-use gpui::{Animation, App, ElementId, Hsla, Transformation, Window, percentage, prelude::*, svg};
+use gpui::{Animation, App, ElementId, Hsla, Transformation, Window, prelude::*, svg, turns};
 use theme::{ActiveTheme, Dp, IconSize};
 
 use self::arc::{Arc, ease_out};
@@ -79,7 +79,7 @@ impl RenderOnce for Spinner {
             .flex_none()
             .text_color(color)
             .animate(self.id, Animation::new(TURN).repeat(), |icon, delta| {
-                icon.with_transformation(Transformation::rotate(percentage(delta)))
+                icon.with_transformation(Transformation::rotate(turns(delta)))
             })
             .into_any_element()
     }

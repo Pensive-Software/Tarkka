@@ -94,7 +94,7 @@ fn the_branch_menu_opens_on_the_newest_few_local_branches_the_base_and_remote_on
     // The base is the one the changes read in the window's worktree name.
     let projects = cx.new(|_| fixtures::trusting(Arc::new(git)));
     let read = projects.update(cx, |projects, cx| projects.read_changes(ROOT.into(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     drop(read);
     let listed = projects.read_with(cx, |projects, cx| {
         listed(projects, cx, TitleMenu::Branch, "")

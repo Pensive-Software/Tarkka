@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, HighlightStyle, SharedString, StyledText, Window,
-    div, prelude::*,
+    AnyElement, App, ClipboardItem, ClipboardKind, ElementId, HighlightStyle, SharedString,
+    StyledText, Window, div, prelude::*,
 };
 use theme::{ActiveTheme, SyntaxRole, ThemeColors, Typeset, dp};
 
@@ -161,7 +161,10 @@ impl RenderOnce for CopyButton {
                     .outcome(if done { Tone::Success } else { Tone::Neutral })
                     .tooltip(if done { "Copied" } else { "Copy" })
                     .on_click(move |_, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(self.text.to_string()));
+                        cx.write_clipboard(
+                            ClipboardKind::Standard,
+                            ClipboardItem::new_string(self.text.to_string()),
+                        );
                         copied.update(cx, |copied, cx| {
                             // Replacing the last one keeps its end from cutting this one short.
                             *copied = Some(cx.spawn(async move |copied, cx| {

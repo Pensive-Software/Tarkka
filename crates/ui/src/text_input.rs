@@ -499,14 +499,6 @@ fn font_size(window: &Window) -> Pixels {
     window.text_style().font_size.to_pixels(window.rem_size())
 }
 
-impl IntoElement for TextElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextElement {
     type RequestLayoutState = ();
     type PrepaintState = PrepaintState;

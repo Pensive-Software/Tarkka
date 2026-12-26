@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use components::{ContextMenu, IconButton, IconName};
-use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{
+    AnyElement, ClipboardItem, ClipboardKind, Context, Pixels, Point, Window, div, prelude::*,
+};
 
 use super::{ChangesEvent, ChangesPanel, DiscardVerb, hovered::PathTip};
 use crate::project::Control;
@@ -150,7 +152,7 @@ impl ChangesPanel {
             (Item::Discard, Some(path)) => cx.emit(ChangesEvent::DiscardPicked(vec![path])),
             (Item::CopyPath, Some(path)) => {
                 let path = path.display().to_string();
-                cx.write_to_clipboard(ClipboardItem::new_string(path));
+                cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(path));
             }
             (Item::Stash, _) => self.stash(cx),
             (Item::DiscardAll, _) => cx.emit(ChangesEvent::DiscardAllPicked),

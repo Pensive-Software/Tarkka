@@ -10,8 +10,9 @@ pub(crate) mod options;
 
 use components::{Button, ButtonStyle, Icon, IconName};
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke, KeystrokeEvent,
-    MouseButton, ScrollEvent, SharedString, Subscription, Window, div, prelude::*,
+    App, ClipboardKind, Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Keystroke,
+    KeystrokeEvent, MouseButton, ScrollDelta, ScrollEvent, SharedString, Subscription, Window, div,
+    prelude::*,
 };
 use model::{Desktop, Exit, Terminal, TerminalStatus, Terminals};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
@@ -96,7 +97,10 @@ impl TerminalView {
     /// Types the clipboard's text, marked as pasted for a program that asked to know, so a shell
     /// doesn't run each line as it arrives.
     fn paste(&mut self, _: &keys::Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = cx
+            .read_clipboard(ClipboardKind::Standard)
+            .and_then(|item| item.text())
+        else {
             return;
         };
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
@@ -174,8 +178,14 @@ impl PartLine {
         window: &Window,
         cx: &mut App,
     ) {
-        let line_height = window.line_height();
-        self.0 += event.delta.pixel_delta(line_height).y / line_height;
+        self.0 += match event.delta {
+            ScrollDelta::Pixels(pixels) => pixels.y / window.line_height(),
+            ScrollDelta::Lines(lines) => lines.y,
+            ScrollDelta::Pages(pages) => {
+                let (rows, _) = terminal.read(cx).screen().size();
+                pages.y * f32::from(rows.get())
+            }
+        };
         let lines = self.0.trunc();
         if lines != 0. {
             self.0 -= lines;

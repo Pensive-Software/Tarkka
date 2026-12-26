@@ -55,7 +55,7 @@ fn a_tall_conflict_costs_only_what_the_view_shows(cx: &mut TestAppContext) {
     let made = Rc::new(Cell::new(0));
     let state = ClosedPanesState::default();
     let panes = ListState::new(5100, ListAlignment::Top, Pixels::ZERO);
-    let (view, cx) = cx.add_window_view(|_, _| Tall {
+    let (view, ref mut cx) = cx.add_window_view(|_, _| Tall {
         list: panes.clone(),
         state: state.clone(),
         made: made.clone(),
@@ -69,7 +69,7 @@ fn a_tall_conflict_costs_only_what_the_view_shows(cx: &mut TestAppContext) {
         });
         made.set(0);
         view.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         let made = made.get();
         // Each pane shows a viewful, and a row all three stay level on takes three cells.
         let most = 9 * (in_view + 1);

@@ -132,9 +132,11 @@ impl RenderOnce for ScrollToChange {
                 }
                 cx.stop_propagation();
                 let per_step = TRACKPAD_STEP.to_pixels(window.rem_size());
-                // A wheel reports lines, one per notch, and a trackpad reports pixels.
+                // A wheel reports lines or a page, one per notch, and a trackpad reports pixels.
                 let steps = match event.delta {
-                    gpui::ScrollDelta::Lines(lines) => -lines.y,
+                    gpui::ScrollDelta::Lines(notches) | gpui::ScrollDelta::Pages(notches) => {
+                        -notches.y
+                    }
                     gpui::ScrollDelta::Pixels(pixels) => -(pixels.y / per_step),
                 };
                 let whole = state.update(cx, |state, _| {

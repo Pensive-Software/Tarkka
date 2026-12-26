@@ -8,7 +8,7 @@ use model::fixtures::{self, FakeConfig, TARKKA};
 use super::*;
 use crate::test_support::{self, init, run_frames};
 
-fn settings_window(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualTestContext) {
+fn settings_window(cx: &mut TestAppContext) -> (Entity<SettingsView>, VisualTestContext) {
     init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
     test_support::settings_window(projects, cx)
@@ -49,7 +49,7 @@ fn declare_project_only(cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn leaving_a_category_only_projects_list_for_everywhere_goes_to_the_top(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     declare_project_only(cx);
     let project = Scope::Project(model::fixtures::TARKKA);
     let only = view.update(cx, |view, cx| {
@@ -69,7 +69,7 @@ fn leaving_a_category_only_projects_list_for_everywhere_goes_to_the_top(cx: &mut
 
 #[gpui::test]
 fn switching_scope_stays_in_a_category_both_list(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     declare_project_only(cx);
     let project = Scope::Project(model::fixtures::TARKKA);
     let after = |scope, cx: &mut VisualTestContext| {
@@ -119,7 +119,7 @@ fn fixed(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Option<(usi
 
 #[gpui::test]
 fn a_project_only_category_shows_the_project_and_leaves_the_switch_alone(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     declare_fixed(cx);
     let (index, scope) = fixed(&view, cx).expect("listed while switched to Everywhere");
     assert_eq!(scope, Scope::Project(TARKKA));
@@ -131,7 +131,7 @@ fn a_project_only_category_shows_the_project_and_leaves_the_switch_alone(cx: &mu
 
 #[gpui::test]
 fn opening_a_project_only_setting_leaves_the_switch_alone(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     declare_fixed(cx);
     let place = Place::Setting {
         key: FIXED_SETTING.key,
@@ -145,7 +145,7 @@ fn opening_a_project_only_setting_leaves_the_switch_alone(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_project_only_category_isnt_listed_without_a_project(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     declare_fixed(cx);
     view.update(cx, |view, _| view.project = None);
     assert_eq!(fixed(&view, cx), None);
@@ -170,7 +170,7 @@ fn settle(cx: &mut VisualTestContext) {
     run_frames(cx, Duration::from_millis(480));
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
 }
 
@@ -180,14 +180,14 @@ fn current(view: &Entity<SettingsView>, cx: &mut VisualTestContext) -> Spot {
 
 #[gpui::test]
 fn settings_toml_says_when_settings_are_only_in_memory(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     // As the demo and browser builds have it.
     cx.update(|_, cx| {
         let files = cx.new(|_| ConfigFiles::new(Arc::new(FakeConfig::default())));
         ConfigFiles::set_global(files, cx);
     });
     view.update(cx, |view, cx| view.use_tool(Tool::OpenFile, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let severity = view.read_with(cx, |view, _| {
         view.notice.on(Tool::OpenFile).map(|notice| notice.severity)
     });
@@ -196,7 +196,7 @@ fn settings_toml_says_when_settings_are_only_in_memory(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     let pages: Vec<usize> = view.update(cx, |view, cx| {
         view.outline(cx)
             .iter()
@@ -228,7 +228,7 @@ fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_wheel_stops_at_the_end_of_a_category(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     let last = view.update(cx, |view, cx| view.outline(cx)[0].pages.len() - 1);
     scroll(ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
     settle(cx);
@@ -243,7 +243,7 @@ fn the_wheel_stops_at_the_end_of_a_category(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_wheel_reaches_the_last_setting_of_a_category(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     settle(cx);
     scroll(ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
     settle(cx);
@@ -259,7 +259,7 @@ fn the_wheel_reaches_the_last_setting_of_a_category(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_clicked_setting_stays_current_until_the_wheel_moves(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     settle(cx);
     let spot = Spot {
         category: 0,
@@ -280,7 +280,7 @@ fn a_clicked_setting_stays_current_until_the_wheel_moves(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_category_heading_is_part_of_its_first_page(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     view.update_in(cx, |view, window, cx| view.show_category(1, window, cx));
     settle(cx);
     scroll(ScrollDelta::Pixels(point(px(0.), px(-1.))), cx);
@@ -296,7 +296,7 @@ fn a_category_heading_is_part_of_its_first_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_wheel_notch_glides_and_a_trackpad_moves_at_once(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     scroll(ScrollDelta::Lines(point(0., -2.)), cx);
     run_frames(cx, WHEEL_GLIDE / 3);
     let partway = offset(&view, cx);
@@ -313,21 +313,21 @@ fn a_wheel_notch_glides_and_a_trackpad_moves_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn clearing_a_search_goes_back_to_where_the_page_was(cx: &mut TestAppContext) {
-    let (view, cx) = settings_window(cx);
+    let (view, ref mut cx) = settings_window(cx);
     scroll(ScrollDelta::Pixels(point(px(0.), px(-300.))), cx);
     let before = offset(&view, cx);
     assert!(before < px(0.));
 
     let search = view.read_with(cx, |view, _| view.search.clone());
     search.update(cx, |input, cx| input.set_text("show", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(offset(&view, cx), px(0.));
 
     view.update_in(cx, |view, window, cx| view.dismiss(&Dismiss, window, cx));
     // The page is put back once every page is laid out again, a frame or two later.
     for _ in 0..3 {
         cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     }
     assert_eq!(offset(&view, cx), before);
 }

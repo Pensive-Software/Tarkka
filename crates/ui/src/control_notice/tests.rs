@@ -37,7 +37,7 @@ fn each_control_keeps_its_own_notice_and_one_tooltip_shows(cx: &mut TestAppConte
         view.notices
             .show(Control::Pull, failed("Couldn't pull"), slots, cx)
     });
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     view.update(cx, |view, cx| {
         view.notices
             .show(Control::Push, failed("Couldn't push"), slots, cx);
@@ -60,7 +60,7 @@ fn each_control_keeps_its_own_notice_and_one_tooltip_shows(cx: &mut TestAppConte
     view.update(cx, |view, _| view.notices.hover(Control::Pull, false));
 
     // Pull's time runs out first, and Push's tooltip stays.
-    cx.executor().advance_clock(Duration::from_millis(2500));
+    cx.advance_clock(Duration::from_millis(2500));
     view.read_with(cx, |view, _| {
         assert!(view.notices.on(Control::Pull).is_none());
         assert_eq!(tooltip_on(&view.notices), [Control::Push]);
@@ -74,7 +74,7 @@ fn the_older_failure_says_why_once_the_newer_one_is_cleared(cx: &mut TestAppCont
         view.notices
             .show(Control::Pull, failed("Couldn't pull"), slots, cx)
     });
-    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.advance_clock(Duration::from_secs(1));
     view.update(cx, |view, cx| {
         view.notices
             .show(Control::Push, failed("Couldn't push"), slots, cx);

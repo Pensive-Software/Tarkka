@@ -27,7 +27,7 @@ fn clicking_the_toggle_doesnt_also_click_its_row(cx: &mut TestAppContext) {
     cx.update(theme::init);
     let row_clicks = Rc::new(Cell::new(0));
     let toggled = Rc::new(Cell::new(None));
-    let (_, cx) = cx.add_window_view(|_, _| Row {
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Row {
         row_clicks: row_clicks.clone(),
         toggled: toggled.clone(),
     });

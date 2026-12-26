@@ -38,7 +38,7 @@ fn the_wheel_scrolls_the_page_until_the_pointer_has_rested(cx: &mut TestAppConte
     cx.update(theme::init);
     let steps = Rc::new(RefCell::new(Vec::new()));
     let page_scrolls = Rc::new(RefCell::new(0));
-    let (_, cx) = cx.add_window_view(|_, _| Page {
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Page {
         steps: steps.clone(),
         page_scrolls: page_scrolls.clone(),
     });
@@ -48,8 +48,8 @@ fn the_wheel_scrolls_the_page_until_the_pointer_has_rested(cx: &mut TestAppConte
     assert!(steps.borrow().is_empty());
     assert_eq!(*page_scrolls.borrow(), 1);
 
-    cx.executor().advance_clock(DWELL);
-    cx.run_until_parked();
+    cx.advance_clock(DWELL);
+    cx.run_until_parked_with_frame();
     wheel(cx, -1.);
     wheel(cx, 1.);
     assert_eq!(*steps.borrow(), [1, -1]);

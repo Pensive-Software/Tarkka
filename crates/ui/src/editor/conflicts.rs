@@ -619,7 +619,7 @@ impl Editor {
             _ => false,
         };
         if let Some(row) = self.rows.iter().position(top) {
-            self.list.scroll_to_reveal_item(row);
+            self.show_row(row);
         }
     }
 

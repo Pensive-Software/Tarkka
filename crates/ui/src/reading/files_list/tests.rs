@@ -25,7 +25,7 @@ fn is_listed_in_view(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> 
 #[gpui::test]
 fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppContext) {
     for reduced in [false, true] {
-        let (view, cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
+        let (view, ref mut cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
         cx.update(|_, cx| {
             FileLayout::Tree.show_in(Scope::Everywhere, cx);
             cx.set_reduce_motion(reduced);
@@ -40,7 +40,7 @@ fn the_list_shows_the_file_gone_to_when_that_opens_its_folder(cx: &mut TestAppCo
 
 #[gpui::test]
 fn the_list_still_shows_the_file_being_read_in_the_other_layout(cx: &mut TestAppContext) {
-    let (view, cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
+    let (view, ref mut cx) = page_of(|cx| (reading::sweeping(cx), Vec::new()), 1400., cx);
     view.update_in(cx, |view, window, cx| view.go_to_file(500, window, cx));
     settle(cx);
     for layout in [FileLayout::Tree, FileLayout::Flat] {

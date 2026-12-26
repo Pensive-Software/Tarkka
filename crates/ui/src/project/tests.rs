@@ -10,7 +10,7 @@ use crate::{
     text_editing::TextEditing as _,
 };
 
-async fn project_window(cx: &mut TestAppContext) -> ProjectWindow<'_> {
+async fn project_window(cx: &mut TestAppContext) -> ProjectWindow {
     crate::test_support::project_window_on(FakeGit::default(), TARKKA_ROOT, cx).await
 }
 
@@ -19,7 +19,7 @@ async fn project_window(cx: &mut TestAppContext) -> ProjectWindow<'_> {
 #[gpui::test]
 async fn a_definition_in_another_file_opens_it_with_the_cursor_there(cx: &mut TestAppContext) {
     allow_whole_window();
-    let (view, _, git, cx) = project_window(cx).await;
+    let (view, _, git, ref mut cx) = project_window(cx).await;
     let key = FileKey {
         source: Source::Uncommitted,
         path: fixtures::LANGUAGE_SAMPLE.into(),
@@ -38,7 +38,7 @@ async fn a_definition_in_another_file_opens_it_with_the_cursor_there(cx: &mut Te
         };
         editor.show_definition(definition, window, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(
         main_view.read_with(cx, |main_view, _| main_view.selected().cloned()),
         Some(key.clone())
@@ -59,7 +59,7 @@ fn uncommitted(view: &Entity<ProjectView>, index: usize, cx: &mut VisualTestCont
 fn select(view: &Entity<ProjectView>, key: &FileKey, cx: &mut VisualTestContext) {
     let main_view = view.read_with(cx, |view, _| view.main_view.clone());
     main_view.update(cx, |main_view, cx| main_view.select(key.clone(), cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 }
 
 /// Stays inline: the cursor is drawn only in a focused editor, and every way a flow has back
@@ -67,7 +67,7 @@ fn select(view: &Entity<ProjectView>, key: &FileKey, cx: &mut VisualTestContext)
 #[gpui::test]
 async fn a_tab_shows_its_file_where_the_editor_left_it(cx: &mut TestAppContext) {
     allow_whole_window();
-    let (view, _, _, cx) = project_window(cx).await;
+    let (view, _, _, ref mut cx) = project_window(cx).await;
     let (first, second) = (uncommitted(&view, 0, cx), uncommitted(&view, 1, cx));
     let main_view = view.read_with(cx, |view, _| view.main_view.clone());
     let editor = main_view.read_with(cx, |main_view, _| main_view.editor().clone());

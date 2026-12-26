@@ -3,8 +3,9 @@
 use std::{cell::Cell, collections::HashSet, path::PathBuf, rc::Rc, sync::Mutex, time::Duration};
 
 use gpui::{
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    PlatformInput, Point, ScrollDelta, ScrollEvent, VisualTestContext, point,
+    AppContext as _, ClipboardKind, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Platform as _, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, VisualTestContext, point,
 };
 use theme::WindowTheme as _;
 
@@ -104,15 +105,16 @@ impl Window {
     /// acting before Git answers.
     fn settle(&mut self) {
         if !self.waits.get() {
+            self.cx.run_frame();
             return;
         }
-        self.cx.run_until_parked();
         for _ in 0..MOST_FRAMES {
-            if (self.cx).update(|window, cx| window.simulate_next_frame(cx)) == 0 {
+            self.cx.run_until_parked();
+            if !self.cx.run_frame() {
                 break;
             }
-            self.cx.run_until_parked();
         }
+        self.cx.run_until_parked();
     }
 
     /// Clicks the middle of what's drawn as `selector`.
@@ -311,7 +313,10 @@ impl Window {
     }
 
     pub fn clipboard(&mut self) -> Option<String> {
-        self.cx.read_from_clipboard().and_then(|item| item.text())
+        self.cx
+            .platform()
+            .read_clipboard(ClipboardKind::Standard)
+            .and_then(|item| item.text())
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
@@ -358,11 +363,8 @@ impl Window {
         let mut passed = Duration::ZERO;
         while passed < duration {
             let frame = FRAME.min(duration - passed);
-            self.cx.executor().advance_clock(frame);
-            self.cx.update(|window, cx| {
-                window.simulate_next_frame(cx);
-            });
-            self.cx.run_until_parked();
+            self.cx.advance_clock(frame);
+            self.cx.run_until_parked_with_frame();
             passed += frame;
         }
     }
@@ -370,29 +372,38 @@ impl Window {
     /// Makes this the window the user is looking at.
     pub fn activate(&mut self) {
         self.cx.update(|window, _| window.activate_window());
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
     }
 
     /// Moves the user's attention to another app.
     pub fn deactivate(&mut self) {
+        // `deactivate_window` finishes whatever Git is doing too, before the frame a display would
+        // have drawn by then.
+        let draws = self.cx.update(|window, cx| {
+            cx.new(|cx| {
+                cx.observe_window_activation(window, |_, window, cx| window.draw(cx).clear(cx))
+            })
+        });
         self.cx.deactivate_window();
-        self.cx.run_until_parked();
+        drop(draws);
+        self.cx.run_until_parked_with_frame();
     }
 
     pub fn asked_for_a_folder(&mut self) -> bool {
-        self.cx.did_prompt_for_paths()
+        self.cx.platform().did_prompt_for_paths()
     }
 
     pub fn pick_folder(&mut self, folder: &str) {
         let folder = PathBuf::from(folder);
         self.cx
+            .platform()
             .simulate_path_prompt_response(|_| Some(vec![folder]));
         self.settle();
     }
 
     pub fn theme(&mut self) -> String {
         self.cx.update(|window, _| window.refresh());
-        self.cx.run_until_parked();
+        self.cx.run_until_parked_with_frame();
         self.cx
             .update(|window, cx| window.theme(cx).name.to_string())
     }

@@ -69,28 +69,25 @@ impl Render for Bar {
 fn bar(
     cx: &mut TestAppContext,
     shift_closes: bool,
-) -> (
-    Rc<RefCell<Vec<Event>>>,
-    &mut VisualTestContext,
-    Point<Pixels>,
-) {
+) -> (Rc<RefCell<Vec<Event>>>, VisualTestContext, Point<Pixels>) {
     cx.update(theme::init);
     let events = Rc::new(RefCell::new(Vec::new()));
-    let (_, cx) = cx.add_window_view(|_, _| Bar {
+    let (_, mut window) = cx.add_window_view(|_, _| Bar {
         events: events.clone(),
         shift_closes,
         held: None,
     });
+    let cx = &mut window;
     let second = cx
         .debug_bounds("tab:two")
         .expect("the tab is drawn")
         .center();
-    (events, cx, second)
+    (events, window, second)
 }
 
 #[gpui::test]
 fn a_click_selects_and_a_double_click_keeps(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, true);
+    let (events, ref mut cx, second) = bar(cx, true);
     cx.simulate_click(second, Modifiers::none());
     cx.simulate_event(MouseDownEvent {
         position: second,
@@ -110,7 +107,7 @@ fn a_click_selects_and_a_double_click_keeps(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_x_closes_without_selecting(cx: &mut TestAppContext) {
-    let (events, cx, _) = bar(cx, true);
+    let (events, ref mut cx, _) = bar(cx, true);
     let close = cx.debug_bounds("close-tab:one").expect("the x is drawn");
     cx.simulate_click(close.center(), Modifiers::none());
     assert_eq!(*events.borrow(), [Event::Close(0)]);
@@ -118,7 +115,7 @@ fn the_x_closes_without_selecting(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn middle_and_shift_clicks_close(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, true);
+    let (events, ref mut cx, second) = bar(cx, true);
     cx.simulate_mouse_down(second, MouseButton::Middle, Modifiers::none());
     cx.simulate_mouse_up(second, MouseButton::Middle, Modifiers::none());
     cx.simulate_click(second, Modifiers::shift());
@@ -127,7 +124,7 @@ fn middle_and_shift_clicks_close(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn shift_click_selects_when_turned_off(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, false);
+    let (events, ref mut cx, second) = bar(cx, false);
     cx.simulate_click(second, Modifiers::shift());
     assert_eq!(*events.borrow(), [Event::Select(1)]);
 }
@@ -147,7 +144,7 @@ fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
 
 #[gpui::test]
 fn a_tab_dropped_where_it_was_lands_there(cx: &mut TestAppContext) {
-    let (events, cx, _) = bar(cx, true);
+    let (events, ref mut cx, _) = bar(cx, true);
     let first = cx
         .debug_bounds("tab:one")
         .expect("the tab is drawn")
@@ -161,7 +158,7 @@ fn a_tab_dropped_where_it_was_lands_there(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_tab_drags_into_another_bar(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, true);
+    let (events, ref mut cx, second) = bar(cx, true);
     let other = cx.debug_bounds("tab-bar-other").expect("the bar is drawn");
     drag(cx, second, point(other.right() - px(40.), other.center().y));
     assert_eq!(
@@ -189,7 +186,7 @@ fn a_tab_held_in_the_rows_fade_scrolls_it_by_the_executors_clock(cx: &mut TestAp
         theme::init(cx);
         cx.set_reduce_motion(true);
     });
-    let (_, cx) = cx.add_window_view(|_, _| Crowded);
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Crowded);
     let first = cx.debug_bounds("tab:0").expect("the tab is drawn");
     let row = cx
         .debug_bounds("tab-bar-crowded")
@@ -202,12 +199,12 @@ fn a_tab_held_in_the_rows_fade_scrolls_it_by_the_executors_clock(cx: &mut TestAp
         Modifiers::none(),
     );
     cx.simulate_mouse_move(fade, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked_with_frame();
     let left = |cx: &mut VisualTestContext| cx.debug_bounds("tab:0").expect("drawn").left();
     let before = left(cx);
     // One frame a tenth of a second on, which a frame-counted scroll would take as one step.
-    cx.executor().advance_clock(Duration::from_millis(100));
-    cx.update(|window, cx| window.simulate_next_frame(cx));
-    cx.run_until_parked();
+    cx.advance_clock(Duration::from_millis(100));
+    cx.run_until_parked_with_frame();
     let rem = cx.update(|window, _| window.rem_size());
     let expected = SCROLL_SPEED.to_pixels(rem) * 0.1;
     let scrolled = before - left(cx);
@@ -219,7 +216,7 @@ fn a_tab_held_in_the_rows_fade_scrolls_it_by_the_executors_clock(cx: &mut TestAp
 
 #[gpui::test]
 fn a_right_click_opens_the_menu(cx: &mut TestAppContext) {
-    let (events, cx, second) = bar(cx, true);
+    let (events, ref mut cx, second) = bar(cx, true);
     cx.simulate_mouse_down(second, MouseButton::Right, Modifiers::none());
     assert_eq!(*events.borrow(), [Event::Menu(1)]);
 }

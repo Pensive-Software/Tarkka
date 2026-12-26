@@ -67,10 +67,10 @@ fn a_closed_terminal_ends_once_the_undo_time_passes(cx: &mut TestAppContext) {
     let terminal = open(&terminals, TARKKA_ROOT, cx);
     terminals.update(cx, |terminals, cx| terminals.close(&terminal, cx));
     assert!(listed(&terminals, TARKKA_ROOT, cx).is_empty());
-    cx.executor().advance_clock(UNDO_FOR / 2);
+    cx.advance_clock(UNDO_FOR / 2);
     cx.run_until_parked();
     assert!(running(&terminal, cx));
-    cx.executor().advance_clock(UNDO_FOR);
+    cx.advance_clock(UNDO_FOR);
     cx.run_until_parked();
     assert!(!running(&terminal, cx));
 }
@@ -83,7 +83,7 @@ fn a_reopened_terminal_keeps_running(cx: &mut TestAppContext) {
         terminals.close(&terminal, cx);
         terminals.reopen(&terminal, cx);
     });
-    cx.executor().advance_clock(UNDO_FOR * 2);
+    cx.advance_clock(UNDO_FOR * 2);
     cx.run_until_parked();
     assert!(running(&terminal, cx));
     assert_eq!(listed(&terminals, TARKKA_ROOT, cx), [terminal.entity_id()]);
@@ -95,7 +95,7 @@ fn a_held_terminal_keeps_the_time_it_had_left(cx: &mut TestAppContext) {
     let terminal = open(&terminals, TARKKA_ROOT, cx);
     terminals.update(cx, |terminals, cx| terminals.close(&terminal, cx));
     let pass = |by: Duration, cx: &mut TestAppContext| {
-        cx.executor().advance_clock(by);
+        cx.advance_clock(by);
         cx.run_until_parked();
     };
     let hold = |held: bool, cx: &mut TestAppContext| {

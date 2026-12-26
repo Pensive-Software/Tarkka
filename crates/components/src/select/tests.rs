@@ -40,7 +40,7 @@ impl Render for Field {
 fn clicking_opens_the_menu_and_an_option_picks_it(cx: &mut TestAppContext) {
     cx.update(theme::init);
     let chosen = Rc::new(Cell::new(None));
-    let (field, cx) = cx.add_window_view(|_, _| Field {
+    let (field, ref mut cx) = cx.add_window_view(|_, _| Field {
         open: false,
         chosen: chosen.clone(),
     });
@@ -62,7 +62,7 @@ fn clicking_opens_the_menu_and_an_option_picks_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clicking_the_field_while_its_menu_is_open_closes_it(cx: &mut TestAppContext) {
     cx.update(theme::init);
-    let (field, cx) = cx.add_window_view(|_, _| Field {
+    let (field, ref mut cx) = cx.add_window_view(|_, _| Field {
         open: false,
         chosen: Rc::default(),
     });
