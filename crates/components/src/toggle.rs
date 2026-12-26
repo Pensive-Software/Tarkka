@@ -93,6 +93,7 @@ impl RenderOnce for Toggle {
         };
         let on = self.on;
         div()
+            .debug_selector(|| format!("toggle:{}", self.id))
             .id(self.id)
             .relative()
             .flex_none()

@@ -405,7 +405,7 @@ impl RunConfigsView {
                 return Ok(format!("Run with {name}. Change them in {PACKAGE_FILE}").into());
             }
             PackageFile::Read { .. } => format!("{PACKAGE_FILE} has no scripts"),
-            PackageFile::Missing => format!("There's no {PACKAGE_FILE} at the project's root"),
+            PackageFile::Missing => return Err(Empty.into_any_element()),
             PackageFile::Invalid => {
                 format!("{PACKAGE_FILE} isn't valid JSON, so its scripts aren't listed")
             }

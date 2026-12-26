@@ -160,6 +160,8 @@ pub(crate) fn outline(chosen: Scope, project: Option<ProjectId>, cx: &App) -> Ve
             let pages = &mut listed_category(&mut categories, declared, scope).pages;
             let page = match pages.iter().position(|page| page.name == *name) {
                 Some(index) => pages.remove(index),
+                // Its setting is only listed for a project with a package.json.
+                None if *kind == RunKind::Script => continue,
                 None => Page::new(name),
             };
             pages.push(Page {

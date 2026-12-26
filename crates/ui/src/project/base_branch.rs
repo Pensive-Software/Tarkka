@@ -44,7 +44,7 @@ fn list_branches_of(projects: Entity<Projects>, cx: &mut App) {
 }
 
 /// The project is the one `scope` is for, if any.
-pub(super) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&Project>) {
+pub(crate) fn project_of(scope: Scope, cx: &App) -> (Option<&Projects>, Option<&Project>) {
     let projects = cx.try_global::<OpenProjects>().map(|open| open.0.read(cx));
     let project = match scope {
         Scope::Project(id) => projects.and_then(|projects| projects.project(id)),

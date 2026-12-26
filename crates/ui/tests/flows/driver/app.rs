@@ -64,6 +64,7 @@ impl App {
     }
 
     fn of(projects: Entity<Projects>, git: Option<Arc<FakeGit>>, cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| ui::follow_base_branches(projects.clone(), cx));
         Self {
             cx: cx.clone(),
             git,

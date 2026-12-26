@@ -4,10 +4,14 @@
 
 mod view;
 
+use std::sync::LazyLock;
+
 use gpui::App;
-use model::{PACKAGE_FILE, ProjectId, Projects, RunConfig, RunKind};
-use settings::{AnySetting, Category, Control, Page, Scope, Setting, Settings};
+use model::{PACKAGE_FILE, PackageFile, ProjectId, Projects, RunConfig, RunKind};
+use settings::{AnySetting, Category, Control, Page, Scope, Setting, Settings, ShownWhen};
 pub(crate) use view::{AskTrust, Moved, RunConfigsView, bind_keys};
+
+use crate::project::base_branch::project_of;
 
 pub(crate) static CATEGORY: Category =
     Category::new("Run", "What the Run button runs").project_only();
@@ -21,12 +25,23 @@ pub(crate) static PACKAGE_SCRIPTS: Setting<bool> = Setting {
     control: Control::Toggle,
 };
 
+/// [`PACKAGE_SCRIPTS`], listed only for a project with a package.json.
+static LISTED_PACKAGE_SCRIPTS: LazyLock<ShownWhen<Setting<bool>>> = LazyLock::new(|| ShownWhen {
+    setting: &PACKAGE_SCRIPTS,
+    when: Box::new(|scope, cx| match project_of(scope, cx) {
+        (Some(projects), Some(project)) => {
+            *projects.package_file(project.id) != PackageFile::Missing
+        }
+        _ => false,
+    }),
+});
+
 /// The table the user's settings for a project keep their own configurations in.
 const LOCAL_TABLE: &str = "run";
 
 pub(crate) fn declare_settings(cx: &mut App) {
     Settings::declare_project_table::<Vec<RunConfig>>(LOCAL_TABLE, cx);
-    let scripts: [&'static dyn AnySetting; 1] = [&PACKAGE_SCRIPTS];
+    let scripts: [&'static dyn AnySetting; 1] = [&*LISTED_PACKAGE_SCRIPTS];
     Settings::declare(Page::new(&CATEGORY, PACKAGE_FILE), scripts, cx);
 }
 

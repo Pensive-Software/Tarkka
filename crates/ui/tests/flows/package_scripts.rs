@@ -2,7 +2,7 @@ use std::{path::Path, time::Duration};
 
 use gpui::TestAppContext;
 use model::{
-    GitBackend as _, PACKAGE_FILE, PROJECT_FILE,
+    GitBackend as _, PACKAGE_FILE, PROJECT_FILE, Trust,
     fixtures::{HARBOR, HARBOR_ROOT, TARKKA, TARKKA_ROOT},
 };
 
@@ -48,6 +48,49 @@ fn scripts_follow_package_json_each_time_the_window_comes_back(cx: &mut TestAppC
     window.press(Key::OpenSettings);
     window.click("rail:Run");
     assert!(window.shows("no-package-scripts"), "nothing says why");
+}
+
+/// The switch for listing scripts, in Settings and in the palette.
+const SWITCH: &str = "toggle:package_json.scripts";
+const SECTION: &str = "page:package.json";
+
+fn in_palette(window: &mut Window) -> bool {
+    window.press(Key::OpenPalette);
+    window.type_text("package.json scripts");
+    let listed = window.shows(SWITCH);
+    window.press(Key::Dismiss);
+    listed
+}
+
+#[gpui::test]
+fn the_setting_for_scripts_shows_only_while_there_is_a_package_json(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open(TARKKA);
+    assert!(!in_palette(&mut window));
+    window.press(Key::OpenSettings);
+    window.click("rail:Run");
+    // The page it opened on takes clicks until it has faded out.
+    window.wait(Duration::from_secs(1));
+    assert!(window.shows("page:Local"));
+    assert!(!window.shows(SECTION));
+
+    write(&mut app, &mut window, PACKAGE, DEV_AND_CLEAN);
+    assert!(window.shows(SECTION));
+    assert!(window.shows("package-scripts"));
+    window.click(SWITCH);
+    assert!(!window.shows("package-scripts"));
+    assert!(window.shows(SWITCH), "it can't be turned back on");
+    assert!(in_palette(&mut window));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let (root, file) = PACKAGE;
+        git.delete_file(Path::new(root), Trust::Trusted, Path::new(file))
+            .unwrap();
+    });
+    window.activate();
+    assert!(window.shows("page:Local"));
+    assert!(!window.shows(SECTION));
 }
 
 #[gpui::test]
