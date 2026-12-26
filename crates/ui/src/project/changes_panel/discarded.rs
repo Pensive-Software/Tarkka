@@ -2,7 +2,7 @@
 
 use components::IconName;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*};
-use model::{Discarded, FileChange, FileKey, Source};
+use model::{Discarded, FileChange, FileKey, Restored, Source};
 
 use super::{ChangesEvent, ChangesPanel, undo_line::UndoLine};
 
@@ -63,10 +63,13 @@ impl ChangesPanel {
             projects.undo_discard(&worktree, &sha, cx)
         });
         cx.spawn(async move |this, cx| {
-            if undo.await.is_err() {
+            let Ok(restored) = undo.await else {
                 return;
-            }
+            };
             this.update(cx, |this, cx| {
+                if let Some(Restored::Conflicted { .. }) = restored {
+                    return cx.emit(ChangesEvent::ResolvePicked(None));
+                }
                 let key = first.map(|path| FileKey {
                     source: Source::Uncommitted,
                     path,

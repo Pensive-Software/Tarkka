@@ -168,3 +168,33 @@ async fn an_edit_in_plain_mode_keeps_the_sides_beside_their_lines(cx: &mut TestA
     editor.update(cx, |editor, cx| editor.edit(0..0, "x", cx));
     assert_eq!(sides(cx), before);
 }
+
+#[gpui::test]
+async fn a_stash_goes_by_the_place_its_side_was_given_or_else_by_gits_name(
+    cx: &mut TestAppContext,
+) {
+    let (editor, cx) = three_panes_editor(cx).await;
+    let document = editor.read_with(cx, |editor, _| editor.document.clone().unwrap());
+    let popped = text(&editor, cx).lines().fold(String::new(), |text, line| {
+        let named = line.starts_with(">>>>>>> ");
+        text + if named {
+            ">>>>>>> Stashed changes"
+        } else {
+            line
+        } + "\n"
+    });
+    document.update(cx, |document, cx| {
+        document.edit(0..document.text().len_bytes(), &popped, cx)
+    });
+    cx.run_until_parked();
+    let theirs = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let [_, theirs] = editor.panes.names().unwrap();
+            theirs
+        })
+    };
+    assert_eq!(theirs(cx), "Stashed changes");
+    let places = Some(["main".into(), "your stash".into()]);
+    editor.update(cx, |editor, cx| editor.set_side_places(places, cx));
+    assert_eq!(theirs(cx), "your stash");
+}

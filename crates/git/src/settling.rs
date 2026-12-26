@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
-use model::{ConflictSide, LeftBy, Settling};
+use model::{ConflictSide, LeftBy, Popped, Settling};
 
 use crate::{command::Runner, conflicts, parse::Conflicting, stash};
 
@@ -16,8 +16,7 @@ pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
     if kept.is_empty() {
         return Ok(None);
     }
-    let merged = cli.git(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
-    let merged = merged.ok().map(|tree| text(&tree).into());
+    let merged = merged(cli).map(Into::into);
     let left_by = left_by(cli, &kept)?;
     let kept_settled = left_by == LeftBy::Stash && merged.is_some();
     if !kept_settled && !conflicts::any(cli)? {
@@ -30,14 +29,29 @@ pub(crate) fn settling(cli: &Runner<'_>) -> Result<Option<Settling>> {
     }))
 }
 
-/// Forgets the settled conflicts, which then can't be reopened, and changes no file. Fails while
-/// one is left.
-pub(crate) fn end(cli: &Runner<'_>) -> Result<()> {
+/// The tree Git last merged in the worktree, until the next commit, switch or reset.
+pub(crate) fn merged(cli: &Runner<'_>) -> Option<String> {
+    let tree = cli.git(&["rev-parse", "-q", "--verify", "AUTO_MERGE"]);
+    tree.ok().map(|tree| text(&tree))
+}
+
+/// Forgets the settled conflicts, which then can't be reopened, and changes no file. Drops the
+/// stash `popped` too, unless it's gone already. Fails while a conflict is left, and when something
+/// ended the ones `popped` left, since its changes may have gone with them.
+pub(crate) fn end(cli: &Runner<'_>, popped: Option<&Popped>) -> Result<()> {
     if conflicts::any(cli)? {
         bail!("a conflict is left to settle");
     }
-    let forget = ["update-index", "--clear-resolve-undo"];
-    cli.git(&forget).map(drop)
+    if popped.is_some_and(|popped| merged(cli).as_deref() != Some(&*popped.merged)) {
+        bail!("the stash's conflicts were ended by something else");
+    }
+    cli.git(&["update-index", "--clear-resolve-undo"])?;
+    match popped {
+        Some(Popped { sha, .. }) if stash::list(cli)?.iter().any(|it| it.sha == *sha) => {
+            stash::drop_stash(cli, sha)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A stash left them if one has, for one of the files, both versions Git kept: theirs, and in the

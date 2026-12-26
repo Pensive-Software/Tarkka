@@ -7,10 +7,10 @@ use anyhow::{Result, anyhow, bail};
 use futures::channel::oneshot;
 use gpui::{App, Context, SharedString, Task, WeakEntity};
 
-use super::{Projects, UNDO_FOR, WorktreeState, writes::stash_message};
+use super::{Projects, UNDO_FOR, WorktreeState, popped::stash_kept, writes::stash_message};
 use crate::{
     Changes, Failure, FileChange, FileKey, FileStatus, Notice, Notices, Origin, Restore, Restored,
-    Source, stash_conflicted,
+    Source,
 };
 
 /// Changes that were discarded and can still come back.
@@ -181,18 +181,20 @@ impl Projects {
     }
 
     /// Brings back what the stash at `sha` holds of a discard in `worktree`, with its staged
-    /// deletions staged again. Does nothing once the discard can't be undone. A conflict leaves
-    /// its files to resolve and keeps the stash, which then shows with the other stashes, as it
-    /// does when Git refuses.
+    /// deletions staged again. `None` once the discard can't be undone. A conflict leaves its files
+    /// to resolve and keeps the stash, as [`Self::restore_stash`] does. It then shows with the other
+    /// stashes, as it does when Git refuses.
     pub fn undo_discard(
         &mut self,
         worktree: &Path,
         sha: &str,
         cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
+    ) -> Task<Result<Option<Restored>>> {
         let Some(Discarded { sha, restage, .. }) = self.take_discarded(worktree, sha, cx) else {
-            return Task::ready(Ok(()));
+            return Task::ready(Ok(None));
         };
+        let unfinished = self.changes(worktree, cx).and_then(|it| it.unfinished());
+        let popped = Some(sha.clone());
         let failure = Failure::from("Couldn't undo the discard");
         let restored = self.write(worktree, failure, cx, move |git, worktree, trust| {
             let restored = git.restore_stash(worktree, trust, &sha, Restore::Pop)?;
@@ -201,11 +203,13 @@ impl Projects {
             }
             Ok(restored)
         });
+        let restored = self.remember_popped(worktree, popped, restored, cx);
         cx.spawn(async move |_, cx| {
-            if restored.await? == Restored::Conflicted {
-                cx.update(|cx| Notices::post(stash_conflicted(Restore::Pop), cx));
+            let restored = restored.await?;
+            if let Some(notice) = stash_kept(&restored, Restore::Pop, unfinished) {
+                cx.update(|cx| Notices::post(notice, cx));
             }
-            Ok(())
+            Ok(Some(restored))
         })
     }
 

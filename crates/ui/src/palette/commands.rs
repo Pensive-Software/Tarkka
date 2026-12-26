@@ -289,7 +289,7 @@ pub(crate) fn commands(
         }
         Action::Emit(PaletteEvent::Amend) => allows(Changes::can_rewrite),
         Action::Emit(PaletteEvent::UndoCommit) => allows(Changes::can_undo_commit),
-        Action::Narrow(Keyword::Stash) => allows(Changes::can_apply_stash),
+        Action::Narrow(Keyword::Stash) => allows(Changes::offers_stashed),
         _ => true,
     });
     commands

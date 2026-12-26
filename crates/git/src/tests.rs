@@ -1266,6 +1266,44 @@ fn keeps_the_contract_for_conflicts_a_stash_left() {
     }
 }
 
+#[test]
+fn keeps_the_contract_for_a_stash_that_conflicts() {
+    for keeps in [
+        contract::a_popped_stash_is_dropped_with_its_conflicts,
+        contract::a_pop_says_when_a_new_file_was_left_out,
+    ] {
+        keeps(&GitCli::from_env(), &in_state(State::Clean).path());
+    }
+}
+
+/// Every worktree shares the list, so one can add to it while another settles conflicts.
+#[test]
+fn a_popped_stash_is_dropped_wherever_its_listed() {
+    let repo = in_state(State::StashPopConflicts);
+    let git = GitCli::from_env();
+    let sha = repo.changes().stashes[0].sha.clone();
+    let Some(InProgress::Settling(settling)) = repo.changes().in_progress else {
+        panic!("it didn't conflict");
+    };
+    let merged = settling.merged.unwrap();
+    repo.write("f.txt", "both\n");
+    repo.run(&["add", "f.txt"]);
+    let elsewhere = repo.dir.path().join("elsewhere");
+    let elsewhere = elsewhere.to_str().unwrap();
+    repo.run(&["worktree", "add", "-q", "-b", "elsewhere", elsewhere]);
+    fs::write(Path::new(elsewhere).join("other.txt"), "newer\n").unwrap();
+    git.stash(Path::new(elsewhere), Trust::Trusted, "Newer")
+        .unwrap();
+    let before = repo.changes().stashes;
+    assert_eq!(before[1].sha, sha);
+
+    let popped = Popped { sha, merged };
+    git.end_settling(&repo.path(), Trust::Trusted, Some(&popped))
+        .unwrap();
+    let after = repo.changes().stashes;
+    assert_eq!(after, [&before[..1], &before[2..]].concat());
+}
+
 fn in_state(state: State) -> Repo {
     let repo = Repo::new();
     for step in state.recipe() {
@@ -1527,7 +1565,7 @@ fn a_pop_that_conflicts_leaves_the_conflict_and_keeps_the_stash() {
     let sha = repo.changes().stashes[0].sha.clone();
 
     let popped = git.restore_stash(&repo.path(), Trust::Trusted, &sha, Restore::Pop);
-    assert_eq!(popped.unwrap(), Restored::Conflicted);
+    assert!(matches!(popped.unwrap(), Restored::Conflicted { .. }));
     let changes = repo.changes();
     assert_eq!(changes.uncommitted[0].status(), FileStatus::Conflicted);
     assert_eq!(changes.stashes[0].sha, sha);

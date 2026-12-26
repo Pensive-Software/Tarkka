@@ -1,7 +1,9 @@
 //! What the title bar says while the conflict screen shows: the way back to the project, what's
-//! being merged into what or rebased onto what, and Abort.
+//! being merged into what, rebased onto what or brought back, and Abort or Keep stash.
 
-use components::{ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName, fade_cut};
+use components::{
+    Button, ButtonStyle, ClosingKbd, ConfirmButton, ConfirmState, Icon, IconName, fade_cut,
+};
 use gpui::{Context, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, HAIRLINE, IconSize, Typeset, dp};
 
@@ -89,8 +91,32 @@ impl ConflictScreen {
             .children(doing)
     }
 
+    /// The other way to end it than its last step: Abort, or keeping the stash that Done drops,
+    /// once it can be done.
+    pub fn way_out(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let abort = self.abort_button(cx).map(IntoElement::into_any_element);
+        let button = abort.or_else(|| Some(self.keep_stash_button(cx)?.into_any_element()))?;
+        // The title bar under it moves the window.
+        Some(div().occlude().mr_1().child(button))
+    }
+
+    fn keep_stash_button(&self, cx: &mut Context<Self>) -> Option<Button> {
+        self.worktree.state.read(cx).popped()?;
+        let settled = self.worktree.changes(cx).is_settled();
+        settled.then(|| {
+            Button::new("keep-stash", "Keep stash")
+                .icon(IconName::Archive)
+                .style(ButtonStyle::Outline)
+                .small()
+                .disabled(!self.can_commit(cx))
+                .on_click(view_callback(cx, |this: &mut Self, window, cx| {
+                    this.save_then(ScreenEvent::KeepStashWanted, window, cx)
+                }))
+        })
+    }
+
     /// `None` when there's nothing for Git to put back.
-    pub fn abort_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    fn abort_button(&self, cx: &mut Context<Self>) -> Option<ConfirmButton> {
         let name = self.worktree.changes(cx).unfinished()?.name();
         let question = match self.has_answers(cx) {
             true => "Abort and lose your answers?".to_owned(),
@@ -113,7 +139,6 @@ impl ConflictScreen {
             .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
                 this.disarm_abort(cx);
             }));
-        // The title bar under it moves the window.
-        Some(div().occlude().mr_1().child(button))
+        Some(button)
     }
 }

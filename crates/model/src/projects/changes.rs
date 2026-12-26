@@ -233,6 +233,9 @@ impl Projects {
             }
             let finished = state.finish_read(ticket, read);
             if finished {
+                if let Some(changes) = state.changes().cloned() {
+                    state.forget_stale_pop(&changes);
+                }
                 cx.notify();
             }
             finished

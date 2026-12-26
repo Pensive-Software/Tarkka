@@ -971,7 +971,7 @@ impl Tarkka {
             return screen.update(cx, |screen, cx| {
                 title_bar
                     .location(screen.title(window, cx))
-                    .when_some(screen.abort_button(cx), TitleBar::trailing)
+                    .when_some(screen.way_out(cx), TitleBar::trailing)
             });
         }
         let restricted =

@@ -84,6 +84,9 @@ impl ProjectView {
             ScreenEvent::CommitWanted => {
                 (self.changes_panel).update(cx, |panel, cx| panel.finish(false, cx))
             }
+            ScreenEvent::KeepStashWanted => {
+                (self.changes_panel).update(cx, |panel, cx| panel.keep_stash(cx))
+            }
             ScreenEvent::AbortWanted => self.abort(cx),
         }
     }

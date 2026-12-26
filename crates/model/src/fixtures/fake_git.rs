@@ -23,9 +23,9 @@ use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileSource,
-    FileVersions, FixtureGap, GitBackend, Head, Loss, Merged, Prompts, Rebasing, Reconcile,
-    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
-    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
+    FileVersions, FixtureGap, GitBackend, Head, InProgress, Loss, Merged, Popped, Prompts,
+    Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile,
+    Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, set};
@@ -431,6 +431,15 @@ impl FakeGit {
     pub fn leave_only_conflicts(&self, root: &Path) {
         self.in_worktree(root, |state| {
             state.leave_as_popped();
+            Ok(())
+        })
+        .expect("a sample worktree");
+    }
+
+    /// Puts the worktree at `root` back as its newest commit has it, as another program can.
+    pub fn put_back(&self, root: &Path) {
+        self.in_worktree(root, |state| {
+            state.put_back();
             Ok(())
         })
         .expect("a sample worktree");
@@ -1076,14 +1085,28 @@ impl GitBackend for FakeGit {
         Ok(self.unmerged_in(&self.sample(path)?, base))
     }
 
-    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()> {
+    fn end_settling(&self, worktree: &Path, trust: Trust, popped: Option<&Popped>) -> Result<()> {
         trust.allow_write()?;
         let allows = |changes: &Changes| changes.conflicted_count() == 0;
         self.refuse_unless(worktree, allows, "a conflict is left to settle")?;
         self.in_worktree(worktree, |state| {
+            let merged = match &state.in_progress {
+                Some(InProgress::Settling(settling)) => settling.merged.as_ref(),
+                _ => None,
+            };
+            if popped.is_some_and(|popped| merged != Some(&popped.merged)) {
+                bail!("the stash's conflicts were ended by something else");
+            }
             state.end_settling();
             Ok(())
-        })
+        })?;
+        if let Some(popped) = popped {
+            let root = self.sample(worktree)?.root;
+            let mut stashes = self.stashes.lock().expect("not poisoned");
+            let stashes = stashes.entry(root).or_default();
+            stashes.retain(|made| made.stash.sha != popped.sha);
+        }
+        Ok(())
     }
 
     fn stash(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {
@@ -1098,7 +1121,8 @@ impl GitBackend for FakeGit {
         self.keep_stash(worktree, message, files).map(drop)
     }
 
-    /// Never conflicts, and refuses when a file it brings back is uncommitted.
+    /// Refuses when a file it brings back is uncommitted, unless it's a new one and another
+    /// conflicts.
     fn restore_stash(
         &self,
         worktree: &Path,
@@ -1118,11 +1142,12 @@ impl GitBackend for FakeGit {
         let Some(index) = stashes.iter().position(|made| made.stash.sha == sha) else {
             bail!("there's no stash {sha}");
         };
-        self.in_worktree(worktree, |state| state.bring_back(&stashes[index].files))?;
-        if restore == Restore::Pop {
+        let restored =
+            self.in_worktree(worktree, |state| state.bring_back(&stashes[index].files))?;
+        if restore == Restore::Pop && restored == Restored::Clean {
             stashes.remove(index);
         }
-        Ok(Restored::Clean)
+        Ok(restored)
     }
 
     fn drop_stash(&self, worktree: &Path, trust: Trust, sha: &str) -> Result<()> {

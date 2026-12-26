@@ -29,7 +29,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use model::{
     Branch, ChangedFile, Changes, Checkout, ConflictSide, ConflictSides, Earlier, FileVersions,
-    GitBackend, Head, Identity, Loss, Merged, Prompts, Reconcile, RemoteBranch, Repository,
+    GitBackend, Head, Identity, Loss, Merged, Popped, Prompts, Reconcile, RemoteBranch, Repository,
     Restore, Restored, Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
@@ -302,8 +302,8 @@ impl GitBackend for GitCli {
         merge::abort(&self.writing(worktree, trust)?)
     }
 
-    fn end_settling(&self, worktree: &Path, trust: Trust) -> Result<()> {
-        settling::end(&self.writing(worktree, trust)?)
+    fn end_settling(&self, worktree: &Path, trust: Trust, popped: Option<&Popped>) -> Result<()> {
+        settling::end(&self.writing(worktree, trust)?, popped)
     }
 
     fn stash(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {

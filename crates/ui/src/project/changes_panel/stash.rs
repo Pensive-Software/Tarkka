@@ -3,7 +3,7 @@
 
 use components::{ButtonStyle, Icon, IconName, TimelineNode, TimelineRow};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*};
-use model::{Changes, Notice, Restore};
+use model::{Changes, Notice, Restore, Restored};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{ChangesEvent, ChangesPanel};
@@ -48,7 +48,7 @@ impl ChangesPanel {
         );
     }
 
-    /// A stash that comes back with conflicts says so on the Stashed row, as Projects tells it.
+    /// One that comes back with conflicts opens the screen that settles them.
     pub(crate) fn use_stash(&mut self, verb: StashVerb, sha: SharedString, cx: &mut Context<Self>) {
         let control = Control::Stashed(verb);
         let restore = match verb {
@@ -66,7 +66,12 @@ impl ChangesPanel {
         self.run_git(
             control,
             move |projects, worktree, cx| projects.restore_stash(worktree, sha, restore, cx),
-            |_, _, cx| cx.emit(ChangesEvent::StashRestored),
+            |_, restored, cx| {
+                cx.emit(match restored {
+                    Restored::Clean => ChangesEvent::StashRestored,
+                    Restored::Conflicted { .. } => ChangesEvent::ResolvePicked(None),
+                })
+            },
             cx,
         );
     }
@@ -126,7 +131,7 @@ impl ChangesPanel {
                     ),
             )
             .when(
-                changes.can_apply_stash() || self.notice_on(control, cx).is_some(),
+                changes.offers_stashed() || self.notice_on(control, cx).is_some(),
                 |row| {
                     row.child(
                         self.with_notice(
