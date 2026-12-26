@@ -195,7 +195,7 @@ fn settings_toml_says_when_settings_are_only_in_memory(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
+fn clicking_any_page_scrolls_it_to_the_top_and_marks_its_first_setting(cx: &mut TestAppContext) {
     let (view, ref mut cx) = settings_window(cx);
     let pages: Vec<usize> = view.update(cx, |view, cx| {
         view.outline(cx)
@@ -221,7 +221,8 @@ fn clicking_any_page_scrolls_it_to_the_top(cx: &mut TestAppContext) {
                 (scroll.bounds().top(), shown)
             });
             assert_eq!(shown, Some(top), "{spot:?}");
-            assert_eq!(current(&view, cx), spot);
+            let marked = view.read_with(cx, |view, _| (view.current, view.reading));
+            assert_eq!(marked, (spot, 0));
         }
     }
 }
