@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use components::WarningDialog;
 use gpui::{AnyElement, App, Context, Window};
-use model::Staging;
+use model::{Document, Staging};
 
 use super::{ChangesEvent, ChangesPanel};
 use crate::{
@@ -97,17 +97,19 @@ impl ChangesPanel {
         let by_hand = self.saves_by_hand(cx);
         let projects = self.worktree.projects.read(cx);
         let unsaved = projects.unsaved_files(&self.worktree.path, cx).into_iter();
-        let unsaved = unsaved.filter_map(|document| {
-            let document = document.read(cx);
+        let leaves_out = |document: &Document| match taking {
+            // Edits in a file that changed on disk can't be saved whether or not it's stashed. A
+            // failed write may work next time, but not once the stash has taken the file.
+            Taking::Stash => by_hand || !document.has_conflict(),
             // Auto's save already failed and said so. Trying again would hold up every commit.
-            let given_up = !by_hand && document.has_conflict();
-            (!given_up).then(|| document.key().path.clone())
-        });
-        let staged_whole = |path: &PathBuf| {
-            (changes.file(path)).is_some_and(|file| file.staging() == Staging::Staged)
+            _ if !by_hand && document.failed_to_save() => false,
+            _ => (changes.file(document.path()))
+                .is_some_and(|file| file.staging() == Staging::Staged),
         };
         unsaved
-            .filter(|path| taking == Taking::Stash || staged_whole(path))
+            .map(|document| document.read(cx))
+            .filter(|document| leaves_out(document))
+            .map(|document| document.path().to_path_buf())
             .collect()
     }
 

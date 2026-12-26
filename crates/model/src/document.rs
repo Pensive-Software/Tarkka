@@ -50,6 +50,8 @@ pub struct Document {
     /// Counts edits, so a save knows which text it was for.
     revision: usize,
     saved_revision: usize,
+    /// The last revision whose write failed.
+    failed_revision: Option<usize>,
     disk_versions: Generation<DiskVersion>,
     reloads: Generation<Reload>,
     refreshes: Generation<Refresh>,
@@ -210,6 +212,7 @@ impl Document {
             text_source: SourceId::default(),
             revision: 0,
             saved_revision: 0,
+            failed_revision: None,
             disk_versions: Generation::default(),
             reloads: Generation::default(),
             refreshes: Generation::default(),
@@ -334,6 +337,12 @@ impl Document {
     /// else's change.
     pub fn has_conflict(&self) -> bool {
         self.conflict.is_some()
+    }
+
+    /// Whether these edits couldn't be saved when that was last tried. After a failed write, typing
+    /// more makes them worth another try. After a change on disk it doesn't.
+    pub fn failed_to_save(&self) -> bool {
+        self.has_conflict() || self.failed_revision == Some(self.revision)
     }
 
     /// Replaces the bytes in `range` with `text`. Typing or deleting next to the last edit joins
@@ -553,7 +562,7 @@ impl Document {
                 Notices::post(self.conflict_notice(), cx);
             }
             // The backend reported it.
-            Err(_) => {}
+            Err(_) => self.failed_revision = Some(revision),
         }
         cx.notify();
     }

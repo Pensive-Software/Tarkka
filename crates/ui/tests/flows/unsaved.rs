@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::TestAppContext;
 use model::{
     Earlier, GitBackend as _, Restore, Staging, Trust,
-    fixtures::{self, FakeGit, HARBOR, HARBOR_ROOT, TARKKA, TARKKA_ROOT},
+    fixtures::{self, FakeGit, HARBOR, HARBOR_ROOT, RefusedWrite, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Key, Window};
@@ -162,18 +162,84 @@ fn under_auto_saving_a_commit_right_after_typing_takes_the_edits(cx: &mut TestAp
     }
 }
 
+/// Another program pops the newest stash.
+fn pop_outside(app: &mut App) {
+    let sha = app.changes(TARKKA_ROOT).stashes[0].sha.clone();
+    app.outside_tarkka(|git| {
+        git.restore_stash(Path::new(TARKKA_ROOT), Trust::Trusted, &sha, Restore::Pop)
+            .unwrap();
+    });
+}
+
+/// The ways a save of [`ROW`] can fail.
+const FAILED_SAVES: [fn(&mut App); 2] = [
+    |app| change_outside(app, ROW),
+    |app| app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save))),
+];
+
 /// Auto has no Leave out, so a file it can't save mustn't hold up every commit.
 #[gpui::test]
 fn under_auto_saving_a_file_that_cant_be_saved_stops_only_the_first_commit(
     cx: &mut TestAppContext,
 ) {
+    for fail_saves in FAILED_SAVES {
+        let (mut app, mut window) = typed_in("auto", &[ROW], cx);
+        fail_saves(&mut app);
+        window.press(Key::Commit);
+        assert!(!committed(&app));
+        window.press(Key::Commit);
+        assert!(committed(&app));
+        assert!(!took(&app, TARKKA_ROOT, ROW));
+        assert!(!typed_on_disk(&app, ROW));
+
+        app.user_settings("editor.save = \"manual\"\n");
+        window.middle_click("tab:row.rs");
+        assert!(window.shows("button:Don't save"), "the edits went");
+    }
+}
+
+#[gpui::test]
+fn under_auto_saving_a_commit_takes_edits_again_once_saves_work(cx: &mut TestAppContext) {
     let (mut app, mut window) = typed_in("auto", &[ROW], cx);
-    change_outside(&mut app, ROW);
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
     window.press(Key::Commit);
     assert!(!committed(&app));
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.click("content");
+    window.type_text("AGAIN");
     window.press(Key::Commit);
     assert!(committed(&app));
-    assert_eq!(app.file(TARKKA_ROOT, ROW), "elsewhere");
+    let committed = app.in_newest_commit(TARKKA_ROOT, ROW);
+    assert!(committed.contains("TYPED") && committed.contains("AGAIN"));
+}
+
+#[gpui::test]
+fn under_auto_saving_a_stash_waits_for_a_failed_write_to_work(cx: &mut TestAppContext) {
+    let (mut app, mut window) = typed_in("auto", &[ROW], cx);
+    app.outside_tarkka(|git| git.refuse_writes(Some(RefusedWrite::Save)));
+    for _ in 0..2 {
+        window.pick_in_palette("stash changes");
+        assert!(app.changes(TARKKA_ROOT).stashes.is_empty());
+    }
+    assert!(window.shows(&format!("toast:Couldn't save {ROW}")));
+
+    app.outside_tarkka(|git| git.refuse_writes(None));
+    window.pick_in_palette("stash changes");
+    assert_eq!(app.changes(TARKKA_ROOT).stashes.len(), 1);
+    pop_outside(&mut app);
+    assert!(typed_on_disk(&app, ROW));
+}
+
+/// Unlike a failed write, trying again can't work, so waiting for it would end stashing.
+#[gpui::test]
+fn under_auto_saving_a_file_changed_on_disk_doesnt_hold_up_a_stash(cx: &mut TestAppContext) {
+    let (mut app, mut window) = typed_in("auto", &[ROW], cx);
+    change_outside(&mut app, ROW);
+    window.pick_in_palette("stash changes");
+    assert_eq!(app.changes(TARKKA_ROOT).stashes.len(), 1);
+    let refused = format!("toast:{ROW} changed on disk, so your edits weren't saved");
+    assert!(window.shows(&refused));
 }
 
 #[gpui::test]
@@ -196,11 +262,7 @@ fn save_and_stash_takes_every_files_edits(cx: &mut TestAppContext) {
         let changes = app.changes(TARKKA_ROOT);
         assert!(changes.uncommitted.is_empty());
 
-        let sha = changes.stashes[0].sha.clone();
-        app.outside_tarkka(|git| {
-            git.restore_stash(Path::new(TARKKA_ROOT), Trust::Trusted, &sha, Restore::Pop)
-                .unwrap();
-        });
+        pop_outside(&mut app);
         for path in typed {
             assert!(typed_on_disk(&app, path), "{path} was left out");
         }
