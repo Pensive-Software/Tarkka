@@ -28,6 +28,7 @@ lsp.workspace = true
 mock = { workspace = true, optional = true }
 pty.workspace = true
 serde.workspace = true
+update.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 log.workspace = true

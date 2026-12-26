@@ -1,0 +1,57 @@
+name: Installers
+
+# Builds unsigned installers to try out. It publishes nothing: they're kept with the run.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .cargo/config.toml
+      - .config/dotnet-tools.json
+      - .github/workflows/installers.yml
+      - Cargo.toml
+      - crates/tarkka/Cargo.toml
+      - crates/tarkka/build.rs
+      - crates/tarkka/resources/macos/**
+      - crates/tarkka/resources/windows/**
+      - crates/update/**
+      - rust-toolchain.toml
+      - script/package
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+
+jobs:
+  package:
+    name: package (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, target: x86_64-pc-windows-msvc}
+          - {os: macos-15, target: aarch64-apple-darwin}
+          - {os: macos-15, target: x86_64-apple-darwin}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - run: rustup target add ${{ matrix.target }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      # It doesn't cache the build, since that would push CI's caches out of the repo's limit.
+      - run: script/package ${{ matrix.target }}
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.target }}
+          path: target/package
+          if-no-files-found: error
+          retention-days: 14

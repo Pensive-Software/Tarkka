@@ -1,0 +1,11 @@
+[package]
+name = "update"
+version = "0.1.0"
+description = "Tarkka's side of its installer, through Velopack."
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Keep it the same version as `vpk` in .config/dotnet-tools.json, which packs the installers.
+velopack = "=1.2.161"
