@@ -136,15 +136,6 @@ impl Place {
     }
 }
 
-/// What a click scrolled to, which stays current instead of what the scroll passes.
-#[derive(Clone, Copy)]
-enum Pin {
-    /// Until the glide lands, so the list doesn't step through the pages on the way.
-    Page,
-    /// Until the wheel moves the page, since a setting can't always reach the tracking line.
-    Setting,
-}
-
 /// The buttons at the rail's foot, other than the gear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tool {
@@ -178,7 +169,9 @@ pub(crate) struct SettingsView {
     moving: Slide<(Spot, usize)>,
     /// The category fading out after a change, with where its page was scrolled to.
     fading: Slide<(usize, Pixels)>,
-    pinned: Option<Pin>,
+    /// Whether a click or a jump chose what's current, which then stays until the wheel moves the
+    /// page. Where the scroll ends can put the tracking line past it.
+    pinned: bool,
     /// Whether the next card is docked. `None` after a jump, until the category's settings are
     /// measured, so it then shows without sliding.
     docked: Option<bool>,
@@ -282,7 +275,7 @@ impl SettingsView {
             reading: 0,
             moving: Slide::default(),
             fading: Slide::default(),
-            pinned: None,
+            pinned: false,
             docked: None,
             docking: Slide::default(),
             settings_end: Rc::default(),
@@ -381,15 +374,9 @@ impl SettingsView {
     /// last laid out, and the setting being read on it. The last page can always reach the line,
     /// since the page leaves room below it.
     fn track(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let held = match self.pinned {
-            Some(Pin::Setting) => true,
-            Some(Pin::Page) => self.scroll.is_gliding(),
-            None => false,
-        };
-        if self.search_from.is_some() || held {
+        if self.search_from.is_some() || self.pinned {
             return;
         }
-        self.pinned = None;
         let scroll = self.scroll.handle();
         let tracking = TRACKING_LINE.to_pixels(window.rem_size());
         let line = scroll.bounds().top() - scroll.offset().y + tracking;
@@ -442,18 +429,17 @@ impl SettingsView {
         tops.iter().rposition(|top| *top <= line).unwrap_or(0)
     }
 
-    /// Scrolls to offset `to` and makes `reading` of `spot` current until `pin` lets go.
+    /// Scrolls to offset `to` and makes `reading` of `spot` current until the wheel moves the page.
     fn scroll_to(
         &mut self,
         to: Pixels,
         (spot, reading): (Spot, usize),
-        pin: Pin,
         smooth: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         self.set_current(spot, reading, smooth, cx);
-        self.pinned = Some(pin);
+        self.pinned = true;
         if smooth {
             self.scroll.glide_to(to, CLICK_GLIDE, window, cx);
         } else {
@@ -476,7 +462,7 @@ impl SettingsView {
             return;
         };
         let to = scroll.bounds().top() - item.top();
-        self.scroll_to(to, (spot, 0), Pin::Page, smooth, window, cx);
+        self.scroll_to(to, (spot, 0), smooth, window, cx);
     }
 
     /// Scrolls `setting` of `spot` to the tracking line, leaving its page's heading in view.
@@ -493,14 +479,7 @@ impl SettingsView {
             return false;
         };
         let line = self.scroll.handle().bounds().top() + TRACKING_LINE.to_pixels(window.rem_size());
-        self.scroll_to(
-            line - top,
-            (spot, setting),
-            Pin::Setting,
-            smooth,
-            window,
-            cx,
-        );
+        self.scroll_to(line - top, (spot, setting), smooth, window, cx);
         true
     }
 
@@ -508,7 +487,7 @@ impl SettingsView {
     /// is back to following the scroll.
     fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.close_popover(window, cx);
-        self.pinned = None;
+        self.pinned = false;
         let view = cx.entity_id();
         self.scroll.wheel(event, view, window, cx);
     }
@@ -522,7 +501,7 @@ impl SettingsView {
         if category == self.current.category {
             return self.scroll_to_page(spot, true, window, cx);
         }
-        self.pinned = None;
+        self.pinned = false;
         self.set_current(spot, 0, true, cx);
         self.scroll.jump_to(Pixels::ZERO);
         cx.notify();
