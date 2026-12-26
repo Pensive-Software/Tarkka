@@ -526,6 +526,29 @@ fn whats_typed_and_not_saved_goes_when_a_file_starts_over(cx: &mut TestAppContex
     assert_eq!(app.file(DOTFILES_ROOT, ".tmux.conf"), conflicted);
 }
 
+/// Another program ended the merge, so Git has no conflict to put back.
+#[gpui::test]
+fn whats_typed_stays_when_a_file_cant_start_over(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    app.user_settings("editor.save = \"manual\"\n");
+    window.click("row:.tmux.conf");
+    window.press(Key::GoToLine);
+    window.type_text("1");
+    window.press(Key::Confirm);
+    window.press(Key::SelectAll);
+    window.type_text("mine");
+    app.outside_tarkka(|git| {
+        git.abort_merge(Path::new(DOTFILES_ROOT), Trust::Trusted)
+            .unwrap()
+    });
+    window.click("button:Start over");
+    assert!(!is_open(&mut window));
+
+    window.open_in_editor(".tmux.conf");
+    window.middle_click("tab:.tmux.conf");
+    assert!(window.shows("confirm-warning"), "the edits went");
+}
+
 #[gpui::test]
 fn markers_left_behind_are_stepped_to_and_keep_their_file_from_settling(cx: &mut TestAppContext) {
     let (mut app, mut window) = merging(cx);

@@ -70,21 +70,17 @@ impl ConflictScreen {
         if !self.can_commit(cx) {
             return;
         }
-        let kept = self.round.texts();
-        let kept = kept.filter(|text| !text.editor.read(cx).deletes_file());
-        let unsaved: Vec<_> = kept
-            .map(|text| text.document.clone())
-            .filter(|document| document.read(cx).is_dirty())
-            .collect();
-        let saves: Vec<_> = unsaved
-            .iter()
-            .map(|document| document.update(cx, Document::saved))
-            .collect();
+        let kept = |file: &&ConflictFile| {
+            (file.text()).is_some_and(|text| !text.editor.read(cx).deletes_file())
+        };
+        let kept = self.round.files.iter().filter(kept);
+        let kept: Vec<_> = kept.map(|file| file.path.clone()).collect();
+        let worktree = &self.worktree;
+        let saving = (worktree.projects).update(cx, |projects, cx| {
+            projects.save_files(&worktree.path, kept, cx)
+        });
         let task = cx.spawn(async move |this, cx| {
-            let mut saved = true;
-            for save in saves {
-                saved &= save.await;
-            }
+            let saved = saving.await.is_ok();
             this.update(cx, |this, cx| {
                 this.round.ending = Ending::Not;
                 if saved {
@@ -144,12 +140,9 @@ impl ConflictScreen {
             return;
         }
         for document in self.documents() {
-            document.update(cx, |document, cx| {
-                if document.is_dirty() {
-                    document.discard_edits(cx);
-                    document.reload(cx);
-                }
-            });
+            if document.read(cx).is_dirty() {
+                document.update(cx, Document::revert).detach();
+            }
         }
     }
 
