@@ -534,6 +534,12 @@ impl FakeWorktree {
         self.incoming = Some((branch.to_owned().into(), files));
     }
 
+    /// Empty before the first commit.
+    pub fn head_sha(&self) -> SharedString {
+        let newest = self.commits.first();
+        newest.map(|it| it.commit.sha.clone()).unwrap_or_default()
+    }
+
     /// Merges `branch`, which stops on the conflicts it brings in, or is done when this branch has
     /// all of it.
     pub fn merge(&mut self, branch: &str) -> Result<Merged> {
@@ -545,6 +551,7 @@ impl FakeWorktree {
             bail!("Your local changes to the following files would be overwritten by merge");
         }
         self.in_progress = Some(InProgress::Merge(Merging {
+            joins: [self.head_sha(), from.clone()],
             from: from.clone(),
             message: format!("Merge branch '{from}'").into(),
             conflicted: Vec::new(),

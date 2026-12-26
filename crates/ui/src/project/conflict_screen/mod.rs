@@ -137,11 +137,12 @@ impl ConflictScreen {
     fn list_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
         let in_progress = changes.in_progress.as_ref();
-        let round = in_progress.and_then(Round::id_in);
-        if self.round.id != round {
-            self.finished_a_round |= self.round.id.is_some();
+        let stopped = changes.stopped();
+        if self.round.stopped != stopped {
+            let both = self.round.stopped.as_ref().zip(stopped.as_ref());
+            self.finished_a_round = both.is_some_and(|(had, now)| now.goes_on_from(had));
             drop_pictures(&self.round.files, cx);
-            self.round = Round::new(round);
+            self.round = Round::new(stopped);
             if let Some(rebasing) = changes.rebasing() {
                 (self.commits_scroll).scroll_to_item(rebasing.step.saturating_sub(1));
             }

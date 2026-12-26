@@ -944,6 +944,34 @@ fn abort_warns_of_losing_whats_typed_in_a_result(cx: &mut TestAppContext) {
     assert!(window.shows("confirm:Abort and lose your answers?"));
 }
 
+/// Another program ends the merge and starts one onto a new commit, before Tarkka looks again.
+#[gpui::test]
+fn nothing_asked_or_answered_carries_over_to_the_next_merge(cx: &mut TestAppContext) {
+    let (mut app, mut window) = resolving(".tmux.conf", cx);
+    window.click("accept:answer-0-ours");
+    window.click("dismiss:answer-0-theirs");
+    window.click("confirm:Abort merge");
+    assert!(window.shows("confirm:Abort and lose your answers?"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let root = Path::new(DOTFILES_ROOT);
+        git.abort_merge(root, Trust::Trusted).unwrap();
+        git.write_file(root, Path::new("notes.md"), b"new\n")
+            .unwrap();
+        git.set_staged(root, Trust::Trusted, &["notes.md".into()], true)
+            .unwrap();
+        git.commit(root, Trust::Trusted, "Add notes").unwrap();
+        git.merge(root, Trust::Trusted, WORK_SETUP).unwrap();
+    });
+    window.activate();
+    assert!(window.shows("confirm:Abort merge"));
+    window.click("row:.tmux.conf");
+    assert!(window.shows("accept:answer-0-ours"));
+    window.click("confirm:Abort merge");
+    assert!(window.shows("confirm:Abort merge?"), "no answer is left");
+}
+
 /// Its tab has the same text, with the answers in it.
 #[gpui::test]
 fn an_abort_drops_answers_that_werent_saved_in_an_open_file_too(cx: &mut TestAppContext) {

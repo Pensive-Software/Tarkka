@@ -83,8 +83,12 @@ pub fn a_rebase_that_stops_twice(
     assert_eq!(snapshot(), before, "aborting at the first stop");
 
     start();
+    let stopped = || changes(backend, worktree).stopped().unwrap();
+    let first = stopped();
     settle(0);
+    assert_eq!(stopped(), first);
     assert_eq!(go_on().unwrap(), Merged::Conflicted);
+    assert!(stopped().goes_on_from(&first) && !first.goes_on_from(&stopped()));
     stopped_at(rebasing().unwrap(), last);
     backend.abort_rebase(worktree, Trusted).unwrap();
     assert_eq!(snapshot(), before, "aborting at the last stop");

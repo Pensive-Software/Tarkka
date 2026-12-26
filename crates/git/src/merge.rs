@@ -36,14 +36,13 @@ pub(crate) fn in_progress(cli: &Runner<'_>) -> Option<InProgress> {
 }
 
 fn merging(cli: &Runner<'_>) -> Option<Merging> {
-    let head = text(
-        &cli.git(&["rev-parse", "-q", "--verify", "MERGE_HEAD"])
-            .ok()?,
-    );
+    let joins = text(&cli.git(&["rev-parse", "HEAD", "MERGE_HEAD"]).ok()?);
+    let (ours, theirs) = joins.split_once('\n')?;
     let message = prepared_message(cli)?;
     let from = message.lines().next().and_then(merged_from);
-    let from = from.map_or_else(|| short_sha(&head).to_owned(), str::to_owned);
+    let from = from.map_or_else(|| short_sha(theirs).to_owned(), str::to_owned);
     Some(Merging {
+        joins: [ours, theirs].map(|sha| sha.to_owned().into()),
         from: from.into(),
         message: message.into(),
         conflicted: conflicts::files(cli).unwrap_or_default(),

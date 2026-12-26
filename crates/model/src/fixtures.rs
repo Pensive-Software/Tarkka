@@ -230,6 +230,7 @@ pub fn rebasing() -> Rebasing {
         title: title.into(),
     };
     Rebasing {
+        joins: ["e92d4a8".into(), "5b80d13".into()],
         onto: "origin/morgan/ui-scaling".into(),
         commits: vec![
             commit("a3f19c2", "feat: scale the GUI with the display"),
@@ -363,6 +364,7 @@ pub fn in_progress_projects(
 /// Merging master, which stopped on the files at `conflicted`.
 pub fn merging_master(conflicted: Vec<PathBuf>) -> InProgress {
     InProgress::Merge(Merging {
+        joins: ["5e35ea9".into(), "41c7f02".into()],
         from: "master".into(),
         message: "Merge branch 'master'".into(),
         conflicted,

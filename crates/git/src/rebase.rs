@@ -52,6 +52,7 @@ pub(crate) fn rebasing(cli: &Runner<'_>) -> Option<Rebasing> {
     let step = done.iter().filter_map(|it| replayed(it)).count();
     let commits: Vec<&str> = done.into_iter().chain(left).filter_map(replayed).collect();
     Some(Rebasing {
+        joins: [read("orig-head"), onto.clone()].map(Into::into),
         onto: named(cli, &onto).into(),
         commits: titled(cli, &commits),
         step,

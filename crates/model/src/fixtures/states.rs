@@ -254,6 +254,7 @@ impl State {
         let kept = vec![stashed("other.txt", "other\n", "stashed\n")];
         let mut stashes = vec![("Kept", kept)];
         let merging = Some(InProgress::Merge(Merging {
+            joins: ["main".into(), "side".into()],
             from: "side".into(),
             message: "Merge branch 'side'".into(),
             conflicted: Vec::new(),
@@ -277,6 +278,7 @@ impl State {
         };
         files.extend(conflicts);
         let rebasing = Some(InProgress::Rebase(Rebasing {
+            joins: ["main".into(), "side".into()],
             onto: "side".into(),
             commits: vec![Replayed {
                 sha: "0000000".into(),

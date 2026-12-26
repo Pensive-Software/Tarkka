@@ -62,24 +62,46 @@ fn abort_asks_once_then_ends_the_merge_and_says_so(cx: &mut TestAppContext) {
     assert!(window.shows("confirm:Aborted"));
 }
 
-/// Another program ends the merge while Abort asks, and later starts another.
+/// Another program ends the merge while Abort asks and starts a rebase, before Tarkka looks again.
 #[gpui::test]
-fn abort_asks_afresh_about_the_next_merge(cx: &mut TestAppContext) {
+fn abort_asks_afresh_when_a_rebase_takes_the_merges_place(cx: &mut TestAppContext) {
     let (mut app, mut window) = merging(cx);
     window.click("Abort");
     assert!(window.shows("confirm:Abort merge?"));
 
     let root = Path::new(HARBOR_ROOT);
     window.deactivate();
-    app.outside_tarkka(|git| git.abort_merge(root, Trust::Trusted).unwrap());
-    window.activate();
-    assert!(!window.shows("Abort"));
-
-    window.deactivate();
-    app.outside_tarkka(|git| git.start_rebase(root, fixtures::rebasing()));
+    app.outside_tarkka(|git| {
+        git.abort_merge(root, Trust::Trusted).unwrap();
+        git.start_rebase(root, fixtures::rebasing());
+    });
     window.activate();
     assert!(window.shows("Abort"));
     assert!(!window.shows("confirm:Abort rebase?"));
+}
+
+#[gpui::test]
+fn abort_asks_afresh_when_the_same_merge_starts_again(cx: &mut TestAppContext) {
+    let root = Path::new(DOTFILES_ROOT);
+    let merge = |git: &FakeGit| {
+        git.merge(root, Trust::Trusted, WORK_SETUP).unwrap();
+    };
+    let git = FakeGit::default();
+    merge(&git);
+    let mut app = App::on_git(git, cx);
+    let mut window = app.open_changes(DOTFILES);
+    window.click("Abort");
+    assert!(window.shows("confirm:Abort merge?"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| git.abort_merge(root, Trust::Trusted).unwrap());
+    window.activate();
+    assert!(!window.shows("Abort"));
+    window.deactivate();
+    app.outside_tarkka(merge);
+    window.activate();
+    assert!(window.shows("Abort"));
+    assert!(!window.shows("confirm:Abort merge?"));
 }
 
 #[gpui::test]

@@ -172,7 +172,7 @@ impl ChangesPanel {
         }
         let state = match self.notice.read(cx).tone(Control::Abort) {
             _ if aborting => ConfirmState::Running("Aborting…".into()),
-            _ if self.abort_armed => ConfirmState::Armed,
+            _ if self.aborting.is_some() => ConfirmState::Armed,
             Tone::Neutral => ConfirmState::Idle,
             tone => ConfirmState::Done(tone, self.result_label(Control::Abort, "", cx)),
         };
@@ -196,18 +196,18 @@ impl ChangesPanel {
 
     /// Does nothing once there's nothing left to abort, as while the button says how that went.
     pub(super) fn arm_abort(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed = self.worktree.changes(cx).unfinished().is_some();
+        let changes = self.worktree.changes(cx);
+        self.aborting = changes.unfinished().and(changes.stopped());
         cx.notify();
     }
 
     /// Returns whether Abort was asking.
     pub(crate) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.abort_armed {
-            return false;
+        let armed = self.aborting.take().is_some();
+        if armed {
+            cx.notify();
         }
-        self.abort_armed = false;
-        cx.notify();
-        true
+        armed
     }
 
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {

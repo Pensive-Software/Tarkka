@@ -26,7 +26,7 @@ use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
     div, prelude::*,
 };
-use model::{FileKey, Load, Source};
+use model::{FileKey, Load, Source, Stopped};
 use settings::Settings;
 use theme::ActiveTheme;
 
@@ -102,8 +102,8 @@ pub(crate) struct ChangesPanel {
     warning: Popover<Rewrite>,
 
     pull_menu: Popover<PullMenu>,
-    /// Whether Abort asks before it aborts what's left to finish.
-    abort_armed: bool,
+    /// What Abort asks about before it aborts it.
+    aborting: Option<Stopped>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -161,14 +161,16 @@ impl ChangesPanel {
             warning: Popover::default(),
             typed_before_merge: SharedString::default(),
             pull_menu: Popover::default(),
-            abort_armed: false,
+            aborting: None,
             _subscriptions,
         }
     }
 
-    /// A question about aborting ends with what it was about.
+    /// Once Git has gone on from where Abort asked, aborting would lose something else.
     fn follow_changes(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed &= self.worktree.changes(cx).unfinished().is_some();
+        if self.aborting != self.worktree.changes(cx).stopped() {
+            self.aborting = None;
+        }
         cx.notify();
     }
 
