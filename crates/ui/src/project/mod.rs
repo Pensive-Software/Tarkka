@@ -14,6 +14,7 @@ mod main_view;
 mod mocks;
 mod rail;
 mod resolving;
+mod selected_file;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod trust_wanted;
@@ -38,14 +39,10 @@ use self::{
     main_view::MainViewEvent,
     rail::{PanelRail, RailEvent},
     resolving::Resolving,
+    selected_file::SelectedFile,
     shown_worktree::ShownWorktree,
 };
-use crate::{
-    control_notice::ControlNotice,
-    editor::{Editor, Mode},
-    key_binding,
-    rail_gear::GearClicked,
-};
+use crate::{control_notice::ControlNotice, editor::Editor, key_binding, rail_gear::GearClicked};
 
 #[cfg(feature = "mocks")]
 pub(crate) use mocks::mocks;
@@ -161,11 +158,23 @@ impl ProjectView {
         let focus_handle = cx.focus_handle();
         let notice = cx.new(|_| ControlNotice::default());
         let shown = ShownWorktree::new(projects.clone(), project, worktree.clone(), cx);
-        let changes_panel =
-            cx.new(|cx| ChangesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
-        let files_panel =
-            cx.new(|cx| FilesPanel::new(shown.clone(), notice.clone(), focus_handle.clone(), cx));
-        let main_view = cx.new(|cx| MainView::new(shown.clone(), focus_handle.clone(), window, cx));
+        let selected = cx.new(|_| SelectedFile::default());
+        let changes_panel = cx.new(|cx| {
+            let (selected, notice) = (selected.clone(), notice.clone());
+            ChangesPanel::new(shown.clone(), selected, notice, focus_handle.clone(), cx)
+        });
+        let files_panel = cx.new(|cx| {
+            let (selected, notice) = (selected.clone(), notice.clone());
+            FilesPanel::new(shown.clone(), selected, notice, focus_handle.clone(), cx)
+        });
+        let rail = cx.new(|cx| {
+            let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
+            PanelRail::new(notice, changes, files, cx)
+        });
+        let main_view = cx.new(|cx| {
+            let (rail, focus_handle) = (rail.clone(), focus_handle.clone());
+            MainView::new(shown.clone(), selected, rail, focus_handle, window, cx)
+        });
         let worktree_state = shown.state.clone();
         let read = worktree_state.read(cx).changes_load();
         if !matches!(read, Some(Load::Loading | Load::Ready(_))) {
@@ -184,10 +193,6 @@ impl ProjectView {
         });
         let main_view_trust = cx.subscribe(&main_view, |_, _, wanted: &TrustWanted, cx| {
             cx.emit(wanted.clone())
-        });
-        let rail = cx.new(|cx| {
-            let (changes, files) = (changes_panel.clone().into(), files_panel.clone().into());
-            PanelRail::new(notice, changes, files, cx)
         });
         let rail_picked = cx.subscribe(&rail, |this, _, RailEvent::PanelPicked(panel), cx| {
             this.press_rail(*panel, cx)
@@ -351,10 +356,7 @@ impl ProjectView {
         match panel {
             Panel::Changes | Panel::Files => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
-                let mode = self.editor_mode(cx);
-                (self.main_view).update(cx, |main_view, cx| {
-                    main_view.follow_panel(panel == Panel::Changes, mode, cx)
-                });
+                (self.main_view).update(cx, |main_view, cx| main_view.follow_panel(cx));
             }
             Panel::PullRequests if self.pull_requests.is_some() => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
@@ -372,23 +374,6 @@ impl ProjectView {
             (self.main_view).update(cx, |main_view, _| main_view.stop_being_emptied());
         }
         self.show_panel(panel, cx);
-    }
-
-    /// Each panel keeps its own.
-    fn editor_mode(&self, cx: &App) -> Mode {
-        match self.panel(cx) {
-            Panel::Files => self.files_panel.read(cx).editor_mode(),
-            Panel::Changes | Panel::PullRequests => self.changes_panel.read(cx).editor_mode(),
-        }
-    }
-
-    fn keep_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        match self.panel(cx) {
-            Panel::Files => (self.files_panel).update(cx, |panel, _| panel.set_editor_mode(mode)),
-            Panel::Changes | Panel::PullRequests => {
-                (self.changes_panel).update(cx, |panel, _| panel.set_editor_mode(mode))
-            }
-        }
     }
 
     fn follow_changes_panel(
@@ -462,18 +447,9 @@ impl ProjectView {
                     (self.files_panel).update(cx, |panel, cx| panel.follow(&key.path, cx));
                 }
             }
-            MainViewEvent::SelectionChanged(file) => {
-                let file = file.clone();
-                let uncommitted = (file.as_ref())
-                    .filter(|key| key.source == Source::Uncommitted)
-                    .map(|key| key.path.clone());
-                (self.changes_panel).update(cx, |panel, cx| panel.set_selected(file, cx));
-                (self.files_panel).update(cx, |panel, cx| panel.set_selected(uncommitted, cx));
-            }
             MainViewEvent::ResolvePicked(path) => {
                 self.resolve_conflicts(Some(path.clone()), window, cx)
             }
-            MainViewEvent::ModePicked(mode) => self.keep_editor_mode(*mode, cx),
             MainViewEvent::ToggleStaged(path) => {
                 (self.changes_panel).update(cx, |panel, cx| panel.toggle_staged(path, cx))
             }

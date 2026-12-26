@@ -11,6 +11,8 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
     MainView,
+    half::Half,
+    halves::Which,
     tabs::{FileTab, Tab, TabId},
 };
 use crate::project::tab_options::{PATH_ROW, SHIFT_CLOSES, TABS, TabsMode};
@@ -19,35 +21,39 @@ use crate::{editor::Mode, file_icon::file_icon, view_callback, view_callback_wit
 impl MainView {
     pub(in crate::project) fn render_main_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.forget_ended_tab_drag(cx);
-        let halves = self.render_halves(Self::render_half, cx);
-        halves.unwrap_or_else(|| self.render_half(false, cx))
+        match self.halves.split() {
+            Some(split) => self.render_halves(split, cx),
+            None => self.render_half(Which::First, cx),
+        }
     }
 
-    /// `quiet` is for the half that isn't the one used last.
-    fn render_half(&self, quiet: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_half(&self, which: Which, cx: &mut Context<Self>) -> AnyElement {
+        let half = &self.halves[which];
+        let quiet = which != self.halves.which_used();
         let scope = self.worktree.scope();
         let mode = TABS.get_in(scope, cx);
         let path_row = mode == TabsMode::Off || PATH_ROW.get_in(scope, cx);
-        let file = match self.half.tabs.selected() {
+        let file = match half.tabs.selected() {
             Some(Tab::File(tab)) => self
                 .worktree
                 .file(&tab.key, cx)
                 .map(|file| (tab.key.clone(), file)),
             _ => None,
         };
-        let content = match (self.half.tabs.selected(), &file) {
+        let content = match (half.tabs.selected(), &file) {
             (Some(Tab::Item(item)), _) => Some(item.view().into_any_element()),
-            (Some(Tab::File(_)), Some((key, file))) => {
-                Some(self.render_file(key, file, path_row, cx).into_any_element())
-            }
+            (Some(Tab::File(_)), Some((key, file))) => Some(
+                self.render_file(half, key, file, path_row, cx)
+                    .into_any_element(),
+            ),
             _ => None,
         };
-        let row = (mode != TabsMode::Off && self.half.tabs.len() > 0).then(|| {
+        let row = (mode != TabsMode::Off && half.tabs.len() > 0).then(|| {
             let controls = file
                 .as_ref()
                 .filter(|_| !path_row)
-                .map(|(key, file)| self.file_controls(key, file, cx));
-            self.render_tab_bar(mode, path_row, cx)
+                .map(|(key, file)| self.file_controls(half, key, file, cx));
+            self.render_tab_bar(half, mode, path_row, cx)
                 .quiet(quiet)
                 .when_some(controls, |row, controls| {
                     row.trailing(div().flex().items_center().gap_2().children(controls))
@@ -93,14 +99,20 @@ impl MainView {
             .into_any_element()
     }
 
-    fn render_tab_bar(&self, mode: TabsMode, path_row: bool, cx: &mut Context<Self>) -> TabBar {
+    fn render_tab_bar(
+        &self,
+        half: &Half,
+        mode: TabsMode,
+        path_row: bool,
+        cx: &mut Context<Self>,
+    ) -> TabBar {
         let mut names = HashMap::<_, usize>::new();
-        for tab in self.half.tabs.iter() {
+        for tab in half.tabs.iter() {
             if let Tab::File(tab) = tab {
                 *names.entry(tab.key.path.file_name()).or_default() += 1;
             }
         }
-        let tabs = self.half.tabs.iter().map(|tab| match tab {
+        let tabs = half.tabs.iter().map(|tab| match tab {
             Tab::File(tab) => {
                 let shared = names[&tab.key.path.file_name()] > 1;
                 self.file_tab(tab, shared, cx)
@@ -114,11 +126,11 @@ impl MainView {
                 .unsaved(item.unsaved(cx))
                 .when_some(item.sha(cx), components::Tab::sha),
         });
-        let editor = self.half.editor.clone();
-        let ids: Vec<TabId> = self.half.tabs.iter().map(Tab::id).collect();
+        let editor = half.editor.clone();
+        let ids: Vec<TabId> = half.tabs.iter().map(Tab::id).collect();
         TabBar::new(Self::tab_bar_id(&editor), tabs.collect::<Vec<_>>())
-            .selected(self.half.tabs.selected_index())
-            .held(self.held_tab())
+            .selected(half.tabs.selected_index())
+            .held(self.held_tab(half))
             .shift_closes(SHIFT_CLOSES.get_in(self.worktree.scope(), cx))
             .on_select(view_callback_with(
                 cx,
@@ -180,17 +192,18 @@ impl MainView {
 
     fn render_file(
         &self,
+        half: &Half,
         key: &FileKey,
         file: &FileChange,
         path_row: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let controls = path_row.then(|| self.file_controls(key, file, cx));
+        let controls = path_row.then(|| self.file_controls(half, key, file, cx));
         let colors = &cx.theme().colors;
         let density = cx.density();
-        let unsaved = (self.half.editor.read(cx).document())
-            .is_some_and(|document| document.read(cx).is_dirty());
-        let body = match self.selected_opened() {
+        let unsaved =
+            (half.editor.read(cx).document()).is_some_and(|document| document.read(cx).is_dirty());
+        let body = match half.tabs.selected_file().map(|tab| &tab.opened) {
             Some(Load::Ready(Opened::Binary)) => div()
                 .p_3()
                 .typeset(density.small)
@@ -206,7 +219,7 @@ impl MainView {
                     }))
                     .into_any_element()
             }
-            _ => self.half.editor.clone().into_any_element(),
+            _ => half.editor.clone().into_any_element(),
         };
         let path_row = controls.map(|controls| {
             div()
@@ -240,13 +253,14 @@ impl MainView {
 
     fn file_controls(
         &self,
+        half: &Half,
         key: &FileKey,
         file: &FileChange,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mode = self.half.editor.read(cx).mode();
+        let mode = half.editor.read(cx).mode();
         let mut controls = Vec::new();
-        controls.extend(self.render_conflicts(key, file, cx));
+        controls.extend(self.render_conflicts(half, key, file, cx));
         controls.push(
             SegmentedControl::icons(
                 "editor-mode",

@@ -10,7 +10,7 @@ use gpui::{
 };
 use theme::{ActiveTheme, dp};
 
-use super::{MainView, split::Side, tabs::TabId};
+use super::{MainView, half::Half, split::Side, tabs::TabId};
 use crate::editor::Editor;
 
 /// How far in from each edge of the main view a dropped tab splits it, as a share of the main
@@ -39,10 +39,10 @@ impl MainView {
         cx.notify();
     }
 
-    /// `None` while it's in the other half.
-    pub(in crate::project) fn held_tab(&self) -> Option<usize> {
+    /// `None` while the tab held isn't one of `half`'s.
+    pub(super) fn held_tab(&self, half: &Half) -> Option<usize> {
         let lifted = self.tab_drag.lifted.as_ref()?;
-        self.half.tabs.position(lifted)
+        half.tabs.position(lifted)
     }
 
     /// Handles a drag that ended without a drop here.
@@ -64,14 +64,15 @@ impl MainView {
         let Some(id) = std::mem::take(&mut self.tab_drag).lifted else {
             return;
         };
-        self.use_half_with(&id);
-        let Some(from) = self.half.tabs.position(&id) else {
+        let which = self.halves.use_half_with(&id);
+        let half = &mut self.halves[which];
+        let Some(from) = half.tabs.position(&id) else {
             return;
         };
-        if self.half.editor != *onto {
+        if half.editor != *onto {
             return self.move_to_other_half(from, Some(at), window, cx);
         }
-        let at = self.half.tabs.move_to(from, at);
+        let at = half.tabs.move_to(from, at);
         self.select_tab(at, cx);
     }
 
@@ -82,7 +83,9 @@ impl MainView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let splits = !self.is_split() && self.half.tabs.len() > 1 && self.held_tab().is_some();
+        let half = self.halves.used();
+        let spare = half.tabs.len() > 1 && self.held_tab(half).is_some();
+        let splits = self.halves.split().is_none() && spare;
         let zone = splits
             .then(|| side_at(event.bounds, event.event.position))
             .flatten();
@@ -98,7 +101,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = self.held_tab();
+        let at = self.held_tab(self.halves.used());
         if let (Some(side), Some(at)) = (std::mem::take(&mut self.tab_drag).zone, at) {
             self.split_tab(at, side, window, cx);
         }

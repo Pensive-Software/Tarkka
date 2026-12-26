@@ -25,7 +25,7 @@ impl MainView {
     }
 
     fn run_log_tab(&self, kind: RunKind, name: &str, cx: &App) -> Option<Entity<RunLogView>> {
-        (self.tabs_of_both_halves())
+        (self.halves.tabs())
             .filter_map(Tab::item_view::<RunLogView>)
             .find(|view| view.read(cx).shows(&self.worktree.path, kind, name))
     }

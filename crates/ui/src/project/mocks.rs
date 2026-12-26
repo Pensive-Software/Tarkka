@@ -49,11 +49,7 @@ impl ProjectView {
     }
 
     pub(crate) fn set_editor_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.keep_editor_mode(mode, cx);
-        let changes_shown = self.panel(cx) == Panel::Changes;
-        (self.main_view).update(cx, |main_view, cx| {
-            main_view.follow_panel(changes_shown, mode, cx)
-        });
+        (self.main_view).update(cx, |main_view, cx| main_view.pick_mode(mode, cx));
     }
 }
 

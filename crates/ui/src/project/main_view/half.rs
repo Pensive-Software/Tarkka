@@ -6,7 +6,7 @@ use settings::Scope;
 use super::{MainView, tabs::Tabs};
 use crate::editor::Editor;
 
-pub(in crate::project) struct Half {
+pub(super) struct Half {
     pub tabs: Tabs,
     pub editor: Entity<Editor>,
     pub _editor_subscriptions: [Subscription; 2],

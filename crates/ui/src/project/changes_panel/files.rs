@@ -67,7 +67,7 @@ impl ChangesPanel {
                     source: source.clone(),
                     path: folder.path.clone(),
                 };
-                let reading = index_in(source, files, self.selected.as_ref());
+                let reading = index_in(source, files, self.selected_file.read(cx).key());
                 let (open, toggled) = (folder.open, folder.path.clone());
                 let source = source.clone();
                 folder_row(element_id("folder", &key), folder)
@@ -119,7 +119,7 @@ impl ChangesPanel {
         } else {
             ring.size(dp(10.))
         };
-        let selected = self.selected.as_ref() == Some(&key);
+        let selected = self.selected_file.read(cx).key() == Some(&key);
         let menu_open = uncommitted && self.file_menu_on(&key.path);
         let path_under = self.hovered.path_under(&key);
         let row = ListRow::new(element_id("file", &key), file.name())
