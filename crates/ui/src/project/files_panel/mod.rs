@@ -36,11 +36,11 @@ use super::{
         DOTFILES, FOLD, FOLLOW, FileIcons, GIT_STATUS, GUIDES, GitStatus, Guides, ICONS, IGNORED,
         OPEN_WITH, OpenWith, SORT,
     },
+    selected_file::SelectedFile,
     shown_worktree::ShownWorktree,
 };
 use crate::{
     control_notice::ControlNotice,
-    editor::Mode,
     file_icon::file_icon,
     popover::{self, Popover},
     search_field::search_field,
@@ -62,8 +62,7 @@ pub(crate) struct FilesPanel {
     notice: Entity<ControlNotice<Control>>,
     /// The view's focus, which the menu hands back when what had it before is gone.
     focus_handle: FocusHandle,
-    /// The uncommitted file the main view shows, which the view tells it whenever it changes.
-    selected: Option<PathBuf>,
+    selected_file: Entity<SelectedFile>,
     open: HashSet<PathBuf>,
     hovered: bool,
     filter: Entity<TextInput>,
@@ -71,10 +70,7 @@ pub(crate) struct FilesPanel {
     new_file: Option<NewFileRow>,
     creating_file: Option<Task<()>>,
     menu: Popover<TreeMenu>,
-    /// How the editor shows files while this panel is shown: plain, until another mode is picked
-    /// here.
-    editor_mode: Mode,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 4],
 }
 
 impl EventEmitter<FilesEvent> for FilesPanel {}
@@ -88,6 +84,7 @@ impl Focusable for FilesPanel {
 impl FilesPanel {
     pub(super) fn new(
         worktree: ShownWorktree,
+        selected_file: Entity<SelectedFile>,
         notice: Entity<ControlNotice<Control>>,
         focus_handle: FocusHandle,
         cx: &mut Context<Self>,
@@ -99,6 +96,7 @@ impl FilesPanel {
         });
         let _subscriptions = [
             cx.observe(&worktree.state, |_, _, cx| cx.notify()),
+            cx.observe(&selected_file, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(&filter, |_, _, _: &Changed, cx| cx.notify()),
         ];
@@ -106,7 +104,7 @@ impl FilesPanel {
             worktree,
             notice,
             focus_handle,
-            selected: None,
+            selected_file,
             open: HashSet::new(),
             hovered: false,
             filter,
@@ -114,22 +112,8 @@ impl FilesPanel {
             new_file: None,
             creating_file: None,
             menu: Popover::default(),
-            editor_mode: Mode::Plain,
             _subscriptions,
         }
-    }
-
-    pub(super) fn set_selected(&mut self, selected: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.selected = selected;
-        cx.notify();
-    }
-
-    pub(super) fn editor_mode(&self) -> Mode {
-        self.editor_mode
-    }
-
-    pub(super) fn set_editor_mode(&mut self, mode: Mode) {
-        self.editor_mode = mode;
     }
 
     pub(super) fn focus_filter(&self, window: &mut Window, cx: &mut App) {
@@ -458,7 +442,7 @@ impl FilesPanel {
             Guides::OnHover => self.hovered,
             Guides::Off => false,
         };
-        let selected = self.selected.as_deref();
+        let selected = self.selected_file.read(cx).uncommitted();
         let new_file = self.new_file_at();
         range
             .filter_map(|index| {
@@ -556,7 +540,8 @@ impl FilesPanel {
     }
 
     fn locate_open_file(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.selected.clone() {
+        let open = self.selected_file.read(cx).uncommitted();
+        if let Some(path) = open.map(Path::to_path_buf) {
             self.locate(&path, cx);
         }
     }

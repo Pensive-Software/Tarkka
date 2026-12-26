@@ -132,7 +132,8 @@ impl ChangesPanel {
             merges: self.shows_merges(cx),
             layout,
             // A flat list is the same whatever is being read.
-            reading: (self.selected.clone()).filter(|_| layout == FileLayout::Tree),
+            reading: (self.selected_file.read(cx).key().cloned())
+                .filter(|_| layout == FileLayout::Tree),
             toggled: self.toggled.clone(),
             uncommitted_open: self.uncommitted_open,
             earlier_expanded: self.earlier_expanded,
@@ -151,7 +152,7 @@ impl ChangesPanel {
 
     /// Brings the row of the file being read into view, unless all of it is.
     pub(super) fn follow_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = &self.selected else {
+        let Some(key) = self.selected_file.read(cx).key() else {
             return;
         };
         let changes = self.worktree.changes(cx);

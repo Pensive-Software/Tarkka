@@ -8,7 +8,7 @@ use crate::{popover::PopoverHost, reading::ReadingView};
 
 impl MainView {
     pub(crate) fn close_shown_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.half.tabs.selected_index() {
+        if let Some(index) = self.halves.used().tabs.selected_index() {
             self.close_tab(index, window, cx);
         }
     }
@@ -56,9 +56,9 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.half.editor.focus_handle(cx), cx);
+        window.focus(&self.halves.used().editor.focus_handle(cx), cx);
         let mut typed = false;
-        cx.observe(&self.half.editor, move |_, editor, cx| {
+        cx.observe(&self.halves.used().editor, move |_, editor, cx| {
             if !typed && editor.read(cx).document().is_some() {
                 typed = true;
                 editor.update(cx, |editor, cx| editor.type_at(0, text, cx));
@@ -95,7 +95,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         let documents: Option<Vec<_>> = (typed.iter())
-            .map(|&index| match self.half.tabs.get(index)? {
+            .map(|&index| match self.halves.used().tabs.get(index)? {
                 Tab::File(file) => file.opened.document().cloned(),
                 Tab::Item(_) => None,
             })
@@ -107,7 +107,7 @@ impl MainView {
             document.update(cx, |document, cx| document.edit(0..0, "// TODO: ", cx));
         }
         let tabs = (closing.iter())
-            .filter_map(|&index| self.half.tabs.get(index).map(Tab::id))
+            .filter_map(|&index| self.halves.used().tabs.get(index).map(Tab::id))
             .collect();
         self.open_popover(UnsavedClose { tabs }, window, cx);
         true

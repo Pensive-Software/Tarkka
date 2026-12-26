@@ -6,12 +6,13 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*};
 use model::{FileChange, FileKey, Source};
 use theme::ActiveTheme;
 
-use super::{MainView, MainViewEvent};
+use super::{MainView, MainViewEvent, half::Half};
 use crate::view_callback;
 
 impl MainView {
     pub(super) fn render_conflicts(
         &self,
+        half: &Half,
         key: &FileKey,
         file: &FileChange,
         cx: &mut Context<Self>,
@@ -19,7 +20,7 @@ impl MainView {
         if key.source != Source::Uncommitted || !file.is_conflicted() {
             return None;
         }
-        let editor = self.half.editor.read(cx);
+        let editor = half.editor.read(cx);
         let shown = (editor.document()).is_some_and(|document| document.read(cx).key() == key);
         // One that a side deleted, or whose markers are gone, has none to count.
         let says: SharedString = match editor.conflict_count() {

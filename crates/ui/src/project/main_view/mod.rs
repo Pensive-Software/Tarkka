@@ -5,6 +5,7 @@ pub(super) mod close_unsaved;
 mod conflicts;
 mod half;
 mod half_view;
+mod halves;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
@@ -29,13 +30,15 @@ use model::{Changes, Document, FileKey, Load, Opened, Source};
 use self::{
     close_unsaved::UnsavedClose,
     half::Half,
-    split::Split,
+    halves::{Halves, Which},
     tab_drag::TabDrag,
     tab_menu::TabMenu,
     tabs::{FileTab, Tab, TabId, TabItem},
 };
 use super::{
-    TrustWanted,
+    Panel, TrustWanted,
+    rail::PanelRail,
+    selected_file::SelectedFile,
     shown_worktree::ShownWorktree,
     tab_options::{TABS, TabsMode},
 };
@@ -47,14 +50,34 @@ use crate::{
 pub(crate) enum MainViewEvent {
     /// A file was picked in a panel, by its tab, or at a definition.
     Picked(FileKey),
-    /// Follows the half used last. The file may be one that's read on a page.
-    SelectionChanged(Option<FileKey>),
-    /// Goes to the panel beside the main view, which keeps the mode.
-    ModePicked(Mode),
     /// Unstages the file once it's fully staged.
     ToggleStaged(PathBuf),
     /// Goes to the conflict screen, at the file.
     ResolvePicked(PathBuf),
+}
+
+/// How the editor shows files beside each panel, until another mode is picked there.
+struct Modes {
+    files: Mode,
+    changes: Mode,
+}
+
+impl Default for Modes {
+    fn default() -> Self {
+        Self {
+            files: Mode::Plain,
+            changes: Mode::Changes,
+        }
+    }
+}
+
+impl Modes {
+    fn beside(&mut self, panel: Panel) -> &mut Mode {
+        match panel {
+            Panel::Files => &mut self.files,
+            Panel::Changes | Panel::PullRequests => &mut self.changes,
+        }
+    }
 }
 
 pub(crate) struct MainView {
@@ -62,9 +85,7 @@ pub(crate) struct MainView {
     /// The view's focus, which takes the keyboard when the shown tab offers nothing, and which
     /// menus hand back.
     focus_handle: FocusHandle,
-    /// The main view, or once it's split, the half used last, while `split` keeps the other.
-    half: Half,
-    split: Option<Split>,
+    halves: Halves,
     /// Whether the halves joined since the focus was last lost, which takes it to what's left.
     joined: bool,
     tab_drag: TabDrag,
@@ -73,14 +94,12 @@ pub(crate) struct MainView {
     /// Whether the user closed every tab, which leaves the main view empty until they select a
     /// file, rather than showing the uncommitted changes.
     emptied: bool,
-    /// Whether the Changes panel shows beside it, which shows the uncommitted changes once no tab
-    /// is left.
-    changes_shown: bool,
-    mode: Mode,
+    rail: Entity<PanelRail>,
+    modes: Modes,
     /// The changes whose uncommitted files their page shows, or is reading.
     followed: Arc<Changes>,
-    /// The file last reported.
-    reported: Option<FileKey>,
+    /// The one the half used last shows, which may be read on a page.
+    selected_file: Entity<SelectedFile>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -97,6 +116,8 @@ impl Focusable for MainView {
 impl MainView {
     pub(super) fn new(
         worktree: ShownWorktree,
+        selected_file: Entity<SelectedFile>,
+        rail: Entity<PanelRail>,
         focus_handle: FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -112,17 +133,16 @@ impl MainView {
         Self {
             worktree,
             focus_handle,
-            half,
-            split: None,
+            halves: Halves::new(half),
             joined: false,
             tab_drag: TabDrag::default(),
             tab_menu: Popover::default(),
             unsaved_close: Popover::default(),
             emptied: false,
-            changes_shown: false,
-            mode: Mode::Plain,
+            rail,
+            modes: Modes::default(),
             followed: Arc::default(),
-            reported: None,
+            selected_file,
             _subscriptions,
         }
     }
@@ -131,51 +151,43 @@ impl MainView {
     /// there from the start.
     fn follow_worktree(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
-        self.in_each_half(|this| {
-            for tab in this.half.tabs.files_mut() {
+        for which in self.halves.each() {
+            for tab in self.halves[which].tabs.files_mut() {
                 tab.changed |= changes.find(&tab.key).is_some();
             }
-            this.show_selected(cx);
-        });
+            self.show_selected(which, cx);
+        }
         self.follow_uncommitted(cx);
         self.show_changes_if_none(cx);
         cx.notify()
     }
 
-    /// Reports only when it's not what was last reported.
     fn report_selection(&mut self, cx: &mut Context<Self>) {
         let shown = self.shown_file(cx);
-        if shown != self.reported {
-            self.reported = shown.clone();
-            cx.emit(MainViewEvent::SelectionChanged(shown));
-        }
+        (self.selected_file).update(cx, |selected, cx| selected.set(shown, cx));
     }
 
-    /// The panel keeps the mode, and the Changes panel shows the uncommitted changes once no tab is
-    /// left.
-    pub(super) fn follow_panel(&mut self, changes_shown: bool, mode: Mode, cx: &mut Context<Self>) {
-        self.changes_shown = changes_shown;
-        self.mode = mode;
+    /// Shows files the way they're shown beside the panel the rail shows now.
+    pub(super) fn follow_panel(&mut self, cx: &mut Context<Self>) {
         self.show_mode(cx);
         self.show_changes_if_none(cx);
         cx.notify();
     }
 
-    fn pick_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
-        self.mode = mode;
+    pub(super) fn pick_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        *self.modes.beside(self.rail.read(cx).panel()) = mode;
         self.show_mode(cx);
-        cx.emit(MainViewEvent::ModePicked(mode));
     }
 
     fn show_mode(&mut self, cx: &mut Context<Self>) {
-        let mode = self.mode;
-        self.in_each_half(|this| {
-            this.half.editor.update(cx, |editor, cx| {
+        let mode = *self.modes.beside(self.rail.read(cx).panel());
+        for which in self.halves.each() {
+            self.halves[which].editor.update(cx, |editor, cx| {
                 if editor.mode() != mode {
                     editor.set_mode(mode, cx)
                 }
             })
-        });
+        }
     }
 
     /// Lets the uncommitted changes show again after the user closed every tab.
@@ -202,7 +214,7 @@ impl MainView {
     fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 2] {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
-            this.use_half_of(&editor);
+            this.halves.use_half_of(&editor);
             this.select(key.clone(), cx)
         });
         [editing, definition]
@@ -210,11 +222,11 @@ impl MainView {
 
     /// Returns the editor of the half used last.
     pub(crate) fn editor(&self) -> &Entity<Editor> {
-        &self.half.editor
+        &self.halves.used().editor
     }
 
     pub(super) fn selected(&self) -> Option<&FileKey> {
-        self.half.tabs.selected_file().map(|tab| &tab.key)
+        self.halves.used().tabs.selected_file().map(|tab| &tab.key)
     }
 
     /// `None` for a commit's file.
@@ -239,23 +251,20 @@ impl MainView {
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
         self.emptied = false;
-        self.use_half_with(&TabId::File(key.clone()));
-        match self.half.tabs.position(&TabId::File(key.clone())) {
-            Some(index) => {
-                self.half.tabs.select(index);
-                if matches!(self.selected_opened(), Some(Load::Failed(_))) {
-                    self.open(key.clone(), cx);
-                }
-            }
+        let id = TabId::File(key.clone());
+        let which = self.halves.use_half_with(&id);
+        match self.halves[which].tabs.position(&id) {
+            Some(index) => self.halves[which].tabs.select(index),
             None => {
                 let mode = TABS.get_in(self.worktree.scope(), cx);
                 let changed = self.worktree.changes(cx).find(&key).is_some();
                 let preview = mode == TabsMode::Preview;
                 let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
-                match self.half.tabs.preview().filter(|_| preview) {
-                    Some(index) => self.half.tabs.replace(index, tab),
+                let tabs = &mut self.halves[which].tabs;
+                match tabs.preview().filter(|_| preview) {
+                    Some(index) => tabs.replace(index, tab),
                     None => {
-                        self.half.tabs.push(tab);
+                        tabs.push(tab);
                     }
                 }
                 self.open(key.clone(), cx);
@@ -266,8 +275,21 @@ impl MainView {
                 }
             }
         }
-        cx.emit(MainViewEvent::Picked(key.clone()));
-        self.show_selected(cx);
+        // Closing the others may have joined the halves.
+        self.show_picked(self.halves.which_used(), cx);
+    }
+
+    /// Shows the file whose tab was just selected, trying again to open one that failed.
+    fn show_picked(&mut self, which: Which, cx: &mut Context<Self>) {
+        let Some(tab) = self.halves[which].tabs.selected_file() else {
+            return;
+        };
+        let key = tab.key.clone();
+        if matches!(tab.opened, Load::Failed(_)) {
+            self.open(key.clone(), cx);
+        }
+        cx.emit(MainViewEvent::Picked(key));
+        self.show_selected(which, cx);
         cx.notify();
     }
 
@@ -289,7 +311,7 @@ impl MainView {
             let opened = opening.await;
             this.update(cx, |this, cx| this.opened(of, opened, cx)).ok();
         });
-        if let Some(tab) = self.half.tabs.file_mut(&key) {
+        if let Some(tab) = self.halves.file_mut(&key) {
             tab.opened = Load::Loading;
             tab.opening = Some(opening);
         }
@@ -297,39 +319,30 @@ impl MainView {
 
     /// Does nothing when the tab closed meanwhile, which lets the document go.
     fn opened(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
-        let id = TabId::File(key.clone());
-        self.in_half_with(&id, |this| this.opened_in_half(key, opened, cx));
-    }
-
-    fn opened_in_half(&mut self, key: FileKey, opened: Load<Opened>, cx: &mut Context<Self>) {
         let of = key.clone();
         let observed = opened.document().map(|document| {
             cx.observe(document, move |this, document, cx| {
                 // Typing in a preview keeps it.
-                if document.read(cx).is_dirty() {
-                    this.in_half_with(&TabId::File(of.clone()), |this| {
-                        if let Some(tab) = this.half.tabs.file_mut(&of) {
-                            tab.preview = false;
-                        }
-                    });
+                if document.read(cx).is_dirty()
+                    && let Some(tab) = this.halves.file_mut(&of)
+                {
+                    tab.preview = false;
                 }
                 cx.notify()
             })
         });
-        let Some(tab) = self.half.tabs.file_mut(&key) else {
+        let which = self.halves.which_has(&TabId::File(key.clone()));
+        let tabs = &mut self.halves[which].tabs;
+        let Some(tab) = tabs.file_mut(&key) else {
             return;
         };
         tab.opened = opened;
         tab.opening = None;
         tab.observed = observed;
-        if self.selected() == Some(&key) {
-            self.show_selected(cx);
+        if tabs.selected_file().is_some_and(|tab| tab.key == key) {
+            self.show_selected(which, cx);
         }
         cx.notify();
-    }
-
-    fn selected_opened(&self) -> Option<&Load<Opened>> {
-        self.half.tabs.selected_file().map(|tab| &tab.opened)
     }
 
     fn pick_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -339,19 +352,25 @@ impl MainView {
 
     /// Returns the editor for a file, or else what the tab's item offers, or the view.
     fn shown_focus(&self, cx: &App) -> FocusHandle {
-        match self.half.tabs.selected() {
-            Some(Tab::File(_)) => self.half.editor.focus_handle(cx),
+        let half = self.halves.used();
+        match half.tabs.selected() {
+            Some(Tab::File(_)) => half.editor.focus_handle(cx),
             Some(Tab::Item(item)) => item.focus(cx).unwrap_or(self.focus_handle.clone()),
             None => self.focus_handle.clone(),
         }
     }
 
     fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        match self.half.tabs.get(index) {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), cx),
+        let which = self.halves.which_used();
+        let tabs = &mut self.halves[which].tabs;
+        match tabs.get(index) {
+            Some(Tab::File(tab)) => {
+                let key = tab.key.clone();
+                self.select(key, cx)
+            }
             Some(Tab::Item(_)) => {
-                self.half.tabs.select(index);
-                self.show_selected(cx);
+                tabs.select(index);
+                self.show_selected(which, cx);
                 cx.notify();
             }
             None => {}
@@ -360,7 +379,7 @@ impl MainView {
 
     /// Keeps the next file opened from taking the tab.
     pub(in crate::project) fn keep_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(Tab::File(tab)) = self.half.tabs.get_mut(index) {
+        if let Some(Tab::File(tab)) = self.halves.used_mut().tabs.get_mut(index) {
             tab.preview = false;
             cx.notify();
         }
@@ -368,42 +387,51 @@ impl MainView {
 
     /// Closing the selected tab shows the one selected before it.
     fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.half.tabs.get(index).map(Tab::id) {
+        if let Some(id) = self.halves.used().tabs.get(index).map(Tab::id) {
             self.close_tabs_by_hand(|tab, _| tab.id() == id, window, cx);
         }
     }
 
     /// Closes tabs in either half. A half with none left gives the other the whole main view.
     fn close_tabs(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        self.in_each_half(|this| this.close_tabs_in_half(&close, cx));
+        for which in self.halves.each() {
+            self.close_tabs_in(which, &close, cx);
+        }
         self.join_emptied_half();
     }
 
     /// Shows the tab selected before the one that showed, if that one closed.
-    fn close_tabs_in_half(&mut self, close: impl Fn(&Tab, &App) -> bool, cx: &mut Context<Self>) {
-        let shown = self.half.tabs.selected().map(Tab::id);
-        let closing: Vec<usize> = (self.half.tabs.iter().enumerate())
+    fn close_tabs_in(
+        &mut self,
+        which: Which,
+        close: impl Fn(&Tab, &App) -> bool,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = &mut self.halves[which].tabs;
+        let shown = tabs.selected().map(Tab::id);
+        let closing: Vec<usize> = (tabs.iter().enumerate())
             .filter(|(_, tab)| close(tab, cx))
             .map(|(index, _)| index)
             .collect();
         for &index in closing.iter().rev() {
-            if let Tab::Item(item) = self.half.tabs.close(index) {
+            if let Tab::Item(item) = tabs.close(index) {
                 item.closed(cx);
             }
         }
-        if self.half.tabs.selected().map(Tab::id) == shown {
+        if tabs.selected().map(Tab::id) == shown {
             return cx.notify();
         }
-        match self.half.tabs.selected() {
-            Some(Tab::File(tab)) => self.select(tab.key.clone(), cx),
-            Some(Tab::Item(_)) | None => self.show_selected(cx),
+        match tabs.selected() {
+            Some(Tab::File(_)) => self.show_picked(which, cx),
+            Some(Tab::Item(_)) | None => self.show_selected(which, cx),
         }
         cx.notify();
     }
 
     /// Does nothing when the user closed them all or the panel isn't Changes.
     fn show_changes_if_none(&mut self, cx: &mut Context<Self>) {
-        if self.changes_shown && self.half.tabs.selected().is_none() && !self.emptied {
+        let beside_changes = self.rail.read(cx).panel() == Panel::Changes;
+        if beside_changes && self.halves.used().tabs.selected().is_none() && !self.emptied {
             self.open_page(&Source::Uncommitted, cx);
         }
     }
@@ -415,25 +443,28 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.emptied = false;
-        self.use_half_with(&TabId::Item(item.entity_id()));
-        match self.half.tabs.position(&TabId::Item(item.entity_id())) {
-            Some(index) => self.half.tabs.select(index),
+        let id = TabId::Item(item.entity_id());
+        let which = self.halves.use_half_with(&id);
+        let tabs = &mut self.halves[which].tabs;
+        match tabs.position(&id) {
+            Some(index) => tabs.select(index),
             None => {
                 let observed = cx.observe(&item, |_, _, cx| cx.notify());
-                self.half.tabs.push(Tab::item(item, observed));
+                tabs.push(Tab::item(item, observed));
             }
         }
-        self.show_selected(cx);
+        self.show_selected(which, cx);
         cx.notify();
     }
 
-    fn show_selected(&mut self, cx: &mut Context<Self>) {
-        let document = self.selected_opened().and_then(Load::document).cloned();
-        let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
+    fn show_selected(&mut self, which: Which, cx: &mut Context<Self>) {
+        let selected = self.halves[which].tabs.selected_file();
+        let document = selected.and_then(|tab| tab.opened.document()).cloned();
+        let selected = selected.and_then(|tab| self.worktree.file(&tab.key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
         let places = self.worktree.side_places(cx);
-        let place = self.trade_places(document.as_ref(), cx);
-        self.half.editor.update(cx, |editor, cx| {
+        let place = self.trade_places(which, document.as_ref(), cx);
+        self.halves[which].editor.update(cx, |editor, cx| {
             editor.set_side_places(places, cx);
             editor.set_document_at(document, place, cx);
             editor.set_conflicted(conflicted, cx);
@@ -442,24 +473,25 @@ impl MainView {
 
     /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`
     /// in its place, and takes where the editor was in `document` from its tab.
-    fn trade_places(&mut self, document: Option<&Entity<Document>>, cx: &App) -> Option<Place> {
-        if self.half.editor.read(cx).document() == document {
+    fn trade_places(
+        &mut self,
+        which: Which,
+        document: Option<&Entity<Document>>,
+        cx: &App,
+    ) -> Option<Place> {
+        if self.halves[which].editor.read(cx).document() == document {
             return None;
         }
-        self.keep_place(cx);
-        let key = document?.read(cx).key();
-        self.half
-            .tabs
-            .file_mut(key)?
-            .place
-            .take()
-            .map(|place| *place)
+        self.keep_place(which, cx);
+        let tab = (self.halves[which].tabs).file_mut(document?.read(cx).key())?;
+        tab.place.take().map(|place| *place)
     }
 
-    fn keep_place(&mut self, cx: &App) {
-        let editor = self.half.editor.read(cx);
+    fn keep_place(&mut self, which: Which, cx: &App) {
+        let half = &mut self.halves[which];
+        let editor = half.editor.read(cx);
         if let Some(shown) = editor.document()
-            && let Some(tab) = self.half.tabs.file_mut(shown.read(cx).key())
+            && let Some(tab) = half.tabs.file_mut(shown.read(cx).key())
         {
             tab.place = Some(Box::new(editor.place()));
         }
@@ -486,10 +518,9 @@ impl MainView {
 
     /// `line` counts from zero.
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.half
-            .editor
-            .update(cx, |editor, cx| editor.go_to_line(line, window, cx));
-        window.focus(&self.half.editor.focus_handle(cx), cx);
+        let editor = self.editor().clone();
+        editor.update(cx, |editor, cx| editor.go_to_line(line, window, cx));
+        window.focus(&editor.focus_handle(cx), cx);
     }
 }
 

@@ -1,22 +1,19 @@
-//! The main view split in two halves, each with its own tabs and editor. The view's own half is
-//! the one used last, and the split keeps the other one, so using the other half trades the two.
+//! Splits the main view in two halves, each with its own tabs and editor, moves tabs between them
+//! and joins them again.
 
-use std::{cell::Cell, mem, rc::Rc};
+use std::mem;
 
-use gpui::{
-    AnyElement, Bounds, Context, Entity, Pixels, Subscription, Window, canvas, div, prelude::*,
-    relative,
-};
+use gpui::{AnyElement, Context, Pixels, Subscription, Window, canvas, div, prelude::*, relative};
 use settings::Settings;
 use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     MainView,
     half::Half,
-    tabs::{Tab, TabId},
+    halves::{Split, Which},
 };
 use crate::project::tab_options::{TABS, TabsMode};
-use crate::{editor::Editor, view_callback, view_callback_with};
+use crate::{view_callback, view_callback_with};
 
 /// The narrowest a half drags to beside the other.
 const NARROWEST: Dp = dp(240.);
@@ -31,18 +28,6 @@ pub(in crate::project) enum Side {
     Bottom,
 }
 
-pub(in crate::project) struct Split {
-    other: Half,
-    /// Whether the halves are one above the other, rather than side by side.
-    down: bool,
-    /// Whether the other half is the left or top one.
-    other_first: bool,
-    /// How much of the main view the left or top half takes.
-    share: f32,
-    /// Where the halves were last drawn, to turn a drag of the edge into a share.
-    bounds: Rc<Cell<Bounds<Pixels>>>,
-}
-
 impl MainView {
     /// A half's only tab stays, since the half it left would be empty.
     pub(in crate::project) fn split_tab(
@@ -52,17 +37,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split.is_some() || self.half.tabs.len() < 2 {
+        if self.halves.split().is_some() || self.halves.used().tabs.len() < 2 {
             return;
         }
-        // Moving the tab trades the halves, so the half this one becomes is the other way round.
-        self.split = Some(Split {
-            other: Half::new(self.worktree.scope(), window, cx),
-            down: matches!(side, Side::Top | Side::Bottom),
-            other_first: matches!(side, Side::Left | Side::Top),
-            share: 0.5,
-            bounds: Rc::default(),
-        });
+        let half = Half::new(self.worktree.scope(), window, cx);
+        self.halves.split_with(half, side);
         self.move_to_other_half(at, None, window, cx);
         self.show_mode(cx);
     }
@@ -76,106 +55,46 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split.is_none() {
+        let Some(other) = self.halves.which_other() else {
             return;
-        }
-        self.keep_place(cx);
-        let tab = self.half.tabs.close(at);
-        self.show_selected(cx);
-        self.swap_halves();
-        let id = tab.id();
-        let index = match (self.half.tabs.position(&id), to) {
+        };
+        let used = self.halves.which_used();
+        self.keep_place(used, cx);
+        let tab = self.halves[used].tabs.close(at);
+        self.show_selected(used, cx);
+        self.halves.use_half(other);
+        let tabs = &mut self.halves[other].tabs;
+        let index = match (tabs.position(&tab.id()), to) {
             (Some(index), _) => index,
-            (None, Some(to)) => self.half.tabs.insert(to, tab),
-            (None, None) => self.half.tabs.push(tab),
+            (None, Some(to)) => tabs.insert(to, tab),
+            (None, None) => tabs.push(tab),
         };
         self.pick_tab(index, window, cx);
         self.join_emptied_half();
     }
 
-    fn use_other_half(&mut self, cx: &mut Context<Self>) {
-        self.swap_halves();
-        cx.notify();
-    }
-
-    pub(in crate::project) fn use_half_of(&mut self, editor: &Entity<Editor>) {
-        if self
-            .split
-            .as_ref()
-            .is_some_and(|split| split.other.editor == *editor)
-        {
-            self.swap_halves();
-        }
-    }
-
-    pub(in crate::project) fn use_half_with(&mut self, id: &TabId) {
-        if self.in_other_half_only(id) {
-            self.swap_halves();
-        }
-    }
-
-    /// Runs on the half used last if neither has it.
-    pub(in crate::project) fn in_half_with<R>(
-        &mut self,
-        id: &TabId,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        if self.in_other_half_only(id) {
-            self.in_other_half(f).expect("the view is split")
-        } else {
-            f(self)
-        }
-    }
-
-    /// Runs on the other half first.
-    pub(in crate::project) fn in_each_half(&mut self, mut f: impl FnMut(&mut Self)) {
-        self.in_other_half(&mut f);
-        f(self);
-    }
-
-    fn in_other_half_only(&self, id: &TabId) -> bool {
-        let in_other = |split: &Split| split.other.tabs.position(id).is_some();
-        self.half.tabs.position(id).is_none() && self.split.as_ref().is_some_and(in_other)
-    }
-
-    /// `None` when the view isn't split.
-    fn in_other_half<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-        self.split.as_ref()?;
-        let used = self.half.editor.clone();
-        self.swap_halves();
-        let result = f(self);
-        if self.half.editor != used {
-            self.swap_halves();
-        }
-        Some(result)
-    }
-
     pub(in crate::project) fn join_emptied_half(&mut self) {
-        let Some(split) = &self.split else {
+        let empty = |which: Which| self.halves[which].tabs.len() == 0;
+        let Some(other) = self.halves.which_other() else {
             return;
         };
-        let (used_empty, other_empty) = (self.half.tabs.len() == 0, split.other.tabs.len() == 0);
-        if used_empty && !other_empty {
-            self.swap_halves();
+        match (empty(self.halves.which_used()), empty(other)) {
+            (false, false) => return,
+            (true, false) => self.halves.use_half(other),
+            (_, true) => {}
         }
-        if used_empty || other_empty {
-            self.join_halves();
-        }
+        self.join_halves();
     }
 
-    /// The other half's tabs go at the end of this half's row.
     fn join_halves(&mut self) {
-        let Some(split) = self.split.take() else {
-            return;
-        };
-        self.half.tabs.append(split.other.tabs);
-        self.joined = true;
+        self.joined |= self.halves.join();
     }
 
     /// Only one half shows without tabs.
     pub(in crate::project) fn join_when_tabs_off(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<Settings>(|this, cx| {
-            if this.split.is_some() && TABS.get_in(this.worktree.scope(), cx) == TabsMode::Off {
+            let split = this.halves.split().is_some();
+            if split && TABS.get_in(this.worktree.scope(), cx) == TabsMode::Off {
                 this.join_halves();
                 cx.notify();
             }
@@ -193,51 +112,28 @@ impl MainView {
         })
     }
 
-    fn swap_halves(&mut self) {
-        let Some(split) = &mut self.split else {
-            return;
-        };
-        mem::swap(&mut self.half, &mut split.other);
-        split.other_first = !split.other_first;
-    }
-
-    /// The half used last comes first.
-    pub(in crate::project) fn tabs_of_both_halves(&self) -> impl Iterator<Item = &Tab> {
-        let other = self.split.iter().flat_map(|split| split.other.tabs.iter());
-        self.half.tabs.iter().chain(other)
-    }
-
-    pub(in crate::project) fn is_split(&self) -> bool {
-        self.split.is_some()
-    }
-
-    /// The other half is quiet, and any click in it makes it the one used last.
-    pub(in crate::project) fn render_halves(
-        &mut self,
-        half: impl Fn(&Self, bool, &mut Context<Self>) -> AnyElement,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let split = self.split.as_ref()?;
+    /// The half that wasn't used last is quiet, and any click in it uses it.
+    pub(super) fn render_halves(&self, split: &Split, cx: &mut Context<Self>) -> AnyElement {
         let (down, share, bounds) = (split.down, split.share, split.bounds.clone());
-        let used = half(self, false, cx);
-        let other = self.in_other_half(|this| half(this, true, cx))?;
+        let used = self.halves.which_used();
         let fill = || div().flex().flex_1().min_w_0().min_h_0();
-        let other = fill()
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.use_other_half(cx)))
-            .child(other);
-        let used = fill().child(used);
-        let other_first = self.split.as_ref()?.other_first;
-        let (first, second) = match other_first {
-            true => (other.into_any_element(), used.into_any_element()),
-            false => (used.into_any_element(), other.into_any_element()),
-        };
+        let [first, second] = [Which::First, Which::Second].map(|which| {
+            fill()
+                .when(which != used, |half| {
+                    half.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                        this.halves.use_half(which);
+                        cx.notify();
+                    }))
+                })
+                .child(self.render_half(which, cx))
+        });
         let edge = components::ResizeHandle::new("split-edge")
             .when(down, components::ResizeHandle::bottom)
             .on_resize(view_callback_with(cx, |this: &mut Self, by, window, cx| {
                 this.drag_edge(by, window, cx)
             }))
             .on_reset(view_callback(cx, |this: &mut Self, _, cx| {
-                if let Some(split) = &mut this.split {
+                if let Some(split) = this.halves.split_mut() {
                     split.share = 0.5;
                     cx.notify();
                 }
@@ -270,12 +166,12 @@ impl MainView {
             .child(measure)
             .child(first)
             .child(second);
-        Some(halves.into_any_element())
+        halves.into_any_element()
     }
 
     /// Measures from where the edge was drawn, and keeps each half from getting too small.
     fn drag_edge(&mut self, by: Pixels, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(split) = &mut self.split else {
+        let Some(split) = self.halves.split_mut() else {
             return;
         };
         let bounds = split.bounds.get();

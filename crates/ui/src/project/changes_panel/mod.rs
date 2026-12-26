@@ -35,11 +35,14 @@ pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, st
 use self::{
     files::index_in, header::PullMenu, hovered::HoveredRow, menu::ChangesMenu, timeline::Timeline,
 };
-use super::{Control, TrustWanted, shown_worktree::ShownWorktree};
+use super::{
+    Control, TrustWanted,
+    selected_file::{SelectedFile, SelectionMoved},
+    shown_worktree::ShownWorktree,
+};
 use crate::{
     changed_files::{FileLayout, Toggled, outline},
     control_notice::ControlNotice,
-    editor::Mode,
     popover::Popover,
     text_input::TextInput,
     view_callback,
@@ -78,8 +81,7 @@ pub(crate) struct ChangesPanel {
     /// The view's focus, which the menu and the warning hand back when what had it before is gone.
     focus_handle: FocusHandle,
 
-    /// The file the main view shows, which the view tells it whenever it changes.
-    selected: Option<FileKey>,
+    selected_file: Entity<SelectedFile>,
     /// The folders opened or closed by hand in each list.
     toggled: HashMap<Source, Toggled>,
 
@@ -87,9 +89,6 @@ pub(crate) struct ChangesPanel {
     /// Shows every earlier commit read, rather than the first few.
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
-    /// How the editor shows files while this panel shows: their changes, until another mode is
-    /// picked here.
-    editor_mode: Mode,
     timeline: Timeline,
     menu: Popover<ChangesMenu>,
     hovered: HoveredRow,
@@ -104,7 +103,7 @@ pub(crate) struct ChangesPanel {
     pull_menu: Popover<PullMenu>,
     /// What Abort asks about before it aborts it.
     aborting: Option<Stopped>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl EventEmitter<ChangesEvent> for ChangesPanel {}
@@ -120,6 +119,7 @@ impl Focusable for ChangesPanel {
 impl ChangesPanel {
     pub(super) fn new(
         worktree: ShownWorktree,
+        selected_file: Entity<SelectedFile>,
         notice: Entity<ControlNotice<Control>>,
         focus_handle: FocusHandle,
         cx: &mut Context<Self>,
@@ -139,6 +139,7 @@ impl ChangesPanel {
         let _subscriptions = [
             cx.observe(state, |this, _, cx| this.follow_changes(cx)),
             cx.observe(projects, |_, _, cx| cx.notify()),
+            cx.subscribe(&selected_file, Self::follow_selection),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(projects, Self::finished),
             cx.observe_global::<Settings>(|_, cx| cx.notify()),
@@ -147,12 +148,11 @@ impl ChangesPanel {
             worktree,
             notice,
             focus_handle,
-            selected: None,
+            selected_file,
             toggled: HashMap::new(),
             uncommitted_open: true,
             earlier_expanded: false,
             open_commit: None,
-            editor_mode: Mode::Changes,
             timeline: Timeline::new(),
             menu: Popover::default(),
             hovered: HoveredRow::default(),
@@ -174,27 +174,25 @@ impl ChangesPanel {
         cx.notify();
     }
 
-    pub(super) fn set_selected(&mut self, selected: Option<FileKey>, cx: &mut Context<Self>) {
+    /// Lets the folders that the selection moved into or out of open and close by themselves again,
+    /// and brings its row into view.
+    fn follow_selection(
+        &mut self,
+        selected: Entity<SelectedFile>,
+        SelectionMoved { from }: &SelectionMoved,
+        cx: &mut Context<Self>,
+    ) {
+        let to = selected.read(cx).key();
         let changes = self.worktree.changes(cx);
         for (source, toggled) in &mut self.toggled {
             let files = changes.files(source);
             let paths = files.iter().map(|file| file.path.as_path());
             let entries = outline::entries(FileLayout::Tree, paths);
-            let [from, to] =
-                [&self.selected, &selected].map(|key| index_in(source, files, key.as_ref()));
+            let [from, to] = [from.as_ref(), to].map(|key| index_in(source, files, key));
             outline::moved(&entries, from, to, toggled);
         }
-        self.selected = selected;
         self.timeline.follow = true;
         cx.notify();
-    }
-
-    pub(super) fn editor_mode(&self) -> Mode {
-        self.editor_mode
-    }
-
-    pub(super) fn set_editor_mode(&mut self, mode: Mode) {
-        self.editor_mode = mode;
     }
 
     pub(super) fn read_changes(&mut self, cx: &mut Context<Self>) {

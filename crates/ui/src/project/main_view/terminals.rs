@@ -11,7 +11,12 @@ const STARTING_SIZE: GridSize = GridSize { rows: 24, cols: 80 };
 
 impl MainView {
     pub(crate) fn shown_terminal(&self, cx: &App) -> Option<Entity<Terminal>> {
-        let view = self.half.tabs.selected()?.item_view::<TerminalView>()?;
+        let view = self
+            .halves
+            .used()
+            .tabs
+            .selected()?
+            .item_view::<TerminalView>()?;
         Some(view.read(cx).terminal().clone())
     }
 
@@ -64,7 +69,7 @@ impl MainView {
     }
 
     fn terminal_tab(&self, terminal: &Entity<Terminal>, cx: &App) -> Option<Entity<TerminalView>> {
-        (self.tabs_of_both_halves())
+        (self.halves.tabs())
             .filter_map(Tab::item_view::<TerminalView>)
             .find(|view| view.read(cx).terminal() == terminal)
     }

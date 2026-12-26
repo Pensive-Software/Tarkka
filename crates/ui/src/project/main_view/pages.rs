@@ -169,11 +169,11 @@ impl MainView {
     }
 
     pub(super) fn shown_page(&self) -> Option<Entity<ReadingView>> {
-        self.half.tabs.selected()?.item_view()
+        self.halves.used().tabs.selected()?.item_view()
     }
 
     fn page(&self, source: &Source, cx: &App) -> Option<Entity<ReadingView>> {
-        (self.tabs_of_both_halves()).find_map(|tab| page_of(tab, source, cx))
+        (self.halves.tabs()).find_map(|tab| page_of(tab, source, cx))
     }
 }
 

@@ -34,7 +34,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let tabs: Vec<TabId> = (self.half.tabs.iter())
+        let tabs: Vec<TabId> = (self.halves.used().tabs.iter())
             .filter(|tab| close(tab, cx))
             .map(Tab::id)
             .collect();
@@ -47,7 +47,7 @@ impl MainView {
     }
 
     fn unsaved_in(&self, tabs: &[TabId], cx: &App) -> Vec<(TabId, Entity<Document>)> {
-        let files = self.half.tabs.iter().filter_map(|tab| match tab {
+        let files = self.halves.used().tabs.iter().filter_map(|tab| match tab {
             Tab::File(file) if tabs.contains(&tab.id()) && file.unsaved(cx) => {
                 Some((tab.id(), file.opened.document()?.clone()))
             }
@@ -61,7 +61,7 @@ impl MainView {
         let shown = self.shown_focus(cx);
         let focused = shown != self.focus_handle && shown.contains_focused(window, cx);
         self.close_tabs(|tab, _| tabs.contains(&tab.id()), cx);
-        self.emptied = self.half.tabs.selected().is_none();
+        self.emptied = self.halves.used().tabs.selected().is_none();
         if focused {
             // The focus is placed, so a join's wait for it to be lost is over.
             self.joined = false;
