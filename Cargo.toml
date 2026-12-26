@@ -48,17 +48,18 @@ unicode-segmentation = "1"
 web-sys = "0.3"
 web-time = "1"
 
-# To upgrade, change every rev together.
-gpui = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
+# The head of zed-industries/gpui#1028, which adds a touchpad's momentum on Wayland. Go back to a
+# commit on main once it merges. To upgrade, change every rev together.
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "d1c14299cf7ba8d9d82c972b9d0cead82982ae36" }
 # Without `wayland` or `x11`, which aren't default features, Linux starts headless with no window.
 # Default features are off so the browser build is single-threaded, which needs no nightly.
-gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba", default-features = false, features = [
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "d1c14299cf7ba8d9d82c972b9d0cead82982ae36", default-features = false, features = [
     "font-kit",
     "wayland",
     "x11",
 ] }
-gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
-refineable = { package = "gpui_refineable", git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba" }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "d1c14299cf7ba8d9d82c972b9d0cead82982ae36" }
+refineable = { package = "gpui_refineable", git = "https://github.com/zed-industries/gpui", rev = "d1c14299cf7ba8d9d82c972b9d0cead82982ae36" }
 
 # `limited` keeps functions and line numbers for Tarkka's own crates but leaves
 # out variables and types, which roughly halves how long `ui` and `model` take
