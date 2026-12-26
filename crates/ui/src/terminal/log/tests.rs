@@ -43,7 +43,7 @@ fn a_log_follows_its_configuration_into_the_terminal_a_new_command_prints_in(
             command: command.into(),
             kind: RunKind::Project,
         };
-        runs.update(cx, |runs, cx| runs.run(folder, &config, cx));
+        runs.update(cx, |runs, cx| runs.run(folder, &config, None, cx));
         cx.run_until_parked();
         runs.read_with(cx, |runs, _| {
             runs.get(folder, RunKind::Project, "app")

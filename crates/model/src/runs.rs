@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use gpui::{App, AppContext, Context, Entity, Global, Subscription};
+use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Subscription, WindowId};
 
 use crate::{
     Backend, GridSize, Origin, PtyBackend, RunConfig, RunKind, Terminal, TerminalStatus, clock,
@@ -33,6 +33,7 @@ pub struct Run {
     folder: PathBuf,
     config: RunConfig,
     terminal: Entity<Terminal>,
+    window: Option<WindowId>,
     started: SystemTime,
     /// When it stopped running, once it has.
     ended: Option<SystemTime>,
@@ -43,6 +44,17 @@ pub struct Run {
     status: RunStatus,
     _following: Subscription,
 }
+
+/// The run of a configuration started from `window` failed in the worktree at `folder`.
+#[derive(Clone, Debug)]
+pub struct RunFailed {
+    pub folder: PathBuf,
+    pub kind: RunKind,
+    pub name: String,
+    pub window: Option<WindowId>,
+}
+
+impl EventEmitter<RunFailed> for Runs {}
 
 /// How a run is going.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +80,10 @@ impl Run {
 
     pub fn status(&self) -> RunStatus {
         self.status
+    }
+
+    pub fn started(&self) -> SystemTime {
+        self.started
     }
 
     /// When it stopped running, once it has.
@@ -138,8 +154,14 @@ impl Runs {
     }
 
     /// Runs `config` in the worktree at `folder` on an empty screen, stopping its last run first
-    /// if that still runs.
-    pub fn run(&mut self, folder: &Path, config: &RunConfig, cx: &mut Context<Self>) {
+    /// if that still runs. `window` is the one it's started from, if it's one.
+    pub fn run(
+        &mut self,
+        folder: &Path,
+        config: &RunConfig,
+        window: Option<WindowId>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
@@ -148,6 +170,7 @@ impl Runs {
         if let Some(run) = last.map(|at| &mut self.runs[at])
             && run.config.command == config.command
         {
+            run.window = window;
             run.started = started;
             run.ended = None;
             run.stopped = false;
@@ -165,6 +188,7 @@ impl Runs {
             config: config.clone(),
             _following: cx.observe(&terminal, Self::follow),
             terminal,
+            window,
             started,
             ended: None,
             stopped: false,
@@ -220,6 +244,14 @@ impl Runs {
         run.status = status;
         if !matches!(status, RunStatus::Running { .. }) {
             run.ended.get_or_insert(now);
+        }
+        if status == RunStatus::Failed {
+            cx.emit(RunFailed {
+                folder: run.folder.clone(),
+                kind: run.config.kind,
+                name: run.config.name.clone(),
+                window: run.window,
+            });
         }
         cx.notify();
     }

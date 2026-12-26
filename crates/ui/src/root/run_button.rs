@@ -132,9 +132,10 @@ impl Tarkka {
                 };
                 let runs = Runs::global(cx);
                 if runs.read(cx).available() {
+                    let window = window.window_handle().window_id();
                     runs.update(cx, |runs, cx| match action {
                         RunAction::Stop => runs.stop(&worktree, config.kind, &config.name, cx),
-                        _ => runs.run(&worktree, &config, cx),
+                        _ => runs.run(&worktree, &config, Some(window), cx),
                     });
                     cx.notify();
                     return;

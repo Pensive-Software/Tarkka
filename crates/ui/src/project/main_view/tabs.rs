@@ -259,6 +259,12 @@ impl Tabs {
         self.insert(self.open.len(), tab)
     }
 
+    /// Adds it at the end without selecting it, as the one selected longest ago.
+    pub fn push_behind(&mut self, tab: Tab) {
+        self.recent.insert(0, tab.id());
+        self.open.push(tab);
+    }
+
     /// Puts it at the end if `index` is past it.
     pub fn insert(&mut self, index: usize, tab: Tab) -> usize {
         let index = index.min(self.open.len());

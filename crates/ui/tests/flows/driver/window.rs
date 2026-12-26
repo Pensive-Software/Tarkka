@@ -159,6 +159,12 @@ impl Window {
     /// Turns the wheel over `selector` by `lines`, down for a positive count, and waits out the
     /// glide that eases the scroll.
     pub fn scroll(&mut self, selector: &str, lines: f32) {
+        self.turn_wheel(selector, lines);
+        self.wait(Duration::from_millis(300));
+    }
+
+    /// Scrolls without waiting for the glide, as [`App::before_git_answers`] needs.
+    pub fn turn_wheel(&mut self, selector: &str, lines: f32) {
         let at = self.bounds(selector).center();
         self.move_to(at, None);
         self.send(PlatformInput::Scroll(ScrollEvent {
@@ -166,7 +172,6 @@ impl Window {
             delta: ScrollDelta::Lines(point(0., -lines)),
             ..ScrollEvent::default()
         }));
-        self.wait(Duration::from_millis(300));
     }
 
     /// Which of the tabs named `names` are open in the half used last, then in the other half,
