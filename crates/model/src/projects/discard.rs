@@ -8,10 +8,7 @@ use futures::channel::oneshot;
 use gpui::{App, Context, SharedString, Task, WeakEntity};
 
 use super::{Projects, UNDO_FOR, WorktreeState, popped::stash_kept, writes::stash_message};
-use crate::{
-    Changes, Failure, FileChange, FileKey, FileStatus, Notice, Notices, Origin, Restore, Restored,
-    Source,
-};
+use crate::{Changes, Failure, FileChange, FileStatus, Notice, Notices, Origin, Restore, Restored};
 
 /// Changes that were discarded and can still come back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,31 +105,17 @@ impl Projects {
         let pathspecs = changes.staging_pathspecs(paths, false);
         let discarded = Discarded::of(&changes, paths, "");
         let unstage = discarded.restage.clone();
-        let saves: Vec<_> = (discarded.paths.iter())
-            .filter_map(|path| {
-                let key = FileKey {
-                    source: Source::Uncommitted,
-                    path: path.clone(),
-                };
-                let document = self.read_worktree(worktree, cx)?.document(&key)?;
-                let dirty = document.read(cx).is_dirty();
-                dirty.then(|| (path.clone(), document.update(cx, |it, cx| it.saved(cx))))
-            })
-            .collect();
+        let saved = self.save_files(worktree, discarded.paths.clone(), cx);
 
         let (done, finished) = oneshot::channel();
         let worktree = worktree.to_path_buf();
         self.writes.push(
             async move |this: WeakEntity<Self>, cx| {
                 let result = async {
-                    for (path, saved) in saves {
-                        if !saved.await {
-                            let unsaved =
-                                anyhow!("{} has edits that couldn't be saved", path.display());
-                            let notice = Notice::failed(title.clone(), Origin::Git, &unsaved);
-                            cx.update(|cx| Notices::post(notice, cx));
-                            return Err(unsaved);
-                        }
+                    if let Err(unsaved) = saved.await {
+                        let notice = Notice::failed(title.clone(), Origin::Git, &unsaved);
+                        cx.update(|cx| Notices::post(notice, cx));
+                        return Err(unsaved);
                     }
                     let write = this.update(cx, |this, cx| {
                         this.call_git(

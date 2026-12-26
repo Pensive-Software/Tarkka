@@ -8,12 +8,12 @@ use std::{
 
 use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
-use gpui::{Context, SharedString, Task};
+use gpui::{AsyncApp, Context, SharedString, Task, WeakEntity};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
-    Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
-    Prompts, Reconcile, Severity, Version,
+    Changes, Checkout, ConflictSide, Document, Failure, FileChange, GitBackend, Load, Merged,
+    Notice, Origin, Prompts, Reconcile, Severity, Version,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -147,8 +147,9 @@ impl Projects {
         );
     }
 
-    /// Puts the file at `path` back as Git left it, conflicted, over what's on disk now. The task
-    /// ends once the changes are read again.
+    /// Puts the file at `path` back as Git left it, conflicted, over what's on disk and what's typed
+    /// in it. The task ends once the changes and the file are read again. When Git refuses, what's
+    /// typed stays.
     pub fn restart_conflict(
         &mut self,
         worktree: &Path,
@@ -156,9 +157,21 @@ impl Projects {
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
         let title = format!("Couldn't start {} over", path.display());
+        let document = self.uncommitted_document(worktree, path, cx);
+        if let Some(document) = &document {
+            // An auto-save still waiting would come due while Git writes the file.
+            document.update(cx, |document, cx| document.save(cx));
+        }
         let path = path.to_path_buf();
-        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
+        let restarted = self.write(worktree, title.into(), cx, move |git, worktree, trust| {
             git.restart_conflict(worktree, trust, &path)
+        });
+        cx.spawn(async move |_, cx| {
+            restarted.await?;
+            if let Some(document) = document {
+                document.update(cx, Document::revert).await;
+            }
+            Ok(())
         })
     }
 
@@ -214,13 +227,12 @@ impl Projects {
         let (worktree, failure) = (worktree.to_path_buf(), failure.into());
         self.writes.push(
             async move |this, cx| {
-                let Ok(write) =
-                    this.update(cx, |this, cx| this.call_git(&worktree, failure, write, cx))
+                let Some(written) = Self::run_git(&this, &worktree, failure, write, cx).await
                 else {
                     return;
                 };
                 // The backend reports a write Git refused. The read shows what Git has either way.
-                write.await.ok();
+                written.ok();
                 let read = this.update(cx, |this, cx| {
                     state.update(cx, |state, _| state.unwritten -= 1).ok();
                     this.read_changes(worktree, cx)
@@ -588,12 +600,9 @@ impl Projects {
                 if let Some(after) = after {
                     after.await;
                 }
-                let Ok(write) =
-                    this.update(cx, |this, cx| this.call_git(&worktree, failure, work, cx))
-                else {
+                let Some(result) = Self::run_git(&this, &worktree, failure, work, cx).await else {
                     return;
                 };
-                let result = write.await;
                 let read = this.update(cx, |this, cx| this.read_changes(worktree.clone(), cx));
                 if let Ok(read) = read {
                     read.await.ok();
@@ -606,6 +615,21 @@ impl Projects {
         );
         cx.background_executor()
             .spawn(async move { written.await? })
+    }
+
+    /// Runs a write whose turn it is, once no save is under way that could land on the files Git
+    /// changes. `None` when Tarkka is closing.
+    async fn run_git<T: Send + 'static>(
+        this: &WeakEntity<Self>,
+        worktree: &Path,
+        failure: Failure,
+        work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
+        cx: &mut AsyncApp,
+    ) -> Option<Result<T>> {
+        let saves = this.update(cx, |this, cx| this.saves_under_way(worktree, cx));
+        saves.ok()?.await;
+        let write = this.update(cx, |this, cx| this.call_git(worktree, failure, work, cx));
+        Some(write.ok()?.await)
     }
 
     /// Reads the project's worktrees again after a write in `worktree`, if that may have changed

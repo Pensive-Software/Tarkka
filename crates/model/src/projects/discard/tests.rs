@@ -4,7 +4,7 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 
 use super::*;
 use crate::{
-    Earlier, GitBackend as _, Trust, Version,
+    Earlier, FileKey, GitBackend as _, Source, Trust, Version,
     fixtures::{self, FakeGit},
 };
 

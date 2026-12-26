@@ -330,14 +330,6 @@ impl Document {
         self.save_timer = None;
     }
 
-    /// Lets go of the edits that aren't saved, writing nothing, for a file that was deleted.
-    /// The text stays until the file is read again.
-    pub fn discard_edits(&mut self, cx: &mut Context<Self>) {
-        self.cancel_pending_save();
-        self.saved_revision = self.revision;
-        cx.notify();
-    }
-
     /// Whether the file changed on disk while it had edits, so saving would overwrite someone
     /// else's change.
     pub fn has_conflict(&self) -> bool {
@@ -506,6 +498,11 @@ impl Document {
     /// file changed on disk, the write failed, or more was typed meanwhile.
     pub fn saved(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         self.save(cx);
+        self.finish_saves(cx)
+    }
+
+    /// Whether every edit is on disk, once the saves under way are done.
+    pub(crate) fn finish_saves(&mut self, cx: &mut Context<Self>) -> Task<bool> {
         let (done, saved) = oneshot::channel();
         self.saves.push(
             async move |this, cx| {
@@ -574,16 +571,15 @@ impl Document {
         }
     }
 
-    /// Reloads an uncommitted file from disk as one undo step and clears its conflict.
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
-        self.reloaded(cx).detach();
-    }
-
-    /// [`Self::reload`], as a task that ends once that's done.
-    pub fn reloaded(&mut self, cx: &mut Context<Self>) -> Task<()> {
+    /// Lets go of the edits that aren't saved at once, then takes the text on disk as one undo step,
+    /// which clears its conflict.
+    pub fn revert(&mut self, cx: &mut Context<Self>) -> Task<()> {
         if self.key.source != Source::Uncommitted {
             return Task::ready(());
         }
+        self.cancel_pending_save();
+        self.saved_revision = self.revision;
+        cx.notify();
         self.reloads.advance();
         let stamp = self.reload_stamp();
         let (worktree, path) = (self.worktree.clone(), self.key.path.clone());

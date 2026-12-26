@@ -103,11 +103,8 @@ impl MainView {
             return;
         };
         for (_, document) in self.unsaved_in(&tabs, cx) {
-            document.update(cx, |document, cx| {
-                document.discard_edits(cx);
-                // For a window on the same worktree that keeps the document open.
-                document.reload(cx);
-            });
+            // Another window on the same worktree may keep the document open.
+            document.update(cx, Document::revert).detach();
         }
         self.close_now(&tabs, window, cx);
     }

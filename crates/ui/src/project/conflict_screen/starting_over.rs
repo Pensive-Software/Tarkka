@@ -29,32 +29,19 @@ impl ConflictScreen {
         let Some(text) = file.text_mut() else {
             return;
         };
-        let document = text.document.clone();
-        let was = document.read(cx);
+        let was = text.document.read(cx);
         let before = Before {
             path: path.to_path_buf(),
             text: was.is_editable().then(|| was.text().to_string()),
             settled,
         };
-        // A save under way would write over what Git puts there.
-        let saved = document.update(cx, |document, cx| document.saved(cx));
+        let worktree = &self.worktree;
+        let restarted = (worktree.projects).update(cx, |projects, cx| {
+            projects.restart_conflict(&worktree.path, path, cx)
+        });
         text.starting_over = Some(cx.spawn(async move |this, cx| {
-            saved.await;
-            let restarted = this.update(cx, |this, cx| {
-                document.update(cx, |document, cx| document.discard_edits(cx));
-                let worktree = &this.worktree;
-                worktree.projects.update(cx, |projects, cx| {
-                    projects.restart_conflict(&worktree.path, &before.path, cx)
-                })
-            });
-            let Ok(restarted) = restarted else {
-                return;
-            };
             // The backend reports a failure.
             if restarted.await.is_ok() {
-                document
-                    .update(cx, |document, cx| document.reloaded(cx))
-                    .await;
                 this.update(cx, |this, cx| this.started_over(before, cx))
                     .ok();
             }

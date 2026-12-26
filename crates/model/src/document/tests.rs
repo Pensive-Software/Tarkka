@@ -598,7 +598,7 @@ fn replacement_deletion_and_inverse_records_track_line_changes(cx: &mut TestAppC
 }
 
 #[gpui::test]
-async fn reload_is_a_precise_transaction_and_can_be_undone(cx: &mut TestAppContext) {
+async fn a_revert_is_a_precise_transaction_and_can_be_undone(cx: &mut TestAppContext) {
     let (document, git) = sample("same\r\né tail\r\n", cx);
     let changes = changes(&document, cx);
     document.update(cx, |document, cx| document.edit(8..13, " mine", cx));
@@ -608,7 +608,7 @@ async fn reload_is_a_precise_transaction_and_can_be_undone(cx: &mut TestAppConte
         "same\r\nê changed\r\n".as_bytes(),
     )
     .unwrap();
-    document.update(cx, |document, cx| document.reload(cx));
+    document.update(cx, |document, cx| document.revert(cx).detach());
     cx.run_until_parked();
     assert_eq!(text(&document, cx), "same\r\nê changed\r\n");
     assert!(!document.read_with(cx, |document, _| document.is_dirty()));
@@ -633,12 +633,12 @@ async fn reload_is_a_precise_transaction_and_can_be_undone(cx: &mut TestAppConte
     assert_eq!(text(&document, cx), "same\r\né mine\r\n");
     document.update(cx, |document, cx| document.redo(cx));
     assert_eq!(text(&document, cx), "same\r\nê changed\r\n");
-    document.update(cx, |document, cx| document.reload(cx));
+    document.update(cx, |document, cx| document.revert(cx).detach());
     cx.run_until_parked();
     assert_eq!(
         changes.borrow().len(),
         4,
-        "unchanged reload publishes no edit"
+        "a revert that changes nothing publishes no edit"
     );
     assert!(!document.read_with(cx, |document, _| document.is_dirty()));
 }
@@ -713,35 +713,26 @@ fn diff_publication_rejects_other_sources_revisions_and_generations(cx: &mut Tes
 }
 
 #[gpui::test]
-fn a_refresh_that_keeps_dirty_text_does_not_cancel_reload(cx: &mut TestAppContext) {
-    let (document, git) = sample("original", cx);
-    git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"changed on disk")
-        .unwrap();
-
+fn a_refresh_that_finds_nothing_new_does_not_cancel_a_revert(cx: &mut TestAppContext) {
+    let (document, _) = sample("original", cx);
     document.update(cx, |document, cx| {
         document.edit(0..0, "unsaved ", cx);
-        document.reload(cx);
+        document.revert(cx).detach();
         let stamp = document.start_refresh();
-        let refreshed = versions(
-            Version::Text("original".into()),
-            Version::Text("changed on disk".into()),
-        );
-        document.refresh(stamp, refreshed, cx);
-        assert_eq!(document.text().to_string(), "unsaved original");
+        let original = || Version::Text("original".into());
+        document.refresh(stamp, versions(original(), original()), cx);
     });
-
     cx.run_until_parked();
-    assert_eq!(text(&document, cx), "changed on disk");
-    assert!(!document.read_with(cx, |document, _| document.is_dirty()));
+    assert_eq!(text(&document, cx), "original");
 }
 
 #[gpui::test]
-fn edits_overtake_a_pending_reload(cx: &mut TestAppContext) {
+fn edits_overtake_a_pending_revert(cx: &mut TestAppContext) {
     let (document, git) = sample("original\n", cx);
     git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"disk\n")
         .unwrap();
     document.update(cx, |document, cx| {
-        document.reload(cx);
+        document.revert(cx).detach();
         document.edit(0..0, "new edit\n", cx);
     });
     cx.run_until_parked();
@@ -750,12 +741,12 @@ fn edits_overtake_a_pending_reload(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn reloading_a_commit_keeps_its_snapshot_and_history(cx: &mut TestAppContext) {
+fn reverting_a_commit_keeps_its_snapshot_and_history(cx: &mut TestAppContext) {
     let (document, git) = sample_with_source("committed\n", Source::Commit("abc".into()), cx);
     let before = document.read_with(cx, |document, _| document.snapshot());
     git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"worktree\n")
         .unwrap();
-    document.update(cx, |document, cx| document.reload(cx));
+    document.update(cx, |document, cx| document.revert(cx).detach());
     cx.run_until_parked();
 
     document.update(cx, |document, cx| {
@@ -766,13 +757,13 @@ fn reloading_a_commit_keeps_its_snapshot_and_history(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn reloading_a_recreated_file_makes_it_editable(cx: &mut TestAppContext) {
+fn reverting_a_recreated_file_makes_it_editable(cx: &mut TestAppContext) {
     let (document, git) = sample("", cx);
     document.update(cx, |document, _| document.set_on_disk(Version::Missing));
     assert!(!document.read_with(cx, |document, _| document.is_editable()));
     git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"recreated\n")
         .unwrap();
-    document.update(cx, |document, cx| document.reload(cx));
+    document.update(cx, |document, cx| document.revert(cx).detach());
     cx.run_until_parked();
 
     assert_eq!(text(&document, cx), "recreated\n");
@@ -780,15 +771,15 @@ fn reloading_a_recreated_file_makes_it_editable(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn an_older_reload_cannot_publish_while_the_latest_is_pending(cx: &mut TestAppContext) {
+fn an_older_revert_cannot_publish_while_the_latest_is_pending(cx: &mut TestAppContext) {
     let (document, git) = sample("original\n", cx);
     git.write_file(Path::new(TARKKA_ROOT), Path::new(PATH), b"latest\n")
         .unwrap();
 
     document.update(cx, |document, cx| {
-        document.reload(cx);
+        document.revert(cx).detach();
         let older = document.reload_stamp();
-        document.reload(cx);
+        document.revert(cx).detach();
         // Deliver the older result first without depending on executor scheduling.
         document.finish_reload(older, Version::Text("older\n".into()), cx);
         assert_eq!(document.text().to_string(), "original\n");
@@ -907,11 +898,11 @@ async fn a_file_changed_on_disk_isnt_overwritten(cx: &mut TestAppContext) {
         assert_eq!(notices.held().len(), 1);
     });
 
-    document.update(cx, |document, cx| document.reload(cx));
+    document.update(cx, |document, cx| document.revert(cx).detach());
     cx.run_until_parked();
     assert_eq!(text(&document, cx), "theirs\n");
     assert!(!document.read_with(cx, |document, _| document.is_dirty()));
-    // Reloading is one undo step, so the dropped edit can come back.
+    // Reverting is one undo step, so the dropped edit can come back.
     document.update(cx, |document, cx| document.undo(cx));
     assert!(text(&document, cx).starts_with("mine\n"));
 }

@@ -64,7 +64,7 @@ impl WorktreeState {
         }
     }
 
-    fn open_documents(&self) -> impl Iterator<Item = (&FileKey, Entity<Document>)> {
+    pub(super) fn open_documents(&self) -> impl Iterator<Item = (&FileKey, Entity<Document>)> {
         self.documents
             .iter()
             .filter_map(|(key, entry)| match entry {
