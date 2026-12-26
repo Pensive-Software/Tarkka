@@ -45,7 +45,8 @@ pub use deletion::{Deletion, Target};
 pub use keyword::Keyword;
 use leaving::Leaving;
 pub use menu::TitleMenu;
-pub(crate) use options::{CATEGORY, OPEN_ON, declare as declare_settings, scrim};
+use options::OPEN_ON;
+pub(crate) use options::{CATEGORY, declare as declare_settings, scrim};
 use results::{Item, Query, Results, SettingRow, results};
 
 #[cfg(feature = "mocks")]
@@ -225,14 +226,29 @@ pub enum PaletteEvent {
     Dismiss,
 }
 
+/// What the window shows as the palette opens.
+#[derive(Default)]
+pub struct Shown {
+    /// The project, and the worktree of it.
+    pub worktree: Option<(ProjectId, PathBuf)>,
+    /// Discard is offered for this file.
+    pub uncommitted: Option<PathBuf>,
+    /// `line:` goes to a line of its file.
+    pub editor: Option<WeakEntity<Editor>>,
+}
+
+pub enum OpenOn {
+    /// The tab the `palette.open_on` setting names.
+    StartingTab,
+    Tab(Tab),
+    Keyword(Keyword),
+    Menu(TitleMenu),
+}
+
+/// Built afresh each time the palette opens.
 pub struct PaletteView {
     projects: Entity<Projects>,
-    /// The project open in this window, and the worktree of it shown.
-    shown: Option<(ProjectId, PathBuf)>,
-    /// Discard is offered for this file.
-    open_file: Option<PathBuf>,
-    /// `line:` goes to a line of its file.
-    editor: Option<WeakEntity<Editor>>,
+    shown: Shown,
     input: Entity<TextInput>,
     tab: Tab,
     keyword: Option<Keyword>,
@@ -246,7 +262,6 @@ pub struct PaletteView {
     asking: Option<Deletion>,
     /// Kept while they fold shut.
     leaving: Vec<Leaving>,
-    overlay: bool,
     /// The changes in the shown worktree hold its repository's stashes.
     _changes: Option<Subscription>,
     _subscriptions: [Subscription; 3],
@@ -255,7 +270,12 @@ pub struct PaletteView {
 impl EventEmitter<PaletteEvent> for PaletteView {}
 
 impl PaletteView {
-    pub fn new(projects: Entity<Projects>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        projects: Entity<Projects>,
+        shown: Shown,
+        on: OpenOn,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let input = cx.new(TextInput::new);
         let typed = cx.subscribe(&input, |palette, _, _: &Changed, cx| {
             palette.query_changed(cx)
@@ -265,11 +285,13 @@ impl PaletteView {
         let finished = cx.subscribe(&projects, |palette, _, finished: &Finished, cx| {
             palette.finished(finished, cx)
         });
+        let changes = shown.worktree.as_ref().map(|(_, worktree)| {
+            let state = projects.update(cx, |projects, cx| projects.worktree(worktree, cx));
+            cx.observe(&state, |palette, _, cx| palette.list_changed(cx))
+        });
         let mut palette = Self {
             projects,
-            shown: None,
-            open_file: None,
-            editor: None,
+            shown,
             input,
             tab: Tab::All,
             keyword: None,
@@ -279,53 +301,23 @@ impl PaletteView {
             menus: Popover::default(),
             asking: None,
             leaving: Vec::new(),
-            overlay: false,
-            _changes: None,
+            _changes: changes,
             _subscriptions: [typed, read, finished],
         };
+        palette.tab = OPEN_ON.get_in(palette.scope(), cx);
+        match on {
+            OpenOn::StartingTab => {}
+            OpenOn::Tab(tab) => palette.tab = tab,
+            OpenOn::Keyword(keyword) => palette.set_keyword(Some(keyword), cx),
+            OpenOn::Menu(menu) => {
+                palette.menu = Some(menu);
+                if menu == TitleMenu::Worktrees {
+                    palette.read_worktrees(cx);
+                }
+            }
+        }
         palette.update_placeholder(cx);
         palette
-    }
-
-    /// `overlay` adds the shadow the palette casts over a window.
-    pub fn reset(
-        &mut self,
-        shown: Option<(ProjectId, PathBuf)>,
-        editor: Option<WeakEntity<Editor>>,
-        tab: Tab,
-        overlay: bool,
-        cx: &mut Context<Self>,
-    ) {
-        self._changes = shown.as_ref().map(|(_, worktree)| {
-            let state = (self.projects).update(cx, |projects, cx| projects.worktree(worktree, cx));
-            cx.observe(&state, |palette, _, cx| palette.list_changed(cx))
-        });
-        self.shown = shown;
-        self.open_file = None;
-        self.editor = editor;
-        self.tab = tab;
-        self.keyword = None;
-        self.menu = None;
-        self.selected = 0;
-        self.asking = None;
-        self.leaving.clear();
-        self.overlay = overlay;
-        self.input.update(cx, |input, cx| input.set_text("", cx));
-        self.update_placeholder(cx);
-    }
-
-    /// Call it after [`Self::reset`], which forgets the file.
-    pub fn set_open_file(&mut self, path: Option<PathBuf>) {
-        self.open_file = path;
-    }
-
-    /// Call it after [`Self::reset`].
-    pub fn open_menu(&mut self, menu: TitleMenu, cx: &mut Context<Self>) {
-        self.menu = Some(menu);
-        self.update_placeholder(cx);
-        if menu == TitleMenu::Worktrees {
-            self.read_worktrees(cx);
-        }
     }
 
     pub fn menu(&self) -> Option<TitleMenu> {
@@ -334,14 +326,14 @@ impl PaletteView {
 
     /// What the list says a delete would discard may have changed since it was read.
     fn read_worktrees(&self, cx: &mut Context<Self>) {
-        if let Some((project, _)) = self.shown {
+        if let Some((project, _)) = self.shown.worktree {
             self.projects
                 .update(cx, |projects, cx| projects.read_worktrees(project, cx));
         }
     }
 
     /// A keyword set from a menu's row leaves the menu for the palette's list.
-    pub fn set_keyword(&mut self, keyword: Option<Keyword>, cx: &mut Context<Self>) {
+    fn set_keyword(&mut self, keyword: Option<Keyword>, cx: &mut Context<Self>) {
         if keyword == Some(Keyword::Worktree) {
             self.read_worktrees(cx);
         }
@@ -353,12 +345,7 @@ impl PaletteView {
         cx.notify();
     }
 
-    #[cfg(test)]
-    pub(crate) fn tab(&self) -> Tab {
-        self.tab
-    }
-
-    pub fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn set_query(&mut self, text: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_text(text.to_string(), cx));
     }
@@ -399,8 +386,7 @@ impl PaletteView {
     }
 
     fn scope(&self) -> Scope {
-        self.shown
-            .as_ref()
+        (self.shown.worktree.as_ref())
             .map_or(Scope::Everywhere, |(project, _)| Scope::Project(*project))
     }
 
@@ -436,14 +422,14 @@ impl PaletteView {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         let worktree_parent =
-            (self.shown.as_ref()).and_then(|(project, _)| worktree_parent(*project, cx));
-        let editor = self.editor.as_ref().and_then(WeakEntity::upgrade);
+            (self.shown.worktree.as_ref()).and_then(|(project, _)| worktree_parent(*project, cx));
+        let editor = self.shown.editor.as_ref().and_then(WeakEntity::upgrade);
         let file = editor
             .as_ref()
             .and_then(|editor| editor.read(cx).document());
         let projects = self.projects.read(cx);
-        let worktree =
-            (self.shown.as_ref()).map(|(project, worktree)| (*project, worktree.as_path()));
+        let worktree = (self.shown.worktree.as_ref())
+            .map(|(project, worktree)| (*project, worktree.as_path()));
         results(&Query {
             file: file.map(|file| file.read(cx)),
             projects_folder: projects_folder.as_ref(),
@@ -451,7 +437,7 @@ impl PaletteView {
             projects,
             shown: worktree,
             changes: worktree.and_then(|(_, worktree)| projects.changes(worktree, cx)),
-            open_file: self.open_file.as_deref(),
+            open_file: self.shown.uncommitted.as_deref(),
             worktree_parent: worktree_parent.as_deref(),
             desktop: &Desktop::global(cx),
             tab: self.tab,
@@ -584,7 +570,7 @@ impl PaletteView {
     fn deletion(&self, action: &Action, cx: &App) -> Option<Deletion> {
         let listed = matches!(self.keyword, Some(Keyword::Worktree | Keyword::Stash))
             || self.menu == Some(TitleMenu::Worktrees);
-        let shown = self.shown.as_ref();
+        let shown = self.shown.worktree.as_ref();
         let shown = shown.map(|(project, worktree)| (*project, worktree.as_path()));
         Deletion::of(self.projects.read(cx), shown, action).filter(|_| listed)
     }
@@ -946,7 +932,7 @@ impl Render for PaletteView {
         if count > 0 {
             palette = palette.selected(selected);
         }
-        if self.overlay && self.menu.is_none() {
+        if self.shown.worktree.is_some() && self.menu.is_none() {
             palette =
                 palette
                     .overlay()

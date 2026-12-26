@@ -278,6 +278,25 @@ fn a_delete_in_an_untrusted_repository_goes_ahead_once_its_trusted(cx: &mut Test
 }
 
 #[gpui::test]
+fn a_shortcut_while_the_trust_dialog_asks_doesnt_change_the_list_that_comes_back(
+    cx: &mut TestAppContext,
+) {
+    let (mut app, mut window) = harbor(cx);
+    app.trust_none();
+    window.press(Key::Dismiss);
+    list_worktrees(&mut window);
+    click_trash(&mut window, 1);
+    window.click("confirm:Delete?");
+    window.press(Key::SwitchBranch);
+    window.click("trust-repository");
+    window.hover("palette-entry-2");
+    assert!(
+        window.shows("confirm:Delete worktree"),
+        "it came back as another list"
+    );
+}
+
+#[gpui::test]
 fn not_now_drops_the_delete_that_asked_for_trust(cx: &mut TestAppContext) {
     let (mut app, mut window) = harbor(cx);
     app.trust_none();
