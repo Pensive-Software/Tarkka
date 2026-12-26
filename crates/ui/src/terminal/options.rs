@@ -34,8 +34,8 @@ pub(crate) static CTRL_KEYS: Setting<CtrlKeys> = Setting {
 pub(crate) static OPEN_FAILED_RUNS: Setting<bool> = Setting {
     key: "terminal.open_failed_runs",
     name: "Open the log when a run fails",
-    description: "In the window the run was started from. If you've typed in the file or terminal \
-                  open there since the run started, the log's tab opens behind it",
+    description: "In the window the run was started from. If you've opened, clicked, scrolled or \
+                  typed in something there since the run started, the log's tab opens behind it",
     default: true,
     control: Control::Toggle,
 };

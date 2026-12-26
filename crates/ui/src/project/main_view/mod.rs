@@ -6,6 +6,7 @@ mod conflicts;
 mod half;
 mod half_view;
 mod halves;
+mod last_used;
 #[cfg(feature = "mocks")]
 pub(super) mod mocks;
 mod pages;
@@ -46,6 +47,7 @@ use super::{
 use crate::{
     editor::{Editor, Mode, OpenDefinition, Place},
     popover::Popover,
+    terminal::RunLogView,
 };
 
 pub(crate) enum MainViewEvent {
@@ -101,8 +103,8 @@ pub(crate) struct MainView {
     followed: Arc<Changes>,
     /// The one the half used last shows, which may be read on a page.
     selected_file: Entity<SelectedFile>,
-    /// When a key was last pressed in what the half used last shows.
-    typed: Option<SystemTime>,
+    /// When the user last typed, clicked or scrolled in the main view, or opened something in it.
+    used: Option<SystemTime>,
     _subscriptions: [Subscription; 7],
 }
 
@@ -132,7 +134,7 @@ impl MainView {
             cx.observe_self(Self::report_selection),
             Self::join_when_tabs_off(cx),
             Self::refocus_after_join(window, cx),
-            Self::note_typing(cx),
+            Self::note_keys(cx),
             Self::follow_failed_runs(window, cx),
         ];
         Self {
@@ -148,7 +150,7 @@ impl MainView {
             modes: Modes::default(),
             followed: Arc::default(),
             selected_file,
-            typed: None,
+            used: None,
             _subscriptions,
         }
     }
@@ -203,6 +205,7 @@ impl MainView {
 
     pub(super) fn show_changes_unless_file(&mut self, cx: &mut Context<Self>) {
         if self.shown_file(cx).is_none() {
+            self.note_use(cx);
             self.open_page(&Source::Uncommitted, cx);
         }
     }
@@ -256,13 +259,14 @@ impl MainView {
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
     pub(super) fn select(&mut self, key: FileKey, cx: &mut Context<Self>) {
+        self.note_use(cx);
         self.emptied = false;
         let id = TabId::File(key.clone());
         let which = self.halves.use_half_with(&id);
+        let mode = TABS.get_in(self.worktree.scope(), cx);
         match self.halves[which].tabs.position(&id) {
             Some(index) => self.halves[which].tabs.select(index),
             None => {
-                let mode = TABS.get_in(self.worktree.scope(), cx);
                 let changed = self.worktree.changes(cx).find(&key).is_some();
                 let preview = mode == TabsMode::Preview;
                 let tab = Tab::File(FileTab::new(key.clone(), changed, preview));
@@ -274,12 +278,15 @@ impl MainView {
                     }
                 }
                 self.open(key.clone(), cx);
-                if mode == TabsMode::Off {
-                    // One file at a time, so the one shown before lets go of its document.
-                    let other = |tab: &Tab, cx: &App| matches!(tab, Tab::File(file) if file.key != key && !file.unsaved(cx));
-                    self.close_tabs(other, cx);
-                }
             }
+        }
+        if mode == TabsMode::Off {
+            // One file at a time, so the one shown before lets go of its document.
+            let other = |tab: &Tab, cx: &App| match tab {
+                Tab::File(file) => file.key != key && !file.unsaved(cx),
+                Tab::Item(_) => tab.item_view::<RunLogView>().is_some(),
+            };
+            self.close_tabs(other, cx);
         }
         // Closing the others may have joined the halves.
         self.show_picked(self.halves.which_used(), cx);
@@ -524,6 +531,7 @@ impl MainView {
 
     /// `line` counts from zero.
     pub(super) fn go_to_line(&mut self, line: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_use(cx);
         let editor = self.editor().clone();
         editor.update(cx, |editor, cx| editor.go_to_line(line, window, cx));
         window.focus(&editor.focus_handle(cx), cx);
@@ -539,6 +547,7 @@ impl Render for MainView {
             .min_w_0()
             .min_h_0()
             .child(self.render_main_view(cx))
+            .child(Self::pointer_layer(cx))
             .children(self.unsaved_close_dialog(window, cx))
     }
 }

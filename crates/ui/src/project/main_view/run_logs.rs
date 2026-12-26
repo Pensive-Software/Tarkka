@@ -8,12 +8,16 @@ use super::{
     MainView,
     tabs::{Tab, TabId},
 };
-use crate::terminal::{RunLogView, options::OPEN_FAILED_RUNS};
+use crate::{
+    project::tab_options::{TABS, TabsMode},
+    terminal::{RunLogView, options::OPEN_FAILED_RUNS},
+};
 
 impl MainView {
     /// Does nothing when the configuration hasn't run.
     pub(crate) fn show_run_log(&mut self, kind: RunKind, name: &str, cx: &mut Context<Self>) {
         if let Some(log) = self.run_log(kind, name, cx) {
+            self.note_use(cx);
             self.open_tab(log, cx);
         }
     }
@@ -41,57 +45,46 @@ impl MainView {
             .find(|view| view.read(cx).shows(&self.worktree.path, kind, name))
     }
 
-    pub(super) fn note_typing(cx: &mut Context<Self>) -> Subscription {
-        cx.observe_keystrokes(|this, _, window, cx| {
-            if this.has_keyboard(window, cx) {
-                this.typed = Some(Runs::global(cx).read(cx).now());
-            }
-        })
-    }
-
-    /// Whether keys go to what the half used last shows, rather than to a panel or a dialog.
-    fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
-        let shown = self.shown_focus(cx);
-        shown != self.focus_handle && shown.contains_focused(window, cx)
-    }
-
     pub(super) fn follow_failed_runs(window: &Window, cx: &mut Context<Self>) -> Subscription {
         let runs = Runs::global(cx);
         cx.subscribe_in(&runs, window, |this, _, failed: &RunFailed, window, cx| {
             let here = failed.folder == this.worktree.path
                 && failed.window == Some(window.window_handle().window_id());
             if here && OPEN_FAILED_RUNS.get_in(this.worktree.scope(), cx) {
-                this.show_failed_run(failed, window, cx);
+                this.show_failed_run(failed, cx);
             }
         })
     }
 
-    /// Shows the log in the half its tab is in, or in the one used last, behind what the user has
-    /// typed in there since the run started.
-    fn show_failed_run(&mut self, failed: &RunFailed, window: &Window, cx: &mut Context<Self>) {
+    /// Shows the log in the half its tab is in, or in the one used last, if the user has left the
+    /// main view alone since the run started or it's empty. Otherwise what both halves show stays,
+    /// and a new tab goes behind it.
+    fn show_failed_run(&mut self, failed: &RunFailed, cx: &mut Context<Self>) {
         let Some(log) = self.run_log(failed.kind, &failed.name, cx) else {
             return;
         };
         let runs = Runs::global(cx);
         let run = (runs.read(cx)).get(&failed.folder, failed.kind, &failed.name);
-        let typed = run.is_some_and(|run| self.typed > Some(run.started()));
+        let free = run.is_some_and(|run| self.left_alone_since(run.started()))
+            || self.halves.used().tabs.selected().is_none();
         let id = TabId::Item(log.entity_id());
         let which = self.halves.which_has(&id);
         let tab = self.halves[which].tabs.position(&id);
         match tab {
-            // The keyboard is in the other half, which stays the one used last.
-            Some(index) if which != self.halves.which_used() => {
+            // The keyboard may be in the other half, which stays the one used last.
+            Some(index) if free && which != self.halves.which_used() => {
                 self.halves[which].tabs.select(index);
                 self.show_selected(which, cx);
             }
-            _ if !(typed && self.has_keyboard(window, cx)) => self.open_tab(log, cx),
-            Some(_) => {}
-            None => {
+            _ if free => self.open_tab(log, cx),
+            // With tabs off, nothing would show that it's there.
+            None if TABS.get_in(self.worktree.scope(), cx) != TabsMode::Off => {
                 let observed = cx.observe(&log, |_, _, cx| cx.notify());
                 self.halves[which]
                     .tabs
                     .push_behind(Tab::item(log, observed));
             }
+            _ => {}
         }
         cx.notify();
     }

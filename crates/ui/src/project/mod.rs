@@ -394,9 +394,9 @@ impl ProjectView {
             ChangesEvent::Picked(key) => {
                 (self.main_view).update(cx, |main_view, cx| main_view.show_change(key.clone(), cx))
             }
-            ChangesEvent::CommitOpened(sha) => (self.main_view).update(cx, |main_view, cx| {
-                main_view.open_page(&Source::Commit(sha.clone()), cx);
-            }),
+            ChangesEvent::CommitOpened(sha) => {
+                (self.main_view).update(cx, |main_view, cx| main_view.show_commit(sha.clone(), cx))
+            }
             ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
             ChangesEvent::DiscardAllPicked => self.discard_all(cx),
             ChangesEvent::UncommittedTaken => self.close_gone_files(cx),

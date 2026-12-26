@@ -50,6 +50,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.note_use(cx);
         Terminals::global(cx).update(cx, |terminals, cx| terminals.used(&terminal, cx));
         let view = match self.terminal_tab(&terminal, cx) {
             Some(view) => view,
