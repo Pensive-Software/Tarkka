@@ -30,7 +30,7 @@ Clippy enforces many of these, and its message says what to use instead. When on
 - **Components never see models.** They take props, and every state they can show can be set through those, so a mock needs no input to show it.
 - **A model calls its backend through `model::Backend`.** Backends block, so it runs them off the UI thread. It also reports each failure to the notices, so no caller can lose one. A control that shows the failure itself holds a claim on it, which stops the toast.
 - **Every backend of a trait passes the same contract,** the fake's included, in `model::fixtures::contract`. That's what lets a test trust the fake.
-- **Nothing in a repository the user hasn't trusted runs.** Its config, hooks and build scripts could be anyone's. Every `GitBackend` call on an existing repository takes its `Trust`, and the ones that could run its hooks fail unless it's trusted.
+- **Nothing in a repository the user hasn't trusted runs.** Its config, hooks and build scripts could be anyone's. Run Git in an existing repository through `Projects::call_git`, which checks that it's still the trusted one just before giving the call its `Trust`. Calls that could run its hooks fail unless it's trusted.
 - **Each crate declares the settings it reads,** and code reads and changes a setting through its declaration.
 
 ### How it looks
