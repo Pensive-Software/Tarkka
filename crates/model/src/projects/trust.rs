@@ -254,13 +254,20 @@ impl Projects {
         result
     }
 
-    /// How far the worktree at `worktree` is trusted: as far as the repository it belongs to. A
-    /// worktree of no known project isn't trusted, since its key hasn't been read, and nothing is
-    /// trusted before the list is known.
+    /// How far the worktree at `worktree` is trusted: as far as the repository it belongs to, as
+    /// last read.
     pub(super) fn trust(&self, worktree: &Path) -> Trust {
-        let Some(trusted) = &self.trusted else {
-            return Trust::Restricted;
-        };
+        match self.trusted_key(worktree) {
+            Some(_) => Trust::Trusted,
+            None => Trust::Restricted,
+        }
+    }
+
+    /// The trust key of the repository the worktree at `worktree` belongs to, if it's trusted. A
+    /// worktree of no known project isn't, since its key hasn't been read, and nothing is trusted
+    /// before the list is known.
+    fn trusted_key(&self, worktree: &Path) -> Option<&str> {
+        let trusted = self.trusted.as_ref()?;
         let repository = self
             .projects
             .iter()
@@ -268,15 +275,16 @@ impl Projects {
             .find(|repository| {
                 repository.root == worktree
                     || repository.worktrees.iter().any(|it| it.path == worktree)
-            });
-        match repository.is_some_and(|repository| trusted.contains(repository)) {
-            true => Trust::Trusted,
-            false => Trust::Restricted,
-        }
+            })
+            .filter(|repository| trusted.contains(repository))?;
+        repository.trust_key.as_deref()
     }
 
     /// Runs `work` with Git off the UI thread, for the worktree at `worktree` as far as it's
     /// trusted. A failure is reported as `failure` says and returned.
+    ///
+    /// Another repository may have taken the trusted one's place since it was last read, so
+    /// `work` is given [`Trust::Trusted`] only if the one there now keeps the same key.
     pub(super) fn call_git<T: Send + 'static>(
         &self,
         worktree: &Path,
@@ -284,9 +292,19 @@ impl Projects {
         work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
         cx: &mut App,
     ) -> Task<Result<T>> {
-        let (worktree, trust) = (worktree.to_path_buf(), self.trust(worktree));
-        self.git
-            .call(failure, move |git| work(git, &worktree, trust), cx)
+        let key = self.trusted_key(worktree).map(str::to_owned);
+        let worktree = worktree.to_path_buf();
+        self.git.call(
+            failure,
+            move |git| {
+                let trust = match key.is_some() && git.trust_key(&worktree) == key {
+                    true => Trust::Trusted,
+                    false => Trust::Restricted,
+                };
+                work(git, &worktree, trust)
+            },
+            cx,
+        )
     }
 }
 

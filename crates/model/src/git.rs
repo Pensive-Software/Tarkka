@@ -26,6 +26,9 @@ pub trait GitBackend: Send + Sync + Debug {
     /// keeps one already, and returns the key it keeps. Like the project id, keeping it runs
     /// nothing.
     fn make_trust_key(&self, path: &Path, trust: Trust) -> Result<String>;
+    /// The trust key the repository at `path` keeps now, if it can be read. It takes no [`Trust`],
+    /// since reading it runs nothing and is what decides that.
+    fn trust_key(&self, path: &Path) -> Option<String>;
 
     /// Reads the uncommitted changes and the branch's commits in the worktree at `worktree`, with
     /// each file's line counts but not its lines, then the base's commits from where the branch

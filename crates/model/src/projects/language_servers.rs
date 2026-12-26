@@ -316,15 +316,25 @@ impl Projects {
             .find(|provider| provider.id == key.1)
             .map_or_else(|| key.1.clone(), |provider| provider.label.clone());
         servers.started_with.insert(key.clone(), options.clone());
-        let (worktree, provider) = key.clone();
-        let started = servers.backend.wait(
-            format!("Couldn't start {label}"),
-            |backend| backend.start(&worktree, &provider, &options),
-            cx,
-        );
+        let backend = servers.backend.clone();
+        let title = format!("Couldn't start {label}");
+        // The server runs what's in the worktree now, so trust is checked again there too.
+        let checked = self.call_git(&key.0, title.clone(), |_, _, trust| Ok(trust), cx);
         let start = cx.spawn({
             let key = key.clone();
             async move |this, cx| {
+                if checked.await.ok() != Some(Trust::Trusted) {
+                    this.update(cx, |this, _| this.forget_starting(&key)).ok();
+                    return;
+                }
+                let (worktree, provider) = &key;
+                let started = cx.update(|cx| {
+                    backend.wait(
+                        title,
+                        |backend| backend.start(worktree, provider, &options),
+                        cx,
+                    )
+                });
                 let started = started.await;
                 this.update(cx, |this, cx| {
                     this.language_server_started(key, label, started, cx)
@@ -332,10 +342,25 @@ impl Projects {
                 .ok();
             }
         });
+        let Some(servers) = &mut self.language_servers else {
+            return;
+        };
         let waiting = vec![document.downgrade()];
         servers
             .sessions
             .insert(key, Slot::Starting { waiting, start });
+    }
+
+    /// Leaves the server at `key` as if it never started, so a document opened later tries again.
+    fn forget_starting(&mut self, key: &(PathBuf, String)) {
+        let Some(servers) = &mut self.language_servers else {
+            return;
+        };
+        servers.started_with.remove(key);
+        if let Some(Slot::Starting { start, .. }) = servers.sessions.remove(key) {
+            // This is `start` finishing, so it has nothing left to cancel.
+            start.detach();
+        }
     }
 
     fn language_server_started(

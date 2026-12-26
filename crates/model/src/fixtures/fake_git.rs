@@ -80,6 +80,8 @@ pub struct FakeGit {
     /// The trust each worktree's changes, and each file's versions by its path, were last read
     /// with.
     read_with: Mutex<HashMap<(PathBuf, Option<PathBuf>), Trust>>,
+    /// The reads and fetches made as trusted in a repository [`Self::replace`] put there.
+    wrongly_trusted: Mutex<Vec<&'static str>>,
     reached_remote: Mutex<Vec<RemoteCall>>,
     /// What each branch's base lacks of it, apart from its worktree's commits.
     lacked: Mutex<removal::Lacked>,
@@ -239,6 +241,7 @@ impl FakeGit {
             failing: Mutex::default(),
             refusing: Mutex::default(),
             read_with: Mutex::default(),
+            wrongly_trusted: Mutex::default(),
             reached_remote: Mutex::default(),
             lacked: Mutex::new(removal::sample_lacked()),
         }
@@ -300,6 +303,22 @@ impl FakeGit {
 
     fn reach_remote(&self, call: RemoteCall) {
         self.reached_remote.lock().expect("not poisoned").push(call);
+    }
+
+    /// Every read and fetch so far that ran as trusted in a repository [`Self::replace`] put in a
+    /// trusted one's place, where Git could have run what its config names.
+    pub fn wrongly_trusted(&self) -> Vec<&'static str> {
+        self.wrongly_trusted.lock().expect("not poisoned").clone()
+    }
+
+    fn note_trust(&self, call: &'static str, path: &Path, trust: Trust) -> Result<()> {
+        let root = self.sample(path)?.root;
+        let replaced = self.trust_keys.lock().expect("not poisoned").get(&root) == Some(&None);
+        if replaced && trust == Trust::Trusted {
+            let mut wrongly_trusted = self.wrongly_trusted.lock().expect("not poisoned");
+            wrongly_trusted.push(call);
+        }
+        Ok(())
     }
 
     /// The trust the changes in `worktree` were last read with, or the versions of `file`.
@@ -613,7 +632,8 @@ impl GitBackend for FakeGit {
     /// A checked-out branch compares with its upstream as its worktree's changes say, and each
     /// worktree counts the uncommitted files its changes list. A detached head's commits are on
     /// no branch.
-    fn repository(&self, path: &Path, _trust: Trust) -> Result<Repository> {
+    fn repository(&self, path: &Path, trust: Trust) -> Result<Repository> {
+        self.note_trust("repository", path, trust)?;
         let mut repository = self.sample(path)?;
         let states = self.worktrees.lock().expect("not poisoned");
         for worktree in &mut repository.worktrees {
@@ -653,6 +673,10 @@ impl GitBackend for FakeGit {
         Ok(key)
     }
 
+    fn trust_key(&self, path: &Path) -> Option<String> {
+        self.sample(path).ok()?.trust_key
+    }
+
     /// A named base the repository has a branch for only changes the base's name, since each
     /// sample has one history.
     fn changes(
@@ -663,6 +687,7 @@ impl GitBackend for FakeGit {
         base: Option<&str>,
     ) -> Result<Changes> {
         let repository = self.sample(worktree)?;
+        self.note_trust("changes", worktree, trust)?;
         self.note_read(worktree, None, trust);
         self.refuse(FailingRead::Changes, worktree, "status --porcelain=v2 -z")?;
         let mut changes = self.in_worktree(worktree, |state| Ok(state.changes(earlier)))?;
@@ -702,6 +727,7 @@ impl GitBackend for FakeGit {
         source: &Source,
         files: &[ChangedFile],
     ) -> Result<Vec<Result<FileVersions>>> {
+        self.note_trust("versions", worktree, trust)?;
         let read = files.iter();
         Ok(read
             .map(|file| self.file_versions(worktree, trust, source, file))
@@ -709,6 +735,7 @@ impl GitBackend for FakeGit {
     }
 
     fn conflict_sides(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<ConflictSides> {
+        self.note_trust("conflict_sides", worktree, trust)?;
         self.note_read(worktree, Some(path), trust);
         self.in_worktree(worktree, |state| {
             let left = state.conflicts.get(path);
@@ -746,7 +773,8 @@ impl GitBackend for FakeGit {
         self.in_worktree(worktree, |state| state.take_side(path, side))
     }
 
-    fn files(&self, worktree: &Path, _trust: Trust) -> Result<WorktreeFiles> {
+    fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
+        self.note_trust("files", worktree, trust)?;
         self.in_worktree(worktree, |state| {
             let mut files: Vec<_> = state.disk.keys().cloned().collect();
             files.sort_by(|a, b| git_order(a).cmp(git_order(b)));
@@ -841,6 +869,7 @@ impl GitBackend for FakeGit {
 
     /// The samples' remotes have nothing new.
     fn fetch(&self, worktree: &Path, trust: Trust, prompts: Prompts) -> Result<bool> {
+        self.note_trust("fetch", worktree, trust)?;
         trust.allow_write()?;
         self.reach_remote(RemoteCall::Fetch(prompts));
         self.refuse_write(RefusedWrite::Fetch, worktree)?;
@@ -1039,7 +1068,8 @@ impl GitBackend for FakeGit {
         self.delete_sample_branch(worktree, branch, base, loss)
     }
 
-    fn unmerged(&self, path: &Path, _trust: Trust, base: Option<&str>) -> Result<Unmerged> {
+    fn unmerged(&self, path: &Path, trust: Trust, base: Option<&str>) -> Result<Unmerged> {
+        self.note_trust("unmerged", path, trust)?;
         Ok(self.unmerged_in(&self.sample(path)?, base))
     }
 

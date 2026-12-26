@@ -130,6 +130,71 @@ async fn a_repository_replaced_while_open_stops_being_trusted(cx: &mut TestAppCo
     assert_eq!(read_with, Some(Trust::Restricted));
 }
 
+/// Coming back to a window reads everything again and fetches, all at once, and each runs in
+/// whatever order the seed gives.
+#[gpui::test(iterations = 20)]
+async fn nothing_runs_as_trusted_in_a_repository_replaced_while_away(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::default());
+    let (projects, _document) = open_sample(git.clone(), fixtures::trusted(), cx).await;
+    let read = projects.update(cx, |projects, cx| projects.read_unmerged(TARKKA, cx));
+    read.await.unwrap();
+    let root = Path::new(TARKKA_ROOT);
+
+    git.replace(root);
+    projects.update(cx, |projects, cx| {
+        projects.refresh(TARKKA, root.into(), cx);
+        projects.fetch_in_background(root, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(git.wrongly_trusted(), Vec::<&str>::new());
+    assert_eq!(git.read_with(root, None), Some(Trust::Restricted));
+    assert_eq!(git.reached_remote(), []);
+    projects.read_with(cx, |projects, _| {
+        assert_eq!(projects.trusts(TARKKA), Some(false))
+    });
+}
+
+#[gpui::test]
+async fn a_write_is_refused_in_a_repository_replaced_since_it_was_asked_for(
+    cx: &mut TestAppContext,
+) {
+    let git = Arc::new(FakeGit::default());
+    let (projects, _document) = open_sample(git.clone(), fixtures::trusted(), cx).await;
+    let root = Path::new(TARKKA_ROOT);
+    let commit = projects.update(cx, |projects, cx| {
+        projects.commit(root, "Meant for the other one".into(), cx)
+    });
+    git.replace(root);
+    let error = commit.await.unwrap_err();
+    assert!(error.to_string().contains("isn't trusted"), "{error}");
+}
+
+#[gpui::test]
+async fn no_server_starts_in_a_repository_replaced_since_it_was_read(cx: &mut TestAppContext) {
+    let git = Arc::new(FakeGit::default());
+    let projects = cx.new(|cx| {
+        let mut projects = Projects::new(git.clone());
+        projects.insert_trusted(fixtures::trusted());
+        projects.set_language_servers(Arc::new(FakeLanguageServers), cx);
+        projects
+    });
+    let open = projects.update(cx, |projects, cx| projects.open(TARKKA_ROOT.into(), cx));
+    open.await.unwrap();
+
+    git.replace(Path::new(TARKKA_ROOT));
+    let key = FileKey {
+        source: Source::Uncommitted,
+        path: LANGUAGE_SAMPLE.into(),
+    };
+    let open = projects.update(cx, |projects, cx| {
+        projects.open_document(TARKKA_ROOT.into(), key, cx)
+    });
+    let opened = open.await;
+    cx.run_until_parked();
+    assert_eq!(server(opened.document().unwrap(), cx), None);
+}
+
 #[gpui::test]
 async fn a_key_that_cant_be_kept_leaves_the_repository_restricted(cx: &mut TestAppContext) {
     let git = Arc::new(FakeGit::default());

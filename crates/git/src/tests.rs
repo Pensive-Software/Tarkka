@@ -1910,6 +1910,30 @@ fn a_restricted_repository_runs_no_fsmonitor() {
 }
 
 #[test]
+fn another_repository_in_a_linked_worktrees_place_runs_nothing() {
+    let repo = Repo::new();
+    repo.commit(1_000_000_000);
+    let (cli, root) = (GitCli::from_env(), repo.path());
+    cli.make_trust_key(&root, Trust::Trusted).unwrap();
+    let linked = repo.dir.path().join("linked");
+    let linked = linked.to_str().unwrap();
+    repo.run(&["worktree", "add", "-q", "-b", "side", linked]);
+    repo.run(&["config", "core.fsmonitor", "echo ran > ../own; false"]);
+
+    fs::remove_dir_all(linked).unwrap();
+    repo.run(&["init", "-q", linked]);
+    let planted = "echo ran > ../planted; false";
+    repo.run(&["-C", linked, "config", "core.fsmonitor", planted]);
+    let read = cli.repository(&root, Trust::Trusted).unwrap();
+    assert_eq!(read.worktrees.len(), 2, "Git still lists the folder");
+    assert!(
+        repo.ran("own"),
+        "the trusted worktree runs what it's set up to"
+    );
+    assert!(!repo.ran("planted"));
+}
+
+#[test]
 fn a_restricted_repository_runs_no_filter() {
     let repo = Repo::new();
     repo.write(".gitattributes", "* filter=planted\n");
