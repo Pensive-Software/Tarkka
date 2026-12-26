@@ -12,7 +12,7 @@ use model::{Conflict, ConflictSide, Rope, conflicts, stray_markers};
 
 use self::whole_file::WholeFile;
 use super::{
-    Editor, Mode,
+    Editor,
     given::{Answers, Given, Settled, accepted_side, other},
     pane_render::ACCEPTS_ONE,
     pane_view::Landing,
@@ -31,7 +31,7 @@ pub enum ConflictStep {
     Previous,
 }
 
-/// A step ran out of conflicts in the file, so the view can go on to another file.
+/// A step ran out of conflicts in the file, so the conflict screen can go on to another file.
 pub struct ConflictsPassed(pub ConflictStep);
 
 impl EventEmitter<ConflictsPassed> for Editor {}
@@ -497,12 +497,10 @@ impl Editor {
         }
     }
 
-    /// They show as their sides in the three panes whatever the mode, and inline outside Plain
-    /// mode.
+    /// They show as their sides whatever the mode, wherever they can be edited.
     pub(super) fn find_conflicts(&mut self, cx: &App) {
         let whole = self.conflicts.whole().is_some();
-        let inline = self.mode != Mode::Plain && (self.editable(cx) || whole);
-        let shown = match self.wants_panes(cx) || inline {
+        let shown = match self.editable(cx) || whole {
             true if self.on_conflict_screen => Shown::TypedIn,
             true => Shown::Sides,
             false => Shown::Text,
@@ -528,9 +526,7 @@ impl Editor {
         let deleted = self.panes.deleted_side(cx);
         let kept =
             deleted.and_then(|deleted| Some((deleted, self.panes.file_text(other(deleted), cx)?)));
-        self.conflicts.whole = kept
-            .filter(|_| self.on_conflict_screen)
-            .map(|(deleted, kept)| WholeFile::new(deleted, kept));
+        self.conflicts.whole = kept.map(|(deleted, kept)| WholeFile::new(deleted, kept));
         self.follow_settled_file(cx);
     }
 
@@ -574,7 +570,7 @@ impl Editor {
     }
 
     /// Once every conflict is settled, goes to a marker left behind. With none that way in the
-    /// file, says so with [`ConflictsPassed`].
+    /// file, goes round, or on the conflict screen says so with [`ConflictsPassed`].
     pub fn step_conflict(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
         let Some(text) = self.text(cx) else {
             return;
@@ -594,17 +590,12 @@ impl Editor {
         };
         match to {
             Some(stop) => self.enter_stop(stop, cx),
-            None => cx.emit(ConflictsPassed(step)),
+            None if self.on_conflict_screen => cx.emit(ConflictsPassed(step)),
+            None => {
+                let last = stops.len().saturating_sub(1);
+                self.enter_stop(if step == ConflictStep::Next { 0 } else { last }, cx)
+            }
         }
-    }
-
-    /// Goes to the first stop, or the last when stepping back, as when arriving from another file.
-    pub fn enter_conflicts(&mut self, step: ConflictStep, cx: &mut Context<Self>) {
-        let stop = match step {
-            ConflictStep::Next => 0,
-            ConflictStep::Previous => self.conflicts.stops().len().saturating_sub(1),
-        };
-        self.enter_stop(stop, cx);
     }
 
     /// Keeps a conflict's top in view.
@@ -651,16 +642,14 @@ impl Editor {
     }
 
     /// Whether `line` of the text doesn't show as a line the cursor can sit on: every line of a
-    /// conflict in the three panes, where the sides show them, and outside Plain mode a marker
-    /// line, which a label stands in for. An empty result's line to type on does show, in place of
+    /// conflict in the three panes, where the sides show them, and otherwise a marker line, which
+    /// a label stands in for. An empty result's line to type on does show, in place of
     /// the first of the conflict's.
     pub(super) fn hides(&self, line: usize, cx: &App) -> bool {
         if self.wants_panes(cx) {
             self.conflicts.holds(line) && self.conflicts.blank_on(line).is_none()
         } else {
-            self.mode != Mode::Plain
-                && self.conflicts.is_marker(line)
-                && self.conflicts.blank_on(line).is_none()
+            self.conflicts.is_marker(line) && self.conflicts.blank_on(line).is_none()
         }
     }
 

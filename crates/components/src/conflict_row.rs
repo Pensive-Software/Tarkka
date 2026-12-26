@@ -45,6 +45,7 @@ impl RenderOnce for SideName {
         let theme = cx.theme();
         let colors = &theme.colors;
         div()
+            .debug_selector(|| format!("side-name:{} {}", self.side, self.name))
             .flex()
             .flex_none()
             .items_center()

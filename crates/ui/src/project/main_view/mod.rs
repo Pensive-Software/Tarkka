@@ -3,7 +3,6 @@
 
 pub(super) mod close_unsaved;
 mod conflicts;
-mod deleted_side;
 mod half;
 mod half_view;
 #[cfg(feature = "mocks")]
@@ -16,9 +15,11 @@ mod tab_menu;
 pub(super) mod tabs;
 mod terminals;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use components::ConfirmState;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Subscription, Window, div,
     prelude::*,
@@ -39,12 +40,12 @@ use super::{
     tab_options::{TABS, TabsMode},
 };
 use crate::{
-    editor::{ConflictsPassed, Editor, Mode, OpenDefinition, Place},
+    editor::{Editor, Mode, OpenDefinition, Place},
     popover::Popover,
 };
 
 pub(crate) enum MainViewEvent {
-    /// A file was picked in a panel, by its tab, at a definition, or by a step between conflicts.
+    /// A file was picked in a panel, by its tab, or at a definition.
     Picked(FileKey),
     /// Follows the half used last. The file may be one that's read on a page.
     SelectionChanged(Option<FileKey>),
@@ -52,6 +53,8 @@ pub(crate) enum MainViewEvent {
     ModePicked(Mode),
     /// Unstages the file once it's fully staged.
     ToggleStaged(PathBuf),
+    /// Goes to the conflict screen, at the file.
+    ResolvePicked(PathBuf),
 }
 
 pub(crate) struct MainView {
@@ -196,17 +199,13 @@ impl MainView {
     }
 
     /// Redraws as the editor changes, for whether its file has unsaved edits.
-    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
+    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 2] {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
             this.use_half_of(&editor);
             this.select(key.clone(), cx)
         });
-        let conflicts = cx.subscribe(editor, |this, editor, ConflictsPassed(step), cx| {
-            this.use_half_of(&editor);
-            this.leave_conflicts(*step, cx)
-        });
-        [editing, definition, conflicts]
+        [editing, definition]
     }
 
     /// Returns the editor of the half used last.
@@ -223,6 +222,18 @@ impl MainView {
         self.shown_file(cx)
             .filter(|key| key.source == Source::Uncommitted)
             .map(|key| key.path)
+    }
+
+    pub(in crate::project) fn select_uncommitted_path(
+        &mut self,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) {
+        let key = FileKey {
+            source: Source::Uncommitted,
+            path: path.to_path_buf(),
+        };
+        self.select(key, cx);
     }
 
     /// Shows the file in its tab if it has one, or in a new tab at the end of the half used last.
@@ -256,12 +267,6 @@ impl MainView {
             }
         }
         cx.emit(MainViewEvent::Picked(key.clone()));
-        self.half
-            .entering_conflicts
-            .take_if(|(entering, _)| *entering != key);
-        self.half.resolving = None;
-        self.half.leaving_markers = None;
-        self.half.delete_file = ConfirmState::Idle;
         self.show_selected(cx);
         cx.notify();
     }
@@ -426,25 +431,13 @@ impl MainView {
         let document = self.selected_opened().and_then(Load::document).cloned();
         let selected = self.selected().and_then(|key| self.worktree.file(key, cx));
         let conflicted = selected.is_some_and(|file| file.is_conflicted());
-        let arrived = document.is_some()
-            && self.half.entering_conflicts.as_ref().map(|(key, _)| key) == self.selected();
-        let entering = arrived
-            .then(|| self.half.entering_conflicts.take())
-            .flatten();
-        let shown = document.is_some();
-        let branch = self.worktree.branch(cx);
-        let in_progress = self.worktree.changes(cx).in_progress.clone();
-        let places = in_progress.map(|in_progress| in_progress.sides(branch.as_ref()));
+        let places = self.worktree.side_places(cx);
         let place = self.trade_places(document.as_ref(), cx);
         self.half.editor.update(cx, |editor, cx| {
             editor.set_side_places(places, cx);
             editor.set_document_at(document, place, cx);
             editor.set_conflicted(conflicted, cx);
-            if let Some((_, step)) = entering {
-                editor.enter_conflicts(step, cx);
-            }
         });
-        self.read_conflict_sides(conflicted && shown, cx);
     }
 
     /// Keeps where the editor is in the file it shows in that file's tab, for showing `document`

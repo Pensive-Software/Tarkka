@@ -25,30 +25,6 @@ use super::{
     side_lines::SIDES,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ConflictLayout {
-    /// Ours, the result and theirs side by side, when the editor is wide enough.
-    Panes,
-    /// Each conflict's sides one above the other in the file.
-    Inline,
-}
-
-pub(crate) static CONFLICT_LAYOUT: Setting<ConflictLayout> = Setting {
-    key: "editor.conflict_layout",
-    name: "Conflicts",
-    description: "Panes shows our side, the result and their side next to each other when the \
-                  editor is wide enough. Inline shows each conflict's sides one above the other \
-                  in the file",
-    default: ConflictLayout::Panes,
-    control: Control::Segmented(&|_, _| {
-        vec![
-            Choice::new(ConflictLayout::Panes, "Panes"),
-            Choice::new(ConflictLayout::Inline, "Inline"),
-        ]
-    }),
-};
-
 /// How the three panes show a result that nothing has gone into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,7 +60,7 @@ pub(crate) static ACCEPTS_ONE: Setting<bool> = Setting {
 };
 
 pub(crate) fn declare_settings(cx: &mut App) {
-    let settings: [&'static dyn AnySetting; 3] = [&CONFLICT_LAYOUT, &EMPTY_RESULT, &ACCEPTS_ONE];
+    let settings: [&'static dyn AnySetting; 2] = [&EMPTY_RESULT, &ACCEPTS_ONE];
     Settings::declare(Page::new(&CATEGORY, "Conflicts"), settings, cx);
 }
 
@@ -136,37 +112,23 @@ impl Editor {
         }
     }
 
-    /// The panes can't show until this is true.
-    pub fn has_conflict_sides(&self) -> bool {
-        self.panes.has_sides()
-    }
-
     pub fn shows_panes(&self) -> bool {
         self.panes.shows()
     }
 
-    /// Shows the three panes whatever the layout setting says, and keeps the answers there to take
-    /// back once the file is settled. `room` stays under the last line, for what's over it.
+    /// Shows the three panes with buttons to answer each side, and keeps the answers to take back
+    /// once the file is settled. `room` stays under the last line, for what's over it.
     pub fn on_conflict_screen(mut self, room: Dp) -> Self {
         self.on_conflict_screen = true;
         self.room_below = room;
         self
     }
 
-    /// Call it after the layout setting changed.
-    pub fn conflict_layout_changed(&mut self, cx: &mut Context<Self>) {
-        self.update_rows(cx);
-        self.reveal_cursor(cx);
-    }
-
-    /// The conflict screen shows them without conflicts and whatever the setting, since every file
-    /// there had one.
+    /// The conflict screen shows them without conflicts too, since every file there had one.
     pub(super) fn wants_panes(&self, cx: &App) -> bool {
-        (self.on_conflict_screen || self.conflicts.has_any())
+        self.on_conflict_screen
             && (self.editable(cx) || self.conflicts.whole().is_some())
             && self.panes.can_show()
-            && (self.on_conflict_screen
-                || CONFLICT_LAYOUT.get_in(self.scope, cx) == ConflictLayout::Panes)
     }
 
     pub(super) fn pane_rows(&mut self, cx: &App) -> Option<Vec<Row>> {
@@ -216,16 +178,14 @@ impl Editor {
     }
 
     pub(super) fn render_pane_heads(&self, window: &Window, cx: &App) -> Option<PaneHeads> {
-        let [ours, theirs] = self.panes.names()?;
+        if !self.shows_panes() {
+            return None;
+        }
+        let [ours, theirs] = self.panes.names();
         let file = self.document.as_ref()?.read(cx).path().file_name()?;
         let heads = PaneHeads::new(ours, file.to_string_lossy().into_owned(), theirs);
-        Some(match self.on_conflict_screen {
-            true => {
-                let typing = self.focus_handle.is_focused(window);
-                heads.note("esc-stops-typing", "Esc stops typing", typing)
-            }
-            false => heads,
-        })
+        let typing = self.focus_handle.is_focused(window);
+        Some(heads.note("esc-stops-typing", "Esc stops typing", typing))
     }
 
     /// Returns `center` as it is when the panes don't show.

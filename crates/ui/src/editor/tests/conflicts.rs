@@ -16,14 +16,14 @@ fn conflict_count(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> usize 
 }
 
 #[gpui::test]
-async fn only_a_conflicted_file_shows_its_conflicts_as_sides(cx: &mut TestAppContext) {
+async fn only_a_conflicted_file_shows_its_conflicts_as_sides_in_any_mode(cx: &mut TestAppContext) {
     let source = Source::Uncommitted;
     let (editor, _, cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
     assert_eq!(side_labels(&editor, cx), 0);
     editor.update(cx, |editor, cx| editor.set_conflicted(true, cx));
     assert_eq!(side_labels(&editor, cx), 4);
     editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
-    assert_eq!(side_labels(&editor, cx), 0);
+    assert_eq!(side_labels(&editor, cx), 4);
 }
 
 #[gpui::test]

@@ -8,10 +8,7 @@ use gpui::{App, AppContext as _, Context, Entity, Subscription, Task, Window};
 use model::{ConflictDocuments, Document, DocumentEvent};
 use theme::WindowTheme;
 
-use super::{
-    BAR_ROOM, ConflictScreen,
-    file::{Left, places},
-};
+use super::{BAR_ROOM, ConflictScreen, file::Left};
 use crate::{
     editor::{ConflictAnswered, ConflictsPassed, ConflictsSettled, Editor},
     project::shown_worktree::ShownWorktree,
@@ -66,7 +63,7 @@ impl TextFile {
                 }
             }),
         ];
-        let places = places(worktree, cx);
+        let places = worktree.side_places(cx);
         editor.update(cx, |editor, cx| {
             editor.set_side_places(places, cx);
             editor.set_document(Some(document.clone()), cx);

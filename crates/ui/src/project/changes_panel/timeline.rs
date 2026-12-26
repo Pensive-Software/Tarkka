@@ -104,7 +104,7 @@ impl ChangesPanel {
         self.set_all_staged(!all, cx);
     }
 
-    /// Conflicted files that still have markers aren't staged, and the ring says which.
+    /// Conflicted files aren't staged, and the ring says which.
     pub fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
         let trusted = self
             .worktree
@@ -113,18 +113,12 @@ impl ChangesPanel {
             return;
         }
         let worktree = self.worktree.path.clone();
-        let left = self.worktree.projects.update(cx, |projects, cx| {
+        let conflicted = self.worktree.projects.update(cx, |projects, cx| {
             projects.set_all_staged(&worktree, staged, cx)
         });
-        cx.spawn(async move |this, cx| {
-            if let Some(skipped) = skipped_conflicted(&left.await) {
-                this.update(cx, |this, cx| {
-                    this.show_notice(Control::StageAll, skipped, cx)
-                })
-                .ok();
-            }
-        })
-        .detach();
+        if let Some(skipped) = skipped_conflicted(&conflicted) {
+            self.show_notice(Control::StageAll, skipped, cx);
+        }
     }
 
     pub(super) fn update_timeline(&mut self, changes: &Arc<Changes>, window: &Window, cx: &App) {

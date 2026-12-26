@@ -185,7 +185,7 @@ fn a_conflict_shows_as_its_sides_between_labels() {
 }
 
 #[test]
-fn a_conflict_never_folds_and_plain_shows_its_markers() {
+fn a_conflict_never_folds_and_shows_its_sides_in_plain_too() {
     let (_, conflicts) = conflicted();
     let unchanged = LineDiff::default();
     let rows_in = |mode| rows(&unchanged, 60, mode, &[], None, &conflicts);
@@ -193,11 +193,7 @@ fn a_conflict_never_folds_and_plain_shows_its_markers() {
         folds(&rows_in(Mode::Changes)),
         [(0..40, false, true), (46..60, false, false)]
     );
-    assert!(
-        rows_in(Mode::Plain)
-            .iter()
-            .all(|row| matches!(row, Row::Line { .. }))
-    );
+    assert_eq!(rows_in(Mode::Plain), rows_in(Mode::File));
 }
 
 /// The rows for `merged` after its only conflict's sides get `answers`: a side's line as `o` or

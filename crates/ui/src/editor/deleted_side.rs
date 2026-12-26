@@ -5,11 +5,11 @@ use gpui::{AnyElement, App, SharedString, div, prelude::*};
 use model::ConflictSide;
 use theme::{ActiveTheme, Typeset};
 
-use super::{Editor, given::other};
+use super::Editor;
 
 impl Editor {
     /// `None` until the sides are read, or when neither deleted the file.
-    pub fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
+    pub(super) fn deleted_side(&self, cx: &App) -> Option<ConflictSide> {
         self.conflicts
             .conflicted()
             .then(|| self.panes.deleted_side(cx))
@@ -18,25 +18,13 @@ impl Editor {
 
     /// Such as "Deleted on master". Names the branch, a commit's short SHA, or the side itself when
     /// Git isn't partway through anything.
-    pub fn deleted_on(&self, side: ConflictSide) -> SharedString {
+    fn deleted_on(&self, side: ConflictSide) -> SharedString {
         let name = match side {
             ConflictSide::Ours => "ours",
             _ => "theirs",
         };
         let place = self.panes.place(side).map_or(name, |place| place.as_ref());
         format!("Deleted on {place}").into()
-    }
-
-    /// True with edits that aren't saved, or with a file on disk other than the side that kept it.
-    pub fn deleting_loses_work(&self, cx: &App) -> bool {
-        let Some(document) = self.document.as_ref().map(|document| document.read(cx)) else {
-            return false;
-        };
-        let Some(deleted) = self.deleted_side(cx) else {
-            return false;
-        };
-        let kept = self.panes.file_text(other(deleted), cx);
-        document.is_dirty() || kept != Some(document.text())
     }
 
     /// Shows inline in place of the deleted side's lines.

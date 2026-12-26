@@ -18,10 +18,9 @@ pub enum Key {
     Dismiss,
     Up,
     Down,
-    Left,
+    #[cfg(feature = "mocks")]
     Right,
     Backspace,
-    Delete,
     NextTab,
     /// In a form, the next field.
     NextField,
@@ -79,10 +78,9 @@ impl Key {
             Key::Dismiss => "escape",
             Key::Up => "up",
             Key::Down => "down",
-            Key::Left => "left",
+            #[cfg(feature = "mocks")]
             Key::Right => "right",
             Key::Backspace => "backspace",
-            Key::Delete => "delete",
             Key::NextTab => "tab",
             Key::NextField => "tab",
             Key::PreviousField => "shift-tab",

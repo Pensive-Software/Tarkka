@@ -6,7 +6,6 @@ mod changes;
 mod committing;
 mod conflict_screen;
 mod conflicts;
-mod deleted_side;
 mod discarding;
 mod driver;
 mod files_panel;

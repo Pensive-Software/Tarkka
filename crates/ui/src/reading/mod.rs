@@ -140,8 +140,10 @@ pub(crate) struct SendComments(pub Vec<CommentId>);
 pub(crate) enum ReadingEvent {
     /// Unstages the file once it's fully staged.
     ToggleStaged(PathBuf),
-    /// Opens the file on its own, to edit it or to resolve its conflicts.
+    /// Opens the file on its own, to edit it.
     Open(PathBuf),
+    /// Goes to the conflict screen, at the file.
+    ResolvePicked(PathBuf),
     /// Some or all of the files failed. Answer it with [`ReadingView::read`].
     ReadAgain,
     /// Another file is the one being read.

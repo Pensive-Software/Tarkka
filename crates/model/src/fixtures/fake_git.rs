@@ -131,48 +131,6 @@ impl Default for FakeGit {
 }
 
 impl FakeGit {
-    /// Leaves the merge in `root` stopped on [`super::DELETED_ON_THEIRS`], which HEAD changed and
-    /// the branch merged in deleted, and on [`super::DELETED_ON_OURS`], the other way round. Git
-    /// keeps the side that has the file on disk.
-    pub fn delete_on_each_side(&self, root: &Path) {
-        let text =
-            |lines: &[&str]| Version::Text(lines.iter().map(|it| format!("{it}\n")).collect());
-        let ours = text(&[
-            "//! Scale factors for high-density displays.",
-            "",
-            "pub fn hidpi_scale(window: &Window, settings: &Settings) -> f32 {",
-            "    window.scale_factor().max(settings.min_scale)",
-            "}",
-        ]);
-        let theirs = text(&[
-            "//! Shaped glyphs, kept for each font size.",
-            "",
-            "pub struct FontCache {",
-            "    sizes: Vec<f32>,",
-            "    max_entries: usize,",
-            "}",
-        ]);
-        let unmerged = |kept: &Version, theirs| ConflictStages {
-            base: kept.clone(),
-            theirs,
-            on_disk: kept.clone(),
-        };
-        self.in_worktree(root, |state| {
-            let deleted_on_theirs = PathBuf::from(super::DELETED_ON_THEIRS);
-            for tree in [&mut state.head, &mut state.index, &mut state.disk] {
-                tree.insert(deleted_on_theirs.clone(), ours.clone());
-            }
-            let left = unmerged(&ours, Version::Missing);
-            state.conflicts.insert(deleted_on_theirs, left);
-            let deleted_on_ours = PathBuf::from(super::DELETED_ON_OURS);
-            state.disk.insert(deleted_on_ours.clone(), theirs.clone());
-            let left = unmerged(&theirs, theirs.clone());
-            state.conflicts.insert(deleted_on_ours, left);
-            Ok(())
-        })
-        .expect("a sample repository");
-    }
-
     /// Adds `more` to what merging [`super::WORK_SETUP`] brings into the worktree at
     /// `root`.
     pub fn bring_in(&self, root: &Path, more: Vec<super::Incoming>) {

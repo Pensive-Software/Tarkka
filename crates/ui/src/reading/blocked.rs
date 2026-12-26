@@ -45,7 +45,7 @@ impl ReadingView {
             NoLines::Conflicts(_) => {
                 let button = button("Resolve")
                     .on_click(view_callback(cx, move |_: &mut Self, _, cx| {
-                        cx.emit(ReadingEvent::Open(path.clone()))
+                        cx.emit(ReadingEvent::ResolvePicked(path.clone()))
                     }));
                 (Tone::Warning, button)
             }

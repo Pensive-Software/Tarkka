@@ -9,12 +9,7 @@ use gpui::{AnyElement, Context, Div, ElementId, SharedString, Window, div, prelu
 use model::ConflictSide;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
-use super::{
-    BAR_ROOM, ConflictScreen,
-    binary_file::BinaryFile,
-    file::{ConflictFile, places},
-    files_list,
-};
+use super::{BAR_ROOM, ConflictScreen, binary_file::BinaryFile, file::ConflictFile, files_list};
 use crate::{editor::side_buttons, view_callback_with};
 
 /// A file with less room than this has its sides one over the other. Pictures need less than the
@@ -31,7 +26,7 @@ impl ConflictScreen {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let names = places(&self.worktree, cx).unwrap_or_default();
+        let names = self.worktree.side_places(cx).unwrap_or_default();
         let room = window.viewport_size().width - files_list::WIDTH.to_pixels(window.rem_size());
         let shown = match room < NARROW.to_pixels(window.rem_size()) {
             true => self.stacked(file, binary, names, cx),

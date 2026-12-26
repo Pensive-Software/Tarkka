@@ -112,6 +112,9 @@ impl MainView {
                 };
                 self.select(key, cx);
             }
+            ReadingEvent::ResolvePicked(path) => {
+                cx.emit(MainViewEvent::ResolvePicked(path.clone()));
+            }
             ReadingEvent::ReadAgain => self.read_page(source, page, cx),
             ReadingEvent::Moved => self.report_selection(cx),
             ReadingEvent::Shown(document) => self.worktree.projects.update(cx, |projects, cx| {

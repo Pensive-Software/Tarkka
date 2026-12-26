@@ -113,8 +113,8 @@ impl Row {
 }
 
 /// In Changes mode, lines in `revealed` and the cursor's line stay unfolded too. The diff may lag
-/// the text, so its ranges are clamped to it. Outside Plain mode, each of the `conflicts` shows as
-/// its sides, which never fold.
+/// the text, so its ranges are clamped to it. In any mode, each of the `conflicts` shows as its
+/// sides, which never fold.
 pub(crate) fn rows(
     diff: &LineDiff,
     line_count: usize,
@@ -129,7 +129,7 @@ pub(crate) fn rows(
         pair: None,
     };
     if mode == Mode::Plain {
-        return (0..line_count).map(unchanged).collect();
+        return frame_conflicts((0..line_count).map(unchanged).collect(), conflicts);
     }
     let unfolded: Vec<_> = revealed
         .iter()

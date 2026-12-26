@@ -58,6 +58,14 @@ impl ShownWorktree {
         state.changes().cloned().unwrap_or_default()
     }
 
+    /// Where ours and theirs come from, as [`InProgress::sides`] says. `None` while Git isn't
+    /// partway through anything.
+    pub fn side_places(&self, cx: &App) -> Option<[SharedString; 2]> {
+        let changes = self.changes(cx);
+        let in_progress = changes.in_progress.as_ref()?;
+        Some(in_progress.sides(self.branch(cx).as_ref()))
+    }
+
     /// Whether Git is at work here that `control` starts, from any window. It lasts until the
     /// changes are read again.
     pub fn is_running(&self, control: Control, cx: &App) -> bool {

@@ -1,7 +1,7 @@
 //! What mocks do to the main view, as if a person had.
 
 use gpui::{Context, Focusable, Pixels, Point, Task, Window};
-use model::{FileChange, Load, Opened, Source, conflicts};
+use model::{FileChange, Load, Opened, Source};
 
 use super::{MainView, close_unsaved::UnsavedClose, split::Side, tabs::Tab};
 use crate::{popover::PopoverHost, reading::ReadingView};
@@ -111,41 +111,6 @@ impl MainView {
             .collect();
         self.open_popover(UnsavedClose { tabs }, window, cx);
         true
-    }
-
-    pub fn settle_when_open(&mut self, mark: bool, cx: &mut Context<Self>) {
-        let mut settled = false;
-        cx.observe(&self.half.editor, move |this, editor, cx| {
-            if !settled && editor.read(cx).conflict_count() > 0 {
-                settled = true;
-                editor.update(cx, |editor, cx| editor.settle_conflicts(cx));
-                if mark {
-                    this.resolve(false, cx);
-                }
-            }
-        })
-        .detach();
-    }
-
-    pub fn leave_marker_when_open(&mut self, cx: &mut Context<Self>) {
-        let mut left = false;
-        cx.observe(&self.half.editor, move |this, editor, cx| {
-            let Some(document) = editor.read(cx).document().cloned() else {
-                return;
-            };
-            let first = conflicts(document.read(cx).text()).into_iter().next();
-            let Some(conflict) = first.filter(|_| !left) else {
-                return;
-            };
-            left = true;
-            document.update(cx, |document, cx| {
-                let start = document.text().line_to_byte(conflict.lines().start);
-                let marker = document.text().line_to_byte(conflict.end());
-                document.edit(start..marker, "    metrics.row_height\n", cx);
-            });
-            this.half.leaving_markers = Some(1);
-        })
-        .detach();
     }
 
     pub(in crate::project) fn show_split_zone(&mut self, side: Side) {

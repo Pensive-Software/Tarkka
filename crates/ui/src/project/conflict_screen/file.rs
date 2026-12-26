@@ -192,9 +192,3 @@ impl ConflictFile {
         };
     }
 }
-
-/// Where ours comes from, then theirs.
-pub(super) fn places(worktree: &ShownWorktree, cx: &App) -> Option<[SharedString; 2]> {
-    let in_progress = worktree.changes(cx).in_progress.clone()?;
-    Some(in_progress.sides(worktree.branch(cx).as_ref()))
-}

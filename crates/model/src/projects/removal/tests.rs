@@ -102,8 +102,7 @@ async fn staging_left_to_write_when_its_worktree_is_deleted_ends_with_it(cx: &mu
     let removed = remove(&projects, SEARCH, Loss::Accept, cx);
     projects.update(cx, |projects, cx| {
         for staged in [true, false].repeat(6) {
-            let stage = projects.set_staged(Path::new(SEARCH), &file, staged, cx);
-            stage.detach();
+            projects.set_staged(Path::new(SEARCH), &file, staged, cx);
         }
     });
     removed.await.unwrap();

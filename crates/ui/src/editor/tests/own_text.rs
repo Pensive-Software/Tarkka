@@ -16,8 +16,6 @@ async fn on_empty_result(
     let (editor, cx) = three_panes_editor(cx).await;
     let start = text(&editor, cx).find("<<<<<<<").unwrap();
     editor.update_in(cx, |editor, window, cx| {
-        editor.on_conflict_screen = true;
-        editor.update_rows(cx);
         editor.move_cursor(start, false, window, cx);
     });
     cx.run_until_parked();

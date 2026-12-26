@@ -48,19 +48,13 @@ use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
 use theme::{Dp, dp};
 
-pub use conflicts::{
-    ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled, NextConflict,
-    PreviousConflict,
-};
+pub use conflicts::{ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled};
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};
 pub(crate) use display_line::local_range;
 pub(crate) use keys::bind_keys;
 use line::Layouts;
-pub use pane_render::ConflictLayout;
-pub(crate) use pane_render::{
-    CONFLICT_LAYOUT, declare_settings as declare_conflict_settings, side_buttons,
-};
+pub(crate) use pane_render::{declare_settings as declare_conflict_settings, side_buttons};
 use pane_view::PaneView;
 pub use rows::Mode;
 pub(crate) use rows::{Row, STEP, rows};

@@ -20,6 +20,10 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
     let sliding =
         |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.panes.sliding());
     let landing = |rows| Landing { conflict: 0, rows };
+    let closing = Landing {
+        conflict: 1,
+        rows: 0..0,
+    };
     assert_eq!(sliding(cx), None);
 
     // The first answer leaves the file as it is, and its lines land in the band.
@@ -41,11 +45,11 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
         settled.lines().nth(2),
         Some("    window.scale_factor() * settings.ui_scale")
     );
-    // A dismissed side has nothing to cross.
+    // A dismissed side has no lines to cross, but the result closes over its empty line.
     editor.update(cx, |editor, cx| {
         editor.answer(1, ConflictSide::Ours, Some(Answer::Dismissed), cx);
     });
-    assert_eq!(sliding(cx), Some((ConflictSide::Ours, landing(1..2))));
+    assert_eq!(sliding(cx), Some((ConflictSide::Ours, closing.clone())));
     // An edit drops a slide under way.
     cx.simulate_input("x");
     assert_eq!(sliding(cx), None);
@@ -59,10 +63,6 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
     theirs(Some(Answer::Accepted), cx);
     assert!(sliding(cx).is_some());
     theirs(None, cx);
-    let closing = Landing {
-        conflict: 1,
-        rows: 0..0,
-    };
     assert_eq!(sliding(cx), Some((ConflictSide::Theirs, closing)));
 }
 
@@ -189,7 +189,7 @@ async fn a_stash_goes_by_the_place_its_side_was_given_or_else_by_gits_name(
     cx.run_until_parked();
     let theirs = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
-            let [_, theirs] = editor.panes.names().unwrap();
+            let [_, theirs] = editor.panes.names();
             theirs
         })
     };

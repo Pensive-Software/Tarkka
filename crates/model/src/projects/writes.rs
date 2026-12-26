@@ -8,12 +8,12 @@ use std::{
 
 use anyhow::Result;
 use futures::{FutureExt as _, channel::oneshot, future::Shared};
-use gpui::{AppContext as _, Context, SharedString, Task};
+use gpui::{Context, SharedString, Task};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
     Changes, Checkout, ConflictSide, Failure, FileChange, GitBackend, Load, Merged, Notice, Origin,
-    Prompts, Reconcile, Rope, Severity, Version, conflict::has_markers,
+    Prompts, Reconcile, Severity, Version,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -39,107 +39,51 @@ impl Projects {
     /// at once. Then Git's index is written, after any write before it, and the changes are read
     /// again, so they end up as Git has them even when the write fails.
     ///
-    /// Staging is how Git records a conflict as settled, so a conflicted file is read first, and
-    /// one that still has markers on disk is left alone. Returns the path of each file left alone.
-    /// Only [`Self::mark_resolved`] stages one as it is.
+    /// Staging is how Git records a conflict as settled, so a file that
+    /// [stages by settling](Changes::stages_by_settling) is the caller's to leave out.
     pub fn set_staged(
         &mut self,
         worktree: &Path,
         path: &Path,
         staged: bool,
         cx: &mut Context<Self>,
-    ) -> Task<Vec<PathBuf>> {
-        self.stage_settled(worktree, vec![path.to_path_buf()], staged, cx)
+    ) {
+        self.write_staging(worktree, &[path.to_path_buf()], staged, cx);
     }
 
     /// [`Self::set_staged`] for every uncommitted file but the ones that
-    /// [stage by settling](Changes::stages_by_settling), one by one. Returns those still conflicted
-    /// with the ones left alone. Unstaging leaves out what the merge or the rebase brought in too,
+    /// [stage by settling](Changes::stages_by_settling), one by one. Returns those still
+    /// conflicted when staging. Unstaging leaves out what the merge or the rebase brought in too,
     /// which its commit needs.
     pub fn set_all_staged(
         &mut self,
         worktree: &Path,
         staged: bool,
         cx: &mut Context<Self>,
-    ) -> Task<Vec<PathBuf>> {
+    ) -> Vec<PathBuf> {
         let Some(changes) = self.changes(worktree, cx) else {
-            return Task::ready(Vec::new());
+            return Vec::new();
         };
         let files = changes.uncommitted.iter();
         let (stopped_on, others): (Vec<_>, Vec<_>) = files
             .filter(|file| staged || file.merged_in.is_none())
             .partition(|file| changes.stages_by_settling(&file.path));
-        let others = others.iter().map(|file| file.path.clone()).collect();
+        let paths = |files: Vec<&FileChange>| files.iter().map(|it| it.path.clone()).collect();
+        let others: Vec<_> = paths(others);
         let conflicted = stopped_on
-            .iter()
+            .into_iter()
             .filter(|file| staged && file.is_conflicted());
-        let conflicted: Vec<_> = conflicted.map(|file| file.path.clone()).collect();
-        let left = self.stage_settled(worktree, others, staged, cx);
-        cx.background_spawn(async move { [conflicted, left.await].concat() })
+        let conflicted = paths(conflicted.collect());
+        if !others.is_empty() {
+            self.write_staging(worktree, &others, staged, cx);
+        }
+        conflicted
     }
 
     /// Stages the conflicted file at `path` whatever is in it, which records its conflicts as
     /// settled. The caller has checked it for markers.
     pub fn mark_resolved(&mut self, worktree: &Path, path: &Path, cx: &mut Context<Self>) {
         self.write_staging(worktree, &[path.to_path_buf()], true, cx);
-    }
-
-    /// Stages `paths` but for the conflicted files among them that still have markers on disk,
-    /// which it returns, or unstages them all. A conflicted file that can't be read is reported
-    /// and not staged.
-    fn stage_settled(
-        &mut self,
-        worktree: &Path,
-        paths: Vec<PathBuf>,
-        staged: bool,
-        cx: &mut Context<Self>,
-    ) -> Task<Vec<PathBuf>> {
-        let changes = self.changes(worktree, cx);
-        let (conflicted, others): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| {
-            let file = changes.and_then(|changes| changes.file(path));
-            staged && file.is_some_and(FileChange::is_conflicted)
-        });
-        if !others.is_empty() {
-            self.write_staging(worktree, &others, staged, cx);
-        }
-        if conflicted.is_empty() {
-            return Task::ready(Vec::new());
-        }
-        let read = self.call_git(
-            worktree,
-            "Couldn't stage",
-            move |git, worktree, _| {
-                let (mut marked, mut settled) = (Vec::new(), Vec::new());
-                for path in conflicted {
-                    match git.read_file(worktree, &path)? {
-                        Version::Text(text) if has_markers(&Rope::from_str(&text)) => {
-                            marked.push(path)
-                        }
-                        _ => settled.push(path),
-                    }
-                }
-                Ok((marked, settled))
-            },
-            cx,
-        );
-        let worktree = worktree.to_path_buf();
-        let (done, left) = oneshot::channel();
-        // Detached, so a caller that lets go of the answer still stages the settled ones.
-        cx.spawn(async move |this, cx| {
-            let Ok((marked, settled)) = read.await else {
-                return;
-            };
-            if !settled.is_empty() {
-                this.update(cx, |this, cx| {
-                    this.write_staging(&worktree, &settled, true, cx)
-                })
-                .ok();
-            }
-            done.send(marked).ok();
-        })
-        .detach();
-        cx.background_executor()
-            .spawn(async move { left.await.unwrap_or_default() })
     }
 
     /// Settles the conflicted file at `path` by deleting it, for one that a side deleted.
@@ -287,21 +231,6 @@ impl Projects {
             },
             cx,
         );
-    }
-
-    /// Deletes the file at `path` from `worktree`'s disk and index, as `git rm` does, which
-    /// resolves a conflict left in it. Edits no commit has go with it.
-    pub fn delete_file(
-        &mut self,
-        worktree: &Path,
-        path: &Path,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        let title = format!("Couldn't delete {}", path.display());
-        let path = path.to_path_buf();
-        self.write(worktree, title.into(), cx, move |git, worktree, trust| {
-            git.delete_file(worktree, trust, &path)
-        })
     }
 
     /// Commits what's staged in `worktree` with `message`. A failure, such as nothing staged, is
