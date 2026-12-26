@@ -243,7 +243,7 @@ async fn an_untrusted_repository_is_read_but_never_changed(cx: &mut TestAppConte
 
     let commit = projects.update(cx, |projects, cx| {
         projects.set_all_staged(&root, true, cx);
-        projects.commit(&root, "Untrusted".into(), cx)
+        projects.commit(&root, "Untrusted".into(), Vec::new(), cx)
     });
     let error = commit.await.unwrap_err();
     assert!(error.to_string().contains("isn't trusted"), "{error}");

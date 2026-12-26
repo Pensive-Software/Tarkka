@@ -38,8 +38,8 @@ async fn the_screen_stays_when_the_changes_are_read_between_two_commits(cx: &mut
             left.set(left.get() || !open || blank);
         })
     });
-    view.update(cx, |view, cx| {
-        (view.changes_panel).update(cx, |panel, cx| panel.finish(false, cx))
+    view.update_in(cx, |view, window, cx| {
+        (view.changes_panel).update(cx, |panel, cx| panel.finish(false, window, cx))
     });
     git.make_stopped_commit(root);
     projects.update(cx, |projects, cx| {

@@ -1,12 +1,12 @@
 //! Changing the branch's newest commit: amending it, with a while to undo that, and taking it
 //! back off the branch.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use gpui::{Context, SharedString, Task};
 
-use super::{GitWork, Operation, Projects, UNDO_FOR, WorktreeState, operations::Says};
+use super::{GitWork, Projects, UNDO_FOR, WorktreeState, operations::Says};
 use crate::{Changes, Failure};
 
 /// An amend that can still be undone.
@@ -42,23 +42,23 @@ impl WorktreeState {
 
 impl Projects {
     /// Replaces the newest commit in `worktree` with one that also takes what's staged, under
-    /// `message`, and offers the old one back for [`UNDO_FOR`]. It runs as a commit, so a
-    /// second one is refused meanwhile and the Commit button says how it went.
+    /// `message`, once the files at `unsaved` are saved, and offers the old one back for
+    /// [`UNDO_FOR`]. It runs as a commit, so a second one is refused meanwhile and the Commit button
+    /// says how it went.
     pub fn amend(
         &mut self,
         worktree: &Path,
         message: String,
+        unsaved: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        let amend = self.run(
-            Operation::git(worktree, GitWork::Commit),
-            |this, failure, cx| {
-                this.write(worktree, failure, cx, move |git, worktree, trust| {
-                    git.amend(worktree, trust, &message)
-                })
-            },
+        let amend = self.save_then_work(
             |_| Says::Done,
+            worktree,
+            GitWork::Commit,
+            unsaved,
             cx,
+            move |git, worktree, trust| git.amend(worktree, trust, &message),
         );
         let worktree = worktree.to_path_buf();
         cx.spawn(async move |this, cx| {

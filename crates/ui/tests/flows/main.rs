@@ -29,4 +29,5 @@ mod tabs;
 mod terminals;
 mod trust;
 mod unfinished;
+mod unsaved;
 mod windows;

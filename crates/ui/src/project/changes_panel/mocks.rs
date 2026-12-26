@@ -70,7 +70,7 @@ impl ChangesPanel {
         self.pull_menu.highlight(highlighted);
     }
 
-    fn write_message(
+    pub fn write_message(
         &mut self,
         message: &'static str,
         window: &mut Window,

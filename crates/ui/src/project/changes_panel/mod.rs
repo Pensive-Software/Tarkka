@@ -18,6 +18,7 @@ mod mocks;
 mod stash;
 mod timeline;
 mod undo_line;
+mod unsaved;
 
 use std::{collections::HashMap, path::PathBuf};
 
@@ -34,6 +35,7 @@ pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
 use self::{
     files::index_in, header::PullMenu, hovered::HoveredRow, menu::ChangesMenu, timeline::Timeline,
+    unsaved::Taking,
 };
 use super::{
     Control, TrustWanted,
@@ -78,7 +80,7 @@ pub(crate) struct ChangesPanel {
     worktree: ShownWorktree,
     /// The notices on the view's controls and on these, one tooltip at a time between them.
     notice: Entity<ControlNotice<Control>>,
-    /// The view's focus, which the menu and the warning hand back when what had it before is gone.
+    /// The view's focus, which the menu and the dialogs hand back when what had it before is gone.
     focus_handle: FocusHandle,
 
     selected_file: Entity<SelectedFile>,
@@ -99,6 +101,8 @@ pub(crate) struct ChangesPanel {
     /// The commit the commit box is amending, which only counts while it's the newest.
     amending: Option<SharedString>,
     warning: Popover<Rewrite>,
+    /// What waits for an answer about edits that aren't saved.
+    unsaved: Popover<Taking>,
 
     pull_menu: Popover<PullMenu>,
     /// What Abort asks about before it aborts it.
@@ -159,6 +163,7 @@ impl ChangesPanel {
             message,
             amending: None,
             warning: Popover::default(),
+            unsaved: Popover::default(),
             typed_before_merge: SharedString::default(),
             pull_menu: Popover::default(),
             aborting: None,
@@ -262,5 +267,6 @@ impl Render for ChangesPanel {
             .child(self.commit_box(&changes, cx))
             .children(self.changes_menu(cx))
             .children(self.rewrite_warning(window, cx))
+            .children(self.unsaved_dialog(window, cx))
     }
 }

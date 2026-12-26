@@ -152,7 +152,7 @@ impl ChangesPanel {
                 let path = path.display().to_string();
                 cx.write_to_clipboard(ClipboardItem::new_string(path));
             }
-            (Item::Stash, _) => self.stash(cx),
+            (Item::Stash, _) => self.stash(window, cx),
             (Item::DiscardAll, _) => cx.emit(ChangesEvent::DiscardAllPicked),
             (Item::Amend, _) => {
                 self.start_amend(window, cx);

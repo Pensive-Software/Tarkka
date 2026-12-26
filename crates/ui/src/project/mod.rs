@@ -18,6 +18,7 @@ mod selected_file;
 mod shown_worktree;
 pub(crate) mod tab_options;
 mod trust_wanted;
+mod unsaved_files;
 mod wording;
 pub(crate) mod worktree_folder;
 
@@ -284,9 +285,9 @@ impl ProjectView {
     }
 
     /// Shows the Changes panel, whose More button reports how it went.
-    pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_panel(Panel::Changes, cx);
-        (self.changes_panel).update(cx, |panel, cx| panel.stash(cx));
+        (self.changes_panel).update(cx, |panel, cx| panel.stash(window, cx));
     }
 
     pub(crate) fn use_stash(&mut self, verb: StashVerb, sha: SharedString, cx: &mut Context<Self>) {

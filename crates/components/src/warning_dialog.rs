@@ -16,7 +16,7 @@ pub struct WarningDialog {
     cancel_keys: Option<SharedString>,
     on_confirm: Option<Callback<()>>,
     on_cancel: Option<Callback<()>>,
-    discard: Option<(&'static str, Callback<()>)>,
+    apart: Option<(&'static str, ButtonStyle, Callback<()>)>,
 }
 
 impl WarningDialog {
@@ -38,7 +38,7 @@ impl WarningDialog {
             cancel_keys: None,
             on_confirm: None,
             on_cancel: None,
-            discard: None,
+            apart: None,
         }
     }
 
@@ -64,7 +64,17 @@ impl WarningDialog {
         label: &'static str,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.discard = Some((label, callback(handler)));
+        self.apart = Some((label, ButtonStyle::Danger, callback(handler)));
+        self
+    }
+
+    /// A third answer that goes ahead another way and loses nothing. It sits apart at the left.
+    pub fn on_other(
+        mut self,
+        label: &'static str,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.apart = Some((label, ButtonStyle::Secondary, callback(handler)));
         self
     }
 }
@@ -89,9 +99,9 @@ impl RenderOnce for WarningDialog {
             Some(handler) => confirm.on_click(move |window, cx| handler((), window, cx)),
             None => confirm,
         };
-        let discard = self.discard.map(|(label, handler)| {
-            Button::new(child_id(&self.id, "discard"), label)
-                .style(ButtonStyle::Danger)
+        let apart = self.apart.map(|(label, style, handler)| {
+            Button::new(child_id(&self.id, "apart"), label)
+                .style(style)
                 .on_click(move |window, cx| handler((), window, cx))
         });
         let warning = |colors: &theme::ThemeColors| colors.diff_modified;
@@ -107,11 +117,7 @@ impl RenderOnce for WarningDialog {
                 div()
                     .flex()
                     .gap_2()
-                    .child(div().flex().flex_1().children(discard.map(|discard| {
-                        div()
-                            .debug_selector(|| "discard-warning".into())
-                            .child(discard)
-                    })))
+                    .child(div().flex().flex_1().children(apart))
                     .child(cancel)
                     .child(
                         div()

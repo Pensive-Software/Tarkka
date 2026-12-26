@@ -181,7 +181,7 @@ fn the_tab_menu_closes_tabs_to_the_right_the_saved_ones_or_the_others(cx: &mut T
     assert_eq!(tabs(&mut window), ["palette.rs"]);
     open(&mut window, "colors.rs");
     window.pick_in_menu("tab:colors.rs", "Close others");
-    window.click("discard-warning");
+    window.click("button:Don't save");
     assert_eq!(tabs(&mut window), ["colors.rs"]);
 }
 
@@ -236,7 +236,7 @@ fn a_tab_whose_save_stops_stays_open_with_its_edits(cx: &mut TestAppContext) {
 fn dont_save_throws_the_edits_away_and_closes_the_tab(cx: &mut TestAppContext) {
     let (app, mut window) = typed_in("manual", cx);
     window.middle_click("tab:palette.rs");
-    window.click("discard-warning");
+    window.click("button:Don't save");
     assert_eq!(tabs(&mut window), Vec::<&str>::new());
     assert!(!typed_on_disk(&app));
     open(&mut window, "palette.rs");
@@ -251,7 +251,7 @@ fn dont_save_throws_the_edits_away_in_a_second_window_too(cx: &mut TestAppContex
     assert!(second.shows_file("palette.rs"));
     first.activate();
     first.middle_click("tab:palette.rs");
-    first.click("discard-warning");
+    first.click("button:Don't save");
 
     // The second window's next save is what would write the thrown-away edits.
     app.user_settings("editor.save = \"auto\"\n");
