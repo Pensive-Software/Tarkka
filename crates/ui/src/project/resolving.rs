@@ -53,7 +53,6 @@ impl ProjectView {
         resolving.open = true;
         let screen = resolving.screen.clone();
         screen.update(cx, |screen, cx| screen.open(path.as_deref(), cx));
-        (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
         // It can open by itself, while the palette or Settings has the keyboard over the project.
         if self.focus_handle.contains_focused(window, cx) {
             window.focus(&screen.focus_handle(cx), cx);

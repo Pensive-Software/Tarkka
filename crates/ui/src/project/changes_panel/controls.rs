@@ -5,12 +5,16 @@ use std::path::Path;
 
 use components::Button;
 use gpui::{
-    Anchor, App, Context, Entity, SharedString, Task, Window, anchored, deferred, div, prelude::*,
+    Anchor, AnyElement, App, Context, Entity, SharedString, Task, Window, anchored, deferred, div,
+    prelude::*,
 };
-use model::{Finished, GitWork, Notice, Projects, Severity};
+use model::{Claim, Finished, GitWork, Notice, Projects, Severity};
 
 use super::{ChangesPanel, StashVerb};
-use crate::project::{Control, show_notice};
+use crate::{
+    project::{Control, show_notice, shown_worktree::ShownWorktree},
+    while_drawn::keep_while_drawn,
+};
 
 impl ChangesPanel {
     pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
@@ -79,9 +83,10 @@ impl ChangesPanel {
         self.notice.read(cx).on(control)
     }
 
-    /// Call it when the window no longer draws this panel.
-    pub(crate) fn release_claims(&mut self) {
-        self.claims.get_mut().clear();
+    /// Whether a control shows: while it's `offered`, and for as long as its outcome does, though
+    /// what it acted on is gone by then.
+    pub(super) fn is_shown(&self, control: Control, offered: bool, cx: &App) -> bool {
+        offered || self.notice_on(control, cx).is_some()
     }
 
     pub(super) fn result_button(
@@ -118,22 +123,13 @@ impl ChangesPanel {
         }
     }
 
-    /// The header's controls share [`Self::header_tooltip`]. Drawing it claims the results it
-    /// shows.
+    /// The header's controls share [`Self::header_tooltip`].
     pub(super) fn with_notice(
         &self,
         control: Control,
         element: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if self.claiming.get() {
-            let projects = self.worktree.projects.read(cx);
-            let claims = control
-                .shows()
-                .into_iter()
-                .map(|work| projects.claim(&self.worktree.path, work));
-            self.claims.borrow_mut().extend(claims);
-        }
         let notice = self
             .notice
             .read(cx)
@@ -149,7 +145,11 @@ impl ChangesPanel {
                     cx.notify();
                 });
             }))
-            .child(element)
+            .child(Claiming {
+                control,
+                worktree: self.worktree.clone(),
+                child: element.into_any_element(),
+            })
             .children(notice.map(|tooltip| {
                 div()
                     .absolute()
@@ -180,6 +180,28 @@ impl ChangesPanel {
                 .priority(1),
             ),
         )
+    }
+}
+
+/// A control that claims the results of the Git work it shows for as long as the active window draws
+/// it, so a failure it shows doesn't also toast.
+#[derive(IntoElement)]
+struct Claiming {
+    control: Control,
+    worktree: ShownWorktree,
+    child: AnyElement,
+}
+
+impl RenderOnce for Claiming {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if window.is_window_active() {
+            let projects = self.worktree.projects.read(cx);
+            let claims: Vec<Claim> = (self.control.shows().into_iter())
+                .map(|work| projects.claim(&self.worktree.path, work))
+                .collect();
+            keep_while_drawn("claims", window, |_| claims);
+        }
+        self.child
     }
 }
 

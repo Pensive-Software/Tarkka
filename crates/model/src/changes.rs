@@ -244,7 +244,46 @@ impl Joining {
     }
 }
 
+/// Tells one time Git stopped from the next, however much of it is settled. A merge stops once and
+/// a rebase at each commit that conflicts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    Merge([SharedString; 2]),
+    Rebase {
+        joins: [SharedString; 2],
+        step: usize,
+    },
+    Settling(Option<SharedString>),
+}
+
+impl Stopped {
+    /// Whether it's the same rebase as `earlier`, at a later commit.
+    pub fn goes_on_from(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (
+                Self::Rebase { joins, step },
+                Self::Rebase {
+                    joins: had,
+                    step: at,
+                },
+            ) => joins == had && step > at,
+            _ => false,
+        }
+    }
+}
+
 impl InProgress {
+    fn stopped(&self) -> Stopped {
+        match self {
+            InProgress::Merge(merging) => Stopped::Merge(merging.joins.clone()),
+            InProgress::Rebase(rebasing) => Stopped::Rebase {
+                joins: rebasing.joins.clone(),
+                step: rebasing.step,
+            },
+            InProgress::Settling(settling) => Stopped::Settling(settling.merged.clone()),
+        }
+    }
+
     /// `None` when Git has nothing to finish or to abort.
     pub fn joining(&self) -> Option<Joining> {
         match self {
@@ -295,6 +334,8 @@ impl InProgress {
 /// A merge Git stopped partway through, which a commit finishes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Merging {
+    /// The SHAs of the branch's commit and the one merged into it.
+    pub joins: [SharedString; 2],
     /// What's being merged in, as Git's message names it.
     pub from: SharedString,
     /// Git's message for the merge commit.
@@ -308,6 +349,8 @@ pub struct Merging {
 /// onto. Continuing commits that one as resolved and goes on to the next.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rebasing {
+    /// The SHAs of the branch's commit from before the rebase and the one it's rebased onto.
+    pub joins: [SharedString; 2],
     /// What the branch's commits are being put on top of: a branch's name, or a short SHA when
     /// no branch is there.
     pub onto: SharedString,
@@ -433,6 +476,11 @@ impl Changes {
         self.in_progress.as_ref()?.joining()
     }
 
+    /// Where Git stopped in what's in progress.
+    pub fn stopped(&self) -> Option<Stopped> {
+        self.in_progress.as_ref().map(InProgress::stopped)
+    }
+
     /// What Git is copying or undoing here, which it won't switch or merge in the middle of.
     pub fn picked(&self) -> Option<&Picked> {
         match self.in_progress.as_ref()? {
@@ -479,7 +527,7 @@ impl Changes {
 
     /// Whether Git can commit: nothing is conflicted, and something is staged or a merge is left
     /// to finish, which Git commits even when its files all match the branch's.
-    pub fn can_commit(&self) -> bool {
+    pub(crate) fn can_commit(&self) -> bool {
         self.conflicted_count() == 0 && (self.staged_count() > 0 || self.merging().is_some())
     }
 
@@ -492,7 +540,7 @@ impl Changes {
     /// Whether Git stashes the uncommitted work: something is uncommitted and nothing is
     /// conflicted. A merge in progress is dropped, though its conflicts are all resolved, and a
     /// rebase stays.
-    pub fn can_stash(&self) -> bool {
+    pub(crate) fn can_stash(&self) -> bool {
         self.conflicted_count() == 0 && !self.uncommitted.is_empty()
     }
 

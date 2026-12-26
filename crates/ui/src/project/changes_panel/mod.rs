@@ -8,6 +8,7 @@ mod description;
 mod discarded;
 mod files;
 mod header;
+mod hovered;
 mod in_progress;
 mod in_progress_card;
 mod menu;
@@ -18,24 +19,22 @@ mod stash;
 mod timeline;
 mod undo_line;
 
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    path::PathBuf,
-};
+use std::{collections::HashMap, path::PathBuf};
 
 use components::{PanelMessage, after_layout};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Task,
-    Window, div, prelude::*,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString, Subscription, Window,
+    div, prelude::*,
 };
-use model::{Claim, FileKey, Load, Source};
+use model::{FileKey, Load, Source, Stopped};
 use settings::Settings;
 use theme::ActiveTheme;
 
 pub(super) use self::files::status_color;
 pub(crate) use self::{amend::Rewrite, discarded::DiscardVerb, files::part_of, stash::StashVerb};
-use self::{files::index_in, menu::ChangesMenu, timeline::Timeline};
+use self::{
+    files::index_in, header::PullMenu, hovered::HoveredRow, menu::ChangesMenu, timeline::Timeline,
+};
 use super::{Control, TrustWanted, shown_worktree::ShownWorktree};
 use crate::{
     changed_files::{FileLayout, Toggled, outline},
@@ -88,18 +87,12 @@ pub(crate) struct ChangesPanel {
     /// Shows every earlier commit read, rather than the first few.
     earlier_expanded: bool,
     open_commit: Option<SharedString>,
-    hovered_commit: Option<SharedString>,
     /// How the editor shows files while this panel shows: their changes, until another mode is
     /// picked here.
     editor_mode: Mode,
     timeline: Timeline,
     menu: Popover<ChangesMenu>,
-    hovered: Option<FileKey>,
-    /// The file row whose path shows, once the pointer rested on it.
-    tooltip: Option<FileKey>,
-    tooltip_delay: Option<Task<()>>,
-    /// Set after Ctrl Shift C, until the tooltip goes back to the path.
-    copied: Option<Task<()>>,
+    hovered: HoveredRow,
 
     message: Entity<TextInput>,
     /// What was typed there when a merge stopped, which is for another commit.
@@ -108,15 +101,9 @@ pub(crate) struct ChangesPanel {
     amending: Option<SharedString>,
     warning: Popover<Rewrite>,
 
-    abort_armed: bool,
-    /// The highlighted action is for mocks.
-    pull_menu: bool,
-    pull_menu_highlighted: Option<usize>,
-    /// Claims on the results of the Git work behind each control the last frame drew, while the
-    /// window is active, so a failure one of them shows doesn't also toast.
-    claims: RefCell<Vec<Claim>>,
-    /// Whether the frame being drawn claims, as it does while the window is active.
-    claiming: Cell<bool>,
+    pull_menu: Popover<PullMenu>,
+    /// What Abort asks about before it aborts it.
+    aborting: Option<Stopped>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -150,7 +137,7 @@ impl ChangesPanel {
             projects.set_earlier(worktree.path.clone(), earlier, cx)
         });
         let _subscriptions = [
-            cx.observe(state, |_, _, cx| cx.notify()),
+            cx.observe(state, |this, _, cx| this.follow_changes(cx)),
             cx.observe(projects, |_, _, cx| cx.notify()),
             cx.observe(&notice, |_, _, cx| cx.notify()),
             cx.subscribe(projects, Self::finished),
@@ -165,25 +152,26 @@ impl ChangesPanel {
             uncommitted_open: true,
             earlier_expanded: false,
             open_commit: None,
-            hovered_commit: None,
             editor_mode: Mode::Changes,
             timeline: Timeline::new(),
             menu: Popover::default(),
-            hovered: None,
-            tooltip: None,
-            tooltip_delay: None,
-            copied: None,
+            hovered: HoveredRow::default(),
             message,
             amending: None,
             warning: Popover::default(),
             typed_before_merge: SharedString::default(),
-            abort_armed: false,
-            pull_menu: false,
-            pull_menu_highlighted: None,
-            claims: RefCell::default(),
-            claiming: Cell::new(false),
+            pull_menu: Popover::default(),
+            aborting: None,
             _subscriptions,
         }
+    }
+
+    /// Once Git has gone on from where Abort asked, aborting would lose something else.
+    fn follow_changes(&mut self, cx: &mut Context<Self>) {
+        if self.aborting != self.worktree.changes(cx).stopped() {
+            self.aborting = None;
+        }
+        cx.notify();
     }
 
     pub(super) fn set_selected(&mut self, selected: Option<FileKey>, cx: &mut Context<Self>) {
@@ -236,9 +224,7 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The controls drawn claim again, as this frame draws them.
-        self.claims.get_mut().clear();
-        self.claiming.set(window.is_window_active());
+        self.hovered.keep_while_drawn(window);
         let changes = self.worktree.changes(cx);
         self.update_timeline(&changes, window, cx);
         if std::mem::take(&mut self.timeline.follow) {

@@ -3,8 +3,8 @@
 
 use std::{cmp::Ordering, path::Path};
 
-use gpui::{App, ScrollHandle, SharedString, Task};
-use model::InProgress;
+use gpui::{App, ScrollHandle, Task};
+use model::Stopped;
 
 use super::{
     binary_file::BinaryFile,
@@ -20,8 +20,8 @@ use crate::{
 };
 
 pub(super) struct Round {
-    /// Tells it from the next one. A merge has no next one.
-    pub id: Option<SharedString>,
+    /// `None` before the first is read.
+    pub stopped: Option<Stopped>,
     /// Every file it stopped on, settled or not. They're in [`model::list_order`].
     pub files: Vec<ConflictFile>,
     pub shown: usize,
@@ -44,9 +44,9 @@ pub(super) struct Round {
 }
 
 impl Round {
-    pub fn new(id: Option<SharedString>) -> Self {
+    pub fn new(stopped: Option<Stopped>) -> Self {
         Self {
-            id,
+            stopped,
             files: Vec::new(),
             shown: 0,
             toggled: Toggled::new(),
@@ -58,15 +58,6 @@ impl Round {
             given: Vec::new(),
             ending: Ending::default(),
             leaving_markers: None,
-        }
-    }
-
-    /// The [`Self::id`] of the round Git is in now.
-    pub fn id_in(in_progress: &InProgress) -> Option<SharedString> {
-        match in_progress {
-            InProgress::Merge(_) => None,
-            InProgress::Rebase(rebasing) => Some(rebasing.stopped()?.sha.clone()),
-            InProgress::Settling(settling) => settling.merged.clone(),
         }
     }
 

@@ -113,7 +113,7 @@ impl ChangesPanel {
     }
 
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed = false;
+        self.aborting = None;
         let Some(in_progress) = self.trusted_in_progress(Self::abort, cx) else {
             return;
         };

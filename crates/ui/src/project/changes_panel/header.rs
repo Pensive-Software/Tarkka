@@ -1,17 +1,30 @@
 //! The panel's header: how far the branch is from its base, and the buttons that sync or abort.
 
 use components::{
-    ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction,
-    Opened, Tone,
+    ActionMenu, ConfirmButton, ConfirmState, FadeText, Icon, IconButton, IconName, MenuAction, Tone,
 };
 use gpui::{AnyElement, App, Context, Window, div, prelude::*};
 use model::{Changes, Joining, Merged, Reconcile};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::ChangesPanel;
-use crate::{project::Control, view_callback, view_callback_with};
+use crate::{
+    popover::{self, Popover, PopoverHost},
+    project::Control,
+    view_callback, view_callback_with,
+};
 
 const WAYS: [Reconcile; 2] = [Reconcile::Merge, Reconcile::Rebase];
+
+/// The menu of ways to bring the upstream in, under Pull.
+#[derive(PartialEq)]
+pub(super) struct PullMenu;
+
+impl PopoverHost<PullMenu> for ChangesPanel {
+    fn popover(&mut self) -> &mut Popover<PullMenu> {
+        &mut self.pull_menu
+    }
+}
 
 impl ChangesPanel {
     pub(super) fn header(&self, changes: &Changes, cx: &mut Context<Self>) -> impl IntoElement {
@@ -60,23 +73,19 @@ impl ChangesPanel {
             )
             .children(self.render_abort(changes, cx))
             .children(self.render_pull(changes, cx))
-            // It stays while its outcome shows, though its count is gone by then.
-            .when(
-                ahead > 0 || self.notice_on(Control::Push, cx).is_some(),
-                |header| {
-                    header.child(
-                        self.with_notice(
-                            Control::Push,
-                            self.result_button("push", Control::Push, ahead.to_string(), cx)
-                                .icon(IconName::ArrowUpFromLine)
-                                .small()
-                                .busy(self.worktree.is_running(Control::Push, cx))
-                                .on_click(self.on_sync(Control::Push, cx)),
-                            cx,
-                        ),
-                    )
-                },
-            )
+            .when(self.is_shown(Control::Push, ahead > 0, cx), |header| {
+                header.child(
+                    self.with_notice(
+                        Control::Push,
+                        self.result_button("push", Control::Push, ahead.to_string(), cx)
+                            .icon(IconName::ArrowUpFromLine)
+                            .small()
+                            .busy(self.worktree.is_running(Control::Push, cx))
+                            .on_click(self.on_sync(Control::Push, cx)),
+                        cx,
+                    ),
+                )
+            })
             .children(self.header_tooltip(cx))
     }
 
@@ -98,30 +107,28 @@ impl ChangesPanel {
         let upstream = changes.upstream.as_ref();
         let behind = upstream.map_or(0, |upstream| upstream.behind);
         let ahead = changes.ahead_of_upstream();
-        // It stays while its outcome shows, though its count is gone by then.
         let offered = behind > 0 && changes.can_merge();
-        if !offered && self.notice_on(Control::Pull, cx).is_none() {
+        if !self.is_shown(Control::Pull, offered, cx) {
             return None;
         }
         let diverged = offered && ahead > 0;
-        let menu_open = diverged && self.pull_menu;
+        let opened = self.pull_menu.opened(&PullMenu).filter(|_| diverged);
         let button = self
             .result_button("pull", Control::Pull, behind.to_string(), cx)
             .icon(IconName::ArrowDownToLine)
             .small()
             .busy(self.worktree.is_running(Control::Pull, cx))
             // While it's open, a click here is outside the menu, which closes it.
-            .when(!menu_open, |button| {
-                button.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+            .when(opened.is_none(), |button| {
+                button.on_click(view_callback(cx, move |this: &mut Self, window, cx| {
                     if diverged {
-                        this.pull_menu = true;
-                        cx.notify();
+                        this.open_popover(PullMenu, window, cx);
                     } else {
                         this.sync(Control::Pull, cx);
                     }
                 }))
             });
-        let menu = menu_open.then(|| {
+        let menu = opened.map(|opened| {
             let remote = upstream.map_or("the upstream".into(), |it| it.remote.clone());
             let commits = |count: usize| match count {
                 1 => "1 commit".to_owned(),
@@ -136,18 +143,16 @@ impl ChangesPanel {
                 MenuAction::new(IconName::GitCommitHorizontal, rebase).unavailable(dirty),
             ];
             ActionMenu::new("pull-menu", actions)
-                .opened(Opened::highlighting(self.pull_menu_highlighted))
+                .opened(opened)
                 .on_pick(view_callback_with(
                     cx,
                     |this: &mut Self, index: usize, _, cx| this.pull_with(WAYS[index], cx),
                 ))
-                .on_close(view_callback(cx, |this: &mut Self, _, cx| {
-                    this.pull_menu = false;
-                    cx.notify();
-                }))
+                .on_close(popover::dismiss::<PullMenu, _>(cx))
         });
         let pull = div()
             .relative()
+            .on_action(popover::close_on_escape::<PullMenu, _>(cx))
             .child(self.with_notice(Control::Pull, button, cx))
             .children(menu);
         Some(pull.into_any_element())
@@ -162,13 +167,12 @@ impl ChangesPanel {
     ) -> Option<AnyElement> {
         let what = changes.unfinished().map(Joining::name);
         let aborting = self.worktree.is_running(Control::Abort, cx);
-        // It stays while its outcome shows, though nothing is left to abort by then.
-        if what.is_none() && !aborting && self.notice_on(Control::Abort, cx).is_none() {
+        if !self.is_shown(Control::Abort, what.is_some() || aborting, cx) {
             return None;
         }
         let state = match self.notice.read(cx).tone(Control::Abort) {
             _ if aborting => ConfirmState::Running("Aborting…".into()),
-            _ if self.abort_armed && what.is_some() => ConfirmState::Armed,
+            _ if self.aborting.is_some() => ConfirmState::Armed,
             Tone::Neutral => ConfirmState::Idle,
             tone => ConfirmState::Done(tone, self.result_label(Control::Abort, "", cx)),
         };
@@ -178,13 +182,11 @@ impl ChangesPanel {
             .bordered()
             .state(state)
             .on_arm(view_callback(cx, |this: &mut Self, _, cx| {
-                this.abort_armed = true;
-                cx.notify();
+                this.arm_abort(cx)
             }))
             .on_confirm(view_callback(cx, |this: &mut Self, _, cx| this.abort(cx)))
             .on_disarm(view_callback(cx, |this: &mut Self, _, cx| {
-                this.abort_armed = false;
-                cx.notify();
+                this.disarm_abort(cx);
             }));
         Some(
             self.with_notice(Control::Abort, button, cx)
@@ -192,18 +194,23 @@ impl ChangesPanel {
         )
     }
 
+    /// Does nothing once there's nothing left to abort, as while the button says how that went.
+    pub(super) fn arm_abort(&mut self, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        self.aborting = changes.unfinished().and(changes.stopped());
+        cx.notify();
+    }
+
     /// Returns whether Abort was asking.
     pub(crate) fn disarm_abort(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.abort_armed {
-            return false;
+        let armed = self.aborting.take().is_some();
+        if armed {
+            cx.notify();
         }
-        self.abort_armed = false;
-        cx.notify();
-        true
+        armed
     }
 
     fn pull_with(&mut self, how: Reconcile, cx: &mut Context<Self>) {
-        self.pull_menu = false;
         self.run_git(
             Control::Pull,
             move |projects, worktree, cx| projects.pull_with(worktree, how, cx),

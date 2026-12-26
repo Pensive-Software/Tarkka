@@ -76,7 +76,7 @@ fn a_diverged_branch_pulls_by_the_way_picked_from_the_menu(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn a_second_click_on_pull_closes_its_menu(cx: &mut TestAppContext) {
+fn a_second_click_on_pull_or_escape_closes_its_menu(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);
     let before = app.changes(TARKKA_ROOT);
@@ -87,6 +87,11 @@ fn a_second_click_on_pull_closes_its_menu(cx: &mut TestAppContext) {
     window.click("Pull");
     assert!(window.shows(&rebase));
     window.click("Pull");
+    assert!(!window.shows(&rebase));
+
+    window.click("Pull");
+    assert!(window.shows(&rebase));
+    window.press(Key::Dismiss);
     assert!(!window.shows(&rebase));
 }
 

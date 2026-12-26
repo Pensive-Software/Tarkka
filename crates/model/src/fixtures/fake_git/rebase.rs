@@ -94,6 +94,7 @@ impl FakeWorktree {
     /// lacks nothing of it has nothing to do.
     pub fn rebase(&mut self) -> Result<Merged> {
         let before = self.before_rebase();
+        let branch = self.head_sha();
         if let Some(upstream) = &mut self.upstream {
             upstream.behind = 0;
         }
@@ -113,6 +114,7 @@ impl FakeWorktree {
         self.start_rebase(
             before,
             Rebasing {
+                joins: [branch, diverged.upstream.clone()],
                 onto: diverged.upstream,
                 commits: listed.collect(),
                 step: 0,

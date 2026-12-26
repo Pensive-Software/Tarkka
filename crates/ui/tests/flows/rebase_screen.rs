@@ -250,3 +250,44 @@ fn the_card_says_which_commit_and_opens_the_screen(cx: &mut TestAppContext) {
     let changes = app.changes(DOTFILES_ROOT);
     assert!(changes.uncommitted.iter().any(FileChange::is_conflicted));
 }
+
+/// Aborting then loses the commit that was settled since it asked.
+#[gpui::test]
+fn abort_asks_again_once_the_rebase_goes_on_outside_tarkka(cx: &mut TestAppContext) {
+    let (mut app, mut window) = stopped(cx);
+    window.press(Key::Dismiss);
+    window.click("Abort");
+    assert!(window.shows("confirm:Abort rebase?"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let root = Path::new(DOTFILES_ROOT);
+        git.set_staged(root, Trust::Trusted, &[".gitconfig".into()], true)
+            .unwrap();
+        git.continue_rebase(root, Trust::Trusted).unwrap();
+    });
+    window.activate();
+    assert_eq!(app.changes(DOTFILES_ROOT).rebasing().unwrap().step, 3);
+    assert!(window.shows("Abort"));
+    assert!(!window.shows("confirm:Abort rebase?"));
+}
+
+#[gpui::test]
+fn abort_warns_of_no_answers_in_a_rebase_started_again_outside_tarkka(cx: &mut TestAppContext) {
+    let (mut app, mut window) = stopped(cx);
+    settle(&mut window);
+    window.press(Key::Commit);
+    assert!(at_commit(&mut window, 3, 3));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        let root = Path::new(DOTFILES_ROOT);
+        git.abort_rebase(root, Trust::Trusted).unwrap();
+        git.pull_with(root, Trust::Trusted, Reconcile::Rebase)
+            .unwrap();
+    });
+    window.activate();
+    assert!(at_commit(&mut window, 1, 3));
+    window.click("confirm:Abort rebase");
+    assert!(window.shows("confirm:Abort rebase?"));
+}

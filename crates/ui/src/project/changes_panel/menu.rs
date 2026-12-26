@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use components::{ContextMenu, IconButton, IconName};
 use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
 
-use super::{ChangesEvent, ChangesPanel, DiscardVerb};
+use super::{ChangesEvent, ChangesPanel, DiscardVerb, hovered::PathTip};
 use crate::project::Control;
 use crate::{
     popover::{self, Popover, PopoverHost},
@@ -96,8 +96,7 @@ impl ChangesPanel {
             return;
         };
         let discard = changes.offers_stash().then(|| DiscardVerb::of(file));
-        self.tooltip = None;
-        self.tooltip_delay = None;
+        self.hovered.set_path(PathTip::Dismissed);
         let on = MenuOn::File { path, discard };
         self.open_popover(ChangesMenu { position, on }, window, cx);
     }
@@ -188,9 +187,7 @@ impl ChangesPanel {
         offered: bool,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        // It stays while a stash's outcome shows, though the files are gone by then.
-        let shown = offered || self.notice_on(Control::Stash, cx).is_some();
-        shown.then(|| {
+        self.is_shown(Control::Stash, offered, cx).then(|| {
             let button = IconButton::new("more", IconName::Ellipsis)
                 .tooltip("More")
                 .busy(self.worktree.is_running(Control::Stash, cx))

@@ -138,6 +138,7 @@ impl WorktreeSamples {
         let conflicted: Vec<_> = conflicted.map(|change| change.path.clone()).collect();
         let base = self.base.as_ref().filter(|_| !conflicted.is_empty())?;
         Some(Merging {
+            joins: [self.commits[0].commit.sha.clone(), base.branch.clone()],
             from: base.branch.clone(),
             message: format!("Merge branch '{}'", base.branch).into(),
             conflicted,

@@ -1,22 +1,15 @@
-//! The rows of a list of changed files, flat or as a tree, and the path that shows
-//! under the one the pointer rests on.
+//! The rows of a list of changed files, flat or as a tree.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::path::{Path, PathBuf};
 
-use components::{COPIED_FOR, DiffStat, ListRow, RingFill, StatusRing, Tone, Tooltip};
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, ElementId, SharedString, Window, div, prelude::*,
-};
+use components::{DiffStat, ListRow, RingFill, StatusRing, Tone, Tooltip};
+use gpui::{AnyElement, App, Context, ElementId, SharedString, Window, div, prelude::*};
 use model::{FileChange, FileStatus, Joining, Staging};
 use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
-use super::{ChangesEvent, ChangesPanel};
+use super::{ChangesEvent, ChangesPanel, hovered::PathTip};
 use crate::{
     changed_files::{Entry, count, folder_row},
-    clear_after,
     project::{CopyPath, FileKey, Source},
     shortcut::shortcut,
     view_callback, view_callback_with,
@@ -26,9 +19,6 @@ use crate::{
 pub(crate) fn part_of(joining: Joining) -> SharedString {
     format!("Part of the {}", joining.name()).into()
 }
-
-/// How long the pointer rests on a file before its path shows.
-const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
 impl ChangesPanel {
     /// One that [stages by settling](model::Changes::stages_by_settling) opens to be settled
@@ -62,53 +52,6 @@ impl ChangesPanel {
         self.worktree.projects.update(cx, |projects, cx| {
             projects.set_staged(&worktree, &path, staged, cx)
         });
-    }
-
-    /// Needed when the panel is hidden, where no row hears the pointer leave.
-    pub(in crate::project) fn forget_hover(&mut self, cx: &mut Context<Self>) {
-        self.hovered = None;
-        self.tooltip = None;
-        self.tooltip_delay = None;
-        self.copied = None;
-        cx.notify();
-    }
-
-    fn hover(&mut self, key: FileKey, hovered: bool, cx: &mut Context<Self>) {
-        if !hovered {
-            if self.hovered.as_ref() == Some(&key) {
-                self.forget_hover(cx);
-            }
-            return;
-        }
-        // The new row can report hover before the old one reports leaving, so the old row's
-        // path must go now, or Ctrl Shift C would copy it.
-        if self.tooltip.as_ref().is_some_and(|tooltip| *tooltip != key) {
-            self.tooltip = None;
-            self.copied = None;
-            cx.notify();
-        }
-        self.hovered = Some(key.clone());
-        self.tooltip_delay = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOOLTIP_DELAY).await;
-            this.update(cx, |this, cx| {
-                if this.hovered.as_ref() == Some(&key) {
-                    this.tooltip = Some(key);
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
-    }
-
-    /// Returns whether a path showed.
-    pub(crate) fn copy_path(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(file) = (self.tooltip.as_ref()).and_then(|key| self.worktree.file(key, cx)) else {
-            return false;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(file.path.display().to_string()));
-        self.copied = Some(clear_after(COPIED_FOR, |this| this.copied = None, cx));
-        cx.notify();
-        true
     }
 
     pub(super) fn render_file_row(
@@ -178,6 +121,7 @@ impl ChangesPanel {
         };
         let selected = self.selected.as_ref() == Some(&key);
         let menu_open = uncommitted && self.file_menu_on(&key.path);
+        let path_under = self.hovered.path_under(&key);
         let row = ListRow::new(element_id("file", &key), file.name())
             .narrow()
             .leading(ring)
@@ -192,7 +136,7 @@ impl ChangesPanel {
                 false => row.trailing(DiffStat::new(file.added, file.removed)),
             })
             .selected(selected)
-            .hovered(menu_open || self.hovered.as_ref() == Some(&key))
+            .hovered(menu_open || path_under.is_some())
             .when(uncommitted, |row| {
                 let path = key.path.clone();
                 row.on_secondary_click(view_callback_with(
@@ -212,24 +156,26 @@ impl ChangesPanel {
             .on_hover(view_callback_with(cx, {
                 let key = key.clone();
                 move |this: &mut Self, hovered: bool, _: &mut Window, cx: &mut Context<Self>| {
-                    this.hover(key.clone(), hovered, cx)
+                    this.hover_file(key.clone(), hovered, cx)
                 }
             }));
-        if self.tooltip.as_ref() != Some(&key) {
-            row
-        } else if self.copied.is_some() {
-            let says = div()
-                .debug_selector(|| "copied-path".into())
-                .child("Copied path");
-            row.below(Tooltip::new(says).tone(Tone::Success))
-        } else {
-            let copy = shortcut(&CopyPath, cx);
-            let held = file.merged_in.filter(|_| file.is_held());
-            row.below(
-                Tooltip::new(path_label(file, cx))
-                    .when_some(held, |it, joining| it.detail(part_of(joining)))
-                    .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
-            )
+        match path_under.as_deref() {
+            None | Some(PathTip::Waiting { .. } | PathTip::Dismissed) => row,
+            Some(PathTip::Copied { .. }) => {
+                let says = div()
+                    .debug_selector(|| "copied-path".into())
+                    .child("Copied path");
+                row.below(Tooltip::new(says).tone(Tone::Success))
+            }
+            Some(PathTip::Shown) => {
+                let copy = shortcut(&CopyPath, cx);
+                let held = file.merged_in.filter(|_| file.is_held());
+                row.below(
+                    Tooltip::new(path_label(file, cx))
+                        .when_some(held, |it, joining| it.detail(part_of(joining)))
+                        .when_some(copy, |tooltip, keys| tooltip.shortcut("Copy", keys)),
+                )
+            }
         }
     }
 }

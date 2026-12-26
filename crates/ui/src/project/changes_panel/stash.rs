@@ -131,7 +131,7 @@ impl ChangesPanel {
                     ),
             )
             .when(
-                changes.offers_stashed() || self.notice_on(control, cx).is_some(),
+                self.is_shown(control, changes.offers_stashed(), cx),
                 |row| {
                     row.child(
                         self.with_notice(

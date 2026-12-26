@@ -165,6 +165,7 @@ pub fn a_merge_that_stops(
         assert_eq!(settled.conflicted_count(), left - 1);
         let merging = settled.merging().unwrap();
         assert_eq!(merging.conflicted, paths(&conflicted));
+        assert_eq!(settled.stopped(), stopped.stopped());
         let sides = backend.conflict_sides(worktree, Trusted, &file.path);
         assert_eq!(sides.unwrap().theirs, file.theirs);
     }

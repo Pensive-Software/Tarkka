@@ -1055,7 +1055,6 @@ impl Render for Tarkka {
         theme::install(scope, cx);
         window.set_rem_size(theme::rem_size(window, cx));
         self.keep_run_time(cx);
-        let mut project_drawn = false;
         let screen = match self.mock_screen(window, cx) {
             Some(mocks) => {
                 self.made_claims.clear();
@@ -1071,10 +1070,7 @@ impl Render for Tarkka {
                         spinner("launch-spinner").into_any_element()
                     }
                     (None, Screen::Landing) => self.landing(window, cx).into_any_element(),
-                    (None, Screen::Project(shown)) => {
-                        project_drawn = true;
-                        shown.view.clone().into_any_element()
-                    }
+                    (None, Screen::Project(shown)) => shown.view.clone().into_any_element(),
                 };
                 let content = div().flex().flex_col().flex_1().min_h_0().child(content);
                 let content = if self.fades_in {
@@ -1091,10 +1087,6 @@ impl Render for Tarkka {
                     .into_any_element()
             }
         };
-        // A project the frame doesn't draw claims nothing.
-        if !project_drawn && let Some(shown) = self.screen.project() {
-            shown.view.update(cx, ProjectView::release_claims);
-        }
         let trust_dialog = self
             .asking_trust(cx)
             .map(|project| self.trust_dialog(project, cx));

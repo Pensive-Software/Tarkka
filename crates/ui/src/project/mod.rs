@@ -266,11 +266,6 @@ impl ProjectView {
         }
     }
 
-    /// Call it when the window no longer draws this view.
-    pub(crate) fn release_claims(&mut self, cx: &mut Context<Self>) {
-        (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-    }
-
     pub(crate) fn sync(&mut self, control: Control, cx: &mut Context<Self>) {
         (self.changes_panel).update(cx, |panel, cx| panel.sync(control, cx));
     }
@@ -356,9 +351,6 @@ impl ProjectView {
         match panel {
             Panel::Changes | Panel::Files => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
-                if panel != Panel::Changes {
-                    (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
-                }
                 let mode = self.editor_mode(cx);
                 (self.main_view).update(cx, |main_view, cx| {
                     main_view.follow_panel(panel == Panel::Changes, mode, cx)
@@ -366,7 +358,6 @@ impl ProjectView {
             }
             Panel::PullRequests if self.pull_requests.is_some() => {
                 self.rail.update(cx, |rail, cx| rail.show(panel, cx));
-                (self.changes_panel).update(cx, |panel, cx| panel.forget_hover(cx));
                 cx.notify();
             }
             Panel::PullRequests => self
@@ -579,8 +570,6 @@ impl Focusable for ProjectView {
 impl Render for ProjectView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(screen) = self.conflict_screen().cloned() {
-            // None of the project's controls are drawn, to claim or to take keys.
-            self.release_claims(cx);
             return div()
                 .flex()
                 .flex_1()
@@ -600,13 +589,7 @@ impl Render for ProjectView {
             .flex()
             .flex_1()
             .min_h_0()
-            .child({
-                if self.panel(cx) != Panel::Changes {
-                    // None of the Changes panel's controls are drawn to claim.
-                    (self.changes_panel).update(cx, |panel, _| panel.release_claims());
-                }
-                self.rail.clone()
-            })
+            .child(self.rail.clone())
             .child(match &self.pull_requests {
                 Some(page) if self.panel(cx) == Panel::PullRequests => page.clone(),
                 _ => self.main_view.clone().into(),

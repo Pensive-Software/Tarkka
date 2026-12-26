@@ -1807,6 +1807,20 @@ fn a_pull_that_merges_stops_on_a_conflict() {
 }
 
 #[test]
+fn a_merge_onto_another_commit_is_told_from_the_one_before() {
+    let (cli, repo) = (GitCli::from_env(), diverged(true));
+    let merge = || {
+        let pulled = cli.pull_with(&repo.path(), Trust::Trusted, Reconcile::Merge);
+        assert_eq!(pulled.unwrap(), Merged::Conflicted);
+        repo.changes().stopped()
+    };
+    let first = merge();
+    cli.abort_merge(&repo.path(), Trust::Trusted).unwrap();
+    repo.run(&["commit", "--allow-empty", "-m", "another"]);
+    assert_ne!(merge(), first);
+}
+
+#[test]
 fn a_rebase_names_the_branch_it_goes_onto_whatever_heads_point_there() {
     let (cli, repo) = (GitCli::from_env(), diverged(true));
     // Git 2.48 and newer fetch the remote's HEAD when there's none, and older Git doesn't.
