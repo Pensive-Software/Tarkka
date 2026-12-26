@@ -9,7 +9,9 @@ use super::*;
 fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, &mut VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
-    let (view, cx) = cx.add_window_view(|_, cx| PaletteView::new(projects, cx));
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        PaletteView::new(projects, Shown::default(), OpenOn::StartingTab, cx)
+    });
     view.update_in(cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx)
     });
@@ -25,7 +27,7 @@ fn a_setting_changes_where_the_windows_project_takes_it_from(cx: &mut TestAppCon
         Settings::load_project(project, "density = \"dense\"\n", cx);
     });
     view.update(cx, |view, cx| {
-        view.shown = Some((project, PathBuf::from(fixtures::TARKKA_ROOT)));
+        view.shown.worktree = Some((project, PathBuf::from(fixtures::TARKKA_ROOT)));
         view.step_setting("density", 1, cx);
         view.step_setting("palette.show_tabs", 1, cx);
     });
@@ -55,7 +57,7 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
     });
     let dense = theme::DensityPreset::Dense.density().code.size.0 as u32;
     view.update(cx, |view, cx| {
-        view.shown = Some((project, PathBuf::from(fixtures::TARKKA_ROOT)));
+        view.shown.worktree = Some((project, PathBuf::from(fixtures::TARKKA_ROOT)));
         view.step_setting("code_size", 1, cx);
     });
     cx.update(|_, cx| {
@@ -150,7 +152,7 @@ fn an_all_caps_query_finds_what_the_lowercase_one_does_in_the_same_order(cx: &mu
     let (view, cx) = palette_window(cx);
     let mut found = |query: &str| {
         view.update(cx, |view, cx| {
-            view.reset(None, None, Tab::All, false, cx);
+            view.set_tab(Tab::All, cx);
             view.set_query(query, cx);
         });
         cx.run_until_parked();

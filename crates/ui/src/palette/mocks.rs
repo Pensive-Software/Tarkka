@@ -8,7 +8,7 @@ use model::{
 };
 use theme::{DensityPreset, dp};
 
-use super::{Keyword, PaletteView, Tab, TitleMenu};
+use super::{Keyword, OpenOn, PaletteView, Shown, Tab, TitleMenu};
 use crate::{editor::Editor, mock_window, root::PALETTE_HEIGHT};
 
 impl PaletteView {
@@ -47,7 +47,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock("commands", |window, cx| {
             let commands = |palette: &mut PaletteView, cx: &mut Context<_>| {
-                palette.set_open_file(Some("crates/components/src/palette.rs".into()));
+                palette.shown.uncommitted = Some("crates/components/src/palette.rs".into());
                 palette.set_tab(Tab::Commands, cx);
             };
             on(TARKKA, commands, window, cx)
@@ -114,7 +114,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let view = tarkka.read(cx).project_view().expect("a project is open");
             let editor: Entity<Editor> = view.read(cx).main_view().read(cx).editor().clone();
             let line = move |palette: &mut PaletteView, cx: &mut Context<_>| {
-                palette.editor = Some(editor.downgrade());
+                palette.shown.editor = Some(editor.downgrade());
                 narrow(palette, Keyword::Line, "16", cx);
             };
             let palette = palette_on(fixtures::projects(cx), TARKKA, line, window, cx);
@@ -161,7 +161,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock("menu_no_match", |window, cx| {
             let typed = |palette: &mut PaletteView, cx: &mut Context<_>| {
-                palette.open_menu(TitleMenu::Branch, cx);
+                palette.menu = Some(TitleMenu::Branch);
                 palette.set_query("release/2", cx);
             };
             on_projects(fixtures::leftover_projects(cx), HARBOR, typed, window, cx)
@@ -205,10 +205,8 @@ fn worktrees(
     cx: &mut App,
 ) -> AnyView {
     let list = move |palette: &mut PaletteView, cx: &mut Context<PaletteView>| {
-        narrow(palette, Keyword::Worktree, "", cx);
-        // After the palette hears its query was cleared, which puts the selection back on top.
-        let palette = cx.entity();
-        cx.defer(move |cx| palette.update(cx, setup));
+        palette.set_keyword(Some(Keyword::Worktree), cx);
+        setup(palette, cx);
     };
     on_projects(fixtures::leftover_projects(cx), HARBOR, list, window, cx)
 }
@@ -227,11 +225,12 @@ fn palette_on(
         .repository
         .root
         .clone();
-    let palette = cx.new(|cx| PaletteView::new(projects, cx));
-    palette.update(cx, |palette, cx| {
-        palette.reset(Some((project, root)), None, Tab::All, true, cx);
-        setup(palette, cx);
-    });
+    let shown = Shown {
+        worktree: Some((project, root)),
+        ..Shown::default()
+    };
+    let palette = cx.new(|cx| PaletteView::new(projects, shown, OpenOn::Tab(Tab::All), cx));
+    palette.update(cx, setup);
     window.focus(&palette.focus_handle(cx), cx);
     palette
 }

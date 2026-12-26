@@ -3,7 +3,6 @@
 //! menu.
 
 mod making;
-mod menus;
 mod mock_mode;
 #[cfg(feature = "mocks")]
 mod mocks;
@@ -17,7 +16,7 @@ pub(crate) mod window;
 
 use std::path::{Path, PathBuf};
 
-use components::{TitleBar, TitleBarHead, TitleBarProject, TrustDialog};
+use components::{TitleBar, TitleBarCrumb, TitleBarHead, TitleBarProject, TrustDialog};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, MouseButton, SharedString,
     Subscription, Task, Window, actions, div, prelude::*, svg,
@@ -41,7 +40,7 @@ use crate::{
     folder_dialog::ask_for_folder,
     key_binding,
     notices::NoticeOverlay,
-    palette::{Keyword, OPEN_ON, PaletteEvent, PaletteView, Tab, TitleMenu, scrim},
+    palette::{Keyword, OpenOn, PaletteEvent, PaletteView, Shown, Tab, TitleMenu, scrim},
     popover::{self, Popover, PopoverHost},
     project::{ProjectView, TrustWanted},
     rail_gear::GearClicked,
@@ -117,7 +116,9 @@ struct AwaitingTrust {
 pub struct Tarkka {
     projects: Entity<Projects>,
     screen: Screen,
+    /// The one open, or the last one that was.
     palette: Entity<PaletteView>,
+    _palette_events: Subscription,
     /// Shown in place of the project or the landing screen while open.
     settings: Option<ShownSettings>,
     notices: Entity<NoticeOverlay>,
@@ -141,7 +142,6 @@ pub struct Tarkka {
     /// Set once the first window stops launching, so what it shows then fades in.
     fades_in: bool,
     focus_handle: FocusHandle,
-    _subscription: Subscription,
 }
 
 impl Tarkka {
@@ -154,7 +154,7 @@ impl Tarkka {
     ) -> Self {
         let mut tarkka = Self::blank(projects, window, cx);
         match project {
-            None => tarkka.open_palette(None, window, cx),
+            None => tarkka.open_palette(OpenOn::StartingTab, window, cx),
             Some(project) => tarkka.show_project(project, window, cx),
         }
         tarkka
@@ -190,7 +190,7 @@ impl Tarkka {
                 }
                 match opened {
                     Some((project, worktree)) => this.show_worktree(project, worktree, window, cx),
-                    None => this.open_palette(None, window, cx),
+                    None => this.open_palette(OpenOn::StartingTab, window, cx),
                 }
             })
             .ok();
@@ -201,10 +201,12 @@ impl Tarkka {
 
     /// A window that shows nothing yet.
     fn blank(projects: Entity<Projects>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let palette = cx.new(|cx| PaletteView::new(projects.clone(), cx));
+        let palette = cx.new(|cx| {
+            PaletteView::new(projects.clone(), Shown::default(), OpenOn::StartingTab, cx)
+        });
         let notices = cx.new(|cx| NoticeOverlay::new(window, cx));
         cx.observe(&notices, |_, _, cx| cx.notify()).detach();
-        let subscription = cx.subscribe_in(&palette, window, Self::on_palette_event);
+        let palette_events = cx.subscribe_in(&palette, window, Self::on_palette_event);
         // The list of trusted repositories can arrive after the project shows.
         cx.observe_in(&projects, window, |tarkka, _, window, cx| {
             tarkka.leave_deleted_worktree(window, cx);
@@ -218,6 +220,7 @@ impl Tarkka {
             projects,
             screen: Screen::Landing,
             palette,
+            _palette_events: palette_events,
             settings: None,
             notices,
             run_notice: ControlNotice::default(),
@@ -233,7 +236,6 @@ impl Tarkka {
             mocks: None,
             fades_in: false,
             focus_handle: cx.focus_handle(),
-            _subscription: subscription,
         }
     }
 
@@ -344,29 +346,25 @@ impl Tarkka {
             .is_some_and(|shown| shown.palette.is_some())
     }
 
-    /// Opens the palette on `tab`, or on the tab the `palette.open_on` setting names. On the
-    /// landing screen it's already open, so this starts over, and Settings closes to show it.
-    /// While the trust dialog asks, it waits for an answer.
-    pub fn open_palette(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+    /// On the landing screen it's already open, so this starts over, and Settings closes to show
+    /// it. While the trust dialog asks, it waits for an answer.
+    pub fn open_palette(&mut self, on: OpenOn, window: &mut Window, cx: &mut Context<Self>) {
         if self.asking_trust(cx).is_some() {
             return;
         }
         self.land();
-        let overlay = self.screen.project().is_some();
-        if !overlay {
+        if self.screen.project().is_none() {
             self.settings = None;
         }
-        let tab = tab.unwrap_or_else(|| OPEN_ON.get(window, cx));
-        let shown = self.shown_worktree(cx);
-        let shown = shown.map(|(project, worktree)| (project, worktree.to_path_buf()));
+        let worktree = self.shown_worktree(cx);
         let view = self.project_view().map(|view| view.read(cx));
-        let open_file = view.and_then(|view| view.shown_uncommitted(cx));
-        let editor = view.and_then(|view| view.shown_editor(cx));
-        let editor = editor.map(Entity::downgrade);
-        self.palette.update(cx, |palette, cx| {
-            palette.reset(shown, editor, tab, overlay, cx);
-            palette.set_open_file(open_file);
-        });
+        let shown = Shown {
+            worktree: worktree.map(|(project, worktree)| (project, worktree.to_path_buf())),
+            uncommitted: view.and_then(|view| view.shown_uncommitted(cx)),
+            editor: (view.and_then(|view| view.shown_editor(cx))).map(Entity::downgrade),
+        };
+        self.palette = cx.new(|cx| PaletteView::new(self.projects.clone(), shown, on, cx));
+        self._palette_events = cx.subscribe_in(&self.palette, window, Self::on_palette_event);
         self.show_palette(window, cx);
     }
 
@@ -377,18 +375,6 @@ impl Tarkka {
         }
         window.focus(&self.palette.focus_handle(cx), cx);
         cx.notify();
-    }
-
-    /// Opens the palette narrowed to `keyword`, as Ctrl B does.
-    fn open_palette_scoped(
-        &mut self,
-        keyword: Keyword,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_palette(None, window, cx);
-        self.palette
-            .update(cx, |palette, cx| palette.set_keyword(Some(keyword), cx));
     }
 
     /// Shows `project`'s main worktree.
@@ -708,7 +694,7 @@ impl Tarkka {
         }
         match self.content_focus(cx) {
             Some(content) => window.focus(&content, cx),
-            None => self.open_palette(None, window, cx),
+            None => self.open_palette(OpenOn::StartingTab, window, cx),
         }
     }
 
@@ -931,6 +917,16 @@ impl Tarkka {
         })
     }
 
+    /// The part of the title bar the palette is open under, while it's open as a menu.
+    fn open_title_menu(&self, cx: &App) -> Option<TitleBarCrumb> {
+        let menu = self.palette.read(cx).menu();
+        Some(match menu.filter(|_| self.palette_open())? {
+            TitleMenu::Project => TitleBarCrumb::Project,
+            TitleMenu::Branch => TitleBarCrumb::Branch,
+            TitleMenu::Worktrees => TitleBarCrumb::Worktrees,
+        })
+    }
+
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> TitleBar {
         let projects = self.projects.read(cx);
         let project = self.project_id().and_then(|id| {
@@ -945,7 +941,7 @@ impl Tarkka {
         let has_project = project.is_some();
         let open = |menu: TitleMenu| {
             view_callback(cx, move |this: &mut Self, window, cx| {
-                this.open_menu(menu, window, cx)
+                this.open_palette(OpenOn::Menu(menu), window, cx)
             })
         };
         let (errors, warnings, list_open) = self.notices.read(cx).badge(cx);
@@ -1108,10 +1104,10 @@ impl Render for Tarkka {
             .text_color(theme.colors.text)
             .font_family(theme.fonts.ui.clone())
             .on_action(cx.listener(|tarkka, _: &OpenPalette, window, cx| {
-                tarkka.open_palette(None, window, cx)
+                tarkka.open_palette(OpenOn::StartingTab, window, cx)
             }))
             .on_action(cx.listener(|tarkka, _: &OpenActive, window, cx| {
-                tarkka.open_palette(Some(Tab::Active), window, cx)
+                tarkka.open_palette(OpenOn::Tab(Tab::Active), window, cx)
             }))
             .on_action(
                 cx.listener(|tarkka, _: &ClosePalette, window, cx| {
@@ -1127,13 +1123,13 @@ impl Render for Tarkka {
                 cx.listener(|tarkka, _: &OpenFolder, window, cx| tarkka.open_folder(window, cx)),
             )
             .on_action(cx.listener(|tarkka, _: &ShowStashes, window, cx| {
-                tarkka.open_palette_scoped(Keyword::Stash, window, cx)
+                tarkka.open_palette(OpenOn::Keyword(Keyword::Stash), window, cx)
             }))
             .on_action(cx.listener(|tarkka, _: &SwitchBranch, window, cx| {
-                tarkka.open_palette_scoped(Keyword::Branch, window, cx)
+                tarkka.open_palette(OpenOn::Keyword(Keyword::Branch), window, cx)
             }))
             .on_action(cx.listener(|tarkka, _: &GoToLine, window, cx| {
-                tarkka.open_palette_scoped(Keyword::Line, window, cx)
+                tarkka.open_palette(OpenOn::Keyword(Keyword::Line), window, cx)
             }))
             .on_action(|_: &ZoomIn, _, cx| theme::step_zoom(1, cx))
             .on_action(|_: &ZoomOut, _, cx| theme::step_zoom(-1, cx))

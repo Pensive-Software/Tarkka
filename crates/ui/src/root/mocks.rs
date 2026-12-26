@@ -15,7 +15,7 @@ use theme::Theme;
 use super::{ButtonMenu, Launch, RunControl, Screen, Tarkka, making::Made};
 use crate::{
     mock_window,
-    palette::{Tab, TitleMenu},
+    palette::{OpenOn, Tab, TitleMenu},
     popover::PopoverHost,
     project::MainView,
     settings::SettingsView,
@@ -54,7 +54,7 @@ fn project(window: &mut Window, cx: &mut App) -> AnyView {
 fn palette(window: &mut Window, cx: &mut App) -> AnyView {
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
     view.update(cx, |tarkka, cx| {
-        tarkka.open_palette(Some(Tab::All), window, cx)
+        tarkka.open_palette(OpenOn::Tab(Tab::All), window, cx)
     });
     view.into()
 }
@@ -63,12 +63,12 @@ fn palette(window: &mut Window, cx: &mut App) -> AnyView {
 /// the row at `selected`.
 fn title_menu(menu: TitleMenu, selected: usize, window: &mut Window, cx: &mut App) -> AnyView {
     let view = mock_window::tarkka_on(fixtures::leftover_projects(cx), Some(HARBOR), window, cx);
-    let palette = view.update(cx, |tarkka, cx| {
-        tarkka.open_menu(menu, window, cx);
-        tarkka.palette.clone()
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_palette(OpenOn::Menu(menu), window, cx);
+        tarkka
+            .palette
+            .update(cx, |palette, _| palette.select(selected));
     });
-    // After the palette hears its query was cleared, which puts the selection back on top.
-    cx.defer(move |cx| palette.update(cx, |palette, _| palette.select(selected)));
     view.into()
 }
 

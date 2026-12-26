@@ -2,7 +2,10 @@ use gpui::{TestAppContext, VisualTestContext};
 use model::fixtures::{self, HARBOR, TARKKA};
 
 use super::*;
-use crate::test_support::{allow_whole_window, init};
+use crate::{
+    notices::TOAST_SECONDS,
+    test_support::{allow_whole_window, init},
+};
 
 fn palette_open(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
     view.read_with(cx, |tarkka, _| tarkka.palette_open())
@@ -15,7 +18,7 @@ fn input_focused(view: &Entity<Tarkka>, cx: &mut VisualTestContext) -> bool {
 #[gpui::test]
 #[expect(
     clippy::disallowed_methods,
-    reason = "a flow draws between switching project and opening the palette"
+    reason = "a flow draws after switching project"
 )]
 fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppContext) {
     allow_whole_window();
@@ -24,14 +27,13 @@ fn a_window_reads_the_project_it_switches_to_before_drawing_it(cx: &mut TestAppC
     let (view, cx) =
         cx.add_window_view(|window, cx| Tarkka::new(projects, Some(TARKKA), window, cx));
     cx.update(|_, cx| {
-        settings::Settings::load_project(HARBOR, "palette.open_on = \"commands\"\n", cx);
+        settings::Settings::load_project(HARBOR, "notices.toast_seconds = 10\n", cx);
     });
-    let tab = view.update_in(cx, |tarkka, window, cx| {
+    let seconds = view.update_in(cx, |tarkka, window, cx| {
         tarkka.show_project(HARBOR, window, cx);
-        tarkka.open_palette(None, window, cx);
-        tarkka.palette.read(cx).tab()
+        TOAST_SECONDS.get(window, cx)
     });
-    assert_eq!(tab, Tab::Commands);
+    assert_eq!(seconds, 10);
 }
 
 #[gpui::test]
