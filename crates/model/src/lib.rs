@@ -81,7 +81,7 @@ pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use pull_request::{Checks, Label, PullRequest, PullRequests, Review, Verdict};
 pub use recent::{RecentBackend, RecentProject};
 pub use review::{DiffLine, ReviewComment, ReviewPlace, ReviewThread};
-pub use runs::{Run, RunStatus, Runs};
+pub use runs::{Run, RunFailed, RunStatus, Runs};
 pub use terminal::{Terminal, TerminalStatus};
 pub use terminals::{Closing, Terminals};
 pub use text::{Rope, TextChange};

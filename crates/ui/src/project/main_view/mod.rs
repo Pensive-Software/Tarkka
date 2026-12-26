@@ -19,6 +19,7 @@ mod terminals;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 
 use gpui::{
@@ -100,7 +101,9 @@ pub(crate) struct MainView {
     followed: Arc<Changes>,
     /// The one the half used last shows, which may be read on a page.
     selected_file: Entity<SelectedFile>,
-    _subscriptions: [Subscription; 5],
+    /// When a key was last pressed in what the half used last shows.
+    typed: Option<SystemTime>,
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventEmitter<MainViewEvent> for MainView {}
@@ -129,6 +132,8 @@ impl MainView {
             cx.observe_self(Self::report_selection),
             Self::join_when_tabs_off(cx),
             Self::refocus_after_join(window, cx),
+            Self::note_typing(cx),
+            Self::follow_failed_runs(window, cx),
         ];
         Self {
             worktree,
@@ -143,6 +148,7 @@ impl MainView {
             modes: Modes::default(),
             followed: Arc::default(),
             selected_file,
+            typed: None,
             _subscriptions,
         }
     }

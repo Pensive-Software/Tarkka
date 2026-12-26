@@ -84,7 +84,9 @@ pub(crate) fn sample_run(command: &str, cx: &mut App) -> Entity<Runs> {
         command: command.into(),
         kind: RunKind::Project,
     };
-    runs.update(cx, |runs, cx| runs.run(Path::new(TARKKA_ROOT), &config, cx));
+    runs.update(cx, |runs, cx| {
+        runs.run(Path::new(TARKKA_ROOT), &config, None, cx)
+    });
     later(&runs, "tarkka", cx);
     runs
 }

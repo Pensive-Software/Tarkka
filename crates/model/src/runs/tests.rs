@@ -16,7 +16,9 @@ fn config(name: &str, command: &str) -> RunConfig {
 }
 
 fn run(runs: &Entity<Runs>, config: &RunConfig, cx: &mut TestAppContext) {
-    runs.update(cx, |runs, cx| runs.run(Path::new(TARKKA_ROOT), config, cx));
+    runs.update(cx, |runs, cx| {
+        runs.run(Path::new(TARKKA_ROOT), config, None, cx)
+    });
     cx.run_until_parked();
 }
 
