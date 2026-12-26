@@ -479,7 +479,7 @@ impl Changes {
 
     /// Whether Git can commit: nothing is conflicted, and something is staged or a merge is left
     /// to finish, which Git commits even when its files all match the branch's.
-    pub fn can_commit(&self) -> bool {
+    pub(crate) fn can_commit(&self) -> bool {
         self.conflicted_count() == 0 && (self.staged_count() > 0 || self.merging().is_some())
     }
 
@@ -492,7 +492,7 @@ impl Changes {
     /// Whether Git stashes the uncommitted work: something is uncommitted and nothing is
     /// conflicted. A merge in progress is dropped, though its conflicts are all resolved, and a
     /// rebase stays.
-    pub fn can_stash(&self) -> bool {
+    pub(crate) fn can_stash(&self) -> bool {
         self.conflicted_count() == 0 && !self.uncommitted.is_empty()
     }
 
