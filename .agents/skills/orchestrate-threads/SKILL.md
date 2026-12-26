@@ -60,7 +60,7 @@ Mark a PR ready when you've read its current head, want no changes and its check
 
 ## Reporting
 
-Report when something needs the user or a batch finishes, not on every wake. Every report is the whole board in three short lists: ready to merge, needs you, in progress. One line per item, with a link. For a thread's question, add your recommendation in one line. Show mockups inline.
+Report when something needs the user or a batch finishes, not on every wake. Every report is the whole board in three short lists: ready to merge, needs you, in progress. One line per item, with a link. For a thread's question, add your recommendation in one line. Link mockups and screenshots, and never show them inline.
 
 ## Keeping state
 
