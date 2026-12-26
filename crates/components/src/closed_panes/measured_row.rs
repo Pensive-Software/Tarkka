@@ -26,14 +26,6 @@ impl ClosedPanes {
 /// draw what it defers, such as a card that hangs from it.
 struct LaidOut(AnyElement);
 
-impl IntoElement for LaidOut {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for LaidOut {
     type RequestLayoutState = ();
     type PrepaintState = ();

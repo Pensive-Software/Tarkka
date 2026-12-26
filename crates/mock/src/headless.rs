@@ -7,8 +7,8 @@ use std::{
 };
 
 use gpui::{
-    AnyView, App, Context, Entity, HeadlessAppContext, IntoElement, Pixels,
-    PlatformHeadlessRenderer, PlatformTextSystem, Render, Result, Size, Window,
+    AnyView, App, Context, Entity, IntoElement, Pixels, PlatformHeadlessRenderer,
+    PlatformTextSystem, Render, Result, Size, TestAppContext, Window,
 };
 use image::RgbaImage;
 
@@ -25,32 +25,30 @@ pub(crate) fn render_headless<V: Render>(
         return Ok(None);
     };
     let renderer = Cell::new(Some(renderer));
-    let mut cx =
-        HeadlessAppContext::with_platform(text_system(), Arc::new(assets::Assets), move || {
-            Ok(renderer.take())
-        });
+    let mut cx = TestAppContext::builder()
+        .with_text_system(text_system())
+        .with_assets(Arc::new(assets::Assets))
+        .with_renderer_factory(move || Ok(renderer.take()))
+        .build();
     // The executor's clock holds still here, so with motion on each animation would draw its
     // first frame, such as a fade still clear. A mock shows where they settle.
     cx.update(|cx| {
         theme::init(cx);
         cx.set_reduce_motion(true);
     });
-    let window = cx.open_window(size, build_root)?;
-    cx.run_until_parked();
+    let window = cx.open_headless_window(size, build_root)?;
     // Some views finish setting up on the next frames, once their layout is measured, such as
     // scrolling to a heading. The mock draws those frames too.
     for _ in 0..MOST_FRAMES {
-        let ran = cx.update_window(window.into(), |_, window, cx| {
-            let ran = window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
-            ran
-        })?;
         cx.run_until_parked();
-        if ran == 0 {
+        if !cx.run_frame() {
             break;
         }
     }
-    cx.capture_screenshot(window.into()).map(Some)
+    cx.run_until_parked();
+    let shot = cx.capture_screenshot(window.into())?;
+    let (width, height) = (shot.size().width.into(), shot.size().height.into());
+    Ok(RgbaImage::from_raw_bgra(width, height, shot.into_bytes()))
 }
 
 /// libtest runs each `#[test]` on a thread it names after the test. macOS can't render there, which
@@ -98,7 +96,9 @@ fn headless_renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
 /// gpui_platform has no Windows headless renderer, so Windows uses the wgpu one Linux uses.
 #[cfg(target_os = "windows")]
 fn headless_renderer() -> Result<Option<Box<dyn PlatformHeadlessRenderer>>> {
-    Ok(Some(Box::new(gpui_wgpu::WgpuHeadlessRenderer::new()?)))
+    Ok(Some(Box::new(
+        gpui_renderer_wgpu::WgpuHeadlessRenderer::new()?,
+    )))
 }
 
 #[cfg(test)]

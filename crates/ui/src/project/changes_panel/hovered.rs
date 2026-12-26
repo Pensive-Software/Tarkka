@@ -8,7 +8,7 @@ use std::{
 };
 
 use components::COPIED_FOR;
-use gpui::{ClipboardItem, Context, SharedString, Task, Window};
+use gpui::{ClipboardItem, ClipboardKind, Context, SharedString, Task, Window};
 use model::FileKey;
 
 use super::ChangesPanel;
@@ -130,7 +130,10 @@ impl ChangesPanel {
         let Some(file) = shown.and_then(|key| self.worktree.file(&key, cx)) else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(file.path.display().to_string()));
+        cx.write_clipboard(
+            ClipboardKind::Standard,
+            ClipboardItem::new_string(file.path.display().to_string()),
+        );
         let over = |this: &mut Self| this.hovered.set_path(PathTip::Shown);
         self.hovered.set_path(PathTip::Copied {
             _over: clear_after(COPIED_FOR, over, cx),

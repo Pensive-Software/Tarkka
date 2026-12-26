@@ -574,6 +574,7 @@ impl Render for Editor {
                 canvas(
                     move |_, window, cx| {
                         Self::follow_width(&laid_out, window, cx);
+                        Self::show_unshown(&laid_out, window, cx);
                         Self::schedule_syntax(&laid_out, cx);
                     },
                     move |bounds, _, window, cx| {

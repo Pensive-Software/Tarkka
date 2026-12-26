@@ -5,7 +5,7 @@ use crate::{editor::keys::Undo, test_support::secondary};
 
 #[gpui::test]
 async fn shift_tab_outdents_the_selected_lines_as_one_undo_step(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     let original = "    one\n        two\nthree\n    four";
     retype(original, cx);
     // Selects the second and third lines, up to the fourth's start.
@@ -20,7 +20,7 @@ async fn shift_tab_outdents_the_selected_lines_as_one_undo_step(cx: &mut TestApp
 
 #[gpui::test]
 async fn shift_tab_keeps_the_cursor_on_its_text(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     retype("        one", cx);
     cx.simulate_keystrokes("left shift-tab");
     assert_eq!(text(&editor, cx), "    one");
@@ -30,7 +30,7 @@ async fn shift_tab_keeps_the_cursor_on_its_text(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn tab_indents_the_lines_of_a_selection_that_spans_several(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     retype("one\n\ntwo\nthree", cx);
     cx.simulate_keystrokes(&secondary("home"));
     cx.simulate_keystrokes("shift-down shift-down shift-end tab");
@@ -46,7 +46,7 @@ async fn tab_indents_the_lines_of_a_selection_that_spans_several(cx: &mut TestAp
 
 #[gpui::test]
 async fn ctrl_slash_comments_the_selected_lines_the_way_the_language_does(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     let original = "fn main() {\n    run();\n}";
     retype(original, cx);
     cx.simulate_keystrokes(&secondary("home"));

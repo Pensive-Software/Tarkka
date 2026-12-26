@@ -118,7 +118,7 @@ async fn a_discard_ends_once_undo_for_passes_unless_its_held(cx: &mut TestAppCon
         })
     };
     let wait = |time: Duration, cx: &mut TestAppContext| {
-        cx.executor().advance_clock(time);
+        cx.advance_clock(time);
         cx.run_until_parked();
     };
     let second = Duration::from_secs(1);

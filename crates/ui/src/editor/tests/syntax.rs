@@ -23,7 +23,7 @@ fn token_at(
 
 #[gpui::test]
 async fn syntax_follows_real_viewports_sides_and_edits(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor_on(Source::Uncommitted, SYNTAX_SAMPLE, cx).await;
+    let (editor, _, ref mut cx) = editor_on(Source::Uncommitted, SYNTAX_SAMPLE, cx).await;
     let (document, viewport) = editor.read_with(cx, |editor, _| {
         (
             editor.document().unwrap().clone(),
@@ -62,7 +62,7 @@ async fn syntax_follows_real_viewports_sides_and_edits(cx: &mut TestAppContext) 
     });
 
     editor.update_in(cx, |editor, _, cx| editor.reveal(54..58, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     document.read_with(cx, |document, _| {
         assert_eq!(
             visible_token_at(
@@ -100,7 +100,7 @@ async fn syntax_follows_real_viewports_sides_and_edits(cx: &mut TestAppContext) 
         );
     });
     scroll_to(cx, 66);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     document.read_with(cx, |document, _| {
         let text = document.text().to_string();
         assert!(
@@ -137,7 +137,7 @@ async fn syntax_follows_real_viewports_sides_and_edits(cx: &mut TestAppContext) 
         editor.set_mode(Mode::Changes, cx);
         editor.set_document(Some(commit.clone()), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let commit_viewport = editor.read_with(cx, |editor, _| editor.syntax_viewport.clone());
     document.read_with(cx, |document, _| {
         assert!(

@@ -130,14 +130,6 @@ impl RenderOnce for ClosedPanes {
 
 struct Columns(ClosedPanes);
 
-impl IntoElement for Columns {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Columns {
     type RequestLayoutState = ();
     type PrepaintState = Vec<AnyElement>;

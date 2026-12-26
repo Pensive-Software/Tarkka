@@ -6,7 +6,7 @@ use model::Projects;
 
 use crate::root::{
     Tarkka,
-    window::{first_window_bounds, window_options},
+    window::{expect_window, first_window_bounds, window_options},
 };
 
 /// Without a `size`, opens like the app's first window. Without a `mock`, shows the landing screen.
@@ -26,7 +26,7 @@ pub fn open_demo_window(
         Some(size) => WindowBounds::Windowed(Bounds::centered(None, size, cx)),
         None => first_window_bounds(cx),
     };
-    cx.open_window(window_options(bounds), |window, cx| {
+    let opened = cx.open_window(window_options(bounds), move |window, cx| {
         cx.new(|cx| {
             let mut tarkka = Tarkka::new(projects, None, window, cx);
             if let Some((mock, component)) = mock {
@@ -34,8 +34,8 @@ pub fn open_demo_window(
             }
             tarkka
         })
-    })
-    .expect("failed to open a window");
+    });
+    expect_window(opened, cx);
     Ok(())
 }
 

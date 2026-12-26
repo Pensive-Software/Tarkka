@@ -4,7 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use components::{ContextMenu, IconName};
-use gpui::{AnyElement, ClipboardItem, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{
+    AnyElement, ClipboardItem, ClipboardKind, Context, Pixels, Point, Window, div, prelude::*,
+};
 
 use super::FilesPanel;
 use crate::{
@@ -90,7 +92,7 @@ impl FilesPanel {
             Item::CopyPath => {
                 if let Some(path) = clicked.path() {
                     let path = path.display().to_string();
-                    cx.write_to_clipboard(ClipboardItem::new_string(path));
+                    cx.write_clipboard(ClipboardKind::Standard, ClipboardItem::new_string(path));
                 }
             }
         }

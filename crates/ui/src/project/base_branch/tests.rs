@@ -13,7 +13,7 @@ fn picking_a_branch_reads_the_projects_changes_against_it(cx: &mut TestAppContex
         follow_base_branches(projects.clone(), cx);
     });
     let base = |cx: &mut TestAppContext| {
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         projects.read_with(cx, |projects, cx| {
             let changes = projects.changes(Path::new(TARKKA_ROOT), cx).unwrap();
             changes.base.as_ref().map(|base| base.branch.to_string())

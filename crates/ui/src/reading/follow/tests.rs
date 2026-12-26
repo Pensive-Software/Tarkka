@@ -37,10 +37,10 @@ fn read_file(path: &str, old: &str, new: &str, cx: &mut App) -> ReadFile {
 }
 
 /// Shows three files, a.rs to c.rs, and returns them too.
-fn page(cx: &mut TestAppContext) -> (Entity<ReadingView>, Vec<ReadFile>, &mut VisualTestContext) {
+fn page(cx: &mut TestAppContext) -> (Entity<ReadingView>, Vec<ReadFile>, VisualTestContext) {
     init(cx);
     let files: Vec<_> = cx.update(|cx| ["a.rs", "b.rs", "c.rs"].map(|it| file(it, cx)).into());
-    let (view, cx) = cx.add_window_view(|_, cx| {
+    let (view, mut window) = cx.add_window_view(|_, cx| {
         let projects = cx.new(|_| fixtures::clean_projects());
         ReadingView::new(
             Subject::Uncommitted,
@@ -51,13 +51,14 @@ fn page(cx: &mut TestAppContext) -> (Entity<ReadingView>, Vec<ReadFile>, &mut Vi
         )
         .listed_beside()
     });
+    let cx = &mut window;
     cx.simulate_resize(size(px(1000.), px(500.)));
     cx.update(|window, cx| {
         let focus = view.read(cx).focus_handle.clone();
         window.focus(&focus, cx);
     });
     settle(cx);
-    (view, files, cx)
+    (view, files, window)
 }
 
 fn settle(cx: &mut VisualTestContext) {
@@ -144,7 +145,7 @@ fn place(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> (PathBuf, St
 
 #[gpui::test]
 fn a_comment_goes_with_its_lines_until_they_change(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(cx);
+    let (view, _, ref mut cx) = page(cx);
     comment(&view, "b.rs", "Why ten?", cx);
     assert_eq!(commented(&view, cx).as_deref(), Some("b.rs 30"));
 
@@ -161,7 +162,7 @@ fn a_comment_goes_with_its_lines_until_they_change(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_comment_on_several_lines_is_on_old_code_once_one_comes_between_them(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(cx);
+    let (view, _, ref mut cx) = page(cx);
     go_to(&view, "b.rs", cx);
     cx.simulate_keystrokes("shift-down");
     write("Both of these", cx);
@@ -174,7 +175,7 @@ fn a_comment_on_several_lines_is_on_old_code_once_one_comes_between_them(cx: &mu
 
 #[gpui::test]
 fn a_comment_on_a_removed_line_is_on_old_code_once_the_line_is_back(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(cx);
+    let (view, _, ref mut cx) = page(cx);
     edit(&view, "b.rs", "b.rs 50\n", "", cx);
     view.update_in(cx, |view, window, cx| {
         let mut changes = view.lines.changes.iter();
@@ -198,7 +199,7 @@ fn a_comment_on_a_removed_line_is_on_old_code_once_the_line_is_back(cx: &mut Tes
 
 #[gpui::test]
 fn a_comment_waits_out_a_conflict_and_goes_where_its_lines_went(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     comment(&view, "b.rs", "Why ten?", cx);
     let mut conflicted = files[1].clone();
     conflicted.change.worktree = Some(FileStatus::Conflicted);
@@ -210,7 +211,7 @@ fn a_comment_waits_out_a_conflict_and_goes_where_its_lines_went(cx: &mut TestApp
 
 #[gpui::test]
 fn what_you_wrote_on_a_file_stays_once_the_file_goes(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     go_to(&view, "b.rs", cx);
     write("Half a thought", cx);
     set_files(&view, &[&files[0], &files[2]], cx);
@@ -239,7 +240,7 @@ fn what_you_wrote_on_a_file_stays_once_the_file_goes(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_draft_goes_with_its_lines_while_its_typed(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(cx);
+    let (view, _, ref mut cx) = page(cx);
     go_to(&view, "b.rs", cx);
     write("Why ", cx);
     edit(&view, "b.rs", "b.rs 2\n", "two\nmore\n", cx);
@@ -254,7 +255,7 @@ fn a_draft_goes_with_its_lines_while_its_typed(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_page_stays_put_as_files_come_and_go_around_it(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     go_to(&view, "b.rs", cx);
     let before = place(&view, cx);
     assert_eq!(before.0, Path::new("b.rs"));
@@ -275,7 +276,7 @@ fn the_page_stays_put_as_files_come_and_go_around_it(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_comment_goes_with_its_file_to_the_name_git_gives_it(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     comment(&view, "b.rs", "Why ten?", cx);
     // Git lists a rename as a file at the new path, whose document is another.
     let mut renamed = cx.update(|_, cx| {
@@ -292,7 +293,7 @@ fn a_comment_goes_with_its_file_to_the_name_git_gives_it(cx: &mut TestAppContext
 
 #[gpui::test]
 fn closing_the_comments_goes_back_to_where_the_page_was_among_other_lines(cx: &mut TestAppContext) {
-    let (view, _, cx) = page(cx);
+    let (view, _, ref mut cx) = page(cx);
     comment(&view, "c.rs", "Why ten?", cx);
     go_to(&view, "b.rs", cx);
     let before = place(&view, cx);
@@ -312,8 +313,9 @@ fn closing_the_comments_goes_back_to_where_the_page_was_among_other_lines(cx: &m
 fn undo_a_replacement(
     then: impl FnOnce(&mut VisualTestContext),
     cx: &mut TestAppContext,
-) -> (Entity<ReadingView>, &mut VisualTestContext) {
-    let (view, files, cx) = page(cx);
+) -> (Entity<ReadingView>, VisualTestContext) {
+    let (view, files, mut window) = page(cx);
+    let cx = &mut window;
     let old = numbered("d.rs", 0..80);
     let new = (old.replace("d.rs 10\n", "ten\n"))
         .replace("d.rs 30\n", "d.rs 30\nadded first\n")
@@ -323,12 +325,12 @@ fn undo_a_replacement(
     go_to(&view, "d.rs", cx);
     then(cx);
     edit(&view, "d.rs", "ten\n", "d.rs 10\n", cx);
-    (view, cx)
+    (view, window)
 }
 
 #[gpui::test]
 fn undoing_the_change_being_read_goes_to_the_one_after_it(cx: &mut TestAppContext) {
-    let (view, cx) = undo_a_replacement(|_| {}, cx);
+    let (view, ref mut cx) = undo_a_replacement(|_| {}, cx);
     let reading = view.read_with(cx, |view, _| {
         let row = view.lines.changes[view.current].rows.start;
         let line = view.lines.rows[row].line().unwrap();
@@ -339,7 +341,7 @@ fn undoing_the_change_being_read_goes_to_the_one_after_it(cx: &mut TestAppContex
 
 #[gpui::test]
 fn a_draft_on_a_removed_line_stays_on_it_once_the_line_is_back(cx: &mut TestAppContext) {
-    let (view, cx) = undo_a_replacement(|cx| write("Why ten?", cx), cx);
+    let (view, ref mut cx) = undo_a_replacement(|cx| write("Why ten?", cx), cx);
     let written = view.read_with(cx, |view, cx| view.written(cx));
     let line = DiffLine::New(10);
     assert_eq!(written, Some(("Why ten?".into(), (line, line))));
@@ -347,7 +349,7 @@ fn a_draft_on_a_removed_line_stays_on_it_once_the_line_is_back(cx: &mut TestAppC
 
 #[gpui::test]
 fn a_draft_put_away_leaves_the_keyboard_where_it_went_meanwhile(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     go_to(&view, "b.rs", cx);
     write("Half a thought", cx);
     let elsewhere = cx.update(|window, cx| {
@@ -361,7 +363,7 @@ fn a_draft_put_away_leaves_the_keyboard_where_it_went_meanwhile(cx: &mut TestApp
 
 #[gpui::test]
 fn a_fold_opened_between_an_edit_and_the_next_frame_loses_none_of_it(cx: &mut TestAppContext) {
-    let (view, files, cx) = page(cx);
+    let (view, files, ref mut cx) = page(cx);
     comment(&view, "b.rs", "Why ten?", cx);
     let page = view.clone();
     cx.update(|_, cx| {

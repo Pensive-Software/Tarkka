@@ -68,7 +68,7 @@ fn changing_a_setting_back_while_it_saves_saves_it_back(cx: &mut TestAppContext)
         files.save_settings("density = \"dense\"".into(), cx)
     });
     while fake.settings() != "density = \"dense\"" {
-        cx.executor().tick();
+        cx.tick();
     }
     files.update(cx, |files, cx| {
         files.save_settings("density = \"calm\"".into(), cx)

@@ -31,17 +31,18 @@ impl Render for Rows {
     }
 }
 
-fn rows(cx: &mut TestAppContext) -> (Entity<Rows>, &mut VisualTestContext) {
+fn rows(cx: &mut TestAppContext) -> (Entity<Rows>, VisualTestContext) {
     cx.update(init);
-    let (rows, cx) = cx.add_window_view(|_, _| {
+    let (rows, mut window) = cx.add_window_view(|_, _| {
         let list = ListState::new(100, ListAlignment::Top, px(0.)).measure_all();
         Rows {
             scroll: SmoothScroll::of(list.clone()),
             list,
         }
     });
-    cx.run_until_parked();
-    (rows, cx)
+    let cx = &mut window;
+    cx.run_until_parked_with_frame();
+    (rows, window)
 }
 
 fn wheel(delta: ScrollDelta, cx: &mut VisualTestContext) {
@@ -60,7 +61,7 @@ fn top(rows: &Entity<Rows>, cx: &mut VisualTestContext) -> Pixels {
 
 #[gpui::test]
 fn a_wheel_notch_glides_a_list_and_notches_add_up(cx: &mut TestAppContext) {
-    let (rows, cx) = rows(cx);
+    let (rows, ref mut cx) = rows(cx);
     wheel(ScrollDelta::Pixels(point(px(0.), px(-1.))), cx);
     assert_eq!(top(&rows, cx), px(-1.), "a trackpad moves the list at once");
 
@@ -75,8 +76,10 @@ fn a_wheel_notch_glides_a_list_and_notches_add_up(cx: &mut TestAppContext) {
     wheel(ScrollDelta::Lines(point(0., -2.)), cx);
     run_frames(cx, WHEEL_GLIDE * 2);
     let done = top(&rows, cx);
-    let notch = ScrollDelta::Lines(point(0., -2.))
-        .pixel_delta(cx.update(|window, _| WHEEL_LINE.to_pixels(window.rem_size())));
+    let notch = ScrollDelta::Lines(point(0., -2.)).pixel_delta(
+        cx.update(|window, _| WHEEL_LINE.to_pixels(window.rem_size())),
+        Size::default(),
+    );
     assert!(
         px(-1.) > partway && partway > done,
         "{partway:?} then {done:?}"
@@ -92,14 +95,14 @@ fn notches_past_the_rows_measured_so_far_go_the_whole_way(cx: &mut TestAppContex
     cx.update(init);
     // Without measuring every row, the list only knows the rows it has drawn, which reach
     // 200 pixels past the window, as the editor's do.
-    let (rows, cx) = cx.add_window_view(|_, _| {
+    let (rows, ref mut cx) = cx.add_window_view(|_, _| {
         let list = ListState::new(1_000, ListAlignment::Top, px(200.));
         Rows {
             scroll: SmoothScroll::of(list.clone()),
             list,
         }
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     for _ in 0..4 {
         wheel(ScrollDelta::Lines(point(0., -3.)), cx);
     }
@@ -111,7 +114,7 @@ fn notches_past_the_rows_measured_so_far_go_the_whole_way(cx: &mut TestAppContex
 
 #[gpui::test]
 fn moving_the_list_some_other_way_ends_the_glide(cx: &mut TestAppContext) {
-    let (rows, cx) = rows(cx);
+    let (rows, ref mut cx) = rows(cx);
     wheel(ScrollDelta::Lines(point(0., -5.)), cx);
     run_frames(cx, WHEEL_GLIDE / 3);
     rows.update(cx, |rows, _| rows.list.set_position(px(-7.)));
@@ -122,7 +125,7 @@ fn moving_the_list_some_other_way_ends_the_glide(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn without_smooth_scrolling_a_notch_moves_at_once(cx: &mut TestAppContext) {
-    let (rows, cx) = rows(cx);
+    let (rows, ref mut cx) = rows(cx);
     cx.update(|_, cx| SMOOTH.set(false, cx));
     wheel(ScrollDelta::Lines(point(0., -2.)), cx);
     assert!(top(&rows, cx) < px(0.));
@@ -131,7 +134,7 @@ fn without_smooth_scrolling_a_notch_moves_at_once(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_glide_stops_at_the_end(cx: &mut TestAppContext) {
-    let (rows, cx) = rows(cx);
+    let (rows, ref mut cx) = rows(cx);
     wheel(ScrollDelta::Lines(point(0., -10_000.)), cx);
     run_frames(cx, WHEEL_GLIDE * 2);
     let most = rows.read_with(cx, |rows, _| rows.list.most());

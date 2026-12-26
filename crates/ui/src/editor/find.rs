@@ -295,7 +295,7 @@ impl Editor {
             self.rows.iter().position(shows)
         });
         if let Some(row) = row {
-            self.list.scroll_to_reveal_item(row);
+            self.show_row(row);
         }
     }
 

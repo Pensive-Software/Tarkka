@@ -140,7 +140,7 @@ async fn edits_keep_a_document_open_until_they_are_saved(cx: &mut TestAppContext
     drop(opened);
     cx.run_until_parked();
     assert!(is_open(&projects, &key, cx), "closed before saving");
-    cx.executor().advance_clock(delay);
+    cx.advance_clock(delay);
     cx.run_until_parked();
     let on_disk = git.read_file(Path::new(fixtures::TARKKA_ROOT), Path::new(COLORS));
     assert!(matches!(on_disk.unwrap(), Version::Text(text) if text.starts_with("// typed")));

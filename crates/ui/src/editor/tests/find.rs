@@ -12,7 +12,7 @@ fn selected(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> Range<usize>
 
 #[gpui::test]
 async fn ctrl_f_selects_matches_as_the_query_is_typed_and_enter_steps_on(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     let original = "one two\nONE\none two";
     retype(original, cx);
     cx.simulate_keystrokes(&secondary("home"));
@@ -49,7 +49,7 @@ async fn ctrl_f_selects_matches_as_the_query_is_typed_and_enter_steps_on(cx: &mu
 
 #[gpui::test]
 async fn ctrl_f_searches_for_the_selected_text_and_follows_edits(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     retype("beta alpha\nbeta", cx);
     cx.simulate_keystrokes(&secondary("home"));
     cx.simulate_keystrokes(&word("shift-right"));
@@ -69,7 +69,7 @@ async fn ctrl_f_searches_for_the_selected_text_and_follows_edits(cx: &mut TestAp
 
 #[gpui::test]
 async fn find_counts_and_steps_to_the_matches_in_removed_lines_that_show(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor_on(Source::Uncommitted, SYNTAX_SAMPLE, cx).await;
+    let (editor, _, ref mut cx) = editor_on(Source::Uncommitted, SYNTAX_SAMPLE, cx).await;
     let sample = text(&editor, cx);
     let replaced = sample.find("    private final").unwrap();
     let cafe = sample.find("final").unwrap();
@@ -120,7 +120,7 @@ async fn find_counts_and_steps_to_the_matches_in_removed_lines_that_show(cx: &mu
 
 #[gpui::test]
 async fn find_leaves_out_the_marker_lines_a_conflicts_labels_stand_for(cx: &mut TestAppContext) {
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     let conflicted = text(&editor, cx);
     let selected = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| editor.selection.range.clone())
@@ -151,7 +151,7 @@ async fn find_leaves_out_the_marker_lines_a_conflicts_labels_stand_for(cx: &mut 
 async fn find_in_the_three_panes_reaches_a_conflict_once_it_settles_into_the_result(
     cx: &mut TestAppContext,
 ) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     let conflicted = text(&editor, cx);
     let selected = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| editor.selection.range.clone())
@@ -171,7 +171,7 @@ async fn find_in_the_three_panes_reaches_a_conflict_once_it_settles_into_the_res
         editor.answer(0, ConflictSide::Ours, Some(Answer::Accepted), cx);
         editor.answer(0, ConflictSide::Theirs, Some(Answer::Dismissed), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(count(cx), "1 match");
     cx.simulate_keystrokes("enter");
     assert_eq!(count(cx), "1 of 1");

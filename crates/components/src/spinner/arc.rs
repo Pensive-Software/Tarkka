@@ -3,8 +3,8 @@
 use std::f32::consts::{PI, TAU};
 
 use gpui::{
-    Animation, App, Bounds, FillOptions, Hsla, PathBuilder, PathStyle, Pixels, Point, Window,
-    canvas, div, point, prelude::*,
+    Animation, App, Bounds, Hsla, PathBuilder, Pixels, Point, Window, canvas, div, point,
+    prelude::*,
 };
 use theme::Dp;
 
@@ -16,9 +16,6 @@ const RADIUS: f32 = 9. / 24.;
 const STROKE: f32 = 2. / 24.;
 /// How far round the whole arc goes.
 const SWEEP: f32 = TAU * 0.8;
-
-/// How far from round its edge may be, in pixels. The default leaves corners that show at this size.
-const TOLERANCE: f32 = 0.01;
 
 /// The arc grown to `grown` of its length, turning.
 #[derive(IntoElement)]
@@ -52,8 +49,7 @@ pub(super) fn still(turn: f32, grown: f32, color: Hsla) -> impl IntoElement {
         let head = tail + sweep;
         let long = sweep > PI;
         let round = |radius: Pixels| point(radius, radius);
-        let smooth = FillOptions::default().with_tolerance(TOLERANCE);
-        let mut path = PathBuilder::fill().with_style(PathStyle::Fill(smooth));
+        let mut path = PathBuilder::fill();
         path.move_to(at(tail, outer));
         path.arc_to(round(outer), Pixels::ZERO, long, true, at(head, outer));
         path.arc_to(round(half), Pixels::ZERO, false, true, at(head, inner));

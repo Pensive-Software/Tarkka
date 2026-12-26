@@ -5,7 +5,7 @@ use super::*;
 
 #[gpui::test]
 async fn ctrl_click_on_a_symbol_moves_the_cursor_to_its_definition(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor_on(Source::Uncommitted, LANGUAGE_SAMPLE, cx).await;
+    let (editor, _, ref mut cx) = editor_on(Source::Uncommitted, LANGUAGE_SAMPLE, cx).await;
     let (call, declared) = editor.read_with(cx, |editor, cx| {
         let text = editor.text(cx).unwrap().to_string();
         let call = text.find("shorten(&greeting)").unwrap();
@@ -26,7 +26,7 @@ async fn ctrl_click_on_a_symbol_moves_the_cursor_to_its_definition(cx: &mut Test
     cx.simulate_mouse_move(over, None, ctrl);
     assert_eq!(link(cx), Some(call..call + "shorten".len()));
     cx.simulate_click(over, ctrl);
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let cursor = editor.read_with(cx, |editor, _| editor.selection.cursor());
     assert_eq!(cursor, declared);
 }

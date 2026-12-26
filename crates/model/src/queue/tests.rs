@@ -30,8 +30,7 @@ fn jobs_run_one_at_a_time_in_the_order_they_were_pushed(cx: &mut TestAppContext)
         }
         assert!(model.writes.is_busy());
     });
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(30));
+    cx.advance_clock(std::time::Duration::from_millis(30));
     cx.run_until_parked();
     assert_eq!(
         *log.borrow(),

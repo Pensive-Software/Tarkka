@@ -38,14 +38,14 @@ impl Render for Row {
 #[gpui::test]
 fn clicking_a_folder_asks_for_one_and_sets_the_one_picked(cx: &mut TestAppContext) {
     crate::test_support::init(cx);
-    let (_, cx) = cx.add_window_view(|_, _| Row);
+    let (_, ref mut cx) = cx.add_window_view(|_, _| Row);
     cx.simulate_click(point(px(20.), px(10.)), Modifiers::none());
-    assert!(cx.did_prompt_for_paths());
+    assert!(cx.platform().did_prompt_for_paths());
     let folder = PathBuf::from("/caches/tarkka");
-    cx.simulate_path_prompt_response({
+    cx.platform().simulate_path_prompt_response({
         let folder = folder.clone();
         move |_| Some(vec![folder])
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(cx.update(|window, cx| CACHE.get(window, cx)), Some(folder));
 }

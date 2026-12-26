@@ -18,7 +18,7 @@ fn conflict_count(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> usize 
 #[gpui::test]
 async fn only_a_conflicted_file_shows_its_conflicts_as_sides_in_any_mode(cx: &mut TestAppContext) {
     let source = Source::Uncommitted;
-    let (editor, _, cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
+    let (editor, _, ref mut cx) = editor_in(HARBOR_ROOT, source, CONFLICTED_SAMPLE, cx).await;
     assert_eq!(side_labels(&editor, cx), 0);
     editor.update(cx, |editor, cx| editor.set_conflicted(true, cx));
     assert_eq!(side_labels(&editor, cx), 4);
@@ -28,7 +28,7 @@ async fn only_a_conflicted_file_shows_its_conflicts_as_sides_in_any_mode(cx: &mu
 
 #[gpui::test]
 async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestAppContext) {
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     let conflicted = text(&editor, cx);
     editor.update(cx, |editor, cx| {
         editor.answer(1, ConflictSide::Theirs, Some(Answer::Accepted), cx);
@@ -37,7 +37,7 @@ async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestA
     editor.update(cx, |editor, cx| {
         editor.answer(1, ConflictSide::Ours, Some(Answer::Accepted), cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let settled = text(&editor, cx);
     // Theirs was answered first, so its lines come first.
     assert!(settled.contains(
@@ -49,7 +49,7 @@ async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestA
     assert_eq!(conflict_count(&editor, cx), 1);
 
     editor.update_in(cx, |editor, window, cx| editor.undo(&Undo, window, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(text(&editor, cx), conflicted);
     assert_eq!(conflict_count(&editor, cx), 2);
     let answers = |cx: &mut VisualTestContext| {
@@ -60,14 +60,14 @@ async fn answering_both_sides_settles_a_conflict_as_one_undo_step(cx: &mut TestA
     assert_eq!(answers(cx), [false, true]);
 
     editor.update_in(cx, |editor, window, cx| editor.redo(&Redo, window, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(text(&editor, cx), settled);
     assert_eq!(answers(cx), [true, true]);
 }
 
 #[gpui::test]
 async fn an_answer_can_be_taken_back_until_the_file_is_resolved(cx: &mut TestAppContext) {
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     let conflicted = text(&editor, cx);
     let answers = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
@@ -79,7 +79,7 @@ async fn an_answer_can_be_taken_back_until_the_file_is_resolved(cx: &mut TestApp
         editor.answer(0, ConflictSide::Ours, accepted, cx);
         editor.answer(0, ConflictSide::Theirs, accepted, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let settled = text(&editor, cx);
 
     // Another file shown in between, as switching tabs does.
@@ -90,13 +90,13 @@ async fn an_answer_can_be_taken_back_until_the_file_is_resolved(cx: &mut TestApp
         editor.set_document_at(document, Some(place), cx);
         editor.set_conflicted(true, cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(answers(cx), [accepted; 2]);
 
     editor.update(cx, |editor, cx| {
         editor.answer(0, ConflictSide::Ours, None, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert_eq!(text(&editor, cx), conflicted);
     assert_eq!(answers(cx), [None, accepted]);
 
@@ -117,7 +117,7 @@ async fn accepting_a_side_can_settle_its_conflict_with_the_other_left_to_add(
     use Answer::{Accepted, Dismissed};
     use ConflictSide::{Ours, Theirs};
 
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     cx.update(|_, cx| ACCEPTS_ONE.set(true, cx));
     let conflicted = text(&editor, cx);
     let answers = |cx: &mut VisualTestContext| {
@@ -127,14 +127,14 @@ async fn accepting_a_side_can_settle_its_conflict_with_the_other_left_to_add(
     };
     let answer = |side, answer, cx: &mut VisualTestContext| {
         editor.update(cx, |editor, cx| editor.answer(0, side, answer, cx));
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
     let step = |undo: bool, cx: &mut VisualTestContext| {
         editor.update_in(cx, |editor, window, cx| match undo {
             true => editor.undo(&Undo, window, cx),
             false => editor.redo(&Redo, window, cx),
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
     };
 
     answer(Ours, Some(Accepted), cx);
@@ -169,7 +169,7 @@ async fn accepting_a_side_can_settle_its_conflict_with_the_other_left_to_add(
 
 #[gpui::test]
 async fn the_cursor_and_edits_stay_off_marker_lines(cx: &mut TestAppContext) {
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     let conflicted = text(&editor, cx);
     let ours = "    window.scale_factor() * settings.ui_scale";
     let ours_end = conflicted.find(ours).unwrap() + ours.len();
@@ -197,7 +197,7 @@ async fn the_cursor_and_edits_stay_off_marker_lines(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn an_answer_stays_when_a_line_above_its_conflict_is_commented_out(cx: &mut TestAppContext) {
-    let (editor, cx) = conflicted_editor(cx).await;
+    let (editor, ref mut cx) = conflicted_editor(cx).await;
     editor.update(cx, |editor, cx| {
         editor.answer(1, ConflictSide::Theirs, Some(Answer::Accepted), cx);
     });

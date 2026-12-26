@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use gpui::{AssetSource, Result, SharedString};
-use image::{ImageFormat, RgbaImage};
+use gpui::{AssetSource, BgraImage, Result, SharedString};
+use image::ImageFormat;
 
 macro_rules! bundled {
     ($($path:literal),* $(,)?) => {
@@ -133,12 +133,13 @@ const FILES: &[(&str, &[u8])] = bundled![
 ];
 
 /// The app icon, which X11 shows on each window.
-pub fn app_icon() -> Arc<RgbaImage> {
-    static ICON: LazyLock<Arc<RgbaImage>> = LazyLock::new(|| {
+pub fn app_icon() -> Arc<BgraImage> {
+    static ICON: LazyLock<Arc<BgraImage>> = LazyLock::new(|| {
         let png = include_bytes!("../../../assets/icon.png");
         let image = image::load_from_memory_with_format(png, ImageFormat::Png)
             .expect("icon.png is a valid PNG");
-        Arc::new(image.into_rgba8())
+        let icon = BgraImage::from_rgba(image.into_rgba8()).expect("icon.png has pixels");
+        Arc::new(icon)
     });
     ICON.clone()
 }

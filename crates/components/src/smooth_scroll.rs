@@ -8,8 +8,8 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
     App, Context, DispatchPhase, Div, EntityId, HitboxBehavior, ListState, Modifiers, Pixels,
-    Point, ScrollEvent, ScrollHandle, Stateful, UniformListScrollHandle, Window, canvas, point,
-    prelude::*,
+    Point, ScrollEvent, ScrollHandle, Size, Stateful, UniformListScrollHandle, Window, canvas,
+    point, prelude::*,
 };
 use settings::{AnySetting, Control, Page, Setting, Settings};
 use theme::{Dp, dp};
@@ -43,6 +43,8 @@ pub trait Scrollable: Clone + 'static {
     /// How far the content can scroll, as a positive distance.
     fn most(&self) -> Pixels;
     fn set_position(&self, position: Pixels);
+    /// How big the part that shows is.
+    fn viewport(&self) -> Size<Pixels>;
     /// How far a wheel event that moved by `delta` moves it.
     fn wheeled(&self, delta: Point<Pixels>, _: Modifiers) -> Pixels {
         delta.y
@@ -61,6 +63,10 @@ impl Scrollable for ScrollHandle {
     fn set_position(&self, top: Pixels) {
         self.set_offset(point(self.offset().x, top));
     }
+
+    fn viewport(&self) -> Size<Pixels> {
+        self.bounds().size
+    }
 }
 
 /// A list measures its rows as it draws them, so how far it can scroll grows as it does.
@@ -75,6 +81,10 @@ impl Scrollable for ListState {
 
     fn set_position(&self, top: Pixels) {
         self.set_offset_from_scrollbar(point(Pixels::ZERO, top));
+    }
+
+    fn viewport(&self) -> Size<Pixels> {
+        self.viewport_bounds().size
     }
 }
 
@@ -93,6 +103,10 @@ impl Scrollable for Sideways {
 
     fn set_position(&self, left: Pixels) {
         self.0.set_offset(point(left, self.0.offset().y));
+    }
+
+    fn viewport(&self) -> Size<Pixels> {
+        self.0.bounds().size
     }
 
     fn wheeled(&self, delta: Point<Pixels>, modifiers: Modifiers) -> Pixels {
@@ -203,7 +217,7 @@ impl<T: Scrollable> SmoothScroll<T> {
 
     fn wheeled(&self, event: &ScrollEvent, window: &Window) -> Pixels {
         let line = WHEEL_LINE.to_pixels(window.rem_size());
-        let delta = event.delta.pixel_delta(line);
+        let delta = event.delta.pixel_delta(line, self.0.target.viewport());
         self.0.target.wheeled(delta, event.modifiers)
     }
 

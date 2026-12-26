@@ -35,13 +35,13 @@ mod wrap;
 
 use std::ops::Range;
 
-use components::SmoothScroll;
+use components::{SmoothScroll, draw_again};
 use conflicts::Conflicts;
 use given::Given;
 pub(crate) use given::accepted_side;
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, ListAlignment, ListOffset, ListState, Pixels,
-    Subscription, Task, Window, px,
+    Subscription, Task, WeakEntity, Window, px,
 };
 use hover::HoverState;
 use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
@@ -119,6 +119,8 @@ pub struct Editor {
     wrap: Option<Wrap>,
     /// Whether the next frame scrolls to show the cursor.
     autoscroll: bool,
+    /// The row to show once the list has laid out the ones above it.
+    unshown: Option<Row>,
     layouts: Layouts,
     find: Option<find::Find>,
     hover: Option<HoverState>,
@@ -163,6 +165,7 @@ impl Editor {
             scroll_x: Pixels::ZERO,
             wrap: Wrap::of(scope, cx),
             autoscroll: false,
+            unshown: None,
             layouts: Layouts::default(),
             find: None,
             hover: None,
@@ -253,6 +256,7 @@ impl Editor {
         if let Some(scroll_top) = scroll_top {
             self.list.scroll_to(scroll_top);
             self.autoscroll = false;
+            self.unshown = None;
         }
     }
 
@@ -375,19 +379,53 @@ impl Editor {
 
     /// A fold never hides the cursor's line.
     fn reveal_cursor(&mut self, cx: &mut Context<Self>) {
-        let Some(line) = self
-            .text(cx)
-            .map(|text| text.byte_to_line(self.selection.cursor()))
-        else {
+        if self.document.is_none() {
             return;
-        };
+        }
         self.update_rows(cx);
-        if let Some(row) = self.row_of(line) {
+        if let Some(row) = self.cursor_row(cx) {
             self.scroll.stop();
-            self.list.scroll_to_reveal_item(row);
+            self.show_row(row);
         }
         self.autoscroll = true;
         cx.notify();
+    }
+
+    /// Scrolls no further than it takes to show `row`. The list can't tell how far that is past
+    /// rows it hasn't laid out, and would hide what's above `row` even when it all fits.
+    fn show_row(&mut self, row: usize) {
+        let laid_out = row <= self.list.logical_scroll_top().item_ix
+            || self.list.bounds_for_item(row - 1).is_some();
+        if laid_out {
+            self.unshown = None;
+            self.list.scroll_to_reveal_item(row);
+        } else {
+            self.unshown = Some(self.rows[row].clone());
+        }
+    }
+
+    /// Runs once the list is laid out.
+    fn show_unshown(this: &WeakEntity<Self>, window: &Window, cx: &mut App) {
+        this.update(cx, |this, cx| {
+            let Some(unshown) = this.unshown.take() else {
+                return;
+            };
+            let row =
+                (this.rows.iter().position(|row| *row == unshown)).or_else(|| this.cursor_row(cx));
+            let before = this.list.logical_scroll_top();
+            if let Some(row) = row {
+                this.list.scroll_to_reveal_item(row);
+            }
+            if this.list.logical_scroll_top() != before {
+                draw_again(window);
+            }
+        })
+        .ok();
+    }
+
+    fn cursor_row(&self, cx: &App) -> Option<usize> {
+        let line = self.text(cx)?.byte_to_line(self.selection.cursor());
+        self.row_of(line)
     }
 
     fn row_of(&self, line: usize) -> Option<usize> {

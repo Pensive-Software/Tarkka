@@ -16,7 +16,7 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
     use components::PaneRow;
     use pane_view::Landing;
 
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     let sliding =
         |cx: &mut VisualTestContext| editor.read_with(cx, |editor, _| editor.panes.sliding());
     let landing = |rows| Landing { conflict: 0, rows };
@@ -31,8 +31,8 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
         editor.answer(0, ConflictSide::Theirs, Some(Answer::Accepted), cx);
     });
     assert_eq!(sliding(cx), Some((ConflictSide::Theirs, landing(0..1))));
-    cx.executor().advance_clock(PaneRow::SLIDE);
-    cx.run_until_parked();
+    cx.advance_clock(PaneRow::SLIDE);
+    cx.run_until_parked_with_frame();
     assert_eq!(sliding(cx), None);
 
     // The second settles the conflict, and its lines land under the first's.
@@ -70,7 +70,7 @@ async fn an_accepted_sides_lines_cross_into_the_result_of_the_three_panes(cx: &m
 async fn a_click_in_the_closed_panes_reaches_only_the_line_the_result_draws_there(
     cx: &mut TestAppContext,
 ) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     let after = editor.read_with(cx, |editor, _| editor.conflicts.framed()[0].lines.end);
     // Where the first line after the first conflict is drawn, and how many times.
     let drawn = |cx: &mut VisualTestContext| {
@@ -100,7 +100,7 @@ async fn a_click_in_the_closed_panes_reaches_only_the_line_the_result_draws_ther
     // Kept open, the result is as tall as the sides.
     cx.update(|_, cx| EMPTY_RESULT.set(EmptyResult::Open, cx));
     editor.update(cx, |_, cx| cx.notify());
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let open = drawn(cx);
     assert_eq!(open.len(), 1);
     assert!(open[0].top() > closed[0].bottom());
@@ -108,9 +108,9 @@ async fn a_click_in_the_closed_panes_reaches_only_the_line_the_result_draws_ther
 
 #[gpui::test]
 async fn the_closed_panes_keep_the_cursor_in_view_where_the_file_scrolls(cx: &mut TestAppContext) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     cx.simulate_resize(size(px(1200.), px(200.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let shown = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, cx| {
             let text = editor.text(cx).unwrap();
@@ -126,7 +126,7 @@ async fn the_closed_panes_keep_the_cursor_in_view_where_the_file_scrolls(cx: &mu
     for key in ["down", "up"] {
         for step in 0..20 {
             cx.simulate_keystrokes(key);
-            cx.run_until_parked();
+            cx.run_until_parked_with_frame();
             assert!(shown(cx), "{key} {step}");
         }
     }
@@ -136,7 +136,7 @@ async fn the_closed_panes_keep_the_cursor_in_view_where_the_file_scrolls(cx: &mu
 async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
     cx: &mut TestAppContext,
 ) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     editor.update(cx, |editor, cx| {
         editor.answer(1, ConflictSide::Theirs, Some(Answer::Accepted), cx);
     });
@@ -146,7 +146,7 @@ async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
         let whole = 0..document.text().len_bytes();
         document.edit(whole, "fn main() {}\n", cx);
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     editor.read_with(cx, |editor, _| {
         assert!(editor.shows_panes());
         assert!(editor.panes.bands().is_empty());
@@ -155,7 +155,7 @@ async fn a_conflict_that_goes_from_the_text_takes_the_lines_crossing_into_it(
 
 #[gpui::test]
 async fn an_edit_in_plain_mode_keeps_the_sides_beside_their_lines(cx: &mut TestAppContext) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     let sides = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
             let rows = 0..editor.rows.len();
@@ -173,7 +173,7 @@ async fn an_edit_in_plain_mode_keeps_the_sides_beside_their_lines(cx: &mut TestA
 async fn a_stash_goes_by_the_place_its_side_was_given_or_else_by_gits_name(
     cx: &mut TestAppContext,
 ) {
-    let (editor, cx) = three_panes_editor(cx).await;
+    let (editor, ref mut cx) = three_panes_editor(cx).await;
     let document = editor.read_with(cx, |editor, _| editor.document.clone().unwrap());
     let popped = text(&editor, cx).lines().fold(String::new(), |text, line| {
         let named = line.starts_with(">>>>>>> ");
@@ -186,7 +186,7 @@ async fn a_stash_goes_by_the_place_its_side_was_given_or_else_by_gits_name(
     document.update(cx, |document, cx| {
         document.edit(0..document.text().len_bytes(), &popped, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let theirs = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
             let [_, theirs] = editor.panes.names();

@@ -5,7 +5,7 @@ use super::*;
 use crate::test_support::init;
 
 fn drawn(path: &'static str, cx: &mut TestAppContext) -> &'static str {
-    let (_, cx) = cx.add_window_view(|_, cx| {
+    let (_, ref mut cx) = cx.add_window_view(|_, cx| {
         let projects = cx.new(|_| fixtures::clean_projects());
         Shown(path, projects)
     });

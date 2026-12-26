@@ -21,11 +21,11 @@ async fn the_screen_stays_when_the_changes_are_read_between_two_commits(cx: &mut
     let conflicted = Path::new(".gitconfig");
     git.take_side(root, Trust::Trusted, conflicted, ConflictSide::Theirs)
         .unwrap();
-    let (view, projects, git, cx) = project_window_on(git, DOTFILES_ROOT, cx).await;
+    let (view, projects, git, ref mut cx) = project_window_on(git, DOTFILES_ROOT, cx).await;
     view.update_in(cx, |view, window, cx| {
         view.resolve_conflicts(None, window, cx)
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
 
     let left = Rc::new(Cell::new(false));
     let screen = view.read_with(cx, |view, _| view.conflict_screen().unwrap().clone());
@@ -45,7 +45,7 @@ async fn the_screen_stays_when_the_changes_are_read_between_two_commits(cx: &mut
     projects.update(cx, |projects, cx| {
         projects.read_changes(root.to_path_buf(), cx).detach()
     });
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     assert!(
         !left.get(),
         "it went, or lost its files, between two commits"

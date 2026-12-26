@@ -6,7 +6,7 @@ use crate::{editor::keys::Undo, test_support::secondary};
 
 #[gpui::test]
 async fn a_new_line_keeps_the_indentation(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     cx.simulate_keystrokes("end enter");
     cx.simulate_input("next");
     let text = text(&editor, cx);
@@ -15,7 +15,7 @@ async fn a_new_line_keeps_the_indentation(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn a_new_line_in_a_crlf_file_ends_with_crlf(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     cx.simulate_input("first\r\n");
     cx.simulate_keystrokes("up end enter");
     assert!(text(&editor, cx).starts_with("first\r\n\r\n"));
@@ -23,12 +23,12 @@ async fn a_new_line_in_a_crlf_file_ends_with_crlf(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn undoing_a_change_leaves_the_cursor_unfolded(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     cx.simulate_keystrokes(&secondary("end"));
     cx.simulate_input("x");
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     editor.update_in(cx, |editor, window, cx| editor.undo(&Undo, window, cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     editor.read_with(cx, |editor, cx| {
         let line = editor
             .text(cx)
@@ -40,7 +40,7 @@ async fn undoing_a_change_leaves_the_cursor_unfolded(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn undo_takes_back_the_typing_since_the_cursor_last_moved(cx: &mut TestAppContext) {
-    let (editor, _, cx) = editor(cx).await;
+    let (editor, _, ref mut cx) = editor(cx).await;
     let original = text(&editor, cx);
     cx.simulate_input("one");
     cx.simulate_keystrokes("right");
@@ -54,7 +54,7 @@ async fn undo_takes_back_the_typing_since_the_cursor_last_moved(cx: &mut TestApp
 #[gpui::test]
 async fn a_commits_file_ignores_typing(cx: &mut TestAppContext) {
     let source = Source::Commit("5e35ea9".into());
-    let (editor, _, cx) = editor_on(source, "crates/ui/src/lib.rs", cx).await;
+    let (editor, _, ref mut cx) = editor_on(source, "crates/ui/src/lib.rs", cx).await;
     let original = text(&editor, cx);
     cx.simulate_input("x");
     cx.simulate_keystrokes("enter backspace");

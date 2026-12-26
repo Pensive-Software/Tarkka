@@ -1,15 +1,18 @@
-use gpui::{ClipboardItem, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    ClipboardItem, ClipboardKind, Modifiers, Platform as _, TestAppContext, VisualTestContext,
+};
 
 use super::*;
 use crate::test_support::{px, secondary, word};
 
-fn input_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+fn input_window(cx: &mut TestAppContext) -> (Entity<TextInput>, VisualTestContext) {
     crate::test_support::init(cx);
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::new(cx));
+    let (input, mut window) = cx.add_window_view(|_, cx| TextInput::new(cx));
+    let cx = &mut window;
     input.update_in(cx, |input, window, cx| {
         window.focus(&input.focus_handle(cx), cx)
     });
-    (input, cx)
+    (input, window)
 }
 
 fn text(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> String {
@@ -18,11 +21,14 @@ fn text(input: &Entity<TextInput>, cx: &mut VisualTestContext) -> String {
 
 #[gpui::test]
 fn select_all_cut_and_paste_go_through_the_clipboard(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("tarkka");
     cx.simulate_keystrokes(&format!("{} {}", secondary("a"), secondary("x")));
     assert_eq!(text(&input, cx), "");
-    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    let copied = cx
+        .platform()
+        .read_clipboard(ClipboardKind::Standard)
+        .and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("tarkka"));
 
     cx.simulate_keystrokes(&format!("{} {}", secondary("v"), secondary("v")));
@@ -31,7 +37,7 @@ fn select_all_cut_and_paste_go_through_the_clipboard(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn arrows_backspace_and_delete_edit_around_the_cursor(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("abcd");
     cx.simulate_keystrokes("left left backspace");
     assert_eq!(text(&input, cx), "acd");
@@ -46,7 +52,7 @@ fn arrows_backspace_and_delete_edit_around_the_cursor(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_word_keys_move_and_delete_by_word(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("open the file");
     cx.simulate_keystrokes(&format!("{} {}", word("left"), word("left")));
     cx.simulate_input("x");
@@ -57,7 +63,7 @@ fn the_word_keys_move_and_delete_by_word(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn shift_home_and_shift_end_select_to_the_ends(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("abcd");
     cx.simulate_keystrokes("left left shift-home");
     cx.simulate_input("x");
@@ -69,7 +75,7 @@ fn shift_home_and_shift_end_select_to_the_ends(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn home_stops_after_leading_spaces_first(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("  ab");
     cx.simulate_keystrokes("home");
     cx.simulate_input("x");
@@ -81,15 +87,18 @@ fn home_stops_after_leading_spaces_first(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn pasted_line_breaks_become_spaces(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
-    cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\nthree".into()));
+    let (input, ref mut cx) = input_window(cx);
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("one\r\ntwo\nthree".into()),
+    );
     cx.simulate_keystrokes(&secondary("v"));
     assert_eq!(text(&input, cx), "one two three");
 }
 
 #[gpui::test]
 fn an_input_methods_line_breaks_become_spaces(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     input.update_in(cx, |input, window, cx| {
         input.replace_text_in_range(None, "a\r\nb\rc\nd", window, cx)
     });
@@ -101,7 +110,7 @@ fn an_input_methods_line_breaks_become_spaces(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_composition_can_select_inside_a_combining_character(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     cx.simulate_input("ab");
     input.update_in(cx, |input, window, cx| {
         input.replace_and_mark_text_in_range(None, "e\u{301}", Some(1..1), window, cx);
@@ -118,7 +127,7 @@ fn cursor_in_field(
     input: &Entity<TextInput>,
     cx: &mut VisualTestContext,
 ) -> (Bounds<Pixels>, Bounds<Pixels>) {
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     input.update_in(cx, |input, window, cx| {
         let field = input.last_bounds.expect("the field is drawn");
         let at = utf16::to_utf16(&input.text_rope(), input.selection.cursor());
@@ -129,7 +138,7 @@ fn cursor_in_field(
 
 #[gpui::test]
 fn a_line_longer_than_its_field_scrolls_to_its_cursor(cx: &mut TestAppContext) {
-    let (input, cx) = input_window(cx);
+    let (input, ref mut cx) = input_window(cx);
     let long = "long line ".repeat(100);
     input.update(cx, |input, cx| input.set_text(long, cx));
     let (cursor, field) = cursor_in_field(&input, cx);
@@ -145,19 +154,23 @@ fn a_line_longer_than_its_field_scrolls_to_its_cursor(cx: &mut TestAppContext) {
     assert_eq!(cursor.left(), field.left());
 }
 
-fn area_window(cx: &mut TestAppContext) -> (Entity<TextInput>, &mut VisualTestContext) {
+fn area_window(cx: &mut TestAppContext) -> (Entity<TextInput>, VisualTestContext) {
     crate::test_support::init(cx);
-    let (input, cx) = cx.add_window_view(|_, cx| TextInput::area(3..=3, cx));
+    let (input, mut window) = cx.add_window_view(|_, cx| TextInput::area(3..=3, cx));
+    let cx = &mut window;
     input.update_in(cx, |input, window, cx| {
         window.focus(&input.focus_handle(cx), cx)
     });
-    (input, cx)
+    (input, window)
 }
 
 #[gpui::test]
 fn an_area_keeps_line_breaks_and_moves_between_its_rows(cx: &mut TestAppContext) {
-    let (input, cx) = area_window(cx);
-    cx.write_to_clipboard(ClipboardItem::new_string("three\r\nup".into()));
+    let (input, ref mut cx) = area_window(cx);
+    cx.platform().write_clipboard(
+        ClipboardKind::Standard,
+        ClipboardItem::new_string("three\r\nup".into()),
+    );
     cx.simulate_input("one");
     cx.simulate_keystrokes("enter");
     cx.simulate_keystrokes(&secondary("v"));
@@ -172,9 +185,9 @@ fn an_area_keeps_line_breaks_and_moves_between_its_rows(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn up_and_down_keep_their_place_over_a_shorter_row(cx: &mut TestAppContext) {
-    let (input, cx) = area_window(cx);
+    let (input, ref mut cx) = area_window(cx);
     input.update(cx, |input, cx| input.set_text("above\n\nbelow", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     cx.simulate_keystrokes("up up");
     cx.simulate_input("!");
     assert_eq!(text(&input, cx), "above!\n\nbelow");
@@ -182,9 +195,9 @@ fn up_and_down_keep_their_place_over_a_shorter_row(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_area_scrolls_to_its_cursor(cx: &mut TestAppContext) {
-    let (input, cx) = area_window(cx);
+    let (input, ref mut cx) = area_window(cx);
     input.update(cx, |input, cx| input.set_text("a\nb\nc\nd\ne", cx));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let scrolled = |cx: &mut VisualTestContext| {
         input.read_with(cx, |input, _| {
             let area = input.area.as_ref().expect("an area");

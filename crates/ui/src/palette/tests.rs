@@ -6,20 +6,21 @@ use model::fixtures;
 
 use super::*;
 
-fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, &mut VisualTestContext) {
+fn palette_window(cx: &mut TestAppContext) -> (Entity<PaletteView>, VisualTestContext) {
     crate::test_support::init(cx);
     let projects = cx.new(|cx| fixtures::projects(cx));
-    let (view, cx) = cx.add_window_view(|_, cx| PaletteView::new(projects, cx));
+    let (view, mut window) = cx.add_window_view(|_, cx| PaletteView::new(projects, cx));
+    let cx = &mut window;
     view.update_in(cx, |view, window, cx| {
         window.focus(&view.focus_handle(cx), cx)
     });
-    cx.run_until_parked();
-    (view, cx)
+    cx.run_until_parked_with_frame();
+    (view, window)
 }
 
 #[gpui::test]
 fn a_setting_changes_where_the_windows_project_takes_it_from(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     let project = fixtures::TARKKA;
     cx.update(|_, cx| {
         Settings::load_project(project, "density = \"dense\"\n", cx);
@@ -48,7 +49,7 @@ fn a_setting_changes_where_the_windows_project_takes_it_from(cx: &mut TestAppCon
 
 #[gpui::test]
 fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     let project = fixtures::TARKKA;
     cx.update(|_, cx| {
         Settings::load_project(project, "density = \"dense\"\n", cx);
@@ -71,10 +72,10 @@ fn a_stepper_moves_from_the_value_the_windows_project_shows(cx: &mut TestAppCont
 
 #[gpui::test]
 fn arrow_keys_scroll_the_selection_into_view(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     // Short enough that the results overflow.
     cx.simulate_resize(size(px(800.), px(300.)));
-    cx.run_until_parked();
+    cx.run_until_parked_with_frame();
     let scroll = view.read_with(cx, |view, _| view.scroll.handle().clone());
     assert!(scroll.max_offset().y > Pixels::ZERO, "the results overflow");
     cx.simulate_keystrokes("up");
@@ -96,7 +97,7 @@ fn arrow_keys_scroll_the_selection_into_view(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn tab_and_shift_tab_cycle_the_tabs(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     let tab = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.tab);
     let first = tab(cx);
     cx.simulate_keystrokes("tab");
@@ -109,7 +110,7 @@ fn tab_and_shift_tab_cycle_the_tabs(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn right_applies_the_selected_rows_keyword(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     view.update(cx, |view, cx| {
         view.set_keyword(Some(Keyword::Project(None)), cx)
     });
@@ -123,7 +124,7 @@ fn right_applies_the_selected_rows_keyword(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn left_steps_the_selected_settings_choice(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     view.update(cx, |view, cx| {
         view.set_keyword(Some(Keyword::Setting), cx);
         view.selected = view
@@ -139,7 +140,7 @@ fn left_steps_the_selected_settings_choice(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn backspace_in_an_empty_query_removes_the_keyword(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     view.update(cx, |view, cx| view.set_keyword(Some(Keyword::Branch), cx));
     cx.simulate_keystrokes("backspace");
     assert_eq!(view.read_with(cx, |view, _| view.keyword.clone()), None);
@@ -147,13 +148,13 @@ fn backspace_in_an_empty_query_removes_the_keyword(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_all_caps_query_finds_what_the_lowercase_one_does_in_the_same_order(cx: &mut TestAppContext) {
-    let (view, cx) = palette_window(cx);
+    let (view, ref mut cx) = palette_window(cx);
     let mut found = |query: &str| {
         view.update(cx, |view, cx| {
             view.reset(None, None, Tab::All, false, cx);
             view.set_query(query, cx);
         });
-        cx.run_until_parked();
+        cx.run_until_parked_with_frame();
         view.read_with(cx, |view, cx| {
             let items = view.results(cx).into_items();
             items.map(|item| item.action).collect::<Vec<_>>()

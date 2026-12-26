@@ -118,7 +118,7 @@ impl Editor {
             .code
             .line_height
             .to_pixels(window.rem_size());
-        let delta = event.delta.pixel_delta(line_height);
+        let delta = (event.delta).pixel_delta(line_height, self.list.viewport_bounds().size);
         let sideways = if event.modifiers.shift && delta.x == Pixels::ZERO {
             delta.y
         } else {

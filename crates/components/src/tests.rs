@@ -76,7 +76,7 @@ fn a_control_takes_its_click_from_the_row_around_it(cx: &mut TestAppContext) {
     for (name, control) in controls {
         let control_clicks = Rc::new(Cell::new(0));
         let row_clicks = Rc::new(Cell::new(0));
-        let (_, cx) = cx.add_window_view(|_, _| Row {
+        let (_, ref mut cx) = cx.add_window_view(|_, _| Row {
             control,
             control_clicks: control_clicks.clone(),
             row_clicks: row_clicks.clone(),

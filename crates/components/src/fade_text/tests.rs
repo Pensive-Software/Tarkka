@@ -24,37 +24,37 @@ impl Render for Boxed {
     }
 }
 
-fn boxed(width: Pixels, cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTestContext) {
+fn boxed(width: Pixels, cx: &mut TestAppContext) -> (Rc<Cell<usize>>, VisualTestContext) {
     cx.update(theme::init);
     let clicks = Rc::new(Cell::new(0));
     let view = Boxed {
         width,
         clicks: clicks.clone(),
     };
-    let (_, cx) = cx.add_window_view(|_, _| view);
-    (clicks, cx)
+    let (_, window) = cx.add_window_view(|_, _| view);
+    (clicks, window)
 }
 
 /// Whether resting the pointer on the text brings up all of it.
 fn shows_whole(cx: &mut VisualTestContext) -> bool {
     cx.simulate_mouse_move(point(px(10.), px(5.)), None, Modifiers::none());
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked_with_frame();
     cx.debug_bounds("tooltip:lighthouse-keeper-weather-station")
         .is_some()
 }
 
 #[gpui::test]
 fn only_text_that_doesnt_fit_has_a_tooltip(cx: &mut TestAppContext) {
-    let (_, narrow) = boxed(px(60.), cx);
+    let (_, ref mut narrow) = boxed(px(60.), cx);
     assert!(shows_whole(narrow));
-    let (_, wide) = boxed(px(2000.), cx);
+    let (_, ref mut wide) = boxed(px(2000.), cx);
     assert!(!shows_whole(wide));
 }
 
 #[gpui::test]
 fn a_click_on_text_with_a_tooltip_reaches_what_its_in(cx: &mut TestAppContext) {
-    let (clicks, cx) = boxed(px(60.), cx);
+    let (clicks, ref mut cx) = boxed(px(60.), cx);
     cx.simulate_click(point(px(10.), px(5.)), Modifiers::none());
     assert_eq!(clicks.get(), 1);
 }
