@@ -140,10 +140,14 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         }),
         // The step went to the first of the markers.
         mock_window::mock("conflict_screen", "markers_left_behind", |window, cx| {
-            let leave = |git: &FakeGit, root: &Path| {
-                write_tmux_conf(git, root, "=======\n", ">>>>>>> work-setup\n")
+            after_outside(".tmux.conf", leave_markers, window, cx)
+        }),
+        mock_window::mock("conflict_screen", "markers_asked_about", |window, cx| {
+            let projects = fixtures::merging_projects_after(leave_markers, cx);
+            let ask = |screen: &mut ConflictScreen, _: &mut Window, _: &mut Context<_>| {
+                screen.round.leaving_markers = Some(2);
             };
-            after_outside(".tmux.conf", leave, window, cx)
+            screen_of(projects, ".tmux.conf", ask, window, cx)
         }),
         // Settled before the screen opened, so there's no answer to take back.
         mock_window::mock("conflict_screen", "settled_earlier", |window, cx| {
@@ -236,6 +240,11 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
             screen_of(rebasing, ".tmux.conf", settle, window, cx)
         }),
     ]
+}
+
+/// Settles tmux's conflict but for two of its marker lines.
+fn leave_markers(git: &FakeGit, root: &Path) {
+    write_tmux_conf(git, root, "=======\n", ">>>>>>> work-setup\n")
 }
 
 /// Settles .tmux.conf by hand, with both sides in it.
