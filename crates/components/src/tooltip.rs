@@ -127,7 +127,10 @@ struct TextTooltip(SharedString);
 
 impl Render for TextTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        Tooltip::new(self.0.clone())
+        let text = self.0.clone();
+        div()
+            .debug_selector(|| format!("tooltip:{text}"))
+            .child(Tooltip::new(text.clone()))
     }
 }
 

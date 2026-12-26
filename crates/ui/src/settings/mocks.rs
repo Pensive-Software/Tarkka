@@ -82,6 +82,12 @@ fn in_project(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     view.show_scope(Scope::Project(TARKKA), cx);
 }
 
+/// Gives the project a name too long for its half of the scope switch.
+fn long_name(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
+    view.project = Some((TARKKA, "lighthouse-keeper-weather-station".into()));
+    cx.notify();
+}
+
 fn untouched(_: &mut SettingsView, _: &mut Context<SettingsView>) {}
 
 impl SettingsView {
@@ -171,6 +177,29 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 |view, cx| {
                     in_project(view, cx);
                     view.jump_to(GIT, None, cx);
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "long_project_name", |w, cx| {
+            window(long_name, w, cx)
+        }),
+        mock_window::mock("settings", "long_project_name_selected", |w, cx| {
+            window(
+                |view, cx| {
+                    long_name(view, cx);
+                    in_project(view, cx);
+                },
+                w,
+                cx,
+            )
+        }),
+        mock_window::mock("settings", "long_project_name_notice", |w, cx| {
+            window(
+                |view, cx| {
+                    long_name(view, cx);
+                    view.jump_to_place(Place::Category(&run_configs::CATEGORY), cx);
                 },
                 w,
                 cx,
