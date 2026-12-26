@@ -13,11 +13,16 @@ use model::{
 use settings::Scope;
 use theme::{Dp, dp};
 
-use super::ChangesPanel;
+use super::{
+    ChangesPanel,
+    header::PullMenu,
+    hovered::{Hovered, PathTip},
+};
 use crate::{
     PANEL,
     changed_files::FileLayout,
     mock_window,
+    popover::PopoverHost as _,
     project::{Control, StashVerb, mocks::at, rail::NARROWEST},
 };
 
@@ -55,15 +60,14 @@ impl ChangesPanel {
         });
     }
 
-    pub fn show_pull_menu(&mut self, highlighted: Option<usize>, cx: &mut Context<Self>) {
-        self.pull_menu = true;
-        self.pull_menu_highlighted = highlighted;
-        cx.notify();
-    }
-
-    pub fn arm_abort(&mut self, cx: &mut Context<Self>) {
-        self.abort_armed = true;
-        cx.notify();
+    fn show_pull_menu(
+        &mut self,
+        highlighted: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_popover(PullMenu, window, cx);
+        self.pull_menu.highlight(highlighted);
     }
 
     fn write_message(
@@ -82,8 +86,8 @@ impl ChangesPanel {
             source: Source::Uncommitted,
             path: path.into(),
         };
-        self.hovered = Some(key.clone());
-        self.tooltip = Some(key);
+        let path = PathTip::Shown;
+        self.hovered.set(Hovered::File { key, path });
         cx.notify();
     }
 
@@ -175,7 +179,10 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
         }),
         // Pull pressed on a branch that has diverged. Rebase can't start over uncommitted files.
         mock("pull_menu", |window, cx| {
-            sample(|panel, _, cx| panel.show_pull_menu(Some(0), cx), window, cx)
+            let open = |panel: &mut ChangesPanel, window: &mut Window, cx: &mut Context<_>| {
+                panel.show_pull_menu(Some(0), window, cx)
+            };
+            sample(open, window, cx)
         }),
         mock("commit_failed", |window, cx| {
             let fail = |panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<_>| {

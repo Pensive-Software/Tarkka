@@ -62,6 +62,26 @@ fn abort_asks_once_then_ends_the_merge_and_says_so(cx: &mut TestAppContext) {
     assert!(window.shows("confirm:Aborted"));
 }
 
+/// Another program ends the merge while Abort asks, and later starts another.
+#[gpui::test]
+fn abort_asks_afresh_about_the_next_merge(cx: &mut TestAppContext) {
+    let (mut app, mut window) = merging(cx);
+    window.click("Abort");
+    assert!(window.shows("confirm:Abort merge?"));
+
+    let root = Path::new(HARBOR_ROOT);
+    window.deactivate();
+    app.outside_tarkka(|git| git.abort_merge(root, Trust::Trusted).unwrap());
+    window.activate();
+    assert!(!window.shows("Abort"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| git.start_rebase(root, fixtures::rebasing()));
+    window.activate();
+    assert!(window.shows("Abort"));
+    assert!(!window.shows("confirm:Abort rebase?"));
+}
+
 #[gpui::test]
 fn abort_ends_a_rebase_too_and_the_title_bar_says_so(cx: &mut TestAppContext) {
     let (app, mut window) = rebasing(cx);

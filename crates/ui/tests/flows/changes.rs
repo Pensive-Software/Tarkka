@@ -92,6 +92,18 @@ fn ctrl_shift_c_copies_nothing_once_a_key_hides_the_changes_panel(cx: &mut TestA
 }
 
 #[gpui::test]
+fn ctrl_shift_c_copies_nothing_after_settings_with_the_pointer_elsewhere(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_changes(TARKKA);
+    window.hover("row:palette.rs");
+    window.wait(Duration::from_millis(500));
+    window.press(Key::OpenSettings);
+    window.hover("settings-page");
+    window.press(Key::Dismiss);
+    window.press(Key::CopyPath);
+    assert_eq!(window.clipboard(), None);
+}
+
+#[gpui::test]
 fn a_stash_sets_every_file_aside_and_pop_brings_them_back(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_changes(TARKKA);

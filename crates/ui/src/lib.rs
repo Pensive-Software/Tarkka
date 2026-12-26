@@ -54,6 +54,7 @@ mod text_editing;
 mod text_input;
 mod ticking;
 mod tree;
+mod while_drawn;
 mod window_frame;
 mod written;
 

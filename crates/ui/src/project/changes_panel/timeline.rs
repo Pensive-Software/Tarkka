@@ -90,15 +90,6 @@ impl ChangesPanel {
         self.open_commit.as_ref() == Some(sha)
     }
 
-    /// Tracks the commit title under the pointer, whose fade must end in the hover color.
-    fn hover_commit(&mut self, sha: SharedString, hovered: bool) {
-        if hovered {
-            self.hovered_commit = Some(sha);
-        } else if self.hovered_commit.as_ref() == Some(&sha) {
-            self.hovered_commit = None;
-        }
-    }
-
     fn toggle_all_staged(&mut self, cx: &mut Context<Self>) {
         let all = self.worktree.changes(cx).staging() == Staging::Staged;
         self.set_all_staged(!all, cx);
@@ -428,7 +419,7 @@ impl ChangesPanel {
         let rewritable = self.rewritable(cx);
         let newest = rewritable.is_some_and(|newest| newest.sha == commit.sha);
         let menu_open = newest && self.commit_menu_open();
-        let hovered = menu_open || self.hovered_commit.as_ref() == Some(&commit.sha);
+        let hovered = menu_open || self.hovered.is_commit(&commit.sha);
         let sha = commit.sha.clone();
         let title = div()
             .id(sha.clone())
@@ -454,8 +445,7 @@ impl ChangesPanel {
                 move |this, _, _, cx| this.toggle_commit(sha.clone(), cx)
             }))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                this.hover_commit(sha.clone(), *hovered);
-                cx.notify()
+                this.hover_commit(sha.clone(), *hovered, cx)
             }))
             .typeset(density.body)
             .text_color(match era {
