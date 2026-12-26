@@ -1,12 +1,14 @@
 //! Stashing the uncommitted work and getting it back, and the Stashed row above Uncommitted that
 //! pops the newest stash made on this branch.
 
+use std::path::PathBuf;
+
 use components::{ButtonStyle, Icon, IconName, TimelineNode, TimelineRow};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
 use model::{Changes, Notice, Restore, Restored};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
-use super::{ChangesEvent, ChangesPanel};
+use super::{ChangesEvent, ChangesPanel, unsaved::Taking};
 use crate::{project::Control, root::ShowStashes, view_callback};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,20 +31,20 @@ impl StashVerb {
 }
 
 impl ChangesPanel {
-    pub(crate) fn stash(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn stash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let read = self.worktree.state.read(cx).changes();
         if read.is_some_and(|changes| changes.uncommitted.is_empty()) {
             return self.show_notice(Control::Stash, Notice::hint("Nothing to stash"), cx);
         }
-        let trusted = self
-            .worktree
-            .trusted_or_ask(cx, |this, _, cx| this.stash(cx));
-        if !trusted {
-            return;
+        if self.worktree.trusted_or_ask(cx, Self::stash) {
+            self.take(Taking::Stash, window, cx);
         }
+    }
+
+    pub(super) fn stash_now(&mut self, unsaved: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.run_git(
             Control::Stash,
-            |projects, worktree, cx| projects.stash(worktree, cx),
+            |projects, worktree, cx| projects.stash(worktree, unsaved, cx),
             |_, (), cx| cx.emit(ChangesEvent::UncommittedTaken),
             cx,
         );

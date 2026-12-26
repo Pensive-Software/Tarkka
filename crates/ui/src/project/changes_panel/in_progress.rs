@@ -1,9 +1,11 @@
 //! Starts a merge, and finishes or aborts what Git stopped partway through.
 
-use gpui::{Context, SharedString};
+use std::path::PathBuf;
+
+use gpui::{Context, SharedString, Window};
 use model::{InProgress, Merged, Projects, Restore};
 
-use super::{ChangesEvent, ChangesPanel};
+use super::{ChangesEvent, ChangesPanel, unsaved::Taking};
 use crate::project::Control;
 
 impl ChangesPanel {
@@ -47,32 +49,45 @@ impl ChangesPanel {
         });
     }
 
-    /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. A merge takes
-    /// the message typed here, or else Git's. Without the `box_shows`, as on the conflict screen,
-    /// what was typed before the merge is for another commit. Conflicts left by anything else are
-    /// just ended, with the stash popped onto them dropped, and committed from here when the user
-    /// likes.
-    pub(crate) fn finish(&mut self, box_shows: bool, cx: &mut Context<Self>) {
-        let again = move |this: &mut Self, cx: &mut Context<Self>| this.finish(box_shows, cx);
-        let merging = match self.trusted_in_progress(again, cx) {
-            None => return,
-            Some(InProgress::Settling(_)) => {
-                return self.end_settling(Restore::Pop, cx);
-            }
-            Some(InProgress::Merge(merging)) => merging,
-            Some(InProgress::Rebase(_)) => {
-                return self.run_git(
-                    Control::Commit,
-                    Projects::continue_rebase,
-                    |this, merged, cx| {
-                        cx.emit(ChangesEvent::UncommittedTaken);
-                        if merged == Merged::Conflicted {
-                            this.stopped(cx);
-                        }
-                    },
-                    cx,
-                );
-            }
+    /// Commits the merge, or the commit a rebase stopped on, which goes on to the next. Conflicts
+    /// left by anything else are just ended, with the stash popped onto them dropped, and committed
+    /// from here when the user likes.
+    pub(crate) fn finish(&mut self, box_shows: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let again = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.finish(box_shows, window, cx)
+        };
+        match self.trusted_in_progress(again, cx) {
+            None => {}
+            Some(InProgress::Settling(_)) => self.end_settling(Restore::Pop, cx),
+            Some(InProgress::Merge(_)) => self.take(Taking::Merge { box_shows }, window, cx),
+            Some(InProgress::Rebase(_)) => self.take(Taking::Rebase, window, cx),
+        }
+    }
+
+    pub(super) fn continue_rebase(&mut self, unsaved: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.run_git(
+            Control::Commit,
+            |projects, worktree, cx| projects.continue_rebase(worktree, unsaved, cx),
+            |this, merged, cx| {
+                cx.emit(ChangesEvent::UncommittedTaken);
+                if merged == Merged::Conflicted {
+                    this.stopped(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Takes the message typed here, or else Git's. Without the `box_shows`, as on the conflict
+    /// screen, what was typed before the merge is for another commit.
+    pub(super) fn commit_merge(
+        &mut self,
+        box_shows: bool,
+        unsaved: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(merging) = self.worktree.changes(cx).merging().cloned() else {
+            return;
         };
         let typed = self.message.read(cx).text().to_string();
         let for_another = !box_shows && typed == self.typed_before_merge;
@@ -82,7 +97,7 @@ impl ChangesPanel {
         };
         self.run_git(
             Control::Commit,
-            |projects, worktree, cx| projects.commit(worktree, message, cx),
+            |projects, worktree, cx| projects.commit(worktree, message, unsaved, cx),
             move |this, (), cx| match for_another {
                 true => cx.emit(ChangesEvent::UncommittedTaken),
                 false => this.committed(cx),
@@ -93,7 +108,9 @@ impl ChangesPanel {
 
     /// Ends a stash's settled conflicts, and leaves it in the list.
     pub(crate) fn keep_stash(&mut self, cx: &mut Context<Self>) {
-        if let Some(InProgress::Settling(_)) = self.trusted_in_progress(Self::keep_stash, cx) {
+        if let Some(InProgress::Settling(_)) =
+            self.trusted_in_progress(|this, _, cx| this.keep_stash(cx), cx)
+        {
             self.end_settling(Restore::Apply, cx)
         }
     }
@@ -114,7 +131,7 @@ impl ChangesPanel {
 
     pub(crate) fn abort(&mut self, cx: &mut Context<Self>) {
         self.aborting = None;
-        let Some(in_progress) = self.trusted_in_progress(Self::abort, cx) else {
+        let Some(in_progress) = self.trusted_in_progress(|this, _, cx| this.abort(cx), cx) else {
             return;
         };
         let abort = match in_progress {
@@ -137,14 +154,14 @@ impl ChangesPanel {
     /// first. It then does `again`, unless something else took its place, which wasn't asked about.
     fn trusted_in_progress(
         &self,
-        again: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        again: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Option<InProgress> {
         let in_progress = self.worktree.changes(cx).in_progress.clone()?;
         let asked = in_progress.clone();
-        let trusted = self.worktree.trusted_or_ask(cx, move |this, _, cx| {
+        let trusted = self.worktree.trusted_or_ask(cx, move |this, window, cx| {
             if this.worktree.changes(cx).in_progress.as_ref() == Some(&asked) {
-                again(this, cx)
+                again(this, window, cx)
             }
         });
         trusted.then_some(in_progress)

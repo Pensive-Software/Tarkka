@@ -67,7 +67,6 @@ impl MainView {
         .detach();
     }
 
-    /// Waits until the files are open.
     pub fn ask_to_close(
         &mut self,
         typed: &'static [usize],
@@ -75,42 +74,52 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.ask_once_open(typed, closing, window, cx) {
-            return;
+        let ask = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let tabs = (closing.iter())
+                .filter_map(|&index| this.halves.used().tabs.get(index).map(Tab::id))
+                .collect();
+            this.open_popover(UnsavedClose { tabs }, window, cx);
+        };
+        self.once_typed_in(typed, ask, window, cx);
+    }
+
+    /// Types in the tabs at `typed` once their files are open, and then does `then`.
+    pub fn once_typed_in(
+        &mut self,
+        typed: &'static [usize],
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.type_in_tabs(typed, cx) {
+            return then(self, window, cx);
         }
-        let mut asked = false;
+        let mut then = Some(then);
         let this = cx.entity();
         cx.observe_in(&this, window, move |this, _, window, cx| {
-            asked = asked || this.ask_once_open(typed, closing, window, cx);
+            if then.is_some()
+                && this.type_in_tabs(typed, cx)
+                && let Some(then) = then.take()
+            {
+                then(this, window, cx);
+            }
         })
         .detach();
     }
 
-    /// Does nothing until the files are open.
-    fn ask_once_open(
-        &mut self,
-        typed: &[usize],
-        closing: &[usize],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    /// Returns false, and types in none, until the files are open.
+    fn type_in_tabs(&mut self, typed: &[usize], cx: &mut Context<Self>) -> bool {
         let documents: Option<Vec<_>> = (typed.iter())
             .map(|&index| match self.halves.used().tabs.get(index)? {
                 Tab::File(file) => file.opened.document().cloned(),
                 Tab::Item(_) => None,
             })
             .collect();
-        let Some(documents) = documents else {
-            return false;
-        };
-        for document in documents {
+        let opened = documents.is_some();
+        for document in documents.into_iter().flatten() {
             document.update(cx, |document, cx| document.edit(0..0, "// TODO: ", cx));
         }
-        let tabs = (closing.iter())
-            .filter_map(|&index| self.halves.used().tabs.get(index).map(Tab::id))
-            .collect();
-        self.open_popover(UnsavedClose { tabs }, window, cx);
-        true
+        opened
     }
 
     pub(in crate::project) fn show_split_zone(&mut self, side: Side) {

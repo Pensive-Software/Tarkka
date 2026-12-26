@@ -29,7 +29,7 @@ async fn a_stash_takes_the_edits_a_save_is_still_writing(cx: &mut TestAppContext
         document.edit(0..0, "// typed\n", cx);
         document.save(cx);
     });
-    let stash = projects.update(cx, |projects, cx| projects.stash(&root, cx));
+    let stash = projects.update(cx, |projects, cx| projects.stash(&root, Vec::new(), cx));
     stash.await.unwrap();
     cx.run_until_parked();
     assert!(document.read_with(cx, |it, _| !it.is_dirty() && !it.has_conflict()));

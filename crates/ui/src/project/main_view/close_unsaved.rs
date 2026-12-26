@@ -2,7 +2,7 @@
 //! edits that aren't saved in their files: save them, or throw them away.
 
 use components::WarningDialog;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{AnyElement, App, Context, Entity, Window};
 use model::Document;
 
 use super::{
@@ -12,6 +12,7 @@ use super::{
 use crate::{
     editor::{SAVE, SaveMode},
     popover::{self, ClosePopover, Popover, PopoverHost},
+    project::unsaved_files::UnsavedFiles,
     shortcut::shortcut,
     view_callback,
 };
@@ -119,44 +120,27 @@ impl MainView {
         let paths: Vec<_> = (unsaved.iter())
             .map(|(_, document)| document.read(cx).key().path.clone())
             .collect();
-        let name = |path: &std::path::PathBuf| {
-            let name = path.file_name().unwrap_or(path.as_os_str());
-            name.to_string_lossy().into_owned()
-        };
-        let (title, subject, text, save): (String, SharedString, String, String) = match &paths[..]
-        {
-            [] => return None,
-            [path] => (
-                format!("Save {} before closing?", name(path)),
-                path.display().to_string().into(),
+        let files = UnsavedFiles::new(&paths)?;
+        let text = match &files.all {
+            None => {
                 "Its edits aren't saved. Don't save throws them away and leaves the file as it \
-                 is on disk."
-                    .into(),
-                "Save".into(),
-            ),
-            paths => {
-                let names: Vec<_> = paths.iter().map(name).collect();
-                let all = match paths.len() {
-                    2 => "both".to_owned(),
-                    count => format!("all {count}"),
-                };
+                     is on disk."
+                    .to_owned()
+            }
+            Some(all) => {
                 let others = if closing.tabs.len() > paths.len() {
                     " The other tabs close either way."
                 } else {
                     ""
                 };
-                (
-                    format!("Save {} files before closing?", paths.len()),
-                    names.join(", ").into(),
-                    format!(
-                        "Their edits aren't saved. Don't save throws away the edits in {all} \
-                         and leaves the files as they are on disk.{others}"
-                    ),
-                    format!("Save {all}"),
+                format!(
+                    "Their edits aren't saved. Don't save throws away the edits in {all} and \
+                     leaves the files as they are on disk.{others}"
                 )
             }
         };
-        let dialog = WarningDialog::new("unsaved-close", title, subject, text, save)
+        let title = files.title("closing");
+        let dialog = WarningDialog::new("unsaved-close", title, files.subject, text, files.save)
             .cancel_keys(shortcut(&ClosePopover, cx))
             .on_cancel(popover::dismiss::<UnsavedClose, _>(cx))
             .on_confirm(view_callback(cx, Self::save_and_close))

@@ -1,12 +1,14 @@
 //! Amending the branch's newest commit from the commit box and taking it back off the branch,
 //! with a warning before either changes a commit that's already pushed.
 
+use std::path::PathBuf;
+
 use components::{IconButton, IconName, WarningDialog};
 use gpui::{AnyElement, App, Context, SharedString, Window, div, prelude::*};
 use model::{Commit, short_sha};
 use theme::{ActiveTheme, Typeset};
 
-use super::{ChangesEvent, ChangesPanel, undo_line::UndoLine};
+use super::{ChangesEvent, ChangesPanel, undo_line::UndoLine, unsaved::Taking};
 use crate::{
     popover::{self, ClosePopover, Popover, PopoverHost},
     project::Control,
@@ -102,14 +104,14 @@ impl ChangesPanel {
             self.open_popover(Rewrite::Amend, window, cx);
             return cx.emit(ChangesEvent::Answered);
         }
-        self.amend_now(cx);
+        self.take(Taking::Amend, window, cx);
     }
 
-    fn amend_now(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn amend_now(&mut self, unsaved: Vec<PathBuf>, cx: &mut Context<Self>) {
         let message = self.message.read(cx).text().to_string();
         self.run_git(
             Control::Commit,
-            |projects, worktree, cx| projects.amend(worktree, message, cx),
+            |projects, worktree, cx| projects.amend(worktree, message, unsaved, cx),
             |this, (), cx| {
                 this.amending = None;
                 this.committed(cx)
@@ -178,7 +180,7 @@ impl ChangesPanel {
         };
         PopoverHost::<Rewrite>::close_popover(self, window, cx);
         match (rewrite, self.rewritable(cx)) {
-            (Rewrite::Amend, Some(_)) => self.amend_now(cx),
+            (Rewrite::Amend, Some(_)) => self.take(Taking::Amend, window, cx),
             (Rewrite::Undo, Some(commit)) => self.undo_commit_now(commit, cx),
             (_, None) => {}
         }

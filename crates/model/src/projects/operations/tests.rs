@@ -22,8 +22,11 @@ async fn a_second_commit_while_one_runs_is_refused(cx: &mut TestAppContext) {
         .await
         .unwrap();
     let (first, second) = projects.update(cx, |projects, cx| {
-        let first = projects.commit(&root, "First".into(), cx);
-        (first, projects.commit(&root, "Second".into(), cx))
+        let first = projects.commit(&root, "First".into(), Vec::new(), cx);
+        (
+            first,
+            projects.commit(&root, "Second".into(), Vec::new(), cx),
+        )
     });
     let refused = second.await.unwrap_err().to_string();
     assert_eq!(refused, "Already committing in ~/Projects/tarkka");

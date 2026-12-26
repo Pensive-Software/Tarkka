@@ -7,13 +7,13 @@ use std::{
 };
 
 use anyhow::Result;
-use futures::{FutureExt as _, channel::oneshot, future::Shared};
+use futures::{FutureExt as _, channel::oneshot};
 use gpui::{AsyncApp, Context, SharedString, Task, WeakEntity};
 
 use super::{GitWork, Operation, ProjectId, Projects, Trust, WorktreeState, operations::Says};
 use crate::{
     Changes, Checkout, ConflictSide, Document, Failure, FileChange, GitBackend, Load, Merged,
-    Notice, Origin, Prompts, Reconcile, Severity, Version,
+    Notice, Origin, Prompts, Reconcile, Severity, Version, list_order,
 };
 
 /// How long a fetch in the background waits after the last one.
@@ -245,18 +245,21 @@ impl Projects {
         );
     }
 
-    /// Commits what's staged in `worktree` with `message`. A failure, such as nothing staged, is
-    /// reported and returned. A second commit while one runs is refused, so its message is never
-    /// taken for the first's.
+    /// Commits what's staged in `worktree` with `message`, once the files at `unsaved` are saved. A
+    /// failure, such as nothing staged, is reported and returned. A second commit while one runs is
+    /// refused, so its message is never taken for the first's.
     pub fn commit(
         &mut self,
         worktree: &Path,
         message: String,
+        unsaved: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<()>> {
-        self.write_work(
+        self.save_then_work(
+            |()| Says::Done,
             worktree,
             GitWork::Commit,
+            unsaved,
             cx,
             move |git, worktree, trust| git.commit(worktree, trust, &message),
         )
@@ -396,17 +399,20 @@ impl Projects {
         )
     }
 
-    /// Goes on with the rebase left to finish in `worktree`. Stopping again on the next commit
-    /// that conflicts isn't a failure, as in [`Self::pull_with`].
+    /// Goes on with the rebase left to finish in `worktree`, once the files at `unsaved` are saved.
+    /// Stopping again on the next commit that conflicts isn't a failure, as in
+    /// [`Self::pull_with`].
     pub fn continue_rebase(
         &mut self,
         worktree: &Path,
+        unsaved: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Task<Result<Merged>> {
-        self.write_work_saying(
+        self.save_then_work(
             merge_says,
             worktree,
             GitWork::ContinueRebase,
+            unsaved,
             cx,
             |git, worktree, trust| git.continue_rebase(worktree, trust),
         )
@@ -509,18 +515,37 @@ impl Projects {
     }
 
     /// Sets aside every uncommitted change in `worktree`, untracked files too, as a stash named
-    /// after its files, unless the changes say Tarkka doesn't offer one.
-    pub fn stash(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
+    /// after its files, once the files at `unsaved` are saved, unless the changes say Tarkka doesn't
+    /// offer one.
+    pub fn stash(
+        &mut self,
+        worktree: &Path,
+        unsaved: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
         let changes = self.changes(worktree, cx);
         let offered = changes.is_none_or(|changes| changes.offers_stash());
-        let files = changes.map(|changes| &changes.uncommitted[..]);
-        let message = stash_message(files.unwrap_or_default());
-        self.write_work(worktree, GitWork::Stash, cx, move |git, worktree, trust| {
-            if !offered {
-                anyhow::bail!("Finish or abort the merge first");
+        let mut files = changes.map_or(Vec::new(), |changes| changes.uncommitted.clone());
+        for path in &unsaved {
+            if files.iter().all(|file| file.path != *path) {
+                files.push(FileChange::at(path.clone()));
             }
-            git.stash(worktree, trust, &message)
-        })
+        }
+        files.sort_by_cached_key(|file| list_order(&file.path));
+        let message = stash_message(&files);
+        self.save_then_work(
+            |()| Says::Done,
+            worktree,
+            GitWork::Stash,
+            unsaved,
+            cx,
+            move |git, worktree, trust| {
+                if !offered {
+                    anyhow::bail!("Finish or abort the merge first");
+                }
+                git.stash(worktree, trust, &message)
+            },
+        )
     }
 
     pub fn drop_stash(
@@ -565,7 +590,37 @@ impl Projects {
         let fetching = state.and_then(|state| state.fetching.clone());
         self.run(
             Operation::git(worktree, work),
-            |this, failure, cx| this.write_after(fetching, worktree, failure, cx, git_work),
+            |this, failure, cx| {
+                let fetched = async move |_: &WeakEntity<Self>, _: &mut AsyncApp| {
+                    if let Some(fetching) = fetching {
+                        fetching.await;
+                    }
+                    Ok(())
+                };
+                this.write_after(fetched, worktree, failure, cx, git_work)
+            },
+            says,
+            cx,
+        )
+    }
+
+    /// [`Self::write_work_saying`] once the files at `unsaved` are [saved](Self::save_as_staged).
+    /// When one can't be, Git does nothing.
+    pub(super) fn save_then_work<T: Send + 'static>(
+        &mut self,
+        says: impl FnOnce(&T) -> Says + 'static,
+        worktree: &Path,
+        work: GitWork,
+        unsaved: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+        git_work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
+    ) -> Task<Result<T>> {
+        self.run(
+            Operation::git(worktree, work),
+            |this, failure, cx| {
+                let saved = this.save_as_staged(worktree, unsaved, cx);
+                this.write_after(saved, worktree, failure, cx, git_work)
+            },
             says,
             cx,
         )
@@ -581,13 +636,14 @@ impl Projects {
         cx: &mut Context<Self>,
         work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
-        self.write_after(None, worktree, failure, cx, work)
+        self.write_after(async |_, _| Ok(()), worktree, failure, cx, work)
     }
 
-    /// [`Self::write`], starting once `after` ends too.
+    /// [`Self::write`] that does `before` first, once its turn comes, and leaves out `work` when
+    /// that fails.
     fn write_after<T: Send + 'static>(
         &mut self,
-        after: Option<Shared<Task<bool>>>,
+        before: impl AsyncFnOnce(&WeakEntity<Self>, &mut AsyncApp) -> Result<()> + 'static,
         worktree: &Path,
         failure: Failure,
         cx: &mut Context<Self>,
@@ -597,10 +653,11 @@ impl Projects {
         let worktree = worktree.to_path_buf();
         self.writes.push(
             async move |this, cx| {
-                if let Some(after) = after {
-                    after.await;
-                }
-                let Some(result) = Self::run_git(&this, &worktree, failure, work, cx).await else {
+                let result = match before(&this, cx).await {
+                    Ok(()) => Self::run_git(&this, &worktree, failure, work, cx).await,
+                    Err(error) => Some(Err(error)),
+                };
+                let Some(result) = result else {
                     return;
                 };
                 let read = this.update(cx, |this, cx| this.read_changes(worktree.clone(), cx));

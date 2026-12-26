@@ -271,6 +271,20 @@ impl App {
             .expect("a sample worktree")
     }
 
+    /// The text of `file` in the newest commit in the worktree at `worktree`.
+    pub fn in_newest_commit(&self, worktree: &str, file: &str) -> String {
+        let commit = self.changes(worktree).commits[0].clone();
+        let file = commit.files.iter().find(|it| it.path == Path::new(file));
+        let file = [file.expect("the commit has the file").into()];
+        let source = Source::Commit(commit.sha);
+        let read = (self.git()).versions(Path::new(worktree), Trust::Trusted, &source, &file);
+        let read = read.expect("a sample commit").remove(0);
+        match read.expect("a file in it").new {
+            Version::Text(text) => text,
+            read => panic!("it isn't text: {read:?}"),
+        }
+    }
+
     pub fn branch(&self, worktree: &str) -> Option<String> {
         let repository = self.repository(worktree);
         let checked_out = repository

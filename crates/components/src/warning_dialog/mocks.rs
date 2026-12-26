@@ -41,6 +41,20 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             .into_any_element(),
                         ),
                         (
+                            "With another way to go ahead",
+                            WarningDialog::new(
+                                "other",
+                                "Save 2 files before committing?",
+                                "row.rs, scope.rs",
+                                "Their latest edits aren't saved or staged. Leave out commits \
+                                 without them and keeps them in the editor.",
+                                "Save both and commit",
+                            )
+                            .cancel_keys(Some("Esc".into()))
+                            .on_other("Leave out", |_, _| {})
+                            .into_any_element(),
+                        ),
+                        (
                             "A long subject",
                             dialog(
                                 "long",

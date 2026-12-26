@@ -27,7 +27,7 @@ async fn an_amend_cant_be_undone_once_undo_for_passes_or_after_another_commit(
     };
     let amend = |cx: &mut TestAppContext| {
         projects.update(cx, |projects, cx| {
-            projects.amend(&root, "Amended".into(), cx)
+            projects.amend(&root, "Amended".into(), Vec::new(), cx)
         })
     };
     let wait = |time: Duration, cx: &mut TestAppContext| {
@@ -54,7 +54,9 @@ async fn an_amend_cant_be_undone_once_undo_for_passes_or_after_another_commit(
     projects.update(cx, |projects, cx| {
         projects.set_staged(&root, &unstaged, true, cx)
     });
-    let commit = projects.update(cx, |projects, cx| projects.commit(&root, "Next".into(), cx));
+    let commit = projects.update(cx, |projects, cx| {
+        projects.commit(&root, "Next".into(), Vec::new(), cx)
+    });
     commit.await.unwrap();
     assert!(!offered(cx));
 }

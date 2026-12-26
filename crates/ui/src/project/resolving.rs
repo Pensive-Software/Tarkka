@@ -81,7 +81,7 @@ impl ProjectView {
                 window.focus(&self.focus_handle, cx);
             }
             ScreenEvent::CommitWanted => {
-                (self.changes_panel).update(cx, |panel, cx| panel.finish(false, cx))
+                (self.changes_panel).update(cx, |panel, cx| panel.finish(false, window, cx))
             }
             ScreenEvent::KeepStashWanted => {
                 (self.changes_panel).update(cx, |panel, cx| panel.keep_stash(cx))

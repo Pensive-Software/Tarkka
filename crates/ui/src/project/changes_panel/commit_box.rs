@@ -1,6 +1,6 @@
 //! The commit box: the message, the Commit button, and committing or amending from it.
 
-use std::ops::RangeInclusive;
+use std::{ops::RangeInclusive, path::PathBuf};
 
 use components::{Button, ButtonStyle};
 use gpui::{
@@ -9,7 +9,7 @@ use gpui::{
 use model::{Changes, Notice};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
-use super::{ChangesEvent, ChangesPanel};
+use super::{ChangesEvent, ChangesPanel, unsaved::Taking};
 use crate::{
     project::{CommitStaged, Control, wording::Wording},
     shortcut::shortcut,
@@ -29,7 +29,7 @@ impl ChangesPanel {
         let amending = self.amending(cx);
         let changes = self.worktree.changes(cx);
         if changes.can_finish() {
-            return self.finish(true, cx);
+            return self.finish(true, window, cx);
         }
         if amending.is_none() && !changes.offers_commit() {
             return self.hint_on_commit(
@@ -40,8 +40,7 @@ impl ChangesPanel {
                 cx,
             );
         }
-        let typed = self.message.read(cx).text().to_string();
-        if typed.trim().is_empty() {
+        if self.message.read(cx).text().to_string().trim().is_empty() {
             window.focus(&self.message.focus_handle(cx), cx);
             return self.hint_on_commit("Write a commit message first", cx);
         }
@@ -58,9 +57,14 @@ impl ChangesPanel {
         if let Some(commit) = amending {
             return self.amend_typed(&commit, window, cx);
         }
+        self.take(Taking::Commit, window, cx);
+    }
+
+    pub(super) fn commit_now(&mut self, unsaved: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let message = self.message.read(cx).text().to_string();
         self.run_git(
             Control::Commit,
-            |projects, worktree, cx| projects.commit(worktree, typed, cx),
+            |projects, worktree, cx| projects.commit(worktree, message, unsaved, cx),
             |this, (), cx| this.committed(cx),
             cx,
         );
@@ -185,7 +189,14 @@ impl ChangesPanel {
                 this.with_notice(Control::Commit, button, cx)
                     .into_any_element()
             });
-            div().flex().justify_end().size_full().child(button)
+            div()
+                .flex()
+                .justify_end()
+                .size_full()
+                // Taking the focus from the editor would have Auto save the file, and the commit
+                // would leave out those edits, saved but not staged.
+                .on_any_mouse_down(|_, window, _| window.prevent_default())
+                .child(button)
         })
         .h(COMMIT_HEIGHT)
         .flex_none()

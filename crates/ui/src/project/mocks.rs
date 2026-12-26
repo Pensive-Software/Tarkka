@@ -14,7 +14,7 @@ use model::{
 use theme::DensityPreset;
 
 use super::{
-    Control, Panel, ProjectView,
+    ChangesPanel, Control, Panel, ProjectView,
     files_options::{FileIcons, ICONS},
     files_panel::Clicked,
     main_view::{MainView, split::Side},
@@ -171,6 +171,15 @@ fn window_mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        mock_window::mock("project", "commit_unsaved", |window, cx| {
+            asking_to_save(&[1], ChangesPanel::commit_staged, window, cx)
+        }),
+        mock_window::mock("project", "commit_unsaved_several", |window, cx| {
+            asking_to_save(&[1, 2], ChangesPanel::commit_staged, window, cx)
+        }),
+        mock_window::mock("project", "stash_unsaved_several", |window, cx| {
+            asking_to_save(&[1, 3, 4], ChangesPanel::stash, window, cx)
         }),
         mock_window::mock("project", "tabs_preview", |window, cx| {
             TABS.set(TabsMode::Preview, cx);
@@ -417,6 +426,30 @@ fn open_tabs(view: &mut ProjectView, count: usize, selected: usize, cx: &mut Con
         }
         main_view.select_uncommitted(selected, cx);
     });
+}
+
+/// Does `then` under Manual saving with a commit message written and the tabs at `typed` typed in.
+fn asking_to_save(
+    typed: &'static [usize],
+    then: fn(&mut ChangesPanel, &mut Window, &mut Context<ChangesPanel>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    SAVE.set(SaveMode::Manual, cx);
+    let ask = move |view: &mut ProjectView, window: &mut Window, cx: &mut Context<ProjectView>| {
+        open_tabs(view, 5, typed[0], cx);
+        let panel = view.changes_panel.clone();
+        panel.update(cx, |panel, cx| {
+            panel.write_message("feat: show the scope in each palette row", window, cx)
+        });
+        let ask = move |_: &mut MainView, window: &mut Window, cx: &mut Context<MainView>| {
+            panel.update(cx, |panel, cx| then(panel, window, cx))
+        };
+        (view.main_view).update(cx, |main_view, cx| {
+            main_view.once_typed_in(typed, ask, window, cx)
+        });
+    };
+    framed_on(fixtures::projects(cx), TARKKA, ask, window, cx)
 }
 
 /// Shows the files in one half and `cargo run`'s log in the other.

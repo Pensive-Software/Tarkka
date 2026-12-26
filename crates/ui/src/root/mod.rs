@@ -796,7 +796,7 @@ impl Tarkka {
             PaletteEvent::Sync(control) => {
                 self.close_palette_for(window, cx, |view, _, cx| view.sync(control, cx))
             }
-            PaletteEvent::Stash => self.close_palette_for(window, cx, |view, _, cx| view.stash(cx)),
+            PaletteEvent::Stash => self.close_palette_for(window, cx, ProjectView::stash),
             PaletteEvent::Stashed(verb, ref sha) => {
                 let sha = sha.clone();
                 self.close_palette_for(window, cx, |view, _, cx| view.use_stash(verb, sha, cx))

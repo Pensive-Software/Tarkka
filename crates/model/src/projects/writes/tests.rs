@@ -86,7 +86,7 @@ async fn a_commit_waits_for_the_staging_before_it(cx: &mut TestAppContext) {
         projects.set_staged(&root, &path, true, cx);
     });
     let commit = projects.update(cx, |projects, cx| {
-        projects.commit(&root, "Stage, then commit".into(), cx)
+        projects.commit(&root, "Stage, then commit".into(), Vec::new(), cx)
     });
     commit.await.unwrap();
     projects.read_with(cx, |projects, cx| {
@@ -173,7 +173,7 @@ async fn a_merge_left_to_finish_is_kept_from_a_stash(cx: &mut TestAppContext) {
         projects.update(cx, |projects, cx| projects.read_changes(root.clone(), cx))
     };
     read(cx).await.unwrap();
-    let stashed = projects.update(cx, |projects, cx| projects.stash(&root, cx));
+    let stashed = projects.update(cx, |projects, cx| projects.stash(&root, Vec::new(), cx));
     assert!(stashed.await.is_err(), "stashed a merge left to finish");
     read(cx).await.unwrap();
     projects.read_with(cx, |projects, cx| {
@@ -196,7 +196,7 @@ async fn a_worktrees_head_follows_a_commit_on_no_branch_and_a_rebase(cx: &mut Te
     git.create_file(detached, &file).unwrap();
     GitBackend::set_staged(&*git, detached, Trust::Trusted, &[file], true).unwrap();
     let commit = projects.update(cx, |projects, cx| {
-        projects.commit(detached, "Found it".into(), cx)
+        projects.commit(detached, "Found it".into(), Vec::new(), cx)
     });
     commit.await.unwrap();
     let after = head(fixtures::TARKKA, detached, cx);
