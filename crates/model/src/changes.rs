@@ -280,11 +280,13 @@ impl InProgress {
             InProgress::Merge(merging) => [here(), merging.from.clone()],
             InProgress::Rebase(rebasing) => [rebasing.onto.clone(), "your commit".into()],
             InProgress::Settling(settling) => {
-                let theirs = match settling.left_by {
-                    LeftBy::Stash => "your stash",
-                    LeftBy::Unknown => "other changes",
+                let theirs = match &settling.left_by {
+                    LeftBy::Stash => "your stash".into(),
+                    LeftBy::CherryPick(copied) => copied.sha.clone(),
+                    LeftBy::Revert(undone) => format!("parent of {}", undone.sha).into(),
+                    LeftBy::Unknown => "other changes".into(),
                 };
-                [here(), theirs.into()]
+                [here(), theirs]
             }
         }
     }
@@ -357,12 +359,24 @@ pub struct Settling {
 }
 
 /// What left the conflicts being settled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LeftBy {
     /// A stash that was popped or applied.
     Stash,
+    /// Another program copying a commit here, or undoing one.
+    CherryPick(Picked),
+    Revert(Picked),
     /// Settling the last file ends these.
     Unknown,
+}
+
+/// A commit that Git stopped on while it copied or undid it. The next commit is that copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picked {
+    /// Shortened.
+    pub sha: SharedString,
+    /// Git's message for the copy.
+    pub message: SharedString,
 }
 
 /// The remote branch this one tracks.
@@ -419,6 +433,22 @@ impl Changes {
         self.in_progress.as_ref()?.joining()
     }
 
+    /// What Git is copying or undoing here, which it won't switch or merge in the middle of.
+    pub fn picked(&self) -> Option<&Picked> {
+        match self.in_progress.as_ref()? {
+            InProgress::Settling(settling) => match &settling.left_by {
+                LeftBy::CherryPick(picked) | LeftBy::Revert(picked) => Some(picked),
+                LeftBy::Stash | LeftBy::Unknown => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether Git has a merge, a rebase or a commit it's copying or undoing under way.
+    fn is_under_way(&self) -> bool {
+        self.unfinished().is_some() || self.picked().is_some()
+    }
+
     /// Whether what's in progress stopped on the file at `path`, settled since or not.
     pub fn stopped_on(&self, path: &Path) -> bool {
         let in_progress = self.in_progress.as_ref();
@@ -466,10 +496,10 @@ impl Changes {
         self.conflicted_count() == 0 && !self.uncommitted.is_empty()
     }
 
-    /// Whether Tarkka offers to stash: Git would, and nothing is left to finish. Git's stash drops a
-    /// merge, and takes the resolved files out from under a rebase.
+    /// Whether Tarkka offers to stash: Git would, and nothing is under way. Git's stash drops a
+    /// merge or a cherry-pick, and takes the resolved files out from under a rebase.
     pub fn offers_stash(&self) -> bool {
-        self.can_stash() && self.unfinished().is_none()
+        self.can_stash() && !self.is_under_way()
     }
 
     /// Whether Git can apply a stash: nothing is conflicted. A merge left to finish stays.
@@ -488,20 +518,19 @@ impl Changes {
         self.merging().is_some()
     }
 
-    /// Whether Git can check out a new branch at HEAD: nothing is left to finish. Conflicts a stash
-    /// left come along, since the index stays as it is.
+    /// Whether Git can check out a new branch at HEAD: nothing is under way. Conflicts a stash left
+    /// come along, since the index stays as it is.
     pub fn can_start_branch(&self) -> bool {
-        self.unfinished().is_none()
+        !self.is_under_way()
     }
 
-    /// Whether Git can check out another branch here: nothing is conflicted or left to
-    /// finish.
+    /// Whether Git can check out another branch here: nothing is conflicted or under way.
     pub fn can_switch(&self) -> bool {
-        self.conflicted_count() == 0 && self.unfinished().is_none()
+        self.conflicted_count() == 0 && !self.is_under_way()
     }
 
     /// Whether Git can amend the branch's newest commit or take it off: the branch has one of
-    /// its own, and nothing is conflicted or left to finish.
+    /// its own, and nothing is conflicted or under way.
     pub fn can_rewrite(&self) -> bool {
         self.can_switch() && !self.commits.is_empty()
     }
@@ -513,7 +542,7 @@ impl Changes {
         self.can_rewrite() && self.commits.first().is_some_and(|newest| !newest.merge)
     }
 
-    /// Whether Git can merge a branch in, or pull: nothing is conflicted or left to finish.
+    /// Whether Git can merge a branch in, or pull: nothing is conflicted or under way.
     pub fn can_merge(&self) -> bool {
         self.can_switch()
     }

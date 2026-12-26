@@ -1589,12 +1589,66 @@ fn conflicts_arent_a_stashs_when_it_has_none_of_the_files() {
     repo.run(&["mv", "a", "b"]);
     repo.commit_all("a to b");
     let mut picked = repo.command();
-    let picked = picked.args(["cherry-pick", "renamed"]).output().unwrap();
+    let picked = picked
+        .args(["cherry-pick", "-n", "renamed"])
+        .output()
+        .unwrap();
     assert!(!picked.status.success());
 
     match repo.changes().in_progress {
         Some(InProgress::Settling(settling)) => assert_eq!(settling.left_by, LeftBy::Unknown),
         other => panic!("{other:?} is in progress"),
+    }
+}
+
+/// Git names the commit until the next one, which is the copy or what undoes it, by the same author
+/// as what it copies.
+#[test]
+fn a_commit_being_copied_or_undone_is_named_until_its_conflicts_end() {
+    for (verb, message, copies) in [
+        ("cherry-pick", "Side", true),
+        ("revert", "Revert \"Side\"", false),
+    ] {
+        let repo = Repo::new();
+        repo.write("file", "base\n");
+        repo.commit_all("base");
+        repo.run(&["switch", "-qc", "side"]);
+        repo.write("file", "side\n");
+        repo.run(&["add", "file"]);
+        repo.run(&["commit", "-qm", "Side", "--author=Ana <ana@example.com>"]);
+        let sha = repo.rev_parse("HEAD");
+        if copies {
+            repo.run(&["switch", "-q", "main"]);
+        }
+        repo.write("file", "main\n");
+        repo.commit_all("main");
+        let stopped = repo.command().args([verb, &sha]).output().unwrap();
+        assert!(!stopped.status.success());
+
+        let git = GitCli::from_env();
+        let left_by = || match repo.changes().in_progress {
+            Some(InProgress::Settling(settling)) => Some(settling.left_by),
+            None => None,
+            other => panic!("{other:?} is in progress"),
+        };
+        let named = left_by();
+        let picked = match &named {
+            Some(LeftBy::CherryPick(picked)) if copies => picked,
+            Some(LeftBy::Revert(picked)) if !copies => picked,
+            other => panic!("{other:?} left the conflicts of a {verb}"),
+        };
+        assert!(sha.starts_with(&*picked.sha) && !picked.sha.is_empty());
+        assert!(picked.message.starts_with(message), "{}", picked.message);
+
+        repo.write("file", "both\n");
+        repo.run(&["add", "file"]);
+        assert_eq!(left_by(), named, "settling them ended it");
+        git.end_settling(&repo.path(), Trust::Trusted, None)
+            .unwrap();
+        assert_eq!(left_by(), None);
+        git.commit(&repo.path(), Trust::Trusted, message).unwrap();
+        let author = repo.command().args(["log", "-1", "--format=%an"]).output();
+        assert_eq!(author.unwrap().stdout == b"Ana\n", copies);
     }
 }
 

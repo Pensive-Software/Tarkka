@@ -9,8 +9,10 @@ pub(super) struct Wording {
     /// Goes before `name`, as in "Rebasing onto main".
     pub doing: &'static str,
     /// The branch being merged in, the one a rebase puts its commits on, or what's being brought
-    /// back.
+    /// back, copied or undone.
     pub name: SharedString,
+    /// Whether `name` is one Git has, such as a branch's, and not just words.
+    pub names_ref: bool,
     /// Which commit a rebase stopped on, as in "Commit 1 of 3".
     pub stopped: Option<String>,
     /// What it's ready for once nothing is conflicted.
@@ -30,6 +32,7 @@ impl Wording {
                 icon: IconName::GitMerge,
                 doing: "Merging",
                 name: merging.from.clone(),
+                names_ref: true,
                 stopped: None,
                 ready: "Ready to commit",
                 finish: "Commit merge",
@@ -41,6 +44,7 @@ impl Wording {
                 icon: IconName::GitCommitHorizontal,
                 doing: "Rebasing onto",
                 name: rebasing.onto.clone(),
+                names_ref: true,
                 stopped: Some(rebasing.place()),
                 ready: "Ready to continue",
                 finish: "Continue rebase",
@@ -52,11 +56,12 @@ impl Wording {
                 deleted: "Deleted in this commit",
             },
             InProgress::Settling(settling) => {
-                let (icon, doing, name) = settling_words(settling.left_by);
+                let (icon, doing, name) = settling_words(&settling.left_by);
                 Self {
                     icon,
                     doing,
-                    name: name.into(),
+                    name,
+                    names_ref: !matches!(settling.left_by, LeftBy::Stash | LeftBy::Unknown),
                     stopped: None,
                     ready: "Ready to finish",
                     finish: "Done",
@@ -69,10 +74,14 @@ impl Wording {
     }
 }
 
-fn settling_words(left_by: LeftBy) -> (IconName, &'static str, &'static str) {
+fn settling_words(left_by: &LeftBy) -> (IconName, &'static str, SharedString) {
     match left_by {
-        LeftBy::Stash => (IconName::ArchiveRestore, "Restoring", "your stash"),
-        LeftBy::Unknown => (IconName::GitMerge, "Settling", "conflicts"),
+        LeftBy::Stash => (IconName::ArchiveRestore, "Restoring", "your stash".into()),
+        LeftBy::CherryPick(copied) => {
+            (IconName::GitCommitHorizontal, "Picking", copied.sha.clone())
+        }
+        LeftBy::Revert(undone) => (IconName::Undo2, "Reverting", undone.sha.clone()),
+        LeftBy::Unknown => (IconName::GitMerge, "Settling", "conflicts".into()),
     }
 }
 
@@ -93,8 +102,8 @@ pub(super) fn title(in_progress: &InProgress, branch: SharedString) -> [SharedSt
             rebasing.onto.clone(),
         ],
         InProgress::Settling(settling) => {
-            let (_, doing, name) = settling_words(settling.left_by);
-            [doing.into(), name.into(), "on".into(), branch]
+            let (_, doing, name) = settling_words(&settling.left_by);
+            [doing.into(), name, "on".into(), branch]
         }
     }
 }

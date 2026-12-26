@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gpui::{SharedString, TestAppContext};
 use model::{
-    Earlier, FileChange, GitBackend as _, Restore, Staging,
+    Earlier, FileChange, GitBackend as _, LeftBy, Picked, Restore, Staging,
     Trust::Trusted,
     fixtures::{CONFLICTED_SAMPLE, DOTFILES, DOTFILES_ROOT, FakeGit, HARBOR, HARBOR_ROOT},
 };
@@ -16,7 +16,7 @@ const NOTES: &str = "notes.md";
 /// Changes panel.
 fn popped(cx: &mut TestAppContext) -> (App, Window) {
     let git = FakeGit::default();
-    git.leave_only_conflicts(Path::new(HARBOR_ROOT));
+    git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::Stash);
     let mut app = App::on_git(git, cx);
     let window = app.open_changes(HARBOR);
     (app, window)
@@ -131,6 +131,31 @@ fn done_keeps_a_stash_that_was_brought_back_elsewhere(cx: &mut TestAppContext) {
     assert!(app.changes(DOTFILES_ROOT).in_progress.is_none());
     assert_eq!(stashes(&app), [popped, older]);
     assert!(window.shows("button:Pop"));
+}
+
+/// The next commit is the copy, so Git's message for it is ready unless something else is typed.
+#[gpui::test]
+fn done_with_a_copied_commit_has_its_message_ready(cx: &mut TestAppContext) {
+    let message = "Round the scale\n\nHalf pixels blur.";
+    for (typed, committed) in [("", message), ("My own", "My own")] {
+        let git = FakeGit::default();
+        let copied = Picked {
+            sha: "4f1c2aa".into(),
+            message: message.into(),
+        };
+        git.leave_only_conflicts(Path::new(HARBOR_ROOT), LeftBy::CherryPick(copied));
+        let mut app = App::on_git(git, cx);
+        let mut window = app.open_changes(HARBOR);
+        window.click("input:Commit message");
+        window.type_text(typed);
+        settle_all(&mut window);
+        window.click("next:Done");
+        assert!(app.changes(HARBOR_ROOT).in_progress.is_none());
+        window.click("input:Commit message");
+        window.press(Key::Commit);
+        let title = committed.lines().next().unwrap();
+        assert_eq!(app.changes(HARBOR_ROOT).commits[0].title, title);
+    }
 }
 
 /// Unlike a merge's, whose commit needs every file.
