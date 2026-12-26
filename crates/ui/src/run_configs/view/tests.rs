@@ -14,6 +14,7 @@ fn config(name: &str, command: &str, kind: RunKind) -> RunConfig {
         name: name.into(),
         command: command.into(),
         kind,
+        script: None,
     }
 }
 
@@ -118,7 +119,7 @@ fn run_page_of<'a>(
     });
     cx.run_until_parked();
     let tables = settings.read_with(cx, |settings, _| {
-        RunKind::ALL.map(|kind| settings.run_configs_view(kind).unwrap())
+        RunKind::SAVED.map(|kind| settings.run_configs_view(kind).unwrap())
     });
     (tables, cx)
 }

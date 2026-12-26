@@ -1,35 +1,54 @@
 //! The title bar's Run button for the worktree shown: picking a configuration, running and
-//! stopping it, and how long its run has gone.
+//! stopping it, and how long its run has gone. A long list of configurations has a field to find
+//! one in.
 
 use std::time::SystemTime;
 
 use components::{RunAction, RunButton, RunChoice, RunState};
-use gpui::{App, Context, IntoElement, Window};
-use model::{Notice, RunConfig, RunKind, RunStatus, Runs};
+use gpui::{App, Context, Entity, Focusable, SharedString, Window, actions, div, prelude::*};
+use model::{Notice, PACKAGE_FILE, PackageFile, ProjectId, RunConfig, RunKind, RunStatus, Runs};
+use theme::dp;
 
 use super::{ButtonMenu, RunControl, Tarkka, screen::ShownProject};
 use crate::{
     age::elapsed,
+    key_binding,
     popover::{self, PopoverHost},
     run_configs::{self, run_configs},
+    search_field::search_field,
     settings::Place,
+    text_input::{Changed, TextInput},
     view_callback, view_callback_with,
 };
+
+/// A longer list has a field to find in.
+const LISTED: usize = 10;
+
+actions!(run_button, [PickFound]);
+
+const FIND: &str = "FindRun";
+
+pub(super) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([key_binding("enter", PickFound, Some(FIND), cx)]);
+}
 
 impl Tarkka {
     /// The Run button for the `shown` project's saved configurations. In a repository that isn't
     /// trusted, running asks for trust.
-    pub(super) fn run_button(&self, shown: &ShownProject, cx: &Context<Self>) -> RunButton {
+    pub(super) fn run_button(
+        &self,
+        shown: &ShownProject,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> RunButton {
         let configs = run_configs(self.projects.read(cx), shown.id, cx);
         let selected = chosen(&configs, shown.run_choice.as_ref());
-        let choices: Vec<RunChoice> = configs
-            .into_iter()
-            .map(|config| RunChoice {
-                name: config.name.into(),
-                command: config.command.into(),
-                local: config.kind == RunKind::Local,
-            })
-            .collect();
+        let choices = self.run_choices(shown.id, cx);
+        let long = choices.len() > LISTED;
+        let mut opened = self.button_menu.opened(&ButtonMenu::Run);
+        if let Some(opened) = &mut opened {
+            opened.highlighted = self.found_run(shown.id, cx);
+        }
         let state = match self.shown_run(cx) {
             Some((RunStatus::Running { since }, now)) => RunState::Running {
                 elapsed: elapsed(now, since),
@@ -40,10 +59,17 @@ impl Tarkka {
         };
         RunButton::new(choices, selected)
             .state(state)
-            .opened(self.button_menu.opened(&ButtonMenu::Run))
-            .on_open(view_callback(cx, |this: &mut Self, window, cx| {
-                this.open_popover(ButtonMenu::Run, window, cx)
-            }))
+            .opened(opened)
+            .when(long, |button| {
+                let field = div()
+                    .key_context(FIND)
+                    // The menu's widest, so it keeps its width while typing narrows the list.
+                    .w(dp(310.))
+                    .on_action(cx.listener(Self::pick_found))
+                    .child(search_field(&self.run_find, None, window, cx));
+                button.find(field, self.run_find.read(cx).text().to_owned())
+            })
+            .on_open(view_callback(cx, Self::open_run_menu))
             .on_close(popover::dismiss(cx))
             .notice(
                 self.run_notice
@@ -52,6 +78,65 @@ impl Tarkka {
             )
             .outcome(self.run_notice.tone(RunControl))
             .on_action(view_callback_with(cx, Self::run_action))
+    }
+
+    pub(super) fn run_find(cx: &mut Context<Self>) -> Entity<TextInput> {
+        let find = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Find a configuration", cx);
+            input
+        });
+        cx.subscribe(&find, |_, _, _: &Changed, cx| cx.notify())
+            .detach();
+        find
+    }
+
+    fn run_choices(&self, project: ProjectId, cx: &App) -> Vec<RunChoice> {
+        let projects = self.projects.read(cx);
+        let scripts: SharedString = match projects.package_file(project) {
+            PackageFile::Read { manager, .. } => {
+                format!("{PACKAGE_FILE}, with {}", manager.name()).into()
+            }
+            PackageFile::Missing | PackageFile::Invalid => PACKAGE_FILE.into(),
+        };
+        let configs = run_configs(projects, project, cx).into_iter();
+        let choices = configs.map(|config| RunChoice {
+            command: config.does().to_owned().into(),
+            name: config.name.into(),
+            section: match config.kind {
+                RunKind::Project => "Project".into(),
+                RunKind::Local => "Local".into(),
+                RunKind::Script => scripts.clone(),
+            },
+        });
+        choices.collect()
+    }
+
+    /// The first configuration that holds what's typed in the open menu, which Enter picks.
+    fn found_run(&self, project: ProjectId, cx: &App) -> Option<usize> {
+        let typed = self.run_find.read(cx).text();
+        let mut choices = self.run_choices(project, cx).into_iter();
+        choices
+            .position(|choice| choice.found_by(typed))
+            .filter(|_| !typed.is_empty())
+    }
+
+    fn pick_found(&mut self, _: &PickFound, window: &mut Window, cx: &mut Context<Self>) {
+        let shown = self.screen.project().map(|shown| shown.id);
+        if let Some(index) = shown.and_then(|project| self.found_run(project, cx)) {
+            self.run_action(RunAction::Choose(index), window, cx);
+            self.close_popover(window, cx);
+        }
+    }
+
+    /// Focuses the field to find in when the list is long.
+    pub(super) fn open_run_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_find.update(cx, |find, cx| find.set_text("", cx));
+        self.open_popover(ButtonMenu::Run, window, cx);
+        let shown = self.screen.project().map(|shown| shown.id);
+        if shown.is_some_and(|project| self.run_choices(project, cx).len() > LISTED) {
+            window.focus(&self.run_find.focus_handle(cx), cx);
+        }
     }
 
     /// Draws the window again each second while the run the Run button shows is going, so its
@@ -149,13 +234,23 @@ impl Tarkka {
     }
 }
 
-/// Where the configuration picked as `choice` is among `configs`, or the first while none is
-/// picked or the one picked is gone.
+/// The scripts the button starts on in a project with nothing but scripts, the first one there is.
+/// The one the file happens to list first could be anything, such as `clean`.
+const STARTING_SCRIPTS: [&str; 2] = ["dev", "start"];
+
+/// Where the configuration picked as `choice` is among `configs`, or the one the button starts on
+/// while none is picked or the one picked is gone.
 fn chosen(configs: &[RunConfig], choice: Option<&(RunKind, String)>) -> Option<usize> {
     let picked = choice.and_then(|(kind, name)| {
         configs
             .iter()
             .position(|config| config.kind == *kind && config.name == *name)
     });
-    picked.or((!configs.is_empty()).then_some(0))
+    picked.or_else(|| {
+        let first = configs.first()?;
+        let named = |name: &&str| configs.iter().position(|config| config.name == **name);
+        let script = || STARTING_SCRIPTS.iter().find_map(named);
+        let starting = (first.kind == RunKind::Script).then(script).flatten();
+        Some(starting.unwrap_or(0))
+    })
 }

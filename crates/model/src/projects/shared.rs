@@ -1,5 +1,5 @@
-//! What a repository shares in its `.tarkka` folder for everyone who opens it: themes and run
-//! configurations.
+//! What a repository shares for everyone who opens it: the themes and run configurations in its
+//! `.tarkka` folder, and the scripts in its `package.json`.
 
 use std::path::Path;
 
@@ -8,7 +8,8 @@ use gpui::{Context, Task};
 
 use super::{ProjectId, Projects, ProjectsEvent};
 use crate::{
-    Notice, Notices, Origin, PROJECT_FILE, ProjectFile, Rename, RunConfig, TomlFile, Version,
+    Notice, Notices, Origin, PACKAGE_FILE, PROJECT_FILE, PackageFile, ProjectFile, Rename,
+    RunConfig, TomlFile, Version,
 };
 
 /// Where a repository shares its themes, which only apply in that project.
@@ -78,8 +79,45 @@ impl Projects {
             .map_or(&[], |state| state.run_configs.as_slice())
     }
 
+    pub fn package_file(&self, project: ProjectId) -> &PackageFile {
+        const NONE: &PackageFile = &PackageFile::Missing;
+        self.project_state(project)
+            .map_or(NONE, |state| &state.package_file)
+    }
+
+    /// Reads what the project offers to run: its run configurations and its scripts. Each failure
+    /// is reported.
+    pub fn read_runnable(&mut self, project: ProjectId, cx: &mut Context<Self>) {
+        self.read_run_configs(project, cx).detach();
+        self.read_package_file(project, cx).detach();
+    }
+
+    fn read_package_file(
+        &mut self,
+        project: ProjectId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let Some(root) = self.project(project).map(|it| it.repository.root.clone()) else {
+            return Task::ready(Ok(()));
+        };
+        let read = self.git.call(
+            format!("Couldn't read {PACKAGE_FILE}"),
+            move |git| PackageFile::read_in(git, &root),
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let package = read.await?;
+            this.update(cx, |this, cx| {
+                if *this.package_file(project) != package {
+                    this.project_state_mut(project).package_file = package;
+                    cx.notify();
+                }
+            })
+        })
+    }
+
     /// Reads the run configurations in the project's `.tarkka/project.toml`. A project without the
-    /// file has none, and a file that doesn't parse posts a notice.
+    /// file has none, and a file that doesn't parse posts a notice and leaves them as they were.
     pub fn read_run_configs(
         &mut self,
         project: ProjectId,
@@ -95,7 +133,17 @@ impl Projects {
             cx,
         );
         cx.spawn(async move |this, cx| {
-            let configs = match read.await? {
+            let file = read.await?;
+            let changed = this.update(cx, |this, _| {
+                let last = &mut this.project_state_mut(project).project_file;
+                let changed = last.as_ref() != Some(&file);
+                *last = Some(file.clone());
+                changed
+            })?;
+            if !changed {
+                return Ok(());
+            }
+            let configs = match file {
                 Version::Text(text) => ProjectFile::parse(&text).inspect_err(|error| {
                     let notice = Notice::failed(title, Origin::Config, error);
                     cx.update(|cx| Notices::post(notice, cx));
@@ -150,6 +198,12 @@ impl Projects {
             })?;
             read.await
         })
+    }
+
+    /// Shows `package` as what `project`'s package.json was read as.
+    #[cfg(any(test, feature = "fixtures"))]
+    pub(crate) fn insert_package_file(&mut self, project: ProjectId, package: PackageFile) {
+        self.project_state_mut(project).package_file = package;
     }
 
     pub(crate) fn insert_run_configs(&mut self, project: ProjectId, configs: Vec<RunConfig>) {

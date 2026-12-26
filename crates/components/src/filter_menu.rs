@@ -9,7 +9,7 @@ use theme::{ActiveTheme, ColorRole, IconSize, Typeset, dp};
 use crate::{
     Callback, FadeText, Icon, IconName, ListRow, OnClick as _, Opened, callback, child_id,
     hover::{TracksHover as _, hover_state},
-    menu::{Leading, OpensMenu as _, menu_divider, menu_row, menu_under, pick},
+    menu::{Around, Leading, OpensMenu as _, menu_around, menu_divider, menu_row, pick},
 };
 
 /// A value the filter can take.
@@ -145,7 +145,11 @@ impl RenderOnce for FilterMenu {
                 .into_iter()
                 .flat_map(|below| [menu_divider(cx), below]);
             let rows: Vec<_> = choices.into_iter().chain(below).collect();
-            menu_under(self.find, rows, opened.focus, self.on_close)
+            let around = Around {
+                head: self.find,
+                ..Around::default()
+            };
+            menu_around(around, rows, opened.focus, self.on_close)
         });
         let colors = &cx.theme().colors;
         let density = cx.density();

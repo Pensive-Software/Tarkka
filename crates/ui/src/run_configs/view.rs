@@ -1,19 +1,22 @@
 //! One kind of a project's run configurations as a table in Settings: a row opens in place to
-//! edit it or move it to the other kind, and a new one is typed into the last row.
+//! edit it or move it to the other kind Tarkka saves, and a new one is typed into the last row.
+//! A package.json's scripts are only listed.
 
 use components::{
-    Arrival, Button, ButtonStyle, IconName, Kbd, RowBounds, RunField, RunRow, RunTable,
+    Arrival, Button, ButtonStyle, Card, IconName, Kbd, RowBounds, RunField, RunRow, RunTable,
     SegmentedControl, draw_again,
 };
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, Focusable, Pixels, SharedString, Subscription,
-    Task, Window, actions, div, prelude::*,
+    AnyElement, App, Bounds, Context, Empty, Entity, EventEmitter, Focusable, Pixels, SharedString,
+    Subscription, Task, Window, actions, div, prelude::*,
 };
-use model::{PROJECT_FILE, ProjectId, Projects, Rename, RunConfig, RunKind};
-use settings::Settings;
+use model::{
+    PACKAGE_FILE, PROJECT_FILE, PackageFile, ProjectId, Projects, Rename, RunConfig, RunKind,
+};
+use settings::{Scope, Settings};
 use theme::{ActiveTheme, Typeset};
 
-use super::{run_configs, set_local};
+use super::{PACKAGE_SCRIPTS, run_configs, saved_configs, set_local};
 use crate::{
     key_binding,
     text_input::{Changed, TextInput},
@@ -129,10 +132,14 @@ impl RunConfigsView {
             .collect()
     }
 
-    /// Whether `kind`'s configurations can be changed: the user's own always, and the project's
-    /// once its repository is trusted.
+    /// Whether `kind`'s configurations can be changed: the user's own always, the project's once
+    /// its repository is trusted, and a package.json's never.
     fn can_change(&self, kind: RunKind, cx: &App) -> bool {
-        kind == RunKind::Local || self.projects.read(cx).trusts(self.project) == Some(true)
+        match kind {
+            RunKind::Project => self.projects.read(cx).trusts(self.project) == Some(true),
+            RunKind::Local => true,
+            RunKind::Script => false,
+        }
     }
 
     /// Opens the configuration at `index` to edit it, or the draft past the last one to add one.
@@ -227,7 +234,7 @@ impl RunConfigsView {
         let Some(open) = self.open.as_ref().filter(|open| !open.saving) else {
             return;
         };
-        let all = run_configs(self.projects.read(cx), self.project, cx);
+        let all = saved_configs(self.projects.read(cx), self.project, cx);
         let editing = open.editing.as_deref().map(|name| (self.kind, name));
         let typed = check(
             open.name.read(cx).text(),
@@ -386,6 +393,36 @@ impl RunConfigsView {
         }
     }
 
+    /// What to say over the package.json's scripts, or what shows in place of them: why there are
+    /// none, or nothing while they aren't listed.
+    fn scripts_or_note(&self, cx: &App) -> Result<SharedString, AnyElement> {
+        if !PACKAGE_SCRIPTS.get_in(Scope::Project(self.project), cx) {
+            return Err(Empty.into_any_element());
+        }
+        let why = match self.projects.read(cx).package_file(self.project) {
+            PackageFile::Read { manager, scripts } if !scripts.is_empty() => {
+                let name = manager.name();
+                return Ok(format!("Run with {name}. Change them in {PACKAGE_FILE}").into());
+            }
+            PackageFile::Read { .. } => format!("{PACKAGE_FILE} has no scripts"),
+            PackageFile::Missing => return Err(Empty.into_any_element()),
+            PackageFile::Invalid => {
+                format!("{PACKAGE_FILE} isn't valid JSON, so its scripts aren't listed")
+            }
+        };
+        let density = cx.density();
+        let row = div()
+            .debug_selector(|| "no-package-scripts".into())
+            .px_3p5()
+            .py_2p5()
+            .typeset(density.small)
+            .text_color(cx.theme().colors.text_muted)
+            .child(why);
+        Err(Card::new("no-package-scripts")
+            .rows([row])
+            .into_any_element())
+    }
+
     /// The open row: its fields, and under them its buttons, or how to add it.
     fn open_row(&self, open: &OpenRow, window: &Window, cx: &mut Context<Self>) -> RunRow {
         let colors = &cx.theme().colors;
@@ -400,8 +437,9 @@ impl RunConfigsView {
                 .text_color(colors.text_strong)
                 .child(refusal.why.clone())
         });
-        let switch = self.can_change(self.kind.other(), cx).then(|| {
-            let selected = RunKind::ALL.iter().position(|kind| *kind == open.kind);
+        let movable = RunKind::SAVED.iter().all(|kind| self.can_change(*kind, cx));
+        let switch = movable.then(|| {
+            let selected = RunKind::SAVED.iter().position(|kind| *kind == open.kind);
             div()
                 .flex()
                 .items_center()
@@ -415,7 +453,7 @@ impl RunConfigsView {
                         .on_select(view_callback_with(
                             cx,
                             move |view: &mut Self, index, _, cx| {
-                                view.save_as(RunKind::ALL[index], cx)
+                                view.save_as(RunKind::SAVED[index], cx)
                             },
                         )),
                 )
@@ -484,6 +522,7 @@ impl Lists {
         match kind {
             RunKind::Project => self.project = Some(configs),
             RunKind::Local => self.local = Some(configs),
+            RunKind::Script => {}
         }
     }
 }
@@ -520,7 +559,9 @@ fn check(
             match (other.kind == table, other.kind) {
                 (true, _) => format!("There's already one called {name}"),
                 (false, RunKind::Project) => format!("The project has one called {name}"),
-                (false, RunKind::Local) => format!("You have a local one called {name}"),
+                (false, RunKind::Local | RunKind::Script) => {
+                    format!("You have a local one called {name}")
+                }
             },
         );
     }
@@ -528,6 +569,7 @@ fn check(
         name: name.into(),
         command: command.into(),
         kind,
+        script: None,
     })
 }
 
@@ -556,8 +598,8 @@ impl Render for RunConfigsView {
             rows.push(match open.filter(|_| editing == Some(index)) {
                 Some(open) => self.open_row(open, window, cx),
                 None => RunRow::Saved {
+                    command: config.does().to_owned().into(),
                     name: config.name.into(),
-                    command: config.command.into(),
                 },
             });
         }
@@ -566,13 +608,20 @@ impl Render for RunConfigsView {
                 Some(open) => self.open_row(open, window, cx),
                 None => RunRow::Draft,
             });
-        } else if self.projects.read(cx).untrusted(self.project) {
+        } else if self.kind == RunKind::Project && self.projects.read(cx).untrusted(self.project) {
             rows.push(self.untrusted_row(cx));
         }
         let density = cx.density();
         let (id, description) = match self.kind {
-            RunKind::Project => ("project-runs", "Everyone, through .tarkka/project.toml"),
-            RunKind::Local => ("local-runs", "Only you, in every worktree"),
+            RunKind::Project => (
+                "project-runs",
+                format!("Everyone, through {PROJECT_FILE}").into(),
+            ),
+            RunKind::Local => ("local-runs", "Only you, in every worktree".into()),
+            RunKind::Script => match self.scripts_or_note(cx) {
+                Ok(description) => ("package-scripts", description),
+                Err(note) => return note,
+            },
         };
         div()
             .debug_selector(move || id.into())
@@ -605,6 +654,7 @@ impl Render for RunConfigsView {
                     None => table,
                 }
             })
+            .into_any_element()
     }
 }
 

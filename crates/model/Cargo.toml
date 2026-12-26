@@ -11,8 +11,10 @@ anyhow.workspace = true
 futures.workspace = true
 gpui.workspace = true
 imara-diff.workspace = true
+indexmap = { version = "2", features = ["serde"] }
 language.workspace = true
 serde.workspace = true
+serde_json = "1"
 settings.workspace = true
 sha2 = "0.10"
 text.workspace = true

@@ -97,6 +97,18 @@ fn terminal(
     view.into()
 }
 
+/// The Run button's menu on tarkka's configurations and a long list of scripts, with `typed` in its
+/// field.
+fn run_menu(typed: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
+    let projects = fixtures::packaged_projects(fixtures::MANY_SCRIPTS, cx);
+    let view = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
+    view.update(cx, |tarkka, cx| {
+        tarkka.open_run_menu(window, cx);
+        (tarkka.run_find).update(cx, |find, cx| find.set_text(typed, cx));
+    });
+    view.into()
+}
+
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
         mock_window::mock("root", "empty", |window, cx| {
@@ -150,6 +162,11 @@ pub(crate) fn mocks() -> Vec<Mock> {
             });
             later(&runs, "demo", cx);
             view.into()
+        }),
+        mock_window::mock("root", "run_menu", |w, cx| run_menu("", w, cx)),
+        mock_window::mock("root", "run_menu_found", |w, cx| run_menu("test:", w, cx)),
+        mock_window::mock("root", "run_menu_nothing_found", |w, cx| {
+            run_menu("deploy", w, cx)
         }),
         mock_window::mock("root", "run_needs_desktop", |w, cx| {
             let runs = cx.new(|_| Runs::new(None));

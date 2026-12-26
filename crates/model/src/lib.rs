@@ -21,6 +21,7 @@ mod language_server;
 mod load;
 mod notice;
 mod notices;
+mod package_file;
 mod project_file;
 mod projects;
 mod pty;
@@ -70,6 +71,7 @@ pub use language_server::{
 pub use load::Load;
 pub use notice::{Detail, Fix, FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
+pub use package_file::{PACKAGE_FILE, PackageFile, PackageManager};
 pub use project_file::{PROJECT_FILE, ProjectFile, Rename, RunConfig, RunKind};
 pub use projects::{
     Amended, Branch, ConflictDocuments, ConflictedFile, Discarded, Finished, GitWork, Head, Opened,

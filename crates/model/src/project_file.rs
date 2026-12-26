@@ -20,9 +20,19 @@ pub struct RunConfig {
     /// Not in the file, since which file it's in says.
     #[serde(skip)]
     pub kind: RunKind,
+    /// What a [`RunKind::Script`] does, which its command only names.
+    #[serde(skip)]
+    pub script: Option<String>,
 }
 
-/// Whose a run configuration is. A project's and a local one can have the same name.
+impl RunConfig {
+    /// What to show beside its name.
+    pub fn does(&self) -> &str {
+        self.script.as_ref().unwrap_or(&self.command)
+    }
+}
+
+/// Where a run configuration comes from. Two of different kinds can have the same name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RunKind {
     /// Shared with everyone who opens the project, in its `PROJECT_FILE`.
@@ -30,18 +40,15 @@ pub enum RunKind {
     Project,
     /// The user's own, kept with their settings for the project.
     Local,
+    /// A script in the project's `PACKAGE_FILE`, which Tarkka reads and never changes.
+    Script,
 }
 
 impl RunKind {
-    /// Both kinds, the project's first, as the picker and Settings list them.
-    pub const ALL: [RunKind; 2] = [RunKind::Project, RunKind::Local];
-
-    pub fn other(self) -> RunKind {
-        match self {
-            RunKind::Project => RunKind::Local,
-            RunKind::Local => RunKind::Project,
-        }
-    }
+    /// Every kind, as the picker and Settings list them.
+    pub const ALL: [RunKind; 3] = [RunKind::Project, RunKind::Local, RunKind::Script];
+    /// The kinds Tarkka saves.
+    pub const SAVED: [RunKind; 2] = [RunKind::Project, RunKind::Local];
 }
 
 /// The parts of a project file this crate reads. Other tables are left for their readers.

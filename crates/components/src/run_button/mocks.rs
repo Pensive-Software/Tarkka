@@ -15,21 +15,41 @@ fn bar(id: &'static str, run: RunButton) -> AnyElement {
 
 fn choices() -> Vec<RunChoice> {
     [
-        ("tarkka", "cargo run", false),
+        ("tarkka", "cargo run", "Project"),
         (
             "demo",
             "cargo run -p tarkka --features demo -- --size 1280x800",
-            false,
+            "Project",
         ),
-        ("mocks", "cargo mocks", false),
-        ("trace", "RUST_LOG=debug cargo run", true),
+        ("mocks", "cargo mocks", "Project"),
+        ("trace", "RUST_LOG=debug cargo run", "Local"),
     ]
-    .map(|(name, command, local)| RunChoice {
+    .map(|(name, command, section)| RunChoice {
         name: name.into(),
         command: command.into(),
-        local,
+        section: section.into(),
     })
     .into()
+}
+
+/// The picker open on more choices than it has room for, narrowed to those with `typed` in them.
+fn long(id: &'static str, typed: &'static str) -> AnyElement {
+    let scripts = (1..=20).map(|n| RunChoice {
+        name: format!("task-{n}").into(),
+        command: "node task.js".into(),
+        section: "package.json, with npm".into(),
+    });
+    let choices = choices().into_iter().chain(scripts).collect();
+    let field = div().w(dp(310.)).px_2().child(match typed {
+        "" => "Find a configuration",
+        typed => typed,
+    });
+    bar(
+        id,
+        RunButton::new(choices, Some(0))
+            .opened(Some(Opened::highlighting(None)))
+            .find(field, typed),
+    )
 }
 
 pub(crate) fn mocks() -> Vec<mock::Mock> {
@@ -85,8 +105,17 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             .into_any_element(),
                     )],
                 )
+                .section(
+                    "A long list",
+                    [
+                        ("", div().h(dp(580.)).child(long("long", ""))),
+                        ("", div().h(dp(260.)).child(long("narrowed", "task-2"))),
+                        ("", div().h(dp(160.)).child(long("nothing", "deploy"))),
+                    ]
+                    .map(|(label, picker)| (label, picker.into_any_element())),
+                )
                 .into_any_element()
         })
-        .size(800., 1040.),
+        .size(800., 2280.),
     ]
 }

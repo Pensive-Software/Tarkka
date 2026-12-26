@@ -73,12 +73,22 @@ pub(crate) fn menu(
     focus: Option<FocusHandle>,
     on_close: Option<Callback<()>>,
 ) -> impl IntoElement {
-    menu_under(None, rows, focus, on_close)
+    menu_around(Around::default(), rows, focus, on_close)
 }
 
-/// [`menu`] with `head` over its rows, which stays when they scroll.
-pub(crate) fn menu_under(
-    head: Option<AnyElement>,
+/// What stays in a menu when its rows scroll.
+#[derive(Default)]
+pub(crate) struct Around {
+    pub head: Option<AnyElement>,
+    /// Under the rows, after a line.
+    pub foot: Option<AnyElement>,
+    /// Rows taller than this together scroll, even with room for more of them.
+    pub tallest_rows: Option<Dp>,
+}
+
+/// [`menu`] with `around` over and under its rows.
+pub(crate) fn menu_around(
+    around: Around,
     rows: Vec<AnyElement>,
     focus: Option<FocusHandle>,
     on_close: Option<Callback<()>>,
@@ -111,18 +121,31 @@ pub(crate) fn menu_under(
             .flex()
             .flex_col()
             .max_h(tallest)
-            .children(head.map(|head| div().flex_none().px_1().pt_1().child(head)))
+            .children(
+                around
+                    .head
+                    .map(|head| div().flex_none().px_1().pt_1().child(head)),
+            )
             .child(
                 div()
                     .relative()
                     .flex()
                     .flex_col()
                     .min_h_0()
+                    .when_some(around.tallest_rows, |rows, tallest| rows.max_h(tallest))
                     .pb_1()
                     .child(list)
                     // Clear of the menu's rounded corners.
                     .child(more.absolute().top_0().bottom_1().left_1().right_1()),
             )
+            .children(around.foot.map(|foot| {
+                div()
+                    .flex_none()
+                    .px_1()
+                    .pb_1()
+                    .child(menu_divider(cx))
+                    .child(foot)
+            }))
             .into_any_element()
     })
 }

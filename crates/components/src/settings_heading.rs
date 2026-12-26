@@ -1,7 +1,10 @@
 //! The headings on the settings page: a category's icon tile, name and description, the same
 //! smaller for a search result, and a page's title under a rule.
 
-use gpui::{App, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div};
+use gpui::{
+    App, InteractiveElement as _, IntoElement, ParentElement, RenderOnce, SharedString, Styled,
+    Window, div,
+};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use crate::{Icon, IconName};
@@ -121,6 +124,7 @@ impl RenderOnce for PageHeading {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let heading = div()
+            .debug_selector(|| format!("page:{}", self.name))
             .ml(density.row_padding)
             .pb_1()
             .typeset(density.title)

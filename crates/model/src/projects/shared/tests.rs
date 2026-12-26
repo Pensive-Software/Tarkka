@@ -9,6 +9,7 @@ async fn run_configurations_are_saved_only_in_a_trusted_repository(cx: &mut Test
         name: "docs".into(),
         command: "mdbook serve".into(),
         kind: RunKind::Project,
+        script: None,
     };
     let save = |cx: &mut TestAppContext| {
         projects.update(cx, |projects, cx| {
