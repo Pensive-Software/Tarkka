@@ -12,6 +12,7 @@ Tarkka is a Cargo workspace, and its crates are its layers. A crate can only use
 | `model` | Application state, and the traits that backends implement. |
 | `git`, `config`, `lsp`, `pty` | The backends: the `git` command, Tarkka's own folders on disk, language servers, and the user's shell. |
 | `disk` | File reads and writes that `git` and `config` share. |
+| `update` | Answers the installer when it's what started Tarkka. Only this crate knows Velopack, which packs the installers. |
 | `theme`, `settings` | Color, type and spacing roles, and the settings each crate declares. |
 | `text`, `language`, `markdown` | Text snapshots, syntax and Markdown. None of them knows GPUI or does I/O. |
 | `grammars` | The Tree-sitter grammars, apart from `language` so that test binaries don't link 150 MB of tables. |

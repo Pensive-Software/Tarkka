@@ -24,6 +24,7 @@ settings = { path = "crates/settings" }
 theme = { path = "crates/theme" }
 text = { path = "crates/text" }
 ui = { path = "crates/ui" }
+update = { path = "crates/update" }
 
 anyhow = "1"
 embed-resource = "3"

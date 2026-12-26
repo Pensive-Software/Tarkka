@@ -1,3 +1,7 @@
+// A console app opens a console window when it starts from the Start menu. Debug builds stay one,
+// so `cargo run` can print.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod backends;
 #[cfg(not(feature = "demo"))]
 mod cache_folder;
@@ -17,6 +21,8 @@ use model::{Notices, Projects, Runs, Terminals};
 compile_error!("the browser build is a demo build: build it with `--features demo`");
 
 fn main() {
+    #[cfg(not(any(target_family = "wasm", feature = "demo")))]
+    update::answer_installer();
     #[cfg(not(target_family = "wasm"))]
     grammars::install();
     #[cfg(target_family = "wasm")]
