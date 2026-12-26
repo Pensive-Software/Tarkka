@@ -70,6 +70,14 @@ The entry also adds Tarkka to your app launcher, which only works after `cargo i
 
 A normal debug build gives you backtraces and breakpoints, but no variables, because leaving them out makes rebuilds much faster. To see them, run `cargo build --profile debug-deps` and point your debugger at `target/debug-deps/tarkka`. It builds in a folder of its own, so your normal build stays warm.
 
+## Packing an installer
+
+`script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, and a `.pkg` on macOS. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`.
+
+The Installers workflow does the same on GitHub for Windows, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
+
+Nothing is signed yet, so Windows and macOS warn before they open an installer that was downloaded.
+
 ## Running several agents at once
 
 A new Git worktree builds Tarkka from scratch, which takes several minutes and about 12 GB. `script/worktree` keeps a small pool of worktrees and hands them out again, so a new task starts with a warm build. The comment at the top of the script lists its commands.

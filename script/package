@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Builds a release and packs its installer, unsigned, into target/package/<channel>.
+# Run it on the system it's for: macOS, or Windows in Git Bash. It builds for this machine, or for
+# the Rust target it's given, such as `script/package x86_64-apple-darwin` on an Apple silicon Mac.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+# An installed Tarkka is found by its app ID and updates from its channel, so neither can change
+# once there's a release. On Windows the ID also names the install folder in %LocalAppData%, where
+# `Tarkka` is already the cache folder.
+app_id=PensiveSoftware.Tarkka
+# What macOS knows Tarkka by. To macOS, a Tarkka with another one is a different app.
+bundle_id=com.pensivecode.tarkka
+target=${1:-$(rustc -vV | sed -n 's/^host: //p')}
+case $target in
+  x86_64-pc-windows-msvc) channel=win-x64 ;;
+  aarch64-apple-darwin) channel=osx-arm64 ;;
+  x86_64-apple-darwin) channel=osx-x64 ;;
+  *)
+    echo "There's no installer for $target yet" >&2
+    exit 1
+    ;;
+esac
+
+version=$(cargo pkgid -p tarkka | sed 's/.*[#@]//')
+build=(cargo build --release --locked -p tarkka --target "$target" --target-dir target)
+pack=(
+  --packId "$app_id" --packVersion "$version" --channel "$channel" --runtime "$channel"
+  --packTitle Tarkka --packAuthors "Pensive Software"
+)
+output=target/package/$channel
+case $channel in
+  win-*)
+    exe=tarkka.exe
+    # Without this the exe needs the Visual C++ runtime, which not every PC has.
+    export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+crt-static"
+    # The app user model ID is how the taskbar knows a window is the pinned app's.
+    pack+=(
+      --icon crates/tarkka/resources/windows/tarkka.ico
+      --shortcuts StartMenuRoot --aumid "$app_id"
+    )
+    ;;
+  osx-*)
+    exe=tarkka
+    # The oldest macOS that Zed, and so GPUI, supports.
+    export MACOSX_DEPLOYMENT_TARGET=12.0
+    # Compiles the Metal shaders now instead of each time Tarkka starts. It needs Xcode.
+    build+=(--no-default-features)
+    pack+=(--icon crates/tarkka/resources/macos/tarkka.icns --plist "$output/Info.plist")
+    ;;
+esac
+
+"${build[@]}"
+
+rm -rf "$output"
+mkdir -p "$output/app"
+cp "target/$target/release/$exe" "$output/app/"
+if [ "$exe" = tarkka ]; then
+  # macOS only takes numbers in a version, so this leaves out a suffix such as `-beta.1`.
+  sed -e "s/@BUNDLE_ID@/$bundle_id/" -e "s/@VERSION@/${version%%-*}/" \
+    -e "s/@MINIMUM_MACOS@/$MACOSX_DEPLOYMENT_TARGET/" \
+    crates/tarkka/resources/macos/Info.plist >"$output/Info.plist"
+fi
+dotnet tool restore
+dotnet vpk pack "${pack[@]}" --mainExe "$exe" --packDir "$output/app" --outputDir "$output"
+rm -rf "$output/app" "$output/Info.plist"
+ls -l "$output"
