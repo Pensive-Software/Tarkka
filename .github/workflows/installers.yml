@@ -11,6 +11,7 @@ on:
       - Cargo.toml
       - crates/tarkka/Cargo.toml
       - crates/tarkka/build.rs
+      - crates/tarkka/resources/linux/**
       - crates/tarkka/resources/macos/**
       - crates/tarkka/resources/windows/**
       - crates/update/**
@@ -38,9 +39,13 @@ jobs:
           - {os: windows-2025, target: x86_64-pc-windows-msvc}
           - {os: macos-15, target: aarch64-apple-darwin}
           - {os: macos-15, target: x86_64-apple-darwin}
+          # Tarkka needs a glibc as new as the one it's built with, so this is the oldest there is.
+          - {os: ubuntu-22.04, target: x86_64-unknown-linux-gnu}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: script/bootstrap && sudo apt-get install -y rpm squashfs-tools
       - run: rustup toolchain install
       - run: rustup target add ${{ matrix.target }}
       - uses: actions/setup-dotnet@v5

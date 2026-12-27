@@ -1,0 +1,11 @@
+Package: tarkka
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Pensive Software
+Section: vcs
+Priority: optional
+Homepage: https://github.com/Pensive-Software/Tarkka
+Depends: git, libc6 (>= 2.35), libgcc-s1, libvulkan1, libwayland-client0, libxcb1, libxkbcommon-x11-0, libxkbcommon0
+Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-utils
+Description: Review-first Git client
+ Tarkka is a Git client built around reviewing changes.

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts Tarkka in its AppImage. AppImages set these for themselves, and Tarkka's terminal would pass
+# them on. With `ARGV0` set, zsh runs every command under that name, which breaks rustup's `cargo`.
+# `APPIMAGE` stays, since Velopack finds the file to update with it.
+unset ARGV0 APPDIR OWD
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/tarkka" "$@"

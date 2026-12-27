@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds a release and packs its installer, unsigned, into target/package/<channel>.
-# Run it on the system it's for: macOS, or Windows in Git Bash. It builds for this machine, or for
-# the Rust target it's given, such as `script/package x86_64-apple-darwin` on an Apple silicon Mac.
+# Run it on the system it's for: macOS, Linux, or Windows in Git Bash. It builds for this machine, or
+# for the Rust target it's given, such as `script/package x86_64-apple-darwin` on an Apple silicon Mac.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -17,6 +17,7 @@ case $target in
   x86_64-pc-windows-msvc) channel=win-x64 ;;
   aarch64-apple-darwin) channel=osx-arm64 ;;
   x86_64-apple-darwin) channel=osx-x64 ;;
+  x86_64-unknown-linux-gnu) channel=linux-x64 ;;
   *)
     echo "There's no installer for $target yet" >&2
     exit 1
@@ -30,6 +31,7 @@ pack=(
   --packTitle Tarkka --packAuthors "Pensive Software"
 )
 output=target/package/$channel
+app=$output/app
 case $channel in
   win-*)
     exe=tarkka.exe
@@ -55,23 +57,58 @@ case $channel in
       --signAppIdentity - --noInst
     )
     ;;
+  linux-*)
+    exe=tarkka
+    # Velopack packs a folder with this ending as it is. The AppImage it would lay out itself puts its
+    # own folder on the PATH of everything Tarkka runs, and its desktop entry doesn't match the window.
+    app=$output/Tarkka.AppDir
+    ;;
 esac
+
+# Packs the `.deb` and `.rpm`, then turns the files they install into the AppImage's folder.
+linux_packages() {
+  local resources=crates/tarkka/resources/linux
+  # Both sort a `~` before the release, so `0.2.0~beta.1` updates to `0.2.0`.
+  local package_version=${version/-/\~}
+  install -Dm755 "target/$target/release/$exe" "$app/usr/bin/tarkka"
+  install -Dm644 "$resources/tarkka.desktop" "$app/usr/share/applications/tarkka.desktop"
+  install -Dm644 assets/icon.svg "$app/usr/share/icons/hicolor/scalable/apps/tarkka.svg"
+  install -Dm644 LICENSE "$app/usr/share/doc/tarkka/copyright"
+
+  mkdir "$app/DEBIAN"
+  sed "s/@VERSION@/$package_version/" "$resources/control" >"$app/DEBIAN/control"
+  dpkg-deb --build --root-owner-group "$app" "$output/tarkka_${package_version}_amd64.deb"
+  rm -r "$app/DEBIAN"
+
+  rpmbuild -bb --target x86_64 --define "version $package_version" --define "root $PWD/$app" \
+    --define "_topdir $PWD/$output/rpmbuild" --define "_rpmdir $PWD/$output" \
+    --define '_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' "$resources/tarkka.spec"
+  rm -r "$output/rpmbuild"
+
+  install -m755 "$resources/AppRun" "$app/AppRun"
+  cp "$resources/tarkka.desktop" "$app/tarkka.desktop"
+  cp assets/icon.svg "$app/tarkka.svg"
+  cp assets/icon.svg "$app/.DirIcon"
+}
 
 "${build[@]}"
 
 rm -rf "$output"
-mkdir -p "$output/app"
-cp "target/$target/release/$exe" "$output/app/"
-if [ "$exe" = tarkka ]; then
+mkdir -p "$app"
+case $channel in
+  linux-*) linux_packages ;;
+  *) cp "target/$target/release/$exe" "$app/" ;;
+esac
+if [[ $channel = osx-* ]]; then
   # macOS only takes numbers in a version, so this leaves out a suffix such as `-beta.1`.
   sed -e "s/@BUNDLE_ID@/$bundle_id/" -e "s/@VERSION@/${version%%-*}/" \
     -e "s/@MINIMUM_MACOS@/$MACOSX_DEPLOYMENT_TARGET/" \
     crates/tarkka/resources/macos/Info.plist >"$output/Info.plist"
 fi
 dotnet tool restore
-dotnet vpk pack "${pack[@]}" --mainExe "$exe" --packDir "$output/app" --outputDir "$output"
-rm -rf "$output/app" "$output/Info.plist"
-if [ "$exe" = tarkka ]; then
+dotnet vpk pack "${pack[@]}" --mainExe "$exe" --packDir "$app" --outputDir "$output"
+rm -rf "$app" "$output/Info.plist"
+if [[ $channel = osx-* ]]; then
   image=$output/image
   mkdir "$image"
   # The app comes from Velopack's zip, so it's the signed one that updates replace.
