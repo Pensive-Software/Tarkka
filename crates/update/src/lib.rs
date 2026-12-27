@@ -17,7 +17,8 @@ pub fn answer_installer() {
         return;
     }
     velopack::VelopackApp::build()
-        // Applying an update closes every running Tarkka, so starting a second one mustn't do it.
+        // On Windows, applying an update closes every running Tarkka, so starting a second one
+        // mustn't do it.
         .set_auto_apply_on_startup(false)
         .run();
 }

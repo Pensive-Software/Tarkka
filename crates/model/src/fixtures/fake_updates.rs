@@ -16,6 +16,7 @@ pub struct FakeUpdates(Mutex<Server>);
 struct Server {
     releases: Vec<Release>,
     offline: bool,
+    another_open: bool,
     found: Option<String>,
     downloaded: Option<String>,
     installs: Option<String>,
@@ -77,6 +78,11 @@ impl FakeUpdates {
         self.server().offline = offline;
     }
 
+    /// Opens another Tarkka that installing an update closes, or closes it.
+    pub fn open_another(&self, open: bool) {
+        self.server().another_open = open;
+    }
+
     /// The version it installs once the app exits, if it was asked to.
     pub fn installs(&self) -> Option<String> {
         self.server().installs.clone()
@@ -121,6 +127,10 @@ impl UpdateBackend for FakeUpdates {
         }
         server.downloaded = Some(version.into());
         Ok(())
+    }
+
+    fn closes_another(&self) -> Result<bool> {
+        Ok(self.server().another_open)
     }
 
     fn install_on_exit(&self, version: &str) -> Result<()> {

@@ -137,6 +137,36 @@ fn closing_the_window_after_putting_the_restart_off_only_closes_it(cx: &mut Test
 }
 
 #[gpui::test]
+fn it_asks_before_closing_another_tarkka(cx: &mut TestAppContext) {
+    let (_app, mut window, updates) = with_update(cx);
+    updates.open_another(true);
+    window.click("update:Update");
+    assert!(window.shows("button:Update anyway"));
+    window.press(Key::Dismiss);
+    assert_eq!(updates.installs(), None);
+
+    // Once the other is closed, nothing is left to ask.
+    updates.open_another(false);
+    window.click("update:Restart to update");
+    assert!(!window.is_open());
+    assert_eq!(updates.installs().as_deref(), Some(FakeUpdates::VERSION));
+}
+
+#[gpui::test]
+fn another_tarkka_opened_while_it_asks_about_edits_is_asked_about_too(cx: &mut TestAppContext) {
+    let (app, mut window, updates) = with_update(cx);
+    type_in(&mut window);
+    window.click("update:Update");
+    updates.open_another(true);
+    window.click("button:Save");
+    assert!(saved(&app));
+    assert_eq!(updates.installs(), None);
+    window.click("button:Update anyway");
+    assert!(!window.is_open());
+    assert_eq!(updates.installs().as_deref(), Some(FakeUpdates::VERSION));
+}
+
+#[gpui::test]
 fn a_failure_shows_on_the_button_and_can_be_tried_again(cx: &mut TestAppContext) {
     let (_app, mut window, updates) = with_update(cx);
     updates.go_offline(true);

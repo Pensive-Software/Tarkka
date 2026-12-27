@@ -42,16 +42,17 @@ fn installed(folder: &Path, releases: &[Release]) -> Installed {
     let feed = serde_json::to_string(&feed).unwrap();
     fs::write(server.join("releases.test.json"), feed).unwrap();
 
+    let packages = root.join("packages");
     let locator = VelopackLocatorConfig {
         UpdateExePath: root.join("Update.exe"),
-        PackagesDir: root.join("packages"),
+        PackagesDir: packages.clone(),
         ManifestPath: current.join("sq.version"),
         CurrentBinaryDir: current,
         RootAppDir: root,
         IsPortable: true,
     };
     let velopack = UpdateManager::new(FileSource::new(server), None, Some(locator));
-    Installed::new(velopack.unwrap())
+    Installed::new(velopack.unwrap(), &packages)
 }
 
 model::updates_contract!(keeps_the_updates_contract, |check| {
@@ -77,6 +78,26 @@ fn a_package_that_isnt_the_one_listed_isnt_kept() {
     fs::write(package, "takkra").unwrap();
     tarkka.download("0.2.0", &|_| {}).unwrap_err();
     tarkka.install_on_exit("0.2.0").unwrap_err();
+}
+
+#[test]
+fn it_knows_whether_another_tarkka_from_the_same_install_is_running() {
+    let folder = TempDir::new().unwrap();
+    let elsewhere = TempDir::new().unwrap();
+    let tarkka = installed(folder.path(), &[]);
+    let _other_install = installed(elsewhere.path(), &[]);
+    assert!(!tarkka.running.another().unwrap());
+
+    let second = installed(folder.path(), &[]);
+    // Asking doesn't let go of its own place, so both still see each other.
+    for _ in 0..2 {
+        assert!(tarkka.running.another().unwrap());
+        assert!(second.running.another().unwrap());
+    }
+    assert_eq!(tarkka.closes_another().unwrap(), cfg!(windows));
+
+    drop(second);
+    assert!(!tarkka.running.another().unwrap());
 }
 
 #[test]

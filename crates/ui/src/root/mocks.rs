@@ -144,7 +144,7 @@ fn run_menu(typed: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
 /// `setup`.
 fn update(
     status: UpdateStatus,
-    setup: fn(&mut Tarkka, &mut Context<Tarkka>),
+    setup: fn(&mut Tarkka, &mut Window, &mut Context<Tarkka>),
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -155,7 +155,7 @@ fn update(
     });
     Updates::set_global(updates, cx);
     let view = mock_window::tarkka(Some(TARKKA), window, cx);
-    view.update(cx, setup);
+    view.update(cx, |tarkka, cx| setup(tarkka, window, cx));
     view.into()
 }
 
@@ -438,22 +438,29 @@ pub(crate) fn mocks() -> Vec<Mock> {
             view.into()
         }),
         mock_window::mock("root", "update_available", |w, cx| {
-            let changelog = |tarkka: &mut Tarkka, cx: &mut Context<Tarkka>| {
+            let changelog = |tarkka: &mut Tarkka, _: &mut Window, cx: &mut Context<Tarkka>| {
                 tarkka.show_changelog(true, cx);
             };
             update(UpdateStatus::Available, changelog, w, cx)
         }),
         mock_window::mock("root", "update_downloading", |w, cx| {
-            update(UpdateStatus::Downloading(0.45), |_, _| {}, w, cx)
+            update(UpdateStatus::Downloading(0.45), |_, _, _| {}, w, cx)
         }),
         mock_window::mock("root", "update_failed", |w, cx| {
-            let fail = |tarkka: &mut Tarkka, _: &mut Context<Tarkka>| {
+            let fail = |tarkka: &mut Tarkka, _: &mut Window, _: &mut Context<Tarkka>| {
                 let error = anyhow::anyhow!("Network error: Http error: timeout: global");
                 let failed = FakeUpdates::update().download_failed();
                 let notice = Notice::failed(failed, Origin::Update, &error);
                 (tarkka.updating.notice).show_lasting(UpdateControl, notice);
             };
             update(UpdateStatus::Available, fail, w, cx)
+        }),
+        mock_window::mock("root", "update_another_open", |w, cx| {
+            let ask = |tarkka: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>| {
+                let (leaving, asks) = (Leaving::Update, Asks::Another);
+                tarkka.ask_before_quitting(Quitting { leaving, asks }, window, cx);
+            };
+            update(UpdateStatus::Downloaded, ask, w, cx)
         }),
         mock_window::mock("root", "quit_unsaved", |w, cx| {
             quitting(&[(TARKKA_ROOT, &[ROW])], false, w, cx)

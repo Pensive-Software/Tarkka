@@ -65,6 +65,8 @@ pub(super) enum Asks {
     Comments,
     /// Whether to leave now that these are copied.
     Copied(Unsent),
+    /// Whether to update though that closes another Tarkka, whose unsaved edits it can't see.
+    Another,
 }
 
 impl PopoverHost<Quitting> for Tarkka {
@@ -212,7 +214,7 @@ impl Tarkka {
                 }
                 unsaved.retain(|it| !it.files.is_empty());
             }
-            Asks::Comments | Asks::Copied(_) => unsaved.clear(),
+            Asks::Comments | Asks::Copied(_) | Asks::Another => unsaved.clear(),
         }
         unsaved
     }
@@ -263,6 +265,18 @@ impl Tarkka {
             Asks::Unsaved | Asks::Failed { .. } => self.files_dialog(asking, cx)?,
             Asks::Comments => self.comments_dialog(leaving, cx)?,
             Asks::Copied(unsent) => comments::copied_dialog(leaving, unsent, cx),
+            Asks::Another => WarningDialog::new(
+                "quit",
+                "Close the other Tarkka too?",
+                "",
+                "Another Tarkka is open, and updating closes it without saving. To keep any \
+                 unsaved edits in it, save them there first.",
+                "Update anyway",
+            )
+            .on_confirm(view_callback(cx, |this: &mut Self, window, cx| {
+                PopoverHost::<Quitting>::close_popover(this, window, cx);
+                this.install_update_now(window, cx)
+            })),
         };
         let dialog = dialog
             .cancel_keys(shortcut(&ClosePopover, cx))

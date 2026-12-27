@@ -8,7 +8,10 @@ use gpui::{App, Context, SharedString, Task, Window, prelude::*};
 use markdown::Document;
 use model::{Claim, Notice, Origin, Update, UpdateStatus, Updates};
 
-use super::{Tarkka, quitting::Leaving};
+use super::{
+    Tarkka,
+    quitting::{Asks, Leaving, Quitting},
+};
 use crate::{control_notice::ControlNotice, view_callback, view_callback_with};
 
 /// How long the pointer rests on the button before the changelog shows.
@@ -143,7 +146,10 @@ impl Tarkka {
                 let failed = update.download_failed();
                 let download =
                     |updates: &mut Updates, cx: &mut Context<Updates>| updates.download(cx);
-                self.wait_for_update(download, failed, Self::restart_to_update, window, cx);
+                let restart = |this: &mut Self, (), window: &mut Window, cx: &mut Context<Self>| {
+                    this.restart_to_update(window, cx);
+                };
+                self.wait_for_update(download, failed, restart, window, cx);
             }
             UpdateStatus::Downloading(_) => {}
             UpdateStatus::Downloaded => self.restart_to_update(window, cx),
@@ -157,26 +163,49 @@ impl Tarkka {
         }
     }
 
-    /// Has the update installed once Tarkka quits, then quits.
+    /// Installs the update, unless that closes another Tarkka, which it asks about first. It's the
+    /// last question, so one opened while the others were answered counts too.
     pub(super) fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(updates) = Updates::try_global(cx).filter(|_| !self.updating.waiting) else {
+        let Some(failed) = self.install_failed(cx) else {
             return;
         };
-        let Some((update, _)) = updates.read(cx).found() else {
+        let closes_another =
+            |updates: &mut Updates, cx: &mut Context<Updates>| updates.closes_another(cx);
+        let then = |this: &mut Self, another, window: &mut Window, cx: &mut Context<Self>| {
+            if another {
+                let (leaving, asks) = (Leaving::Update, Asks::Another);
+                this.ask_before_quitting(Quitting { leaving, asks }, window, cx);
+            } else {
+                this.install_update_now(window, cx);
+            }
+        };
+        self.wait_for_update(closes_another, failed, then, window, cx);
+    }
+
+    /// Has the update installed once Tarkka quits, then quits.
+    pub(super) fn install_update_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(failed) = self.install_failed(cx) else {
             return;
         };
-        let failed = update.install_failed();
         let install =
             |updates: &mut Updates, cx: &mut Context<Updates>| updates.install_on_exit(cx);
         self.wait_for_update(install, failed, close_every_window, window, cx);
     }
 
-    /// Calls `then` once what `start` starts is done, or says on the button that it `failed`.
-    fn wait_for_update(
+    /// What a failure to install the update is titled, unless there's none or the window already
+    /// waits for it.
+    fn install_failed(&self, cx: &App) -> Option<String> {
+        let updates = Updates::try_global(cx).filter(|_| !self.updating.waiting)?;
+        let (update, _) = updates.read(cx).found()?;
+        Some(update.install_failed())
+    }
+
+    /// Calls `then` with what `start` found once it's done, or says on the button that it `failed`.
+    fn wait_for_update<T: 'static>(
         &mut self,
-        start: impl FnOnce(&mut Updates, &mut Context<Updates>) -> Task<anyhow::Result<()>>,
+        start: impl FnOnce(&mut Updates, &mut Context<Updates>) -> Task<anyhow::Result<T>>,
         failed: String,
-        then: fn(&mut Self, &mut Window, &mut Context<Self>),
+        then: fn(&mut Self, T, &mut Window, &mut Context<Self>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -192,7 +221,7 @@ impl Tarkka {
             this.update_in(cx, |this, window, cx| {
                 this.updating.waiting = false;
                 match result {
-                    Ok(()) => then(this, window, cx),
+                    Ok(found) => then(this, found, window, cx),
                     Err(error) => {
                         let notice = Notice::failed(failed, Origin::Update, &error);
                         this.updating.notice.show(
@@ -212,7 +241,7 @@ impl Tarkka {
 }
 
 /// Which quits, as closing the last one does.
-fn close_every_window(_: &mut Tarkka, window: &mut Window, cx: &mut Context<Tarkka>) {
+fn close_every_window(_: &mut Tarkka, (): (), window: &mut Window, cx: &mut Context<Tarkka>) {
     for other in cx.windows() {
         // This one is in use, so it can't be reached here.
         other.update(cx, |_, window, _| window.remove_window()).ok();

@@ -8,6 +8,8 @@
 use std::{
     collections::HashMap,
     fmt,
+    fs::{self, File, TryLockError},
+    io,
     path::Path,
     sync::{Mutex, mpsc},
     thread,
@@ -19,6 +21,7 @@ use semver::Version;
 use velopack::{
     Error, HttpOptions, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed,
     bundle::Manifest,
+    locator::{LocationContext, auto_locate_app_manifest},
     sources::{HttpSource, UpdateSource},
 };
 
@@ -41,6 +44,7 @@ pub struct Installed {
     /// Every update a check found, by version. A later check can find a newer one while an older
     /// one is about to be downloaded.
     found: Mutex<HashMap<String, UpdateInfo>>,
+    running: Running,
 }
 
 impl fmt::Debug for Installed {
@@ -53,14 +57,17 @@ impl Installed {
     /// The Tarkka running, unless something else installed it, such as Cargo, or `apt` or `dnf`,
     /// which update what they install themselves.
     pub fn find() -> Option<Self> {
-        let velopack = UpdateManager::new(Server::new(SERVER), None, None);
-        Some(Self::new(velopack.ok()?))
+        let velopack = UpdateManager::new(Server::new(SERVER), None, None).ok()?;
+        let install = auto_locate_app_manifest(LocationContext::FromCurrentExe).ok()?;
+        Some(Self::new(velopack, &install.get_packages_dir()))
     }
 
-    fn new(velopack: UpdateManager) -> Self {
+    /// `packages` is the folder Velopack downloads updates to.
+    fn new(velopack: UpdateManager, packages: &Path) -> Self {
         Self {
             velopack,
             found: Mutex::default(),
+            running: Running::new(packages),
         }
     }
 
@@ -107,12 +114,53 @@ impl UpdateBackend for Installed {
         Ok(())
     }
 
+    fn closes_another(&self) -> Result<bool> {
+        // Elsewhere Velopack swaps the app and leaves the others running the old one.
+        Ok(cfg!(windows) && self.running.another()?)
+    }
+
     fn install_on_exit(&self, version: &str) -> Result<()> {
         let update = self.found(version)?;
         let (silent, restart) = (false, true);
         let arguments: [&str; 0] = [];
         (self.velopack).wait_exit_then_apply_updates(&update, silent, restart, arguments)?;
         Ok(())
+    }
+}
+
+/// A file that every Tarkka running from the same install holds a shared lock on, which the system
+/// lets go of however it exits.
+struct Running(io::Result<File>);
+
+impl Running {
+    fn new(packages: &Path) -> Self {
+        let open = || {
+            fs::create_dir_all(packages)?;
+            let file = File::create(packages.join(".tarkka_running"))?;
+            file.lock_shared()?;
+            Ok(file)
+        };
+        Self(open())
+    }
+
+    /// Whether another Tarkka holds it too.
+    fn another(&self) -> Result<bool> {
+        let file = match &self.0 {
+            Ok(file) => file,
+            Err(error) => anyhow::bail!("Couldn't tell if another Tarkka is open: {error}"),
+        };
+        // Its own lock would be in the way.
+        file.unlock()?;
+        let alone = file.try_lock();
+        if alone.is_ok() {
+            file.unlock()?;
+        }
+        file.lock_shared()?;
+        match alone {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(error)) => Err(error.into()),
+        }
     }
 }
 

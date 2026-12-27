@@ -42,6 +42,9 @@ pub trait UpdateBackend: Send + Sync + Debug {
     /// Downloads the update to `version`, which [`Self::check`] found. It gives `progress` how much
     /// of it there is so far, from 0 to 1.
     fn download(&self, version: &str, progress: &(dyn Fn(f32) + Sync)) -> Result<()>;
+    /// Whether installing an update also closes another Tarkka that's running, without asking about
+    /// its unsaved edits.
+    fn closes_another(&self) -> Result<bool>;
     /// Installs the update to `version`, which [`Self::download`] downloaded, once this process
     /// exits, then starts it.
     fn install_on_exit(&self, version: &str) -> Result<()>;
@@ -176,6 +179,19 @@ impl Updates {
             *status = to;
             cx.notify();
         }
+    }
+
+    /// Whether installing the update also closes another Tarkka that's running, and loses what's
+    /// unsaved in it.
+    pub fn closes_another(&self, cx: &mut Context<Self>) -> Task<Result<bool>> {
+        let (Some(backend), Some((update, _))) = (&self.backend, &self.found) else {
+            return Task::ready(Ok(false));
+        };
+        backend.call(
+            Failure::unless_claimed(update.install_failed(), &self.claims, ()),
+            |backend| backend.closes_another(),
+            cx,
+        )
     }
 
     /// Has the update that was downloaded installed and started once the app quits, which is up to
