@@ -1,4 +1,4 @@
-# Settings for `cargo deny check advisories`, which `.github/workflows/advisories.yml` runs.
+# Settings for `cargo deny check advisories bans`, which `.github/workflows/advisories.yml` runs.
 
 [advisories]
 # A yanked version is one its author withdrew, often for a bug that isn't about security.
@@ -10,8 +10,8 @@ unsound = "workspace"
 # To ignore an advisory, add `{ id = "RUSTSEC-0000-0000", reason = "why it's safe to ignore" }`.
 ignore = [
     # These are all in the zip 8 that Velopack 1.2 brings in, and are fixed in zip 9. Velopack reads one
-    # entry at a time and writes the files itself, so it reaches none of them. Remove them once a
-    # stable Velopack uses zip 9.
+    # entry at a time and writes the files itself, so it reaches none of them. The `bans` below fail the
+    # check if that could change. Remove both once a stable Velopack uses zip 9.
     { id = "RUSTSEC-2026-0367", reason = "it needs `extract` or the stream reader" },
     { id = "RUSTSEC-2026-0368", reason = "it needs `extract` or the stream reader" },
     { id = "RUSTSEC-2026-0369", reason = "it needs `extract` or the stream reader" },
@@ -23,3 +23,16 @@ ignore = [
     # Remove once GPUI's `accesskit_unix` and `ashpd` use zbus 6. Version 5 has no fixed release.
     { id = "RUSTSEC-2026-0724", reason = "only another program on the user's own D-Bus session can cut Tarkka off from it, and nothing leaks" },
 ]
+
+[bans]
+# This check is only for the bans listed here.
+multiple-versions = "allow"
+wildcards = "allow"
+deny = [
+    { crate = "zip:<9.0.5", wrappers = ["velopack"], reason = "its ignored advisories were only checked against how Velopack uses it" },
+    { crate = "velopack:>1.2.161", reason = "check again that it can't reach the ignored zip advisories, then raise this version" },
+]
+
+[[bans.features]]
+crate = "zip:<9.0.5"
+deny = ["aes-crypto", "legacy-zip"]
