@@ -9,3 +9,6 @@ repository.workspace = true
 [dependencies]
 # Keep it the same version as `vpk` in .config/dotnet-tools.json, which packs the installers.
 velopack = "=1.2.161"
+
+[lints]
+workspace = true
