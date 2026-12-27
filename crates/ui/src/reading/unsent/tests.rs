@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui::{AppContext as _, Entity, Task, TestAppContext, VisualTestContext, size};
 use model::{
@@ -9,6 +9,7 @@ use model::{
 use super::*;
 use crate::{
     reading::tests::settle,
+    sign_in::SignIn,
     test_support::{init, px, secondary},
 };
 
@@ -28,7 +29,9 @@ fn page(projects: &Entity<Projects>, git: &FakeGit, cx: &mut Context<ReadingView
     let pull = full.pull.clone();
     let ask = move |_: &mut App| Task::ready(Ok(full.clone()));
     let worktree = TARKKA_ROOT.into();
-    ReadingView::pull_request(pull, ask, repository, worktree, projects.clone(), cx)
+    let projects = projects.clone();
+    let sign_in = cx.new(|_| SignIn::new(Rc::new(|_, _, _| {})));
+    ReadingView::pull_request(pull, ask, repository, worktree, projects, sign_in, cx)
 }
 
 fn close(cx: &mut VisualTestContext) {

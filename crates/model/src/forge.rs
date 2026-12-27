@@ -80,6 +80,16 @@ pub enum ForgeCli {
     },
 }
 
+impl ForgeProblem {
+    /// Whether asking the forge again at `now` can go another way.
+    pub fn may_be_over(&self, now: SystemTime) -> bool {
+        match self {
+            Self::RateLimited { until, .. } => now >= *until,
+            _ => true,
+        }
+    }
+}
+
 impl fmt::Display for ForgeProblem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {

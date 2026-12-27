@@ -123,6 +123,38 @@ fn installing_the_cli_goes_on_to_signing_in(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn signing_in_from_a_pull_request_comes_back_to_it(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let mut app = App::new(cx).with_shell().with_forge(forge.clone());
+    let mut window = app.open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    forge.fail(Some(SIGNED_OUT));
+    window.click("pull:913");
+    window.click("button:Run in terminal");
+    window.click("button:Back to pull requests");
+    assert!(window.shows("back:All open"), "it went to the list");
+    window.click("button:Show terminal");
+
+    forge.fail(None);
+    window.press(Key::Confirm);
+    window.click("button:Back to pull requests");
+    assert!(window.shows("back:All open"), "it went to the list");
+    assert!(window.shows("button:Comments 0"), "its files never came");
+}
+
+#[gpui::test]
+fn an_open_pull_request_is_read_by_itself_once_a_limit_ends(cx: &mut TestAppContext) {
+    let (mut window, forge) = listing(cx);
+    forge.fail(Some(limited()));
+    window.click("pull:913");
+    assert!(!window.shows("button:Comments 0"));
+    forge.fail(None);
+    window.wait(Duration::from_secs(60));
+    assert!(window.shows("button:Comments 0"), "its files never came");
+}
+
+#[gpui::test]
 fn each_problem_offers_only_what_can_solve_it(cx: &mut TestAppContext) {
     let forge = Arc::new(FakeForge::default());
     let mut app = App::new(cx).with_shell().with_forge(forge.clone());
@@ -168,15 +200,18 @@ fn each_problem_offers_only_what_can_solve_it(cx: &mut TestAppContext) {
     }
 }
 
+/// Waiting moves timers but not the clock, so the limit has ended by it already.
+fn limited() -> ForgeProblem {
+    ForgeProblem::RateLimited {
+        until: SystemTime::UNIX_EPOCH,
+        me: Some("vera".into()),
+    }
+}
+
 #[gpui::test]
 fn the_list_is_read_by_itself_once_a_limit_ends(cx: &mut TestAppContext) {
     let forge = Arc::new(FakeForge::default());
-    // Waiting moves timers but not the clock, so the limit has ended by it already.
-    let limited = ForgeProblem::RateLimited {
-        until: SystemTime::UNIX_EPOCH,
-        me: Some("vera".into()),
-    };
-    forge.fail(Some(limited));
+    forge.fail(Some(limited()));
     let mut window = App::new(cx).with_forge(forge.clone()).open(TARKKA);
     window.activate();
     window.click("rail:Pull requests");

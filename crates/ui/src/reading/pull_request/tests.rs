@@ -56,7 +56,9 @@ fn opening(
         changed(&mut pull);
         let ask = move |cx: &mut App| answer(full.clone(), cx);
         let projects = cx.new(|_| trusting(git));
-        ReadingView::pull_request(pull, ask, repository, TARKKA_ROOT.into(), projects, cx)
+        let sign_in = cx.new(|_| SignIn::new(Rc::new(|_, _, _| {})));
+        let worktree = TARKKA_ROOT.into();
+        ReadingView::pull_request(pull, ask, repository, worktree, projects, sign_in, cx)
     });
     cx.simulate_resize(size(px(1200.), px(900.)));
     (view, cx)

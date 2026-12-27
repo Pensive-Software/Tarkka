@@ -257,7 +257,7 @@ impl PullRequestList {
     pub fn read_if_old(&mut self, now: SystemTime, cx: &mut Context<Self>) {
         let old = match (&self.unread, &self.ended) {
             (Some(Unread::NotOnForge), _) => false,
-            (Some(Unread::Problem(ForgeProblem::RateLimited { until, .. })), _) => now >= *until,
+            (Some(Unread::Problem(problem)), _) => problem.may_be_over(now),
             (Some(_), _) | (None, None) => true,
             (None, Some(Ended { started, parts })) => {
                 let parts = u32::try_from(*parts).unwrap_or(u32::MAX);

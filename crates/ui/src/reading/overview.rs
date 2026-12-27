@@ -15,7 +15,7 @@ use super::{
     ReadingView, conversation::Conversation, loading::Loading, measure::Measured, status::Status,
     step_bar,
 };
-use crate::{age::age, view_callback_with, written::Written};
+use crate::{age::age, is_narrow, view_callback_with, written::Written};
 
 /// How wide its text gets, as a comment does.
 const WIDEST: Dp = dp(760.);
@@ -154,7 +154,7 @@ impl ReadingView {
         let known = overview.top.as_ref().filter(|(known, _)| *known == from);
         let known = known.map(|(_, height)| *height);
         let top = known.unwrap_or_else(|| {
-            let top = self.draw_top(overview, inside, cx);
+            let top = self.draw_top(overview, inside, is_narrow(window), cx);
             height_at(measured.width, top, window, cx)
         });
         let remarks_changed = self.measure_remarks(measured, inside, window, cx);
@@ -214,7 +214,7 @@ impl ReadingView {
         let ends = overview.top.as_ref().map(|(_, height)| *height);
         let top = (ends > Some(scrolled)).then(|| {
             let place = div().absolute().top_0().left_0().right_0();
-            place.child(self.draw_top(overview, inside, cx))
+            place.child(self.draw_top(overview, inside, is_narrow(window), cx))
         });
         top.into_iter().chain(remarks).collect()
     }
@@ -224,6 +224,7 @@ impl ReadingView {
         &self,
         overview: &Overview,
         inside: Pixels,
+        narrow: bool,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -240,7 +241,7 @@ impl ReadingView {
             .child(self.about(&overview.pull, cx));
         let top = div().flex().flex_col().gap_4().w(inside).child(heading);
         let top = match overview.opening {
-            true => top.children(self.instead_of_opened(cx)),
+            true => top.children(self.instead_of_opened(narrow, cx)),
             false => self.draw_said(top, overview, inside, cx),
         };
         as_text(div().w_full().px(PADDING_X).pt(dp(22.)).child(top), cx)

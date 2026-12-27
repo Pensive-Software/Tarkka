@@ -60,7 +60,8 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Reads the list again if it's old and on screen.
+    /// Reads the list again if it's old, and the open pull request if it couldn't be read, while
+    /// they're on screen.
     pub(super) fn catch_up_pull_requests(&self, cx: &mut Context<Self>) {
         if self.panel(cx) == Panel::PullRequests
             && let Some(shown) = &self.pull_requests
@@ -68,6 +69,10 @@ impl ProjectView {
             let list = shown.finder.read(cx).list().clone();
             let now = self.worktree.projects.read(cx).now();
             list.update(cx, |list, cx| list.read_if_old(now, cx));
+            if let Some(open) = &shown.open {
+                open.view
+                    .update(cx, |view, cx| view.read_if_unread(now, cx));
+            }
         }
     }
 
@@ -130,16 +135,20 @@ impl ProjectView {
         }
     }
 
-    /// Counts down on the page while the forge takes no more requests, then reads the list.
-    fn follow_limit(&mut self, cx: &mut Context<Self>) {
+    /// Counts down on the page while the forge takes no more requests, then reads it again.
+    pub(super) fn follow_limit(&mut self, cx: &mut Context<Self>) {
         let Some(shown) = &mut self.pull_requests else {
             return;
         };
-        let list = shown.finder.read(cx).list().read(cx);
-        let until = match list.unread() {
-            Some(Unread::Problem(ForgeProblem::RateLimited { until, .. })) => Some(*until),
+        let list = shown.finder.read(cx).list().read(cx).unread();
+        let open = shown.open.as_ref();
+        let open = open.and_then(|open| open.view.read(cx).unread());
+        let limits = [list, open].into_iter().flatten();
+        let until = limits.filter_map(|unread| match unread {
+            Unread::Problem(ForgeProblem::RateLimited { until, .. }) => Some(*until),
             _ => None,
-        };
+        });
+        let until = until.min();
         if shown.waiting.as_ref().map(|waiting| waiting.until) == until {
             return;
         }
@@ -151,6 +160,9 @@ impl ProjectView {
                     let passed = view.update(cx, |view, cx| {
                         if let Some(shown) = &view.pull_requests {
                             shown.page.update(cx, |_, cx| cx.notify());
+                            if let Some(open) = &shown.open {
+                                open.view.update(cx, |view, cx| view.explain_again(cx));
+                            }
                         }
                         view.catch_up_pull_requests(cx);
                     });

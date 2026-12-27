@@ -7,8 +7,8 @@ use super::{Panel, ProjectView};
 use crate::reading::{ReadingEvent, ReadingView};
 
 pub(super) struct OpenPullRequest {
-    view: Entity<ReadingView>,
-    _left: Subscription,
+    pub view: Entity<ReadingView>,
+    _following: [Subscription; 2],
 }
 
 impl ProjectView {
@@ -35,15 +35,21 @@ impl ProjectView {
             list.update(cx, |list, cx| list.read_one(asked.clone(), number, cx))
         };
         let (worktree, projects) = (self.worktree.path.clone(), self.worktree.projects.clone());
-        let view =
-            cx.new(|cx| ReadingView::pull_request(pull, ask, repository, worktree, projects, cx));
+        let sign_in = shown.sign_in.clone();
+        let view = cx.new(|cx| {
+            ReadingView::pull_request(pull, ask, repository, worktree, projects, sign_in, cx)
+        });
+        let limited = cx.observe(&view, |this, _, cx| this.follow_limit(cx));
         let left = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
             if let ReadingEvent::Left = event {
                 this.close_pull_request(cx);
                 window.focus(&this.focus_handle, cx);
             }
         });
-        shown.open = Some(OpenPullRequest { view, _left: left });
+        shown.open = Some(OpenPullRequest {
+            view,
+            _following: [left, limited],
+        });
         self.rail.update(cx, |rail, cx| rail.set_filters(None, cx));
         self.name_way_back(cx);
         window.focus(&self.focus_handle, cx);
@@ -58,6 +64,7 @@ impl ProjectView {
         if shown.open.take().is_some() {
             let filters = shown.filters.clone().into();
             (self.rail).update(cx, |rail, cx| rail.set_filters(Some(filters), cx));
+            self.follow_limit(cx);
             cx.notify();
         }
     }

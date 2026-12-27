@@ -1,6 +1,6 @@
 //! The reading view's mocks, on invented pull requests. Sending a comment only shows it as sent.
 
-use std::{future, sync::Arc, time::Duration};
+use std::{future, rc::Rc, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use components::after_layout;
@@ -24,7 +24,7 @@ use super::{
     loading::Loading,
     retry::Retry,
 };
-use crate::{changed_files::FileLayout, mock_window};
+use crate::{changed_files::FileLayout, mock_window, sign_in::SignIn};
 
 fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
     files
@@ -281,8 +281,10 @@ fn asked(
     let worktree = fixtures::TARKKA_ROOT.into();
     let pull = full.pull.clone();
     let ask = move |cx: &mut App| answer(full.clone(), cx);
+    let sign_in = cx.new(|_| SignIn::new(Rc::new(|_, _, _| {})));
     let build = |cx: &mut Context<_>| {
-        let mut view = ReadingView::pull_request(pull, ask, repository, worktree, projects, cx);
+        let mut view =
+            ReadingView::pull_request(pull, ask, repository, worktree, projects, sign_in, cx);
         view.came_from("All open".into(), cx);
         view
     };
