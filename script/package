@@ -47,7 +47,13 @@ case $channel in
     export MACOSX_DEPLOYMENT_TARGET=12.0
     # Compiles the Metal shaders now instead of each time Tarkka starts. It needs Xcode.
     build+=(--no-default-features)
-    pack+=(--icon crates/tarkka/resources/macos/tarkka.icns --plist "$output/Info.plist")
+    # The `-` signs without a certificate. Without that, macOS can call a downloaded Tarkka damaged
+    # and give no way to open it. A disk image replaces Velopack's `.pkg`, which installs Tarkka as
+    # an administrator, so each update could need a password.
+    pack+=(
+      --icon crates/tarkka/resources/macos/tarkka.icns --plist "$output/Info.plist"
+      --signAppIdentity - --noInst
+    )
     ;;
 esac
 
@@ -65,4 +71,15 @@ fi
 dotnet tool restore
 dotnet vpk pack "${pack[@]}" --mainExe "$exe" --packDir "$output/app" --outputDir "$output"
 rm -rf "$output/app" "$output/Info.plist"
+if [ "$exe" = tarkka ]; then
+  image=$output/image
+  mkdir "$image"
+  # The app comes from Velopack's zip, so it's the signed one that updates replace.
+  ditto -x -k "$output/$app_id-$channel-Portable.zip" "$image"
+  codesign --verify --deep --strict --verbose=2 "$image/Tarkka.app"
+  ln -s /Applications "$image/Applications"
+  hdiutil create -volname Tarkka -srcfolder "$image" -fs HFS+ -format UDZO \
+    "$output/$app_id-$channel.dmg"
+  rm -rf "$image"
+fi
 ls -l "$output"

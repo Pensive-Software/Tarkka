@@ -72,11 +72,11 @@ A normal debug build gives you backtraces and breakpoints, but no variables, bec
 
 ## Packing an installer
 
-`script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, and a `.pkg` on macOS. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`.
+`script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, and a `.dmg` on macOS. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`.
 
 The Installers workflow does the same on GitHub for Windows, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
 
-Nothing is signed yet, so Windows and macOS warn before they open an installer that was downloaded.
+Nothing is signed with a certificate yet, so Windows and macOS warn before they open an installer that was downloaded.
 
 ## Running several agents at once
 
