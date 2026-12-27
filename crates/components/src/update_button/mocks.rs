@@ -59,6 +59,11 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             changelog(UpdateState::Available, NOTES),
                         ),
                         (
+                            "When Tarkka can't install it",
+                            190.,
+                            changelog(UpdateState::Elsewhere, NOTES),
+                        ),
+                        (
                             "While it downloads",
                             190.,
                             changelog(UpdateState::Downloading(0.45), NOTES),
@@ -90,6 +95,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(800., 1740.),
+        .size(800., 1960.),
     ]
 }

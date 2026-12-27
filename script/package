@@ -80,6 +80,8 @@ linux_packages() {
   install -Dm644 "$resources/tarkka.desktop" "$app/usr/share/applications/tarkka.desktop"
   install -Dm644 assets/icon.svg "$app/usr/share/icons/hicolor/scalable/apps/tarkka.svg"
   install -Dm644 LICENSE "$app/usr/share/doc/tarkka/copyright"
+  # How Tarkka knows it's from one of these packages, and which releases are newer.
+  echo "$channel $version" | install -Dm644 /dev/stdin "$app/usr/share/tarkka/release"
 
   mkdir "$app/DEBIAN"
   sed "s/@VERSION@/$package_version/" "$resources/control" >"$app/DEBIAN/control"
@@ -89,7 +91,7 @@ linux_packages() {
   rpmbuild -bb --target x86_64 --define "version $package_version" --define "root $PWD/$app" \
     --define "_topdir $PWD/$output/rpmbuild" --define "_rpmdir $PWD/$output" \
     --define '_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm' "$resources/tarkka.spec"
-  rm -r "$output/rpmbuild"
+  rm -r "$output/rpmbuild" "$app/usr/share/tarkka"
 
   install -m755 "$resources/AppRun" "$app/AppRun"
   cp "$resources/tarkka.desktop" "$app/tarkka.desktop"

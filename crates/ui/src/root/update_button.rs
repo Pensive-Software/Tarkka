@@ -1,5 +1,5 @@
 //! The title bar's Update button, on every window while there's a newer Tarkka: the changelog under
-//! the pointer, and downloading the update and restarting into it.
+//! the pointer, and downloading the update and restarting into it, or opening the page that has it.
 
 use std::{rc::Rc, time::Duration};
 
@@ -73,11 +73,12 @@ enum Part {
 }
 
 impl Tarkka {
-    /// The Update button, unless this is the newest Tarkka or it can't update itself.
+    /// The Update button, unless this is the newest Tarkka or it doesn't look for updates.
     pub(super) fn update_button(&self, cx: &Context<Self>) -> Option<UpdateButton> {
         let updates = Updates::try_global(cx)?;
-        let (_, status) = updates.read(cx).found()?;
+        let (update, status) = updates.read(cx).found()?;
         let button = UpdateButton::new(match status {
+            _ if update.page.is_some() => UpdateState::Elsewhere,
             UpdateStatus::Available => UpdateState::Available,
             UpdateStatus::Downloading(share) => UpdateState::Downloading(share),
             UpdateStatus::Downloaded => UpdateState::Downloaded,
@@ -133,7 +134,8 @@ impl Tarkka {
         self.updating.claim = updates.map(|updates| updates.read(cx).claim());
     }
 
-    /// Downloads the update, then restarts into it, or only restarts once it's downloaded.
+    /// Downloads the update, then restarts into it, or only restarts once it's downloaded. When
+    /// Tarkka can't install it, this opens the page that has it.
     fn use_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(updates) = Updates::try_global(cx).filter(|_| !self.updating.waiting) else {
             return;
@@ -141,6 +143,10 @@ impl Tarkka {
         let Some((update, status)) = updates.read(cx).found() else {
             return;
         };
+        if let Some(page) = &update.page {
+            cx.open_url(page);
+            return;
+        }
         match status {
             UpdateStatus::Available => {
                 let failed = update.download_failed();

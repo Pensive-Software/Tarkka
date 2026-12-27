@@ -26,6 +26,8 @@ const CARD_MARGIN: Dp = dp(8.);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UpdateState {
     Available,
+    /// Tarkka can't install it, so the user downloads it from a web page.
+    Elsewhere,
     /// How much of it there is, from 0 to 1.
     Downloading(f32),
     Downloaded,
@@ -141,7 +143,7 @@ impl RenderOnce for UpdateButton {
         let corner_radius = nested(density.radius_md, self.corner_radius);
         let edge = colors.border;
         let (label, downloaded) = match self.state {
-            UpdateState::Available => ("Update", None),
+            UpdateState::Available | UpdateState::Elsewhere => ("Update", None),
             UpdateState::Downloading(share) => ("Updating", Some(share.clamp(0., 1.))),
             UpdateState::Downloaded => ("Restart to update", None),
         };
@@ -226,6 +228,7 @@ fn card(
     });
     let next: SharedString = match state {
         UpdateState::Available => "Click Update to download it and restart Tarkka".into(),
+        UpdateState::Elsewhere => "Click Update to open the download page".into(),
         UpdateState::Downloading(share) => {
             let percent = (share.clamp(0., 1.) * 100.).round();
             format!("{percent}% downloaded. Tarkka restarts once it has the rest").into()

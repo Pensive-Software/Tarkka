@@ -17,6 +17,7 @@ struct Server {
     releases: Vec<Release>,
     offline: bool,
     another_open: bool,
+    page: Option<String>,
     found: Option<String>,
     downloaded: Option<String>,
     installs: Option<String>,
@@ -78,6 +79,11 @@ impl FakeUpdates {
         self.server().offline = offline;
     }
 
+    /// Has every update found from now on be one that the user downloads from `page`.
+    pub fn only_from(&self, page: &str) {
+        self.server().page = Some(page.into());
+    }
+
     /// Opens another Tarkka that installing an update closes, or closes it.
     pub fn open_another(&self, open: bool) {
         self.server().another_open = open;
@@ -114,7 +120,11 @@ impl UpdateBackend for FakeUpdates {
         releases.sort_by_key(|release| std::cmp::Reverse(parsed(&release.version)));
         let newest = releases.first().map(|release| release.version.clone());
         server.found.clone_from(&newest);
-        Ok(newest.map(|version| Update { version, releases }))
+        Ok(newest.map(|version| Update {
+            version,
+            releases,
+            page: server.page.clone(),
+        }))
     }
 
     fn download(&self, version: &str, progress: &(dyn Fn(f32) + Sync)) -> Result<()> {

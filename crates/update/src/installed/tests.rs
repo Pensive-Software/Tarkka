@@ -1,47 +1,24 @@
 use std::fs;
 
+use model::Release;
 use tempfile::TempDir;
-use velopack::{locator::VelopackLocatorConfig, sources::FileSource};
+use velopack::locator::VelopackLocatorConfig;
 
 use super::*;
-
-/// The package every release here has, and its hash.
-const PACKAGE: &str = "tarkka";
-const SHA256: &str = "99c1c26555d7b5b1e641ddd5bf21eb492aeebae226bd387bb0738e8cdae1513e";
+use crate::samples::serve;
 
 /// A Tarkka at 0.1.0 installed in `folder`, with a server next to it that has `releases`.
 fn installed(folder: &Path, releases: &[Release]) -> Installed {
     let root = folder.join("installed");
-    let server = folder.join("server");
     let current = root.join("current");
     fs::create_dir_all(&current).unwrap();
-    fs::create_dir_all(&server).unwrap();
     // Nothing here gets as far as running it.
     fs::write(root.join("Update.exe"), "").unwrap();
     let manifest = "<package><metadata><id>Tarkka</id><version>0.1.0</version>\
                     <mainExe>tarkka.exe</mainExe><channel>test</channel></metadata></package>";
     fs::write(current.join("sq.version"), manifest).unwrap();
 
-    let packages = releases.iter().map(|release| {
-        let name = format!("Tarkka-{}-full.nupkg", release.version);
-        fs::write(server.join(&name), PACKAGE).unwrap();
-        VelopackAsset {
-            PackageId: "Tarkka".into(),
-            Version: release.version.clone(),
-            Type: "Full".into(),
-            FileName: name,
-            SHA256: SHA256.into(),
-            Size: PACKAGE.len() as u64,
-            NotesMarkdown: release.notes.clone(),
-            ..VelopackAsset::default()
-        }
-    });
-    let feed = VelopackAssetFeed {
-        Assets: packages.collect(),
-    };
-    let feed = serde_json::to_string(&feed).unwrap();
-    fs::write(server.join("releases.test.json"), feed).unwrap();
-
+    let server = serve(&folder.join("server"), releases);
     let packages = root.join("packages");
     let locator = VelopackLocatorConfig {
         UpdateExePath: root.join("Update.exe"),
@@ -51,7 +28,7 @@ fn installed(folder: &Path, releases: &[Release]) -> Installed {
         RootAppDir: root,
         IsPortable: true,
     };
-    let velopack = UpdateManager::new(FileSource::new(server), None, Some(locator));
+    let velopack = UpdateManager::new(server, None, Some(locator));
     Installed::new(velopack.unwrap(), &packages)
 }
 

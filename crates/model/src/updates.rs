@@ -15,6 +15,9 @@ pub struct Update {
     pub version: String,
     /// What it changes: its own release, then each one before it that's newer than the one running.
     pub releases: Vec<Release>,
+    /// The web page to download it from, for a Tarkka that can't install it, such as one from a
+    /// `.deb`.
+    pub page: Option<String>,
 }
 
 impl Update {
@@ -61,7 +64,7 @@ pub enum UpdateStatus {
 
 #[derive(Default)]
 pub struct Updates {
-    /// None where Tarkka can't update itself, such as in a browser or a build nobody installed.
+    /// None where Tarkka doesn't look for updates, such as in a browser or a build nobody installed.
     backend: Option<Backend<dyn UpdateBackend>>,
     found: Option<(Arc<Update>, UpdateStatus)>,
     claims: Claims,

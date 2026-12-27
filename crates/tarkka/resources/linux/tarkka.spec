@@ -29,4 +29,5 @@ cp -r %{root}/usr %{buildroot}/
 /usr/bin/tarkka
 /usr/share/applications/tarkka.desktop
 /usr/share/icons/hicolor/scalable/apps/tarkka.svg
+/usr/share/tarkka
 %license /usr/share/doc/tarkka/copyright

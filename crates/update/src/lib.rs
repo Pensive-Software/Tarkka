@@ -2,10 +2,24 @@
 //! installers and applies the updates, and only this crate knows about it.
 
 mod installed;
+mod packaged;
+#[cfg(test)]
+mod samples;
+mod server;
 
-use std::env;
+use std::{env, sync::Arc};
 
-pub use installed::Installed;
+use model::UpdateBackend;
+
+use self::{installed::Installed, packaged::Packaged};
+
+/// What finds updates to the Tarkka running. There's none for one that Cargo built or installed.
+pub fn find() -> Option<Arc<dyn UpdateBackend>> {
+    if let Some(tarkka) = Installed::find() {
+        return Some(Arc::new(tarkka));
+    }
+    Some(Arc::new(Packaged::find()?))
+}
 
 /// Answers the installer when it's what started Tarkka. While it installs or uninstalls, it runs
 /// Tarkka with arguments of its own and waits for it to exit, so this must come before anything

@@ -22,7 +22,7 @@ static CHECK: Setting<bool> = Setting {
 const FIRST: Duration = Duration::from_secs(5);
 const EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
-/// Declares the Updates settings, for a Tarkka that can update itself.
+/// Declares the Updates settings, for a Tarkka that can find updates.
 pub fn declare_settings(cx: &mut App) {
     let checking: [&'static dyn AnySetting; 1] = [&CHECK];
     Settings::declare(Page::new(&CATEGORY, "Checking"), checking, cx);

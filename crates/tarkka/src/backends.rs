@@ -21,7 +21,7 @@ pub struct Startup {
     pub language_servers: Arc<dyn LanguageServerBackend>,
     /// Runs the user's shell in a terminal. Without one, Tarkka offers no terminal.
     pub pty: Option<Arc<dyn PtyBackend>>,
-    /// Finds and installs newer versions of Tarkka. Without one, it doesn't update itself.
+    /// Finds newer versions of Tarkka, and installs them where it can. Without one, it doesn't look.
     pub updates: Option<Arc<dyn UpdateBackend>>,
     /// Reads pull requests. Without one, Tarkka lists none.
     pub forge: Option<Arc<dyn ForgeBackend>>,
@@ -52,7 +52,7 @@ pub fn startup() -> Startup {
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
         language_servers: language_servers.clone(),
         pty: Some(Arc::new(pty::Shells::default())),
-        updates: update::Installed::find().map(|tarkka| Arc::new(tarkka) as Arc<dyn UpdateBackend>),
+        updates: update::find(),
         forge: Some(Arc::new(github::GitHub::from_env())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
     }

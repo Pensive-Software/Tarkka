@@ -74,7 +74,7 @@ A normal debug build gives you backtraces and breakpoints, but no variables, bec
 
 `script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, a `.dmg` on macOS, and an AppImage on Linux. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`, and what it changes comes from its section in [CHANGELOG.md](CHANGELOG.md).
 
-On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. They'll need an apt and a dnf repository for that. It runs on Debian or Ubuntu, and needs `sudo apt install rpm squashfs-tools`. What it packs only runs on systems with a glibc at least as new as yours, so the workflow below uses Ubuntu 22.04.
+On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. In those, the Update button opens `https://updates.pensivecode.com/download` instead. It runs on Debian or Ubuntu, and needs `sudo apt install rpm squashfs-tools`. What it packs only runs on systems with a glibc at least as new as yours, so the workflow below uses Ubuntu 22.04.
 
 The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
 

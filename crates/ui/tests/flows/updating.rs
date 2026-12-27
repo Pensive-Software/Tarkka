@@ -167,6 +167,19 @@ fn another_tarkka_opened_while_it_asks_about_edits_is_asked_about_too(cx: &mut T
 }
 
 #[gpui::test]
+fn a_click_opens_the_download_page_when_tarkka_cant_install_it(cx: &mut TestAppContext) {
+    let updates = Arc::new(FakeUpdates::default());
+    updates.only_from("https://example.com/download");
+    let mut app = App::new(cx).with_updates(updates.clone());
+    let mut window = app.open_changes(TARKKA);
+    window.click("update:Update");
+    let opened = cx.opened_url();
+    assert_eq!(opened.as_deref(), Some("https://example.com/download"));
+    assert!(window.is_open() && window.shows("update:Update"));
+    assert_eq!(updates.installs(), None);
+}
+
+#[gpui::test]
 fn a_failure_shows_on_the_button_and_can_be_tried_again(cx: &mut TestAppContext) {
     let (_app, mut window, updates) = with_update(cx);
     updates.go_offline(true);
