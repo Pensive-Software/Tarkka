@@ -9,6 +9,17 @@ unmaintained = "workspace"
 unsound = "workspace"
 # To ignore an advisory, add `{ id = "RUSTSEC-0000-0000", reason = "why it's safe to ignore" }`.
 ignore = [
+    # These are all in the zip 8 that Velopack 1.2 brings in, and are fixed in zip 9. Velopack reads one
+    # entry at a time and writes the files itself, so it reaches none of them. Remove them once a
+    # stable Velopack uses zip 9.
+    { id = "RUSTSEC-2026-0367", reason = "it needs `extract` or the stream reader" },
+    { id = "RUSTSEC-2026-0368", reason = "it needs `extract` or the stream reader" },
+    { id = "RUSTSEC-2026-0369", reason = "it needs `extract` or the stream reader" },
+    { id = "RUSTSEC-2026-0429", reason = "it needs `extract` or the stream reader" },
+    { id = "RUSTSEC-2026-0545", reason = "it needs the `aes-crypto` feature" },
+    { id = "RUSTSEC-2026-0546", reason = "it needs `extract` or the stream reader" },
+    { id = "RUSTSEC-2026-0547", reason = "it needs the `legacy-zip` feature" },
+    { id = "RUSTSEC-2026-0548", reason = "it needs the stream reader" },
     # Remove once GPUI's `accesskit_unix` and `ashpd` use zbus 6. Version 5 has no fixed release.
     { id = "RUSTSEC-2026-0724", reason = "only another program on the user's own D-Bus session can cut Tarkka off from it, and nothing leaks" },
 ]
