@@ -17,6 +17,7 @@ pub mod git;
 pub mod language_server;
 pub mod pty;
 pub mod recent;
+pub mod updates;
 
 /// Runs the check called `name` in `checks`, by handing it to `set_up`.
 #[doc(hidden)]

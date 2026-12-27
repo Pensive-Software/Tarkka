@@ -7,7 +7,7 @@ use components::{DialogComments, WarningDialog};
 use gpui::{App, ClipboardItem, Context, SharedString, Window};
 use model::{CommentsOn, UnsentPage, short_sha};
 
-use super::Quitting;
+use super::{Asks, Leaving, Quitting};
 use crate::{
     popover::PopoverHost,
     reading::{all_unsent, commented_place, prompt_for},
@@ -19,26 +19,33 @@ impl Tarkka {
     /// Gives whether there are any to ask about.
     pub(super) fn ask_about_comments(
         &mut self,
+        leaving: Leaving,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let asks = !all_unsent(&self.projects, cx).is_empty();
         if asks {
-            self.ask_before_quitting(Quitting::Comments, window, cx);
+            let asks = Asks::Comments;
+            self.ask_before_quitting(Quitting { leaving, asks }, window, cx);
         }
         asks
     }
 
     /// The window stays open, since on some systems what's on the clipboard goes with the app.
-    fn copy_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn copy_comments(&mut self, leaving: Leaving, window: &mut Window, cx: &mut Context<Self>) {
         let pages = all_unsent(&self.projects, cx);
         cx.write_to_clipboard(ClipboardItem::new_string(prompt_for(&pages)));
         PopoverHost::<Quitting>::close_popover(self, window, cx);
-        self.ask_before_quitting(Quitting::Copied(Unsent::on(&pages)), window, cx);
+        let asks = Asks::Copied(Unsent::on(&pages));
+        self.ask_before_quitting(Quitting { leaving, asks }, window, cx);
     }
 
     /// `None` when there are none to ask about.
-    pub(super) fn comments_dialog(&self, cx: &mut Context<Self>) -> Option<WarningDialog> {
+    pub(super) fn comments_dialog(
+        &self,
+        leaving: Leaving,
+        cx: &mut Context<Self>,
+    ) -> Option<WarningDialog> {
         let pages = all_unsent(&self.projects, cx);
         let unsent = Unsent::on(&pages);
         let (them, copy) = match unsent.count() {
@@ -47,7 +54,7 @@ impl Tarkka {
             2 => ("them", "Copy both as prompt".into()),
             count => ("them", format!("Copy all {count} as prompt")),
         };
-        let title = format!("Copy {unsent} before quitting?");
+        let title = format!("Copy {unsent} before {}?", leaving.acting());
         let text = format!("Tarkka only keeps {them} until it quits.");
         let mut summaries = pages.iter().filter_map(|page| page.summary.as_ref());
         let label = match summaries.any(|summary| summary.may_be_sent) {
@@ -61,8 +68,10 @@ impl Tarkka {
         });
         let dialog = WarningDialog::new("quit", title, "", text, copy)
             .comments(label, comments.collect::<Vec<_>>())
-            .on_confirm(view_callback(cx, Self::copy_comments))
-            .on_discard("Don't copy", |window, _| window.remove_window());
+            .on_confirm(view_callback(cx, move |this: &mut Self, window, cx| {
+                this.copy_comments(leaving, window, cx)
+            }))
+            .on_discard("Don't copy", leave(leaving, cx));
         Some(dialog)
     }
 
@@ -82,16 +91,31 @@ impl Tarkka {
     }
 }
 
-pub(super) fn copied_dialog(unsent: Unsent) -> WarningDialog {
-    let (title, theyre) = match unsent.count() {
-        1 => (format!("Quit now that {unsent} is copied?"), "It's"),
-        2 => ("Quit now that both are copied?".into(), "They're"),
-        count => (format!("Quit now that all {count} are copied?"), "They're"),
+pub(super) fn copied_dialog(
+    leaving: Leaving,
+    unsent: Unsent,
+    cx: &Context<Tarkka>,
+) -> WarningDialog {
+    let act = leaving.act();
+    let (which, theyre) = match unsent.count() {
+        1 => (format!("{unsent} is"), "It's"),
+        2 => ("both are".into(), "They're"),
+        count => (format!("all {count} are"), "They're"),
     };
-    let text =
-        format!("{theyre} on your clipboard as one prompt. Paste it somewhere before you quit.");
-    WarningDialog::new("quit", title, "", text, "Quit")
-        .on_confirm(|window, _| window.remove_window())
+    let title = format!("{act} now that {which} copied?");
+    let text = format!(
+        "{theyre} on your clipboard as one prompt. Paste it somewhere before you {}.",
+        act.to_lowercase()
+    );
+    WarningDialog::new("quit", title, "", text, act).on_confirm(leave(leaving, cx))
+}
+
+/// Answers the last question about comments.
+fn leave(leaving: Leaving, cx: &Context<Tarkka>) -> impl Fn(&mut Window, &mut App) + 'static {
+    view_callback(cx, move |this: &mut Tarkka, window, cx| {
+        PopoverHost::<Quitting>::close_popover(this, window, cx);
+        this.leave(leaving, window, cx)
+    })
 }
 
 /// How much is asked about.

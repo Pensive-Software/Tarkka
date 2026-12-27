@@ -15,7 +15,7 @@ mod project_files;
 mod trust_sync;
 
 use gpui::{App, AppContext};
-use model::{Projects, PullRequestLists, Runs, Terminals};
+use model::{Projects, PullRequestLists, Runs, Terminals, Updates};
 
 #[cfg(all(target_family = "wasm", not(feature = "demo")))]
 compile_error!("the browser build is a demo build: build it with `--features demo`");
@@ -40,6 +40,7 @@ fn main() {
         config,
         language_servers,
         pty,
+        updates,
         forge,
         settings,
     } = backends::startup();
@@ -54,6 +55,9 @@ fn main() {
             if pty.is_some() {
                 ui::declare_terminal_settings(cx);
             }
+            if updates.is_some() {
+                ui::declare_update_settings(cx);
+            }
             #[cfg(all(feature = "demo", not(target_family = "wasm")))]
             mock_thumbnails::start(cx);
             let projects = cx.new(|cx| projects(cx));
@@ -61,6 +65,8 @@ fn main() {
             Runs::set_global(runs, cx);
             let terminals = cx.new(|_| Terminals::new(pty));
             Terminals::set_global(terminals, cx);
+            let updates = cx.new(|_| Updates::new(updates));
+            Updates::set_global(updates, cx);
             let lists = cx.new(|_| PullRequestLists::new(forge));
             PullRequestLists::set_global(lists, cx);
             Projects::end_processes_with_worktrees(&projects, cx);
@@ -89,6 +95,7 @@ fn main() {
             ui::follow_base_branches(projects.clone(), cx);
             ui::follow_merge_commits(projects.clone(), cx);
             ui::follow_language_servers(projects.clone(), cx);
+            ui::check_for_updates(cx);
             projects.update(cx, |projects, cx| {
                 projects.set_language_servers(language_servers, cx)
             });

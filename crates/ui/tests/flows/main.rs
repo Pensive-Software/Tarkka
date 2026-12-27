@@ -34,4 +34,5 @@ mod terminals;
 mod trust;
 mod unfinished;
 mod unsaved;
+mod updating;
 mod windows;

@@ -1,6 +1,6 @@
 //! The title bar Tarkka draws: project › branch and the worktree count on the left, each opening
-//! a menu under it, and background work, the notice badge, the Terminal and Run buttons and the
-//! window controls, with the empty space dragging the window.
+//! a menu under it, and background work, the Update button, the notice badge, the Terminal and Run
+//! buttons and the window controls, with the empty space dragging the window.
 
 use std::time::Duration;
 
@@ -12,7 +12,8 @@ use gpui::{
 use theme::{ActiveTheme, Density, Dp, HAIRLINE, IconSize, Typeset, dp, faded};
 
 use crate::{
-    Animate, Breadcrumb, Callback, Icon, IconButton, IconName, RunButton, Tone, callback,
+    Animate, Breadcrumb, Callback, Icon, IconButton, IconName, RunButton, Tone, UpdateButton,
+    callback,
     menu::OpensMenu as _,
     tooltip::text_tooltip,
     transition::{mix, transition},
@@ -79,6 +80,7 @@ pub struct TitleBar {
     restricted: bool,
     on_restricted: Option<Callback<()>>,
     activity: Option<AnyElement>,
+    update: Option<UpdateButton>,
     terminal: Option<AnyElement>,
     run: Option<RunButton>,
     trailing: Option<AnyElement>,
@@ -113,6 +115,7 @@ impl TitleBar {
             restricted: false,
             on_restricted: None,
             activity: None,
+            update: None,
             terminal: None,
             run: None,
             trailing: None,
@@ -218,9 +221,15 @@ impl TitleBar {
         self
     }
 
-    /// Background work, left of the badge. Nothing shows there while idle.
+    /// Background work, before everything else on the right. Nothing shows there while idle.
     pub fn activity(mut self, activity: impl IntoElement) -> Self {
         self.activity = Some(activity.into_any_element());
+        self
+    }
+
+    /// The Update button, just before the badge, while there's an update.
+    pub fn update(mut self, update: UpdateButton) -> Self {
+        self.update = Some(update);
         self
     }
 
@@ -423,6 +432,7 @@ impl RenderOnce for TitleBar {
         let badge_last = self.terminal.is_none() && self.run.is_none() && self.trailing.is_none();
         let badge_radius = nested(density.radius_md, corner_radius.filter(|_| badge_last));
         let (errors, warnings) = self.notices;
+        let update_radius = corner_radius.filter(|_| badge_last && errors + warnings == 0);
         let badge = (errors + warnings > 0).then(|| {
             let worst = if errors > 0 {
                 Tone::Error
@@ -546,6 +556,10 @@ impl RenderOnce for TitleBar {
                         false => right.flex_1().min_w_0(),
                     })
                     .children(self.activity)
+                    .children(
+                        self.update
+                            .map(|update| update.corner_radius(update_radius)),
+                    )
                     .children(badge)
                     .children(self.terminal)
                     .children(self.run.map(|run| run.corner_radius(corner_radius)))
@@ -555,7 +569,7 @@ impl RenderOnce for TitleBar {
     }
 }
 
-fn bar_height(density: &Density) -> Dp {
+pub(crate) fn bar_height(density: &Density) -> Dp {
     density.row_height + dp(12.)
 }
 

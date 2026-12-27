@@ -25,6 +25,12 @@ case $target in
 esac
 
 version=$(cargo pkgid -p tarkka | sed 's/.*[#@]//')
+# What the Update button says is new. Each release keeps its own section.
+notes=$(awk -v heading="## $version" '/^## / {found = $0 == heading; next} found' CHANGELOG.md)
+if [[ -z ${notes//[[:space:]]/} ]]; then
+  echo "CHANGELOG.md says nothing under \"## $version\"" >&2
+  exit 1
+fi
 build=(cargo build --release --locked -p tarkka --target "$target" --target-dir target)
 pack=(
   --packId "$app_id" --packVersion "$version" --channel "$channel" --runtime "$channel"
@@ -105,9 +111,11 @@ if [[ $channel = osx-* ]]; then
     -e "s/@MINIMUM_MACOS@/$MACOSX_DEPLOYMENT_TARGET/" \
     crates/tarkka/resources/macos/Info.plist >"$output/Info.plist"
 fi
+echo "$notes" >"$output/notes.md"
 dotnet tool restore
-dotnet vpk pack "${pack[@]}" --mainExe "$exe" --packDir "$app" --outputDir "$output"
-rm -rf "$app" "$output/Info.plist"
+dotnet vpk pack "${pack[@]}" --releaseNotes "$output/notes.md" --mainExe "$exe" --packDir "$app" \
+  --outputDir "$output"
+rm -rf "$app" "$output/Info.plist" "$output/notes.md"
 if [[ $channel = osx-* ]]; then
   image=$output/image
   mkdir "$image"

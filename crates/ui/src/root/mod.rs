@@ -14,6 +14,7 @@ mod screen;
 mod terminal_button;
 #[cfg(test)]
 mod tests;
+mod update_button;
 pub(crate) mod window;
 
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ use settings::Scope;
 use theme::{ActiveTheme, Dp, Typeset, dp};
 use window::open_beside;
 
-use self::{git_wanted::GitWanted, making::Made, quitting::Quitting};
+use self::{git_wanted::GitWanted, making::Made, quitting::Quitting, update_button::Updating};
 #[cfg(feature = "mocks")]
 pub(crate) use quitting::close_window;
 pub use quitting::save_on_quit;
@@ -142,6 +143,7 @@ pub struct Tarkka {
     /// The title bar's claims on how clones and new repositories went, while the window is
     /// active.
     made_claims: Vec<Claim>,
+    updating: Updating,
     /// The trust dialog's, so Escape reaches it and typing doesn't reach the project behind.
     trust_focus: FocusHandle,
     /// What the trust dialog gives the focus back to once it stops asking.
@@ -244,6 +246,7 @@ impl Tarkka {
             made_notice: ControlNotice::default(),
             creating: Vec::new(),
             made_claims: Vec::new(),
+            updating: Updating::default(),
             trust_focus: cx.focus_handle(),
             trust_back: None,
             awaiting_trust: None,
@@ -964,6 +967,7 @@ impl Tarkka {
         let settings_open = self.settings.is_some();
         let title_bar = TitleBar::new(project)
             .when_some(self.made_activity(cx), TitleBar::activity)
+            .when_some(self.update_button(cx), TitleBar::update)
             .controls(draws_window_controls(window))
             .on_close(quitting::close_window)
             .corner(window_corner(window))
@@ -1091,6 +1095,7 @@ impl Render for Tarkka {
             }
             None => {
                 self.claim_made(window, cx);
+                self.claim_update(window, cx);
                 let title_bar = self.title_bar(window, cx);
                 let content = match (&self.settings, &self.screen) {
                     (Some(settings), _) => settings.view.clone().into_any_element(),

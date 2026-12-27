@@ -1,7 +1,11 @@
-//! Tarkka's side of its installer. [Velopack](https://velopack.io) packs the installers, and only
-//! this crate knows about it.
+//! Tarkka's side of its installer and its updates. [Velopack](https://velopack.io) packs the
+//! installers and applies the updates, and only this crate knows about it.
+
+mod installed;
 
 use std::env;
+
+pub use installed::Installed;
 
 /// Answers the installer when it's what started Tarkka. While it installs or uninstalls, it runs
 /// Tarkka with arguments of its own and waits for it to exit, so this must come before anything

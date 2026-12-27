@@ -72,11 +72,13 @@ A normal debug build gives you backtraces and breakpoints, but no variables, bec
 
 ## Packing an installer
 
-`script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, a `.dmg` on macOS, and an AppImage on Linux. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`.
+`script/package` builds a release and packs it with [Velopack](https://velopack.io) into `target/package`: a `Setup.exe` on Windows, where it runs in Git Bash, a `.dmg` on macOS, and an AppImage on Linux. It needs the [.NET SDK](https://dotnet.microsoft.com/download), version 8 or newer, and full Xcode on macOS. The version is the one in `crates/tarkka/Cargo.toml`, and what it changes comes from its section in [CHANGELOG.md](CHANGELOG.md).
 
 On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. They'll need an apt and a dnf repository for that. It runs on Debian or Ubuntu, and needs `sudo apt install rpm squashfs-tools`. What it packs only runs on systems with a glibc at least as new as yours, so the workflow below uses Ubuntu 22.04.
 
 The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
+
+An installed Tarkka looks for updates on `https://updates.pensivecode.com`, which doesn't exist yet. To try an update before it does, pack two versions with `TARKKA_UPDATE_SERVER` set to another address, such as `http://127.0.0.1:8000`. Install the older one, then serve the newer one's folder in `target/package` from there.
 
 Nothing is signed with a certificate yet, so Windows and macOS warn before they open an installer that was downloaded.
 

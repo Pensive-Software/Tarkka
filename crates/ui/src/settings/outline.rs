@@ -6,11 +6,11 @@ use gpui::App;
 use model::{PACKAGE_FILE, ProjectId, RunKind};
 use settings::{AnySetting, Scope, Scopes, Settings};
 
-use crate::{editor, languages, notices, palette, project, run_configs, terminal};
+use crate::{editor, languages, notices, palette, project, run_configs, terminal, updates};
 
 /// The categories Tarkka knows, in the rail's order, with their icons. A setting can name a
 /// category that isn't here, and it's listed last with the gear for its icon.
-static KNOWN: [(&settings::Category, IconName); 9] = [
+static KNOWN: [(&settings::Category, IconName); 10] = [
     (&theme::APPEARANCE, IconName::Palette),
     (&palette::CATEGORY, IconName::Command),
     (&editor::CATEGORY, IconName::FileText),
@@ -20,6 +20,7 @@ static KNOWN: [(&settings::Category, IconName); 9] = [
     (&run_configs::CATEGORY, IconName::Play),
     (&notices::CATEGORY, IconName::Bell),
     (&terminal::options::CATEGORY, IconName::SquareTerminal),
+    (&updates::CATEGORY, IconName::ArrowDownToLine),
 ];
 
 pub(crate) struct Category {

@@ -38,6 +38,7 @@ mod terminal;
 mod terminals;
 mod toml_file;
 mod unmerged;
+mod updates;
 mod worktree_files;
 
 pub use backend::{Backend, Failure};
@@ -107,6 +108,7 @@ pub use terminals::{Closing, Terminals};
 pub use text::{Rope, TextChange};
 pub use toml_file::TomlFile;
 pub use unmerged::{Loss, Unmerged};
+pub use updates::{Release, Update, UpdateBackend, UpdateStatus, Updates};
 /// The terminal emulator a [`Terminal`]'s screen comes from.
 pub use vt100;
 pub use worktree_files::WorktreeFiles;

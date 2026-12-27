@@ -9,6 +9,7 @@ mod fake_git;
 mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
+mod fake_updates;
 mod incoming;
 mod on_branch;
 pub mod pull_requests;
@@ -22,6 +23,7 @@ pub use fake_git::{FailingRead, FakeGit, RefusedWrite, RemoteCall, SAMPLE_PROJEC
 pub use fake_language_server::{FAKE_JAVA_SERVERS, FAKE_SERVER, FakeLanguageServers};
 pub use fake_pty::FakePty;
 pub use fake_recent::FakeRecent;
+pub use fake_updates::FakeUpdates;
 pub use incoming::{Incoming, WORK_SETUP, icon, in_folders, work_setup};
 pub use on_branch::{BranchCommit, work_setup_commits};
 

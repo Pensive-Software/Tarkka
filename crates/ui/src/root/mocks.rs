@@ -12,12 +12,12 @@ use components::RunAction;
 use gpui::{AnyView, App, AppContext as _, Context, Entity, Window};
 use mock::Mock;
 use model::{
-    CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, Operation,
-    Projects, ReviewComment, ReviewPlace, ReviewThread, Rope, Runs, Source, Terminals,
-    UnsentComment, UnsentPage, UnsentSummary,
+    CommentedCode, CommentsOn, Desktop, DiffLine, ForgeRepository, GitBackend as _, Notice,
+    Operation, Origin, Projects, ReviewComment, ReviewPlace, ReviewThread, Rope, Runs, Source,
+    Terminals, UnsentComment, UnsentPage, UnsentSummary, UpdateStatus, Updates,
     fixtures::{
-        self, CONFLICTED_SAMPLE, FailingRead, FakeGit, FakePty, HARBOR, HARBOR_ROOT, TARKKA,
-        TARKKA_DETACHED, TARKKA_ROOT,
+        self, CONFLICTED_SAMPLE, FailingRead, FakeGit, FakePty, FakeUpdates, HARBOR, HARBOR_ROOT,
+        TARKKA, TARKKA_DETACHED, TARKKA_ROOT,
     },
 };
 use theme::Theme;
@@ -25,7 +25,8 @@ use theme::Theme;
 use super::{
     ButtonMenu, Launch, RunControl, Screen, Tarkka,
     making::Made,
-    quitting::{Quitting, comments::Unsent},
+    quitting::{Asks, Leaving, Quitting, comments::Unsent},
+    update_button::UpdateControl,
 };
 use crate::{
     editor::{SAVE, SaveMode},
@@ -139,6 +140,25 @@ fn run_menu(typed: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
     view.into()
 }
 
+/// The tarkka project's window while the sample update is this far along, set up further by
+/// `setup`.
+fn update(
+    status: UpdateStatus,
+    setup: fn(&mut Tarkka, &mut Context<Tarkka>),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let updates = cx.new(|_| {
+        let mut updates = Updates::new(None);
+        updates.show(FakeUpdates::update(), status);
+        updates
+    });
+    Updates::set_global(updates, cx);
+    let view = mock_window::tarkka(Some(TARKKA), window, cx);
+    view.update(cx, setup);
+    view.into()
+}
+
 /// Files typed in, by the root of the worktree they're in.
 type Typed = &'static [(&'static str, &'static [&'static str])];
 
@@ -183,8 +203,11 @@ fn quitting(typed: Typed, changed: bool, window: &mut Window, cx: &mut App) -> A
                 }
             }
             this.update_in(cx, |tarkka, window, cx| match changed {
-                true => tarkka.save_then_quit(window, cx),
-                false => tarkka.ask_before_quitting(Quitting::Unsaved, window, cx),
+                true => tarkka.save_then_quit(Leaving::Close, window, cx),
+                false => {
+                    let (leaving, asks) = (Leaving::Close, Asks::Unsaved);
+                    tarkka.ask_before_quitting(Quitting { leaving, asks }, window, cx)
+                }
             })
             .ok();
         })
@@ -218,11 +241,11 @@ fn summary(may_be_sent: bool) -> UnsentSummary {
     }
 }
 
-/// The tarkka project's window, asking `asking` to quit while a pull request has a comment that
-/// wasn't sent, once `with` changed that, and when there are `several`, so do a commit and another
-/// project.
+/// The tarkka project's window, asking what `asks` does before it quits while a pull request has a
+/// comment that wasn't sent, once `with` changed that, and when there are `several`, so do a commit
+/// and another project.
 fn quitting_with_comments(
-    asking: Quitting,
+    asks: Asks,
     several: bool,
     with: fn(&mut UnsentPage),
     window: &mut Window,
@@ -272,7 +295,8 @@ fn quitting_with_comments(
     }
     let view = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
     view.update(cx, |tarkka, cx| {
-        tarkka.ask_before_quitting(asking, window, cx)
+        let leaving = Leaving::Close;
+        tarkka.ask_before_quitting(Quitting { leaving, asks }, window, cx)
     });
     view.into()
 }
@@ -413,6 +437,24 @@ pub(crate) fn mocks() -> Vec<Mock> {
             view.update(cx, |tarkka, _| tarkka.show_clone_failed(url, error));
             view.into()
         }),
+        mock_window::mock("root", "update_available", |w, cx| {
+            let changelog = |tarkka: &mut Tarkka, cx: &mut Context<Tarkka>| {
+                tarkka.show_changelog(true, cx);
+            };
+            update(UpdateStatus::Available, changelog, w, cx)
+        }),
+        mock_window::mock("root", "update_downloading", |w, cx| {
+            update(UpdateStatus::Downloading(0.45), |_, _| {}, w, cx)
+        }),
+        mock_window::mock("root", "update_failed", |w, cx| {
+            let fail = |tarkka: &mut Tarkka, _: &mut Context<Tarkka>| {
+                let error = anyhow::anyhow!("Network error: Http error: timeout: global");
+                let failed = FakeUpdates::update().download_failed();
+                let notice = Notice::failed(failed, Origin::Update, &error);
+                (tarkka.updating.notice).show_lasting(UpdateControl, notice);
+            };
+            update(UpdateStatus::Available, fail, w, cx)
+        }),
         mock_window::mock("root", "quit_unsaved", |w, cx| {
             quitting(&[(TARKKA_ROOT, &[ROW])], false, w, cx)
         }),
@@ -444,35 +486,35 @@ pub(crate) fn mocks() -> Vec<Mock> {
             quitting(&[(TARKKA_ROOT, &[ROW])], true, w, cx)
         }),
         mock_window::mock("root", "quit_comments", |w, cx| {
-            quitting_with_comments(Quitting::Comments, true, |_| {}, w, cx)
+            quitting_with_comments(Asks::Comments, true, |_| {}, w, cx)
         }),
         mock_window::mock("root", "quit_comment", |w, cx| {
-            quitting_with_comments(Quitting::Comments, false, |_| {}, w, cx)
+            quitting_with_comments(Asks::Comments, false, |_| {}, w, cx)
         }),
         mock_window::mock("root", "quit_summary", |w, cx| {
             let with = |page: &mut UnsentPage| {
                 page.summary = Some(summary(false));
                 page.comments.clear();
             };
-            quitting_with_comments(Quitting::Comments, false, with, w, cx)
+            quitting_with_comments(Asks::Comments, false, with, w, cx)
         }),
         mock_window::mock("root", "quit_summary_and_comment", |w, cx| {
             let with = |page: &mut UnsentPage| page.summary = Some(summary(false));
-            quitting_with_comments(Quitting::Comments, false, with, w, cx)
+            quitting_with_comments(Asks::Comments, false, with, w, cx)
         }),
         mock_window::mock("root", "quit_summary_may_be_sent", |w, cx| {
             let with = |page: &mut UnsentPage| {
                 page.summary = Some(summary(true));
                 page.comments.clear();
             };
-            quitting_with_comments(Quitting::Comments, false, with, w, cx)
+            quitting_with_comments(Asks::Comments, false, with, w, cx)
         }),
         mock_window::mock("root", "quit_comments_copied", |w, cx| {
             let copied = Unsent {
                 summaries: 0,
                 comments: 3,
             };
-            quitting_with_comments(Quitting::Copied(copied), true, |_| {}, w, cx)
+            quitting_with_comments(Asks::Copied(copied), true, |_| {}, w, cx)
         }),
     ]
 }

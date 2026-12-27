@@ -43,6 +43,7 @@ mod text_editing;
 mod text_input;
 mod ticking;
 mod tree;
+mod updates;
 mod while_drawn;
 mod window_corner;
 mod window_frame;
@@ -66,6 +67,7 @@ pub use palette::{Keyword, NewRepository, PaletteEvent, PaletteView, Tab};
 pub use project::{base_branch::follow_base_branches, merge_commits::follow_merge_commits};
 pub use root::{Tarkka, open_window, save_on_quit};
 pub use terminal::options::declare_settings as declare_terminal_settings;
+pub use updates::{check_for_updates, declare_settings as declare_update_settings};
 
 /// The width of a view's panel beside the rail. Every view uses it, so switching between them reads
 /// as a change of view rather than a new place.

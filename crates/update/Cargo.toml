@@ -1,14 +1,23 @@
 [package]
 name = "update"
 version = "0.1.0"
-description = "Tarkka's side of its installer, through Velopack."
+description = "Tarkka's side of its installer and its updates, through Velopack."
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-# Keep it the same version as `vpk` in .config/dotnet-tools.json, which packs the installers.
-velopack = "=1.2.161"
+anyhow.workspace = true
+model.workspace = true
+semver = "1"
+# Keep it the same version as `vpk` in .config/dotnet-tools.json, which packs the installers. Only
+# `public-utils` names the types an update source of our own takes.
+velopack = { version = "=1.2.161", features = ["public-utils"] }
+
+[dev-dependencies]
+model = { workspace = true, features = ["fixtures"] }
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

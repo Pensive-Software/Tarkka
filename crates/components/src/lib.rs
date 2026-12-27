@@ -96,6 +96,7 @@ mod tone;
 mod tooltip;
 mod transition;
 mod trust_dialog;
+mod update_button;
 mod warning_dialog;
 
 use std::{rc::Rc, sync::Arc};
@@ -192,6 +193,7 @@ pub use toggle::Toggle;
 pub use tone::Tone;
 pub use tooltip::{Tooltip, text_tooltip};
 pub use trust_dialog::TrustDialog;
+pub use update_button::{UpdateButton, UpdateState};
 pub use warning_dialog::{DialogComments, DialogFiles, WarningDialog};
 
 /// How a component reports a change: called with the new value. An `Rc`, so a component can
@@ -284,6 +286,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         run_button::mocks(),
         run_table::mocks(),
         terminal_button::mocks(),
+        update_button::mocks(),
         scroll_box::mocks(),
         markdown_text::mocks(),
         scroll_to_change::mocks(),

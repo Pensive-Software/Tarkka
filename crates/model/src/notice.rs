@@ -27,6 +27,8 @@ pub enum Origin {
     Language,
     /// A terminal's shell, or starting one.
     Terminal,
+    /// Finding or installing a newer Tarkka.
+    Update,
     /// A fake backend with no sample data for what was asked.
     Fixture,
 }
@@ -40,6 +42,7 @@ impl Origin {
             Origin::Config => "Config",
             Origin::Language => "Language",
             Origin::Terminal => "Terminal",
+            Origin::Update => "Update",
             Origin::Fixture => "Fixture",
         }
     }

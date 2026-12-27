@@ -1,5 +1,6 @@
-//! Closing the last window, which quits: it saves the edits that Auto saving hasn't yet, and asks
-//! first about those that quitting would lose, then about the comments and reviews it would.
+//! Closing the last window, which quits, or quitting to install an update: it saves the edits that
+//! Auto saving hasn't yet, and asks first about those that quitting would lose, then about the
+//! comments and reviews it would.
 
 pub(super) mod comments;
 
@@ -21,9 +22,40 @@ use crate::{
     view_callback,
 };
 
-/// What the dialog asks.
+/// How the window is being left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Quitting {
+pub(super) enum Leaving {
+    /// It closes, which only quits when it's the last one.
+    Close,
+    /// Every window closes and the new Tarkka starts.
+    Update,
+}
+
+impl Leaving {
+    fn act(self) -> &'static str {
+        match self {
+            Self::Close => "Quit",
+            Self::Update => "Update",
+        }
+    }
+
+    fn acting(self) -> &'static str {
+        match self {
+            Self::Close => "quitting",
+            Self::Update => "updating",
+        }
+    }
+}
+
+/// What the dialog asks, and how the window is left after.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Quitting {
+    pub leaving: Leaving,
+    pub asks: Asks,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Asks {
     /// Whether to save the edits under Manual saving.
     Unsaved,
     /// Whether to quit though edits couldn't be saved. Once the user gave up those under Manual
@@ -31,7 +63,7 @@ pub(super) enum Quitting {
     Failed { gave_up_manual: bool },
     /// Whether to copy the comments and reviews that weren't sent.
     Comments,
-    /// Whether to quit now that these are copied.
+    /// Whether to leave now that these are copied.
     Copied(Unsent),
 }
 
@@ -51,7 +83,9 @@ pub(crate) fn close_window(window: &mut Window, cx: &mut App) {
 /// Whether the window can close now. When it can't, it saves or asks, and closes once that's done.
 pub(super) fn may_close(window: &mut Window, cx: &mut App) -> bool {
     match window.root::<Tarkka>().flatten() {
-        Some(tarkka) => tarkka.update(cx, |tarkka, cx| tarkka.may_close(window, cx)),
+        Some(tarkka) => tarkka.update(cx, |tarkka, cx| {
+            tarkka.may_leave(Leaving::Close, window, cx)
+        }),
         None => true,
     }
 }
@@ -83,29 +117,44 @@ fn files(unsaved: Vec<UnsavedWorktree>) -> Vec<Entity<Document>> {
 }
 
 impl Tarkka {
-    fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    /// Whether nothing is left to save or ask about. Otherwise it does that, and leaves after.
+    pub(super) fn may_leave(
+        &mut self,
+        leaving: Leaving,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         // The projects keep unsaved edits, so another window can still open them, and the last one
         // asks about them.
-        if cx.windows().len() > 1 {
+        if leaving == Leaving::Close && cx.windows().len() > 1 {
             return true;
         }
         let unsaved = self.projects.read(cx).every_unsaved_file(cx);
         let (manual, auto): (Vec<_>, Vec<_>) =
             unsaved.into_iter().partition(|it| saves_by_hand(it, cx));
         if !manual.is_empty() {
-            self.ask_before_quitting(Quitting::Unsaved, window, cx);
+            let asks = Asks::Unsaved;
+            self.ask_before_quitting(Quitting { leaving, asks }, window, cx);
         } else if !auto.is_empty() {
-            self.save_and_close(files(auto), false, window, cx);
+            self.save_and_leave(leaving, files(auto), false, window, cx);
         } else {
-            return !self.ask_about_comments(window, cx);
+            return !self.ask_about_comments(leaving, window, cx);
         }
         false
     }
 
-    /// Closes the window, unless it has to ask about comments. Nothing else is left to ask about.
-    fn close_past_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ask_about_comments(window, cx) {
-            window.remove_window();
+    /// Leaves without saving or asking.
+    pub(super) fn leave(&mut self, leaving: Leaving, window: &mut Window, cx: &mut Context<Self>) {
+        match leaving {
+            Leaving::Close => window.remove_window(),
+            Leaving::Update => self.install_update(window, cx),
+        }
+    }
+
+    /// Leaves, unless it has to ask about comments. No files are left to ask about.
+    fn leave_past_files(&mut self, leaving: Leaving, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.ask_about_comments(leaving, window, cx) {
+            self.leave(leaving, window, cx);
         }
     }
 
@@ -120,9 +169,10 @@ impl Tarkka {
         self.open_popover(asking, window, cx);
     }
 
-    /// Closes the window once `documents` are saved, or asks again about those that can't be.
-    fn save_and_close(
+    /// Leaves once `documents` are saved, or asks again about those that can't be.
+    fn save_and_leave(
         &mut self,
+        leaving: Leaving,
         documents: Vec<Entity<Document>>,
         gave_up_manual: bool,
         window: &mut Window,
@@ -135,14 +185,14 @@ impl Tarkka {
         cx.spawn_in(window, async move |this, cx| {
             saves.await;
             this.update_in(cx, |this, window, cx| {
-                let failed = Quitting::Failed { gave_up_manual };
-                if !this.asked_about(failed, cx).is_empty() {
-                    this.ask_before_quitting(failed, window, cx);
+                let asks = Asks::Failed { gave_up_manual };
+                if !this.asked_about(asks, cx).is_empty() {
+                    this.ask_before_quitting(Quitting { leaving, asks }, window, cx);
                 } else if gave_up_manual {
-                    this.close_past_files(window, cx);
+                    this.leave_past_files(leaving, window, cx);
                 // Something may have been typed meanwhile.
-                } else if this.may_close(window, cx) {
-                    window.remove_window();
+                } else if this.may_leave(leaving, window, cx) {
+                    this.leave(leaving, window, cx);
                 }
             })
             .ok();
@@ -150,39 +200,44 @@ impl Tarkka {
         .detach();
     }
 
-    /// The files that `asking` is about.
-    fn asked_about(&self, asking: Quitting, cx: &App) -> Vec<UnsavedWorktree> {
+    /// The files that it `asks` about.
+    fn asked_about(&self, asks: Asks, cx: &App) -> Vec<UnsavedWorktree> {
         let mut unsaved = self.projects.read(cx).every_unsaved_file(cx);
-        match asking {
-            Quitting::Unsaved => unsaved.retain(|it| saves_by_hand(it, cx)),
-            Quitting::Failed { gave_up_manual } => {
+        match asks {
+            Asks::Unsaved => unsaved.retain(|it| saves_by_hand(it, cx)),
+            Asks::Failed { gave_up_manual } => {
                 unsaved.retain(|it| !(gave_up_manual && saves_by_hand(it, cx)));
                 for it in &mut unsaved {
                     it.files.retain(|file| file.read(cx).failed_to_save());
                 }
                 unsaved.retain(|it| !it.files.is_empty());
             }
-            Quitting::Comments | Quitting::Copied(_) => unsaved.clear(),
+            Asks::Comments | Asks::Copied(_) => unsaved.clear(),
         }
         unsaved
     }
 
-    pub(super) fn save_then_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_then_quit(
+        &mut self,
+        leaving: Leaving,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         PopoverHost::<Quitting>::close_popover(self, window, cx);
         let unsaved = self.projects.read(cx).every_unsaved_file(cx);
-        self.save_and_close(files(unsaved), false, window, cx);
+        self.save_and_leave(leaving, files(unsaved), false, window, cx);
     }
 
-    fn quit_without_saving(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn quit_without_saving(
+        &mut self,
+        leaving: Leaving,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         PopoverHost::<Quitting>::close_popover(self, window, cx);
         let mut unsaved = self.projects.read(cx).every_unsaved_file(cx);
         unsaved.retain(|it| !saves_by_hand(it, cx));
-        self.save_and_close(files(unsaved), true, window, cx);
-    }
-
-    fn quit_without_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        PopoverHost::<Quitting>::close_popover(self, window, cx);
-        self.close_past_files(window, cx);
+        self.save_and_leave(leaving, files(unsaved), true, window, cx);
     }
 
     /// Names `worktree`: its project, and its folder too when it isn't the main one.
@@ -203,10 +258,11 @@ impl Tarkka {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (&asking, opened) = self.quitting.shown()?;
-        let dialog = match asking {
-            Quitting::Unsaved | Quitting::Failed { .. } => self.files_dialog(asking, cx)?,
-            Quitting::Comments => self.comments_dialog(cx)?,
-            Quitting::Copied(unsent) => comments::copied_dialog(unsent),
+        let Quitting { leaving, asks } = asking;
+        let dialog = match asks {
+            Asks::Unsaved | Asks::Failed { .. } => self.files_dialog(asking, cx)?,
+            Asks::Comments => self.comments_dialog(leaving, cx)?,
+            Asks::Copied(unsent) => comments::copied_dialog(leaving, unsent, cx),
         };
         let dialog = dialog
             .cancel_keys(shortcut(&ClosePopover, cx))
@@ -217,8 +273,13 @@ impl Tarkka {
         ))
     }
 
-    fn files_dialog(&self, asking: Quitting, cx: &mut Context<Self>) -> Option<WarningDialog> {
-        let unsaved = self.asked_about(asking, cx);
+    /// Asks about the files that would lose edits, unless none would by now.
+    fn files_dialog(
+        &self,
+        Quitting { leaving, asks }: Quitting,
+        cx: &mut Context<Self>,
+    ) -> Option<WarningDialog> {
+        let unsaved = self.asked_about(asks, cx);
         let shown = self.shown_worktree(cx).map(|(_, worktree)| worktree);
         let elsewhere = unsaved.iter().any(|it| Some(&*it.worktree) != shown);
         let places = unsaved.iter().map(|it| {
@@ -230,15 +291,23 @@ impl Tarkka {
         });
         let files = UnsavedFiles::in_places(places.collect())?;
 
-        Some(match asking {
-            Quitting::Unsaved => files
-                .ask_to_save("quit", "quitting", None)
-                .on_confirm(view_callback(cx, Self::save_then_quit))
-                .on_discard("Don't save", view_callback(cx, Self::quit_without_saving)),
+        let (act, acting) = (leaving.act(), leaving.acting());
+        Some(match asks {
+            Asks::Unsaved => files
+                .ask_to_save("quit", acting, None)
+                .on_confirm(view_callback(cx, move |this: &mut Self, window, cx| {
+                    this.save_then_quit(leaving, window, cx)
+                }))
+                .on_discard(
+                    "Don't save",
+                    view_callback(cx, move |this: &mut Self, window, cx| {
+                        this.quit_without_saving(leaving, window, cx)
+                    }),
+                ),
             _ => {
-                let title = format!("Quit without saving {}?", files.which);
+                let title = format!("{act} without saving {}?", files.which);
                 let mut text = format!(
-                    "{} edits couldn't be saved, and quitting now loses them.",
+                    "{} edits couldn't be saved, and {acting} now loses them.",
                     files.their
                 );
                 // A write that failed says why in its own notice.
@@ -250,8 +319,11 @@ impl Tarkka {
                     };
                 }
                 files
-                    .dialog("quit", title, text, "Quit without saving")
-                    .on_confirm(view_callback(cx, Self::quit_without_failed))
+                    .dialog("quit", title, text, format!("{act} without saving"))
+                    .on_confirm(view_callback(cx, move |this: &mut Self, window, cx| {
+                        PopoverHost::<Quitting>::close_popover(this, window, cx);
+                        this.leave_past_files(leaving, window, cx)
+                    }))
             }
         })
     }

@@ -1,5 +1,5 @@
-//! The Git, config, language server, terminal and forge backends Tarkka starts with: the real ones
-//! on the desktop, and the sample ones in the browser and in a demo build.
+//! The Git, config, language server, terminal, update and forge backends Tarkka starts with: the
+//! real ones on the desktop, and the sample ones in the browser and in a demo build.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -7,6 +7,7 @@ use gpui::App;
 
 use model::{
     ConfigBackend, ForgeBackend, LanguageServerBackend, Projects, PtyBackend, RecentBackend,
+    UpdateBackend,
 };
 
 pub struct Startup {
@@ -20,6 +21,8 @@ pub struct Startup {
     pub language_servers: Arc<dyn LanguageServerBackend>,
     /// Runs the user's shell in a terminal. Without one, Tarkka offers no terminal.
     pub pty: Option<Arc<dyn PtyBackend>>,
+    /// Finds and installs newer versions of Tarkka. Without one, it doesn't update itself.
+    pub updates: Option<Arc<dyn UpdateBackend>>,
     /// Reads pull requests. Without one, Tarkka lists none.
     pub forge: Option<Arc<dyn ForgeBackend>>,
     /// Declares the settings the backends read, and keeps the backends following them. The app
@@ -49,6 +52,7 @@ pub fn startup() -> Startup {
         config: config.map(|folder| Arc::new(folder) as Arc<dyn ConfigBackend>),
         language_servers: language_servers.clone(),
         pty: Some(Arc::new(pty::Shells::default())),
+        updates: update::Installed::find().map(|tarkka| Arc::new(tarkka) as Arc<dyn UpdateBackend>),
         forge: Some(Arc::new(github::GitHub::from_env())),
         settings: Box::new(move |cx| crate::cache_folder::init(language_servers, cx)),
     }
@@ -67,6 +71,7 @@ pub fn startup() -> Startup {
         config: Some(Arc::new(sample_config())),
         language_servers: Arc::new(model::fixtures::FakeLanguageServers),
         pty: None,
+        updates: None,
         forge: Some(Arc::new(model::fixtures::FakeForge::default())),
         settings: Box::new(|_| {}),
     }

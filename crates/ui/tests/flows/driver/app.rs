@@ -11,8 +11,8 @@ use std::{
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use model::{
     Changes, Desktop, Earlier, FileKey, GitBackend as _, ProjectId, Projects, PullRequestLists,
-    Repository, Runs, Source, Terminals, Trust, TrustedRepositories, Version,
-    fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty},
+    Repository, Runs, Source, Terminals, Trust, TrustedRepositories, Updates, Version,
+    fixtures::{self, FakeForge, FakeGit, FakeLanguageServers, FakePty, FakeUpdates},
 };
 use ui::Tarkka;
 
@@ -107,6 +107,19 @@ impl App {
             let runs = cx.new(|_| Runs::new(Some(commands)));
             Runs::set_global(runs, cx);
         });
+        self
+    }
+
+    /// Has `updates` say what's newer, and looks there for the first time.
+    pub fn with_updates(mut self, updates: Arc<FakeUpdates>) -> Self {
+        let updates = self.cx.update(|cx| {
+            ui::declare_update_settings(cx);
+            let updates = cx.new(|_| Updates::new(Some(updates)));
+            Updates::set_global(updates.clone(), cx);
+            updates
+        });
+        updates.update(&mut self.cx, |updates, cx| updates.check(cx));
+        self.cx.run_until_parked();
         self
     }
 
