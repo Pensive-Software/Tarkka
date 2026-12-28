@@ -6,6 +6,7 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Div, ElementId, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
+use self::offers::{Look, Offers};
 use crate::{
     Avatar, Callback, Icon, Part, Said, Tone, child_id,
     comment_text::{BESIDE, SaidInFull, after_name, replies},
@@ -14,6 +15,8 @@ use crate::{
 
 /// Under the buttons that go below everything that was said.
 const BELOW: Dp = dp(8.);
+/// On a narrower one, words over the end of a closed one's line would leave too little of it.
+const WIDE: Dp = dp(430.);
 
 #[derive(IntoElement)]
 pub struct Thread {
@@ -29,6 +32,7 @@ pub struct Thread {
     mark: Option<(Icon, &'static str)>,
     end: Option<AnyElement>,
     actions: Option<Actions>,
+    offers: Vec<Offer>,
     problem: Option<SharedString>,
     on_turn: Option<Callback<(usize, Part)>>,
 }
@@ -67,6 +71,7 @@ impl Thread {
             mark: None,
             end: None,
             actions: None,
+            offers: Vec::new(),
             problem: None,
             on_turn: None,
         }
@@ -146,7 +151,26 @@ impl Thread {
         self
     }
 
-    fn fits_beside_name(&self, actions: AnyElement, window: &mut Window, cx: &mut App) -> bool {
+    /// What can be done with it while the pointer is on it. They stay in view once there's a
+    /// [`Self::problem`]. Where they don't fit beside the first name, they turn into icons.
+    pub(crate) fn offers(mut self, offers: Vec<Offer>) -> Self {
+        self.offers = offers;
+        self
+    }
+
+    fn take_offers(&mut self) -> Offers {
+        Offers {
+            all: std::mem::take(&mut self.offers),
+            stay: self.problem.is_some(),
+        }
+    }
+
+    fn fits_beside_name(
+        &self,
+        beside: impl IntoIterator<Item = AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let first = self.said.first();
         let mark = self.mark.clone();
         let line = div()
@@ -157,12 +181,19 @@ impl Thread {
             // The space that keeps what's after it at the right.
             .child(div())
             .children(first.and_then(|said| said.aged(cx)))
-            .child(actions);
+            .children(beside);
         let padding = (self.spacing.left + self.spacing.right).to_pixels(window.rem_size());
         natural_width(line, window, cx) <= self.width - padding
     }
 
-    fn on_one_line(self, cx: &App) -> Div {
+    fn on_one_line(mut self, window: &Window, cx: &App) -> Div {
+        let offers = self.take_offers();
+        let look = match self.width < WIDE.to_pixels(window.rem_size()) {
+            true => Look::Icons,
+            false => Look::Words,
+        };
+        let offers =
+            (!offers.is_empty()).then(|| offers.draw_over(&self.id, look, self.behind, cx));
         let Spacing {
             left,
             right,
@@ -171,7 +202,8 @@ impl Thread {
         } = self.spacing;
         let brief = self.said.first().map(|said| {
             let id = child_id(&self.id, "brief");
-            said.brief(id, self.named, self.behind, cx)
+            let brief = said.brief(id, self.named, self.behind, cx);
+            brief.relative().children(offers)
         });
         let mark = self.mark.map(|(icon, words)| after_name(icon, words, cx));
         let age = self.said.first().and_then(|said| said.aged(cx));
@@ -216,20 +248,28 @@ impl Thread {
             })
     }
 
-    fn in_full(self, window: &mut Window, cx: &mut App) -> Div {
-        let actions = self.actions.clone();
-        let fits = actions.is_none_or(|it| self.fits_beside_name(it(cx), window, cx));
-        let Spacing { left, right, .. } = self.spacing;
-        let actions = self.actions.map(|actions| actions(cx));
-        let (beside, below) = match fits {
-            true => (actions, None),
-            false => (None, actions),
+    fn in_full(mut self, window: &mut Window, cx: &mut App) -> Div {
+        let offers = self.take_offers();
+        let actions = self.actions.take();
+        let draw = |look, cx: &App| {
+            let offers = (!offers.is_empty()).then(|| offers.draw(&self.id, look));
+            let offers = offers.map(IntoElement::into_any_element);
+            let actions = actions.as_ref().map(|actions| actions(cx));
+            offers.into_iter().chain(actions).collect::<Vec<_>>()
         };
+        let words = draw(Look::Words, cx);
+        let fits = words.is_empty() || self.fits_beside_name(words, window, cx);
+        let (mut beside, below) = match (fits, offers.is_empty()) {
+            (true, _) => (draw(Look::Words, cx), Vec::new()),
+            (false, false) => (draw(Look::Icons, cx), Vec::new()),
+            (false, true) => (Vec::new(), draw(Look::Words, cx)),
+        };
+        let Spacing { left, right, .. } = self.spacing;
         // These go with the first comment only.
         let mut before = self.before;
         let mut mark =
             (self.mark).map(|(icon, words)| after_name(icon, words, cx).into_any_element());
-        let mut end = self.end.into_iter().chain(beside).collect::<Vec<_>>();
+        let mut end = self.end;
         let is_striped = |index: usize| index % 2 == 1;
         let after_stripe = self.said.len().checked_sub(1).is_some_and(is_striped);
         let said = self.said.into_iter().enumerate();
@@ -239,10 +279,12 @@ impl Thread {
                 .when(is_striped(index), SaidInFull::stripe)
                 .before(before.take())
                 .beside(mark.take())
-                .after(std::mem::take(&mut end))
+                .actions(std::mem::take(&mut beside))
+                .after(end.take())
                 .on_turn(turns(&self.on_turn, index))
         });
-        let below = below.map(|actions| div().flex().pl(left).pr(right).pb(BELOW).child(actions));
+        let below =
+            (!below.is_empty()).then(|| div().flex().pl(left).pr(right).pb(BELOW).children(below));
         let problem = self.problem.map(|problem| {
             div()
                 .debug_selector(|| "thread-problem".into())
@@ -281,17 +323,19 @@ impl RenderOnce for Thread {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         match self.open {
             true => self.in_full(window, cx),
-            false => self.on_one_line(cx),
+            false => self.on_one_line(window, cx),
         }
     }
 }
 
 mod card;
 mod fold;
+mod offers;
 mod row;
 pub use card::ThreadCard;
 pub(crate) use card::edge;
 pub use fold::ThreadFold;
+pub(crate) use offers::Offer;
 pub use row::ThreadRow;
 
 #[cfg(feature = "mocks")]

@@ -1,4 +1,4 @@
-use gpui::TestAppContext;
+use gpui::{Modifiers, Point, TestAppContext};
 use model::{ForgeProblem, PullRequest, WriteProblem};
 
 use crate::reading::{
@@ -42,6 +42,20 @@ impl Shown<'_> {
         id
     }
 
+    fn point_at(&mut self, id: CommentId) {
+        let view = self.view();
+        let card = view.update_in(self.cx, |view, window, _| view.on_card(id, window));
+        self.cx
+            .simulate_mouse_move(card.unwrap(), None, Modifiers::none());
+        settle(self.cx);
+    }
+
+    fn point_away(&mut self) {
+        self.cx
+            .simulate_mouse_move(Point::default(), None, Modifiers::none());
+        settle(self.cx);
+    }
+
     fn shows(&mut self, id: CommentId) -> Shows {
         self.view().read_with(self.cx, |view, _| {
             let comment = view.comments.get(id).unwrap();
@@ -77,6 +91,8 @@ impl Shown<'_> {
 fn a_resolved_thread_closes_at_once_and_can_be_reopened_in_place(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
+    assert!(page.cx.debug_bounds("button:Resolve").is_none());
+    page.point_at(id);
     let slow = page.hold();
     page.click("button:Resolve");
     assert_eq!(page.shows(id), RESOLVED);
@@ -104,11 +120,13 @@ fn one_that_couldnt_be_resolved_says_why_and_is_as_it_was(cx: &mut TestAppContex
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.forge.fail(Some(ForgeProblem::Offline));
+    page.point_at(id);
     page.click("button:Resolve");
     assert_eq!(page.shows(id), REOPENED);
     let why = "Can't reach GitHub, so this isn't resolved";
     assert_eq!(page.not_resolved(id).as_deref(), Some(why));
     page.forge.fail(None);
+    page.point_away();
     page.click("button:Resolve");
     assert_eq!(page.not_resolved(id), None);
     assert!(page.is_resolved_there(id));
@@ -134,6 +152,7 @@ fn the_last_click_counts_whatever_the_forge_answers_meanwhile(cx: &mut TestAppCo
     page.on_forge
         .update(page.cx, |forge, cx| forge.read(cx))
         .detach();
+    page.point_at(id);
     page.click("button:Resolve");
     drop(slow);
     settle(page.cx);
@@ -169,7 +188,10 @@ fn one_resolved_in_the_list_stays_there_until_the_page_closes(cx: &mut TestAppCo
     page.click("button:Resolve");
     assert_eq!(listed(&mut page), (id, before, waiting - 1));
     assert!(page.is_resolved_there(id));
-    page.click("button:Reopen");
+    page.press("e");
+    assert!(!page.is_resolved_there(id));
+    // It's for the one chosen in the list.
+    page.press("escape e");
     assert!(!page.is_resolved_there(id));
 }
 
@@ -182,6 +204,7 @@ fn someone_who_may_not_resolve_a_thread_isnt_offered_to(cx: &mut TestAppContext)
         }
     };
     let mut page = Shown::with(not_allowed, cx);
-    page.open_thread();
+    let id = page.open_thread();
+    page.point_at(id);
     assert!(page.cx.debug_bounds("button:Resolve").is_none());
 }

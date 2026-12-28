@@ -1,8 +1,14 @@
 //! The comments under the code they're on: each one's card, and opening, coloring or deleting it.
 
+#[cfg(any(test, feature = "mocks"))]
+use components::DiffRow;
 use components::{CommentCard, Part};
 use gpui::{App, Context, Pixels, Window, prelude::*};
+#[cfg(any(test, feature = "mocks"))]
+use gpui::{Point, point};
 use model::DiffLine;
+#[cfg(any(test, feature = "mocks"))]
+use theme::dp;
 
 use super::{
     ReadingView,
@@ -219,5 +225,16 @@ impl ReadingView {
                 this.delete_comment(id, cx)
             }))
         })
+    }
+
+    /// A point on its card, to put the pointer there.
+    #[cfg(any(test, feature = "mocks"))]
+    pub(super) fn on_card(&self, id: CommentId, window: &Window) -> Option<Point<Pixels>> {
+        let mut rows = self.lines.rows.iter();
+        let row = rows.position(|row| row.kind == RowKind::Comment(id))?;
+        let down = self.geometry.top(row) - self.scroll_top();
+        let inside = point(DiffRow::CONTENT_START + dp(4.), dp(12.));
+        let inside = inside.map(|side| side.to_pixels(window.rem_size()));
+        Some(self.bounds.get()?.origin + inside + point(Pixels::ZERO, down))
     }
 }

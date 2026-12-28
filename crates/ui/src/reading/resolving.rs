@@ -1,11 +1,11 @@
 //! Resolving the threads on a pull request and reopening them, from the page or the list, and
 //! wording why the forge didn't take that.
 
-use gpui::{Context, SharedString};
+use gpui::{Context, SharedString, Window};
 use model::WriteProblem;
 
 use super::{
-    ReadingView,
+    ReadingView, ToggleResolved,
     comments::{Comment, CommentId, Status},
     saving::{Failed, Saving, refusal},
 };
@@ -33,6 +33,20 @@ impl ReadingView {
         comment.state.set_open(!resolved);
         let thread = on_forge.id.clone();
         (reader.forge).update(cx, |forge, cx| forge.set_resolved(&thread, resolved, cx));
+    }
+
+    /// Does it to the one chosen in the list.
+    pub(super) fn toggle_resolved(
+        &mut self,
+        _: &ToggleResolved,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = (self.comment_list.chosen()).and_then(|id| self.comments.get(id));
+        match chosen.filter(|comment| comment.can_resolve()) {
+            Some(comment) => self.turn_resolved(comment.id, cx),
+            None => cx.propagate(),
+        }
     }
 
     /// Says on each thread why it couldn't be resolved or reopened.

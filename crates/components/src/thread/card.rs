@@ -3,7 +3,7 @@
 use gpui::{AnyElement, App, Div, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
-use super::{Spacing, Thread};
+use super::{Spacing, Thread, offers};
 use crate::{Callback, OnClick as _, Tone, callback};
 
 #[derive(IntoElement)]
@@ -65,6 +65,7 @@ impl RenderOnce for ThreadCard {
         });
         div()
             .id(self.thread.id.clone())
+            .group(offers::CARD)
             .relative()
             .w_full()
             .overflow_hidden()

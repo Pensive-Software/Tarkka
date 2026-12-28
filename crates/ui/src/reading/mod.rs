@@ -111,6 +111,7 @@ actions!(
         GoToTop,
         GoToEnd,
         ToggleIncluded,
+        ToggleResolved,
         GoToLines,
         UndoDrop,
         StageFile,
@@ -146,6 +147,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("end", GoToEnd, page, cx),
         key_binding("c", WriteComment, page, cx),
         key_binding("x", ToggleIncluded, page, cx),
+        key_binding("e", ToggleResolved, page, cx),
         key_binding("s", StageFile, page, cx),
         key_binding("r", WriteReview, page, cx),
         key_binding("secondary-enter", SendReview, Some(CONTEXT), cx),
@@ -487,6 +489,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::go_to_end))
             .on_action(cx.listener(Self::write_comment))
             .on_action(cx.listener(Self::toggle_included))
+            .on_action(cx.listener(Self::toggle_resolved))
             .on_action(cx.listener(Self::go_to_lines))
             .on_action(cx.listener(Self::undo_drop))
             .on_action(cx.listener(Self::stage_file))

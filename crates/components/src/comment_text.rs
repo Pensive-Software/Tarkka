@@ -238,7 +238,8 @@ pub(crate) struct SaidInFull {
     background: ColorRole,
     before: Option<AnyElement>,
     beside: Option<AnyElement>,
-    after: Vec<AnyElement>,
+    actions: Vec<AnyElement>,
+    after: Option<AnyElement>,
     on_turn: Option<Callback<Part>>,
 }
 
@@ -254,7 +255,8 @@ impl SaidInFull {
             background: |colors| colors.surface_app,
             before: None,
             beside: None,
-            after: Vec::new(),
+            actions: Vec::new(),
+            after: None,
             on_turn: None,
         }
     }
@@ -277,8 +279,14 @@ impl SaidInFull {
         self
     }
 
-    /// Go at the right of the line with the name.
-    pub fn after(mut self, after: Vec<AnyElement>) -> Self {
+    /// Go at the right of the line with the name, before how long ago it was said.
+    pub fn actions(mut self, actions: Vec<AnyElement>) -> Self {
+        self.actions = actions;
+        self
+    }
+
+    /// Goes at the end of that line.
+    pub fn after(mut self, after: Option<AnyElement>) -> Self {
         self.after = after;
         self
     }
@@ -367,6 +375,7 @@ impl RenderOnce for SaidInFull {
             .child(self.said.name(cx).min_w_0().overflow_hidden())
             .children(self.beside)
             .child(div().flex_1())
+            .children(self.actions)
             .children(self.said.aged(cx))
             .children(self.after);
         div()

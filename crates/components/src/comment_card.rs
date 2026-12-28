@@ -6,7 +6,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use crate::{
     Button, ButtonStyle, Callback, DiffRow, Icon, IconName, Part, Said, Spinner, Thread,
-    ThreadCard, callback, child_id, comment_text::resolved, height_at,
+    ThreadCard, callback, child_id, comment_text::resolved, height_at, thread::Offer,
 };
 
 /// The space around the card.
@@ -25,7 +25,7 @@ pub struct CommentCard {
     open: bool,
     beside: Beside,
     on_file: bool,
-    on_resolve: Option<Callback<()>>,
+    offers: Vec<Offer>,
 }
 
 /// What a card says about its comment beside the name, and offers to do with it there.
@@ -55,7 +55,7 @@ impl CommentCard {
             open: false,
             beside: Beside::default(),
             on_file: false,
-            on_resolve: None,
+            offers: Vec::new(),
         }
     }
 
@@ -93,15 +93,26 @@ impl CommentCard {
         self.action(label, handler)
     }
 
-    /// Offers to resolve it, for a thread. This goes under everything that was said.
+    /// Offers to resolve it while the pointer is on it, for a thread.
     pub fn on_resolve(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_resolve = Some(callback(handler));
+        self.offers.push(Offer {
+            label: "Resolve",
+            icon: IconName::Check,
+            always_icon: true,
+            handler: callback(handler),
+        });
         self
     }
 
-    /// Offers to take back that it's [`Self::resolved`].
-    pub fn on_reopen(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.action("Reopen", handler)
+    /// Offers to take back that it's [`Self::resolved`], in the same way.
+    pub fn on_reopen(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.offers.push(Offer {
+            label: "Reopen",
+            icon: IconName::RotateCcw,
+            always_icon: false,
+            handler: callback(handler),
+        });
+        self
     }
 
     /// They show in the order they're added.
@@ -220,16 +231,9 @@ impl RenderOnce for CommentCard {
             beside,
             ..
         } = self;
-        let resolve = self.on_resolve.filter(|_| open).map(|handler| {
-            let button = Button::new(child_id(&id, "resolve"), "Resolve")
-                .icon(IconName::Check)
-                .style(ButtonStyle::Quiet)
-                .small()
-                .on_click(move |window, cx| handler((), window, cx));
-            div().flex().gap_2().px_3().py_2().child(button)
-        });
         let thread = thread
             .open(open)
+            .offers(self.offers)
             .counts_replies(!beside.resolved)
             .width(card_width(self.width, window))
             .when(self.on_file, |thread| {
@@ -253,12 +257,12 @@ impl RenderOnce for CommentCard {
                     .debug_selector(|| "comment-card".into())
                     .max_w(WIDEST)
                     .child(
-                        ThreadCard::new(thread)
-                            .current(self.current)
-                            .rows(resolve.map(IntoElement::into_any_element))
-                            .when_some(self.on_click, |card, handler| {
+                        ThreadCard::new(thread).current(self.current).when_some(
+                            self.on_click,
+                            |card, handler| {
                                 card.on_click(move |window, cx| handler((), window, cx))
-                            }),
+                            },
+                        ),
                     ),
             )
     }

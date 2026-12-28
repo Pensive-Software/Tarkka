@@ -3,7 +3,10 @@
 use std::{mem, sync::Arc, time::Duration};
 
 use components::after_layout;
-use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Pixels, Window};
+use gpui::{
+    AnyView, App, AppContext, Context, Entity, Focusable, Modifiers, MouseMoveEvent, Pixels,
+    PlatformInput, Window,
+};
 use mock::Mock;
 use model::{
     CheckState, CommentsOn, DiffLine, ForgeCli, ForgeProblem, LivePullRequest, Projects,
@@ -369,6 +372,27 @@ fn open_thread(view: &mut ReadingView, window: &mut Window, cx: &mut Context<Rea
     view.toggle_thread(THREAD, cx);
 }
 
+/// Puts the pointer on the card of the thread that [`open_thread`] opens.
+fn point_at_thread(window: &Window, cx: &mut Context<ReadingView>) {
+    let view = cx.entity();
+    cx.notify();
+    after_layout(window, move |window, cx| {
+        view.update(cx, |_, cx| cx.notify());
+        // The page is where it was sent by the end of this one.
+        after_layout(window, move |window, cx| {
+            let Some(card) = view.read(cx).on_card(THREAD, window) else {
+                return;
+            };
+            let moved = MouseMoveEvent {
+                position: card,
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+        });
+    });
+}
+
 /// As when the forge answers with `error` to resolving a thread.
 fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<ReadingView>) {
     if let Some(reader) = &view.reader {
@@ -565,12 +589,24 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("reading", "thread", |window, cx| {
-            from_git(FakeGit::default(), |_| {}, open_thread, window, cx)
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                point_at_thread(window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "thread_closed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.go_to_comment(THREAD, window, cx);
+                point_at_thread(window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "thread_resolved", |window, cx| {
             let then: Then = |view, window, cx| {
                 open_thread(view, window, cx);
                 view.turn_resolved(THREAD, cx);
+                point_at_thread(window, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),

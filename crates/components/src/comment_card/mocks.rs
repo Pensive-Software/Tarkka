@@ -107,12 +107,29 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             }),
                         ),
                         (
-                            "Resolved, on a page 420 wide",
+                            "The same on a page 220 wide",
                             Sample {
-                                id: "narrow-resolved",
+                                id: "narrow-not-resolved",
+                                said: aged(),
+                                width: dp(220.),
+                                with: |card| {
+                                    card.open(true)
+                                        .problem("Can't reach GitHub, so this isn't resolved")
+                                        .on_resolve(|_, _| {})
+                                },
+                            }
+                            .into_any_element(),
+                        ),
+                        (
+                            "The same, closed, on a page 420 wide",
+                            Sample {
+                                id: "narrow-closed",
                                 said: said(&THREAD),
                                 width: dp(420.),
-                                with: |card| card.resolved().on_reopen(|_, _| {}),
+                                with: |card| {
+                                    card.problem("Can't reach GitHub, so this isn't resolved")
+                                        .on_resolve(|_, _| {})
+                                },
                             }
                             .into_any_element(),
                         ),
