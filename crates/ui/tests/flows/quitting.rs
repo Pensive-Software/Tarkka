@@ -172,6 +172,9 @@ fn a_comment_is_copied_before_quitting(cx: &mut TestAppContext) {
     window.click("button:Copy as prompt");
     assert!(window.is_open(), "it closed before the comment was pasted");
     assert!(window.clipboard().unwrap().contains("Why this one?"));
+    window.press(Key::Dismiss);
+    window.close();
+    window.click("button:Copy as prompt");
     window.click("button:Quit");
     assert!(!window.is_open());
 }
@@ -204,24 +207,21 @@ fn dont_copy_quits_and_leaves_the_clipboard_alone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_comments_that_changed_since_they_were_copied_are_asked_about(cx: &mut TestAppContext) {
+fn quitting_asks_about_copied_comments_only_once_undo_brought_them_back(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_changes(TARKKA);
     comment_saying("Why this one?", &mut window);
     window.click("button:Comments 1");
-    window.click("button:Copy 1 as prompt");
-    window.press(Key::Dismiss);
-    window.click("button:Edit");
-    window.type_text(" Or that one?");
+    window.click("button:Copy and discard 1");
+    assert!(window.clipboard().unwrap().contains("Why this one?"));
+    window.press(Key::Undo);
     window.close();
-    window.click("button:Copy as prompt");
-    assert!(window.clipboard().unwrap().contains("Or that one?"));
-    // What's in the box can still change, so it's asked about until it's a comment.
     window.press(Key::Dismiss);
-    window.press(Key::Commit);
+    assert!(window.is_open(), "it lost the comment");
+
     // Until the button says Copy again.
     window.wait(COPIED_FOR);
     window.click("button:Comments 1");
-    window.click("button:Copy 1 as prompt");
+    window.click("button:Copy and discard 1");
     window.close();
     assert!(!window.is_open(), "it asked about a copied comment");
 }
@@ -242,10 +242,6 @@ fn comments_of_every_project_are_copied_with_where_they_are(cx: &mut TestAppCont
         let its = copied.split("In ").find(|part| part.starts_with(root));
         assert!(its.unwrap().contains(text), "{copied}");
     }
-    // One page is open and the other isn't, and neither is asked about again.
-    harbor.press(Key::Dismiss);
-    harbor.close();
-    assert!(!harbor.is_open());
 }
 
 /// However the question about the files is answered, the comments are asked about next.

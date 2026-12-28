@@ -685,4 +685,7 @@ fn a_comment_is_copied_for_an_agent_where_nothing_sends_it(cx: &mut TestAppConte
     click(cx, copy.center());
     let copied = cx.read_from_clipboard().and_then(|it| it.text()).unwrap();
     assert!(copied.contains("Say which berth this is"), "{copied}");
+    settle(cx);
+    let left = cx.debug_bounds("button:Comments 10");
+    assert!(left.is_some(), "copying discarded it");
 }

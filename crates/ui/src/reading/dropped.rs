@@ -1,4 +1,5 @@
-//! Comments that were given up on or deleted, each with a toast that offers it back for a while.
+//! Comments that were given up on, deleted or copied away, with toasts that offer them back for a
+//! while.
 
 use components::{Toast, Tone};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
@@ -22,14 +23,15 @@ pub(super) enum What {
         /// The comment that the one being written was going to change.
         edits: Option<CommentId>,
     },
-    Comment(Box<Comment>),
+    Deleted(Vec<Comment>),
+    Copied(Vec<Comment>),
 }
 
 struct Drop {
     id: usize,
     what: What,
-    /// Where it was, for the toast.
-    place: SharedString,
+    /// What the toast says under its title.
+    note: SharedString,
     countdown: Countdown,
 }
 
@@ -47,19 +49,20 @@ impl Dropped {
     }
 
     pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
-        self.all.iter_mut().filter_map(|drop| match &mut drop.what {
-            What::Comment(comment) => Some(&mut **comment),
-            What::Draft { .. } => None,
+        self.all.iter_mut().flat_map(|drop| match &mut drop.what {
+            What::Deleted(comments) | What::Copied(comments) => comments.as_mut_slice(),
+            What::Draft { .. } => &mut [],
         })
     }
 
     /// Takes back a comment that the forge didn't delete.
     pub fn take_comment(&mut self, id: PendingId) -> Option<Comment> {
-        let is_it = |drop: &Drop| matches!(&drop.what, What::Comment(it) if it.pending == Some(id));
+        let is_it =
+            |drop: &Drop| matches!(&drop.what, What::Deleted(it) if it[0].pending == Some(id));
         let at = self.all.iter().position(is_it)?;
         match self.all.remove(at).what {
-            What::Comment(comment) => Some(*comment),
-            What::Draft { .. } => None,
+            What::Deleted(mut comments) => comments.pop(),
+            What::Copied(_) | What::Draft { .. } => None,
         }
     }
 
@@ -74,6 +77,16 @@ impl Dropped {
 }
 
 impl ReadingView {
+    /// Takes comments off the page, and leaves it on the lines it shows.
+    pub(super) fn take_off(&mut self, ids: &[CommentId]) -> Vec<Comment> {
+        let comments = ids
+            .iter()
+            .filter_map(|&id| self.comments.remove(id))
+            .collect();
+        self.lay_out_in_place();
+        comments
+    }
+
     /// `target` is where it was. The offer lasts until its time runs out.
     pub(super) fn offer_back(&mut self, what: What, target: Target, cx: &mut Context<Self>) {
         let name = self.files[target.file()].file.change.name();
@@ -88,17 +101,17 @@ impl ReadingView {
                 }
             }
         };
-        self.offer_back_from(what, place, cx);
+        self.offer_back_noting(what, place, cx);
     }
 
-    /// Takes where it was in words.
-    pub(super) fn offer_back_from(&mut self, what: What, place: String, cx: &mut Context<Self>) {
+    /// The toast says `note` under its title.
+    pub(super) fn offer_back_noting(&mut self, what: What, note: String, cx: &mut Context<Self>) {
         let id = self.dropped.next;
         self.dropped.next += 1;
         self.dropped.all.push(Drop {
             id,
             what,
-            place: place.into(),
+            note: note.into(),
             countdown: Countdown::new(UNDO_FOR),
         });
         self.hold_drop(id, false, cx);
@@ -147,12 +160,17 @@ impl ReadingView {
                 let was = was.and_then(|id| self.comments.remove(id));
                 self.start_writing(target, text, was, window, cx);
             }
-            What::Comment(comment) => {
-                let (id, kind) = (comment.id, RowKind::Comment(comment.id));
-                self.comments.restore(*comment);
-                self.save(id, false, cx);
+            What::Deleted(comments) | What::Copied(comments) => {
+                let ids: Vec<_> = comments.iter().map(|comment| comment.id).collect();
+                for (comment, &id) in comments.into_iter().zip(&ids) {
+                    self.comments.restore(comment);
+                    self.save(id, false, cx);
+                }
                 self.lay_out();
-                if let Some(row) = self.lines.rows.iter().position(|row| row.kind == kind) {
+                let mut rows = self.lines.rows.iter();
+                if let Some(row) = rows
+                    .position(|row| matches!(row.kind, RowKind::Comment(id) if ids.contains(&id)))
+                {
                     self.pinned = true;
                     self.scroll_to_row(row, window, cx);
                 }
@@ -168,14 +186,18 @@ impl ReadingView {
         }
         let toasts = self.dropped.all.iter().map(|drop| {
             let id = drop.id;
-            let title = match drop.what {
-                What::Draft { edits: None, .. } => "Discarded your comment",
-                What::Draft { edits: Some(_), .. } => "Discarded your edit",
-                What::Comment(_) => "Deleted your comment",
+            let title = match &drop.what {
+                What::Draft { edits: None, .. } => "Discarded your comment".into(),
+                What::Draft { edits: Some(_), .. } => "Discarded your edit".into(),
+                What::Deleted(_) => "Deleted your comment".into(),
+                What::Copied(comments) => match comments.len() {
+                    1 => "Discarded your comment".into(),
+                    count => format!("Discarded {count} comments"),
+                },
             };
             let countdown = &drop.countdown;
             let toast = Toast::new(("dropped", id), Tone::Neutral, title)
-                .note(drop.place.clone())
+                .note(drop.note.clone())
                 .timer(UNDO_FOR, countdown.left(), countdown.running_since())
                 .action(
                     "Undo",

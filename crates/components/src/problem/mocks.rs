@@ -33,6 +33,16 @@ fn signing_in() -> Problem {
     Problem::new("busy", "Sign in to GitHub").way(cli)
 }
 
+fn update_git(id: &'static str) -> Problem {
+    let update = Way::new(IconName::SquareTerminal, "Update Git")
+        .about("From Git's own package archive")
+        .command(
+            "sudo add-apt-repository ppa:git-core/ppa && sudo apt update && sudo apt install git",
+        )
+        .on_run("Run in terminal", |_, _| {});
+    Problem::new(id, "Git is too old").way(update)
+}
+
 fn offline(id: &'static str) -> Problem {
     Problem::new(id, "Can't reach GitHub")
         .detail("Check your internet connection.")
@@ -63,6 +73,14 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     ],
                 )
                 .section(
+                    "In less room, what doesn't fit goes under the rest",
+                    [
+                        ("400", within(dp(400.), sign_in("less"))),
+                        ("260", within(dp(260.), sign_in("least-beside"))),
+                        ("A long command", within(dp(400.), update_git("long"))),
+                    ],
+                )
+                .section(
                     "With none",
                     [
                         ("In Tarkka's words", within(dp(400.), offline("told"))),
@@ -80,6 +98,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(1300., 1240.),
+        .size(1300., 1640.),
     ]
 }

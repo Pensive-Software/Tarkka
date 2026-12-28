@@ -93,11 +93,11 @@ impl ReadingView {
         }
     }
 
-    /// Tells the review which comments are ticked and which were copied.
+    /// Tells the review which comments are ticked.
     pub(super) fn mark_pending(&self, cx: &mut Context<Self>) {
         if let Some(reader) = &self.reader {
             let unsent = self.comments.unsent();
-            let marks = unsent.filter_map(|it| Some((it.pending?, it.included, it.copied)));
+            let marks = unsent.filter_map(|it| Some((it.pending?, it.included)));
             (reader.forge).update(cx, |forge, cx| forge.mark(marks, cx));
         }
     }
@@ -245,7 +245,6 @@ impl Comment {
     /// Takes how saving it goes. Returns whether that has just started.
     fn note(&mut self, pending: &PendingComment, review: &LivePullRequest) -> bool {
         self.included = pending.unsent.included;
-        self.copied = pending.unsent.copied;
         self.state.rewritten();
         self.saving = match &pending.failed {
             Some(failed) => Saving::Failed(Failed::new(pending, failed, review)),

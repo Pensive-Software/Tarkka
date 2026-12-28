@@ -224,6 +224,7 @@ impl Way {
 }
 
 impl Command {
+    /// The button goes under the command when both don't fit on a line.
     fn draw(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
         let run = self.run.map(|(label, run)| {
             Button::new(child_id(id, "run"), label)
@@ -233,16 +234,19 @@ impl Command {
         });
         div()
             .flex()
-            .flex_none()
+            .flex_wrap()
+            .min_w_0()
             .items_center()
-            .gap_3()
+            .gap_x_3()
+            .gap_y_2()
             .child(
                 code(&self.text, cx)
                     .flex()
+                    .min_w_0()
                     .items_center()
                     .gap_1()
                     .text_color(cx.theme().colors.text_muted)
-                    .child(self.text.clone())
+                    .child(words(&self.text))
                     .child(CopyButton::new(child_id(id, "copy"), self.text).with_tooltip()),
             )
             .children(run)
@@ -287,13 +291,17 @@ impl Command {
                     .min_w_0()
                     .px_1p5()
                     .text_color(colors.text)
-                    .flex()
-                    .flex_wrap()
-                    // Text of its own could break inside a flag, after its dashes.
-                    .children(self.text.split_inclusive(' ').map(str::to_owned)),
+                    .child(words(&self.text)),
             )
             .child(buttons)
     }
+}
+
+/// `command`, which goes on to another line only between words. Text of its own could break inside a
+/// flag, after its dashes.
+fn words(command: &str) -> gpui::Div {
+    let words = command.split_inclusive(' ').map(str::to_owned);
+    div().flex().flex_wrap().min_w_0().children(words)
 }
 
 fn code(command: &SharedString, cx: &App) -> gpui::Div {

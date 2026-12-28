@@ -43,8 +43,6 @@ pub struct UnsentComment {
     pub code: Option<CommentedCode>,
     /// Whether it goes in what's sent or copied.
     pub included: bool,
-    /// Whether it was copied as it is now.
-    pub copied: bool,
     /// The comment in its pull request's review that this was going to change, for one that was
     /// still being written.
     pub changes: Option<PendingId>,
@@ -72,10 +70,6 @@ impl Projects {
     /// The pages that aren't open, in the order they closed.
     pub fn kept_unsent(&self) -> &[UnsentPage] {
         &self.unsent
-    }
-
-    pub fn kept_unsent_mut(&mut self) -> &mut [UnsentPage] {
-        &mut self.unsent
     }
 
     /// They're the caller's to keep from then on, so two windows never hold the same one.

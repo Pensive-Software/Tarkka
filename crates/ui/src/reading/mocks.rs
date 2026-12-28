@@ -20,6 +20,7 @@ use super::{
     AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendReview, ShowKeys, StepBack,
     StepForward, Subject, WriteComment, WriteReview,
     comments::{CommentId, Status},
+    comments_list::Copying,
     lines::RowKind,
     loading::Loading,
     picking::Pick,
@@ -903,6 +904,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 comment(view, 2, "Keep these in one place.", window, cx);
                 view.add_comment(&AddComment, window, cx);
                 view.open_comments(Status::Unsent, cx);
+            };
+            open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
+        }),
+        mock_window::mock("reading", "copied", |window, cx| {
+            let read = files(reading::everyday(cx));
+            let then: Then = |view, window, cx| {
+                step(view, 3, window, cx);
+                for (down, text) in [(0, "Keep these in one place."), (2, "Say which pier.")] {
+                    comment(view, down, text, window, cx);
+                    view.add_comment(&AddComment, window, cx);
+                }
+                view.open_comments(Status::Unsent, cx);
+                view.copy(Copying::Included, window, cx);
             };
             open(Subject::Uncommitted, read, Vec::new(), then, window, cx)
         }),

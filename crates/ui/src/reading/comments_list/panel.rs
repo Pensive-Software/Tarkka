@@ -197,10 +197,9 @@ impl ReadingView {
         let theme = cx.theme();
         let colors = &theme.colors;
         let count = self.included().len();
-        let copy = format!("Copy {count} as prompt");
-        let copy = (self.copy_button(Copying::Included, copy, cx)).disabled(count == 0);
+        let copy = self.copy_button(Copying::Included, self.copy_label(count), cx);
         let buttons = [
-            copy.style(ButtonStyle::Primary),
+            copy.disabled(count == 0).style(ButtonStyle::Primary),
             Button::new("open-in-chat", "Open in chat").disabled(true),
         ];
         let show = match self.comment_list.prompt_open {
@@ -243,8 +242,8 @@ impl ReadingView {
         };
         Button::new(id, label)
             .outcome(tone)
-            .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                this.copy(what, cx)
+            .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
+                this.copy(what, window, cx)
             }))
     }
 

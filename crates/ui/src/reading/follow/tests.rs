@@ -12,7 +12,7 @@ use model::{
 
 use super::*;
 use crate::{
-    reading::{Subject, comments::Comment, lines::RowKind},
+    reading::{Subject, comments::Comment, lines::RowKind, moving::GLIDE},
     test_support::{init, px, run_frames, secondary},
 };
 
@@ -305,6 +305,91 @@ fn closing_the_comments_goes_back_to_where_the_page_was_among_other_lines(cx: &m
     cx.simulate_keystrokes("escape");
     settle(cx);
     assert_eq!(place(&view, cx), before);
+}
+
+fn click(button: &'static str, cx: &mut VisualTestContext) {
+    let button = cx.debug_bounds(button).expect(button);
+    crate::test_support::click(cx, button.center());
+    settle(cx);
+}
+
+#[gpui::test]
+fn copied_comments_come_back_as_they_were_where_their_lines_went(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(cx);
+    // Tall enough to show the open comment's buttons.
+    cx.simulate_resize(size(px(1000.), px(900.)));
+    for path in ["a.rs", "b.rs", "c.rs"] {
+        comment(&view, path, "Why ten?", cx);
+    }
+    click("button:Comments 3", cx);
+    cx.simulate_keystrokes("space x");
+    settle(cx);
+    click("button:Copy and discard this", cx);
+    click("button:Copy and discard 2", cx);
+    assert_eq!(
+        view.read_with(cx, |view, _| view.comments.unsent().count()),
+        0
+    );
+
+    edit(&view, "b.rs", "b.rs 2\n", "two\nmore\nlines\n", cx);
+    edit(&view, "c.rs", "c.rs 30", "thirty", cx);
+    cx.simulate_keystrokes(&format!("{0} {0}", secondary("z")));
+    settle(cx);
+    let back = view.read_with(cx, |view, _| {
+        let unsent = view.comments.unsent().map(|comment| {
+            let texts = view.files[comment.file.unwrap()].texts.as_ref().unwrap();
+            let line = comment.lines().map(|(_, last)| texts.line(last));
+            (line, comment.included)
+        });
+        unsent.collect::<Vec<_>>()
+    });
+    let on = |line: &str| Some(line.to_string());
+    let expected = [(on("a.rs 30"), false), (on("b.rs 30"), true), (None, true)];
+    assert_eq!(back, expected);
+}
+
+#[gpui::test]
+fn copying_the_last_comment_goes_back_to_where_the_page_was(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(cx);
+    // How far down the window the last file's change is.
+    let down = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let row = view.lines.row_of(2, DiffLine::New(30)).unwrap();
+            view.geometry.top(row) - view.scroll_top()
+        })
+    };
+    let start_a_glide = |cx: &mut VisualTestContext| {
+        run_frames(cx, GLIDE / 3);
+        assert!(view.read_with(cx, |view, _| view.scroll.is_gliding()));
+    };
+    for gliding in [false, true] {
+        comment(&view, "a.rs", "Why ten?", cx);
+        go_to(&view, "c.rs", cx);
+        let before = down(cx);
+        click("button:Comments 1", cx);
+        cx.simulate_keystrokes("space");
+        match gliding {
+            true => start_a_glide(cx),
+            false => settle(cx),
+        }
+        assert_ne!(down(cx), before);
+        click("button:Copy and discard this", cx);
+        assert!(cx.debug_bounds("comments").is_none());
+        assert_eq!(down(cx), before, "open, gliding: {gliding}");
+
+        // With no comment open, the page is there already, or on its way.
+        comment(&view, "a.rs", "Why ten?", cx);
+        if !gliding {
+            go_to(&view, "c.rs", cx);
+        }
+        click("button:Comments 1", cx);
+        if gliding {
+            view.update_in(cx, |view, window, cx| view.go_to_file(2, window, cx));
+            start_a_glide(cx);
+        }
+        click("button:Copy and discard 1", cx);
+        assert_eq!(down(cx), before, "gliding: {gliding}");
+    }
 }
 
 /// Goes to the replacement in a file that has two lines added further down, and does `then` there

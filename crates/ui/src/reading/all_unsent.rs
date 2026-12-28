@@ -1,7 +1,7 @@
 //! The comments and reviews that quitting would lose, on every page whether it's open or not, and
-//! copying them all as one prompt.
+//! the prompt they'd be copied as.
 
-use gpui::{App, BorrowAppContext as _, ClipboardItem, Context, Entity, Global, WeakEntity};
+use gpui::{App, BorrowAppContext as _, Context, Entity, Global, WeakEntity};
 use model::{CommentsOn, Projects, PullRequestLists, Source, UnsentComment, UnsentPage};
 
 use super::{
@@ -30,9 +30,8 @@ fn open_pages(cx: &App) -> Vec<Entity<ReadingView>> {
     pages.filter_map(WeakEntity::upgrade).collect()
 }
 
-/// The comments that were neither sent nor copied and the reviews that weren't sent, each page's
-/// once. Pull requests come first and uncommitted changes last.
-pub(crate) fn uncopied(projects: &Entity<Projects>, cx: &App) -> Vec<UnsentPage> {
+/// Each page's once. Pull requests come first and uncommitted changes last.
+pub(crate) fn all_unsent(projects: &Entity<Projects>, cx: &App) -> Vec<UnsentPage> {
     let kept = projects.read(cx).kept_unsent().iter().cloned();
     let open = open_pages(cx).into_iter();
     let open = open.filter_map(|page| page.read(cx).unsent_page(cx));
@@ -44,8 +43,7 @@ pub(crate) fn uncopied(projects: &Entity<Projects>, cx: &App) -> Vec<UnsentPage>
         forge.unsaved(changes.filter_map(|comment| comment.changes).collect())
     });
     let mut pages: Vec<UnsentPage> = Vec::new();
-    for mut page in reviews.chain(unsent.iter().cloned()) {
-        page.comments.retain(|comment| !comment.copied);
+    for page in reviews.chain(unsent.iter().cloned()) {
         match pages.iter_mut().find(|other| other.on == page.on) {
             Some(other) => other.comments.extend(page.comments),
             None => pages.push(page),
@@ -62,26 +60,8 @@ pub(crate) fn uncopied(projects: &Entity<Projects>, cx: &App) -> Vec<UnsentPage>
     pages
 }
 
-/// Copies what [`uncopied`] gives, whose comments it leaves out from then on.
-pub(crate) fn copy_uncopied(projects: &Entity<Projects>, cx: &mut App) {
-    let text = prompt_for(&uncopied(projects, cx));
-    cx.write_to_clipboard(ClipboardItem::new_string(text));
-    for page in open_pages(cx) {
-        page.update(cx, |page, _| page.all_copied());
-    }
-    for forge in PullRequestLists::opened(cx).to_vec() {
-        forge.update(cx, |forge, cx| forge.mark_all_copied(cx));
-    }
-    projects.update(cx, |projects, _| {
-        let pages = projects.kept_unsent_mut().iter_mut();
-        for comment in pages.flat_map(|page| &mut page.comments) {
-            comment.copied = true;
-        }
-    });
-}
-
 /// Says which repository each page is in when there are several.
-fn prompt_for(pages: &[UnsentPage]) -> String {
+pub(crate) fn prompt_for(pages: &[UnsentPage]) -> String {
     let prompts = pages.iter().map(|page| {
         let asked: Vec<_> = page.comments.iter().map(Asked::of).collect();
         let summary = page.summary.as_ref().map(|summary| &*summary.text);

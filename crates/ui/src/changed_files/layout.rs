@@ -14,21 +14,29 @@ pub(crate) enum FileLayout {
     Tree,
 }
 
-static FILE_LAYOUT: Setting<FileLayout> = Setting {
+/// Unset, it's flat, except on a pull request.
+static FILE_LAYOUT: Setting<Option<FileLayout>> = Setting {
     key: "changed_files",
     name: "Changed files",
-    description: "Flat lists them one under the other. Tree puts them in their folders",
-    default: FileLayout::Flat,
+    description: "Flat lists them one under the other. Tree puts them in their folders, as pull \
+                  requests do until you pick one",
+    default: None,
     control: Control::Segmented(&|_, _| {
-        FileLayout::VARIANTS
-            .iter()
-            .map(|layout| Choice::new(*layout, layout.label()))
-            .collect()
+        let choice = |layout: FileLayout| Choice::new(Some(layout), layout.label());
+        vec![
+            choice(FileLayout::Flat).also(None),
+            choice(FileLayout::Tree),
+        ]
     }),
 };
 
 impl FileLayout {
     pub fn shown_in(scope: Scope, cx: &App) -> Self {
+        Self::picked_in(scope, cx).unwrap_or(Self::Flat)
+    }
+
+    /// `None` until one is picked, for a list that isn't flat until then.
+    pub fn picked_in(scope: Scope, cx: &App) -> Option<Self> {
         FILE_LAYOUT.get_in(scope, cx)
     }
 
@@ -37,13 +45,12 @@ impl FileLayout {
         let owner = cx
             .default_global::<Settings>()
             .owner(scope, FILE_LAYOUT.key);
-        FILE_LAYOUT.set_in(self, owner, cx);
+        FILE_LAYOUT.set_in(Some(self), owner, cx);
     }
 
-    /// The switch between the two, for the row over the list it changes.
-    pub fn switch(scope: Scope, cx: &App) -> SegmentedControl {
-        let shown = Self::shown_in(scope, cx);
-        let at = Self::VARIANTS.iter().position(|layout| *layout == shown);
+    /// The switch between the two, for the row over a list in this one.
+    pub fn switch(self, scope: Scope) -> SegmentedControl {
+        let at = Self::VARIANTS.iter().position(|layout| *layout == self);
         SegmentedControl::icons("file-layout", Self::VARIANTS.iter().map(|it| it.icon()), at)
             .tooltips(Self::VARIANTS.iter().map(|it| it.label()))
             .on_select(move |index, _, cx| Self::VARIANTS[index].show_in(scope, cx))

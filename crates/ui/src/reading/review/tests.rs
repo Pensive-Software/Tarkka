@@ -4,6 +4,7 @@ use model::{ForgeProblem, NewReview, Remark, Verdict, WriteProblem};
 use super::SENT_FOR;
 use crate::{
     reading::{
+        ReadingView,
         saving::tests::{Shown, saved},
         tests::settle,
     },
@@ -301,6 +302,24 @@ fn quitting_asks_about_a_summary_once(cx: &mut TestAppContext) {
         assert_eq!(pages[0].comments.len(), 1);
         page.close();
     }
+}
+
+/// Not even one that isn't saved, which only Tarkka has.
+#[gpui::test]
+fn copying_on_a_pull_request_discards_nothing(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.write_review("Nearly there.");
+    page.press("escape");
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.comment("Which berth?");
+    page.view().update_in(page.cx, ReadingView::toggle_comments);
+    settle(page.cx);
+    page.click("button:Copy 1 as prompt");
+    let copied = page.cx.read_from_clipboard().and_then(|it| it.text());
+    assert!(copied.unwrap().contains("Which berth?"));
+    let pages = page.pages_asked_about();
+    assert_eq!(pages[0].comments.len(), 1);
+    assert_eq!(pages[0].summary.as_ref().unwrap().text, "Nearly there.");
 }
 
 #[gpui::test]

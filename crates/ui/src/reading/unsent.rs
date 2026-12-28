@@ -5,10 +5,9 @@ use gpui::{App, Context};
 use model::{CommentedCode, CommentsOn, PendingId, UnsentComment, UnsentPage};
 
 use super::{
-    ReadingView, Subject,
+    ReadingView, Subject, all_unsent,
     comments::{Code, Comment, CommentId, your_thread},
     texts::{Moves, Texts},
-    uncopied,
 };
 
 /// What the page keeps its unsent comments under.
@@ -24,7 +23,7 @@ impl ReadingView {
     pub fn keeps_unsent(mut self, on: CommentsOn, cx: &mut Context<Self>) -> Self {
         let waiting = (self.projects).update(cx, |projects, _| projects.take_unsent(&on));
         self.keeping = Some(Keeping { on, waiting });
-        uncopied::opened(cx);
+        all_unsent::opened(cx);
         // Runs once the update that closed the page ends.
         cx.on_release(|this, cx| {
             if let Some(page) = this.unsent_page(cx) {
@@ -78,7 +77,6 @@ impl ReadingView {
             code: self.commented_code(Some(writing.target().file()), draft.code.as_ref()),
             thread: your_thread(draft.path, draft.place, draft.text),
             included: true,
-            copied: false,
             changes: was.and_then(|was| was.pending),
         })
     }
@@ -88,7 +86,6 @@ impl ReadingView {
             thread: comment.thread.clone(),
             code: self.commented_code(comment.file, comment.code.as_ref()),
             included: comment.included,
-            copied: comment.copied,
             changes: None,
         }
     }
@@ -102,18 +99,6 @@ impl ReadingView {
             old,
             new,
         })
-    }
-
-    /// Call it once every comment that isn't sent was copied. One still being written can change
-    /// yet, so it doesn't count as copied.
-    pub(super) fn all_copied(&mut self) {
-        for unsent in self.keeping.iter_mut().flat_map(|it| &mut it.waiting) {
-            unsent.copied = true;
-        }
-        let was = self.writing.as_mut().and_then(|writing| writing.was_mut());
-        for comment in self.comments.iter_mut().chain(was) {
-            comment.copied = true;
-        }
     }
 
     /// Call it once the files are on the page. What changed since can have moved a comment's
@@ -194,7 +179,6 @@ impl ReadingView {
         let moves = moves.map(|(code, file)| self.moves_since(code, file));
         let comments = &mut self.comments;
         let comment = comments.add_unsent(file, unsent.thread, unsent.included);
-        comment.copied = unsent.copied;
         comment.code = unsent.code.map(|code| Code {
             lines: code.lines,
             diff: code.diff,

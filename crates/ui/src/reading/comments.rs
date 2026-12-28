@@ -55,8 +55,6 @@ pub(super) struct Comment {
     pub status: Status,
     /// Whether it goes in what's sent or copied.
     pub included: bool,
-    /// Whether it was copied as it is now.
-    pub copied: bool,
     /// The code it was written on, for one that isn't sent.
     pub code: Option<Code>,
     /// What the pull request's review calls it, for one that isn't sent.
@@ -311,7 +309,6 @@ impl Comments {
         was.file = file;
         was.thread.place = place;
         was.code = code;
-        was.copied = false;
         if let Some(comment) = was.thread.comments.first_mut() {
             comment.text = text;
         }
@@ -359,7 +356,6 @@ impl Comments {
             thread,
             status,
             included,
-            copied: false,
             code: None,
             pending: None,
             saving: Saving::default(),

@@ -18,7 +18,7 @@ use super::{
 use components::SmoothScroll;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Copying {
+pub(super) enum Copying {
     Included,
     Open,
 }

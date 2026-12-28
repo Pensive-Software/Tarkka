@@ -4,13 +4,13 @@
 use std::fmt::{self, Display, Formatter};
 
 use components::{DialogComments, WarningDialog};
-use gpui::{App, Context, SharedString, Window};
+use gpui::{App, ClipboardItem, Context, SharedString, Window};
 use model::{CommentsOn, UnsentPage, short_sha};
 
 use super::Quitting;
 use crate::{
     popover::PopoverHost,
-    reading::{commented_place, copy_uncopied, uncopied},
+    reading::{all_unsent, commented_place, prompt_for},
     root::Tarkka,
     view_callback,
 };
@@ -22,7 +22,7 @@ impl Tarkka {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let asks = !uncopied(&self.projects, cx).is_empty();
+        let asks = !all_unsent(&self.projects, cx).is_empty();
         if asks {
             self.ask_before_quitting(Quitting::Comments, window, cx);
         }
@@ -31,15 +31,15 @@ impl Tarkka {
 
     /// The window stays open, since on some systems what's on the clipboard goes with the app.
     fn copy_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let unsent = Unsent::on(&uncopied(&self.projects, cx));
-        copy_uncopied(&self.projects, cx);
+        let pages = all_unsent(&self.projects, cx);
+        cx.write_to_clipboard(ClipboardItem::new_string(prompt_for(&pages)));
         PopoverHost::<Quitting>::close_popover(self, window, cx);
-        self.ask_before_quitting(Quitting::Copied(unsent), window, cx);
+        self.ask_before_quitting(Quitting::Copied(Unsent::on(&pages)), window, cx);
     }
 
     /// `None` when there are none to ask about.
     pub(super) fn comments_dialog(&self, cx: &mut Context<Self>) -> Option<WarningDialog> {
-        let pages = uncopied(&self.projects, cx);
+        let pages = all_unsent(&self.projects, cx);
         let unsent = Unsent::on(&pages);
         let (them, copy) = match unsent.count() {
             0 => return None,

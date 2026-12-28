@@ -180,7 +180,7 @@ fn kept(window: &mut Window) -> String {
 /// The one unsent comment of the page that shows, as it's copied.
 fn copied(window: &mut Window) -> String {
     window.click("button:Comments 1");
-    window.click("button:Copy 1 as prompt");
+    window.click("button:Copy and discard 1");
     window.clipboard().unwrap()
 }
 

@@ -254,6 +254,22 @@ fn a_pull_request_opens_in_place_of_the_list_which_comes_back_as_it_was(cx: &mut
 }
 
 #[gpui::test]
+fn a_pull_request_lists_its_files_as_a_tree_until_a_layout_is_picked(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("rail:Changes");
+    assert!(window.shows("selected:Flat"));
+    window.click("rail:Pull requests");
+    window.click("pull:913");
+    assert!(window.shows("selected:Tree"));
+
+    window.click("segment:Flat");
+    assert!(window.shows("selected:Flat"));
+    window.press(Key::Dismiss);
+    window.click("pull:884");
+    assert!(window.shows("selected:Flat"));
+}
+
+#[gpui::test]
 fn an_open_pull_request_waits_behind_another_panel(cx: &mut TestAppContext) {
     let (mut window, _) = listing(cx);
     window.click("pull:913");

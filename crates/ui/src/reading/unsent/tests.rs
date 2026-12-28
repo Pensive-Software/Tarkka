@@ -151,7 +151,6 @@ fn left_on(
         thread,
         code: Some(code),
         included: true,
-        copied: false,
         changes: None,
     };
     shown.on_forge.update(cx, |pull, cx| {

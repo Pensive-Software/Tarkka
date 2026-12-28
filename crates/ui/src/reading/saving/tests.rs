@@ -12,7 +12,7 @@ use model::{
 
 use super::*;
 use crate::{
-    reading::{lines::PageRow, moving::GLIDE, picking::Pick, tests::settle, uncopied},
+    reading::{all_unsent, lines::PageRow, moving::GLIDE, picking::Pick, tests::settle},
     sign_in::SignIn,
     test_support::{click, init, px, run_frames, secondary},
 };
@@ -222,7 +222,7 @@ impl<'a> Shown<'a> {
     /// What quitting would ask about.
     pub fn pages_asked_about(&mut self) -> Vec<UnsentPage> {
         let projects = self.projects.clone();
-        self.cx.update(|_, cx| uncopied(&projects, cx))
+        self.cx.update(|_, cx| all_unsent(&projects, cx))
     }
 
     /// How many comments quitting would ask about.
@@ -689,10 +689,12 @@ fn a_half_written_comment_whose_line_was_replaced_stays_here(cx: &mut TestAppCon
     page.cx.simulate_input("Which be");
     page.close();
     page.projects.update(page.cx, |projects, _| {
-        let code = &mut projects.kept_unsent_mut()[0].comments[0].code;
-        let code = code.as_mut().unwrap();
+        let mut kept = projects.kept_unsent()[0].clone();
+        projects.take_unsent(&kept.on);
+        let code = kept.comments[0].code.as_mut().unwrap();
         code.new = "another file\n".into();
         code.diff = "+as it was".into();
+        projects.keep_unsent(kept);
     });
     page.open();
     let why = "The code it's on changed, so GitHub can't take it";

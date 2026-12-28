@@ -119,12 +119,12 @@ impl ReadingView {
     }
 
     pub(super) fn delete_comment(&mut self, id: CommentId, cx: &mut Context<Self>) {
-        let Some(comment) = self.comments.remove(id).map(Box::new) else {
+        let Some(comment) = self.take_off(&[id]).pop() else {
             return;
         };
         let pending = comment.pending;
         match comment.target() {
-            Some(target) => self.offer_back(What::Comment(comment), target, cx),
+            Some(target) => self.offer_back(What::Deleted(vec![comment]), target, cx),
             None => {
                 let path = &comment.thread.path;
                 let name = path.file_name().unwrap_or(path.as_os_str());
@@ -133,13 +133,12 @@ impl ReadingView {
                     false => "On old code in",
                 };
                 let place = format!("{on} {}", name.to_string_lossy());
-                self.offer_back_from(What::Comment(comment), place, cx);
+                self.offer_back_noting(What::Deleted(vec![comment]), place, cx);
             }
         }
         if let (Some(reader), Some(pending)) = (&self.reader, pending) {
             (reader.forge).update(cx, |forge, cx| forge.delete(pending, cx));
         }
-        self.lay_out();
         cx.notify();
     }
 

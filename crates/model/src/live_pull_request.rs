@@ -210,24 +210,16 @@ impl LivePullRequest {
         cx.notify();
     }
 
-    /// Notes which comments are ticked and which were copied, in that order.
+    /// Notes which comments are ticked.
     pub fn mark(
         &mut self,
-        marks: impl IntoIterator<Item = (PendingId, bool, bool)>,
+        marks: impl IntoIterator<Item = (PendingId, bool)>,
         cx: &mut Context<Self>,
     ) {
-        for (id, included, copied) in marks {
+        for (id, included) in marks {
             if let Some(comment) = self.find(id) {
                 comment.unsent.included = included;
-                comment.unsent.copied = copied;
             }
-        }
-        cx.notify();
-    }
-
-    pub fn mark_all_copied(&mut self, cx: &mut Context<Self>) {
-        for comment in &mut self.pending {
-            comment.unsent.copied = true;
         }
         cx.notify();
     }
@@ -446,7 +438,6 @@ impl LivePullRequest {
                 thread,
                 code: None,
                 included: true,
-                copied: false,
                 changes: None,
             };
             self.add(unsent, full.pull.head_commit.clone(), Some(there));
