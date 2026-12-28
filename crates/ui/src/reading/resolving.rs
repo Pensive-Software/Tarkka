@@ -1,13 +1,12 @@
-//! Resolving the threads on a pull request and reopening them, from the page or the list, and
-//! wording why the forge didn't take that.
+//! Resolving the threads on a pull request and reopening them, from the page or the list.
 
-use gpui::{Context, SharedString, Window};
+use gpui::{Context, Window};
 use model::WriteProblem;
 
 use super::{
     ReadingView, ToggleResolved,
     comments::{Comment, CommentId, Status},
-    saving::{Failed, Saving, refusal},
+    saving::{Failed, Saving, why_not},
 };
 
 impl Comment {
@@ -69,7 +68,12 @@ impl ReadingView {
                 Some(error) => {
                     // Closed, it only shows that something is wrong.
                     comment.state.set_open(true);
-                    let why = why_not(error, comment.thread.resolved, forge.repository());
+                    let done = match comment.thread.resolved {
+                        true => "reopened",
+                        false => "resolved",
+                    };
+                    let unsure = error.downcast_ref() == Some(&WriteProblem::Unanswered);
+                    let why = why_not(error, done, unsure, forge.repository());
                     Saving::Failed(Failed::told(why))
                 }
                 None => Saving::Saved,
@@ -81,26 +85,6 @@ impl ReadingView {
             cx.notify();
         }
     }
-}
-
-/// `resolved` is what the thread still is.
-fn why_not(
-    error: &anyhow::Error,
-    resolved: bool,
-    repository: &model::ForgeRepository,
-) -> SharedString {
-    let done = if resolved { "reopened" } else { "resolved" };
-    let is_it = match error.downcast_ref() {
-        Some(WriteProblem::Gone) => return "GitHub no longer has this comment".into(),
-        Some(WriteProblem::Unanswered) => "may not be",
-        _ => "isn't",
-    };
-    match refusal(error, repository) {
-        Some((why, None)) => format!("{why}, so this {is_it} {done}"),
-        Some((why, Some(advice))) => format!("{why}, so this {is_it} {done}. {advice}"),
-        None => format!("GitHub didn't take this: {error:#}"),
-    }
-    .into()
 }
 
 #[cfg(test)]

@@ -140,7 +140,13 @@ impl Comment {
                 Status::Unsent => YOU.into(),
                 Status::OnForge => comment.author.clone(),
             };
-            self.state.said(index, author, written)
+            let said = self.state.said(index, author, written);
+            match &comment.on_forge {
+                Some(known) if known.pending && self.status == Status::OnForge => {
+                    said.age("Not sent")
+                }
+                _ => said,
+            }
         })
     }
 

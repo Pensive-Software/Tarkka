@@ -8,14 +8,13 @@ use crate::{
     Button, ButtonRow, ButtonStyle, Callback, DiffRow, Icon, IconName, callback,
     comment_card::{RIGHT, WIDEST, width_inside},
     height_at,
+    text_area::text_area,
 };
 
 const ABOVE: Dp = dp(4.);
 const BELOW: Dp = dp(8.);
 const PADDING: Dp = dp(10.);
 const BETWEEN: Dp = dp(8.);
-/// Around the text in its field.
-const FIELD: Dp = dp(7.);
 
 #[derive(IntoElement)]
 pub struct CommentBox {
@@ -208,18 +207,8 @@ impl RenderOnce for CommentBox {
                     .occlude()
                     .child(head)
                     .child(
-                        div()
-                            .debug_selector(|| "comment-field".into())
-                            .px_2()
-                            .py(FIELD)
-                            .rounded(density.radius_md)
-                            .border_1()
-                            .border_color(match self.focused {
-                                true => colors.border_focus,
-                                false => colors.border,
-                            })
-                            .text_color(colors.text_strong)
-                            .child(self.input),
+                        text_area(self.input, self.focused, cx)
+                            .debug_selector(|| "comment-field".into()),
                     )
                     .child(
                         ButtonRow::new(

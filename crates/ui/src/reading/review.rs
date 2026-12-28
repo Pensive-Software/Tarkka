@@ -156,7 +156,7 @@ impl ReadingView {
         let button = if self.reviewing.sent.is_some() {
             button("Review sent", "Sent").outcome(Tone::Success)
         } else if self.reviewing.is_open() || (!review.sending && review.failed.is_none()) {
-            let label = match forge.pending().count() {
+            let label = match forge.waiting() {
                 0 => "Review".into(),
                 count => format!("Review {count}"),
             };
@@ -189,12 +189,19 @@ impl ReadingView {
         let mark = review_mark::mark(review.written.verdict);
         let pushed = pull.head_commit != reader.commits.head;
         let failed = review.failed.as_ref();
+        let comments = forge.pending().count();
+        // The list has replies under the threads they're in.
+        let listed = match comments {
+            0 => Status::OnForge,
+            _ => Status::Unsent,
+        };
         let form = ReviewForm::new("review-form", pull.number, mark, summary, room)
             .own(forge.takes_only_comments())
             .needs_words(forge.review_needs_words())
             .focused(focused)
             .sending(review.sending)
-            .comments(forge.pending().count(), forge.failed_comments())
+            .comments(comments, forge.failed_comments())
+            .replies(forge.waiting() - comments)
             .editing(self.is_editing())
             .pushed(pushed.then_some("There are commits"))
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))
@@ -212,8 +219,8 @@ impl ReadingView {
                     this.change_review(|review| review.verdict = verdict, cx);
                 }
             }))
-            .on_show_comments(view_callback(cx, |this: &mut Self, _, cx| {
-                this.open_comments(Status::Unsent, cx)
+            .on_show_comments(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.open_comments(listed, cx)
             }))
             .on_save(view_callback(cx, |this: &mut Self, _, cx| {
                 if let Some(reader) = &this.reader {

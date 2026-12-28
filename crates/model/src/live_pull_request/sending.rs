@@ -6,7 +6,7 @@ use std::{collections::HashSet, mem};
 use anyhow::{Error, Result};
 use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
 
-use super::{LivePullRequest, pending::There};
+use super::LivePullRequest;
 use crate::{ForgeBackend, ForgeId, NewReview, PullRequest, UnsentSummary, Verdict, WriteProblem};
 
 /// The review that's being written, which stays until it's sent or Tarkka quits.
@@ -46,6 +46,7 @@ struct Attempt {
     review: NewReview,
     /// What had been said on the forge before.
     remarks: HashSet<ForgeId>,
+    /// The comments and replies that go with it.
     comments: HashSet<ForgeId>,
 }
 
@@ -54,9 +55,10 @@ impl Attempt {
         let NewReview { verdict, text } = &self.review;
         // Nothing but its comments shows that one was sent.
         if *verdict == Verdict::Commented && text.is_empty() {
-            let sent = full.threads.iter().filter_map(There::of);
-            let mut sent = sent.filter(|there| !there.pending);
-            return sent.any(|there| self.comments.contains(&there.id));
+            let comments = full.threads.iter().flat_map(|thread| &thread.comments);
+            let sent = comments.filter_map(|comment| comment.on_forge.as_ref());
+            let mut sent = sent.filter(|on_forge| !on_forge.pending);
+            return sent.any(|on_forge| self.comments.contains(&on_forge.id));
         }
         full.remarks.iter().any(|remark| {
             let is_new = !self.remarks.contains(&remark.id) && full.me == remark.author;
@@ -92,13 +94,15 @@ impl LivePullRequest {
         self.is_nothing(&self.review.outgoing())
     }
 
-    /// How many comments couldn't be saved or deleted, which the review would go out without.
+    /// How many comments and replies couldn't be saved or deleted, which the review would go out
+    /// without.
     pub fn failed_comments(&self) -> usize {
-        self.pending().filter(|it| it.failed.is_some()).count()
+        let comments = self.pending().filter(|it| it.failed.is_some());
+        comments.count() + self.failed_replies().count()
     }
 
     fn is_nothing(&self, review: &NewReview) -> bool {
-        let empty = review.text.is_empty() && self.pending().next().is_none();
+        let empty = review.text.is_empty() && self.waiting() == 0;
         empty && !(self.backend).known(|forge| forge.takes_empty(review.verdict))
     }
 
@@ -106,7 +110,7 @@ impl LivePullRequest {
         self.failed_comments() == 0 && !self.is_nothing(review)
     }
 
-    /// Tries again to save or delete each comment that couldn't be.
+    /// Tries again to save or delete each comment and reply that couldn't be.
     pub fn try_failed_again(&mut self, cx: &mut Context<Self>) {
         let failed = self.pending.iter_mut().filter_map(|comment| {
             comment.deleted = comment.failed.as_ref()?.deleting;
@@ -115,6 +119,7 @@ impl LivePullRequest {
         for id in failed.collect::<Vec<_>>() {
             self.try_again(id, cx);
         }
+        self.try_failed_replies_again(cx);
     }
 
     /// Sends the review with every comment, once those are saved. `commit` is the newest one the
@@ -179,11 +184,14 @@ impl LivePullRequest {
             match read {
                 Ok(full) => this.take(full, cx),
                 // They went out with it, and come back as threads with the next read.
-                Err(_) if !unsure => this.pending.retain_mut(|comment| {
-                    let went = comment.is_saved() || comment.deleted;
-                    comment.there = None;
-                    !went
-                }),
+                Err(_) if !unsure => {
+                    this.replies_went();
+                    this.pending.retain_mut(|comment| {
+                        let went = comment.is_saved() || comment.deleted;
+                        comment.there = None;
+                        !went
+                    });
+                }
                 Err(_) => {}
             }
             match this.review.maybe.take_if(|_| !unsure) {
@@ -209,7 +217,10 @@ impl LivePullRequest {
                 .flat_map(|full| &full.remarks)
                 .map(|remark| remark.id.clone())
                 .collect(),
-            comments: there.map(|there| there.id.clone()).collect(),
+            comments: (there.map(|there| &there.id))
+                .chain(self.waiting_replies().map(|reply| &reply.id))
+                .cloned()
+                .collect(),
         };
         let pull = self.known.pull().id.clone();
         let send =

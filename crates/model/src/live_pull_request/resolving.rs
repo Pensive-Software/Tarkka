@@ -1,12 +1,10 @@
 //! Resolving the threads of a pull request and reopening them, which shows before the forge
 //! answers.
 
-use std::rc::Rc;
-
 use anyhow::Error;
 use gpui::{Context, Task};
 
-use super::{KnownPullRequest, LivePullRequest};
+use super::{LivePullRequest, thread_of};
 use crate::{ForgeId, PullRequest};
 
 /// A thread that the forge doesn't have as the person wants it yet.
@@ -63,9 +61,7 @@ impl LivePullRequest {
     /// Has `full` show the threads as the person wants them, while the forge is still told.
     pub(super) fn keep_resolving(&mut self, full: &mut PullRequest) {
         self.resolving.retain(|it| {
-            let thread = (full.threads.iter_mut())
-                .find(|thread| (thread.on_forge.as_ref()).is_some_and(|on| on.id == it.thread));
-            let Some(thread) = thread else {
+            let Some(thread) = thread_of(full, &it.thread) else {
                 return false;
             };
             if it.failed.is_some() {
@@ -131,13 +127,7 @@ impl LivePullRequest {
     }
 
     fn show_resolved(&mut self, thread: &ForgeId, resolved: bool) {
-        let KnownPullRequest::Read(full) = &mut self.known else {
-            return;
-        };
-        let threads = Rc::make_mut(full).threads.iter_mut();
-        let mut on_forge =
-            threads.filter(|it| it.on_forge.as_ref().is_some_and(|on| on.id == *thread));
-        if let Some(thread) = on_forge.next() {
+        if let Some(thread) = self.known_thread(thread) {
             thread.resolved = resolved;
         }
     }

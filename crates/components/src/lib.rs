@@ -85,6 +85,7 @@ mod tag;
 mod terminal_button;
 #[cfg(test)]
 mod test_support;
+mod text_area;
 #[cfg(feature = "mocks")]
 mod theme_gallery;
 mod thread;

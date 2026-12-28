@@ -76,8 +76,8 @@ pub use language_server::{
     ServerProvider, SessionFile, Stamped, Started, Starting,
 };
 pub use live_pull_request::{
-    DraftReview, KnownPullRequest, LivePullRequest, NotSaved, PendingComment, PendingId,
-    ReviewSent, SAVE_AGAIN_AFTER,
+    ArrivedBefore, DraftReply, DraftReview, KnownPullRequest, LivePullRequest, NotSaved,
+    PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
 pub use notice::{Detail, Fix, FixStep, FixtureGap, Notice, Origin, Severity};

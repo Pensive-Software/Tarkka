@@ -241,6 +241,25 @@ pub(super) fn refusal(
     })
 }
 
+/// Why something about a thread isn't `done`, such as "resolved", or may not be when that's `unsure`.
+pub(super) fn why_not(
+    error: &Error,
+    done: &str,
+    unsure: bool,
+    repository: &ForgeRepository,
+) -> SharedString {
+    if let Some(WriteProblem::Gone) = error.downcast_ref() {
+        return "GitHub no longer has this comment".into();
+    }
+    let is_it = if unsure { "may not be" } else { "isn't" };
+    match refusal(error, repository) {
+        Some((why, None)) => format!("{why}, so this {is_it} {done}"),
+        Some((why, Some(advice))) => format!("{why}, so this {is_it} {done}. {advice}"),
+        None => format!("GitHub didn't take this: {error:#}"),
+    }
+    .into()
+}
+
 impl Comment {
     /// Takes how saving it goes. Returns whether that has just started.
     fn note(&mut self, pending: &PendingComment, review: &LivePullRequest) -> bool {

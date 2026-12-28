@@ -25,7 +25,15 @@ impl<'a> Asked<'a> {
         };
         Self {
             path: unsent.thread.path.to_string_lossy().into_owned(),
-            lines: code.and_then(|code| line_numbers(code.lines.iter().copied())),
+            lines: match (code, &unsent.thread.place) {
+                (Some(code), _) => line_numbers(code.lines.iter().copied()),
+                // A reply has no code of its own.
+                (None, ReviewPlace::Lines { first, last }) => {
+                    let first = (first != last).then_some(*first);
+                    line_numbers(first.into_iter().chain([*last]))
+                }
+                _ => None,
+            },
             place: &unsent.thread.place,
             diff,
             comments: &unsent.thread.comments,

@@ -31,6 +31,13 @@ impl LivePullRequest {
         }
     }
 
+    /// As when the forge answers with `error` to the reply that was sent last.
+    pub fn refuse_reply(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+        if let Some(thread) = self.replies.last().map(|reply| reply.thread.clone()) {
+            self.reply_ended(&thread, Some(error), cx);
+        }
+    }
+
     /// As when the forge answers with `error` to sending the review.
     pub fn refuse_review(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         self.review.failed = Some(error);

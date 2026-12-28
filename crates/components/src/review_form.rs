@@ -13,6 +13,7 @@ use crate::{
     Button, ButtonRow, ButtonStyle, Callback, Icon, IconName, ReviewMark, SegmentedControl,
     callback, child_id,
     fade_text::{Edge, paint_fade},
+    text_area::text_area,
 };
 
 const WIDTH: Dp = dp(440.);
@@ -62,6 +63,7 @@ pub struct ReviewForm {
     focused: bool,
     sending: bool,
     comments: usize,
+    replies: usize,
     unsaved: usize,
     editing: bool,
     pushed: Option<SharedString>,
@@ -100,6 +102,7 @@ impl ReviewForm {
             focused: false,
             sending: false,
             comments: 0,
+            replies: 0,
             unsaved: 0,
             editing: false,
             pushed: None,
@@ -146,6 +149,12 @@ impl ReviewForm {
     pub fn comments(mut self, count: usize, unsaved: usize) -> Self {
         self.comments = count;
         self.unsaved = unsaved;
+        self
+    }
+
+    /// How many replies go with it.
+    pub fn replies(mut self, count: usize) -> Self {
+        self.replies = count;
         self
     }
 
@@ -239,14 +248,27 @@ impl ReviewForm {
     fn lines(&self) -> Vec<Line> {
         let muted: ColorRole = |colors| colors.text_muted;
         let failed: ColorRole = |colors| colors.diff_removed;
-        let comments = match self.comments {
-            0 if self.needs_words => "Write a summary, or comment on a line first".into(),
-            0 => "No comments to send with it".into(),
-            1 => "1 comment goes with it".into(),
-            count => format!("{count} comments go with it"),
+        let counted = |count: usize, one: &str, many: &str| match count {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            _ => Some(format!("{count} {many}")),
         };
-        let comments = Line::new(IconName::MessageSquare, muted, comments);
-        let comments = match self.comments {
+        let comments = counted(self.comments, "comment", "comments");
+        let replies = counted(self.replies, "reply", "replies");
+        let goes = match self.comments + self.replies {
+            1 => "goes",
+            _ => "go",
+        };
+        let with_it = match (comments, replies) {
+            (None, None) if self.needs_words => {
+                "Write a summary, or comment on a line first".into()
+            }
+            (None, None) => "No comments to send with it".into(),
+            (Some(comments), Some(replies)) => format!("{comments} and {replies} {goes} with it"),
+            (Some(some), None) | (None, Some(some)) => format!("{some} {goes} with it"),
+        };
+        let comments = Line::new(IconName::MessageSquare, muted, with_it);
+        let comments = match self.comments + self.replies {
             0 => comments,
             _ => comments.button("Show", &self.on_show_comments),
         };
@@ -374,19 +396,9 @@ impl RenderOnce for ReviewForm {
                     "GitHub doesn't let you approve or ask for changes on your own pull request.",
                 )
         });
-        let summary = div()
+        let summary = text_area(self.summary, self.focused, cx)
             .debug_selector(|| "review-summary".into())
-            .flex_none()
-            .px_2()
-            .py(dp(7.))
-            .rounded(density.radius_md)
-            .border_1()
-            .border_color(match self.focused {
-                true => colors.border_focus,
-                false => colors.border,
-            })
-            .text_color(colors.text_strong)
-            .child(self.summary);
+            .flex_none();
         let background = colors.surface_app;
         let fade = canvas(|_, _, _| {}, {
             let scroll = scroll.clone();

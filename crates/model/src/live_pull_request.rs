@@ -9,6 +9,7 @@ use gpui::{App, Context, Task};
 
 pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
+    replying::{ArrivedBefore, DraftReply},
     sending::{DraftReview, ReviewSent},
 };
 use self::{
@@ -16,11 +17,13 @@ use self::{
     resolving::Resolving,
 };
 use crate::{
-    Backend, CommentsOn, Failure, ForgeBackend, ForgeProblem, ForgeRepository, NewComment,
-    PullRequest, PullRequestSummary, UnsentComment, UnsentPage, WriteProblem, clock, queue::Queue,
+    Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,
+    PullRequest, PullRequestSummary, ReviewThread, UnsentComment, UnsentPage, WriteProblem, clock,
+    queue::Queue,
 };
 
 mod pending;
+mod replying;
 mod resolving;
 mod sending;
 
@@ -65,6 +68,8 @@ pub struct LivePullRequest {
     next: usize,
     review: DraftReview,
     resolving: Vec<Resolving>,
+    /// At most one for each thread.
+    replies: Vec<DraftReply>,
 }
 
 enum Answer {
@@ -89,6 +94,7 @@ impl LivePullRequest {
             next: 0,
             review: DraftReview::default(),
             resolving: Vec::new(),
+            replies: Vec::new(),
         }
     }
 
@@ -120,6 +126,11 @@ impl LivePullRequest {
         self.pending.iter().filter(|comment| !comment.deleted)
     }
 
+    /// How many comments and replies wait for the person's review.
+    pub fn waiting(&self) -> usize {
+        self.pending().count() + self.waiting_replies().count()
+    }
+
     pub fn comments_on(&self) -> CommentsOn {
         CommentsOn::PullRequest {
             repository: self.repository.clone(),
@@ -131,11 +142,16 @@ impl LivePullRequest {
     pub fn unsaved(&self, being_changed: Vec<PendingId>) -> UnsentPage {
         let unsaved = self.pending().filter(|comment| !comment.is_saved());
         let unsaved = unsaved.filter(|comment| !being_changed.contains(&comment.id));
+        let me = self.known.full().map(|full| &*full.me).unwrap_or_default();
+        let replies = self.replies.iter().filter_map(|reply| reply.unsent(me));
         UnsentPage {
             on: self.comments_on(),
             title: self.known.pull().title.to_string(),
             summary: self.review.unsent(),
-            comments: unsaved.map(|comment| comment.unsent.clone()).collect(),
+            comments: unsaved
+                .map(|comment| comment.unsent.clone())
+                .chain(replies)
+                .collect(),
         }
     }
 
@@ -222,6 +238,13 @@ impl LivePullRequest {
             }
         }
         cx.notify();
+    }
+
+    fn known_thread(&mut self, id: &ForgeId) -> Option<&mut ReviewThread> {
+        match &mut self.known {
+            KnownPullRequest::Read(full) => thread_of(Rc::make_mut(full), id),
+            KnownPullRequest::Listed(_) => None,
+        }
     }
 
     fn find(&mut self, id: PendingId) -> Option<&mut PendingComment> {
@@ -407,6 +430,7 @@ impl LivePullRequest {
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
         full.threads = threads;
         self.keep_resolving(&mut full);
+        self.keep_replies(&mut full);
         let read = pending.into_iter();
         let mut read: Vec<_> = read
             .filter_map(|thread| Some((There::of(&thread)?, thread)))
@@ -465,6 +489,11 @@ impl LivePullRequest {
     ) -> Task<Result<T>> {
         self.backend.call(Failure::quiet(failure), work, cx)
     }
+}
+
+fn thread_of<'a>(full: &'a mut PullRequest, id: &ForgeId) -> Option<&'a mut ReviewThread> {
+    let mut threads = full.threads.iter_mut();
+    threads.find(|thread| (thread.on_forge.as_ref()).is_some_and(|on_forge| on_forge.id == *id))
 }
 
 /// `None` when trying again by itself wouldn't help.

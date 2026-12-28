@@ -1,5 +1,7 @@
 use gpui::TestAppContext;
-use model::{ForgeProblem, NewReview, Remark, Verdict, WriteProblem};
+use model::{
+    ForgeId, ForgeProblem, NewReview, PullRequest, Remark, ReviewComment, Verdict, WriteProblem,
+};
 
 use super::SENT_FOR;
 use crate::{
@@ -82,6 +84,27 @@ fn a_review_goes_out_with_its_comments(cx: &mut TestAppContext) {
     page.cx.executor().advance_clock(SENT_FOR);
     settle(page.cx);
     assert!(page.cx.debug_bounds("button:Review").is_some());
+}
+
+#[gpui::test]
+fn a_reply_left_waiting_on_the_forge_goes_with_it(cx: &mut TestAppContext) {
+    const REPLY: &str = "Then it's covered.";
+    let waits = |full: &mut PullRequest| {
+        let said = &mut full.threads[0].comments;
+        let mut reply = ReviewComment::local(full.me.to_string(), REPLY);
+        let mut on_forge = said[0].on_forge.clone().unwrap();
+        (on_forge.id, on_forge.pending) = (ForgeId("reply".into()), true);
+        reply.on_forge = Some(on_forge);
+        said.push(reply);
+    };
+    let mut page = Shown::with(waits, cx);
+    page.click("button:Review 1");
+    page.press(&secondary("enter"));
+    assert!(!page.form_is_open());
+    let threads = page.read_there().threads.into_iter();
+    let mut said = threads.flat_map(|thread| thread.comments);
+    let reply = said.find(|comment| comment.text == REPLY).unwrap();
+    assert!(!reply.on_forge.unwrap().pending);
 }
 
 #[gpui::test]

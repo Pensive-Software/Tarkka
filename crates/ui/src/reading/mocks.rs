@@ -9,7 +9,7 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    CheckState, CommentsOn, DiffLine, ForgeCli, ForgeProblem, LivePullRequest, Projects,
+    CheckState, CommentsOn, DiffLine, ForgeCli, ForgeId, ForgeProblem, LivePullRequest, Projects,
     PullRequest, ReviewThread, TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
@@ -400,6 +400,8 @@ fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<R
     }
 }
 
+const REPLY: &str = "Naming the order would do, thanks.";
+
 /// Writes one a few lines past the last change in its file.
 fn far_comment(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
     const FILE: usize = 2;
@@ -617,6 +619,18 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 refuse_resolving(ForgeProblem::Offline.into(), view, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "reply_not_sent_yet", |window, cx| {
+            let waits = |full: &mut PullRequest| {
+                let mut said = full.threads[0].comments[1].clone();
+                (said.author, said.text) = (full.me.to_string(), REPLY.into());
+                if let Some(on_forge) = &mut said.on_forge {
+                    on_forge.id = ForgeId("reply".into());
+                    on_forge.pending = true;
+                }
+                full.threads[0].comments.push(said);
+            };
+            from_git(FakeGit::default(), waits, open_thread, window, cx)
         }),
         mock_window::mock("reading", "thread_listed", |window, cx| {
             let then: Then = |view, window, cx| {
