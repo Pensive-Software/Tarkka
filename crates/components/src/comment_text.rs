@@ -65,7 +65,8 @@ impl Said {
         }
     }
 
-    /// Adds a button to change what was said. It's always in view, like the next two.
+    /// Adds a button to change this comment. The buttons of a thread only show while the pointer is
+    /// over the thread, but the buttons of a comment always show.
     pub fn on_edit(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offer("Edit", IconName::Pencil, handler)
     }
@@ -74,7 +75,7 @@ impl Said {
         self.offer("Delete", IconName::Trash2, handler)
     }
 
-    /// Adds a button for when it couldn't be saved or deleted.
+    /// Adds a button to try again, for a comment that couldn't be saved or deleted.
     pub fn on_retry(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offer("Try again", IconName::RefreshCw, handler)
     }

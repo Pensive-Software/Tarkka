@@ -2,7 +2,7 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::{
-    ForgeBackend as _, ForgeProblem, WriteProblem,
+    ForgeBackend as _, ForgeProblem, NewReview, WriteProblem,
     live_pull_request::replying::tests::{REPLY, Replying, Saved},
 };
 
@@ -285,5 +285,28 @@ fn quitting_asks_once_about_a_change_that_couldnt_be_saved(cx: &mut TestAppConte
         let unsaved = page.update(|pull, _, _| pull.unsaved(Vec::new()).comments);
         let texts = unsaved.iter().map(|it| &*it.thread.comments[0].text);
         assert_eq!(texts.collect::<Vec<_>>(), [text]);
+    }
+}
+
+#[gpui::test]
+fn a_reply_that_went_out_from_githubs_site_isnt_saved_again(cx: &mut TestAppContext) {
+    // GitHub's answer got lost for a new reply, or for a change to one.
+    for changed in [false, true] {
+        let mut page = with_waiting_reply(cx);
+        let text = if changed { CHANGED } else { "And thanks." };
+        if changed {
+            page.edit();
+        }
+        page.write(text);
+        page.lose_answers();
+        page.send();
+        page.reconnect();
+        let pull = page.update(|pull, _, _| pull.known().pull().clone());
+        let review = NewReview::default();
+        (page.forge.send_review(&pull.id, &pull.head_commit, &review)).unwrap();
+        page.try_again();
+        assert_eq!(page.times_shown(text), 1);
+        assert_eq!(page.on_github(text), [Saved::InTheThread]);
+        assert_eq!(page.update(|pull, _, _| pull.waiting()), 0);
     }
 }

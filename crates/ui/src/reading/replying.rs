@@ -177,7 +177,8 @@ impl ReadingView {
             let thread = comment.thread.on_forge.as_ref();
             let waiting: Option<&bool> = thread.and_then(|thread| waiting.get(&thread.id));
             if waiting.is_some() {
-                // The reason a reply couldn't be saved comes and goes.
+                // When GitHub can't save a reply, its thread shows the reason, and the card gets
+                // taller. The card has to be measured again then, and when the reason goes away.
                 comment.state.rewritten();
             }
             let saving = comment.is_sending_reply() || waiting == Some(&true);

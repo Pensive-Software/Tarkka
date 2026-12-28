@@ -355,6 +355,7 @@ impl Line {
             .color((self.color)(&cx.theme().colors));
         let text = cx.density().small;
         div()
+            .debug_selector(|| format!("review-line:{}", self.text))
             .flex()
             .gap_2()
             .typeset(text)

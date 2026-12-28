@@ -2,7 +2,7 @@
 //! whether a page shows it or not.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     mem,
     rc::Rc,
     time::{Duration, SystemTime},
@@ -513,6 +513,12 @@ impl LivePullRequest {
         let mut read: Vec<_> = read.chain(waiting_replies_in(&full)).collect();
         let known = self.pending.iter().filter_map(|it| it.there.as_ref());
         let known: HashSet<_> = known.map(|there| there.id.clone()).collect();
+        // The person changes a comment and GitHub saves the change, but its answer gets lost. If they
+        // then send the review from GitHub's site, the changed comment is out, and saving it again
+        // would post it twice.
+        let sent = full.threads.iter().flat_map(|thread| &thread.comments);
+        let sent = sent.filter_map(|it| Some((&it.on_forge.as_ref()?.id, it.text.trim())));
+        let sent: HashMap<_, _> = sent.collect();
         let head = &full.pull.head_commit;
         self.pending.retain_mut(|comment| {
             let was_saved = comment.is_saved();
@@ -528,12 +534,14 @@ impl LivePullRequest {
                     }
                 });
             let Some((there, unsent)) = at.map(|at| read.remove(at)) else {
-                comment.there = None;
-                return !(was_saved || comment.deleted);
+                let sent = comment.there.take().and_then(|there| sent.get(&there.id));
+                let is_sent = sent.is_some_and(|text| *text == comment.here().text);
+                return !(was_saved || comment.deleted || is_sent);
             };
             let is_reply = unsent.answers.is_some();
             let differs = there.said != comment.here() || comment.commit != *head;
-            // GitHub puts a reply that was saved again after the others.
+            // Undoing the deletion of a reply makes GitHub save it anew, after the others in its
+            // thread. Taking GitHub's version of each reply puts it in that place here too.
             if was_saved && (differs || is_reply) {
                 comment.unsent.thread = unsent.thread;
                 comment.unsent.code = None;

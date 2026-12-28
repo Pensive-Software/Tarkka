@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div,
     prelude::*,
 };
-use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
+use model::{DraftReview, ForgeRepository, NewReview, PendingComment, ReviewSent, Verdict};
 use theme::{Dp, dp};
 
 use super::{
@@ -208,7 +208,8 @@ impl ReadingView {
         let pushed = new.map(|new| (who_pushed(&new), show_label(&new)));
         let failed = review.failed.as_ref();
         let comments = forge.pending().count();
-        let failed_replies = forge.failed_review_replies().count();
+        let is_unsaved = |comment: &&PendingComment| comment.failed.is_some();
+        let unsaved_comments = forge.pending().filter(is_unsaved).count();
         // "Show" opens a part of the comments list. A reply is listed with the thread it answers, not
         // with the unsent comments, so a review that has only replies opens the threads.
         let part = match comments {
@@ -220,8 +221,11 @@ impl ReadingView {
             .needs_words(forge.review_needs_words())
             .focused(focused)
             .sending(review.sending)
-            .comments(comments, forge.failed_comments() - failed_replies)
-            .replies(forge.waiting() - comments, failed_replies)
+            .comments(comments, unsaved_comments)
+            .replies(
+                forge.waiting() - comments,
+                forge.failed_comments() - unsaved_comments,
+            )
             .editing(self.editing(cx))
             .pushed(pushed)
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))

@@ -115,3 +115,13 @@ fn a_reply_that_couldn_t_be_deleted_is_back_with_the_reason(cx: &mut TestAppCont
     assert_ne!(page.last_comment(thread), REPLY);
     assert!(page.on_github(REPLY).is_empty());
 }
+
+#[gpui::test]
+fn the_review_form_counts_a_reply_that_couldn_t_be_deleted_as_a_reply(cx: &mut TestAppContext) {
+    let (mut page, _) = with_waiting_reply(cx);
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.click("button:Delete");
+    page.press("r");
+    let unsaved = "review-line:1 reply isn't saved on GitHub yet";
+    assert!(page.cx.debug_bounds(unsaved).is_some());
+}
