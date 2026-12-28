@@ -6,6 +6,7 @@ mod packaged;
 #[cfg(test)]
 mod samples;
 mod server;
+mod signed;
 
 use std::{env, sync::Arc};
 

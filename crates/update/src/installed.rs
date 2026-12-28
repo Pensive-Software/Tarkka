@@ -17,7 +17,7 @@ use velopack::{
     locator::{LocationContext, auto_locate_app_manifest},
 };
 
-use crate::server::{SERVER, Server, newer_than};
+use crate::server::{Server, newer_than};
 
 /// A Tarkka that Velopack installed and can update.
 pub struct Installed {
@@ -37,7 +37,7 @@ impl fmt::Debug for Installed {
 impl Installed {
     /// The Tarkka running, unless something else installed it.
     pub fn find() -> Option<Self> {
-        let velopack = UpdateManager::new(Server::new(SERVER), None, None).ok()?;
+        let velopack = UpdateManager::new(Server::pensive(), None, None).ok()?;
         let install = auto_locate_app_manifest(LocationContext::FromCurrentExe).ok()?;
         Some(Self::new(velopack, &install.get_packages_dir()))
     }

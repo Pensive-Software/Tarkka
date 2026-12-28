@@ -30,7 +30,7 @@ impl Packaged {
     /// The Tarkka running, unless it isn't from one of these packages.
     pub fn find() -> Option<Self> {
         let tarkka = env::current_exe().ok()?;
-        Self::within(tarkka.parent()?, Box::new(Server::new(SERVER)))
+        Self::within(tarkka.parent()?, Box::new(Server::pensive()))
     }
 
     /// The one in `folder`.

@@ -1,9 +1,8 @@
-//! Pensive's update server, which serves the files `vpk` packs: a list of releases for each kind of
-//! computer, and the packages it names.
+//! Pensive's update server, which has one list of the releases for every kind of computer, and the
+//! packages it names.
 //!
-//! Velopack checks each package against the hash in that list, but nothing checks the list itself
-//! yet beyond HTTPS. Whoever controls the server can have Tarkka install anything, so the list has
-//! to be signed, and the signature checked here, before the first release.
+//! The server isn't trusted. [`signed`] checks who signed the list, and Velopack checks each package
+//! against the hash in it.
 
 use std::{path::Path, sync::mpsc};
 
@@ -12,8 +11,11 @@ use semver::Version;
 use velopack::{
     Error, HttpOptions, VelopackAsset, VelopackAssetFeed,
     bundle::Manifest,
+    download::download_url_as_string,
     sources::{HttpSource, UpdateSource},
 };
+
+use crate::signed;
 
 /// Where the releases are. `TARKKA_UPDATE_SERVER` names another when Tarkka is built, to try an
 /// update out. It isn't read as Tarkka runs, so nothing on the computer can redirect an installed
@@ -44,25 +46,33 @@ pub fn newer_than(running: &Version, feed: VelopackAssetFeed) -> Vec<Release> {
     releases.collect()
 }
 
-/// [`HttpSource`] with a time limit for each kind of request.
+/// The server at a URL, with a time limit for each kind of request.
 pub struct Server {
-    releases: HttpSource,
+    list: String,
+    /// Who can sign the list, as [`signed::KEYS`] has them.
+    keys: &'static str,
     packages: HttpSource,
 }
 
 impl Server {
-    pub fn new(url: &str) -> Self {
-        let within = |milliseconds| {
-            let options = HttpOptions {
-                TimeoutMilliseconds: milliseconds,
-                ..HttpOptions::default()
-            };
-            HttpSource::new_with_options(url, options)
-        };
+    /// The one that installed copies of Tarkka update from.
+    pub fn pensive() -> Self {
+        Self::new(SERVER, signed::KEYS)
+    }
+
+    fn new(url: &str, keys: &'static str) -> Self {
         Self {
-            releases: within(ANSWER_MS),
-            packages: within(PACKAGE_MS),
+            list: format!("{}/releases.json", url.trim_end_matches('/')),
+            keys,
+            packages: HttpSource::new_with_options(url, within(PACKAGE_MS)),
         }
+    }
+}
+
+fn within(milliseconds: u64) -> HttpOptions {
+    HttpOptions {
+        TimeoutMilliseconds: milliseconds,
+        ..HttpOptions::default()
     }
 }
 
@@ -70,10 +80,12 @@ impl UpdateSource for Server {
     fn get_release_feed(
         &self,
         channel: &str,
-        app: &Manifest,
-        staged_user_id: &str,
+        _: &Manifest,
+        _: &str,
     ) -> Result<VelopackAssetFeed, Error> {
-        (self.releases).get_release_feed(channel, app, staged_user_id)
+        let list = download_url_as_string(&self.list, Some(&within(ANSWER_MS)))?;
+        signed::releases(&list, channel, self.keys)
+            .map_err(|error| Error::Other(format!("{error:#}")))
     }
 
     fn download_release_entry(
@@ -85,3 +97,6 @@ impl UpdateSource for Server {
         (self.packages).download_release_entry(asset, local_file, progress)
     }
 }
+
+#[cfg(test)]
+mod tests;

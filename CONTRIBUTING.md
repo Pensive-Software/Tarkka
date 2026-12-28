@@ -78,7 +78,11 @@ On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. In 
 
 The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
 
-An installed Tarkka looks for updates on `https://updates.pensivecode.com`, which doesn't exist yet. To try an update before it does, pack two versions with `TARKKA_UPDATE_SERVER` set to another address, such as `http://127.0.0.1:8000`. Install the older one, then serve the newer one's folder in `target/package` from there.
+An installed Tarkka looks for updates on `https://updates.pensivecode.com`, which doesn't exist yet, and only takes a release list signed with one of the YubiKeys in `crates/update/release_keys.pub`. To try an update with a server and a key of your own:
+
+1. Make a key with `ssh-keygen -t ed25519 -f trial-key`.
+2. Pack two versions with `TARKKA_UPDATE_SERVER` set to a local address, such as `http://127.0.0.1:8000`, and `TARKKA_UPDATE_KEYS` set to what's in `trial-key.pub`. Install the older one.
+3. Serve the newer one from that address, with a `releases.json` signed by `trial-key` next to its packages. [`signed.rs`](crates/update/src/signed.rs) has the format, and the [tarkka-updates-server](https://github.com/Pensive-Software/tarkka-updates-server) repo makes one.
 
 Nothing is signed with a certificate yet, so Windows and macOS warn before they open an installer that was downloaded.
 

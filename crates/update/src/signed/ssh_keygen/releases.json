@@ -1,0 +1,4 @@
+{
+  "releases": "{\"channels\":{\"test\":{\"Assets\":[{\"Version\":\"0.2.0\",\"Type\":\"Full\",\"NotesMarkdown\":\"Notes – “quoted”\"}]}}}",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgJyXepmeGwQLNx+LfMKZrp0FEFS\ntCGih98o9ZD0zm1vkAAAAPdGFya2thLXJlbGVhc2VzAAAAAAAAAAZzaGE1MTIAAABTAAAA\nC3NzaC1lZDI1NTE5AAAAQFFwwSg736pm6c5EV3+NR95H/ZVNOTMVeQ2dMvfTdxQmXpDrHQ\nmQhElxKiCExCciEtisnTs/tzkXtATktbI3ZgA=\n-----END SSH SIGNATURE-----\n"
+}
