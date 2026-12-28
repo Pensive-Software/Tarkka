@@ -12,7 +12,12 @@ use model::{
 
 use super::*;
 use crate::{
-    reading::{Subject, comments::Comment, lines::RowKind, moving::GLIDE},
+    reading::{
+        Subject,
+        comments::Comment,
+        lines::{PageRow, RowKind},
+        moving::GLIDE,
+    },
     test_support::{init, px, run_frames, secondary},
 };
 
@@ -271,6 +276,29 @@ fn the_page_stays_put_as_files_come_and_go_around_it(cx: &mut TestAppContext) {
     set_files(&view, &[&files[0], &files[2]], cx);
     let (reading, ..) = place(&view, cx);
     assert_eq!(reading, Path::new("c.rs"));
+}
+
+#[gpui::test]
+fn a_comment_at_the_top_stays_there_as_lines_are_added_above_it(cx: &mut TestAppContext) {
+    let (view, _, cx) = page(cx);
+    comment(&view, "b.rs", "Why ten?", cx);
+    view.update(cx, |view, cx| {
+        let is_comment = |row: &PageRow| matches!(row.kind, RowKind::Comment(_));
+        let row = view.lines.rows.iter().position(is_comment).unwrap();
+        view.scroll.jump_to(-view.geometry.top(row) - px(5.));
+        cx.notify();
+    });
+    settle(cx);
+    let at_top = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let (row, past) = view.top().unwrap();
+            (view.lines.rows[row].kind.clone(), past)
+        })
+    };
+    let before = at_top(cx);
+    assert!(matches!(before.0, RowKind::Comment(_)));
+    edit(&view, "b.rs", "b.rs 2\n", "two\nmore\nlines\n", cx);
+    assert_eq!(at_top(cx), before);
 }
 
 #[gpui::test]

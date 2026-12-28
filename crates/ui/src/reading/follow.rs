@@ -63,9 +63,10 @@ impl Followed {
 /// A row by what it shows, to find it among others.
 struct Spot {
     file: usize,
-    /// How far under its file's header it is.
-    under: usize,
+    /// The line of code that the row shows, or the closest one above it.
     line: Option<DiffLine>,
+    /// How many rows it is below that line, or below its file's header when no line is above it.
+    under: usize,
 }
 
 impl ReadingView {
@@ -228,11 +229,15 @@ impl ReadingView {
     }
 
     fn spot(&self, row: usize) -> Option<Spot> {
-        let shown = self.lines.rows.get(row)?;
+        let file = self.lines.rows.get(row)?.file;
+        let header = self.lines.header(file);
+        let line = |row: usize| self.lines.rows[row].line();
+        let mut above = (header..=row).rev();
+        let above = above.find(|&row| line(row).is_some()).unwrap_or(header);
         Some(Spot {
-            file: shown.file,
-            under: row - self.lines.header(shown.file),
-            line: shown.line(),
+            file,
+            line: line(above),
+            under: row - above,
         })
     }
 
@@ -243,15 +248,14 @@ impl ReadingView {
             let last = self.files.len().checked_sub(1)?;
             return Some(self.lines.header(next.map_or(last, |&next| next)));
         };
-        let moved = followed
-            .moves(file)
-            .zip(spot.line)
-            .and_then(|(moves, line)| {
-                let line = moves.follow(line).unwrap_or_else(|replaced| replaced);
-                self.lines.row_of(file, self.files[file].nearest(line, cx)?)
-            });
+        let line = spot.line.map(|line| match followed.moves(file) {
+            Some(moves) => moves.follow(line).unwrap_or_else(|replaced| replaced),
+            None => line,
+        });
+        let above =
+            line.and_then(|line| self.lines.row_of(file, self.files[file].nearest(line, cx)?));
         let rows = self.lines.rows_of(file);
-        Some(moved.unwrap_or_else(|| (rows.start + spot.under).min(rows.end - 1)))
+        Some((above.unwrap_or(rows.start) + spot.under).min(rows.end - 1))
     }
 
     /// Counts a change just after `spot` too.
