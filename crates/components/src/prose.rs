@@ -13,8 +13,10 @@ use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
 
 use crate::child_id;
 
-/// How far the box around code reaches past it, and in from the lines above and below.
+/// How far the box around code extends past the code on the left and on the right.
 const CODE_X: Dp = dp(3.);
+/// The space left between the box around code and the top and bottom of its line of text, so boxes on
+/// two lines in a row don't touch.
 const CODE_Y: Dp = dp(1.);
 /// The space each side of code. It doesn't break, so a line never starts with the one after it.
 const NARROW: char = '\u{202F}';
@@ -137,7 +139,8 @@ fn styled(text: &Text, theme: &Theme) -> StyledText {
         .with_font_family_overrides(families)
 }
 
-/// `text` with a narrow space each side of its code, for the box around that to reach into.
+/// `text` with a narrow space on each side of its code. The box around code is wider than the code, and
+/// would cover the words beside it without that space.
 fn spaced(text: Text) -> Text {
     if !text.spans.iter().any(|span| span.style.code) {
         return text;

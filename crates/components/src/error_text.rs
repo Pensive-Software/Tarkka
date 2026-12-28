@@ -1,4 +1,4 @@
-//! What an error says, in the code font.
+//! The message of an error, in the code font.
 
 use gpui::{App, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
 use markdown::Text;

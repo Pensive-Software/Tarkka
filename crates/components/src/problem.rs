@@ -205,8 +205,8 @@ impl Way {
                     })),
             );
         let command = self.command.map(|command| match narrow {
-            true => command.draw_boxed(&id, cx).into_any_element(),
-            false => command.draw(&id, cx).into_any_element(),
+            true => command.draw_narrow(&id, cx).into_any_element(),
+            false => command.draw_wide(&id, cx).into_any_element(),
         });
         div()
             .flex()
@@ -225,7 +225,7 @@ impl Way {
 
 impl Command {
     /// The button goes under the command when both don't fit on a line.
-    fn draw(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
+    fn draw_wide(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
         let run = self.run.map(|(label, run)| {
             Button::new(child_id(id, "run"), label)
                 .icon(IconName::SquareTerminal)
@@ -240,18 +240,18 @@ impl Command {
             .gap_x_3()
             .gap_y_2()
             .child(
-                outlined(cx)
+                command_box(cx)
                     .min_w_0()
-                    // As tall as the button beside it.
+                    // A one-line command gets a box 28 px tall, the height of the button that runs it.
                     .py(dp(1.))
-                    .child(code(&self.text, cx))
+                    .child(command_text(&self.text, cx))
                     .child(CopyButton::new(child_id(id, "copy"), self.text).with_tooltip()),
             )
             .children(run)
     }
 
-    /// As wide as the card, with its buttons at the end.
-    fn draw_boxed(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
+    /// The box is as wide as the card, with the buttons that copy and run the command inside it.
+    fn draw_narrow(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         let run = self.run.map(|(label, run)| {
             let button = IconButton::new(child_id(id, "run"), IconName::Play)
@@ -271,17 +271,17 @@ impl Command {
             .gap_0p5()
             .child(CopyButton::new(child_id(id, "copy"), self.text.clone()).with_tooltip())
             .children(run);
-        outlined(cx)
+        command_box(cx)
             .flex_wrap()
             .justify_end()
             .w_full()
-            .child(code(&self.text, cx).flex_grow(1.).flex_basis(TEXT))
+            .child(command_text(&self.text, cx).flex_grow(1.).flex_basis(TEXT))
             .child(buttons)
     }
 }
 
-/// The box around a command and its buttons, which looks as code in a sentence does.
-fn outlined(cx: &App) -> gpui::Div {
+/// Has the same fill and line as the box `Prose` draws around code in a sentence.
+fn command_box(cx: &App) -> gpui::Div {
     let colors = &cx.theme().colors;
     div()
         .flex()
@@ -293,9 +293,9 @@ fn outlined(cx: &App) -> gpui::Div {
         .bg(colors.surface_panel)
 }
 
-/// `command`, which goes on to another line only between words. Text of its own could break inside a
-/// flag, after its dashes.
-fn code(command: &SharedString, cx: &App) -> gpui::Div {
+/// Each word of `command` is an element of its own, so a long command wraps only between words. As a
+/// single text, `--global` could wrap after its dashes.
+fn command_text(command: &SharedString, cx: &App) -> gpui::Div {
     let selector = format!("command:{command}");
     let words = command.split_inclusive(' ').map(str::to_owned);
     div()
