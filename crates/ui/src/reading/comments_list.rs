@@ -92,9 +92,9 @@ impl ReadingView {
         }
         let resolved = self
             .comments
-            .resolved()
+            .folded_away()
             .filter(|_| self.comment_list.resolved_open);
-        self.comments.unresolved().chain(resolved).collect()
+        self.comments.threads().chain(resolved).collect()
     }
 
     fn listed_ids(&self) -> Vec<CommentId> {
@@ -107,7 +107,7 @@ impl ReadingView {
             let unsent = self.comments.unsent();
             return unsent.filter(|comment| comment.included).collect();
         }
-        let sent = self.comments.unresolved().chain(self.comments.resolved());
+        let sent = self.comments.threads().chain(self.comments.folded_away());
         sent.filter(|comment| comment.included).collect()
     }
 
@@ -341,7 +341,7 @@ impl ReadingView {
         let list = &mut self.comment_list;
         list.resolved_open = !list.resolved_open;
         let chosen = list.chosen.and_then(|id| self.comments.get(id));
-        if chosen.is_some_and(|comment| comment.thread.resolved) {
+        if chosen.is_some_and(Comment::is_folded_away) {
             self.comment_list.chosen = None;
         }
         cx.notify();

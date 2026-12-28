@@ -167,10 +167,29 @@ impl ReadingView {
             ));
         Some(match comment.status {
             Status::Unsent => self.own_card(comment, card, cx),
-            Status::OnForge => card.on_click(view_callback(cx, move |this: &mut Self, _, cx| {
-                this.toggle_thread(id, cx)
-            })),
+            Status::OnForge => self.thread_card(comment, card, cx),
         })
+    }
+
+    /// Offers to resolve a thread, or to reopen it.
+    fn thread_card(&self, comment: &Comment, card: CommentCard, cx: &Context<Self>) -> CommentCard {
+        let id = comment.id;
+        let turn = view_callback(cx, move |this: &mut Self, _, cx| this.turn_resolved(id, cx));
+        let problem = match &comment.saving {
+            Saving::Failed(failed) => Some(failed.why.clone()),
+            _ => None,
+        };
+        let card = card
+            .when_some(problem, CommentCard::problem)
+            .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                this.toggle_thread(id, cx)
+            }));
+        match (comment.thread.resolved, comment.can_resolve()) {
+            (true, true) => card.resolved().on_reopen(turn),
+            (true, false) => card.resolved(),
+            (false, true) => card.on_resolve(turn),
+            (false, false) => card,
+        }
     }
 
     /// Says whether `comment` is where it should be, and offers what can be done with it.

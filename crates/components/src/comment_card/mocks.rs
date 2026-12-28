@@ -81,6 +81,42 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             sample("open", said(&THREAD), |card| card.open(true)),
                         ),
                         (
+                            "Open, where it can be resolved",
+                            sample("resolve", aged(), |card| {
+                                card.open(true).on_resolve(|_, _| {})
+                            }),
+                        ),
+                        (
+                            "Resolved",
+                            sample("resolved", said(&THREAD), |card| {
+                                card.resolved().on_reopen(|_, _| {})
+                            }),
+                        ),
+                        (
+                            "The same, open",
+                            sample("resolved-open", aged(), |card| {
+                                card.open(true).resolved().on_reopen(|_, _| {})
+                            }),
+                        ),
+                        (
+                            "Couldn't be resolved",
+                            sample("not-resolved", aged(), |card| {
+                                card.open(true)
+                                    .problem("Can't reach GitHub, so this isn't resolved")
+                                    .on_resolve(|_, _| {})
+                            }),
+                        ),
+                        (
+                            "Resolved, on a page 420 wide",
+                            Sample {
+                                id: "narrow-resolved",
+                                said: said(&THREAD),
+                                width: dp(420.),
+                                with: |card| card.resolved().on_reopen(|_, _| {}),
+                            }
+                            .into_any_element(),
+                        ),
+                        (
                             "Being read in the list",
                             sample("current", said(&THREAD), |card| card.current(true)),
                         ),
@@ -143,7 +179,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(930., 2000.),
+        .size(930., 2790.),
         mock::Mock::component("comment_card", "long", || {
             let long = || said(&[("kaito", LONG), ("jonas", "Both fixed.")]);
             crate::Gallery::new("CommentCard")

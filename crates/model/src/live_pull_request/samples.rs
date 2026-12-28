@@ -24,6 +24,13 @@ impl LivePullRequest {
         }
     }
 
+    /// As when the forge answers with `error` to resolving the thread that was resolved last.
+    pub fn refuse_resolving(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+        if let Some((thread, resolved)) = self.last_resolving() {
+            self.resolve_answered(&thread, resolved, Err(error), cx);
+        }
+    }
+
     /// As when the forge answers with `error` to sending the review.
     pub fn refuse_review(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         self.review.failed = Some(error);

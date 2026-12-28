@@ -257,6 +257,15 @@ impl Comment {
 }
 
 impl Failed {
+    /// Where the buttons beside it say what can be done already.
+    pub fn told(why: SharedString) -> Self {
+        Self {
+            why,
+            fix: None,
+            deleting: false,
+        }
+    }
+
     fn new(pending: &PendingComment, failed: &NotSaved, forge: &LivePullRequest) -> Self {
         let done = match failed.deleting {
             true => "deleted",

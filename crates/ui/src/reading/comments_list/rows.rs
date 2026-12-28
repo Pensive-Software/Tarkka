@@ -55,7 +55,7 @@ impl ReadingView {
         let listed = self.listed();
         let (resolved, waiting): (Vec<_>, Vec<_>) = listed
             .into_iter()
-            .partition(|comment| comment.thread.resolved);
+            .partition(|comment| comment.is_folded_away());
         let rows = |comments: &[&Comment]| -> Vec<Item> {
             let rows = comments.iter().enumerate().map(|(index, comment)| {
                 let (id, stripe) = (comment.id, index % 2 == 1);
@@ -69,7 +69,7 @@ impl ReadingView {
             items.extend(rows(file));
         }
         if self.lists_sent() {
-            let count = self.comments.resolved().count();
+            let count = self.comments.folded_away().count();
             items.extend((count > 0).then_some(Item::Resolved(count)));
         }
         items.extend(rows(&resolved));
@@ -239,6 +239,7 @@ impl ReadingView {
             .named(comment.status == Status::OnForge)
             .included(comment.included)
             .stripe(stripe)
+            .resolved(comment.thread.resolved && comment.stays)
             .when_some(problem, CommentRow::problem)
             .on_turn(view_callback_with(
                 cx,

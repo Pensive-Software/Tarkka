@@ -2,7 +2,7 @@
 
 use std::iter;
 
-use components::{Button, ButtonRow, DiffRow, LineKind, ScrollBox};
+use components::{Button, ButtonRow, DiffRow, IconName, LineKind, ScrollBox};
 use gpui::{AnyElement, App, Context, Div, IntoElement, Pixels, Window, div, prelude::*};
 use model::{Document, ReviewPlace};
 use theme::{ActiveTheme, Typeset};
@@ -70,10 +70,23 @@ impl ReadingView {
             ));
             fix.into_iter().chain(edit).chain([delete])
         });
+        let resolve = comment.can_resolve().then(|| {
+            let label = match comment.thread.resolved {
+                true => "Reopen",
+                false => "Resolve",
+            };
+            Button::new("resolve-comment", label)
+                .when(!comment.thread.resolved, |button| {
+                    button.icon(IconName::Check)
+                })
+                .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
+                    this.turn_resolved(id, cx)
+                }))
+        });
         let buttons = ButtonRow::new(
             width,
             iter::once(copy).chain(go),
-            changes.into_iter().flatten(),
+            changes.into_iter().flatten().chain(resolve),
         );
         div()
             .child(self.comment_code(comment, window, cx).mt_1p5().mb_2p5())

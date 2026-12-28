@@ -31,7 +31,11 @@ impl ThreadState {
     }
 
     pub fn toggle(&mut self) {
-        self.open = !self.open;
+        self.set_open(!self.open);
+    }
+
+    pub fn set_open(&mut self, open: bool) {
+        self.open = open;
         self.height = None;
     }
 

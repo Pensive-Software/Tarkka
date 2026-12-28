@@ -5,6 +5,7 @@ use theme::{ActiveTheme, ColorRole, Dp, Typeset, dp};
 
 use crate::{
     Callback, Checkbox, OnClick as _, Part, Said, Thread, callback, child_id,
+    comment_text::resolved,
     hover::{TracksHover as _, hover_state},
     thread::{Spacing, edge},
 };
@@ -26,6 +27,7 @@ pub struct CommentRow {
     place: SharedString,
     included: bool,
     stripe: bool,
+    resolved: bool,
     detail: Option<AnyElement>,
     on_click: Option<Callback<()>>,
     on_include: Option<Callback<()>>,
@@ -47,6 +49,7 @@ impl CommentRow {
             place: place.into(),
             included: true,
             stripe: false,
+            resolved: false,
             detail: None,
             on_click: None,
             on_include: None,
@@ -73,6 +76,12 @@ impl CommentRow {
     /// Why it isn't saved, which shows once it's open.
     pub fn problem(mut self, problem: impl Into<SharedString>) -> Self {
         self.thread = self.thread.problem(problem);
+        self
+    }
+
+    /// Says that it's resolved, for one that isn't under a title that does.
+    pub fn resolved(mut self, resolved: bool) -> Self {
+        self.resolved = resolved;
         self
     }
 
@@ -125,8 +134,11 @@ impl RenderOnce for CommentRow {
                 tick.on_click(move |window, cx| handler((), window, cx))
             });
         let place = div()
+            .flex()
             .flex_none()
+            .gap_3()
             .text_color(colors.text_muted)
+            .children(self.resolved.then(|| resolved(cx)).flatten())
             .child(self.place);
         let thread = self
             .thread

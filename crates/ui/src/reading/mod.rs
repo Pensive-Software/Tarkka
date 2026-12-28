@@ -26,6 +26,7 @@ mod paging;
 mod picking;
 mod prompt;
 mod pull_request;
+mod resolving;
 mod retry;
 mod review;
 mod saving;

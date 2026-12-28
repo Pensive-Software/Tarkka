@@ -62,6 +62,8 @@ pub(super) struct Comment {
     /// What the pull request's review calls it, for one that isn't sent.
     pub pending: Option<PendingId>,
     pub saving: Saving,
+    /// Whether it stays where it is once it's resolved, for one that was resolved or reopened here.
+    pub stays: bool,
 }
 
 /// The lines a comment is on, and how they read as a diff, for once they're gone.
@@ -166,6 +168,11 @@ impl Comment {
             Some((from, to)) => Some(Target::Lines(Pick { file, from, to })),
             None => self.is_on_file().then_some(Target::File(file)),
         }
+    }
+
+    /// Whether it's only in the list, folded away with the others that are resolved.
+    pub fn is_folded_away(&self) -> bool {
+        self.thread.resolved && !self.stays
     }
 
     pub fn is_on_file(&self) -> bool {
@@ -356,6 +363,7 @@ impl Comments {
             code: None,
             pending: None,
             saving: Saving::default(),
+            stays: false,
         });
         self.all.last_mut().expect("it was just added")
     }
@@ -405,8 +413,14 @@ impl Comments {
             .filter(|comment| comment.status == Status::OnForge && !comment.thread.resolved)
     }
 
-    pub fn resolved(&self) -> impl Iterator<Item = &Comment> {
-        self.in_order().filter(|comment| comment.thread.resolved)
+    /// The threads of the forge that aren't folded away, in the order the page has them.
+    pub fn threads(&self) -> impl Iterator<Item = &Comment> {
+        self.in_order()
+            .filter(|comment| comment.status == Status::OnForge && !comment.is_folded_away())
+    }
+
+    pub fn folded_away(&self) -> impl Iterator<Item = &Comment> {
+        self.in_order().filter(|comment| comment.is_folded_away())
     }
 
     /// Counts those waiting to be resolved or sent.
@@ -415,11 +429,11 @@ impl Comments {
         self.all.iter().filter(on_file).count()
     }
 
-    /// Leaves out resolved ones, which are only in the list.
+    /// Leaves out those that are only in the list.
     pub fn rows(&self) -> impl Iterator<Item = Under> {
         self.all.iter().filter_map(|comment| {
             let line = comment.lines().map(|(_, last)| last);
-            let shows = !comment.thread.resolved && (line.is_some() || comment.is_on_file());
+            let shows = !comment.is_folded_away() && (line.is_some() || comment.is_on_file());
             shows.then_some(Under {
                 file: comment.file?,
                 line,

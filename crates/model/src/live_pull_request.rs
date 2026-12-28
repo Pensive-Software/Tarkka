@@ -7,10 +7,13 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{App, Context, Task};
 
-use self::pending::{Step, There};
 pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
     sending::{DraftReview, ReviewSent},
+};
+use self::{
+    pending::{Step, There},
+    resolving::Resolving,
 };
 use crate::{
     Backend, CommentsOn, Failure, ForgeBackend, ForgeProblem, ForgeRepository, NewComment,
@@ -18,6 +21,7 @@ use crate::{
 };
 
 mod pending;
+mod resolving;
 mod sending;
 
 /// How long until a comment is tried again by itself once the forge couldn't be reached.
@@ -60,6 +64,7 @@ pub struct LivePullRequest {
     pending: Vec<PendingComment>,
     next: usize,
     review: DraftReview,
+    resolving: Vec<Resolving>,
 }
 
 enum Answer {
@@ -83,6 +88,7 @@ impl LivePullRequest {
             pending: Vec::new(),
             next: 0,
             review: DraftReview::default(),
+            resolving: Vec::new(),
         }
     }
 
@@ -408,6 +414,7 @@ impl LivePullRequest {
         let is_pending = |thread: &_| There::of(thread).is_some_and(|there| there.pending);
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
         full.threads = threads;
+        self.keep_resolving(&mut full);
         let read = pending.into_iter();
         let mut read: Vec<_> = read
             .filter_map(|thread| Some((There::of(&thread)?, thread)))

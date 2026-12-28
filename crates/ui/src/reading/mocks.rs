@@ -360,6 +360,21 @@ fn refuse_review(error: anyhow::Error, view: &ReadingView, cx: &mut Context<Read
     }
 }
 
+/// The thread that [`open_thread`] opens.
+const THREAD: CommentId = 0;
+
+fn open_thread(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+    view.go_to_comment(THREAD, window, cx);
+    view.toggle_thread(THREAD, cx);
+}
+
+/// As when the forge answers with `error` to resolving a thread.
+fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<ReadingView>) {
+    if let Some(reader) = &view.reader {
+        (reader.forge).update(cx, |forge, cx| forge.refuse_resolving(error, cx));
+    }
+}
+
 /// Writes one a few lines past the last change in its file.
 fn far_comment(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
     const FILE: usize = 2;
@@ -547,6 +562,43 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        mock_window::mock("reading", "thread", |window, cx| {
+            from_git(FakeGit::default(), |_| {}, open_thread, window, cx)
+        }),
+        mock_window::mock("reading", "thread_resolved", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                view.turn_resolved(THREAD, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "thread_not_resolved", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                view.turn_resolved(THREAD, cx);
+                refuse_resolving(ForgeProblem::Offline.into(), view, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "thread_listed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.open_comments(Status::OnForge, cx);
+                step(view, 3, window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "thread_resolved_listed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.open_comments(Status::OnForge, cx);
+                for resolves in [true, false, true] {
+                    step(view, 1, window, cx);
+                    if let Some(id) = view.comment_list.chosen().filter(|_| resolves) {
+                        view.turn_resolved(id, cx);
+                    }
+                }
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
         // On the file that has a comment on all of it.
         mock_window::mock("reading", "pull_request_file_comment", |window, cx| {

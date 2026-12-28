@@ -11,7 +11,7 @@ use markdown::{Document, Holds};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use crate::{
-    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, child_id,
+    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, Tone, child_id,
     fade_text::{Edge, fade_cut, paint_fade},
     markdown_text::image_name,
     more_line::MoreLine,
@@ -193,6 +193,11 @@ pub(crate) fn after_name(icon: Icon, words: &'static str, cx: &App) -> Div {
         .text_color(cx.theme().colors.text_muted)
         .child(icon)
         .child(words)
+}
+
+pub(crate) fn resolved(cx: &App) -> Option<Div> {
+    let icon = Tone::Success.icon(IconSize::Medium, &cx.theme().colors)?;
+    Some(after_name(icon, "Resolved", cx))
 }
 
 /// Who replied to the first of `said` and how many times, or nothing when nobody has.

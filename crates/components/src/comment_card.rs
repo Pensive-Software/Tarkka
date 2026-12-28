@@ -6,7 +6,7 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use crate::{
     Button, ButtonStyle, Callback, DiffRow, Icon, IconName, Part, Said, Spinner, Thread,
-    ThreadCard, callback, child_id, height_at,
+    ThreadCard, callback, child_id, comment_text::resolved, height_at,
 };
 
 /// The space around the card.
@@ -22,17 +22,20 @@ pub struct CommentCard {
     width: Pixels,
     current: bool,
     on_click: Option<Callback<()>>,
-    own: Own,
+    open: bool,
+    beside: Beside,
     on_file: bool,
+    on_resolve: Option<Callback<()>>,
 }
 
-/// What a card of your own says about where it is and offers to do with it.
+/// What a card says about its comment beside the name, and offers to do with it there.
 #[derive(Clone, Default)]
-struct Own {
+struct Beside {
     /// In the order they show, each with its label.
     actions: Vec<(&'static str, Callback<()>)>,
     not_sent: bool,
     saving: bool,
+    resolved: bool,
 }
 
 impl CommentCard {
@@ -49,13 +52,15 @@ impl CommentCard {
             width,
             current: false,
             on_click: None,
-            own: Own::default(),
+            open: false,
+            beside: Beside::default(),
             on_file: false,
+            on_resolve: None,
         }
     }
 
     pub fn open(mut self, open: bool) -> Self {
-        self.thread = self.thread.open(open);
+        self.open = open;
         self
     }
 
@@ -88,25 +93,42 @@ impl CommentCard {
         self.action(label, handler)
     }
 
+    /// Offers to resolve it, for a thread. This goes under everything that was said.
+    pub fn on_resolve(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_resolve = Some(callback(handler));
+        self
+    }
+
+    /// Offers to take back that it's [`Self::resolved`].
+    pub fn on_reopen(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.action("Reopen", handler)
+    }
+
     /// They show in the order they're added.
     fn action(
         mut self,
         label: &'static str,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.own.actions.push((label, callback(handler)));
+        self.beside.actions.push((label, callback(handler)));
         self
     }
 
     /// Says that it isn't sent yet, for one of your own where it can be.
     pub fn not_sent(mut self) -> Self {
-        self.own.not_sent = true;
+        self.beside.not_sent = true;
+        self
+    }
+
+    /// Says that nothing is left to do about it.
+    pub fn resolved(mut self) -> Self {
+        self.beside.resolved = true;
         self
     }
 
     /// Says that it's on its way to where it's kept.
     pub fn saving(mut self) -> Self {
-        self.own.saving = true;
+        self.beside.saving = true;
         self
     }
 
@@ -150,9 +172,9 @@ pub(crate) fn width_inside(width: Pixels, window: &Window) -> Pixels {
     card_width(width, window) - (ThreadCard::BORDER * 2.).to_pixels(window.rem_size())
 }
 
-impl Own {
+impl Beside {
     fn is_empty(&self) -> bool {
-        self.actions.is_empty() && !self.not_sent && !self.saving
+        self.actions.is_empty() && !self.not_sent && !self.saving && !self.resolved
     }
 
     fn draw(&self, id: &ElementId, cx: &App) -> Div {
@@ -183,6 +205,7 @@ impl Own {
             .text_color(cx.theme().colors.text_muted)
             .children(not_sent)
             .children(saving)
+            .children(self.resolved.then(|| resolved(cx)).flatten())
             .children(actions)
     }
 }
@@ -191,9 +214,23 @@ impl RenderOnce for CommentCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let Self {
-            id, thread, own, ..
+            id,
+            thread,
+            open,
+            beside,
+            ..
         } = self;
+        let resolve = self.on_resolve.filter(|_| open).map(|handler| {
+            let button = Button::new(child_id(&id, "resolve"), "Resolve")
+                .icon(IconName::Check)
+                .style(ButtonStyle::Quiet)
+                .small()
+                .on_click(move |window, cx| handler((), window, cx));
+            div().flex().gap_2().px_3().py_2().child(button)
+        });
         let thread = thread
+            .open(open)
+            .counts_replies(!beside.resolved)
             .width(card_width(self.width, window))
             .when(self.on_file, |thread| {
                 let icon = Icon::new(IconName::FileText)
@@ -201,8 +238,9 @@ impl RenderOnce for CommentCard {
                     .color(theme.colors.text_muted);
                 thread.mark(icon, "on the whole file")
             })
-            .when(!own.is_empty(), |thread| {
-                thread.actions(move |cx| own.draw(&id, cx))
+            .when(!beside.is_empty(), |thread| match open {
+                true => thread.actions(move |cx| beside.draw(&id, cx)),
+                false => thread.end(beside.draw(&id, cx)),
             });
         div()
             .pt(ABOVE)
@@ -215,12 +253,12 @@ impl RenderOnce for CommentCard {
                     .debug_selector(|| "comment-card".into())
                     .max_w(WIDEST)
                     .child(
-                        ThreadCard::new(thread).current(self.current).when_some(
-                            self.on_click,
-                            |card, handler| {
+                        ThreadCard::new(thread)
+                            .current(self.current)
+                            .rows(resolve.map(IntoElement::into_any_element))
+                            .when_some(self.on_click, |card, handler| {
                                 card.on_click(move |window, cx| handler((), window, cx))
-                            },
-                        ),
+                            }),
                     ),
             )
     }

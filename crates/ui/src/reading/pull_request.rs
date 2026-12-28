@@ -57,6 +57,7 @@ impl ReadingView {
         view.comments.issues = Some(repository.issues.clone());
         cx.observe(&forge, |this, _, cx| {
             this.show_newer(cx);
+            this.show_not_resolved(cx);
             this.show_pending(cx);
             this.show_review(cx);
         })

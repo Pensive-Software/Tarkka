@@ -23,6 +23,7 @@ pub struct Thread {
     spacing: Spacing,
     open: bool,
     named: bool,
+    counts_replies: bool,
     behind: ColorRole,
     before: Option<AnyElement>,
     mark: Option<(Icon, &'static str)>,
@@ -60,6 +61,7 @@ impl Thread {
             spacing: ThreadCard::SPACING,
             open: false,
             named: true,
+            counts_replies: true,
             behind: |colors| colors.surface_app,
             before: None,
             mark: None,
@@ -110,6 +112,12 @@ impl Thread {
     /// Whether its one line starts with who said it.
     pub(crate) fn named(mut self, named: bool) -> Self {
         self.named = named;
+        self
+    }
+
+    /// Whether its one line says who replied and how many times.
+    pub(crate) fn counts_replies(mut self, counts: bool) -> Self {
+        self.counts_replies = counts;
         self
     }
 
@@ -168,7 +176,9 @@ impl Thread {
         let mark = self.mark.map(|(icon, words)| after_name(icon, words, cx));
         let age = self.said.first().and_then(|said| said.aged(cx));
         let problem = (self.problem.as_ref()).and_then(|_| problem_icon(cx));
-        let after: Vec<_> = [mark, replies(&self.said, cx), age]
+        let counted = self.counts_replies.then_some(&*self.said);
+        let replies = counted.and_then(|said| replies(said, cx));
+        let after: Vec<_> = [mark, replies, age]
             .into_iter()
             .flatten()
             .map(IntoElement::into_any_element)
@@ -220,11 +230,13 @@ impl Thread {
         let mut mark =
             (self.mark).map(|(icon, words)| after_name(icon, words, cx).into_any_element());
         let mut end = self.end.into_iter().chain(beside).collect::<Vec<_>>();
+        let is_striped = |index: usize| index % 2 == 1;
+        let after_stripe = self.said.len().checked_sub(1).is_some_and(is_striped);
         let said = self.said.into_iter().enumerate();
         let said = said.map(|(index, said)| {
             let id = child_id(&self.id, index.to_string());
             SaidInFull::new(id, said, self.width, (left, right))
-                .when(index % 2 == 1, SaidInFull::stripe)
+                .when(is_striped(index), SaidInFull::stripe)
                 .before(before.take())
                 .beside(mark.take())
                 .after(std::mem::take(&mut end))
@@ -239,6 +251,7 @@ impl Thread {
                 // In line with the text over it.
                 .pl(left + Avatar::SIZE + BESIDE)
                 .pr(right)
+                .when(after_stripe, |problem| problem.pt(BELOW))
                 .pb(BELOW)
                 .typeset(cx.density().small)
                 .text_color(cx.theme().colors.diff_removed)
