@@ -56,3 +56,10 @@
  (function_signature_item
    name: (identifier) @function
    parameters: (parameters (self_parameter)))]
+
+; Upstream only knows a field by its own node, which a shorthand and a macro's
+; tokens don't have.
+(shorthand_field_identifier) @property
+(shorthand_field_initializer (identifier) @property)
+(token_tree "." . (identifier) @property)
+(token_tree "." . (identifier) @function . [(token_tree "(") "::"])

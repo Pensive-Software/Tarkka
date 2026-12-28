@@ -362,6 +362,100 @@ fn rust_variants_are_constants_where_the_syntax_names_their_enum() {
     }
 }
 
+/// The names in Rust `source` that are locals, parameters or fields, each as `name:role`.
+#[cfg(not(target_arch = "wasm32"))]
+fn rust_names(source: &str, range: Range<usize>) -> String {
+    install_test_grammars();
+    let spans = SyntaxState::default()
+        .tokens(
+            &snapshot(source),
+            &Registry::default().resolve("main.rs"),
+            &[],
+            range,
+            &SyntaxCancellation::default(),
+        )
+        .unwrap();
+    let names = spans.iter().filter_map(|span| {
+        let role = match span.role() {
+            TokenRole::Variable => "local",
+            TokenRole::Parameter => "param",
+            TokenRole::Property => "field",
+            _ => return None,
+        };
+        Some(format!("{}:{role}", &source[span.bytes()]))
+    });
+    names.collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_names_are_colored_by_the_declaration_in_scope() {
+    for (source, names) in [
+        (
+            "fn f(a: u8) { let b = a; g(b, other, path::b); }",
+            "a:param b:local a:param b:local",
+        ),
+        // The value is read before the name it's given is declared.
+        (
+            "fn f(a: u8) { let a = a; a }",
+            "a:param a:local a:param a:local",
+        ),
+        (
+            "fn f(a: u8) { { let a = 1; } a }",
+            "a:param a:local a:param",
+        ),
+        (
+            "fn f(a: u8) { if let Some(a) = a { a } else { a } }",
+            "a:param a:local a:param a:local a:param",
+        ),
+        (
+            "fn f(a: u8) { if let Some(b) = a && b > 1 { b } b }",
+            "a:param b:local a:param b:local b:local",
+        ),
+        (
+            "fn f() { while let Some(a) = next() { a } for (b, _) in a { b } b }",
+            "a:local a:local b:local b:local",
+        ),
+        (
+            "fn f(a: u8) { match a { b if b > a => b, NONE => b, Some(c @ 1) | Ok(c) => c } }",
+            "a:param a:param b:local b:local a:param b:local c:local c:local c:local",
+        ),
+        (
+            "fn f() { let a = |b: u8, (c, d)| a + b + c + d; a(b) }",
+            "a:local b:param c:param d:param b:param c:param d:param a:local",
+        ),
+        ("fn f() { let a = 1; fn g() { a } a }", "a:local a:local"),
+        ("fn f() { let a = 1; 'a: loop { break 'a; } }", "a:local"),
+    ] {
+        assert_eq!(rust_names(source, 0..source.len()), names, "{source}");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_fields_are_colored_in_shorthands_and_macros() {
+    for (source, names) in [
+        (
+            "struct S { x: u8 } fn f(s: S) { let S { x } = s; S { x }; S { x: x }; s.x; s.x() }",
+            "x:field s:param x:field s:param x:field x:field x:local s:param x:field s:param",
+        ),
+        (
+            "fn f(a: S) { p!(\"{}\", a, a.x, a.x(), a.x::<u8>(), a::x, S { a: 1 }, [a]); }",
+            "a:param a:param a:param x:field a:param a:param a:param",
+        ),
+    ] {
+        assert_eq!(rust_names(source, 0..source.len()), names, "{source}");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn rust_locals_declared_out_of_view_are_known() {
+    let source = "fn f(a: u8) { let b = 1; { let a = 2; }\n a + b }";
+    let line = source.find('\n').unwrap();
+    assert_eq!(rust_names(source, line..source.len()), "a:param b:local");
+}
+
 #[test]
 fn java_cold_and_warm_queries_inside_a_hidden_text_block() {
     let source = "record Box(String name) {\r\n String sample() { return \"\"\"\r\n 🦀 class Fake {}\r\n \"\"\"; }\r\n}";

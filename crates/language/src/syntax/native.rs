@@ -1,4 +1,5 @@
 mod predicates;
+mod rust_locals;
 
 use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
@@ -76,6 +77,7 @@ pub(super) struct Native {
     parser: Parser,
     tree: Option<Tree>,
     markdown: bool,
+    rust: bool,
     virtual_newline: bool,
 }
 
@@ -89,6 +91,7 @@ impl Native {
             parser,
             tree: None,
             markdown: language == "markdown",
+            rust: language == "rust",
             virtual_newline: false,
         })
     }
@@ -216,6 +219,25 @@ impl Native {
             }
             if remaining == 0 || cancel.is_cancelled() || cursor.did_exceed_match_limit() {
                 return Vec::new();
+            }
+        }
+        if self.rust {
+            let Some(locals) = rust_locals::find(tree.root_node(), rope, ranges, cancel) else {
+                return Vec::new();
+            };
+            // After every pattern, so a call to a closure in a local is colored as the local.
+            let pattern = self.grammar.query.pattern_count();
+            for (bytes, role) in locals {
+                found.extend(ranges.iter().filter_map(|range| {
+                    let visible = bytes.start.max(range.start)..bytes.end.min(range.end);
+                    (!visible.is_empty()).then(|| Capture {
+                        visible,
+                        bytes: bytes.clone(),
+                        role,
+                        pattern,
+                        index: 0,
+                    })
+                }));
             }
         }
         let spans = flatten(snapshot, &found);
