@@ -20,7 +20,7 @@ impl Programs {
         Self { folders }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn looking_in(folder: &Path) -> Self {
         Self {
             folders: vec![folder.into()],
