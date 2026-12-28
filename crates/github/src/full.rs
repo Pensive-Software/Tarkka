@@ -18,8 +18,9 @@ use crate::{
 /// How many lines of the old diff to show for an outdated thread that was on fewer, as GitHub does.
 const OUTDATED_LINES: usize = 4;
 
-/// Its newest commits, oldest first.
-const NEWEST: &str =
+/// The pull request's newest commits, oldest first. GitHub gives at most 100 at once, which is
+/// enough to count the ones that someone hasn't seen.
+const NEWEST_COMMITS: &str =
     "newest: commits(last: 100) { nodes { commit { oid author { name user { login } } } } }";
 
 /// A repository, with one of its pull requests.
@@ -53,7 +54,8 @@ struct AuthoredAnswer {
     author: Option<AuthorAnswer>,
 }
 
-/// Whoever wrote a commit, by the name in it, and their account if they have one.
+/// A commit has its author's name and email address. GitHub adds the `user` if the address belongs
+/// to an account.
 #[derive(Deserialize)]
 struct AuthorAnswer {
     name: Option<String>,
@@ -196,7 +198,7 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login }}
             repository(owner: $owner, name: $name) {{
-                pullRequest(number: $number) {{ {} body {NEWEST} {} {} {} {} }}
+                pullRequest(number: $number) {{ {} body {NEWEST_COMMITS} {} {} {} {} }}
             }}
         }}",
         pull::fields(),

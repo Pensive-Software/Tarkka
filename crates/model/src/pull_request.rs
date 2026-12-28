@@ -206,7 +206,7 @@ pub struct PullRequest {
     /// Markdown, and empty when its author wrote none.
     pub description: String,
     pub checks: Vec<Check>,
-    /// Its commits, oldest first. The forge may leave out the first of many.
+    /// Oldest first. If there are very many, the oldest ones may be missing.
     pub commits: Vec<CommitOnForge>,
     /// The people and teams asked for a review who haven't given one since.
     pub waiting_on: Vec<SharedString>,
@@ -215,24 +215,24 @@ pub struct PullRequest {
     pub remarks: Vec<Remark>,
 }
 
-/// A commit of a pull request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitOnForge {
     pub sha: String,
     pub author: SharedString,
 }
 
-/// The commits that came to a pull request after one that someone read it at.
+/// The commits that were pushed to a pull request since someone read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewCommits {
-    /// `None` when there's no telling, since the one they read isn't in it anymore.
+    /// `None` when the commit they read is no longer in the pull request, such as after a force push.
+    /// Then there's nothing to count from.
     pub count: Option<usize>,
-    /// Who made them, when that's one person other than the one looking.
+    /// Who wrote them. `None` when that's more than one person, or the person looking.
     pub by: Option<SharedString>,
 }
 
 impl PullRequest {
-    /// `None` when `commit` is still its newest.
+    /// The commits that were pushed after `commit`, or `None` when that's still the newest.
     pub fn since(&self, commit: &str) -> Option<NewCommits> {
         if self.pull.head_commit == commit {
             return None;

@@ -85,7 +85,8 @@ impl FakeForge {
         *self.pulls.lock().expect("not poisoned") = pulls;
     }
 
-    /// Moves the threads on `path` one line down, as when a line is pushed above them.
+    /// Moves the threads on `path` one line down, as GitHub does when someone pushes a commit that
+    /// adds a line above them.
     pub fn move_down(&self, path: &Path) {
         let mut said = self.said.lock().expect("not poisoned");
         let threads = said.iter_mut().flat_map(|said| &mut said.full.threads);

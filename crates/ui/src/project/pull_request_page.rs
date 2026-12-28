@@ -60,7 +60,8 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Reads the list and the open pull request again if they're old, while they're on screen.
+    /// Reads the list of pull requests and the open one again, if they're on screen and it's been a
+    /// while since they were read.
     pub(super) fn catch_up_pull_requests(&self, cx: &mut Context<Self>) {
         if self.panel(cx) == Panel::PullRequests
             && let Some(shown) = &self.pull_requests

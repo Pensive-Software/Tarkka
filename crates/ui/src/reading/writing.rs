@@ -287,9 +287,11 @@ impl ReadingView {
         })
     }
 
-    /// Moves the box with what it's on. When its file went or has no lines to show, `draft` becomes
-    /// a comment instead, so nothing typed is lost. Nobody added that one, so on a pull request
-    /// `kept` is put aside for the forge not to get it.
+    /// Moves the box along with the lines it's on. When its file is gone, or has no lines to show, the
+    /// box closes without losing what was typed. On uncommitted work and commits, `draft` becomes a
+    /// comment. On a pull request, a new comment is saved on GitHub right away, but the person hasn't
+    /// pressed the button for that yet. So there, `kept` holds what they typed, and it's
+    /// [put aside](Self::put_aside) instead.
     pub(super) fn keep_draft(
         &mut self,
         draft: Option<Draft>,
@@ -322,7 +324,7 @@ impl ReadingView {
         if !self.saves_comments() {
             return self.end_writing(draft, cx);
         }
-        // The review still has the one that was being changed.
+        // If the person was changing a comment, the review still has that comment as it was.
         self.writing = None;
         self.put_aside(kept);
     }

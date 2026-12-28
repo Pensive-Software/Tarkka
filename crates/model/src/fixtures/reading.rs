@@ -134,8 +134,8 @@ pub fn everyday_on_forge(
     (pull, forge, on_forge)
 }
 
-/// Pushes a commit to `pull`, one of [`everyday_on_forge`], that puts a line above the others in
-/// its manifest, and moves the comments there. Gives the pull request as it is then.
+/// Pushes a commit that adds a line at the top of the manifest, which moves the comments there one
+/// line down. `pull` is from [`everyday_on_forge`]. Returns the pull request with the new commit.
 pub fn push_everyday(
     git: &FakeGit,
     forge: &FakeForge,
@@ -157,8 +157,8 @@ pub fn push_everyday(
     pushed
 }
 
-/// The same with what `edit` does to the files as they are after the pull request, given those
-/// before it.
+/// Pushes a commit with any change. `edit` gets the files as they were before the pull request and
+/// as they are after it, and changes the second. Otherwise the same as [`push_everyday`].
 pub fn push(
     git: &FakeGit,
     forge: &FakeForge,
@@ -177,7 +177,8 @@ pub fn push(
         open: vec![pushed.clone()],
         unread: HashSet::new(),
     });
-    // It refuses comments on older commits from when it's read.
+    // GitHub refuses comments on older commits as soon as someone pushes. The fake only does so
+    // after the pull request has been read again, so this reads it.
     (forge.pull_request(repository, pushed.number)).expect("it's served");
     pushed
 }

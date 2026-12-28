@@ -1,4 +1,4 @@
-//! Tells of the commits that were pushed to a pull request after those on its page, and offers to
+//! The notice that commits were pushed to a pull request after its page was opened, with a button to
 //! show them.
 
 use components::{Button, ButtonStyle, Icon, IconName};
@@ -9,7 +9,6 @@ use theme::{ActiveTheme, Typeset, dp};
 use super::{ReadingView, loading::Loading};
 use crate::view_callback;
 
-/// How the button that shows them is called.
 pub(super) fn show_label(new: &NewCommits) -> &'static str {
     match new.count {
         Some(1) => "Show it",
@@ -17,7 +16,7 @@ pub(super) fn show_label(new: &NewCommits) -> &'static str {
     }
 }
 
-/// Goes before "you haven't seen".
+/// The start of a sentence that ends in "you haven't seen", such as "ragna pushed 2 commits".
 pub(super) fn who_pushed(new: &NewCommits) -> SharedString {
     let commits = match new.count {
         Some(1) => "1 commit".into(),
@@ -33,7 +32,7 @@ pub(super) fn who_pushed(new: &NewCommits) -> SharedString {
 }
 
 impl ReadingView {
-    /// `None` while the page has the newest.
+    /// The commits that were pushed after the ones on the page, or `None` when there are none.
     pub(super) fn new_commits(&self, cx: &Context<Self>) -> Option<NewCommits> {
         let done = matches!(self.loading, Loading::Done { .. });
         let reader = self.reader.as_ref().filter(|_| done)?;

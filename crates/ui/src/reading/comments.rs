@@ -269,8 +269,8 @@ impl Comments {
         self.all.len() < before
     }
 
-    /// Has the comment `id` say what `thread` does, on `file` if that's on the page. It stays as it
-    /// was otherwise, such as open.
+    /// Replaces what the comment `id` says with `thread`, and moves it to `file` if the page has that
+    /// file. An open comment stays open, and a closed one closed.
     pub fn update_thread(&mut self, id: CommentId, file: Option<usize>, thread: ReviewThread) {
         let Some(mut comment) = self.remove(id) else {
             return;

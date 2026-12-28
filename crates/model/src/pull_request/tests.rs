@@ -92,7 +92,7 @@ fn nearby_ones_share_a_file_with_the_branch_and_are_someone_elses() {
 }
 
 #[test]
-fn it_says_who_pushed_and_how_many_as_far_as_that_s_known() {
+fn new_commits_have_an_author_and_a_count_when_those_are_known() {
     let mut full = fixtures::pull_requests::discussed();
     let commit = |sha: &str, author: &str| CommitOnForge {
         sha: sha.into(),
@@ -114,6 +114,6 @@ fn it_says_who_pushed_and_how_many_as_far_as_that_s_known() {
     assert_eq!(full.since("a"), new(Some(2), None));
     full.me = "leif".into();
     assert_eq!(full.since("b"), new(Some(1), None));
-    // Its history was written anew.
+    // After a force push, the commit that was read isn't in the pull request anymore.
     assert_eq!(full.since("z"), new(None, None));
 }

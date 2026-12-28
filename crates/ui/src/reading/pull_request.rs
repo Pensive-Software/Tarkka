@@ -16,10 +16,11 @@ pub(super) struct Reader {
     pub forge: Entity<LivePullRequest>,
     /// A worktree of the repository it's open in.
     worktree: PathBuf,
-    /// The ones that the files on the page are from.
+    /// The commits that the files on the page are from.
     pub commits: PullRequestCommits,
-    /// The ones to read files from next, which are the same until newer ones are asked for.
-    next: PullRequestCommits,
+    /// The commits to read files from. They differ from `commits` from when the person asks for newer
+    /// ones until those are on the page.
+    wanted_commits: PullRequestCommits,
     pub sign_in: Entity<SignIn>,
     /// Whether the forge hasn't answered yet.
     asking: bool,
@@ -29,7 +30,7 @@ pub(super) struct Reader {
 impl Reader {
     fn compare(&self, projects: &Entity<Projects>, cx: &mut App) -> Task<Result<Comparison>> {
         projects.update(cx, |projects, cx| {
-            projects.compare(&self.worktree, self.next.clone(), cx)
+            projects.compare(&self.worktree, self.wanted_commits.clone(), cx)
         })
     }
 }
@@ -78,7 +79,7 @@ impl ReadingView {
         let commits = PullRequestCommits::new(&repository, &pull);
         view.reader = Some(Reader {
             forge,
-            next: commits.clone(),
+            wanted_commits: commits.clone(),
             commits,
             worktree,
             sign_in,
@@ -168,9 +169,11 @@ impl ReadingView {
         }
     }
 
-    /// Reads what was said and pushed since, or all of it if the forge refused and may not anymore,
-    /// for when someone comes back to it. Why it refused stays until it answers, since nobody asked
-    /// for this.
+    /// Call it when someone comes back to the pull request, to read what was said and pushed since.
+    ///
+    /// If GitHub refused to show the pull request before, but may allow it by now, this tries again.
+    /// The reason it refused stays on the page until GitHub answers, since the person didn't ask to
+    /// try again.
     pub fn catch_up(&mut self, now: SystemTime, cx: &mut Context<Self>) {
         match (self.unread(), &self.reader) {
             (Some(Unread::Problem(problem)), _) if problem.may_be_over(now) => {
@@ -201,27 +204,27 @@ impl ReadingView {
         let commits = PullRequestCommits::new(forge.repository(), &full.pull);
         self.show_overview(full, cx);
         let reader = self.reader.as_mut()?;
-        (commits != reader.next).then(|| {
-            reader.next = commits;
+        (commits != reader.wanted_commits).then(|| {
+            reader.wanted_commits = commits;
             reader.compare(&self.projects, cx)
         })
     }
 
-    /// Reads the files again from its newest commits. Those on the page stay until they're here.
+    /// Shows the files of the newest commits. The files on the page stay until the new ones are read.
     pub(super) fn show_commits(&mut self, cx: &mut Context<Self>) {
         let Some(reader) = &mut self.reader else {
             return;
         };
         let forge = reader.forge.read(cx);
-        reader.next = PullRequestCommits::new(forge.repository(), forge.known().pull());
+        reader.wanted_commits = PullRequestCommits::new(forge.repository(), forge.known().pull());
         self.close_review(cx);
         self.try_again(cx);
     }
 
-    /// Call it when the files that were read go on the page.
-    pub(super) fn take_next_commits(&mut self) {
+    /// Call it when the files of [`Reader::wanted_commits`] go on the page.
+    pub(super) fn wanted_commits_shown(&mut self) {
         if let Some(reader) = &mut self.reader {
-            reader.commits.clone_from(&reader.next);
+            reader.commits.clone_from(&reader.wanted_commits);
         }
     }
 
@@ -236,8 +239,8 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Shows what was read of it since, whether for this page or another. Its files stay as
-    /// they are until [`Self::show_commits`].
+    /// Shows what's new about the pull request, whether this window or another one read it. The files
+    /// stay those of the commits on the page, until [`Self::show_commits`].
     pub(super) fn show_newer(&mut self, cx: &mut Context<Self>) {
         let done = matches!(self.loading, Loading::Done { .. });
         let (Some(reader), Some(overview)) = (&self.reader, &self.overview) else {
@@ -279,7 +282,8 @@ impl ReadingView {
                 thread.place.clone_from(&known.thread.place);
             }
             let known = known.map(|known| {
-                // Its file can come back without anything new about the thread.
+                // A new commit can bring back the file that the thread is on. The thread is still the
+                // same, but it has to go on that file now.
                 let is_back = known.file.is_none() && self.file_at(&thread.path).is_some();
                 (known.id, !is_back && known.thread == thread)
             });

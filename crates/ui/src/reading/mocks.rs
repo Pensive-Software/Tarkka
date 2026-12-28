@@ -312,7 +312,7 @@ fn sweeping(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     open(subject, files(read), threads, then, window, cx)
 }
 
-/// With commits that were pushed after the ones it's read from.
+/// A pull request that got two more commits after the one that's on the page.
 fn behind(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     let pushed = |full: &mut PullRequest| {
         let newest = full.commits[0].clone();

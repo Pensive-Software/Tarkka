@@ -101,7 +101,7 @@ impl ReadingView {
         })
     }
 
-    /// Has `draft` wait for [`Self::restore_unsent`], as when the page closes and opens again.
+    /// Keeps a comment that isn't finished until [`Self::restore_unsent`] can put it back on the page.
     pub(super) fn put_aside(&mut self, draft: Option<UnsentComment>) {
         if let Some(keeping) = &mut self.keeping {
             keeping.waiting.splice(0..0, draft);

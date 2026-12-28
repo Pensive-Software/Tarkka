@@ -78,8 +78,9 @@ impl ReadingView {
             .children(about)
     }
 
-    /// Has the notice of newer commits where the title row has no room for it. The review form says
-    /// the same and needs the height.
+    /// The notice of new commits, in a row of its own where the window is too narrow to have it in the
+    /// title row. The review form has the same notice and needs the height, so the row makes way for
+    /// it.
     pub(super) fn under_title(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
         let shows = self.folds_list(window) && !self.reviewing.is_open();
         let notice = self.new_commits_notice(cx).filter(|_| shows)?;

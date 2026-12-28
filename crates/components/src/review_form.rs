@@ -173,8 +173,8 @@ impl ReviewForm {
         self
     }
 
-    /// Says which commits came that the person hasn't seen, such as "ragna pushed 2 commits", with
-    /// the label of the button that shows them.
+    /// Warns the person about commits they haven't seen. The first part says who pushed them, such as
+    /// "ragna pushed 2 commits", and the second is the label of the button that shows them.
     pub fn pushed(mut self, pushed: Option<(SharedString, &'static str)>) -> Self {
         self.pushed = pushed;
         self
