@@ -20,8 +20,6 @@ ignore = [
     { id = "RUSTSEC-2026-0546", reason = "it needs `extract` or the stream reader" },
     { id = "RUSTSEC-2026-0547", reason = "it needs the `legacy-zip` feature" },
     { id = "RUSTSEC-2026-0548", reason = "it needs the stream reader" },
-    # Remove once GPUI's `accesskit_unix` and `ashpd` use zbus 6. Version 5 has no fixed release.
-    { id = "RUSTSEC-2026-0724", reason = "only another program on the user's own D-Bus session can cut Tarkka off from it, and nothing leaks" },
 ]
 
 [bans]
