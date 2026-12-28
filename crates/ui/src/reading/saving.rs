@@ -41,6 +41,7 @@ pub(super) struct Failed {
 pub(super) enum Fix {
     Again,
     OnFile,
+    ShowCommits,
 }
 
 impl Fix {
@@ -48,6 +49,7 @@ impl Fix {
         match self {
             Self::Again => "Try again",
             Self::OnFile => "Add to the file",
+            Self::ShowCommits => "Show them",
         }
     }
 }
@@ -78,6 +80,7 @@ impl ReadingView {
         match fix {
             Fix::Again => self.save_again(id, cx),
             Fix::OnFile => self.add_to_file(id, cx),
+            Fix::ShowCommits => self.show_commits(cx),
         }
     }
 
@@ -186,7 +189,7 @@ impl ReadingView {
             self.comments.restore(comment);
             return Some(id);
         }
-        let file = self.file_of(&pending.unsent);
+        let file = self.file_at(&pending.unsent.thread.path);
         let unreadable = file.is_some_and(|file| self.files[file].file.failed.is_some());
         let placeable = on_page
             || pending.unsent.code.is_some()
@@ -232,10 +235,7 @@ pub(super) fn refusal(
             "Your GitHub sign-in can only read".into(),
             Some("Sign in again to let it write."),
         ),
-        WriteProblem::NewerCommits => (
-            "There are newer commits".into(),
-            Some("Open the pull request again to see them."),
-        ),
+        WriteProblem::NewerCommits => ("There are newer commits".into(), None),
         WriteProblem::Gone => ("GitHub no longer has this pull request".into(), None),
         WriteProblem::NoPlace => return None,
     })
@@ -300,7 +300,8 @@ impl Failed {
         let is_on_file = matches!(place, ReviewPlace::File);
         let fix = match error.downcast_ref() {
             Some(WriteProblem::NoPlace) if !is_on_file => Some(Fix::OnFile),
-            Some(WriteProblem::NoPlace | WriteProblem::NewerCommits | WriteProblem::Gone) => None,
+            Some(WriteProblem::NewerCommits) => Some(Fix::ShowCommits),
+            Some(WriteProblem::NoPlace | WriteProblem::Gone) => None,
             _ => Some(Fix::Again),
         };
         let why = match (refusal(error, forge.repository()), error.downcast_ref()) {

@@ -11,8 +11,12 @@ use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
 use theme::{Dp, dp};
 
 use super::{
-    Dismiss, ReadingView, SendReview, WriteComment, WriteReview, comments::Status,
-    loading::Loading, pull_request::Reader, saving::refusal,
+    Dismiss, ReadingView, SendReview, WriteComment, WriteReview,
+    comments::Status,
+    loading::Loading,
+    new_commits::{show_label, who_pushed},
+    pull_request::Reader,
+    saving::refusal,
 };
 use crate::{
     change_after, review_mark,
@@ -187,7 +191,8 @@ impl ReadingView {
         let room = page.size.map(|side| (side - around).max(Pixels::ZERO));
         let focused = summary.focus_handle(cx).is_focused(window);
         let mark = review_mark::mark(review.written.verdict);
-        let pushed = pull.head_commit != reader.commits.head;
+        let new = self.new_commits(cx);
+        let pushed = new.map(|new| (who_pushed(&new), show_label(&new)));
         let failed = review.failed.as_ref();
         let comments = forge.pending().count();
         let failed_replies = forge.failed_review_replies().count();
@@ -205,7 +210,7 @@ impl ReadingView {
             .comments(comments, forge.failed_comments() - failed_replies)
             .replies(forge.waiting() - comments, failed_replies)
             .editing(self.is_editing())
-            .pushed(pushed.then_some("There are commits"))
+            .pushed(pushed)
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))
             .keys(shortcut(&Dismiss, cx), shortcut(&SendReview, cx))
             .on_verdict(view_callback_with(cx, |this: &mut Self, mark, _, cx| {
@@ -228,6 +233,9 @@ impl ReadingView {
                 if let Some(reader) = &this.reader {
                     (reader.forge).update(cx, |forge, cx| forge.try_failed_again(cx));
                 }
+            }))
+            .on_show_commits(view_callback(cx, |this: &mut Self, _, cx| {
+                this.show_commits(cx)
             }))
             .on_edit(view_callback(cx, |this: &mut Self, window, cx| {
                 this.write_comment(&WriteComment, window, cx)

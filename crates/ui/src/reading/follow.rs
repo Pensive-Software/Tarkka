@@ -100,6 +100,7 @@ impl ReadingView {
             && (self.files.iter().zip(&files))
                 .all(|(was, now)| was.file.change.path == now.change.path);
         let draft = self.draft(cx);
+        let kept = self.kept_draft(cx).filter(|_| self.saves_comments());
         let followed = self.take_files(files, cx);
         if same_paths && followed.moves.is_empty() {
             return;
@@ -117,7 +118,7 @@ impl ReadingView {
             (change(home.current), top)
         });
 
-        self.keep_draft(draft, &followed, cx);
+        self.keep_draft(draft, kept, &followed, cx);
         self.follow_comments(&followed, cx);
         self.pick = (self.pick).and_then(|pick| followed.pick(pick, &self.files, cx));
         self.hovered_title = self.hovered_title.and_then(|file| followed.place(file));

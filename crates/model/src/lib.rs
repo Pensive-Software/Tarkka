@@ -93,8 +93,8 @@ pub use projects::{
 };
 pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use pull_request::{
-    ChangedPaths, Check, CheckState, Checks, ForgeId, Label, NextPart, PullRequest,
-    PullRequestPart, PullRequestSummary, PullRequests, Review, Verdict,
+    ChangedPaths, Check, CheckState, Checks, CommitOnForge, ForgeId, Label, NewCommits, NextPart,
+    PullRequest, PullRequestPart, PullRequestSummary, PullRequests, Review, Verdict,
 };
 pub use pull_request_list::{PullRequestList, PullRequestLists, Unread};
 pub use recent::{RecentBackend, RecentProject};

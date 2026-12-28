@@ -19,9 +19,9 @@ use super::{
 };
 use crate::{
     Backend, Document, FileChange, FileKey, FileOrigin, FileSource, FileStatus, FileVersions,
-    ForgeId, ForgeRepository, GitBackend, LivePullRequest, Origin, PullRequest, PullRequestCommits,
-    PullRequestLists, PullRequestSummary, PullRequests, Remark, Review, Source, Verdict, Version,
-    document::Contents,
+    ForgeBackend, ForgeId, ForgeRepository, GitBackend, LivePullRequest, Origin, PullRequest,
+    PullRequestCommits, PullRequestLists, PullRequestSummary, PullRequests, Remark, Review, Source,
+    Verdict, Version, document::Contents,
 };
 
 /// A changed file with both of its versions open.
@@ -135,29 +135,50 @@ pub fn everyday_on_forge(
 }
 
 /// Pushes a commit to `pull`, one of [`everyday_on_forge`], that puts a line above the others in
-/// its manifest. Gives the pull request as it is then.
+/// its manifest, and moves the comments there. Gives the pull request as it is then.
 pub fn push_everyday(
     git: &FakeGit,
     forge: &FakeForge,
     repository: &ForgeRepository,
     pull: &PullRequestSummary,
 ) -> PullRequestSummary {
-    let mut pushed = pull.clone();
-    pushed.head_commit = "f".repeat(40);
-    let (base, mut head) = everyday_trees();
-    for (path, version) in &mut head {
-        if let Version::Text(text) = version
-            && path.ends_with("Cargo.toml")
-        {
-            text.insert_str(0, "# Boats and trains\n");
+    let mut manifest = None;
+    let pushed = push(git, forge, repository, pull, |_, head| {
+        for (path, version) in head {
+            if let Version::Text(text) = version
+                && path.ends_with("Cargo.toml")
+            {
+                text.insert_str(0, "# Boats and trains\n");
+                manifest = Some(path.clone());
+            }
         }
-    }
+    });
+    forge.move_down(&manifest.expect("it changes the manifest"));
+    pushed
+}
+
+/// The same with what `edit` does to the files as they are after the pull request, given those
+/// before it.
+pub fn push(
+    git: &FakeGit,
+    forge: &FakeForge,
+    repository: &ForgeRepository,
+    pull: &PullRequestSummary,
+    edit: impl FnOnce(&Tree, &mut Tree),
+) -> PullRequestSummary {
+    let mut pushed = pull.clone();
+    let again = pull.head_commit.starts_with('f');
+    pushed.head_commit = if again { "e" } else { "f" }.repeat(40);
+    let (base, mut head) = everyday_trees();
+    edit(&base, &mut head);
     git.offer(PullRequestCommits::new(repository, &pushed), base, head);
     forge.serve(PullRequests {
         me: ME.into(),
         open: vec![pushed.clone()],
         unread: HashSet::new(),
     });
+    // It refuses comments on older commits from when it's read.
+    (forge.pull_request(repository, pushed.number)).expect("it's served");
     pushed
 }
 

@@ -1,7 +1,12 @@
 //! One pull request on its forge: reading it, and the person's review, which it keeps saving there
 //! whether a page shows it or not.
 
-use std::{collections::HashSet, mem, rc::Rc, time::Duration};
+use std::{
+    collections::HashSet,
+    mem,
+    rc::Rc,
+    time::{Duration, SystemTime},
+};
 
 use anyhow::Result;
 use futures::channel::oneshot;
@@ -27,6 +32,8 @@ mod replying;
 mod resolving;
 mod sending;
 
+/// How long it goes before coming back to it reads it again.
+const FRESH: Duration = Duration::from_secs(60);
 /// How long until a comment is tried again by itself once the forge couldn't be reached.
 pub const SAVE_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
@@ -70,6 +77,8 @@ pub struct LivePullRequest {
     resolving: Vec<Resolving>,
     /// The replies the person is writing or sending, at most one for each thread.
     replies: Vec<DraftReply>,
+    /// When it was last read because someone came back to it.
+    caught_up: Option<SystemTime>,
 }
 
 enum Answer {
@@ -95,6 +104,7 @@ impl LivePullRequest {
             review: DraftReview::default(),
             resolving: Vec::new(),
             replies: Vec::new(),
+            caught_up: None,
         }
     }
 
@@ -180,6 +190,31 @@ impl LivePullRequest {
             cx,
         );
         cx.spawn(async move |_, _| answered.await?)
+    }
+
+    /// Reads it again, unless that was just done, for when someone comes back to it. When that
+    /// fails, what's known of it stays.
+    pub fn catch_up(&mut self, now: SystemTime, cx: &mut Context<Self>) {
+        let age = (self.caught_up).map(|was| now.duration_since(was).unwrap_or_default());
+        if age.is_none_or(|age| age >= FRESH) {
+            self.caught_up = Some(now);
+            self.read(cx).detach();
+        }
+    }
+
+    /// Finds out about commits that a comment was refused for, and tries nothing again.
+    fn find_newer(&mut self, cx: &mut Context<Self>) {
+        self.queue.push(
+            async move |this, cx| {
+                let Ok(reading) = this.update(cx, |this, cx| this.call_read(cx)) else {
+                    return;
+                };
+                if let Ok(full) = reading.await {
+                    this.update(cx, |this, cx| this.take(full, cx)).ok();
+                }
+            },
+            cx,
+        );
     }
 
     /// Has `unsent` as the comment `id`, or as a new one when that's gone. Its lines are those of
@@ -388,6 +423,8 @@ impl LivePullRequest {
         if comment.is_saved() {
             return;
         }
+        let refused_for = matches!(error.downcast_ref(), Some(WriteProblem::NewerCommits))
+            .then(|| comment.commit.clone());
         let deleting = mem::take(&mut comment.deleted);
         // Deleting something later, once it's back on the page, would come as a surprise.
         let wait = again_after(&error).filter(|_| !deleting);
@@ -404,6 +441,9 @@ impl LivePullRequest {
             unsure: comment.maybe.is_some(),
             again,
         });
+        if refused_for.is_some_and(|commit| commit == self.head()) {
+            self.find_newer(cx);
+        }
         cx.notify();
     }
 

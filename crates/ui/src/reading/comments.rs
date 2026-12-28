@@ -269,14 +269,16 @@ impl Comments {
         self.all.len() < before
     }
 
-    /// Has the comment `id` say what `thread` does. It stays as it was otherwise, such as open.
-    pub fn update_thread(&mut self, id: CommentId, thread: ReviewThread) {
+    /// Has the comment `id` say what `thread` does, on `file` if that's on the page. It stays as it
+    /// was otherwise, such as open.
+    pub fn update_thread(&mut self, id: CommentId, file: Option<usize>, thread: ReviewThread) {
         let Some(mut comment) = self.remove(id) else {
             return;
         };
         if comment.thread.resolved != thread.resolved {
             comment.included = !thread.resolved;
         }
+        comment.file = file.or(comment.file);
         comment.written = self.read(&thread);
         comment.thread = thread;
         comment.state.rewritten();

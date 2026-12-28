@@ -16,8 +16,10 @@ pub(super) struct Reader {
     pub forge: Entity<LivePullRequest>,
     /// A worktree of the repository it's open in.
     worktree: PathBuf,
-    /// The ones its files are read from.
+    /// The ones that the files on the page are from.
     pub commits: PullRequestCommits,
+    /// The ones to read files from next, which are the same until newer ones are asked for.
+    next: PullRequestCommits,
     pub sign_in: Entity<SignIn>,
     /// Whether the forge hasn't answered yet.
     asking: bool,
@@ -27,7 +29,7 @@ pub(super) struct Reader {
 impl Reader {
     fn compare(&self, projects: &Entity<Projects>, cx: &mut App) -> Task<Result<Comparison>> {
         projects.update(cx, |projects, cx| {
-            projects.compare(&self.worktree, self.commits.clone(), cx)
+            projects.compare(&self.worktree, self.next.clone(), cx)
         })
     }
 }
@@ -73,9 +75,11 @@ impl ReadingView {
             }
         })
         .detach();
+        let commits = PullRequestCommits::new(&repository, &pull);
         view.reader = Some(Reader {
             forge,
-            commits: PullRequestCommits::new(&repository, &pull),
+            next: commits.clone(),
+            commits,
             worktree,
             sign_in,
             asking: false,
@@ -164,13 +168,18 @@ impl ReadingView {
         }
     }
 
-    /// Reads it again if the forge refused and may not anymore, for when someone comes back to it.
-    /// Why it refused stays until it answers, since nobody asked for this.
-    pub fn read_if_unread(&mut self, now: SystemTime, cx: &mut Context<Self>) {
-        if let Some(Unread::Problem(problem)) = self.unread()
-            && problem.may_be_over(now)
-        {
-            self.start_reading(cx);
+    /// Reads what was said and pushed since, or all of it if the forge refused and may not anymore,
+    /// for when someone comes back to it. Why it refused stays until it answers, since nobody asked
+    /// for this.
+    pub fn catch_up(&mut self, now: SystemTime, cx: &mut Context<Self>) {
+        match (self.unread(), &self.reader) {
+            (Some(Unread::Problem(problem)), _) if problem.may_be_over(now) => {
+                self.start_reading(cx)
+            }
+            (None, Some(reader)) if !self.is_opening() => {
+                (reader.forge).update(cx, |forge, cx| forge.catch_up(now, cx));
+            }
+            _ => {}
         }
     }
 
@@ -192,10 +201,28 @@ impl ReadingView {
         let commits = PullRequestCommits::new(forge.repository(), &full.pull);
         self.show_overview(full, cx);
         let reader = self.reader.as_mut()?;
-        (commits != reader.commits).then(|| {
-            reader.commits = commits;
+        (commits != reader.next).then(|| {
+            reader.next = commits;
             reader.compare(&self.projects, cx)
         })
+    }
+
+    /// Reads the files again from its newest commits. Those on the page stay until they're here.
+    pub(super) fn show_commits(&mut self, cx: &mut Context<Self>) {
+        let Some(reader) = &mut self.reader else {
+            return;
+        };
+        let forge = reader.forge.read(cx);
+        reader.next = PullRequestCommits::new(forge.repository(), forge.known().pull());
+        self.close_review(cx);
+        self.try_again(cx);
+    }
+
+    /// Call it when the files that were read go on the page.
+    pub(super) fn take_next_commits(&mut self) {
+        if let Some(reader) = &mut self.reader {
+            reader.commits.clone_from(&reader.next);
+        }
     }
 
     pub(super) fn show_overview(&mut self, full: Rc<PullRequest>, cx: &mut Context<Self>) {
@@ -209,8 +236,8 @@ impl ReadingView {
         cx.notify();
     }
 
-    /// Shows what was read of it since, whether for this page or another. Its files stay those of
-    /// the commits it opened on.
+    /// Shows what was read of it since, whether for this page or another. Its files stay as
+    /// they are until [`Self::show_commits`].
     pub(super) fn show_newer(&mut self, cx: &mut Context<Self>) {
         let done = matches!(self.loading, Loading::Done { .. });
         let (Some(reader), Some(overview)) = (&self.reader, &self.overview) else {
@@ -251,13 +278,17 @@ impl ReadingView {
                 thread.path.clone_from(&known.thread.path);
                 thread.place.clone_from(&known.thread.place);
             }
-            let known = known.map(|known| (known.id, known.thread == thread));
+            let known = known.map(|known| {
+                // Its file can come back without anything new about the thread.
+                let is_back = known.file.is_none() && self.file_at(&thread.path).is_some();
+                (known.id, !is_back && known.thread == thread)
+            });
             if known.map_or(!same_commits, |(_, same)| same) {
                 continue;
             }
             let file = self.reveal_thread(&thread, cx);
             match known {
-                Some((id, _)) => self.comments.update_thread(id, thread),
+                Some((id, _)) => self.comments.update_thread(id, file, thread),
                 None => self.comments.add_thread(file, thread),
             }
             changed = true;

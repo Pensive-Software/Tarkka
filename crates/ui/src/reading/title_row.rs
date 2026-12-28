@@ -2,7 +2,7 @@
 //! folded, what's being read, and the ways to every comment and to the review.
 
 use components::{BackButton, Button, FadeText};
-use gpui::{Context, IntoElement, Window, div, prelude::*};
+use gpui::{Context, Div, IntoElement, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
 use super::{Dismiss, ReadingEvent, ReadingView};
@@ -74,6 +74,25 @@ impl ReadingView {
                     .when(self.subject.number().is_some(), |title| title.min_w(NUMBER))
                     .child(FadeText::new(self.title(), |colors| colors.surface_app)),
             )
+            .children(self.new_commits_notice(cx).filter(|_| !folds))
             .children(about)
+    }
+
+    /// Has the notice of newer commits where the title row has no room for it. The review form says
+    /// the same and needs the height.
+    pub(super) fn under_title(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
+        let shows = self.folds_list(window) && !self.reviewing.is_open();
+        let notice = self.new_commits_notice(cx).filter(|_| shows)?;
+        let density = cx.density();
+        let row = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(density.row_height + dp(6.))
+            .px(density.row_padding)
+            .border_b_1()
+            .border_color(cx.theme().colors.border_subtle)
+            .child(notice);
+        Some(row)
     }
 }

@@ -9,7 +9,7 @@ use std::{
 
 use super::{HOUR, as_of, reading::on_forge};
 use crate::{
-    ChangedPaths, Check, CheckState, Checks, DiffLine, ForgeId, Label, PullRequest,
+    ChangedPaths, Check, CheckState, Checks, CommitOnForge, DiffLine, ForgeId, Label, PullRequest,
     PullRequestCommits, PullRequestPart, PullRequestSummary, PullRequests, Remark, Review,
     ReviewComment, ReviewPlace, ReviewThread, Verdict,
 };
@@ -571,6 +571,10 @@ pub fn unsaid(pull: PullRequestSummary) -> PullRequest {
             .chain([("release", CheckState::Skipped)])
             .map(check)
             .collect(),
+        commits: vec![CommitOnForge {
+            sha: pull.head_commit.clone(),
+            author: pull.author.clone(),
+        }],
         waiting_on: pull.wants_you.then(|| ME.into()).into_iter().collect(),
         threads: Vec::new(),
         remarks: Vec::new(),

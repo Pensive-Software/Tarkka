@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashSet,
+    path::Path,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -16,9 +17,9 @@ use super::{
     pull_requests::{ME, busy, discussed, unsaid},
 };
 use crate::{
-    CommentOnForge, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, ForgeSignIn, NewComment,
-    NewReview, NextPart, PullRequest, PullRequestPart, PullRequests, Remark, ReviewComment,
-    ReviewPlace, ReviewThread, ThreadOnForge, Verdict, WriteProblem,
+    CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, ForgeSignIn,
+    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequests, Remark,
+    ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict, WriteProblem,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -82,6 +83,21 @@ impl FakeForge {
     /// Answers with `pulls` from now on, as after someone pushes or merges.
     pub fn serve(&self, pulls: PullRequests) {
         *self.pulls.lock().expect("not poisoned") = pulls;
+    }
+
+    /// Moves the threads on `path` one line down, as when a line is pushed above them.
+    pub fn move_down(&self, path: &Path) {
+        let mut said = self.said.lock().expect("not poisoned");
+        let threads = said.iter_mut().flat_map(|said| &mut said.full.threads);
+        for thread in threads.filter(|thread| thread.path == path) {
+            if let ReviewPlace::Lines { first, last } = &mut thread.place {
+                for line in [first, last] {
+                    if let DiffLine::New(line) = line {
+                        *line += 1;
+                    }
+                }
+            }
+        }
     }
 
     /// Every read and write fails with `problem` from now on, or works again with `None`.
@@ -236,7 +252,12 @@ impl ForgeBackend for FakeForge {
         let mut all = self.said.lock().expect("not poisoned");
         if let Some(said) = all.iter_mut().find(|said| said.full.pull.id == pull.id) {
             if said.full.pull != *pull {
+                let mut commits = std::mem::take(&mut said.full.commits);
+                if said.full.pull.head_commit != pull.head_commit {
+                    commits.extend(unsaid(pull.clone()).commits);
+                }
                 said.full = PullRequest {
+                    commits,
                     description: std::mem::take(&mut said.full.description),
                     threads: std::mem::take(&mut said.full.threads),
                     remarks: std::mem::take(&mut said.full.remarks),

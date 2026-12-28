@@ -9,8 +9,8 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    CheckState, CommentsOn, DiffLine, ForgeCli, ForgeId, ForgeProblem, LivePullRequest, Projects,
-    PullRequest, ReviewThread, TokenSource, Verdict, WriteProblem,
+    CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
+    LivePullRequest, Projects, PullRequest, ReviewThread, TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -312,6 +312,29 @@ fn sweeping(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     open(subject, files(read), threads, then, window, cx)
 }
 
+/// With commits that were pushed after the ones it's read from.
+fn behind(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
+    let pushed = |full: &mut PullRequest| {
+        let newest = full.commits[0].clone();
+        let earlier = ["read", "earlier"].map(|sha| CommitOnForge {
+            sha: sha.into(),
+            ..newest.clone()
+        });
+        full.commits.splice(0..0, earlier);
+    };
+    let read_before: Then = |view, _, cx| {
+        if let Some(reader) = &mut view.reader {
+            reader.commits.head = "read".into();
+        }
+        cx.notify();
+    };
+    let view = from_git(FakeGit::default(), pushed, read_before, window, cx);
+    if let Ok(view) = view.clone().downcast() {
+        once_laid_out(view, then, window);
+    }
+    view
+}
+
 /// Goes on as many lines as `more` says past the picked one.
 fn comment(
     view: &mut ReadingView,
@@ -491,6 +514,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("reading", "pull_request", |window, cx| {
             from_git(FakeGit::default(), |_| {}, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("reading", "new_commits", |window, cx| {
+            behind(|view, window, cx| step(view, 1, window, cx), window, cx)
+        }),
+        mock_window::mock("reading", "new_commits_coming", |window, cx| {
+            behind(|view, _, _| view.retry = Retry::Slow, window, cx)
+        }),
+        mock_window::mock("reading", "new_commits_review", |window, cx| {
+            let then: Then = |view, window, cx| view.write_review(&WriteReview, window, cx);
+            behind(then, window, cx)
         }),
         mock_window::mock("reading", "review", |window, cx| {
             reviewing(|_| {}, |_, _, _| {}, window, cx)

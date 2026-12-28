@@ -20,6 +20,7 @@ mod measure;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod moving;
+mod new_commits;
 mod overview;
 mod page;
 mod page_file;
@@ -323,10 +324,14 @@ impl ReadingView {
         self.lay_out();
     }
 
+    fn file_at(&self, path: &Path) -> Option<usize> {
+        let mut files = self.files.iter();
+        files.position(|file| file.file.change.path == path)
+    }
+
     /// Opens the folds its lines are in, unless it's resolved. Returns the file it's on.
     fn reveal_thread(&mut self, thread: &ReviewThread, cx: &App) -> Option<usize> {
-        let mut files = self.files.iter();
-        let file = files.position(|file| file.file.change.path == thread.path)?;
+        let file = self.file_at(&thread.path)?;
         if !thread.resolved {
             self.files[file].reveal_place(&thread.place, cx);
         }
@@ -481,6 +486,7 @@ impl Render for ReadingView {
         self.scroll_to_reply_box(window, cx);
         self.keep_pick_in_view(window, cx);
         let title = self.title_row(window, cx);
+        let under_title = self.under_title(window, cx);
         let content = match self.instead_of_page(window, cx) {
             Some(instead) => instead,
             None => self.files_and_page(window, cx),
@@ -521,6 +527,7 @@ impl Render for ReadingView {
             .font_family(cx.theme().fonts.ui.clone())
             .text_color(colors.text)
             .child(title)
+            .children(under_title)
             .child(content)
     }
 }

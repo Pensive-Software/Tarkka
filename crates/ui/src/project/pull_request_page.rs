@@ -60,8 +60,7 @@ impl ProjectView {
         cx.notify();
     }
 
-    /// Reads the list again if it's old, and the open pull request if it couldn't be read, while
-    /// they're on screen.
+    /// Reads the list and the open pull request again if they're old, while they're on screen.
     pub(super) fn catch_up_pull_requests(&self, cx: &mut Context<Self>) {
         if self.panel(cx) == Panel::PullRequests
             && let Some(shown) = &self.pull_requests
@@ -70,8 +69,7 @@ impl ProjectView {
             let now = self.worktree.projects.read(cx).now();
             list.update(cx, |list, cx| list.read_if_old(now, cx));
             if let Some(open) = &shown.open {
-                open.view
-                    .update(cx, |view, cx| view.read_if_unread(now, cx));
+                open.view.update(cx, |view, cx| view.catch_up(now, cx));
             }
         }
     }

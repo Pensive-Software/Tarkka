@@ -206,11 +206,47 @@ pub struct PullRequest {
     /// Markdown, and empty when its author wrote none.
     pub description: String,
     pub checks: Vec<Check>,
+    /// Its commits, oldest first. The forge may leave out the first of many.
+    pub commits: Vec<CommitOnForge>,
     /// The people and teams asked for a review who haven't given one since.
     pub waiting_on: Vec<SharedString>,
     pub threads: Vec<ReviewThread>,
     /// What was said about it as a whole, oldest first.
     pub remarks: Vec<Remark>,
+}
+
+/// A commit of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitOnForge {
+    pub sha: String,
+    pub author: SharedString,
+}
+
+/// The commits that came to a pull request after one that someone read it at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewCommits {
+    /// `None` when there's no telling, since the one they read isn't in it anymore.
+    pub count: Option<usize>,
+    /// Who made them, when that's one person other than the one looking.
+    pub by: Option<SharedString>,
+}
+
+impl PullRequest {
+    /// `None` when `commit` is still its newest.
+    pub fn since(&self, commit: &str) -> Option<NewCommits> {
+        if self.pull.head_commit == commit {
+            return None;
+        }
+        let read = self.commits.iter().rposition(|it| it.sha == commit);
+        let new = read.map(|read| &self.commits[read + 1..]);
+        let by = new.and_then(|new| new.first()).map(|first| &first.author);
+        let by = by.filter(|by| **by != self.me);
+        let alone = |by: &&SharedString| new.into_iter().flatten().all(|it| it.author == **by);
+        Some(NewCommits {
+            count: new.map(<[_]>::len),
+            by: by.filter(alone).cloned(),
+        })
+    }
 }
 
 /// Some of the open pull requests, since reading all of them can take a minute.

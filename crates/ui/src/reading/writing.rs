@@ -4,7 +4,7 @@ use std::{ops::RangeInclusive, path::PathBuf};
 
 use components::{CommentBox, height_at};
 use gpui::{AnyElement, App, Context, Entity, Focusable, Pixels, Window, div, prelude::*};
-use model::ReviewPlace;
+use model::{ReviewPlace, UnsentComment};
 
 use super::{
     AddComment, Dismiss, ReadingView, TakeLineAbove, TakeLineBelow, WRITING, WriteComment,
@@ -288,10 +288,12 @@ impl ReadingView {
     }
 
     /// Moves the box with what it's on. When its file went or has no lines to show, `draft` becomes
-    /// a comment instead, so nothing typed is lost.
+    /// a comment instead, so nothing typed is lost. Nobody added that one, so on a pull request
+    /// `kept` is put aside for the forge not to get it.
     pub(super) fn keep_draft(
         &mut self,
         draft: Option<Draft>,
+        kept: Option<UnsentComment>,
         followed: &Followed,
         cx: &mut Context<Self>,
     ) {
@@ -317,7 +319,12 @@ impl ReadingView {
             return;
         }
         self.put_away = Some(writing.input.focus_handle(cx));
-        self.end_writing(draft, cx);
+        if !self.saves_comments() {
+            return self.end_writing(draft, cx);
+        }
+        // The review still has the one that was being changed.
+        self.writing = None;
+        self.put_aside(kept);
     }
 
     /// Makes `draft` a comment, or puts back the one that was being changed when nothing is typed.

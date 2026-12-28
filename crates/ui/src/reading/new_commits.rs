@@ -1,0 +1,75 @@
+//! Tells of the commits that were pushed to a pull request after those on its page, and offers to
+//! show them.
+
+use components::{Button, ButtonStyle, Icon, IconName};
+use gpui::{Context, Div, SharedString, div, prelude::*};
+use model::NewCommits;
+use theme::{ActiveTheme, Typeset, dp};
+
+use super::{ReadingView, loading::Loading};
+use crate::view_callback;
+
+/// How the button that shows them is called.
+pub(super) fn show_label(new: &NewCommits) -> &'static str {
+    match new.count {
+        Some(1) => "Show it",
+        _ => "Show them",
+    }
+}
+
+/// Goes before "you haven't seen".
+pub(super) fn who_pushed(new: &NewCommits) -> SharedString {
+    let commits = match new.count {
+        Some(1) => "1 commit".into(),
+        Some(count) => format!("{count} commits"),
+        None => "commits".into(),
+    };
+    match (&new.by, new.count) {
+        (Some(by), _) => format!("{by} pushed {commits}"),
+        (None, Some(1)) => format!("There is {commits}"),
+        (None, _) => format!("There are {commits}"),
+    }
+    .into()
+}
+
+impl ReadingView {
+    /// `None` while the page has the newest.
+    pub(super) fn new_commits(&self, cx: &Context<Self>) -> Option<NewCommits> {
+        let done = matches!(self.loading, Loading::Done { .. });
+        let reader = self.reader.as_ref().filter(|_| done)?;
+        let full = reader.forge.read(cx).known().full()?;
+        full.since(&reader.commits.head)
+    }
+
+    pub(super) fn new_commits_notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let new = self.new_commits(cx)?;
+        let says = match new.count {
+            Some(1) => "1 new commit".into(),
+            Some(count) => format!("{count} new commits"),
+            None => "New commits".into(),
+        };
+        let colors = &cx.theme().colors;
+        let icon = Icon::new(IconName::GitCommitHorizontal).color(colors.diff_modified);
+        let show = Button::new("show-commits", show_label(&new))
+            .style(ButtonStyle::Quiet)
+            .small()
+            .on_click(view_callback(cx, |this: &mut Self, _, cx| {
+                this.show_commits(cx)
+            }));
+        let notice = div()
+            .debug_selector(|| "new-commits".into())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(dp(8.))
+            .typeset(cx.density().small)
+            .text_color(colors.text)
+            .child(icon)
+            .child(says)
+            .child(self.retry.shown_on(show));
+        Some(notice)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -61,7 +61,7 @@ impl ReadingView {
     }
 
     /// The comment being changed when nothing else is typed to take its place.
-    fn kept_draft(&self, cx: &App) -> Option<UnsentComment> {
+    pub(super) fn kept_draft(&self, cx: &App) -> Option<UnsentComment> {
         let writing = self.writing.as_ref()?;
         let was = writing.was();
         let new = self.draft(cx).filter(|draft| {
@@ -101,6 +101,13 @@ impl ReadingView {
         })
     }
 
+    /// Has `draft` wait for [`Self::restore_unsent`], as when the page closes and opens again.
+    pub(super) fn put_aside(&mut self, draft: Option<UnsentComment>) {
+        if let Some(keeping) = &mut self.keeping {
+            keeping.waiting.splice(0..0, draft);
+        }
+    }
+
     /// Call it once the files are on the page. What changed since can have moved a comment's
     /// lines, or replaced them. One on a file that couldn't be read waits until it is.
     pub(super) fn restore_unsent(&mut self, cx: &mut Context<Self>) {
@@ -111,7 +118,7 @@ impl ReadingView {
         let mut drafts = usize::from(self.writing.is_none());
         let (mut restored, mut waits) = (Vec::new(), Vec::new());
         for unsent in waiting {
-            let file = self.file_of(&unsent);
+            let file = self.file_at(&unsent.thread.path);
             let unreadable = file.is_some_and(|file| self.files[file].file.failed.is_some());
             // Only what was still being written waits on a pull request, and the box has room for
             // one.
@@ -153,12 +160,6 @@ impl ReadingView {
         let was = was.and_then(|was| self.comments.remove(was));
         self.open_box(target, text, was, cx);
         self.lay_out();
-    }
-
-    /// `None` when its file isn't on the page.
-    pub(super) fn file_of(&self, unsent: &UnsentComment) -> Option<usize> {
-        let mut files = self.files.iter();
-        files.position(|file| file.file.change.path == unsent.thread.path)
     }
 
     /// Where the lines of `file` went since `code` was as it says.

@@ -2,9 +2,9 @@ use std::{path::Path, sync::Mutex, time::SystemTime};
 
 use jiff::Timestamp;
 use model::{
-    ChangedPaths, Check, CheckState, Checks, CommentOnForge, DiffLine, ForgeId, ForgeProblem,
-    Label, PullRequestSummary, Remark, Review, ReviewComment, ReviewPlace, ReviewThread,
-    ThreadOnForge, TokenSource, Verdict, WriteProblem,
+    ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine, ForgeId,
+    ForgeProblem, Label, PullRequestSummary, Remark, Review, ReviewComment, ReviewPlace,
+    ReviewThread, ThreadOnForge, TokenSource, Verdict, WriteProblem,
     fixtures::contract::forge::{Served, fails_with},
 };
 use serde_json::{Value, json};
@@ -264,11 +264,16 @@ fn discussed() -> (Value, PullRequest) {
     let bot = json!({ "__typename": "Bot", "login": "tide" });
     let mut unsent = remark("unsent", person("vera"), Some("PENDING"), 9, "Not yet.");
     unsent["submittedAt"] = Value::Null;
+    let commit = |sha: &str, author| json!({ "commit": { "oid": sha, "author": author } });
     let reviewer = |fields: Value| json!({ "requestedReviewer": fields });
     let answer = with(
         answer,
         json!({
             "body": "Only at *noon*.",
+            "newest": { "nodes": [
+                commit("cafe", json!({ "name": "Vera", "user": { "login": "vera" } })),
+                commit("bead", json!({ "name": "Tide", "user": null })),
+            ] },
             "reviewRequests": page(&[
                 reviewer(json!({ "login": "vera" })), reviewer(json!({ "name": "Deck crew" })),
             ]),
@@ -323,6 +328,12 @@ fn discussed() -> (Value, PullRequest) {
                 log: None,
             },
         ],
+        commits: [("cafe", "vera"), ("bead", "Tide")]
+            .map(|(sha, author)| CommitOnForge {
+                sha: sha.into(),
+                author: author.into(),
+            })
+            .into(),
         waiting_on: vec!["vera".into(), "Deck crew".into()],
         threads: vec![on_lines, on_file, read_thread("outdated", outdated)],
         remarks: vec![

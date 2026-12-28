@@ -73,9 +73,7 @@ impl ReadingView {
         let Some(wanted) = self.wanted.take() else {
             return;
         };
-        let mut files = self.files.iter();
-        let file = files.position(|file| file.file.change.path == wanted.path);
-        let Some(file) = file else {
+        let Some(file) = self.file_at(&wanted.path) else {
             let opens = false;
             self.wanted = (self.incoming.is_some()).then_some(Wanted { opens, ..wanted });
             return;

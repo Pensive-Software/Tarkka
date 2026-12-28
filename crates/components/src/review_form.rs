@@ -67,7 +67,7 @@ pub struct ReviewForm {
     unsaved_comments: usize,
     unsaved_replies: usize,
     editing: bool,
-    pushed: Option<SharedString>,
+    pushed: Option<(SharedString, &'static str)>,
     failed: Option<SharedString>,
     keys: [Option<SharedString>; 2],
     on_verdict: Option<Callback<ReviewMark>>,
@@ -173,9 +173,10 @@ impl ReviewForm {
         self
     }
 
-    /// Says which commits came that the person hasn't seen, such as "ragna pushed 2 commits".
-    pub fn pushed(mut self, pushed: Option<impl Into<SharedString>>) -> Self {
-        self.pushed = pushed.map(Into::into);
+    /// Says which commits came that the person hasn't seen, such as "ragna pushed 2 commits", with
+    /// the label of the button that shows them.
+    pub fn pushed(mut self, pushed: Option<(SharedString, &'static str)>) -> Self {
+        self.pushed = pushed;
         self
     }
 
@@ -280,14 +281,14 @@ impl ReviewForm {
             Line::new(IconName::Pencil, |colors| colors.diff_modified, text)
                 .button("Go to it", &self.on_edit)
         });
-        let pushed = self.pushed.as_ref().map(|pushed| {
+        let pushed = self.pushed.as_ref().map(|(pushed, show)| {
             let text = format!("{pushed} you haven't seen");
             Line::new(
                 IconName::GitCommitHorizontal,
                 |colors| colors.diff_modified,
                 text,
             )
-            .button("Show them", &self.on_show_commits)
+            .button(show, &self.on_show_commits)
         });
         let why = self.failed.clone();
         let why = why.map(|why| Line::new(IconName::CircleX, failed, why));

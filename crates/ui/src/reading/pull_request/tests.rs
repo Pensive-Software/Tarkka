@@ -195,9 +195,7 @@ fn coming_back_leaves_why_it_failed_until_the_forge_answers(cx: &mut TestAppCont
     // Asking again would wait for the second one too.
     let [first, _second] = [(); 2].map(|()| {
         let held = hold(&view, cx);
-        view.update(cx, |view, cx| {
-            view.read_if_unread(SystemTime::UNIX_EPOCH, cx)
-        });
+        view.update(cx, |view, cx| view.catch_up(SystemTime::UNIX_EPOCH, cx));
         run_frames(cx, SLOW * 3 / 2);
         assert!(cx.debug_bounds("icon-button:Try again").is_some());
         held

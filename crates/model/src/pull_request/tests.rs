@@ -90,3 +90,30 @@ fn nearby_ones_share_a_file_with_the_branch_and_are_someone_elses() {
         [(&two, Path::new("b.rs")), (&one, Path::new("b.rs"))]
     );
 }
+
+#[test]
+fn it_says_who_pushed_and_how_many_as_far_as_that_s_known() {
+    let mut full = fixtures::pull_requests::discussed();
+    let commit = |sha: &str, author: &str| CommitOnForge {
+        sha: sha.into(),
+        author: author.to_string().into(),
+    };
+    let new = |count, by: Option<&str>| {
+        let by = by.map(|by| by.to_string().into());
+        Some(NewCommits { count, by })
+    };
+    full.commits = vec![
+        commit("a", "noor"),
+        commit("b", "leif"),
+        commit("c", "leif"),
+    ];
+    full.pull.head_commit = "c".into();
+    assert_eq!(full.since("c"), None);
+    assert_eq!(full.since("a"), new(Some(2), Some("leif")));
+    full.commits[1].author = "noor".into();
+    assert_eq!(full.since("a"), new(Some(2), None));
+    full.me = "leif".into();
+    assert_eq!(full.since("b"), new(Some(1), None));
+    // Its history was written anew.
+    assert_eq!(full.since("z"), new(None, None));
+}

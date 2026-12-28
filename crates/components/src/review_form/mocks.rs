@@ -129,7 +129,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         (
                             "New commits",
                             Sample {
-                                with: |form| form.pushed(Some("ragna pushed 2 commits")),
+                                with: |form| {
+                                    let pushed = ("ragna pushed 2 commits".into(), "Show them");
+                                    form.pushed(Some(pushed)).on_show_commits(|_, _| {})
+                                },
                                 ..APPROVE
                             },
                         ),

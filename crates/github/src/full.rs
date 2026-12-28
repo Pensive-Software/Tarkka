@@ -3,20 +3,24 @@
 use anyhow::{Context as _, Result};
 use jiff::Timestamp;
 use model::{
-    CommentOnForge, DiffLine, ForgeId, ForgeRepository, PullRequest, Remark, ReviewComment,
-    ReviewPlace, ReviewThread, ThreadOnForge, Verdict,
+    CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, PullRequest, Remark,
+    ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     api::{Api, MissingScope},
-    pages::{PageAnswer, Paged},
+    pages::{NodesAnswer, PageAnswer, Paged},
     pull::{self, AUTHOR, ActorAnswer, PullRequestSummaryAnswer, ReviewStateAnswer, login},
 };
 
 /// How many lines of the old diff to show for an outdated thread that was on fewer, as GitHub does.
 const OUTDATED_LINES: usize = 4;
+
+/// Its newest commits, oldest first.
+const NEWEST: &str =
+    "newest: commits(last: 100) { nodes { commit { oid author { name user { login } } } } }";
 
 /// A repository, with one of its pull requests.
 #[derive(Deserialize)]
@@ -31,10 +35,34 @@ struct PullRequestAnswer {
     #[serde(flatten)]
     pull: PullRequestSummaryAnswer,
     body: String,
+    newest: NodesAnswer<CommitAnswer>,
     review_requests: Option<PageAnswer<ReviewRequestAnswer>>,
     review_threads: PageAnswer<ReviewThreadAnswer>,
     comments: PageAnswer<IssueCommentAnswer>,
     reviews: Option<PageAnswer<ReviewAnswer>>,
+}
+
+#[derive(Deserialize)]
+struct CommitAnswer {
+    commit: AuthoredAnswer,
+}
+
+#[derive(Deserialize)]
+struct AuthoredAnswer {
+    oid: String,
+    author: Option<AuthorAnswer>,
+}
+
+/// Whoever wrote a commit, by the name in it, and their account if they have one.
+#[derive(Deserialize)]
+struct AuthorAnswer {
+    name: Option<String>,
+    user: Option<UserAnswer>,
+}
+
+#[derive(Deserialize)]
+struct UserAnswer {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -168,7 +196,7 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login }}
             repository(owner: $owner, name: $name) {{
-                pullRequest(number: $number) {{ {} body {} {} {} {} }}
+                pullRequest(number: $number) {{ {} body {NEWEST} {} {} {} {} }}
             }}
         }}",
         pull::fields(),
@@ -197,6 +225,16 @@ fn read_with(
         me: about.me.into(),
         description: full.body,
         checks,
+        commits: (full.newest.into_iter())
+            .map(|CommitAnswer { commit }| CommitOnForge {
+                sha: commit.oid,
+                author: commit
+                    .author
+                    .map(AuthorAnswer::name)
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect(),
         waiting_on: waiting
             .map(|reviewer| reviewer.login.or(reviewer.name))
             .map(|name| name.map_or("A team".into(), Into::into))
@@ -207,6 +245,13 @@ fn read_with(
         remarks,
         pull,
     })
+}
+
+impl AuthorAnswer {
+    fn name(self) -> String {
+        let login = self.user.map(|user| user.login);
+        login.or(self.name).unwrap_or_default()
+    }
 }
 
 impl ReviewThreadAnswer {

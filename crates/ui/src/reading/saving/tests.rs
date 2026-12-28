@@ -20,11 +20,11 @@ use crate::{
 
 /// A window that shows a pull request's page, which can close and open again.
 pub(in crate::reading) struct Shown<'a> {
-    git: Arc<FakeGit>,
+    pub git: Arc<FakeGit>,
     projects: Entity<Projects>,
-    pull: PullRequestSummary,
+    pub pull: PullRequestSummary,
     pub forge: Arc<FakeForge>,
-    repository: ForgeRepository,
+    pub repository: ForgeRepository,
     pub on_forge: Entity<LivePullRequest>,
     /// `None` while it's closed.
     view: Option<Entity<ReadingView>>,
@@ -117,7 +117,7 @@ impl<'a> Shown<'a> {
     }
 
     /// Types `text` in the box and adds it.
-    fn finish(&mut self, text: &str) {
+    pub fn finish(&mut self, text: &str) {
         self.press(&secondary("a"));
         self.cx.simulate_input(text);
         self.press(&secondary("enter"));
@@ -206,7 +206,7 @@ impl<'a> Shown<'a> {
     }
 
     /// Where each of the comments that aren't sent is on the page.
-    fn places(&mut self) -> Vec<ReviewPlace> {
+    pub fn places(&mut self) -> Vec<ReviewPlace> {
         self.view().read_with(self.cx, |view, _| {
             let unsent = view.comments.unsent();
             unsent.map(|comment| comment.thread.place.clone()).collect()
@@ -254,7 +254,7 @@ impl<'a> Shown<'a> {
     }
 
     /// How many comments quitting would ask about.
-    fn asked_about(&mut self) -> usize {
+    pub fn asked_about(&mut self) -> usize {
         let pages = self.pages_asked_about();
         pages.iter().map(|page| page.comments.len()).sum()
     }
@@ -264,7 +264,7 @@ pub(in crate::reading) fn saved(text: &str) -> (String, Option<String>) {
     (text.into(), None)
 }
 
-fn on_line(line: usize) -> ReviewPlace {
+pub(in crate::reading) fn on_line(line: usize) -> ReviewPlace {
     let line = DiffLine::New(line);
     ReviewPlace::Lines {
         first: line,
@@ -662,8 +662,7 @@ fn a_window_on_older_commits_keeps_its_lines_and_the_forge_gets_the_newest(
     older.click("button:Edit");
     older.press("alt-up");
     older.finish("Which berth?");
-    let why = "There are newer commits, so this isn't saved. Open the pull request again to see \
-               them.";
+    let why = "There are newer commits, so this isn't saved";
     assert_eq!(older.here()[0].1.as_deref(), Some(why));
     let there = there.map(|(_, place)| ("Which berth?".to_string(), place));
     assert_eq!(older.there(), there);
