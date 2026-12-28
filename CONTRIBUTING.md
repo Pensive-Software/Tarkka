@@ -106,3 +106,14 @@ CI checks dependencies for security advisories on pull requests that change them
 Adding or removing a label reruns CI with the new set of platforms.
 
 Windows runs only the unit tests. Its CI runner can't render mocks yet (PEN-24), and the flows are skipped with them, so try a change to what the app does on a Windows machine if you can.
+
+## Merging a pull request
+
+Use **Rebase and merge**, so new work lands on master in a straight line. Each commit on the branch lands as its own commit.
+
+To catch a branch up with master, or with the pull request below it, rebase it. Don't merge the other branch in. GitHub can't always rebase a branch whose conflicts were settled in a merge, and merging in a branch that has since been rebased puts old copies of its commits on master.
+
+GitHub gives commits new hashes when it merges them, so after a merge:
+
+- In a stack, run `gh stack sync` to bring the branches above up to date on your machine. GitHub has already rebased the next one.
+- Git doesn't see your local branch as merged. Check that its pull request has, then delete it with `git branch -D`.

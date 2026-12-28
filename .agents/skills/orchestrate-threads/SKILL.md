@@ -53,9 +53,9 @@ Mark a PR ready when you've read its current head, want no changes and its check
 
 1. Mark the ticket done.
 2. Check that the branch has no commits past the head that merged. If it does, have the thread open a new PR for them.
-3. If the PR had others above it in a stack, GitHub rebases them. Check that each new head still has the changes you reviewed.
+3. If the PR had others above it in a stack, GitHub rebases them. Have the thread run `gh stack sync`, and check that each new head still has the changes you reviewed.
 4. Check every other open PR against the new default branch with `git merge-tree`, and tell each thread that conflicts.
-5. When a lane ends, have the thread release its worktree and delete its merged local branch, then settle the thread. Leave remote branches alone.
+5. When a lane ends, have the thread release its worktree and delete its merged local branch with `git branch -D`, then settle the thread. Leave remote branches alone.
 6. Start the next queued ticket in the free slot.
 
 ## Reporting

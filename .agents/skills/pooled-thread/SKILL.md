@@ -24,7 +24,7 @@ If your environment can't start a thread in a folder, give the user the slot's p
 
 ## Freeing slots
 
-Run `script/worktree list`. A claimed slot is done when its branch has merged or its owner is gone, such as a thread that no longer exists or is archived. Check both with whatever your environment can see, and release each done slot with `script/worktree release <path>`. Leave a slot you can't tell about. A thread that comes back to a merged branch claims a slot again. `release` refuses a slot with uncommitted changes, so leave those for the user.
+Run `script/worktree list`. A claimed slot is done when its branch's pull request has merged or its owner is gone, such as a thread that no longer exists or is archived. Check both with whatever your environment can see, but not `git branch --merged`, which misses branches merged by rebase, and release each done slot with `script/worktree release <path>`. Leave a slot you can't tell about. A thread that comes back to a merged branch claims a slot again. `release` refuses a slot with uncommitted changes, so leave those for the user.
 
 ## Queueing a task
 

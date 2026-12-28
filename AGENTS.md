@@ -12,6 +12,7 @@ Read a doc when the task needs it, not before every task.
 | Changing how something looks or feels | [docs/design.md](docs/design.md) |
 | Changing how conflicts are settled | [docs/conflicts.md](docs/conflicts.md) |
 | Opening a pull request | "Before opening a pull request" in [CONTRIBUTING.md](CONTRIBUTING.md), for the labels that build other platforms |
+| Catching a branch up with another, or cleaning up after a merge | "Merging a pull request" in [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Unsure what a word means here | [docs/glossary.md](docs/glossary.md) |
 
 A mock here is a view or component drawn in one state, not a test double. Those are called fakes.
@@ -44,7 +45,7 @@ If a task asks for a new script or tool, first say what could already do the job
 ## Worktrees
 
 - To start a new thread for a task in its own worktree, use the `pooled-thread` skill. It reuses a worktree with a warm build.
-- If your checkout is a slot in that pool (`script/worktree list` shows it), run `script/worktree release` when the user says the work is done. It keeps the branch, so delete the branch after releasing if it's merged. Then start any queued tasks with the `pooled-thread` skill.
+- If your checkout is a slot in that pool (`script/worktree list` shows it), run `script/worktree release` when the user says the work is done. It keeps the branch, so delete the branch after releasing if its pull request has merged. Then start any queued tasks with the `pooled-thread` skill.
 
 ## Skills
 
