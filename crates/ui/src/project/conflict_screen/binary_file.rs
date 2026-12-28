@@ -8,13 +8,14 @@ use components::{Answer, Preview};
 use gpui::{App, AppContext as _, Context, RenderImage, Task};
 use model::{BinaryConflict, ConflictSide, Rope, Version, conflicts};
 
-use super::{
-    ConflictScreen,
-    file::Left,
-    picture::{let_go, preview},
-    settling::Given,
+use super::{ConflictScreen, file::Left, settling::Given};
+use crate::{
+    editor::accepted_side,
+    picture::{let_go, picture},
 };
-use crate::editor::accepted_side;
+
+/// The longest side a picture is kept at, enough for how big it shows on a sharp display.
+const LONGEST: u32 = 1024;
 
 pub(super) struct BinaryFile {
     conflict: BinaryConflict,
@@ -157,6 +158,15 @@ impl BinaryFile {
             self.replaced = None;
         }
     }
+}
+
+/// Slow, so call it off the UI thread. `None` when there's no file.
+fn preview(version: &Version) -> Option<Preview> {
+    let bytes = version.bytes()?;
+    Some(Preview {
+        picture: picture(bytes, LONGEST),
+        bytes: bytes.len(),
+    })
 }
 
 impl ConflictScreen {

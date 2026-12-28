@@ -9,7 +9,6 @@ mod files_list;
 mod finishing;
 #[cfg(feature = "mocks")]
 mod mocks;
-mod picture;
 mod round;
 mod settling;
 mod shown_file;

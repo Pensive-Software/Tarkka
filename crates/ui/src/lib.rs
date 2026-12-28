@@ -18,6 +18,7 @@ mod mock_browser;
 mod mock_window;
 mod notices;
 mod palette;
+mod picture;
 mod popover;
 mod project;
 mod projects_folder;

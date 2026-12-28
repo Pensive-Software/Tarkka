@@ -10,13 +10,13 @@ use super::{
     binary_file::BinaryFile,
     file::{ConflictFile, Contents},
     finishing::Ending,
-    picture,
     settling::Given,
     text_file::TextFile,
 };
 use crate::{
     changed_files::{FileLayout, Toggled, outline},
     editor::ConflictStep,
+    picture,
 };
 
 pub(super) struct Round {
