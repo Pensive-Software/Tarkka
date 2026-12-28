@@ -11,6 +11,9 @@ use super::{Ask, SignIn, Step};
 /// Such as "Can't reach GitHub", which what that leaves can follow.
 pub(crate) fn title(problem: &ForgeProblem, repository: Option<&ForgeRepository>) -> SharedString {
     match problem {
+        ForgeProblem::NoToken {
+            cli: ForgeCli::Outdated { .. },
+        } => "Your GitHub CLI is too old".into(),
         ForgeProblem::NoToken { .. } => "You're signed out of GitHub".into(),
         ForgeProblem::Refused { token } => match token {
             TokenSource::Variable(name) => format!("GitHub didn't accept {name}").into(),
@@ -34,6 +37,9 @@ impl SignIn {
             ForgeProblem::NoToken {
                 cli: ForgeCli::Missing { install },
             } => install.map(Step::Install),
+            ForgeProblem::NoToken {
+                cli: ForgeCli::Outdated { update, .. },
+            } => update.map(Step::Update),
             ForgeProblem::NoToken {
                 cli: ForgeCli::Installed,
             }
@@ -68,6 +74,7 @@ impl SignIn {
         if let Some(running) = step.and(self.running()) {
             let status = match running {
                 Step::Install(_) => "Installing, in a terminal",
+                Step::Update(_) => "Updating, in a terminal",
                 Step::SignIn(_) => "Signing in, in a terminal",
             };
             let show = button("show-terminal", "Show terminal", IconName::SquareTerminal)
@@ -80,8 +87,11 @@ impl SignIn {
         match problem {
             ForgeProblem::NoToken { cli: found } => {
                 let cli = cli().about(match found {
-                    ForgeCli::Installed => "Already installed",
-                    ForgeCli::Missing { .. } => "Not installed",
+                    ForgeCli::Installed => "Already installed".into(),
+                    ForgeCli::Outdated { needs, .. } => {
+                        format!("Too old to share your sign-in. Needs {needs} or newer.").into()
+                    }
+                    ForgeCli::Missing { .. } => SharedString::from("Not installed"),
                 });
                 let cli = match step {
                     Some(step) => self.runs(step, cli, cx),
@@ -111,6 +121,7 @@ impl SignIn {
         }
         let label = match step {
             Step::Install(_) => "Install",
+            Step::Update(_) => "Update",
             Step::SignIn(_) => "Run in terminal",
         };
         way.on_run(label, self.asks(Ask::Run(step)))

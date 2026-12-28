@@ -5,7 +5,7 @@ use std::{env, fmt};
 use anyhow::Result;
 use model::{ForgeSignIn, TokenSource};
 
-use crate::cli::Cli;
+use crate::{cli::Cli, programs::Programs};
 
 /// The variables GitHub's own command line tool reads, in its order.
 const VARIABLES: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
@@ -38,8 +38,8 @@ pub(crate) struct Tokens {
 }
 
 impl Tokens {
-    pub(crate) fn from_env() -> Self {
-        Self::new(|name| env::var(name).ok(), Cli::from_env())
+    pub(crate) fn from_env(programs: Programs) -> Self {
+        Self::new(|name| env::var(name).ok(), Cli::new(programs))
     }
 
     pub(crate) fn new(variable: impl Fn(&str) -> Option<String>, cli: Cli) -> Self {

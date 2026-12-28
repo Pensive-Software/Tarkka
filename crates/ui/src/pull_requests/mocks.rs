@@ -234,6 +234,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let cli = ForgeCli::Missing { install: None };
             unread(Unread::Problem(ForgeProblem::NoToken { cli }), window, cx)
         }),
+        mock_window::mock("pull_requests", "update_gh", |window, cx| {
+            let cli = ForgeCli::Outdated {
+                needs: "2.17",
+                update: Some("brew upgrade gh"),
+            };
+            unread(Unread::Problem(ForgeProblem::NoToken { cli }), window, cx)
+        }),
         mock_window::mock("pull_requests", "variable_refused", |window, cx| {
             let token = TokenSource::Variable("GH_TOKEN");
             unread(Unread::Problem(ForgeProblem::Refused { token }), window, cx)
@@ -259,7 +266,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::mock("pull_requests", "unknown_failure", |window, cx| {
-            let why = "`gh` is too old to share its sign-in, so update it to 2.17 or newer";
+            let why = "couldn't start `gh`: Bad CPU type in executable (os error 86)";
             unread(Unread::Failed(why.into()), window, cx)
         }),
         mock_window::mock("pull_requests", "signing_in", |window, cx| {

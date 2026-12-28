@@ -7,14 +7,20 @@ use model::ForgeRepository;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::api::Api;
+use crate::{api::Api, ssh::Ssh};
 
 /// The names GitHub's server goes by in a remote. `ssh.` is for networks that block SSH's port.
 const HOSTS: [&str; 3] = ["github.com", "ssh.github.com", "www.github.com"];
 
-pub(crate) fn find(api: &Api, remotes: &[String]) -> Result<Option<ForgeRepository>> {
+pub(crate) fn find(api: &Api, ssh: &Ssh, remotes: &[String]) -> Result<Option<ForgeRepository>> {
+    let mut asked = HashMap::new();
+    let mut leads_here = |host: &str| {
+        let ask = || ssh.server(host).is_some_and(|server| is_github(&server));
+        is_github(host) || *asked.entry(host.to_owned()).or_insert_with(ask)
+    };
     let mut found: Vec<ForgeRepository> = Vec::new();
-    for repository in remotes.iter().filter_map(|remote| on_github(remote)) {
+    let repositories = (remotes.iter()).filter_map(|remote| on_github(remote, &mut leads_here));
+    for repository in repositories {
         let same = |other: &ForgeRepository| other.path.eq_ignore_ascii_case(&repository.path);
         if !found.iter().any(same) {
             found.push(repository);
@@ -28,11 +34,15 @@ pub(crate) fn find(api: &Api, remotes: &[String]) -> Result<Option<ForgeReposito
     Ok(Some(found.swap_remove(original)))
 }
 
-fn on_github(remote: &str) -> Option<ForgeRepository> {
+fn is_github(host: &str) -> bool {
+    HOSTS.contains(&host)
+}
+
+fn on_github(remote: &str, mut leads_here: impl FnMut(&str) -> bool) -> Option<ForgeRepository> {
     let (host, path) = remote.split_once('/')?;
     let (owner, name) = path.split_once('/')?;
     let repository = !owner.is_empty() && !name.is_empty() && !name.contains('/');
-    (HOSTS.contains(&host) && repository).then(|| ForgeRepository {
+    (repository && leads_here(host)).then(|| ForgeRepository {
         remote: remote.into(),
         path: path.into(),
         issues: format!("https://{}/{path}/issues/", HOSTS[0]),

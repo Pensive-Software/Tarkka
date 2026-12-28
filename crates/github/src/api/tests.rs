@@ -113,7 +113,7 @@ fn a_server_that_isnt_there_is_offline() {
 #[test]
 fn a_token_that_cant_be_sent_stays_out_of_the_error_and_debug() {
     let broken = format!("{TOKEN}\u{7}");
-    let cli = crate::cli::Cli::looking_in(Vec::new());
+    let cli = crate::cli::Cli::new(Default::default());
     let tokens = Tokens::new(|_| Some(broken.clone()), cli);
     let api = Api::new(tokens, Http::at("https://127.0.0.1:1"));
     let error = api.ask::<Value>("{ a }", Value::Null).unwrap_err();

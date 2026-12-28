@@ -3,6 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::{
     api::Request,
+    programs::Programs,
     test_support::{api, ok},
 };
 
@@ -37,7 +38,8 @@ fn found(
         Ok(ok(json!({ "data": data })))
     });
     let remotes: Vec<_> = paths.iter().map(|it| format!("github.com/{it}")).collect();
-    let found = find(&api, &remotes).unwrap();
+    let ssh = Ssh::new(Programs::default());
+    let found = find(&api, &ssh, &remotes).unwrap();
     found.map(|repository| repository.path)
 }
 
@@ -78,11 +80,27 @@ fn one_repository_is_found_without_asking_github() {
         "ssh.github.com/ferry/ferry",
         "github.com/Ferry/ferry",
     ];
-    let found = find(&api, &remotes.map(String::from)).unwrap();
+    let ssh = Ssh::new(Programs::default());
+    let found = find(&api, &ssh, &remotes.map(String::from)).unwrap();
     let expected = ForgeRepository {
         remote: "ssh.github.com/ferry/ferry".into(),
         path: "ferry/ferry".into(),
         issues: "https://github.com/ferry/ferry/issues/".into(),
     };
     assert_eq!(found, Some(expected));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_host_that_the_ssh_config_leads_to_github_is_on_it() {
+    let script = r#"for host; do :; done
+case "$host" in github.com-work) echo "hostname github.com";; *) echo "hostname $host";; esac"#;
+    let (_folder, programs) = crate::test_support::only_program("ssh", script);
+    let api = api(|_| panic!("it asked GitHub"));
+    let remotes = ["git.example.com/ferry/tides", "github.com-work/ferry/ferry"];
+    let found = find(&api, &Ssh::new(programs), &remotes.map(String::from));
+    let found = found.unwrap().unwrap();
+    // Git fetches from the remote as it's written.
+    assert_eq!(found.remote, "github.com-work/ferry/ferry");
+    assert_eq!(found.path, "ferry/ferry");
 }

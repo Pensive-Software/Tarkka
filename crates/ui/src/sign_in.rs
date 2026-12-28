@@ -17,6 +17,8 @@ pub(crate) use problem::{can_try_again, title};
 pub(crate) enum Step {
     /// The forge's command line tool, from the command that installs it here.
     Install(&'static str),
+    /// A version of that tool that can share its sign-in, from the command that updates it here.
+    Update(&'static str),
     /// With that tool's command for it.
     SignIn(&'static str),
 }
@@ -24,7 +26,7 @@ pub(crate) enum Step {
 impl Step {
     pub fn command(self) -> &'static str {
         match self {
-            Step::Install(command) | Step::SignIn(command) => command,
+            Step::Install(command) | Step::Update(command) | Step::SignIn(command) => command,
         }
     }
 }

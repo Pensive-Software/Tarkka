@@ -13,7 +13,7 @@ use self::discussed::Discussed;
 use super::*;
 use crate::{
     api::Request,
-    test_support::{api, ok},
+    test_support::{api, github_with, ok},
 };
 
 mod discussed;
@@ -388,7 +388,7 @@ fn github() -> GitHub {
         let data = json!({ "viewer": { "login": "vera" }, "repository": repository });
         Ok(ok(json!({ "data": data, "errors": errors })))
     });
-    GitHub { api }
+    github_with(api)
 }
 
 model::forge_contract!(keeps_the_forge_contract, |check| {
@@ -414,7 +414,7 @@ fn a_repository_the_token_cant_see_says_who_is_signed_in() {
             me: "vera".into(),
             token: TokenSource::Variable("GH_TOKEN"),
         };
-        fails_with(hidden, &GitHub { api }, &repository);
+        fails_with(hidden, &github_with(api), &repository);
     }
 }
 
@@ -441,7 +441,7 @@ fn a_token_that_cant_name_teams_reads_the_rest() {
         let data = json!({ "viewer": { "login": "vera" }, "repository": { "pullRequest": pull } });
         Ok(ok(json!({ "data": data })))
     });
-    let github = GitHub { api };
+    let github = github_with(api);
     let repository = github.find(&["github.com/ferry/ferry".into()]);
     let read = github.pull_request(&repository.unwrap().unwrap(), 12);
     assert_eq!(read.unwrap().waiting_on, ["vera", "A team"]);
@@ -460,7 +460,7 @@ fn lists_the_token_cant_see_read_as_empty() {
         let data = json!({ "viewer": { "login": "vera" }, "repository": { "pullRequest": pull } });
         Ok(ok(json!({ "data": data, "errors": [error] })))
     });
-    let github = GitHub { api };
+    let github = github_with(api);
     let repository = github.find(&["github.com/ferry/ferry".into()]);
     let read = github.pull_request(&repository.unwrap().unwrap(), 12);
     let mut expected = discussed().1;
@@ -495,7 +495,7 @@ fn a_review_started_for_a_reply_stays_when_github_doesnt_answer() {
         })
     });
     let [pull, thread] = ["pull-12", "on-lines"].map(|id| ForgeId(id.into()));
-    let reply = GitHub { api }.reply(&pull, &thread, "Because.", true);
+    let reply = github_with(api).reply(&pull, &thread, "Because.", true);
     let error = reply.unwrap_err();
     assert_eq!(error.downcast_ref(), Some(&WriteProblem::Unanswered));
 }

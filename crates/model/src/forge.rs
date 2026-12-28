@@ -165,6 +165,13 @@ pub struct ForgeSignIn {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForgeCli {
     Installed,
+    /// It's too old to share its sign-in.
+    Outdated {
+        /// The first version that can, such as `2.17`.
+        needs: &'static str,
+        /// The command that updates it, or `None` when it isn't clear what installed it.
+        update: Option<&'static str>,
+    },
     Missing {
         /// The command that installs it, or `None` when this machine has no one command for that.
         install: Option<&'static str>,

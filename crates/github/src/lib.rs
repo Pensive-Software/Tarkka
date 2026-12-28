@@ -13,7 +13,9 @@ mod find;
 mod full;
 mod list;
 mod pages;
+mod programs;
 mod pull;
+mod ssh;
 #[cfg(test)]
 mod test_support;
 mod token;
@@ -28,14 +30,17 @@ use model::{
 #[derive(Debug)]
 pub struct GitHub {
     api: api::Api,
+    ssh: ssh::Ssh,
 }
 
 impl GitHub {
     /// Reads the token variables and the `PATH` once, here.
     pub fn from_env() -> Self {
-        let tokens = token::Tokens::from_env();
+        let programs = programs::Programs::from_env();
+        let tokens = token::Tokens::from_env(programs.clone());
         Self {
             api: api::Api::new(tokens, api::Http::default()),
+            ssh: ssh::Ssh::new(programs),
         }
     }
 }
@@ -47,7 +52,7 @@ impl ForgeBackend for GitHub {
 
     /// Only asks GitHub when several of `remotes` are on it, so one is found without a token.
     fn find(&self, remotes: &[String]) -> Result<Option<ForgeRepository>> {
-        find::find(&self.api, remotes)
+        find::find(&self.api, &self.ssh, remotes)
     }
 
     fn open_pull_requests(

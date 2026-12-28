@@ -168,6 +168,12 @@ fn each_problem_offers_only_what_can_solve_it(cx: &mut TestAppContext) {
     let missing = |install| ForgeProblem::NoToken {
         cli: ForgeCli::Missing { install },
     };
+    let outdated = |update| ForgeProblem::NoToken {
+        cli: ForgeCli::Outdated {
+            needs: "2.17",
+            update,
+        },
+    };
     let sign_in = Some("gh auth login");
     for (problem, command, again) in [
         (
@@ -176,6 +182,12 @@ fn each_problem_offers_only_what_can_solve_it(cx: &mut TestAppContext) {
             false,
         ),
         (missing(None), None, false),
+        (
+            outdated(Some("brew upgrade gh")),
+            Some("brew upgrade gh"),
+            false,
+        ),
+        (outdated(None), None, false),
         (ForgeProblem::Refused { token: gh_token }, None, false),
         (
             ForgeProblem::Refused {
@@ -191,7 +203,8 @@ fn each_problem_offers_only_what_can_solve_it(cx: &mut TestAppContext) {
         forge.fail(Some(problem.clone()));
         window.click("rail:Files");
         window.click("rail:Pull requests");
-        let runs = window.shows("button:Run in terminal") || window.shows("button:Install");
+        let runs = ["Run in terminal", "Install", "Update"];
+        let runs = (runs.iter()).any(|label| window.shows(&format!("button:{label}")));
         assert_eq!(runs, command.is_some(), "{problem:?}");
         if let Some(command) = command {
             assert!(window.shows(&format!("command:{command}")), "{problem:?}");

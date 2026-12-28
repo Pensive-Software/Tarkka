@@ -6,7 +6,7 @@ fn tokens(set: &'static [(&str, &str)]) -> Tokens {
         set.find(|(other, _)| *other == name)
             .map(|(_, value)| value.to_string())
     };
-    Tokens::new(variable, Cli::looking_in(Vec::new()))
+    Tokens::new(variable, Cli::new(Programs::default()))
 }
 
 #[test]
