@@ -400,8 +400,7 @@ fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<R
     }
 }
 
-/// Writes a reply to the thread that [`open_thread`] opens.
-fn reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+fn write_reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
     view.start_reply(THREAD, window, cx);
     let comment = view.comments.get(THREAD);
     let on_forge = comment.and_then(|comment| comment.thread.on_forge.as_ref());
@@ -412,8 +411,11 @@ fn reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingVi
     }
 }
 
-/// Sends a reply that its forge gives no answer to.
-fn send_reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+fn send_reply_without_an_answer(
+    view: &mut ReadingView,
+    window: &mut Window,
+    cx: &mut Context<ReadingView>,
+) {
     if let Some(reader) = &view.reader {
         mem::forget((reader.forge).update(cx, |forge, cx| forge.hold(cx)));
     }
@@ -643,7 +645,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "reply", |window, cx| {
             let then: Then = |view, window, cx| {
                 open_thread(view, window, cx);
-                reply(view, window, cx);
+                write_reply(view, window, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
@@ -653,7 +655,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 comment(view, 1, "Say which berth this is.", window, cx);
                 view.add_comment(&AddComment, window, cx);
                 open_thread(view, window, cx);
-                reply(view, window, cx);
+                write_reply(view, window, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
@@ -672,8 +674,8 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "reply_failed", |window, cx| {
             let then: Then = |view, window, cx| {
                 open_thread(view, window, cx);
-                reply(view, window, cx);
-                send_reply(view, window, cx);
+                write_reply(view, window, cx);
+                send_reply_without_an_answer(view, window, cx);
                 if let Some(reader) = &view.reader {
                     let offline = ForgeProblem::Offline.into();
                     (reader.forge).update(cx, |forge, cx| forge.refuse_reply(offline, cx));
@@ -685,7 +687,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let then: Then = |view, window, cx| {
                 view.open_comments(Status::OnForge, cx);
                 step(view, 3, window, cx);
-                reply(view, window, cx);
+                write_reply(view, window, cx);
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),

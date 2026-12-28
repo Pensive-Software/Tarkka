@@ -24,7 +24,7 @@ const TALLEST: Dp = dp(440.);
 /// there's no code beside it to keep in view.
 const MOST: f32 = 0.62;
 const MOST_NARROW: f32 = 0.8;
-/// What the comments need to show a reply being written, under the name of the file.
+/// The height that a whole reply box needs.
 const REPLY_ROOM: Dp = dp(150.);
 const TOP_BAR: Dp = dp(46.);
 const FOOTER: Dp = dp(48.);
@@ -62,8 +62,9 @@ impl ReadingView {
         };
         let top_bar = (TOP_BAR + dp(2.)).to_pixels(rem);
         let left = tallest(most) - top_bar - footer;
-        // All that isn't the reply makes way for it.
-        let only_reply = self.replies_in_list() && left < REPLY_ROOM.to_pixels(rem);
+        // Where a whole reply box wouldn't fit, the list grows, leaves out its footer, and lets the
+        // file's title scroll away.
+        let only_reply = self.shows_reply_box_in_list() && left < REPLY_ROOM.to_pixels(rem);
         let (tallest, bars) = match only_reply {
             true => (tallest(MOST_NARROW), top_bar),
             false => (tallest(most), top_bar + footer),
@@ -91,7 +92,7 @@ impl ReadingView {
             .w(WIDTH)
             .max_w((page.size.width - (MARGIN * 2.).to_pixels(rem)).max(Pixels::ZERO))
             .when(!empty, |panel| panel.h(height))
-            // Keeps the row at the end inside the round corners, as the footer does.
+            // Without the footer, the last row would stick out of the panel's round corners.
             .when(only_reply, |panel| panel.pb_1())
             .overflow_hidden()
             .rounded(density.radius_lg)

@@ -48,7 +48,7 @@ impl ReadingView {
             let comment = self.comments.get(id)?;
             let drawn = Drawn {
                 page: measured,
-                replying: self.replies_in_card(comment),
+                has_reply_box: self.shows_reply_box_in_card(comment),
             };
             let known = comment.state.is_measured(drawn);
             let card = (!known).then(|| self.comment_card(id, measured.width, window, cx));
@@ -172,7 +172,8 @@ impl ReadingView {
         })
     }
 
-    /// Offers to reply to a thread, and to resolve or reopen it.
+    /// Adds what only a thread on GitHub has: its reply box, or else its Reply and Resolve buttons,
+    /// and the reason if GitHub couldn't do one of those.
     fn thread_card(
         &self,
         comment: &Comment,
@@ -187,7 +188,7 @@ impl ReadingView {
             _ => self.reply_problem(comment, cx),
         };
         let reply_box = self.reply_box(comment, window, cx);
-        let reply_box = reply_box.filter(|_| self.replies_in_card(comment));
+        let reply_box = reply_box.filter(|_| self.shows_reply_box_in_card(comment));
         let offers = reply_box.is_none();
         let card = card
             .when_some(reply_box, CommentCard::reply_box)

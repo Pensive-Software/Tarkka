@@ -34,15 +34,17 @@ pub(super) struct Home {
     pub top: Option<(usize, Pixels)>,
 }
 
-/// What to bring into view of the open comment, once its height is known.
+/// Which part of the open comment to scroll to. That waits until the comment has been drawn, since
+/// its height isn't known before.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Reveal {
     #[default]
     Nothing,
     Start,
-    /// Its end, once it's no longer as tall as it `was`, if it was drawn before.
+    /// The end, where something is being added. The comment has been drawn with the addition once
+    /// its height differs from `height_before`.
     End {
-        was: Option<Pixels>,
+        height_before: Option<Pixels>,
     },
 }
 
@@ -71,12 +73,13 @@ impl CommentsList {
         self.chosen
     }
 
-    /// Call it when something is about to be added at the end of the open comment.
+    /// Scrolls to the end of the open comment. Call it just before something is added there, such as
+    /// a reply box.
     pub fn reveal_end(&mut self) {
         let drawn = self.open_height.get();
-        let was = drawn.filter(|(id, _)| self.chosen == Some(*id));
+        let drawn = drawn.filter(|(id, _)| self.chosen == Some(*id));
         self.reveal = Reveal::End {
-            was: was.map(|(_, height)| height),
+            height_before: drawn.map(|(_, height)| height),
         };
     }
 

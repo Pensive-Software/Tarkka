@@ -9,18 +9,20 @@ use gpui::{Pixels, SharedString};
 use super::measure::Measured;
 use crate::written::Written;
 
-/// What a card was measured from.
+/// What a thread's height depends on besides the thread itself. When any of this changes, the card
+/// has to be measured again.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Drawn {
     pub page: Measured,
-    /// Whether a reply is being written in it.
-    pub replying: bool,
+    pub has_reply_box: bool,
 }
 
 impl From<Measured> for Drawn {
     fn from(page: Measured) -> Self {
-        let replying = false;
-        Self { page, replying }
+        Self {
+            page,
+            has_reply_box: false,
+        }
     }
 }
 
@@ -28,7 +30,8 @@ pub(super) struct ThreadState {
     open: bool,
     /// Which comment each part is in, and the part.
     turned: BTreeSet<(usize, Part)>,
-    /// What it was measured from as well. `None` once it has changed.
+    /// The height when it was last measured, and what it was measured with. `None` once the thread
+    /// has changed.
     height: Option<(Drawn, Pixels)>,
 }
 

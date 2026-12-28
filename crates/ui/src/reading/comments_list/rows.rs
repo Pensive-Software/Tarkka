@@ -76,14 +76,14 @@ impl ReadingView {
         items
     }
 
-    /// Draws only the rows on screen, between room for the ones before and after them. With
-    /// `keeps_title`, the title of the comments at the top stays over them, until the next one
-    /// pushes it out.
+    /// Draws only the rows that are on screen, with empty space in place of the others. With
+    /// `sticky_titles`, the title of a file stays at the top while its comments scroll under it,
+    /// until the next file's title pushes it out.
     pub(super) fn comment_rows_list(
         &mut self,
         items: &[Item],
         geometry: &Geometry,
-        keeps_title: bool,
+        sticky_titles: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -101,7 +101,7 @@ impl ReadingView {
         let over = items[..=shown.start]
             .iter()
             .rposition(is_title)
-            .filter(|&row| keeps_title && top > geometry.top(row))
+            .filter(|&row| sticky_titles && top > geometry.top(row))
             .map(|row| {
                 let height = geometry.bottom(row) - geometry.top(row);
                 let next = items[row + 1..].iter().position(is_title);
@@ -143,8 +143,7 @@ impl ReadingView {
             .children(over)
     }
 
-    /// Shows the open comment under its title, or its end, once it's been drawn and its height is
-    /// known.
+    /// Scrolls to the part of the open comment that's in [`Reveal`], as soon as its height is known.
     fn reveal_comment(
         &mut self,
         items: &[Item],
@@ -177,10 +176,10 @@ impl ReadingView {
         };
         let to = scrolled.max(bottom - page);
         let to = match list.reveal {
-            // It hasn't been drawn since.
-            Reveal::End { was } if was == Some(height) => return,
+            // The comment hasn't been drawn with what's being added to it yet.
+            Reveal::End { height_before } if height_before == Some(height) => return,
             Reveal::End { .. } => to,
-            // The top wins when all of it doesn't fit.
+            // A comment that's taller than the list shows its start.
             _ => to.min(top),
         };
         list.reveal = Reveal::Nothing;

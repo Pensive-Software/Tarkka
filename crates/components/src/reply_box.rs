@@ -1,4 +1,5 @@
-//! Where a reply is written, under what it answers, which says who sees it once it's added.
+//! The box for writing a reply at the end of a thread. A note beside its buttons says whether
+//! everyone sees the reply right away, or only once the person sends their review.
 
 use gpui::{AnyElement, App, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Typeset, dp};
@@ -12,30 +13,29 @@ pub struct ReplyBox {
     input: AnyElement,
     width: Pixels,
     focused: bool,
-    waits: bool,
+    joins_review: bool,
     keys: [Option<SharedString>; 2],
     on_cancel: Option<Callback<()>>,
     on_add: Option<Callback<()>>,
 }
 
 impl ReplyBox {
-    /// How many rows `input` should show.
+    /// How many lines of text fit in the box before it scrolls.
     pub const ROWS: usize = 2;
 
-    /// `input` takes the text.
     pub fn new(input: impl IntoElement) -> Self {
         Self {
             input: input.into_any_element(),
             width: Pixels::ZERO,
             focused: false,
-            waits: false,
+            joins_review: false,
             keys: [None, None],
             on_cancel: None,
             on_add: None,
         }
     }
 
-    /// How much room it has. A [`crate::CommentCard`] sets this for the one in it.
+    /// How wide the box is. [`crate::CommentCard::reply_box`] sets this for a box in a card.
     pub fn width(mut self, width: Pixels) -> Self {
         self.width = width;
         self
@@ -46,13 +46,14 @@ impl ReplyBox {
         self
     }
 
-    /// Whether it goes out with a review, instead of at once.
-    pub fn waits(mut self, waits: bool) -> Self {
-        self.waits = waits;
+    /// Whether the reply becomes part of the person's unsent review, instead of being sent right
+    /// away.
+    pub fn joins_review(mut self, joins_review: bool) -> Self {
+        self.joins_review = joins_review;
         self
     }
 
-    /// The keys that cancel and that add the reply.
+    /// The shortcuts to show on the two buttons.
     pub fn keys(mut self, cancel: Option<SharedString>, add: Option<SharedString>) -> Self {
         self.keys = [cancel, add];
         self
@@ -71,7 +72,7 @@ impl ReplyBox {
 
 impl RenderOnce for ReplyBox {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (note, add) = match self.waits {
+        let (note, add) = match self.joins_review {
             true => ("Goes out with your review", "Add reply"),
             false => ("Everyone sees it right away", "Reply now"),
         };
@@ -95,7 +96,7 @@ impl RenderOnce for ReplyBox {
             .w(self.width)
             .typeset(cx.density().body)
             .whitespace_nowrap()
-            // A click in it is for writing, not for the thread it's in.
+            // Clicking a thread closes it. Clicking in the box shouldn't.
             .occlude()
             .child(text_area(self.input, self.focused, cx))
             .child(ButtonRow::new(self.width, [], buttons).note(note))

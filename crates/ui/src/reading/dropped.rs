@@ -25,8 +25,10 @@ pub(super) enum What {
     },
     Deleted(Vec<Comment>),
     Copied(Vec<Comment>),
-    /// To the comment with this id.
-    Reply(CommentId, Box<DraftReply>),
+    Reply {
+        thread: CommentId,
+        reply: Box<DraftReply>,
+    },
 }
 
 struct Drop {
@@ -53,7 +55,7 @@ impl Dropped {
     pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
         self.all.iter_mut().flat_map(|drop| match &mut drop.what {
             What::Deleted(comments) | What::Copied(comments) => comments.as_mut_slice(),
-            What::Draft { .. } | What::Reply(..) => &mut [],
+            What::Draft { .. } | What::Reply { .. } => &mut [],
         })
     }
 
@@ -64,7 +66,7 @@ impl Dropped {
         let at = self.all.iter().position(is_it)?;
         match self.all.remove(at).what {
             What::Deleted(mut comments) => comments.pop(),
-            What::Copied(_) | What::Draft { .. } | What::Reply(..) => None,
+            What::Copied(_) | What::Draft { .. } | What::Reply { .. } => None,
         }
     }
 
@@ -191,7 +193,7 @@ impl ReadingView {
                     self.scroll_to_row(row, window, cx);
                 }
             }
-            What::Reply(id, reply) => self.bring_reply_back(id, *reply, window, cx),
+            What::Reply { thread, reply } => self.undo_cancel_reply(thread, *reply, window, cx),
         }
         cx.notify();
     }
@@ -211,7 +213,7 @@ impl ReadingView {
                     1 => "Discarded your comment".into(),
                     count => format!("Discarded {count} comments"),
                 },
-                What::Reply(..) => "Discarded your reply".into(),
+                What::Reply { .. } => "Discarded your reply".into(),
             };
             let countdown = &drop.countdown;
             let toast = Toast::new(("dropped", id), Tone::Neutral, title)

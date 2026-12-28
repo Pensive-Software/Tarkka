@@ -410,24 +410,29 @@ impl ReadingView {
         self.keys_open
             || self.find.focus_handle(cx).is_focused(window)
             || self.list.open
-            || self.answered(window, cx).is_some()
+            || self.focused_reply_box(window, cx).is_some()
             || self.comment_list.is_open()
             || self.reviewing.is_open()
             || self.escape_cancels_writing()
             || self.is_finding(cx)
     }
 
-    /// Closes one thing at a time. The keys go first, then the search while its field has focus or
-    /// the list that's over the page, then a reply while its field has focus, then the comments or
-    /// the review, then what's being written, then what a search left in the list, and then the
-    /// page if there's a place to go back to.
+    /// Closes one thing at a time, in this order:
+    ///
+    /// 1. the list of keys
+    /// 2. the file search that has focus, or the list of files that's over the page
+    /// 3. the reply box that has focus
+    /// 4. the comments list, or the review form
+    /// 5. the comment that's being written
+    /// 6. what a search left in the list of files
+    /// 7. the page itself, if there's a place to go back to
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         let finding = self.find.focus_handle(cx).is_focused(window);
         if self.keys_open {
             self.keys_open = false;
         } else if finding || self.list.open {
             self.close_list(window, cx);
-        } else if let Some(id) = self.answered(window, cx) {
+        } else if let Some(id) = self.focused_reply_box(window, cx) {
             self.cancel_reply(id, window, cx);
         } else if self.comment_list.is_open() {
             self.close_comments(true, window, cx);
@@ -473,7 +478,7 @@ impl Render for ReadingView {
         }
         self.track(window, cx);
         self.follow_writing(window, cx);
-        self.follow_reply(window, cx);
+        self.scroll_to_reply_box(window, cx);
         self.keep_pick_in_view(window, cx);
         let title = self.title_row(window, cx);
         let content = match self.instead_of_page(window, cx) {

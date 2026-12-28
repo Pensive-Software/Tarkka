@@ -154,7 +154,8 @@ impl ReviewForm {
         self
     }
 
-    /// The same for replies.
+    /// How many replies are sent with the review, `unsaved` of which couldn't be saved. The review
+    /// can't be sent until they are, or it would go out without them.
     pub fn replies(mut self, count: usize, unsaved: usize) -> Self {
         self.replies = count;
         self.unsaved_replies = unsaved;
@@ -295,7 +296,7 @@ impl ReviewForm {
     }
 }
 
-/// `None` when there are neither.
+/// Such as "1 comment and 2 replies", or `None` when both counts are 0.
 fn counted(comments: usize, replies: usize) -> Option<String> {
     let count = |count: usize, one: &str, more: &str| match count {
         0 => None,

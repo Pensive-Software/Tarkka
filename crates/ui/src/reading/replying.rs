@@ -1,5 +1,8 @@
-//! Replying to the threads on a pull request, from the page or the list, in a box that stays until
-//! the reply is sent or given up.
+//! The boxes for replying to the threads of a pull request, on the page and in the comments list.
+//!
+//! The text of a reply is kept in [`LivePullRequest::replies`], not here. A reply that isn't sent is
+//! still there when the page is closed and opened again, and every window that shows the pull
+//! request has a box with the same text.
 
 use components::ReplyBox;
 use gpui::{
@@ -22,12 +25,11 @@ use crate::{
     view_callback,
 };
 
-/// The boxes that are open, which the pull request keeps the words of.
 #[derive(Default)]
 pub(super) struct Replying {
     boxes: Vec<OpenBox>,
-    /// The one to bring into view once it's been laid out.
-    follow: Option<CommentId>,
+    /// The thread whose reply box was just opened, until the page has scrolled to the box.
+    scroll_to: Option<CommentId>,
 }
 
 struct OpenBox {
@@ -37,22 +39,23 @@ struct OpenBox {
 }
 
 impl Replying {
-    fn on(&self, comment: &Comment) -> Option<&OpenBox> {
+    fn box_on(&self, comment: &Comment) -> Option<&OpenBox> {
         let thread = &comment.thread.on_forge.as_ref()?.id;
         self.boxes.iter().find(|it| it.thread == *thread)
     }
 }
 
 impl Comment {
-    /// Whether the person may reply to it now. The last reply has to be there first.
+    /// Whether GitHub lets the person reply to this thread. While one reply is being sent, they
+    /// have to wait before they can start another.
     pub fn can_reply(&self) -> bool {
         let on_forge = self.thread.on_forge.as_ref();
         let may = self.status == Status::OnForge && on_forge.is_some_and(|it| it.can_reply);
-        may && !self.is_answering()
+        may && !self.is_sending_reply()
     }
 
-    /// Whether a reply to it is on its way.
-    fn is_answering(&self) -> bool {
+    /// The thread shows a reply while it's being sent, but the reply has no id from GitHub yet.
+    fn is_sending_reply(&self) -> bool {
         let mut comments = self.thread.comments.iter();
         self.status == Status::OnForge && comments.any(|comment| comment.on_forge.is_none())
     }
@@ -75,21 +78,21 @@ impl ReadingView {
         }
         self.show_replies(cx);
         let comment = self.comments.get(id);
-        if let Some(open) = comment.and_then(|comment| self.replying.on(comment)) {
+        if let Some(open) = comment.and_then(|comment| self.replying.box_on(comment)) {
             window.focus(&open.input.focus_handle(cx), cx);
         }
-        if self.lists_open(id) {
+        if self.is_open_in_list(id) {
             self.comment_list.reveal_end();
         } else {
             if let Some(comment) = self.comments.get_mut(id) {
                 comment.state.set_open(true);
             }
-            self.replying.follow = Some(id);
+            self.replying.scroll_to = Some(id);
         }
         cx.notify();
     }
 
-    /// Does it to the one chosen in the list.
+    /// The key for this works on the thread that's selected in the comments list.
     pub(super) fn reply_to_chosen(
         &mut self,
         _: &WriteReply,
@@ -107,8 +110,8 @@ impl ReadingView {
         Some((self.reader.as_ref()?.forge.clone(), on_forge.id.clone()))
     }
 
-    /// Has a box for each reply that's being written, whether that was started here or in another
-    /// window, and none for those on their way.
+    /// Opens a box for each reply that's being written, including those from another window or from
+    /// before the page was closed. Closes the box of a reply that's being sent or was discarded.
     pub(super) fn show_replies(&mut self, cx: &mut Context<Self>) {
         let Some(forge) = self.reader.as_ref().map(|reader| reader.forge.clone()) else {
             return;
@@ -158,7 +161,7 @@ impl ReadingView {
         }
         for comment in self.comments.iter_mut() {
             let id = comment.id;
-            comment.saving = match (&comment.saving, comment.is_answering()) {
+            comment.saving = match (&comment.saving, comment.is_sending_reply()) {
                 _ if comment.status == Status::Unsent => continue,
                 (Saving::Saved, true) => Saving::Started {
                     _slow: change_after(SLOW, move |this: &mut Self| this.saving_is_slow(id), cx),
@@ -195,14 +198,20 @@ impl ReadingView {
         if let Some((reply, place)) = reply.zip(place)
             && !reply.text.trim().is_empty()
         {
-            self.offer_back_noting(What::Reply(id, Box::new(reply)), place, cx);
+            self.offer_back_noting(
+                What::Reply {
+                    thread: id,
+                    reply: Box::new(reply),
+                },
+                place,
+                cx,
+            );
         }
         self.show_replies(cx);
         window.focus(&self.focus_handle, cx);
     }
 
-    /// Puts one that was given up back in its box.
-    pub(super) fn bring_reply_back(
+    pub(super) fn undo_cancel_reply(
         &mut self,
         id: CommentId,
         reply: DraftReply,
@@ -215,38 +224,37 @@ impl ReadingView {
         self.start_reply(id, window, cx);
     }
 
-    /// The comment whose reply has the keyboard.
-    pub(super) fn answered(&self, window: &Window, cx: &App) -> Option<CommentId> {
+    /// The thread whose reply box has focus.
+    pub(super) fn focused_reply_box(&self, window: &Window, cx: &App) -> Option<CommentId> {
         let mut boxes = self.replying.boxes.iter();
         let open = boxes.find(|open| open.input.focus_handle(cx).is_focused(window))?;
         Some(self.comments.on_forge(&open.thread)?.id)
     }
 
-    /// Why the last try to send a reply to `comment` failed.
+    /// Why the reply in the box of `comment` couldn't be sent.
     pub(super) fn reply_problem(&self, comment: &Comment, cx: &App) -> Option<SharedString> {
         let forge = self.reader.as_ref()?.forge.read(cx);
-        let reply = forge.reply_to(&self.replying.on(comment)?.thread)?;
-        let (error, unsure) = (reply.failed.as_ref()?, reply.may_have_arrived());
+        let reply = forge.reply_to(&self.replying.box_on(comment)?.thread)?;
+        let (error, may_be_sent) = (reply.failed.as_ref()?, reply.may_have_arrived());
         if error.is::<EarlierTextArrived>() {
             return Some("Your first try did arrive, so this isn't sent yet".into());
         }
-        Some(why_not_done(error, "sent", unsure, forge.repository()))
+        Some(why_not_done(error, "sent", may_be_sent, forge.repository()))
     }
 
-    /// Whether the box shows in the card of `comment`, which it doesn't on a closed one. While the
-    /// list has the comment open it's there.
-    pub(super) fn replies_in_card(&self, comment: &Comment) -> bool {
-        let shows = comment.state.is_open() && !self.lists_open(comment.id);
-        shows && self.replying.on(comment).is_some()
+    /// Whether the thread's card on the page has its reply box. While the thread is open in the
+    /// comments list, the box is in the list instead.
+    pub(super) fn shows_reply_box_in_card(&self, comment: &Comment) -> bool {
+        let shows = comment.state.is_open() && !self.is_open_in_list(comment.id);
+        shows && self.replying.box_on(comment).is_some()
     }
 
-    /// Whether a box is in the list.
-    pub(super) fn replies_in_list(&self) -> bool {
+    pub(super) fn shows_reply_box_in_list(&self) -> bool {
         let chosen = self.chosen_comment();
-        self.comment_list.is_open() && chosen.is_some_and(|it| self.replying.on(it).is_some())
+        self.comment_list.is_open() && chosen.is_some_and(|it| self.replying.box_on(it).is_some())
     }
 
-    fn lists_open(&self, id: CommentId) -> bool {
+    fn is_open_in_list(&self, id: CommentId) -> bool {
         self.comment_list.is_open() && self.comment_list.chosen() == Some(id)
     }
 
@@ -257,8 +265,8 @@ impl ReadingView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<ReplyBox> {
-        let (id, input) = (comment.id, self.replying.on(comment)?.input.clone());
-        let waits = self.reader.as_ref()?.forge.read(cx).replies_join_review();
+        let (id, input) = (comment.id, self.replying.box_on(comment)?.input.clone());
+        let joins_review = self.reader.as_ref()?.forge.read(cx).replies_join_review();
         let focused = input.focus_handle(cx).is_focused(window);
         let input = div()
             .key_context(WRITING)
@@ -268,7 +276,7 @@ impl ReadingView {
             .child(input);
         let reply_box = ReplyBox::new(input)
             .focused(focused)
-            .waits(waits)
+            .joins_review(joins_review)
             .keys(shortcut(&Dismiss, cx), shortcut(&AddComment, cx))
             .on_cancel(view_callback(cx, move |this: &mut Self, window, cx| {
                 this.cancel_reply(id, window, cx)
@@ -279,12 +287,13 @@ impl ReadingView {
         Some(reply_box)
     }
 
-    /// Scrolls to show the end of the thread that's being replied to, once it's been laid out.
-    pub(super) fn follow_reply(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(id) = self.replying.follow.filter(|_| self.measured.is_some()) else {
+    /// Scrolls a reply box that was just opened into view. This has to wait until the page has been
+    /// laid out with the box.
+    pub(super) fn scroll_to_reply_box(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(id) = self.replying.scroll_to.filter(|_| self.measured.is_some()) else {
             return;
         };
-        self.replying.follow = None;
+        self.replying.scroll_to = None;
         let mut rows = self.lines.rows.iter();
         let row = rows.position(|row| row.kind == RowKind::Comment(id));
         if let Some((row, band)) = row.zip(self.band(window, cx)) {

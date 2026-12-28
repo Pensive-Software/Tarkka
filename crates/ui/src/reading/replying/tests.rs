@@ -9,9 +9,16 @@ use crate::{
 
 const REPLY: &str = "Then it's covered.";
 
+/// Where a reply is on GitHub.
+#[derive(Debug, PartialEq)]
+enum Saved {
+    InTheThread,
+    InTheUnsentReview,
+}
+
 impl Shown<'_> {
-    /// Adds one that isn't sent.
-    fn comment_here(&mut self, text: &str) -> CommentId {
+    /// Starts a review, by adding a comment to it.
+    fn start_review(&mut self, text: &str) -> CommentId {
         self.comment(text);
         let first = |view: &ReadingView, _: &_| view.comments.unsent().next().unwrap().id;
         self.view().read_with(self.cx, first)
@@ -23,7 +30,7 @@ impl Shown<'_> {
         settle(self.cx);
     }
 
-    /// Opens the box on the thread, and types `text` in it.
+    /// Opens the thread's reply box and types `text` in it.
     fn write_reply(&mut self, id: CommentId, text: &str) {
         self.point_at(id);
         self.click("button:Reply");
@@ -31,38 +38,47 @@ impl Shown<'_> {
         settle(self.cx);
     }
 
-    /// What's in the box, and what the thread says went wrong.
+    /// The text in the thread's reply box, and the reason it shows for not being sent.
     fn in_box(&mut self, id: CommentId) -> Option<(String, Option<String>)> {
         self.view().read_with(self.cx, |view, cx| {
             let comment = view.comments.get(id).unwrap();
-            let text = view.replying.on(comment)?.input.read(cx).text().to_string();
+            let text = view
+                .replying
+                .box_on(comment)?
+                .input
+                .read(cx)
+                .text()
+                .to_string();
             let why = view.reply_problem(comment, cx);
             Some((text, why.map(|why| why.to_string())))
         })
     }
 
-    /// The last thing said in the thread here.
-    fn last_here(&mut self, id: CommentId) -> String {
+    /// The text of the last comment that the page shows in the thread.
+    fn last_comment(&mut self, id: CommentId) -> String {
         self.view().read_with(self.cx, |view, _| {
             let comments = &view.comments.get(id).unwrap().thread.comments;
             comments.last().unwrap().text.clone()
         })
     }
 
-    /// Whether each reply on the forge that says `text` waits for a review.
-    fn replies_there(&self, text: &str) -> Vec<bool> {
+    /// Where GitHub has each reply that says `text`.
+    fn on_github(&self, text: &str) -> Vec<Saved> {
         self.forge.fail(None);
         self.forge.fail_reads(None);
         let threads = self.read_there().threads.into_iter();
         let comments = threads.flat_map(|thread| thread.comments);
         let said = comments.filter(|comment| comment.text == text);
-        said.map(|comment| comment.on_forge.unwrap().pending)
-            .collect()
+        said.map(|comment| match comment.on_forge.unwrap().pending {
+            true => Saved::InTheUnsentReview,
+            false => Saved::InTheThread,
+        })
+        .collect()
     }
 }
 
 #[gpui::test]
-fn with_nothing_unsent_a_reply_shows_and_goes_out_at_once(cx: &mut TestAppContext) {
+fn without_a_review_a_reply_shows_at_once_and_is_sent_right_away(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.write_reply(id, REPLY);
@@ -72,44 +88,44 @@ fn with_nothing_unsent_a_reply_shows_and_goes_out_at_once(cx: &mut TestAppContex
     assert!(page.cx.debug_bounds("button:Resolve").is_none());
     page.press(&secondary("enter"));
     assert_eq!(page.in_box(id), None);
-    assert_eq!(page.last_here(id), REPLY);
-    assert!(page.replies_there(REPLY).is_empty());
-    // Another waits until this one is there.
+    assert_eq!(page.last_comment(id), REPLY);
+    assert!(page.on_github(REPLY).is_empty());
+    // Another reply can't be started while the first is being sent.
     let can_reply = |view: &ReadingView, _: &_| view.comments.get(id).unwrap().can_reply();
     assert!(!page.view().read_with(page.cx, can_reply));
     drop(slow);
     settle(page.cx);
-    assert_eq!(page.replies_there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
     page.write_reply(id, "And thanks.");
     page.click("button:Reply now");
-    assert_eq!(page.replies_there("And thanks."), [false]);
+    assert_eq!(page.on_github("And thanks."), [Saved::InTheThread]);
 }
 
 #[gpui::test]
-fn with_a_review_started_it_goes_out_with_that(cx: &mut TestAppContext) {
+fn a_reply_written_during_a_review_is_sent_with_the_review(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
-    let comment = page.comment_here("Which berth?");
+    let comment = page.start_review("Which berth?");
     let id = page.open_thread();
     page.write_reply(id, REPLY);
     page.click("button:Add reply");
-    assert_eq!(page.replies_there(REPLY), [true]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
     assert!(page.cx.debug_bounds("button:Review 2").is_some());
 
-    // On its own it's still something to send.
+    // With the comment deleted, the review still has the reply to send.
     page.delete(comment);
     assert!(page.cx.debug_bounds("button:Review 1").is_some());
     page.write_reply(id, "And thanks.");
     page.click("button:Add reply");
-    assert_eq!(page.replies_there("And thanks."), [true]);
+    assert_eq!(page.on_github("And thanks."), [Saved::InTheUnsentReview]);
     page.press("r");
     page.forge.fail_writes(Some(WriteProblem::Unanswered));
     page.press(&secondary("enter"));
-    assert_eq!(page.replies_there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
     assert!(page.cx.debug_bounds("review-form").is_none());
 }
 
 #[gpui::test]
-fn one_that_couldn_t_be_sent_is_back_in_its_box(cx: &mut TestAppContext) {
+fn a_reply_that_couldn_t_be_sent_is_back_in_its_box(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.write_reply(id, REPLY);
@@ -117,16 +133,16 @@ fn one_that_couldn_t_be_sent_is_back_in_its_box(cx: &mut TestAppContext) {
     page.click("button:Reply now");
     let why = "Can't reach GitHub, so this isn't sent";
     assert_eq!(page.in_box(id), Some((REPLY.into(), Some(why.into()))));
-    assert_ne!(page.last_here(id), REPLY);
-    assert!(page.replies_there(REPLY).is_empty());
+    assert_ne!(page.last_comment(id), REPLY);
+    assert!(page.on_github(REPLY).is_empty());
     page.click("button:Reply now");
     assert_eq!(page.in_box(id), None);
-    assert_eq!(page.last_here(id), REPLY);
-    assert_eq!(page.replies_there(REPLY), [false]);
+    assert_eq!(page.last_comment(id), REPLY);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
 }
 
 #[gpui::test]
-fn what_s_written_stays_until_it_s_given_up(cx: &mut TestAppContext) {
+fn a_reply_stays_until_it_s_sent_or_discarded(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.write_reply(id, REPLY);
@@ -155,7 +171,7 @@ fn what_s_written_stays_until_it_s_given_up(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn on_a_closed_thread_the_button_brings_the_box_back(cx: &mut TestAppContext) {
+fn the_reply_button_on_a_closed_thread_shows_its_box_again(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.write_reply(id, REPLY);
@@ -170,7 +186,7 @@ fn on_a_closed_thread_the_button_brings_the_box_back(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn one_given_up_in_another_window_leaves_the_keys_to_the_page(cx: &mut TestAppContext) {
+fn a_reply_discarded_in_another_window_leaves_the_keys_to_the_page(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.write_reply(id, REPLY);
@@ -187,7 +203,7 @@ fn one_given_up_in_another_window_leaves_the_keys_to_the_page(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn one_on_old_code_can_be_written_in_the_list(cx: &mut TestAppContext) {
+fn a_thread_on_old_code_can_be_replied_to_in_the_list(cx: &mut TestAppContext) {
     let with = |full: &mut PullRequest| {
         full.threads.retain(|thread| !thread.resolved);
         full.threads[0].place = ReviewPlace::Outdated("+fn old() {}".into());
@@ -204,7 +220,7 @@ fn one_on_old_code_can_be_written_in_the_list(cx: &mut TestAppContext) {
     page.press("a");
     page.cx.simulate_input(REPLY);
     page.press("escape");
-    // Only the box closes.
+    // Escape closes the reply box, and leaves the list open.
     assert!(page.cx.debug_bounds("reply-box").is_none());
     assert!(
         page.view()
@@ -212,8 +228,8 @@ fn one_on_old_code_can_be_written_in_the_list(cx: &mut TestAppContext) {
     );
     page.click("button:Undo");
     page.press(&secondary("enter"));
-    assert_eq!(page.replies_there(REPLY), [false]);
-    assert_eq!(page.last_here(id), REPLY);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
+    assert_eq!(page.last_comment(id), REPLY);
 }
 
 #[gpui::test]

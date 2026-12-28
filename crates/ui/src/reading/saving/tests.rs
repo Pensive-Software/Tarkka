@@ -156,10 +156,9 @@ impl<'a> Shown<'a> {
         })
     }
 
-    /// Opens the first thread in the code.
+    /// Opens the first thread that's on lines of code. Threads on a whole file start out open.
     pub fn open_thread(&mut self) -> CommentId {
         let id = self.view().update_in(self.cx, |view, window, cx| {
-            // One on a whole file is open already.
             let on_lines = |comment: &&Comment| !comment.is_on_file();
             let id = view.comments.unresolved().find(on_lines).unwrap().id;
             view.go_to_comment(id, window, cx);

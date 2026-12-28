@@ -12,8 +12,7 @@ use crate::{
 /// The space around the card.
 const ABOVE: Dp = dp(4.);
 const BELOW: Dp = dp(8.);
-/// Around the reply box.
-const PADDING: Dp = dp(12.);
+const REPLY_BOX_PADDING: Dp = dp(12.);
 pub(crate) const RIGHT: Dp = dp(14.);
 pub(crate) const WIDEST: Dp = dp(760.);
 
@@ -97,7 +96,7 @@ impl CommentCard {
         self.action(label, handler)
     }
 
-    /// Offers to reply to it while the pointer is on it, for a thread.
+    /// Adds a Reply button to a thread, which shows while the pointer is on the thread.
     pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offers.push(Offer {
             label: "Reply",
@@ -108,7 +107,7 @@ impl CommentCard {
         self
     }
 
-    /// Offers to resolve it, for a thread, beside [`Self::on_reply`].
+    /// Adds a Resolve button to a thread, which shows while the pointer is on the thread.
     pub fn on_resolve(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offers.push(Offer {
             label: "Resolve",
@@ -119,13 +118,14 @@ impl CommentCard {
         self
     }
 
-    /// Where a reply is being written, under everything that was said.
+    /// Puts a box for writing a reply at the end of the thread.
     pub fn reply_box(mut self, reply_box: ReplyBox) -> Self {
         self.reply_box = Some(reply_box);
         self
     }
 
-    /// Offers to take back that it's [`Self::resolved`], in the same way.
+    /// Adds a Reopen button to a thread that's [`Self::resolved`], which shows while the pointer is
+    /// on the thread.
     pub fn on_reopen(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offers.push(Offer {
             label: "Reopen",
@@ -253,9 +253,12 @@ impl RenderOnce for CommentCard {
             ..
         } = self;
         let reply_box = self.reply_box.map(|reply_box| {
-            let width = width_inside(self.width, window) - (PADDING * 2.).to_pixels(rem);
+            let width = width_inside(self.width, window) - (REPLY_BOX_PADDING * 2.).to_pixels(rem);
             let reply_box = reply_box.width(width);
-            div().p(PADDING).child(reply_box).into_any_element()
+            div()
+                .p(REPLY_BOX_PADDING)
+                .child(reply_box)
+                .into_any_element()
         });
         let thread = thread
             .open(open)
