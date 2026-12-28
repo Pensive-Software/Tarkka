@@ -12,13 +12,18 @@
 //! }
 //! ```
 //!
-//! `releases` is a string because the signature is of its exact bytes. An old list stays valid, so a
-//! server can hold back an update, but it can't take Tarkka back to an older version.
+//! `releases` is a string because the signature is of its exact bytes. An old list stays valid, so
+//! whoever controls the server can hold back an update, but can't offer one older than the Tarkka
+//! that's running.
+//!
+//! Until the signature is checked, what the list says could be anyone's. So no error quotes it, or
+//! the server could have Tarkka tell people to download something else.
 
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
+use serde_json::Value;
 use ssh_key::{Algorithm, PublicKey, SshSig};
 use velopack::VelopackAssetFeed;
 
@@ -49,22 +54,28 @@ struct Signed {
 
 #[derive(Deserialize)]
 struct Releases {
-    channels: HashMap<String, VelopackAssetFeed>,
+    /// Each is a [`VelopackAssetFeed`], but only this computer's is read as one. A mistake in
+    /// another, or a newer format there, is no reason for this one to miss an update.
+    channels: HashMap<String, Value>,
 }
 
 /// The releases `list` has for `channel`, if one of `keys` signed it.
 pub fn releases(list: &str, channel: &str, keys: &str) -> Result<VelopackAssetFeed> {
-    let list: Signed = serde_json::from_str(list).context("The release list can't be read")?;
+    let unreadable = "The release list can't be read";
+    let list: Signed = serde_json::from_str(list).ok().context(unreadable)?;
     check(&list, keys).context("The release list isn't signed by Pensive Software")?;
-    let mut releases: Releases =
-        serde_json::from_str(&list.releases).context("The release list can't be read")?;
-    // A kind of computer with no releases yet has nothing to update to.
-    let none = VelopackAssetFeed { Assets: Vec::new() };
-    Ok(releases.channels.remove(channel).unwrap_or(none))
+    let mut releases: Releases = serde_json::from_str(&list.releases).context(unreadable)?;
+    match releases.channels.remove(channel) {
+        Some(feed) => serde_json::from_value(feed).context(unreadable),
+        // A kind of computer with no releases yet has nothing to update to.
+        None => Ok(VelopackAssetFeed { Assets: Vec::new() }),
+    }
 }
 
 fn check(list: &Signed, keys: &str) -> Result<()> {
-    let signature = SshSig::from_pem(&list.signature)?;
+    let signature = SshSig::from_pem(&list.signature)
+        .ok()
+        .context("There's no signature that Tarkka can read")?;
     let keys: Vec<_> = keys
         .lines()
         .map(PublicKey::from_openssh)
@@ -73,7 +84,9 @@ fn check(list: &Signed, keys: &str) -> Result<()> {
         .iter()
         .find(|key| key.key_data() == signature.public_key())
         .context("Tarkka doesn't know the key that signed it")?;
-    key.verify(NAMESPACE, list.releases.as_bytes(), &signature)?;
+    key.verify(NAMESPACE, list.releases.as_bytes(), &signature)
+        .ok()
+        .context("The signature is for something else")?;
     if key.algorithm() == Algorithm::SkEd25519 {
         // The signature covers these too, but `verify` leaves what they say to its caller.
         let [.., did, _, _, _, _] = signature.signature_bytes() else {

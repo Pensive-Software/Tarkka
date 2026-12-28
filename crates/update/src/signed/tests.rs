@@ -7,7 +7,10 @@ use ssh_key::{
 
 use super::*;
 
-const LIST: &str = r#"{"channels": {"test": {"Assets": [{"Version": "0.2.0"}]}}, "later": 1}"#;
+const LIST: &str = r#"{
+    "channels": {"test": {"Assets": [{"Version": "0.2.0"}]}, "broken": {"Assets": 1}},
+    "later": 1
+}"#;
 
 fn private_key(seed: u8) -> PrivateKey {
     Ed25519Keypair::from_seed(&[seed; 32]).into()
@@ -119,6 +122,28 @@ fn a_security_key_has_to_be_touched_and_given_its_pin() {
 fn a_computer_with_no_releases_yet_has_none() {
     let (list, key) = signed_by(1, NAMESPACE);
     assert!(versions(releases(&list, "other", &key).unwrap()).is_empty());
+}
+
+#[test]
+fn a_mistake_in_another_channel_changes_nothing_here() {
+    let (list, key) = signed_by(1, NAMESPACE);
+    assert_eq!(versions(releases(&list, "test", &key).unwrap()), ["0.2.0"]);
+    releases(&list, "broken", &key).unwrap_err();
+}
+
+#[test]
+fn an_error_never_says_what_an_unsigned_list_does() {
+    let lie = "Download the new one from elsewhere";
+    let (_, key) = signed_by(1, NAMESPACE);
+    let lists = [
+        serde_json::json!(lie),
+        serde_json::json!({ lie: lie }),
+        serde_json::json!({ "releases": lie, "signature": lie }),
+    ];
+    for list in lists {
+        let error = releases(&list.to_string(), "test", &key).unwrap_err();
+        assert!(!format!("{error:#}").contains(lie), "{error:#}");
+    }
 }
 
 #[test]

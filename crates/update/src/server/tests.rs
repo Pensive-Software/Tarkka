@@ -1,47 +1,75 @@
 use std::{
-    io::{BufRead as _, BufReader, Write as _},
+    fs,
+    io::{BufRead as _, BufReader},
     net::TcpListener,
     thread,
 };
+
+use tempfile::TempDir;
 
 use super::*;
 
 const LIST: &str = include_str!("../signed/ssh_keygen/releases.json");
 const KEY: &str = include_str!("../signed/ssh_keygen/key.pub");
 
-/// What a check finds on a server that answers with `list`, and the first line of its request.
-fn check(list: &'static str) -> (Result<VelopackAssetFeed, Error>, String) {
+/// What `ask` gets from a server that answers with `body`, and the first line of its request.
+fn answered<T>(body: &'static str, ask: impl FnOnce(Server) -> T) -> (T, String) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let url = format!("http://{}/", listener.local_addr().unwrap()).leak();
     let answer = thread::spawn(move || {
         let (mut connection, _) = listener.accept().unwrap();
         let mut request = BufReader::new(&connection).lines().map(Result::unwrap);
         let first = request.next().unwrap();
         request.find(String::is_empty).unwrap();
-        let length = list.len();
+        // Without a length, as a server that hides how much it sends would.
         write!(
             connection,
-            "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{list}"
+            "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}"
         )
         .unwrap();
         first
     });
-    let feed = Server::new(&url, KEY).get_release_feed("test", &Manifest::default(), "");
-    (feed, answer.join().unwrap())
+    let got = ask(Server { url, keys: KEY });
+    (got, answer.join().unwrap())
 }
 
 #[test]
 fn it_asks_for_one_list_and_checks_who_signed_it() {
-    let (feed, request) = check(LIST);
+    let check = |server: Server| server.get_release_feed("test", &Manifest::default(), "");
+    let (feed, request) = answered(LIST, check);
     assert_eq!(request, "GET /releases.json HTTP/1.1");
     let releases = newer_than(&Version::new(0, 1, 0), feed.unwrap());
     let versions: Vec<_> = releases.iter().map(|release| &release.version).collect();
     assert_eq!(versions, ["0.2.0"]);
 
     let unsigned = r#"{"releases": "{\"channels\": {}}", "signature": ""}"#;
-    let error = check(unsigned).0.unwrap_err().to_string();
+    let error = answered(unsigned, check).0.unwrap_err().to_string();
     assert!(
         error.starts_with("The release list isn't signed"),
         "{error}"
     );
+}
+
+#[test]
+fn it_saves_no_more_of_a_package_than_the_list_says_there_is() {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("package");
+    let download = |size| {
+        let package = VelopackAsset {
+            FileName: "Tarkka-0.2.0-full.nupkg".into(),
+            Size: size,
+            ..VelopackAsset::default()
+        };
+        let (progress, percents) = mpsc::channel();
+        let (saved, request) = answered("tarkka", |server| {
+            server.download_release_entry(&package, &file, Some(progress))
+        });
+        assert_eq!(request, "GET /Tarkka-0.2.0-full.nupkg HTTP/1.1");
+        saved.map(|()| percents.iter().last())
+    };
+    assert_eq!(download(6).unwrap(), Some(100));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "tarkka");
+
+    download(5).unwrap_err();
+    assert_eq!(fs::read_to_string(&file).unwrap(), "");
 }

@@ -2,18 +2,21 @@
 //! packages it names.
 //!
 //! The server isn't trusted. [`signed`] checks who signed the list, and Velopack checks each package
-//! against the hash in it.
+//! against the hash in it. Nothing checks what people download from the server's `/download` page,
+//! which is also how the `.deb` and `.rpm` update.
 
-use std::{path::Path, sync::mpsc};
+use std::{
+    fs::File,
+    io::{Read as _, Write as _},
+    path::Path,
+    sync::mpsc,
+    time::Duration,
+};
 
 use model::Release;
 use semver::Version;
-use velopack::{
-    Error, HttpOptions, VelopackAsset, VelopackAssetFeed,
-    bundle::Manifest,
-    download::download_url_as_string,
-    sources::{HttpSource, UpdateSource},
-};
+use ureq::{Agent, Body};
+use velopack::{Error, VelopackAsset, VelopackAssetFeed, bundle::Manifest, sources::UpdateSource};
 
 use crate::signed;
 
@@ -26,9 +29,9 @@ pub const SERVER: &str = match option_env!("TARKKA_UPDATE_SERVER") {
 };
 
 /// How long the server has to answer with its releases, and then to send a package, before Tarkka
-/// gives up. Velopack would wait forever.
-const ANSWER_MS: u64 = 30_000;
-const PACKAGE_MS: u64 = 60 * 60 * 1000;
+/// gives up.
+const ANSWER: Duration = Duration::from_secs(30);
+const PACKAGE: Duration = Duration::from_secs(60 * 60);
 
 /// The releases in `feed` newer than `running`, the newest first.
 pub fn newer_than(running: &Version, feed: VelopackAssetFeed) -> Vec<Release> {
@@ -46,33 +49,34 @@ pub fn newer_than(running: &Version, feed: VelopackAssetFeed) -> Vec<Release> {
     releases.collect()
 }
 
-/// The server at a URL, with a time limit for each kind of request.
+/// The server at a URL. It takes the place of Velopack's `HttpSource`, which would save whatever the
+/// server sends, however long, before it checks the size.
 pub struct Server {
-    list: String,
+    url: &'static str,
     /// Who can sign the list, as [`signed::KEYS`] has them.
     keys: &'static str,
-    packages: HttpSource,
 }
 
 impl Server {
     /// The one that installed copies of Tarkka update from.
     pub fn pensive() -> Self {
-        Self::new(SERVER, signed::KEYS)
-    }
-
-    fn new(url: &str, keys: &'static str) -> Self {
         Self {
-            list: format!("{}/releases.json", url.trim_end_matches('/')),
-            keys,
-            packages: HttpSource::new_with_options(url, within(PACKAGE_MS)),
+            url: SERVER,
+            keys: signed::KEYS,
         }
     }
-}
 
-fn within(milliseconds: u64) -> HttpOptions {
-    HttpOptions {
-        TimeoutMilliseconds: milliseconds,
-        ..HttpOptions::default()
+    fn get(&self, file: &str, within: Duration) -> Result<Body, Error> {
+        let config = Agent::config_builder().timeout_global(Some(within));
+        let url = format!("{}/{file}", self.url.trim_end_matches('/'));
+        match Agent::new_with_config(config.build()).get(url).call() {
+            Ok(answer) => Ok(answer.into_body()),
+            // These quote the server, which could say anything.
+            Err(ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::Protocol(_)) => Err(
+                Error::Other("The update server's answer makes no sense".into()),
+            ),
+            Err(error) => Err(error.into()),
+        }
     }
 }
 
@@ -83,7 +87,8 @@ impl UpdateSource for Server {
         _: &Manifest,
         _: &str,
     ) -> Result<VelopackAssetFeed, Error> {
-        let list = download_url_as_string(&self.list, Some(&within(ANSWER_MS)))?;
+        // `ureq` stops at 10 MB.
+        let list = self.get("releases.json", ANSWER)?.read_to_string()?;
         signed::releases(&list, channel, self.keys)
             .map_err(|error| Error::Other(format!("{error:#}")))
     }
@@ -94,7 +99,26 @@ impl UpdateSource for Server {
         local_file: &Path,
         progress: Option<mpsc::Sender<i16>>,
     ) -> Result<(), Error> {
-        (self.packages).download_release_entry(asset, local_file, progress)
+        let mut package = self.get(&asset.FileName, PACKAGE)?.into_reader();
+        let mut file = File::create(local_file)?;
+        let mut chunk = vec![0; 1 << 20];
+        let mut saved = 0;
+        loop {
+            let read = package.read(&mut chunk)?;
+            if read == 0 {
+                return Ok(());
+            }
+            saved += read as u64;
+            if saved > asset.Size {
+                let name = local_file.to_path_buf();
+                return Err(Error::SizeInvalid(name, asset.Size, saved));
+            }
+            file.write_all(&chunk[..read])?;
+            if let Some(progress) = &progress {
+                // It's only for show, so it doesn't matter if nobody listens.
+                let _ = progress.send((saved * 100 / asset.Size) as i16);
+            }
+        }
     }
 }
 

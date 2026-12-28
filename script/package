@@ -130,3 +130,7 @@ if [[ $channel = osx-* ]]; then
   rm -rf "$image"
 fi
 ls -l "$output"
+if [[ -n ${TARKKA_UPDATE_SERVER:-}${TARKKA_UPDATE_KEYS:-} ]]; then
+  echo "Don't release this one: TARKKA_UPDATE_SERVER or TARKKA_UPDATE_KEYS is set, so it takes its" \
+    "updates from somewhere else" >&2
+fi

@@ -82,7 +82,8 @@ An installed Tarkka looks for updates on `https://updates.pensivecode.com`, whic
 
 1. Make a key with `ssh-keygen -t ed25519 -f trial-key`.
 2. Pack two versions with `TARKKA_UPDATE_SERVER` set to a local address, such as `http://127.0.0.1:8000`, and `TARKKA_UPDATE_KEYS` set to what's in `trial-key.pub`. Install the older one.
-3. Serve the newer one from that address, with a `releases.json` signed by `trial-key` next to its packages. [`signed.rs`](crates/update/src/signed.rs) has the format, and the [tarkka-updates-server](https://github.com/Pensive-Software/tarkka-updates-server) repo makes one.
+3. Put the channels of the newer one, from its `releases.<channel>.json`, in a file called `list`, and sign it with `ssh-keygen -Y sign -n tarkka-releases -f trial-key list`.
+4. Make a `releases.json` out of `list` and `list.sig`, in the format that [`signed.rs`](crates/update/src/signed.rs) describes, and serve it from that address next to the newer one's packages.
 
 Nothing is signed with a certificate yet, so Windows and macOS warn before they open an installer that was downloaded.
 
