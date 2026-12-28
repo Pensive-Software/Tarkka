@@ -1,12 +1,23 @@
-//! A person's picture: a round pattern worked out from their name, the same every time.
+//! A person's picture. Until it's there, and for someone without one, it's a round pattern worked out
+//! from their name, the same every time.
+
+use std::sync::Arc;
 
 use gpui::{
-    App, Bounds, Hsla, Pixels, SharedString, Window, canvas, div, fill, point, prelude::*, size,
+    App, Bounds, Global, Hsla, Pixels, RenderImage, SharedString, Window, canvas, div, fill, img,
+    point, prelude::*, size,
 };
 use theme::{ActiveTheme, Dp, ThemeColors, dp};
 
 /// How many cells the pattern has on each side.
 const CELLS: usize = 5;
+
+/// Finds someone's picture by their name. An [`Avatar`] calls it each time it's drawn, so the picture
+/// can be loaded then, and has to be drawn again once it's there.
+#[derive(Clone, Copy)]
+pub struct Pictures(pub fn(&SharedString, &mut App) -> Option<Arc<RenderImage>>);
+
+impl Global for Pictures {}
 
 #[derive(IntoElement)]
 pub struct Avatar {
@@ -60,6 +71,8 @@ fn filled(hash: u32, row: usize, column: usize) -> bool {
 
 impl RenderOnce for Avatar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let pictures = cx.try_global::<Pictures>().copied();
+        let picture = pictures.and_then(|Pictures(find)| find(&self.name, cx));
         let colors = &cx.theme().colors;
         let hash = hash(&self.name);
         let color = color(hash, colors);
@@ -71,7 +84,15 @@ impl RenderOnce for Avatar {
             .size(self.size)
             .rounded_full()
             .bg(colors.control_outline)
-            .child(pattern(hash, color).size(self.size / 8. * CELLS as f32))
+            .child(match picture {
+                Some(picture) => img(picture)
+                    .size(self.size)
+                    .rounded_full()
+                    .into_any_element(),
+                None => pattern(hash, color)
+                    .size(self.size / 8. * CELLS as f32)
+                    .into_any_element(),
+            })
     }
 }
 

@@ -118,7 +118,7 @@ struct FirstCheckSuiteAnswer {
 }
 
 /// What to read of whoever wrote something, for an [`ActorAnswer`].
-pub(crate) const AUTHOR: &str = "author { __typename login }";
+pub(crate) const AUTHOR: &str = "author { __typename login avatarUrl(size: 80) }";
 
 /// What to read of a pull request, for a [`PullRequestSummaryAnswer`].
 pub(crate) fn fields() -> String {

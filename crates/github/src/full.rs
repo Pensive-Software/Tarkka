@@ -140,7 +140,12 @@ pub(crate) fn thread_fields() -> String {
 }
 
 pub(crate) fn read(api: &Api, repository: &ForgeRepository, number: usize) -> Result<PullRequest> {
-    match read_with(api, repository, number, " ... on Team { name }") {
+    match read_with(
+        api,
+        repository,
+        number,
+        " ... on Team { name avatarUrl(size: 80) }",
+    ) {
         // A token made only to read code can't name teams, so it reads the rest.
         Err(error) if error.is::<MissingScope>() => read_with(api, repository, number, ""),
         read => read,
@@ -156,17 +161,14 @@ fn read_with(
 ) -> Result<PullRequest> {
     let requests = on_pull(
         "reviewRequests",
-        format!(
-            "requestedReviewer {{ ... on User {{ login }} ... on Bot {{ login }} \
-             ... on Mannequin {{ login }}{team} }}"
-        ),
+        format!("requestedReviewer {{ ... on Actor {{ login avatarUrl(size: 80) }}{team} }}"),
     );
     let threads = on_pull("reviewThreads", thread_fields());
     let comments = on_pull("comments", format!("id {AUTHOR} body createdAt"));
     let reviews = on_pull("reviews", format!("id {AUTHOR} body state submittedAt"));
     let query = format!(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
-            viewer {{ login }}
+            viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
                 pullRequest(number: $number) {{ {} body {} {} {} {} }}
             }}

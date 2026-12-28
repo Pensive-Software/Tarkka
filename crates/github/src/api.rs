@@ -16,7 +16,10 @@ use ureq::{
     http::{HeaderValue, header},
 };
 
-use crate::token::{Token, Tokens};
+use crate::{
+    pictures::Pictures,
+    token::{Token, Tokens},
+};
 
 /// How long to wait when GitHub refuses a burst of requests without saying for how long, which its
 /// documentation asks for.
@@ -81,6 +84,7 @@ pub(crate) trait Transport: fmt::Debug + Send + Sync {
 pub(crate) struct Api {
     tokens: Tokens,
     transport: Box<dyn Transport>,
+    pub pictures: Pictures,
 }
 
 /// What GitHub has on a repository, and the name the person looking goes by there.
@@ -169,6 +173,7 @@ impl Api {
         Self {
             tokens,
             transport: Box::new(transport),
+            pictures: Pictures::default(),
         }
     }
 
@@ -274,7 +279,12 @@ impl Api {
                 });
             }
         }
-        let answer = serde_json::from_str(&reply.body).context("couldn't read GitHub's answer");
+        let read = |body: &str| {
+            let answer: Value = serde_json::from_str(body)?;
+            self.pictures.note(&answer);
+            serde_json::from_value(answer)
+        };
+        let answer = read(&reply.body).context("couldn't read GitHub's answer");
         let answer: Answer<T> = answer.map_err(NoAnswer::Unclear)?;
         if answer.errors.iter().any(ErrorAnswer::is_limit) {
             let problem = self.limit(token, &reply);

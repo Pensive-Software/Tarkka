@@ -36,6 +36,7 @@ macro_rules! forge_contract {
                 a_repository_is_found_among_other_remotes,
                 the_parts_add_up_to_every_open_pull_request,
                 one_pull_request_reads_with_all_that_was_said,
+                whoever_wrote_a_pull_request_has_a_picture,
                 a_number_no_pull_request_has_fails,
                 a_comment_waits_unsent_until_its_deleted,
                 a_comment_on_an_older_commits_lines_isnt_saved,
@@ -103,6 +104,11 @@ fn one_pull_request_reads_with_all_that_was_said(backend: &dyn ForgeBackend, ser
     assert_eq!(read, served.full);
     let counts: Checks = read.checks.iter().collect();
     assert_eq!(read.pull.checks, counts, "the counts the list shows");
+}
+
+fn whoever_wrote_a_pull_request_has_a_picture(backend: &dyn ForgeBackend, served: &Served) {
+    let pull = read(backend, served).pull;
+    assert!(backend.has_picture(&pull.author));
 }
 
 fn a_number_no_pull_request_has_fails(backend: &dyn ForgeBackend, served: &Served) {

@@ -38,6 +38,7 @@ etcetera = "0.11"
 futures = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 imara-diff = "0.2"
+indexmap = "2"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 linkify = "0.12"
 log = "0.4"

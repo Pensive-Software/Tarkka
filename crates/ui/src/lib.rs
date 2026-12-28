@@ -18,6 +18,7 @@ mod mock_browser;
 mod mock_window;
 mod notices;
 mod palette;
+mod people;
 mod picture;
 mod popover;
 mod project;
@@ -75,6 +76,7 @@ const PANEL: Dp = dp(280.);
 pub(crate) static GIT: Category = Category::new("Git", "Branches, worktrees and repositories");
 
 pub fn init(cx: &mut App) {
+    people::init(cx);
     declare_settings(cx);
     bind_keys(cx);
 }

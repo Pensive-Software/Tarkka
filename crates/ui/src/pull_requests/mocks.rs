@@ -37,6 +37,10 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "all_open", |window, cx| {
             busy(|_, _, _| {}, window, cx)
         }),
+        mock_window::mock("pull_requests", "pictures", |window, cx| {
+            crate::people::init(cx);
+            busy(|_, _, cx| set_forge(cx), window, cx)
+        }),
         mock_window::mock("pull_requests", "for_you", |window, cx| {
             busy(|page, _, cx| go(page, Place::ForYou, cx), window, cx)
         }),
@@ -44,9 +48,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             busy(
                 |page, window, cx| {
                     show_own(page, cx);
-                    let forge = Arc::new(FakeForge::default());
-                    let lists = cx.new(|_| PullRequestLists::new(Some(forge)));
-                    PullRequestLists::set_global(lists, cx);
+                    set_forge(cx);
                     page.open(906, window, cx);
                 },
                 window,
@@ -378,6 +380,12 @@ fn unfiltered(pulls: PullRequests, window: &mut Window, cx: &mut App) -> AnyView
 fn busy(setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {
     let list = PullRequestList::read_whole(pull_requests::busy(), as_of());
     with_filters(list, setup, window, cx)
+}
+
+fn set_forge(cx: &mut App) {
+    let forge = Arc::new(FakeForge::default());
+    let lists = cx.new(|_| PullRequestLists::new(Some(forge)));
+    PullRequestLists::set_global(lists, cx);
 }
 
 fn loading(setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {

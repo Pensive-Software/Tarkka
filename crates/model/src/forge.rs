@@ -46,6 +46,12 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
     /// The pull request with that number, with every thread and remark.
     fn pull_request(&self, repository: &ForgeRepository, number: usize) -> Result<PullRequest>;
 
+    /// Whether there's a picture of the person or team it calls `name`. This is known without asking
+    /// the forge, from what was read before.
+    fn has_picture(&self, name: &str) -> bool;
+    /// That picture as an image file, sharp at 80 px.
+    fn picture(&self, name: &str) -> Result<Vec<u8>>;
+
     /// How many lines from a change a comment can be, where the lines next to one are 1 from it.
     /// Only its first and its last line have to be that near, each to any change in the file. This
     /// is known without reading the forge.

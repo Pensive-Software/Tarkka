@@ -28,7 +28,8 @@ fn at(date: &str) -> SystemTime {
 }
 
 fn person(login: &str) -> Value {
-    json!({ "__typename": "User", "login": login })
+    let picture = format!("https://avatars.githubusercontent.com/{login}");
+    json!({ "__typename": "User", "login": login, "avatarUrl": picture })
 }
 
 /// The last page of a list, or the only one.

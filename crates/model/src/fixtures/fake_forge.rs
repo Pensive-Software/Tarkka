@@ -35,6 +35,7 @@ pub struct FakeForge {
     failing_writes: Mutex<Option<WriteProblem>>,
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
+    pictured: Mutex<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -61,6 +62,7 @@ impl FakeForge {
             failing_writes: Mutex::default(),
             failing_reads: Mutex::default(),
             loses_writes: AtomicBool::default(),
+            pictured: Mutex::default(),
         }
     }
 
@@ -103,6 +105,11 @@ impl FakeForge {
     /// Reading any one pull request fails with `problem` from now on, or works again with `None`.
     pub fn fail_reads(&self, problem: Option<ForgeProblem>) {
         *self.failing_reads.lock().expect("not poisoned") = problem;
+    }
+
+    /// Whose picture was read, once for each time it was.
+    pub fn pictured(&self) -> Vec<String> {
+        self.pictured.lock().expect("not poisoned").clone()
     }
 
     fn refuse(&self) -> Result<()> {
@@ -179,6 +186,35 @@ impl Said {
     }
 }
 
+/// An invented picture for `name`: the sun over the sea, in colors and at a height of its own. It's a
+/// PPM, the image file that's easiest to write.
+fn landscape(name: &str) -> Vec<u8> {
+    const SIDE: usize = 80;
+    let sum = name.bytes().fold(7_usize, |sum, byte| {
+        sum.wrapping_mul(31).wrapping_add(byte.into())
+    });
+    let sky = [
+        [250, 190, 150],
+        [150, 200, 240],
+        [90, 80, 140],
+        [240, 220, 170],
+    ][sum % 4];
+    let sea = [[30, 70, 110], [20, 110, 120], [60, 50, 90]][sum / 4 % 3];
+    let sun = [[255, 240, 200], [240, 90, 70]][sum / 12 % 2];
+    let (across, down) = (25 + sum / 24 % 30, 22 + sum / 720 % 18);
+    let mut file = format!("P6 {SIDE} {SIDE} 255\n").into_bytes();
+    for at in 0..SIDE * SIDE {
+        let (x, y) = (at % SIDE, at / SIDE);
+        let from_sun = x.abs_diff(across).pow(2) + y.abs_diff(down).pow(2);
+        file.extend(match () {
+            () if y > 48 => sea,
+            () if from_sun < 180 => sun,
+            () => sky,
+        });
+    }
+    file
+}
+
 fn has_thread(id: &ForgeId) -> impl Fn(&ReviewThread) -> bool {
     move |thread| thread.on_forge.as_ref().is_some_and(|it| it.id == *id)
 }
@@ -252,6 +288,19 @@ impl ForgeBackend for FakeForge {
         };
         all.push(Said::new(full.clone()));
         Ok(full)
+    }
+
+    /// Has one of everybody but the bot, whose pattern shows what someone without one looks like.
+    fn has_picture(&self, name: &str) -> bool {
+        name != "coverage-bot"
+    }
+
+    fn picture(&self, name: &str) -> Result<Vec<u8>> {
+        let mut pictured = self.pictured.lock().expect("not poisoned");
+        pictured.push(name.into());
+        drop(pictured);
+        self.refuse()?;
+        Ok(landscape(name))
     }
 
     /// It doesn't have the changes themselves, so it takes comments further away too.

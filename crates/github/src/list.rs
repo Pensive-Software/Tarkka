@@ -37,7 +37,7 @@ pub(crate) fn open(
 ) -> Result<PullRequestPart> {
     let query = format!(
         "query Open($owner: String!, $name: String!, $after: String) {{
-            viewer {{ login }}
+            viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
                 pullRequests(
                     states: OPEN, first: {PART}, after: $after,

@@ -13,6 +13,7 @@ mod find;
 mod full;
 mod list;
 mod pages;
+mod pictures;
 mod programs;
 mod pull;
 mod ssh;
@@ -65,6 +66,14 @@ impl ForgeBackend for GitHub {
 
     fn pull_request(&self, repository: &ForgeRepository, number: usize) -> Result<PullRequest> {
         full::read(&self.api, repository, number)
+    }
+
+    fn has_picture(&self, name: &str) -> bool {
+        self.api.pictures.has(name)
+    }
+
+    fn picture(&self, name: &str) -> Result<Vec<u8>> {
+        self.api.pictures.read(name)
     }
 
     fn comment_reach(&self) -> usize {

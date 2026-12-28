@@ -483,6 +483,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), talk_long, |_, _, _| {}, window, cx)
         })
         .size(1100., 800.),
+        // With everyone's picture but the bot's.
+        mock_window::fixed("reading", "pull_request_pictures", |window, cx| {
+            crate::people::init(cx);
+            let then: Then = |view, _, cx| view.toggle_others(cx);
+            from_git(FakeGit::default(), talk_long, then, window, cx)
+        })
+        .size(1100., 1400.),
         // Everything besides the reviews.
         mock_window::fixed("reading", "pull_request_others", |window, cx| {
             let then: Then = |view, _, cx| view.toggle_others(cx);

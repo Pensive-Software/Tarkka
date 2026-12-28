@@ -88,6 +88,16 @@ impl PullRequestLists {
         Some(open)
     }
 
+    /// Reads the picture of whoever the forge calls `name`, as an image file, or `None` when it has
+    /// none that Tarkka knows of. A task that gives `None` couldn't read it.
+    pub fn picture(name: &str, cx: &App) -> Option<Task<Option<Vec<u8>>>> {
+        let lists = cx.try_global::<GlobalLists>()?.0.read(cx);
+        let backend = lists.backend.as_ref()?;
+        let name = name.to_owned();
+        let has_one = backend.known(|forge| forge.has_picture(&name));
+        has_one.then(|| backend.try_call(move |forge| forge.picture(&name), cx))
+    }
+
     /// Every pull request that was opened since Tarkka started.
     pub fn opened(cx: &App) -> &[Entity<LivePullRequest>] {
         let lists = cx.try_global::<GlobalLists>();

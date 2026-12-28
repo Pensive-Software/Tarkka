@@ -110,7 +110,7 @@ pub use activity::Activity;
 pub use after_layout::{after_layout, draw_again};
 pub use animate::{Animate, Animated, each_frame};
 pub use answer_buttons::{Answer, AnswerButtons};
-pub use avatar::Avatar;
+pub use avatar::{Avatar, Pictures};
 pub use back_button::BackButton;
 pub use breadcrumb::Breadcrumb;
 pub use button::{Button, ButtonStyle};
