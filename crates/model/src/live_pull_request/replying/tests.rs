@@ -8,25 +8,25 @@ use crate::{
     fixtures::{FakeForge, FakeGit, reading::everyday_on_forge},
 };
 
-const REPLY: &str = "Then it's covered.";
+pub const REPLY: &str = "Then it's covered.";
 
 /// Where a reply is on GitHub.
 #[derive(Debug, PartialEq)]
-enum Saved {
+pub enum Saved {
     InTheThread,
     InTheUnsentReview,
 }
 
 /// A pull request, with the first of its threads to reply to.
-struct Replying<'a> {
-    forge: Arc<FakeForge>,
-    pull: Entity<LivePullRequest>,
-    thread: ForgeId,
-    cx: &'a mut TestAppContext,
+pub struct Replying<'a> {
+    pub forge: Arc<FakeForge>,
+    pub pull: Entity<LivePullRequest>,
+    pub thread: ForgeId,
+    pub cx: &'a mut TestAppContext,
 }
 
 impl<'a> Replying<'a> {
-    fn new(cx: &'a mut TestAppContext) -> Self {
+    pub fn new(cx: &'a mut TestAppContext) -> Self {
         let git = FakeGit::default();
         let (_, forge, pull) = cx.update(|cx| everyday_on_forge(&git, |_| {}, cx));
         pull.update(cx, |pull, cx| pull.read(cx)).detach();
@@ -43,7 +43,7 @@ impl<'a> Replying<'a> {
         }
     }
 
-    fn update<T>(
+    pub fn update<T>(
         &mut self,
         act: impl FnOnce(&mut LivePullRequest, &ForgeId, &mut Context<LivePullRequest>) -> T,
     ) -> T {
@@ -53,29 +53,30 @@ impl<'a> Replying<'a> {
         done
     }
 
-    fn write(&mut self, text: &str) {
+    pub fn write(&mut self, text: &str) {
         self.update(|pull, thread, cx| pull.write_reply(thread, text.into(), cx));
     }
 
-    fn send(&mut self) {
+    pub fn send(&mut self) {
         self.update(|pull, thread, cx| pull.send_reply(thread, cx));
     }
 
     /// Starts a review, by adding a comment to it.
-    fn start_review(&mut self) -> crate::PendingId {
+    pub fn start_review(&mut self) -> crate::PendingId {
         let said = ReviewComment::local("", "Which berth?");
         let on = self.update(|pull, _, _| pull.known().full().unwrap().threads[0].path.clone());
         let unsent = UnsentComment {
             thread: ReviewThread::local(on, ReviewPlace::File, vec![said]),
             code: None,
             included: true,
+            answers: None,
             changes: None,
         };
         self.update(|pull, _, cx| pull.put(None, unsent, pull.head().to_string(), false, cx))
     }
 
     /// The text of the reply that's still being written, and why it couldn't be sent.
-    fn draft(&mut self) -> Option<(String, Option<String>)> {
+    pub fn draft(&mut self) -> Option<(String, Option<String>)> {
         self.update(|pull, thread, _| {
             let reply = pull.reply_to(thread)?;
             let why = reply.failed.as_ref().map(ToString::to_string);
@@ -83,7 +84,7 @@ impl<'a> Replying<'a> {
         })
     }
 
-    fn times_shown(&mut self, text: &str) -> usize {
+    pub fn times_shown(&mut self, text: &str) -> usize {
         self.update(|pull, thread, _| {
             let said = pull.known_thread(thread).unwrap().comments.iter();
             said.filter(|comment| comment.text == text).count()
@@ -91,7 +92,7 @@ impl<'a> Replying<'a> {
     }
 
     /// Where GitHub has each reply that says `text`.
-    fn on_github(&mut self, text: &str) -> Vec<Saved> {
+    pub fn on_github(&mut self, text: &str) -> Vec<Saved> {
         self.reconnect();
         let known = self.update(|pull, _, _| (pull.repository().clone(), pull.known.pull().number));
         let full = self.forge.pull_request(&known.0, known.1).unwrap();
@@ -105,12 +106,12 @@ impl<'a> Replying<'a> {
     }
 
     /// From now on GitHub gets what's sent to it, but none of its answers reach Tarkka.
-    fn lose_answers(&self) {
+    pub fn lose_answers(&self) {
         self.forge.fail_writes(Some(WriteProblem::Unanswered));
         self.forge.fail_reads(Some(ForgeProblem::Offline));
     }
 
-    fn reconnect(&self) {
+    pub fn reconnect(&self) {
         self.forge.fail(None);
         self.forge.fail_reads(None);
         self.forge.fail_writes(None);

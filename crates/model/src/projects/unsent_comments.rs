@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use super::Projects;
-use crate::{DiffLine, ForgeRepository, PendingId, ReviewThread, Rope, Source};
+use crate::{DiffLine, ForgeId, ForgeRepository, PendingId, ReviewThread, Rope, Source};
 
 /// What a page of comments is on.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +39,8 @@ pub struct UnsentSummary {
 #[derive(Clone, Debug)]
 pub struct UnsentComment {
     pub thread: ReviewThread,
+    /// The thread on the forge that this is a reply to. `None` for a comment that isn't a reply.
+    pub answers: Option<ForgeId>,
     /// `None` for one that's on old code already.
     pub code: Option<CommentedCode>,
     /// Whether it goes in what's sent or copied.

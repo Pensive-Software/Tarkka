@@ -11,14 +11,14 @@ const REPLY: &str = "Then it's covered.";
 
 /// Where a reply is on GitHub.
 #[derive(Debug, PartialEq)]
-enum Saved {
+pub(in crate::reading) enum Saved {
     InTheThread,
     InTheUnsentReview,
 }
 
 impl Shown<'_> {
     /// Starts a review, by adding a comment to it.
-    fn start_review(&mut self, text: &str) -> CommentId {
+    pub fn start_review(&mut self, text: &str) -> CommentId {
         self.comment(text);
         let first = |view: &ReadingView, _: &_| view.comments.unsent().next().unwrap().id;
         self.view().read_with(self.cx, first)
@@ -31,7 +31,7 @@ impl Shown<'_> {
     }
 
     /// Opens the thread's reply box and types `text` in it.
-    fn write_reply(&mut self, id: CommentId, text: &str) {
+    pub fn write_reply(&mut self, id: CommentId, text: &str) {
         self.point_at(id);
         self.click("button:Reply");
         self.cx.simulate_input(text);
@@ -39,7 +39,7 @@ impl Shown<'_> {
     }
 
     /// The text in the thread's reply box, and the reason it shows for not being sent.
-    fn in_box(&mut self, id: CommentId) -> Option<(String, Option<String>)> {
+    pub fn in_box(&mut self, id: CommentId) -> Option<(String, Option<String>)> {
         self.view().read_with(self.cx, |view, cx| {
             let comment = view.comments.get(id).unwrap();
             let text = view
@@ -49,13 +49,13 @@ impl Shown<'_> {
                 .read(cx)
                 .text()
                 .to_string();
-            let why = view.reply_problem(comment, cx);
+            let why = view.thread_problem(comment, cx);
             Some((text, why.map(|why| why.to_string())))
         })
     }
 
     /// The text of the last comment that the page shows in the thread.
-    fn last_comment(&mut self, id: CommentId) -> String {
+    pub fn last_comment(&mut self, id: CommentId) -> String {
         self.view().read_with(self.cx, |view, _| {
             let comments = &view.comments.get(id).unwrap().thread.comments;
             comments.last().unwrap().text.clone()
@@ -63,7 +63,7 @@ impl Shown<'_> {
     }
 
     /// Where GitHub has each reply that says `text`.
-    fn on_github(&self, text: &str) -> Vec<Saved> {
+    pub fn on_github(&self, text: &str) -> Vec<Saved> {
         self.forge.fail(None);
         self.forge.fail_reads(None);
         let threads = self.read_there().threads.into_iter();

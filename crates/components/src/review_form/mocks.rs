@@ -1,7 +1,7 @@
 use gpui::{App, SharedString, Window, div, prelude::*, size};
 use theme::{ActiveTheme, Dp, dp};
 
-use super::ReviewForm;
+use super::{Editing, ReviewForm};
 use crate::ReviewMark;
 
 /// A form with `text` in its summary, and as much room as `width` and `height`.
@@ -122,7 +122,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         (
                             "A comment is being changed",
                             Sample {
-                                with: |form| form.editing(true),
+                                with: |form| form.editing(Some(Editing::Comment)),
                                 ..COMMENT
                             },
                         ),

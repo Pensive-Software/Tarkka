@@ -99,7 +99,7 @@ impl LivePullRequest {
     /// How many comments and replies couldn't be saved or deleted on GitHub. The review can't be
     /// sent until they are, since it goes out with whatever GitHub has.
     pub fn failed_comments(&self) -> usize {
-        let comments = self.pending().filter(|it| it.failed.is_some());
+        let comments = self.in_review().filter(|it| it.failed.is_some());
         comments.count() + self.failed_review_replies().count()
     }
 
@@ -194,6 +194,7 @@ impl LivePullRequest {
                         comment.there = None;
                         !went
                     });
+                    this.show_own_replies();
                 }
                 Err(_) => {}
             }
@@ -220,10 +221,7 @@ impl LivePullRequest {
                 .flat_map(|full| &full.remarks)
                 .map(|remark| remark.id.clone())
                 .collect(),
-            comments: (there.map(|there| &there.id))
-                .chain(self.waiting_replies().map(|reply| &reply.id))
-                .cloned()
-                .collect(),
+            comments: there.map(|there| there.id.clone()).collect(),
         };
         let pull = self.known.pull().id.clone();
         let send =

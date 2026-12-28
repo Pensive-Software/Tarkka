@@ -20,6 +20,7 @@ pub use self::{
 use self::{
     pending::{Step, There},
     resolving::Resolving,
+    waiting::waiting_replies_in,
 };
 use crate::{
     Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,
@@ -31,6 +32,7 @@ mod pending;
 mod replying;
 mod resolving;
 mod sending;
+mod waiting;
 
 /// The least time between two reads by [`LivePullRequest::catch_up`].
 const CATCH_UP_AFTER: Duration = Duration::from_secs(60);
@@ -131,14 +133,20 @@ impl LivePullRequest {
         self.backend.known(ForgeBackend::comment_reach)
     }
 
-    /// Leaves out those that are being deleted.
-    pub fn pending(&self) -> impl Iterator<Item = &PendingComment> {
+    /// The comments and replies in the person's unsent review, without those that are being deleted.
+    fn in_review(&self) -> impl Iterator<Item = &PendingComment> {
         self.pending.iter().filter(|comment| !comment.deleted)
+    }
+
+    /// The comments in the person's unsent review that aren't [replies](Self::waiting_replies).
+    pub fn pending(&self) -> impl Iterator<Item = &PendingComment> {
+        self.in_review()
+            .filter(|comment| comment.unsent.answers.is_none())
     }
 
     /// How many comments and replies are in the person's unsent review.
     pub fn waiting(&self) -> usize {
-        self.pending().count() + self.waiting_replies().count()
+        self.in_review().count()
     }
 
     pub fn comments_on(&self) -> CommentsOn {
@@ -150,8 +158,10 @@ impl LivePullRequest {
 
     /// What would be lost with the app, without the comments that are `being_changed`.
     pub fn unsaved(&self, being_changed: Vec<PendingId>) -> UnsentPage {
-        let unsaved = self.pending().filter(|comment| !comment.is_saved());
+        let unsaved = self.in_review().filter(|comment| !comment.is_saved());
         let unsaved = unsaved.filter(|comment| !being_changed.contains(&comment.id));
+        let edited = |id| (self.edit_of(id)).is_some_and(|reply| reply.has_changes());
+        let unsaved = unsaved.filter(|comment| !edited(comment.id));
         let me = self.known.full().map(|full| &*full.me).unwrap_or_default();
         let replies = self.replies.iter().filter_map(|reply| reply.unsent(me));
         UnsentPage {
@@ -243,6 +253,7 @@ impl LivePullRequest {
             }
             None => self.add(unsent, commit, None),
         };
+        self.show_own_replies();
         self.try_again(id, cx);
         id
     }
@@ -251,6 +262,7 @@ impl LivePullRequest {
         if let Some(comment) = self.find(id) {
             comment.deleted = true;
         }
+        self.show_own_replies();
         self.try_again(id, cx);
     }
 
@@ -344,6 +356,7 @@ impl LivePullRequest {
             return Some((sent, read));
         }
         let (step, commit) = (comment.step(), comment.commit.clone());
+        let answers = comment.unsent.answers.clone();
         let Some(step) = step else {
             self.settle(id, cx);
             return None;
@@ -353,6 +366,18 @@ impl LivePullRequest {
             Step::Impossible => Task::ready(Err(WriteProblem::NoPlace.into())),
             Step::Save | Step::Move(_) if sent.lines.is_some() && commit != self.head() => {
                 Task::ready(Err(WriteProblem::NewerCommits.into()))
+            }
+            Step::Save if let Some(thread) = answers => {
+                let (pull, NewComment { path, text, .. }) =
+                    (self.known.pull().id.clone(), sent.clone());
+                self.call(
+                    FAILED,
+                    move |forge| {
+                        let reply = forge.reply(&pull, &thread, &text, true)?;
+                        Ok(Answer::Has(There::of_reply(&path, &reply)))
+                    },
+                    cx,
+                )
             }
             Step::Save => {
                 let (pull, new) = (self.known.pull().id.clone(), sent.clone());
@@ -443,6 +468,7 @@ impl LivePullRequest {
             unsure: comment.maybe.is_some(),
             again,
         });
+        self.show_own_replies();
         if refused_commit.is_some_and(|commit| commit == self.head()) {
             self.read_newer_commits(cx);
         }
@@ -456,6 +482,7 @@ impl LivePullRequest {
             comment.failed = None;
         }
         (self.pending).retain(|comment| comment.id != id || !comment.deleted);
+        self.show_own_replies();
         cx.notify();
         // The forge can be reached.
         let waits = |comment: &PendingComment| {
@@ -464,8 +491,8 @@ impl LivePullRequest {
         self.run_all(waits, cx);
     }
 
-    /// The comments that aren't sent go apart from the rest of `full`. The forge's word goes for
-    /// each one that has nothing left to save.
+    /// The comments and replies that aren't sent go apart from the rest of `full`. The forge's word
+    /// goes for each one that has nothing left to save.
     fn take(&mut self, mut full: PullRequest, cx: &mut Context<Self>) {
         self.find_review(&full, cx);
         let is_pending = |thread: &_| There::of(thread).is_some_and(|there| there.pending);
@@ -473,44 +500,53 @@ impl LivePullRequest {
         full.threads = threads;
         self.keep_resolving(&mut full);
         self.match_replies(&mut full);
-        let read = pending.into_iter();
-        let mut read: Vec<_> = read
-            .filter_map(|thread| Some((There::of(&thread)?, thread)))
-            .collect();
+        let read = pending.into_iter().filter_map(|thread| {
+            let unsent = UnsentComment {
+                thread,
+                answers: None,
+                code: None,
+                included: true,
+                changes: None,
+            };
+            Some((There::of(&unsent.thread)?, unsent))
+        });
+        let mut read: Vec<_> = read.chain(waiting_replies_in(&full)).collect();
         let known = self.pending.iter().filter_map(|it| it.there.as_ref());
         let known: HashSet<_> = known.map(|there| there.id.clone()).collect();
         let head = &full.pull.head_commit;
         self.pending.retain_mut(|comment| {
             let was_saved = comment.is_saved();
             let maybe = comment.maybe.take();
-            let at = read.iter().position(|(there, _)| match &comment.there {
-                Some(mine) => there.id == mine.id,
-                None => !known.contains(&there.id) && maybe.as_ref() == Some(&there.said),
-            });
-            let Some((there, thread)) = at.map(|at| read.remove(at)) else {
+            let at = read
+                .iter()
+                .position(|(there, unsent)| match &comment.there {
+                    Some(mine) => there.id == mine.id,
+                    None => {
+                        let same = comment.unsent.answers == unsent.answers
+                            && maybe.as_ref() == Some(&there.said);
+                        same && !known.contains(&there.id)
+                    }
+                });
+            let Some((there, unsent)) = at.map(|at| read.remove(at)) else {
                 comment.there = None;
                 return !(was_saved || comment.deleted);
             };
-            if was_saved && (there.said != comment.here() || comment.commit != *head) {
-                comment.unsent.thread = thread;
+            let is_reply = unsent.answers.is_some();
+            let differs = there.said != comment.here() || comment.commit != *head;
+            // GitHub puts a reply that was saved again after the others.
+            if was_saved && (differs || is_reply) {
+                comment.unsent.thread = unsent.thread;
                 comment.unsent.code = None;
                 comment.commit.clone_from(head);
             }
             comment.there = Some(there);
             true
         });
-        for (there, thread) in read {
-            let unsent = UnsentComment {
-                thread,
-                code: None,
-                included: true,
-                changes: None,
-            };
+        for (there, unsent) in read {
             self.add(unsent, full.pull.head_commit.clone(), Some(there));
         }
-        if self.known.full().is_none_or(|known| **known != full) {
-            self.known = KnownPullRequest::Read(full.into());
-        }
+        self.take_replies_without_a_thread(&mut full);
+        self.show(full);
         cx.notify();
     }
 

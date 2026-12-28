@@ -168,7 +168,7 @@ pub use rail::{Rail, RailButton, RailItem};
 pub use range_slider::RangeSlider;
 pub use reply_box::ReplyBox;
 pub use resize_handle::ResizeHandle;
-pub use review_form::ReviewForm;
+pub use review_form::{Editing, ReviewForm};
 pub use reviews_card::{ReviewMark, Reviewer, ReviewsCard};
 pub use run_button::{RunAction, RunButton, RunChoice, RunState};
 pub use run_table::{Arrival, RowBounds, RunField, RunRow, RunTable};

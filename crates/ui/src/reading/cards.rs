@@ -158,6 +158,7 @@ impl ReadingView {
             true => comment.said_by(self.projects.read(cx).now()).collect(),
             false => comment.said().collect(),
         };
+        let said = self.offer_changes(comment, said, cx);
         let card = CommentCard::new(("comment", id), said, width)
             .on_file(on_file)
             .open(open)
@@ -183,10 +184,7 @@ impl ReadingView {
     ) -> CommentCard {
         let id = comment.id;
         let turn = view_callback(cx, move |this: &mut Self, _, cx| this.turn_resolved(id, cx));
-        let problem = match &comment.saving {
-            Saving::Failed(failed) => Some(failed.why.clone()),
-            _ => self.reply_problem(comment, cx),
-        };
+        let problem = self.thread_problem(comment, cx);
         let reply_box = self.reply_box(comment, window, cx);
         let reply_box = reply_box.filter(|_| self.shows_reply_box_in_card(comment));
         let offers = reply_box.is_none();

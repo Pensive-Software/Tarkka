@@ -77,6 +77,7 @@ impl ReadingView {
             code: self.commented_code(Some(writing.target().file()), draft.code.as_ref()),
             thread: your_thread(draft.path, draft.place, draft.text),
             included: true,
+            answers: None,
             changes: was.and_then(|was| was.pending),
         })
     }
@@ -86,6 +87,7 @@ impl ReadingView {
             thread: comment.thread.clone(),
             code: self.commented_code(comment.file, comment.code.as_ref()),
             included: comment.included,
+            answers: None,
             changes: None,
         }
     }

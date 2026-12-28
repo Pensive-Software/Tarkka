@@ -230,6 +230,7 @@ fn unsent(path: &str, lines: RangeInclusive<usize>, text: &str) -> UnsentComment
             new: Rope::default(),
         }),
         included: true,
+        answers: None,
         changes: None,
     }
 }

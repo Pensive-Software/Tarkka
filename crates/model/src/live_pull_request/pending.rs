@@ -1,9 +1,11 @@
 //! A comment that isn't sent: how it is here, how its forge has it, and what makes them the same.
 
+use std::path::Path;
+
 use anyhow::Error;
 use gpui::Task;
 
-use crate::{ForgeId, NewComment, ReviewPlace, ReviewThread, UnsentComment};
+use crate::{ForgeId, NewComment, ReviewComment, ReviewPlace, ReviewThread, UnsentComment};
 
 /// Names a comment on one pull request until Tarkka quits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,20 +63,30 @@ impl PendingComment {
         self.maybe.is_none() && self.step().is_none()
     }
 
+    /// Whether the forge is being asked to save it.
+    pub fn is_being_saved(&self) -> bool {
+        self.failed.is_none() && !self.is_saved()
+    }
+
     pub(super) fn here(&self) -> NewComment {
-        said(&self.unsent.thread)
+        let here = said(&self.unsent.thread);
+        // A reply is on whichever lines its thread is on.
+        let lines = here.lines.filter(|_| self.unsent.answers.is_none());
+        NewComment { lines, ..here }
     }
 
     pub(super) fn step(&self) -> Option<Step> {
         let here = self.here();
+        let is_reply = self.unsent.answers.is_some();
         let outdated = matches!(self.unsent.thread.place, ReviewPlace::Outdated(_));
         match &self.there {
             None if self.deleted => None,
-            None if outdated => Some(Step::Impossible),
+            None if outdated && !is_reply => Some(Step::Impossible),
             None => Some(Step::Save),
             Some(there) if self.deleted => Some(Step::Delete(there.id.clone())),
             Some(There { id, said, .. })
-                if !outdated && (&here.path, here.lines) != (&said.path, said.lines) =>
+                if !(outdated || is_reply)
+                    && (&here.path, here.lines) != (&said.path, said.lines) =>
             {
                 Some(Step::Move(id.clone()))
             }
@@ -92,6 +104,19 @@ impl PendingComment {
 }
 
 impl There {
+    pub fn of_reply(path: &Path, reply: &ReviewComment) -> Option<Self> {
+        let on_forge = reply.on_forge.as_ref()?;
+        Some(Self {
+            id: on_forge.id.clone(),
+            pending: on_forge.pending,
+            said: NewComment {
+                path: path.into(),
+                lines: None,
+                text: reply.text.trim().into(),
+            },
+        })
+    }
+
     /// `None` for a thread that's only on this machine.
     pub fn of(thread: &ReviewThread) -> Option<Self> {
         let first = thread.comments.first()?.on_forge.as_ref()?;

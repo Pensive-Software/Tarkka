@@ -3,9 +3,10 @@
 
 use std::time::Duration;
 
-use components::{Button, ReviewForm, Tone};
+use components::{Button, Editing, ReviewForm, Tone};
 use gpui::{
-    AnyElement, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div,
+    prelude::*,
 };
 use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
 use theme::{Dp, dp};
@@ -105,7 +106,7 @@ impl ReadingView {
     }
 
     pub(super) fn send_review(&mut self, _: &SendReview, _: &mut Window, cx: &mut Context<Self>) {
-        if self.reviewing.is_open() && self.is_editing() {
+        if self.reviewing.is_open() && self.editing(cx).is_some() {
             return;
         }
         match self.reader.as_ref().filter(|_| self.reviewing.is_open()) {
@@ -117,10 +118,22 @@ impl ReadingView {
         }
     }
 
-    /// Whether a comment that would go with the review is still being changed. It would go out with
-    /// its old words, and the new ones would become a second comment.
-    fn is_editing(&self) -> bool {
-        (self.writing.as_ref()).is_some_and(|writing| writing.was().is_some())
+    /// The comment or reply of the review that the person is still changing. It would go out with its
+    /// old words, and the new ones would become a second comment.
+    fn editing(&self, cx: &App) -> Option<Editing> {
+        let comment = self.writing.as_ref().and_then(|writing| writing.was());
+        let comment = comment.map(|_| Editing::Comment);
+        comment.or_else(|| self.edited_reply(cx).map(|_| Editing::Reply))
+    }
+
+    fn go_to_edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match (self.editing(cx), self.edited_reply(cx)) {
+            (Some(Editing::Reply), Some(thread)) => {
+                self.close_comments(false, window, cx);
+                self.start_reply(thread, window, cx);
+            }
+            _ => self.write_comment(&WriteComment, window, cx),
+        }
     }
 
     /// Keeps the form open for what was written since.
@@ -209,7 +222,7 @@ impl ReadingView {
             .sending(review.sending)
             .comments(comments, forge.failed_comments() - failed_replies)
             .replies(forge.waiting() - comments, failed_replies)
-            .editing(self.is_editing())
+            .editing(self.editing(cx))
             .pushed(pushed)
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))
             .keys(shortcut(&Dismiss, cx), shortcut(&SendReview, cx))
@@ -238,7 +251,7 @@ impl ReadingView {
                 this.show_commits(cx)
             }))
             .on_edit(view_callback(cx, |this: &mut Self, window, cx| {
-                this.write_comment(&WriteComment, window, cx)
+                this.go_to_edited(window, cx)
             }))
             .on_cancel(view_callback(cx, |this: &mut Self, _, cx| {
                 this.close_review(cx)

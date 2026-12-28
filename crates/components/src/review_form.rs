@@ -51,6 +51,13 @@ const CHOICES: [Choice; 3] = [
     },
 ];
 
+/// What the person is still changing.
+#[derive(Clone, Copy)]
+pub enum Editing {
+    Comment,
+    Reply,
+}
+
 #[derive(IntoElement)]
 pub struct ReviewForm {
     id: ElementId,
@@ -66,7 +73,7 @@ pub struct ReviewForm {
     replies: usize,
     unsaved_comments: usize,
     unsaved_replies: usize,
-    editing: bool,
+    editing: Option<Editing>,
     pushed: Option<(SharedString, &'static str)>,
     failed: Option<SharedString>,
     keys: [Option<SharedString>; 2],
@@ -106,7 +113,7 @@ impl ReviewForm {
             replies: 0,
             unsaved_comments: 0,
             unsaved_replies: 0,
-            editing: false,
+            editing: None,
             pushed: None,
             failed: None,
             keys: [None, None],
@@ -166,9 +173,9 @@ impl ReviewForm {
         self.unsaved_comments + self.unsaved_replies
     }
 
-    /// Whether one of its comments is still being changed. It can't be sent until that's done, or
-    /// the old words would go out.
-    pub fn editing(mut self, editing: bool) -> Self {
+    /// Set while a comment or reply of the review is still being changed. The review can't be sent
+    /// until that's done, or the old words would go out.
+    pub fn editing(mut self, editing: Option<Editing>) -> Self {
         self.editing = editing;
         self
     }
@@ -233,7 +240,7 @@ impl ReviewForm {
     }
 
     fn is_ready(&self) -> bool {
-        !self.sending && self.unsaved() == 0 && !self.editing && !self.needs_words
+        !self.sending && self.unsaved() == 0 && self.editing.is_none() && !self.needs_words
     }
 
     fn verdicts(&self, width: Pixels, window: &Window) -> SegmentedControl {
@@ -276,8 +283,11 @@ impl ReviewForm {
             let text = format!("{some} {isnt} saved on GitHub yet");
             Line::new(IconName::CircleX, failed, text).button("Try again", &self.on_save)
         });
-        let editing = self.editing.then(|| {
-            let text = "You're still changing a comment";
+        let editing = self.editing.map(|editing| {
+            let text = match editing {
+                Editing::Comment => "You're still changing a comment",
+                Editing::Reply => "You're still changing a reply",
+            };
             Line::new(IconName::Pencil, |colors| colors.diff_modified, text)
                 .button("Go to it", &self.on_edit)
         });
@@ -381,7 +391,7 @@ impl RenderOnce for ReviewForm {
         let kept = window.use_keyed_state(child_id(&self.id, "kept"), cx, |_, _| Kept::default());
         let scroll = kept.update(cx, |kept, _| {
             // What stands in its way goes last, where a short window wouldn't show it.
-            let stuck = self.failed.is_some() || self.unsaved() > 0 || self.editing;
+            let stuck = self.failed.is_some() || self.unsaved() > 0 || self.editing.is_some();
             if stuck && !kept.stuck {
                 kept.scroll.scroll_to_bottom();
             }

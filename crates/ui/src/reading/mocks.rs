@@ -10,7 +10,8 @@ use gpui::{
 use mock::Mock;
 use model::{
     CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
-    LivePullRequest, Projects, PullRequest, ReviewThread, TokenSource, Verdict, WriteProblem,
+    LivePullRequest, PendingId, Projects, PullRequest, ReviewThread, TokenSource, Verdict,
+    WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -447,6 +448,38 @@ fn send_reply_without_an_answer(
 
 const REPLY: &str = "Naming the order would do, thanks.";
 
+/// Adds a reply to the thread that [`open_thread`] opens. The reply is in the person's review.
+fn add_waiting_reply(full: &mut PullRequest) {
+    let mut said = full.threads[0].comments[1].clone();
+    (said.author, said.text) = (full.me.to_string(), REPLY.into());
+    if let Some(on_forge) = &mut said.on_forge {
+        on_forge.id = ForgeId("reply".into());
+        on_forge.pending = true;
+    }
+    full.threads[0].comments.push(said);
+}
+
+fn waiting_reply(view: &ReadingView, cx: &App) -> Option<PendingId> {
+    let forge = view.reader.as_ref()?.forge.read(cx);
+    forge.waiting_replies().next().map(|reply| reply.id)
+}
+
+fn edit_waiting_reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+    if let Some(reply) = waiting_reply(view, cx) {
+        view.edit_reply(THREAD, reply, window, cx);
+    }
+}
+
+fn refuse_deleting_reply(view: &mut ReadingView, cx: &mut Context<ReadingView>) {
+    if let Some(reply) = waiting_reply(view, cx) {
+        view.delete_reply(THREAD, reply, cx);
+    }
+    if let Some(reader) = &view.reader {
+        let offline = ForgeProblem::Offline.into();
+        (reader.forge).update(cx, |forge, cx| forge.refuse(offline, cx));
+    }
+}
+
 /// Writes one a few lines past the last change in its file.
 fn far_comment(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
     const FILE: usize = 2;
@@ -693,16 +726,34 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "reply_not_sent_yet", |window, cx| {
-            let waits = |full: &mut PullRequest| {
-                let mut said = full.threads[0].comments[1].clone();
-                (said.author, said.text) = (full.me.to_string(), REPLY.into());
-                if let Some(on_forge) = &mut said.on_forge {
-                    on_forge.id = ForgeId("reply".into());
-                    on_forge.pending = true;
-                }
-                full.threads[0].comments.push(said);
+            from_git(
+                FakeGit::default(),
+                add_waiting_reply,
+                open_thread,
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("reading", "reply_not_sent_yet_edited", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                edit_waiting_reply(view, window, cx);
             };
-            from_git(FakeGit::default(), waits, open_thread, window, cx)
+            from_git(FakeGit::default(), add_waiting_reply, then, window, cx)
+        }),
+        mock_window::mock("reading", "reply_not_sent_yet_not_deleted", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                refuse_deleting_reply(view, cx);
+            };
+            from_git(FakeGit::default(), add_waiting_reply, then, window, cx)
+        }),
+        mock_window::mock("reading", "reply_not_sent_yet_listed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.open_comments(Status::OnForge, cx);
+                step(view, 3, window, cx);
+            };
+            from_git(FakeGit::default(), add_waiting_reply, then, window, cx)
         }),
         mock_window::mock("reading", "reply_failed", |window, cx| {
             let then: Then = |view, window, cx| {

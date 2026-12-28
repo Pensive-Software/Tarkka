@@ -3,7 +3,7 @@
 
 use components::{Toast, Tone};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*};
-use model::{Countdown, DraftReply, PendingId, UNDO_FOR};
+use model::{Countdown, DraftReply, ForgeId, PendingId, UNDO_FOR, UnsentComment};
 use theme::{ActiveTheme, dp};
 
 use super::{
@@ -28,6 +28,13 @@ pub(super) enum What {
     Reply {
         thread: CommentId,
         reply: Box<DraftReply>,
+    },
+    /// A reply from the person's review.
+    DeletedReply {
+        thread: CommentId,
+        id: PendingId,
+        on_forge: ForgeId,
+        unsent: Box<UnsentComment>,
     },
 }
 
@@ -55,7 +62,7 @@ impl Dropped {
     pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
         self.all.iter_mut().flat_map(|drop| match &mut drop.what {
             What::Deleted(comments) | What::Copied(comments) => comments.as_mut_slice(),
-            What::Draft { .. } | What::Reply { .. } => &mut [],
+            What::Draft { .. } | What::Reply { .. } | What::DeletedReply { .. } => &mut [],
         })
     }
 
@@ -66,7 +73,7 @@ impl Dropped {
         let at = self.all.iter().position(is_it)?;
         match self.all.remove(at).what {
             What::Deleted(mut comments) => comments.pop(),
-            What::Copied(_) | What::Draft { .. } | What::Reply { .. } => None,
+            _ => None,
         }
     }
 
@@ -185,17 +192,28 @@ impl ReadingView {
                     self.save(id, false, cx);
                 }
                 self.lay_out();
-                let mut rows = self.lines.rows.iter();
-                if let Some(row) = rows
-                    .position(|row| matches!(row.kind, RowKind::Comment(id) if ids.contains(&id)))
-                {
-                    self.pinned = true;
-                    self.scroll_to_row(row, window, cx);
-                }
+                self.scroll_to_first(&ids, window, cx);
             }
+            What::DeletedReply {
+                thread, id, unsent, ..
+            } => self.undo_delete_reply(thread, id, *unsent, window, cx),
             What::Reply { thread, reply } => self.undo_cancel_reply(thread, *reply, window, cx),
         }
         cx.notify();
+    }
+
+    /// Scrolls to the first of `comments` that the page has.
+    pub(super) fn scroll_to_first(
+        &mut self,
+        comments: &[CommentId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_one = |kind: &RowKind| matches!(kind, RowKind::Comment(id) if comments.contains(id));
+        if let Some(row) = self.lines.rows.iter().position(|row| is_one(&row.kind)) {
+            self.pinned = true;
+            self.scroll_to_row(row, window, cx);
+        }
     }
 
     /// Puts the one dropped last lowest.
@@ -213,7 +231,9 @@ impl ReadingView {
                     1 => "Discarded your comment".into(),
                     count => format!("Discarded {count} comments"),
                 },
+                What::Reply { reply, .. } if reply.is_edit() => "Discarded your edit".into(),
                 What::Reply { .. } => "Discarded your reply".into(),
+                What::DeletedReply { .. } => "Deleted your reply".into(),
             };
             let countdown = &drop.countdown;
             let toast = Toast::new(("dropped", id), Tone::Neutral, title)

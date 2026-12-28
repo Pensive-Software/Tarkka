@@ -15,15 +15,13 @@
 //!    Tarkka doesn't send the new text as a second reply. The thread now shows the earlier text, so
 //!    the person can decide what to do with the new one. That's [`EarlierTextArrived`].
 
-use std::{collections::HashSet, fmt, rc::Rc};
+use std::{collections::HashSet, fmt};
 
 use anyhow::{Error, Result};
 use gpui::{AsyncApp, Context, WeakEntity};
 
-use super::{KnownPullRequest, LivePullRequest, thread_of};
-use crate::{
-    CommentOnForge, ForgeId, PullRequest, ReviewComment, ReviewThread, UnsentComment, WriteProblem,
-};
+use super::{LivePullRequest, thread_of, waiting::Edit};
+use crate::{ForgeId, PullRequest, ReviewComment, ReviewThread, UnsentComment, WriteProblem};
 
 /// The reply wasn't sent, because GitHub already has it with the text from before the person changed
 /// it.
@@ -55,6 +53,8 @@ pub struct DraftReply {
     empty_thread: ReviewThread,
     /// Set when GitHub didn't answer, until reading the thread shows whether the reply arrived.
     unanswered: Option<Attempt>,
+    /// Set when this changes a reply that's in the person's review, instead of being a new one.
+    pub(super) edit: Option<Edit>,
 }
 
 /// What's needed to recognize a reply in its thread later.
@@ -81,24 +81,51 @@ impl DraftReply {
         self.unanswered.is_some()
     }
 
-    fn outgoing(&self) -> &str {
+    pub fn is_edit(&self) -> bool {
+        self.edit.is_some()
+    }
+
+    /// Whether the person would lose something they typed if this went away.
+    pub fn has_changes(&self) -> bool {
+        let text = self.outgoing();
+        !text.is_empty() && (self.edit.as_ref()).is_none_or(|edit| edit.changes_to(text))
+    }
+
+    pub(super) fn outgoing(&self) -> &str {
         self.text.trim()
     }
 
-    fn show_in(&self, full: &mut PullRequest) {
+    pub(super) fn show_in(&self, full: &mut PullRequest) {
         let said = ReviewComment::local(full.me.to_string(), self.outgoing());
         if let Some(thread) = thread_of(full, &self.thread) {
             thread.comments.push(said);
         }
     }
 
+    /// A reply that couldn't be saved in the person's review, as one that's still being written.
+    pub(super) fn of_unsaved(reply: UnsentComment) -> Option<Self> {
+        let mut empty_thread = reply.thread;
+        let said = empty_thread.comments.pop()?;
+        Some(Self {
+            thread: reply.answers?,
+            text: said.text,
+            sending: false,
+            failed: None,
+            for_review: false,
+            empty_thread,
+            unanswered: None,
+            edit: None,
+        })
+    }
+
     pub(super) fn unsent(&self, author: &str) -> Option<UnsentComment> {
         let said = ReviewComment::local(author, self.outgoing());
-        (!self.outgoing().is_empty()).then(|| UnsentComment {
+        self.has_changes().then(|| UnsentComment {
             thread: ReviewThread {
                 comments: vec![said],
                 ..self.empty_thread.clone()
             },
+            answers: Some(self.thread.clone()),
             code: None,
             included: true,
             changes: None,
@@ -115,7 +142,7 @@ impl LivePullRequest {
         self.replies.iter().find(|reply| reply.thread == *thread)
     }
 
-    fn reply_mut(&mut self, thread: &ForgeId) -> Option<&mut DraftReply> {
+    pub(super) fn reply_mut(&mut self, thread: &ForgeId) -> Option<&mut DraftReply> {
         let mut replies = self.replies.iter_mut();
         replies.find(|reply| reply.thread == *thread)
     }
@@ -127,15 +154,6 @@ impl LivePullRequest {
     /// review. If the review is already being sent, a new reply is sent after it, on its own.
     pub fn replies_join_review(&self) -> bool {
         !self.review.sending && self.waiting() > 0
-    }
-
-    /// The replies GitHub has saved in the person's unsent review.
-    pub(super) fn waiting_replies(&self) -> impl Iterator<Item = &CommentOnForge> {
-        let full = self.known.full().into_iter();
-        let comments = full.flat_map(|full| &full.threads);
-        let comments = comments.flat_map(|thread| &thread.comments);
-        let on_forge = comments.filter_map(|comment| comment.on_forge.as_ref());
-        on_forge.filter(|comment| comment.pending)
     }
 
     /// Sets the text of the person's reply to `thread`, and starts the reply if there's none yet.
@@ -152,6 +170,7 @@ impl LivePullRequest {
                 for_review: false,
                 empty_thread: ReviewThread::local(path, place, Vec::new()),
                 unanswered: None,
+                edit: None,
             });
         }
         cx.notify();
@@ -161,19 +180,25 @@ impl LivePullRequest {
     /// [`Self::put_reply_back`].
     pub fn take_reply(&mut self, thread: &ForgeId, cx: &mut Context<Self>) -> Option<DraftReply> {
         let at = self.replies.iter().position(|it| it.thread == *thread)?;
+        let reply = self.replies.remove(at);
+        self.show_own_replies();
         cx.notify();
-        Some(self.replies.remove(at))
+        Some(reply)
     }
 
     /// Does nothing if the person has started another reply to the same thread.
     pub fn put_reply_back(&mut self, reply: DraftReply, cx: &mut Context<Self>) {
         if self.reply_to(&reply.thread).is_none() {
             self.replies.push(reply);
+            self.show_own_replies();
             cx.notify();
         }
     }
 
     pub fn send_reply(&mut self, thread: &ForgeId, cx: &mut Context<Self>) {
+        if self.save_edit(thread, cx) {
+            return;
+        }
         self.send_reply_in(thread, self.replies_join_review(), cx);
     }
 
@@ -196,9 +221,7 @@ impl LivePullRequest {
         reply.sending = true;
         reply.for_review = for_review;
         reply.failed = None;
-        if let KnownPullRequest::Read(full) = &mut self.known {
-            reply.show_in(Rc::make_mut(full));
-        }
+        self.show_own_replies();
         cx.notify();
         let thread = thread.clone();
         self.queue.push(
@@ -261,10 +284,7 @@ impl LivePullRequest {
             Ok(said) => {
                 return this.update(cx, |this, _| {
                     this.replies.retain(|reply| reply.thread != *thread);
-                    if let Some(thread) = this.known_thread(thread) {
-                        thread.comments.retain(|comment| comment.on_forge.is_some());
-                        thread.comments.push(said);
-                    }
+                    this.reply_arrived(thread, said);
                 });
             }
             Err(error) => error,
@@ -299,9 +319,7 @@ impl LivePullRequest {
         if let Some(reply) = self.reply_mut(thread) {
             reply.sending = false;
             reply.failed = failed;
-            if let Some(thread) = self.known_thread(thread) {
-                thread.comments.retain(|comment| comment.on_forge.is_some());
-            }
+            self.show_own_replies();
         }
         cx.notify();
     }
@@ -313,22 +331,8 @@ impl LivePullRequest {
         failed.map(|reply| &reply.thread)
     }
 
-    /// Call it when the review was sent but the pull request couldn't be read again. The review's
-    /// replies would otherwise keep showing as not sent until the next read.
-    pub(super) fn mark_replies_sent(&mut self) {
-        let KnownPullRequest::Read(full) = &mut self.known else {
-            return;
-        };
-        let threads = Rc::make_mut(full).threads.iter_mut();
-        let comments = threads.flat_map(|thread| &mut thread.comments);
-        for on_forge in comments.filter_map(|comment| comment.on_forge.as_mut()) {
-            on_forge.pending = false;
-        }
-    }
-
     /// Matches the person's replies with `full`, which was just read from GitHub. A reply that turns
-    /// out to have arrived is dropped, unless its text was changed after it was sent. Replies that are
-    /// still being sent are added to `full`, so they stay in view.
+    /// out to have arrived is dropped, unless its text was changed after it was sent.
     pub(super) fn match_replies(&mut self, full: &mut PullRequest) {
         self.replies.retain_mut(|reply| {
             let (unanswered, thread) = (&mut reply.unanswered, &reply.thread);
@@ -339,11 +343,8 @@ impl LivePullRequest {
             reply.failed = None;
             reply.outgoing() != arrived.text
         });
-        for reply in self.replies.iter().filter(|reply| reply.sending) {
-            reply.show_in(full);
-        }
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

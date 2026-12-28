@@ -286,7 +286,9 @@ impl ReadingView {
             comment.follow(followed, &mut self.files, cx);
         }
         self.dropped.keep(|what| match what {
-            What::Deleted(_) | What::Copied(_) | What::Reply { .. } => true,
+            What::Deleted(_) | What::Copied(_) | What::Reply { .. } | What::DeletedReply { .. } => {
+                true
+            }
             What::Draft { target, .. } => match followed.target(*target, &self.files, cx) {
                 Some(now) => {
                     *target = now;
