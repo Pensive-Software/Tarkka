@@ -3,10 +3,7 @@
 use gpui::px;
 
 use super::*;
-use crate::{
-    editor,
-    reading::lines::{Body, RowKind, Under},
-};
+use crate::{editor, reading::lines::Body};
 
 /// Two files on a page 200 tall whose rows are 20 tall: a change of `lines` lines in the first,
 /// then one of two.
@@ -99,26 +96,6 @@ fn a_row_taller_than_the_page_still_goes_by() {
     let heights = [20., 20., 900., 20., 20., 20., 20., 20., 20.];
     let geometry = Geometry::new(heights.map(px));
     walk(&(lines, geometry));
-}
-
-#[test]
-fn a_file_with_a_comment_taller_than_the_page_lands_on_its_name_then_goes_on_to_its_change() {
-    let line = |line| editor::Row::Line {
-        line,
-        added: line == 1,
-        pair: None,
-    };
-    let body = || Body::Code((0..3).map(line).collect());
-    let comment = Under {
-        file: 1,
-        line: None,
-        kind: RowKind::Comment(0),
-    };
-    let lines = Lines::new(&[body(), body()], [comment]);
-    let heights = [20., 20., 20., 20., 20., 300., 20., 20., 20.];
-    let (there, back) = walk(&(lines, Geometry::new(heights.map(px))));
-    assert_eq!(there, [(1, 80.), (1, 380.)]);
-    assert_eq!(back, [(0, 0.)]);
 }
 
 #[test]

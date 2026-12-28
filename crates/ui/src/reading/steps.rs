@@ -6,10 +6,7 @@ use std::ops::Range;
 use gpui::{Pixels, Window};
 use theme::{Density, Dp, dp};
 
-use super::{
-    geometry::Geometry,
-    lines::{Change, Lines},
-};
+use super::{geometry::Geometry, lines::Lines};
 
 /// Where a change lands, below the top of the page, so what's above it shows too.
 const LANDING: Dp = dp(130.);
@@ -79,17 +76,9 @@ pub(super) struct Steps<'a> {
 
 impl Steps<'_> {
     /// How far to scroll for `change` to land with its file's header or what's above it in view.
-    /// Comments on the whole file don't count as above it, so they show from their top.
     pub fn landing(&self, change: usize) -> Pixels {
-        let Change { file, rows } = &self.lines.changes[change];
-        let landing = self.landing_at(*file, rows.start);
-        let header = self.geometry.top(self.lines.header(*file));
-        let on_file = self.lines.under_header(*file);
-        let comments = self.geometry.top(on_file.end) - self.geometry.top(on_file.start);
-        match landing - comments <= header {
-            true => header,
-            false => landing,
-        }
+        let change = &self.lines.changes[change];
+        self.landing_at(change.file, change.rows.start)
     }
 
     pub fn landing_at(&self, file: usize, row: usize) -> Pixels {

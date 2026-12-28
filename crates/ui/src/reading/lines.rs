@@ -223,14 +223,6 @@ impl Lines {
         self.files[file].header
     }
 
-    /// The comments on the whole file, and one being written on it.
-    pub fn under_header(&self, file: usize) -> Range<usize> {
-        let start = self.header(file) + 1;
-        let rows = self.rows[start..].iter();
-        let count = rows.take_while(|row| row.kind.is_under_line()).count();
-        start..start + count
-    }
-
     /// Counts its header too.
     pub fn rows_of(&self, file: usize) -> Range<usize> {
         let end = match self.files.get(file + 1) {
