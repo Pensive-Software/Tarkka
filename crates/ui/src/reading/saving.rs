@@ -241,17 +241,19 @@ pub(super) fn refusal(
     })
 }
 
-/// Why something about a thread isn't `done`, such as "resolved", or may not be when that's `unsure`.
-pub(super) fn why_not(
+/// Says why GitHub didn't do what the person asked of a thread, such as "Can't reach GitHub, so this
+/// isn't resolved". `done` is the "resolved" in that. With `may_be_done` it says "may not be" in
+/// place of "isn't".
+pub(super) fn why_not_done(
     error: &Error,
     done: &str,
-    unsure: bool,
+    may_be_done: bool,
     repository: &ForgeRepository,
 ) -> SharedString {
     if let Some(WriteProblem::Gone) = error.downcast_ref() {
         return "GitHub no longer has this comment".into();
     }
-    let is_it = if unsure { "may not be" } else { "isn't" };
+    let is_it = if may_be_done { "may not be" } else { "isn't" };
     match refusal(error, repository) {
         Some((why, None)) => format!("{why}, so this {is_it} {done}"),
         Some((why, Some(advice))) => format!("{why}, so this {is_it} {done}. {advice}"),

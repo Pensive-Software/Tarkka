@@ -8,30 +8,28 @@ use crate::reading::{
     tests::settle,
 };
 
-/// How a thread is on the page.
 #[derive(Debug, PartialEq)]
-struct Shows {
+struct ThreadOnPage {
     resolved: bool,
     open: bool,
     in_the_code: bool,
 }
 
-const RESOLVED: Shows = Shows {
+const RESOLVED: ThreadOnPage = ThreadOnPage {
     resolved: true,
     open: false,
     in_the_code: true,
 };
-const REOPENED: Shows = Shows {
+const REOPENED: ThreadOnPage = ThreadOnPage {
     resolved: false,
     open: true,
     in_the_code: true,
 };
 
 impl Shown<'_> {
-    /// Opens the first thread in the code.
+    /// Opens the first thread that's on lines of code. Threads on a whole file start out open.
     fn open_thread(&mut self) -> CommentId {
         let id = self.view().update_in(self.cx, |view, window, cx| {
-            // One on a whole file is open already.
             let on_lines = |comment: &&Comment| !comment.is_on_file();
             let id = view.comments.unresolved().find(on_lines).unwrap().id;
             view.go_to_comment(id, window, cx);
@@ -56,10 +54,10 @@ impl Shown<'_> {
         settle(self.cx);
     }
 
-    fn shows(&mut self, id: CommentId) -> Shows {
+    fn shows(&mut self, id: CommentId) -> ThreadOnPage {
         self.view().read_with(self.cx, |view, _| {
             let comment = view.comments.get(id).unwrap();
-            Shows {
+            ThreadOnPage {
                 resolved: comment.thread.resolved,
                 open: comment.state.is_open(),
                 in_the_code: (view.lines.rows.iter()).any(|row| row.kind == RowKind::Comment(id)),
@@ -116,7 +114,7 @@ fn a_resolved_thread_closes_at_once_and_can_be_reopened_in_place(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn one_that_couldnt_be_resolved_says_why_and_is_as_it_was(cx: &mut TestAppContext) {
+fn a_thread_that_couldnt_be_resolved_says_why_and_stays_open(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     let id = page.open_thread();
     page.forge.fail(Some(ForgeProblem::Offline));
@@ -135,7 +133,7 @@ fn one_that_couldnt_be_resolved_says_why_and_is_as_it_was(cx: &mut TestAppContex
     page.click("button:Reopen");
     let why = "GitHub didn't answer, so this may not be reopened";
     assert_eq!(page.not_resolved(id).as_deref(), Some(why));
-    // It was, which reading it again shows.
+    // GitHub did reopen the thread, so reading the pull request again clears the message.
     page.on_forge
         .update(page.cx, |forge, cx| forge.read(cx))
         .detach();
@@ -161,7 +159,7 @@ fn the_last_click_counts_whatever_the_forge_answers_meanwhile(cx: &mut TestAppCo
     page.click("button:Reopen");
     page.view()
         .update(page.cx, |view, cx| view.turn_resolved(id, cx));
-    // The forge has it, and its answer isn't here yet.
+    // Run until the forge has resolved the thread, but stop before its answer reaches the page.
     while !page.is_resolved_there(id) {
         assert!(page.cx.executor().tick());
     }
@@ -173,7 +171,7 @@ fn the_last_click_counts_whatever_the_forge_answers_meanwhile(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-fn one_resolved_in_the_list_stays_there_until_the_page_closes(cx: &mut TestAppContext) {
+fn a_thread_resolved_in_the_list_stays_there_until_the_page_closes(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     page.click("button:Comments 9");
     page.press("space");
@@ -190,7 +188,7 @@ fn one_resolved_in_the_list_stays_there_until_the_page_closes(cx: &mut TestAppCo
     assert!(page.is_resolved_there(id));
     page.press("e");
     assert!(!page.is_resolved_there(id));
-    // It's for the one chosen in the list.
+    // With the list closed, no thread is selected and the key does nothing.
     page.press("escape e");
     assert!(!page.is_resolved_there(id));
 }

@@ -152,7 +152,7 @@ impl ReviewForm {
         self
     }
 
-    /// How many replies go with it.
+    /// How many replies are sent with the review.
     pub fn replies(mut self, count: usize) -> Self {
         self.replies = count;
         self

@@ -16,21 +16,23 @@ pub struct DraftReview {
     pub sending: bool,
     /// Why the last try failed.
     pub failed: Option<Error>,
-    /// What was sent without an answer, so the forge may have it.
-    maybe: Option<Attempt>,
+    /// Set when GitHub didn't answer, until reading the pull request shows whether the review
+    /// arrived.
+    unanswered: Option<Attempt>,
 }
 
 impl DraftReview {
-    /// Whether the last try may have worked all the same. Another one looks for it first.
-    pub fn is_unsure(&self) -> bool {
-        self.maybe.is_some()
+    /// Whether GitHub may have the review, although its answer never reached Tarkka. Sending the
+    /// review again starts with reading the pull request, to see if the review is there.
+    pub fn may_have_arrived(&self) -> bool {
+        self.unanswered.is_some()
     }
 
     pub(super) fn unsent(&self) -> Option<UnsentSummary> {
         let text = self.outgoing().text;
         (!text.is_empty()).then(|| UnsentSummary {
             text,
-            may_be_sent: self.sending || self.is_unsure(),
+            may_be_sent: self.sending || self.may_have_arrived(),
         })
     }
 
@@ -46,7 +48,7 @@ struct Attempt {
     review: NewReview,
     /// What had been said on the forge before.
     remarks: HashSet<ForgeId>,
-    /// The comments and replies that go with it.
+    /// The comments and replies that were in the review.
     comments: HashSet<ForgeId>,
 }
 
@@ -94,11 +96,11 @@ impl LivePullRequest {
         self.is_nothing(&self.review.outgoing())
     }
 
-    /// How many comments and replies couldn't be saved or deleted, which the review would go out
-    /// without.
+    /// How many comments and replies couldn't be saved or deleted on GitHub. The review can't be
+    /// sent until they are, since it goes out with whatever GitHub has.
     pub fn failed_comments(&self) -> usize {
         let comments = self.pending().filter(|it| it.failed.is_some());
-        comments.count() + self.failed_replies().count()
+        comments.count() + self.failed_review_replies().count()
     }
 
     fn is_nothing(&self, review: &NewReview) -> bool {
@@ -110,7 +112,7 @@ impl LivePullRequest {
         self.failed_comments() == 0 && !self.is_nothing(review)
     }
 
-    /// Tries again to save or delete each comment and reply that couldn't be.
+    /// Tries again to save or delete what [`Self::failed_comments`] counts.
     pub fn try_failed_again(&mut self, cx: &mut Context<Self>) {
         let failed = self.pending.iter_mut().filter_map(|comment| {
             comment.deleted = comment.failed.as_ref()?.deleting;
@@ -119,7 +121,7 @@ impl LivePullRequest {
         for id in failed.collect::<Vec<_>>() {
             self.try_again(id, cx);
         }
-        self.try_failed_replies_again(cx);
+        self.retry_failed_review_replies(cx);
     }
 
     /// Sends the review with every comment, once those are saved. `commit` is the newest one the
@@ -152,11 +154,11 @@ impl LivePullRequest {
         commit: String,
         cx: &mut AsyncApp,
     ) -> Result<()> {
-        if this.read_with(cx, |this, _| this.review.is_unsure())? {
+        if this.read_with(cx, |this, _| this.review.may_have_arrived())? {
             let read = this.update(cx, |this, cx| this.call_read(cx))?.await?;
             let arrived = this.update(cx, |this, cx| {
                 this.take(read, cx);
-                this.review.maybe.take().is_none()
+                this.review.unanswered.take().is_none()
             })?;
             if arrived {
                 return Ok(());
@@ -176,16 +178,17 @@ impl LivePullRequest {
             Err(_) => return sent,
         };
         let read = this.update(cx, |this, cx| {
-            this.review.maybe = Some(attempt);
+            this.review.unanswered = Some(attempt);
             this.call_read(cx)
         })?;
         let read = read.await;
         this.update(cx, |this, cx| {
             match read {
                 Ok(full) => this.take(full, cx),
-                // They went out with it, and come back as threads with the next read.
+                // The review was sent, but the pull request couldn't be read afterwards. The next
+                // read brings the review's comments back as threads.
                 Err(_) if !unsure => {
-                    this.replies_went();
+                    this.mark_replies_sent();
                     this.pending.retain_mut(|comment| {
                         let went = comment.is_saved() || comment.deleted;
                         comment.there = None;
@@ -194,9 +197,9 @@ impl LivePullRequest {
                 }
                 Err(_) => {}
             }
-            match this.review.maybe.take_if(|_| !unsure) {
+            match this.review.unanswered.take_if(|_| !unsure) {
                 Some(attempt) => this.review_sent(&attempt.review, cx),
-                None if this.review.is_unsure() => return sent,
+                None if this.review.may_have_arrived() => return sent,
                 None => {}
             }
             Ok(())
@@ -231,8 +234,8 @@ impl LivePullRequest {
 
     /// Call it with everything that's read, before the rest takes it in.
     pub(super) fn find_review(&mut self, full: &PullRequest, cx: &mut Context<Self>) {
-        let maybe = &mut self.review.maybe;
-        if let Some(attempt) = maybe.take_if(|attempt| attempt.is_in(full)) {
+        let unanswered = &mut self.review.unanswered;
+        if let Some(attempt) = unanswered.take_if(|attempt| attempt.is_in(full)) {
             self.review_sent(&attempt.review, cx);
         }
     }

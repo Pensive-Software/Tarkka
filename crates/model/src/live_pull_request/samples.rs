@@ -31,7 +31,7 @@ impl LivePullRequest {
         }
     }
 
-    /// As when the forge answers with `error` to the reply that was sent last.
+    /// Has the reply that was started last fail with `error`, as if GitHub had refused it.
     pub fn refuse_reply(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         if let Some(thread) = self.replies.last().map(|reply| reply.thread.clone()) {
             self.reply_ended(&thread, Some(error), cx);

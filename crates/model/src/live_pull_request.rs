@@ -9,7 +9,7 @@ use gpui::{App, Context, Task};
 
 pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
-    replying::{ArrivedBefore, DraftReply},
+    replying::{DraftReply, EarlierTextArrived},
     sending::{DraftReview, ReviewSent},
 };
 use self::{
@@ -68,7 +68,7 @@ pub struct LivePullRequest {
     next: usize,
     review: DraftReview,
     resolving: Vec<Resolving>,
-    /// At most one for each thread.
+    /// The replies the person is writing or sending, at most one for each thread.
     replies: Vec<DraftReply>,
 }
 
@@ -126,7 +126,7 @@ impl LivePullRequest {
         self.pending.iter().filter(|comment| !comment.deleted)
     }
 
-    /// How many comments and replies wait for the person's review.
+    /// How many comments and replies are in the person's unsent review.
     pub fn waiting(&self) -> usize {
         self.pending().count() + self.waiting_replies().count()
     }
@@ -430,7 +430,7 @@ impl LivePullRequest {
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
         full.threads = threads;
         self.keep_resolving(&mut full);
-        self.keep_replies(&mut full);
+        self.match_replies(&mut full);
         let read = pending.into_iter();
         let mut read: Vec<_> = read
             .filter_map(|thread| Some((There::of(&thread)?, thread)))

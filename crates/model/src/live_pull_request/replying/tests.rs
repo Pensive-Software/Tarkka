@@ -10,7 +10,14 @@ use crate::{
 
 const REPLY: &str = "Then it's covered.";
 
-/// The first thread of a pull request, which the person can reply to.
+/// Where a reply is on GitHub.
+#[derive(Debug, PartialEq)]
+enum Saved {
+    InTheThread,
+    InTheUnsentReview,
+}
+
+/// A pull request, with the first of its threads to reply to.
 struct Replying<'a> {
     forge: Arc<FakeForge>,
     pull: Entity<LivePullRequest>,
@@ -54,8 +61,8 @@ impl<'a> Replying<'a> {
         self.update(|pull, thread, cx| pull.send_reply(thread, cx));
     }
 
-    /// Has a comment wait for the review.
-    fn comment(&mut self) -> crate::PendingId {
+    /// Starts a review, by adding a comment to it.
+    fn start_review(&mut self) -> crate::PendingId {
         let said = ReviewComment::local("", "Which berth?");
         let on = self.update(|pull, _, _| pull.known().full().unwrap().threads[0].path.clone());
         let unsent = UnsentComment {
@@ -67,7 +74,7 @@ impl<'a> Replying<'a> {
         self.update(|pull, _, cx| pull.put(None, unsent, pull.head().to_string(), false, cx))
     }
 
-    /// What's still written, and why it wasn't sent.
+    /// The text of the reply that's still being written, and why it couldn't be sent.
     fn draft(&mut self) -> Option<(String, Option<String>)> {
         self.update(|pull, thread, _| {
             let reply = pull.reply_to(thread)?;
@@ -76,32 +83,34 @@ impl<'a> Replying<'a> {
         })
     }
 
-    /// How often the thread here says `text`.
-    fn here(&mut self, text: &str) -> usize {
+    fn times_shown(&mut self, text: &str) -> usize {
         self.update(|pull, thread, _| {
             let said = pull.known_thread(thread).unwrap().comments.iter();
             said.filter(|comment| comment.text == text).count()
         })
     }
 
-    /// Whether each reply on the forge that says `text` waits for a review.
-    fn there(&mut self, text: &str) -> Vec<bool> {
-        self.answers();
+    /// Where GitHub has each reply that says `text`.
+    fn on_github(&mut self, text: &str) -> Vec<Saved> {
+        self.reconnect();
         let known = self.update(|pull, _, _| (pull.repository().clone(), pull.known.pull().number));
         let full = self.forge.pull_request(&known.0, known.1).unwrap();
         let comments = full.threads.into_iter().flat_map(|thread| thread.comments);
         let said = comments.filter(|comment| comment.text == text);
-        said.map(|comment| comment.on_forge.unwrap().pending)
-            .collect()
+        said.map(|comment| match comment.on_forge.unwrap().pending {
+            true => Saved::InTheUnsentReview,
+            false => Saved::InTheThread,
+        })
+        .collect()
     }
 
-    /// The forge takes what's written from now on, and doesn't say so.
-    fn goes_quiet(&self) {
+    /// From now on GitHub gets what's sent to it, but none of its answers reach Tarkka.
+    fn lose_answers(&self) {
         self.forge.fail_writes(Some(WriteProblem::Unanswered));
         self.forge.fail_reads(Some(ForgeProblem::Offline));
     }
 
-    fn answers(&self) {
+    fn reconnect(&self) {
         self.forge.fail(None);
         self.forge.fail_reads(None);
         self.forge.fail_writes(None);
@@ -115,102 +124,109 @@ fn a_reply_shows_in_its_thread_while_its_sent(cx: &mut TestAppContext) {
     let slow = page.update(|pull, _, cx| pull.hold(cx));
     page.send();
     page.send();
-    assert_eq!(page.here(REPLY), 1);
-    assert!(page.there(REPLY).is_empty());
+    assert_eq!(page.times_shown(REPLY), 1);
+    assert!(page.on_github(REPLY).is_empty());
     drop(slow);
     page.cx.run_until_parked();
     assert_eq!(page.draft(), None);
-    assert_eq!(page.here(REPLY), 1);
-    assert_eq!(page.there(REPLY), [false]);
+    assert_eq!(page.times_shown(REPLY), 1);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
 }
 
 #[gpui::test]
-fn one_that_couldnt_be_sent_can_be_sent_again(cx: &mut TestAppContext) {
+fn a_reply_that_couldnt_be_sent_can_be_sent_again(cx: &mut TestAppContext) {
     let mut page = Replying::new(cx);
     page.write(REPLY);
     page.forge.fail(Some(ForgeProblem::Offline));
     page.send();
     let (text, why) = page.draft().unwrap();
     assert!(text == REPLY && why.is_some());
-    assert_eq!(page.here(REPLY), 0);
+    assert_eq!(page.times_shown(REPLY), 0);
     let left = page.update(|pull, _, _| pull.unsaved(Vec::new()).comments);
     assert_eq!(left[0].thread.comments[0].text, REPLY);
-    page.answers();
+    page.reconnect();
     page.send();
     assert_eq!(page.draft(), None);
-    assert_eq!(page.there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
 }
 
 #[gpui::test]
-fn with_a_review_started_it_goes_out_with_that(cx: &mut TestAppContext) {
+fn a_reply_written_during_a_review_is_sent_with_the_review(cx: &mut TestAppContext) {
     let mut page = Replying::new(cx);
-    page.comment();
+    page.start_review();
     page.write(REPLY);
     page.send();
-    assert_eq!(page.there(REPLY), [true]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
     assert_eq!(page.update(|pull, _, _| pull.waiting()), 2);
-    // Nothing can be read back after.
+    // Reading the pull request fails after the review is sent, so nothing but the review itself says
+    // that the reply was sent.
     page.forge.fail_reads(Some(ForgeProblem::Offline));
     page.update(|pull, _, cx| pull.send_review(pull.head().to_string(), cx));
-    assert_eq!(page.there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
     assert_eq!(page.update(|pull, _, _| pull.waiting()), 0);
 }
 
 #[gpui::test]
-fn one_for_the_review_stays_for_it_when_its_tried_again(cx: &mut TestAppContext) {
+fn a_reply_that_couldnt_be_saved_in_the_review_still_goes_there_when_tried_again(
+    cx: &mut TestAppContext,
+) {
     let mut page = Replying::new(cx);
-    let comment = page.comment();
+    let comment = page.start_review();
     page.write(REPLY);
     page.forge.fail(Some(ForgeProblem::Offline));
     page.send();
-    page.answers();
+    page.reconnect();
     page.update(|pull, _, cx| pull.delete(comment, cx));
     assert_eq!(page.update(|pull, _, _| pull.failed_comments()), 1);
     page.update(|pull, _, cx| pull.try_failed_again(cx));
-    assert_eq!(page.there(REPLY), [true]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
 }
 
 #[gpui::test]
-fn one_the_forge_took_without_an_answer_isnt_sent_twice(cx: &mut TestAppContext) {
+fn a_reply_that_arrived_without_an_answer_isnt_sent_twice(cx: &mut TestAppContext) {
     let mut page = Replying::new(cx);
     page.write(REPLY);
-    page.goes_quiet();
+    page.lose_answers();
     page.send();
-    assert!(page.update(|pull, thread, _| pull.reply_to(thread).unwrap().is_unsure()));
-    // Giving it up and taking that back doesn't make it forget.
+    assert!(page.update(|pull, thread, _| pull.reply_to(thread).unwrap().may_have_arrived()));
+    // Discarding the reply and undoing that keeps the note that the reply may have arrived.
     page.update(|pull, thread, cx| {
         let reply = pull.take_reply(thread, cx).unwrap();
         pull.put_reply_back(reply, cx);
     });
-    page.answers();
+    page.reconnect();
     page.send();
     assert_eq!(page.draft(), None);
-    assert_eq!(page.there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
 
-    // One that never arrived is sent, though it says the same.
+    // Now a second reply with the same text gets lost on its way to GitHub. The first reply isn't
+    // mistaken for the second, so the second is sent again.
     page.write(REPLY);
     page.forge.lose_writes();
     page.forge.fail_writes(Some(WriteProblem::Unanswered));
     page.send();
-    assert_eq!(page.there(REPLY), [false]);
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
     page.send();
-    assert_eq!(page.there(REPLY), [false, false]);
+    assert_eq!(
+        page.on_github(REPLY),
+        [Saved::InTheThread, Saved::InTheThread]
+    );
 }
 
 #[gpui::test]
-fn words_changed_after_no_answer_wait_when_the_first_ones_arrived(cx: &mut TestAppContext) {
+fn a_changed_reply_isnt_sent_when_its_earlier_text_arrived(cx: &mut TestAppContext) {
     let mut page = Replying::new(cx);
     page.write(REPLY);
-    page.goes_quiet();
+    page.lose_answers();
     page.send();
     let changed = format!("{REPLY} Thanks.");
     page.write(&changed);
-    page.answers();
+    page.reconnect();
     page.send();
-    assert_eq!(page.here(REPLY), 1);
-    let why = ArrivedBefore.to_string();
+    assert_eq!(page.times_shown(REPLY), 1);
+    let why = EarlierTextArrived.to_string();
     assert_eq!(page.draft(), Some((changed.clone(), Some(why))));
-    assert!(page.there(&changed).is_empty());
+    assert!(page.on_github(&changed).is_empty());
     page.send();
-    assert_eq!(page.there(&changed), [false]);
+    assert_eq!(page.on_github(&changed), [Saved::InTheThread]);
 }

@@ -190,8 +190,9 @@ impl ReadingView {
         let pushed = pull.head_commit != reader.commits.head;
         let failed = review.failed.as_ref();
         let comments = forge.pending().count();
-        // The list has replies under the threads they're in.
-        let listed = match comments {
+        // "Show" opens a part of the comments list. A reply is listed with the thread it answers, not
+        // with the unsent comments, so a review that has only replies opens the threads.
+        let part = match comments {
             0 => Status::OnForge,
             _ => Status::Unsent,
         };
@@ -220,7 +221,7 @@ impl ReadingView {
                 }
             }))
             .on_show_comments(view_callback(cx, move |this: &mut Self, _, cx| {
-                this.open_comments(listed, cx)
+                this.open_comments(part, cx)
             }))
             .on_save(view_callback(cx, |this: &mut Self, _, cx| {
                 if let Some(reader) = &this.reader {
@@ -245,7 +246,7 @@ fn not_sent(error: &anyhow::Error, review: &DraftReview, repository: &ForgeRepos
     let refused = refusal(error, repository);
     let (why, advice) =
         refused.unwrap_or_else(|| (format!("GitHub didn't take this: {error:#}").into(), None));
-    if review.is_unsure() {
+    if review.may_have_arrived() {
         return format!("{why}, so this may be sent already. Trying again checks that first.");
     }
     let advice = advice.map(|advice| format!(" {advice}"));
