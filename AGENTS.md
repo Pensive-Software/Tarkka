@@ -12,7 +12,6 @@ Read a doc when the task needs it, not before every task.
 | Changing how something looks or feels | [docs/design.md](docs/design.md) |
 | Changing how conflicts are settled | [docs/conflicts.md](docs/conflicts.md) |
 | Opening a pull request | "Before opening a pull request" in [CONTRIBUTING.md](CONTRIBUTING.md), for the labels that build other platforms |
-| Catching a branch up with another, or cleaning up after a merge | "Merging a pull request" in [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Unsure what a word means here | [docs/glossary.md](docs/glossary.md) |
 
 A mock here is a view or component drawn in one state, not a test double. Those are called fakes.
