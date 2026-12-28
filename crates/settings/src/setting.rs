@@ -367,7 +367,7 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
 
     /// Moves `step` choices over, around the ends when `wrap` is set. It passes over choices that
     /// only make sense in another scope than the edited one, so stepping never moves where the
-    /// setting is set.
+    /// setting is set. Stopped at an end, it leaves a setting nobody set unset.
     fn move_by(&self, step: isize, wrap: bool, target: EditTarget, cx: &mut App) {
         let EditTarget { shown, edited } = target;
         let value = self.get_in(edited, cx);
@@ -382,7 +382,10 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Sync> Setting<T> {
             Some(index) => (index as isize + step).clamp(0, last),
             None => 0,
         };
-        self.set_in(choices.swap_remove(index as usize).value, edited, cx);
+        let choice = choices.swap_remove(index as usize);
+        if !choice.holds(&value) {
+            self.set_in(choice.value, edited, cx);
+        }
     }
 }
 

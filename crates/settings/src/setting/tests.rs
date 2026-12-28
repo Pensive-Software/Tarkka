@@ -317,6 +317,29 @@ fn a_value_a_choice_also_stands_for_shows_as_that_choice(cx: &mut TestAppContext
     });
 }
 
+static LAYOUT: Setting<Option<u32>> = Setting {
+    key: "layout",
+    name: "Layout",
+    description: "",
+    default: None,
+    control: Control::Segmented(&|_, _| {
+        vec![
+            Choice::new(Some(1), "One").also(None),
+            Choice::new(Some(2), "Two"),
+        ]
+    }),
+};
+
+#[gpui::test]
+fn scrolling_past_the_end_doesnt_set_what_was_unset(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        LAYOUT.step_clamped(-1, Scope::Everywhere.into(), cx);
+        assert_eq!(LAYOUT.get_in(Scope::Everywhere, cx), None);
+        LAYOUT.choose(0, Scope::Everywhere.into(), cx);
+        assert_eq!(LAYOUT.get_in(Scope::Everywhere, cx), Some(1));
+    });
+}
+
 static CACHE: Setting<Option<PathBuf>> = Setting {
     key: "cache",
     name: "Cache",

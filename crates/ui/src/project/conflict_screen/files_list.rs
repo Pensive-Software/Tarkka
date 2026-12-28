@@ -66,7 +66,7 @@ impl ConflictScreen {
                     .justify_between()
                     .h(density.row_height + dp(8.))
                     .child(small(says.into()).text_color(colors.text_muted))
-                    .child(FileLayout::switch(self.worktree.scope(), cx)),
+                    .child(layout.switch(self.worktree.scope())),
             )
             .child(
                 div()

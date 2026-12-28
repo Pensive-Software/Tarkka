@@ -14,7 +14,7 @@ use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
     FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, loading::Loading, noted_bounds,
-    status::failed_mark,
+    status::failed_mark, subject::Subject,
 };
 use crate::{
     changed_files::{Entry, FileLayout, Folder, Toggled, count, folder_row, outline},
@@ -64,8 +64,7 @@ pub(super) struct FilesList {
 }
 
 impl FilesList {
-    pub fn new(paths: Vec<PathBuf>, cx: &App) -> Self {
-        let layout = FileLayout::shown_in(Scope::Everywhere, cx);
+    pub fn new(paths: Vec<PathBuf>, layout: FileLayout) -> Self {
         Self {
             entries: outline::entries(layout, paths.iter().map(PathBuf::as_path)),
             paths,
@@ -131,6 +130,16 @@ impl FilesList {
 
     fn scrolled(&self) -> Pixels {
         (-self.scroll.handle().offset().y).max(Pixels::ZERO)
+    }
+}
+
+/// How the files of `subject` are listed. A pull request's are a tree until a layout is picked.
+pub(super) fn layout(subject: &Subject, cx: &App) -> FileLayout {
+    match subject {
+        Subject::PullRequest { .. } => {
+            FileLayout::picked_in(Scope::Everywhere, cx).unwrap_or(FileLayout::Tree)
+        }
+        _ => FileLayout::shown_in(Scope::Everywhere, cx),
     }
 }
 
@@ -217,7 +226,7 @@ impl ReadingView {
                     // What a search finds is always flat.
                     .children(
                         (!finding && !self.files.is_empty())
-                            .then(|| FileLayout::switch(Scope::Everywhere, cx)),
+                            .then(|| layout(&self.subject, cx).switch(Scope::Everywhere)),
                     ),
             )
             .child(list)
@@ -342,8 +351,7 @@ impl ReadingView {
     }
 
     fn tree_list(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        self.list
-            .show_as(FileLayout::shown_in(Scope::Everywhere, cx));
+        self.list.show_as(layout(&self.subject, cx));
         let reading = self.current_file();
         let rows = outline::shown(&self.list.entries, reading, &self.list.toggled);
         let at = reading.and_then(|reading| rows.iter().position(|row| row.stands_for(reading)));

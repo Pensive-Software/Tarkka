@@ -318,6 +318,7 @@ impl ChangesPanel {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let open = self.uncommitted_open;
+        let scope = self.worktree.scope();
         TimelineRow::new()
             .items_center()
             .h(density.row_height + dp(8.))
@@ -392,7 +393,7 @@ impl ChangesPanel {
                     }),
             )
             .children(self.more_button(changes.offers_stash(), cx))
-            .child(FileLayout::switch(self.worktree.scope(), cx))
+            .child(FileLayout::shown_in(scope, cx).switch(scope))
     }
 
     fn earlier_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
