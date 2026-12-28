@@ -190,6 +190,7 @@ impl ReadingView {
         let pushed = pull.head_commit != reader.commits.head;
         let failed = review.failed.as_ref();
         let comments = forge.pending().count();
+        let failed_replies = forge.failed_review_replies().count();
         // "Show" opens a part of the comments list. A reply is listed with the thread it answers, not
         // with the unsent comments, so a review that has only replies opens the threads.
         let part = match comments {
@@ -201,8 +202,8 @@ impl ReadingView {
             .needs_words(forge.review_needs_words())
             .focused(focused)
             .sending(review.sending)
-            .comments(comments, forge.failed_comments())
-            .replies(forge.waiting() - comments)
+            .comments(comments, forge.failed_comments() - failed_replies)
+            .replies(forge.waiting() - comments, failed_replies)
             .editing(self.is_editing())
             .pushed(pushed.then_some("There are commits"))
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))

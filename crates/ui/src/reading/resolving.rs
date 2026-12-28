@@ -41,8 +41,10 @@ impl ReadingView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let chosen = (self.comment_list.chosen()).and_then(|id| self.comments.get(id));
-        match chosen.filter(|comment| comment.can_resolve()) {
+        match self
+            .chosen_comment()
+            .filter(|comment| comment.can_resolve())
+        {
             Some(comment) => self.turn_resolved(comment.id, cx),
             None => cx.propagate(),
         }

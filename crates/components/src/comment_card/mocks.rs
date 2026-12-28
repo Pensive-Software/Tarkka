@@ -2,7 +2,7 @@ use gpui::{App, Window, div, prelude::*};
 use theme::{Dp, dp};
 
 use super::CommentCard;
-use crate::{Part, Said, thread::said};
+use crate::{Part, ReplyBox, Said, thread::said};
 
 const THREAD: [(&str, &str); 3] = [
     (
@@ -81,9 +81,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             sample("open", said(&THREAD), |card| card.open(true)),
                         ),
                         (
-                            "Open, where it can be resolved",
-                            sample("resolve", aged(), |card| {
-                                card.open(true).on_resolve(|_, _| {})
+                            "Being answered",
+                            sample("answered", aged(), |card| {
+                                let text = div().h(dp(44.)).child("Then it's covered, thanks.");
+                                card.open(true).reply_box(ReplyBox::new(text).focused(true))
                             }),
                         ),
                         (
@@ -103,18 +104,20 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                             sample("not-resolved", aged(), |card| {
                                 card.open(true)
                                     .problem("Can't reach GitHub, so this isn't resolved")
+                                    .on_reply(|_, _| {})
                                     .on_resolve(|_, _| {})
                             }),
                         ),
                         (
-                            "The same on a page 220 wide",
+                            "The same on a page 320 wide",
                             Sample {
                                 id: "narrow-not-resolved",
                                 said: aged(),
-                                width: dp(220.),
+                                width: dp(320.),
                                 with: |card| {
                                     card.open(true)
                                         .problem("Can't reach GitHub, so this isn't resolved")
+                                        .on_reply(|_, _| {})
                                         .on_resolve(|_, _| {})
                                 },
                             }
@@ -128,6 +131,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                 width: dp(420.),
                                 with: |card| {
                                     card.problem("Can't reach GitHub, so this isn't resolved")
+                                        .on_reply(|_, _| {})
                                         .on_resolve(|_, _| {})
                                 },
                             }
@@ -196,7 +200,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(930., 2790.),
+        .size(930., 2850.),
         mock::Mock::component("comment_card", "long", || {
             let long = || said(&[("kaito", LONG), ("jonas", "Both fixed.")]);
             crate::Gallery::new("CommentCard")

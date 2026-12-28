@@ -9,12 +9,27 @@ use gpui::{Pixels, SharedString};
 use super::measure::Measured;
 use crate::written::Written;
 
+/// What a card was measured from.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Drawn {
+    pub page: Measured,
+    /// Whether a reply is being written in it.
+    pub replying: bool,
+}
+
+impl From<Measured> for Drawn {
+    fn from(page: Measured) -> Self {
+        let replying = false;
+        Self { page, replying }
+    }
+}
+
 pub(super) struct ThreadState {
     open: bool,
     /// Which comment each part is in, and the part.
     turned: BTreeSet<(usize, Part)>,
     /// What it was measured from as well. `None` once it has changed.
-    height: Option<(Measured, Pixels)>,
+    height: Option<(Drawn, Pixels)>,
 }
 
 impl ThreadState {
@@ -52,12 +67,12 @@ impl ThreadState {
         self.height = None;
     }
 
-    pub fn is_measured(&self, from: Measured) -> bool {
-        self.height.is_some_and(|(known, _)| known == from)
+    pub fn is_measured(&self, from: impl Into<Drawn>) -> bool {
+        self.height.is_some_and(|(known, _)| known == from.into())
     }
 
-    pub fn measure(&mut self, from: Measured, height: Pixels) {
-        self.height = Some((from, height));
+    pub fn measure(&mut self, from: impl Into<Drawn>, height: Pixels) {
+        self.height = Some((from.into(), height));
     }
 
     /// Nothing until it's measured.

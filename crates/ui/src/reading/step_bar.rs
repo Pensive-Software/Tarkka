@@ -8,7 +8,8 @@ use theme::{ActiveTheme, Density, Dp, dp};
 use super::{
     Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, PageDown, PageUp, PickDown, PickMoreDown,
     PickMoreUp, PickUp, ReadingView, ShowKeys, StageFile, StepBack, StepForward, ToggleIncluded,
-    ToggleResolved, UndoDrop, WriteComment, WriteReview, comments::Comment, steps::Next,
+    ToggleResolved, UndoDrop, WriteComment, WriteReply, WriteReview, comments::Comment,
+    steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -130,6 +131,7 @@ impl ReadingView {
         let finds = !self.listed_beside;
         let stages = self.subject.is_uncommitted();
         let reviews = self.reader.is_some();
+        let replies = self.comments.threads().any(Comment::can_reply);
         let resolves = self.comments.threads().any(Comment::can_resolve);
         // Whether each one does something here, what it does and the actions it runs.
         let rows: &[(bool, &'static str, &[&dyn Action])] = match self.comment_list.is_open() {
@@ -139,6 +141,7 @@ impl ReadingView {
                 (true, "Scroll by a page", &[&PageUp, &PageDown]),
                 (true, "Go to the top or the end", &[&GoToTop, &GoToEnd]),
                 (true, "Tick it or clear it", &[&ToggleIncluded]),
+                (replies, "Reply to it", &[&WriteReply]),
                 (resolves, "Resolve it, or reopen it", &[&ToggleResolved]),
                 (true, "Go to its lines", &[&GoToLines]),
                 (true, "Undo deleting one", &[&UndoDrop]),

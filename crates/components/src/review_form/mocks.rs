@@ -113,9 +113,9 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     "Before and after sending",
                     forms(vec![
                         (
-                            "A comment isn't saved",
+                            "A comment and a reply aren't saved",
                             Sample {
-                                with: |form| form.comments(3, 1),
+                                with: |form| form.comments(3, 1).replies(2, 1),
                                 ..COMMENT
                             },
                         ),

@@ -62,6 +62,7 @@ mod problem;
 mod prose;
 mod rail;
 mod range_slider;
+mod reply_box;
 mod resize_handle;
 mod review_form;
 mod reviews_card;
@@ -164,6 +165,7 @@ pub use panel_message::PanelMessage;
 pub use problem::{Problem, Way};
 pub use rail::{Rail, RailButton, RailItem};
 pub use range_slider::RangeSlider;
+pub use reply_box::ReplyBox;
 pub use resize_handle::ResizeHandle;
 pub use review_form::ReviewForm;
 pub use reviews_card::{ReviewMark, Reviewer, ReviewsCard};
@@ -276,6 +278,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         fix::mocks(),
         icon_picker::mocks(),
         range_slider::mocks(),
+        reply_box::mocks(),
         review_form::mocks(),
         reviews_card::mocks(),
         folder_field::mocks(),

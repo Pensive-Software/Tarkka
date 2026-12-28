@@ -93,6 +93,7 @@ pub enum IconName {
     Play,
     Plus,
     RefreshCw,
+    Reply,
     Rocket,
     RotateCcw,
     #[strum(serialize = "rows-2")]

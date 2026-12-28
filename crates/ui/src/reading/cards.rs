@@ -16,6 +16,7 @@ use super::{
     dropped::What,
     lines::RowKind,
     saving::Saving,
+    thread_state::Drawn,
 };
 use crate::{view_callback, view_callback_with, written::Replaced};
 
@@ -44,14 +45,19 @@ impl ReadingView {
             let RowKind::Comment(id) = row.kind else {
                 return None;
             };
-            let known = self.comments.get(id)?.state.is_measured(measured);
-            let card = (!known).then(|| self.comment_card(id, measured.width, cx));
-            Some((id, card.flatten()?))
+            let comment = self.comments.get(id)?;
+            let drawn = Drawn {
+                page: measured,
+                replying: self.replies_in_card(comment),
+            };
+            let known = comment.state.is_measured(drawn);
+            let card = (!known).then(|| self.comment_card(id, measured.width, window, cx));
+            Some((id, drawn, card.flatten()?))
         });
-        for (id, card) in cards.collect::<Vec<_>>() {
+        for (id, drawn, card) in cards.collect::<Vec<_>>() {
             let height = card.height(window, cx);
             if let Some(comment) = self.comments.get_mut(id) {
-                comment.state.measure(measured, height);
+                comment.state.measure(drawn, height);
             }
             self.measured = None;
         }
@@ -129,19 +135,8 @@ impl ReadingView {
             return;
         };
         let pending = comment.pending;
-        match comment.target() {
-            Some(target) => self.offer_back(What::Deleted(vec![comment]), target, cx),
-            None => {
-                let path = &comment.thread.path;
-                let name = path.file_name().unwrap_or(path.as_os_str());
-                let on = match comment.is_on_file() {
-                    true => "On all of",
-                    false => "On old code in",
-                };
-                let place = format!("{on} {}", name.to_string_lossy());
-                self.offer_back_noting(What::Deleted(vec![comment]), place, cx);
-            }
-        }
+        let place = self.place_in_words(&comment);
+        self.offer_back_noting(What::Deleted(vec![comment]), place, cx);
         if let (Some(reader), Some(pending)) = (&self.reader, pending) {
             (reader.forge).update(cx, |forge, cx| forge.delete(pending, cx));
         }
@@ -152,6 +147,7 @@ impl ReadingView {
         &self,
         id: CommentId,
         width: Pixels,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<CommentCard> {
         let comment = self.comments.get(id)?;
@@ -172,24 +168,39 @@ impl ReadingView {
             ));
         Some(match comment.status {
             Status::Unsent => self.own_card(comment, card, cx),
-            Status::OnForge => self.thread_card(comment, card, cx),
+            Status::OnForge => self.thread_card(comment, card, window, cx),
         })
     }
 
-    /// Offers to resolve a thread, or to reopen it.
-    fn thread_card(&self, comment: &Comment, card: CommentCard, cx: &Context<Self>) -> CommentCard {
+    /// Offers to reply to a thread, and to resolve or reopen it.
+    fn thread_card(
+        &self,
+        comment: &Comment,
+        card: CommentCard,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> CommentCard {
         let id = comment.id;
         let turn = view_callback(cx, move |this: &mut Self, _, cx| this.turn_resolved(id, cx));
         let problem = match &comment.saving {
             Saving::Failed(failed) => Some(failed.why.clone()),
-            _ => None,
+            _ => self.reply_problem(comment, cx),
         };
+        let reply_box = self.reply_box(comment, window, cx);
+        let reply_box = reply_box.filter(|_| self.replies_in_card(comment));
+        let offers = reply_box.is_none();
         let card = card
+            .when_some(reply_box, CommentCard::reply_box)
+            .when(offers && comment.can_reply(), |card| {
+                card.on_reply(view_callback(cx, move |this: &mut Self, window, cx| {
+                    this.start_reply(id, window, cx)
+                }))
+            })
             .when_some(problem, CommentCard::problem)
             .on_click(view_callback(cx, move |this: &mut Self, _, cx| {
                 this.toggle_thread(id, cx)
             }));
-        match (comment.thread.resolved, comment.can_resolve()) {
+        match (comment.thread.resolved, offers && comment.can_resolve()) {
             (true, true) => card.resolved().on_reopen(turn),
             (true, false) => card.resolved(),
             (false, true) => card.on_resolve(turn),

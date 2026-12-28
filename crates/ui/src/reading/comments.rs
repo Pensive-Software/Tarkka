@@ -142,9 +142,9 @@ impl Comment {
             };
             let said = self.state.said(index, author, written);
             match &comment.on_forge {
-                Some(known) if known.pending && self.status == Status::OnForge => {
-                    said.age("Not sent")
-                }
+                _ if self.status == Status::Unsent => said,
+                Some(known) if known.pending => said.age("Not sent"),
+                None if matches!(self.saving, Saving::Slow) => said.age("Sending"),
                 _ => said,
             }
         })

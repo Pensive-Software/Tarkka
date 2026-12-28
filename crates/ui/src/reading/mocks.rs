@@ -400,6 +400,26 @@ fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<R
     }
 }
 
+/// Writes a reply to the thread that [`open_thread`] opens.
+fn reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+    view.start_reply(THREAD, window, cx);
+    let comment = view.comments.get(THREAD);
+    let on_forge = comment.and_then(|comment| comment.thread.on_forge.as_ref());
+    if let (Some(reader), Some(on_forge)) = (&view.reader, on_forge) {
+        (reader.forge).update(cx, |forge, cx| {
+            forge.write_reply(&on_forge.id, REPLY.into(), cx)
+        });
+    }
+}
+
+/// Sends a reply that its forge gives no answer to.
+fn send_reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+    if let Some(reader) = &view.reader {
+        mem::forget((reader.forge).update(cx, |forge, cx| forge.hold(cx)));
+    }
+    view.add_reply(THREAD, window, cx);
+}
+
 const REPLY: &str = "Naming the order would do, thanks.";
 
 /// Writes one a few lines past the last change in its file.
@@ -620,6 +640,23 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
+        mock_window::mock("reading", "reply", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                reply(view, window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "reply_in_review", |window, cx| {
+            let then: Then = |view, window, cx| {
+                step(view, 1, window, cx);
+                comment(view, 1, "Say which berth this is.", window, cx);
+                view.add_comment(&AddComment, window, cx);
+                open_thread(view, window, cx);
+                reply(view, window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
         mock_window::mock("reading", "reply_not_sent_yet", |window, cx| {
             let waits = |full: &mut PullRequest| {
                 let mut said = full.threads[0].comments[1].clone();
@@ -631,6 +668,26 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 full.threads[0].comments.push(said);
             };
             from_git(FakeGit::default(), waits, open_thread, window, cx)
+        }),
+        mock_window::mock("reading", "reply_failed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                reply(view, window, cx);
+                send_reply(view, window, cx);
+                if let Some(reader) = &view.reader {
+                    let offline = ForgeProblem::Offline.into();
+                    (reader.forge).update(cx, |forge, cx| forge.refuse_reply(offline, cx));
+                }
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "reply_listed", |window, cx| {
+            let then: Then = |view, window, cx| {
+                view.open_comments(Status::OnForge, cx);
+                step(view, 3, window, cx);
+                reply(view, window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "thread_listed", |window, cx| {
             let then: Then = |view, window, cx| {

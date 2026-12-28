@@ -201,7 +201,7 @@ impl ReadingView {
         Some(id)
     }
 
-    fn saving_is_slow(&mut self, id: CommentId) {
+    pub(super) fn saving_is_slow(&mut self, id: CommentId) {
         if let Some(comment) = self.comments.get_mut(id) {
             comment.saving = Saving::Slow;
             comment.state.rewritten();

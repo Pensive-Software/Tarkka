@@ -34,6 +34,18 @@ pub(super) struct Home {
     pub top: Option<(usize, Pixels)>,
 }
 
+/// What to bring into view of the open comment, once its height is known.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Reveal {
+    #[default]
+    Nothing,
+    Start,
+    /// Its end, once it's no longer as tall as it `was`, if it was drawn before.
+    End {
+        was: Option<Pixels>,
+    },
+}
+
 #[derive(Default)]
 pub(super) struct CommentsList {
     pub home: Option<Home>,
@@ -46,8 +58,7 @@ pub(super) struct CommentsList {
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The open comment and how tall it was drawn. Every other row's height is known.
     open_height: Rc<Cell<Option<(CommentId, Pixels)>>>,
-    /// Brings the open comment into view once its height is known.
-    reveal: bool,
+    reveal: Reveal,
     copied: Option<(Copying, Task<()>)>,
 }
 
@@ -58,6 +69,15 @@ impl CommentsList {
 
     pub fn chosen(&self) -> Option<CommentId> {
         self.chosen
+    }
+
+    /// Call it when something is about to be added at the end of the open comment.
+    pub fn reveal_end(&mut self) {
+        let drawn = self.open_height.get();
+        let was = drawn.filter(|(id, _)| self.chosen == Some(*id));
+        self.reveal = Reveal::End {
+            was: was.map(|(_, height)| height),
+        };
     }
 
     /// Scrolls the comments, or the prompt made of them while that shows.
@@ -83,6 +103,10 @@ impl ReadingView {
     /// Only a pull request has comments on the forge.
     fn lists_sent(&self) -> bool {
         self.comment_list.lists == Status::OnForge && self.subject.number().is_some()
+    }
+
+    pub(super) fn chosen_comment(&self) -> Option<&Comment> {
+        self.comments.get(self.comment_list.chosen()?)
     }
 
     /// Puts the resolved ones last, when they show.
@@ -235,7 +259,10 @@ impl ReadingView {
         let list = &mut self.comment_list;
         list.chosen = id;
         list.prompt_open = false;
-        list.reveal = id.is_some();
+        list.reveal = match id {
+            Some(_) => Reveal::Start,
+            None => Reveal::Nothing,
+        };
         if let Some(id) = id {
             self.go_to_comment(id, window, cx);
         }

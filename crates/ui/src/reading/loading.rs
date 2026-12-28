@@ -96,6 +96,7 @@ impl ReadingView {
         self.show_threads(cx);
         self.show_newer(cx);
         self.show_pending(cx);
+        self.show_replies(cx);
         self.restore_unsent(cx);
     }
 

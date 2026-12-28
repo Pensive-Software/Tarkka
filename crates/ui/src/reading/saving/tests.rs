@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use futures::channel::oneshot;
 use gpui::{
-    AppContext as _, Entity, Focusable as _, Pixels, TestAppContext, VisualTestContext, size,
+    AppContext as _, Entity, Focusable as _, Modifiers, Pixels, Point, TestAppContext,
+    VisualTestContext, size,
 };
 use model::{
     DiffLine, ForgeBackend as _, ForgeProblem, ForgeRepository, LivePullRequest, Projects,
@@ -153,6 +154,34 @@ impl<'a> Shown<'a> {
             let (row, past) = view.row_at_top().unwrap();
             (row, view.lines.rows[row].clone(), past)
         })
+    }
+
+    /// Opens the first thread in the code.
+    pub fn open_thread(&mut self) -> CommentId {
+        let id = self.view().update_in(self.cx, |view, window, cx| {
+            // One on a whole file is open already.
+            let on_lines = |comment: &&Comment| !comment.is_on_file();
+            let id = view.comments.unresolved().find(on_lines).unwrap().id;
+            view.go_to_comment(id, window, cx);
+            view.toggle_thread(id, cx);
+            id
+        });
+        settle(self.cx);
+        id
+    }
+
+    pub fn point_at(&mut self, id: CommentId) {
+        let view = self.view();
+        let card = view.update_in(self.cx, |view, window, _| view.on_card(id, window));
+        self.cx
+            .simulate_mouse_move(card.unwrap(), None, Modifiers::none());
+        settle(self.cx);
+    }
+
+    pub fn point_away(&mut self) {
+        self.cx
+            .simulate_mouse_move(Point::default(), None, Modifiers::none());
+        settle(self.cx);
     }
 
     pub fn click(&mut self, button: &'static str) {

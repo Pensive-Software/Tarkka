@@ -5,13 +5,15 @@ use gpui::{App, Div, ElementId, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use crate::{
-    Button, ButtonStyle, Callback, DiffRow, Icon, IconName, Part, Said, Spinner, Thread,
+    Button, ButtonStyle, Callback, DiffRow, Icon, IconName, Part, ReplyBox, Said, Spinner, Thread,
     ThreadCard, callback, child_id, comment_text::resolved, height_at, thread::Offer,
 };
 
 /// The space around the card.
 const ABOVE: Dp = dp(4.);
 const BELOW: Dp = dp(8.);
+/// Around the reply box.
+const PADDING: Dp = dp(12.);
 pub(crate) const RIGHT: Dp = dp(14.);
 pub(crate) const WIDEST: Dp = dp(760.);
 
@@ -26,6 +28,7 @@ pub struct CommentCard {
     beside: Beside,
     on_file: bool,
     offers: Vec<Offer>,
+    reply_box: Option<ReplyBox>,
 }
 
 /// What a card says about its comment beside the name, and offers to do with it there.
@@ -56,6 +59,7 @@ impl CommentCard {
             beside: Beside::default(),
             on_file: false,
             offers: Vec::new(),
+            reply_box: None,
         }
     }
 
@@ -93,7 +97,18 @@ impl CommentCard {
         self.action(label, handler)
     }
 
-    /// Offers to resolve it while the pointer is on it, for a thread.
+    /// Offers to reply to it while the pointer is on it, for a thread.
+    pub fn on_reply(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.offers.push(Offer {
+            label: "Reply",
+            icon: IconName::Reply,
+            always_icon: false,
+            handler: callback(handler),
+        });
+        self
+    }
+
+    /// Offers to resolve it, for a thread, beside [`Self::on_reply`].
     pub fn on_resolve(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.offers.push(Offer {
             label: "Resolve",
@@ -101,6 +116,12 @@ impl CommentCard {
             always_icon: true,
             handler: callback(handler),
         });
+        self
+    }
+
+    /// Where a reply is being written, under everything that was said.
+    pub fn reply_box(mut self, reply_box: ReplyBox) -> Self {
+        self.reply_box = Some(reply_box);
         self
     }
 
@@ -223,7 +244,7 @@ impl Beside {
 
 impl RenderOnce for CommentCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let theme = cx.theme();
+        let (theme, rem) = (cx.theme(), window.rem_size());
         let Self {
             id,
             thread,
@@ -231,6 +252,11 @@ impl RenderOnce for CommentCard {
             beside,
             ..
         } = self;
+        let reply_box = self.reply_box.map(|reply_box| {
+            let width = width_inside(self.width, window) - (PADDING * 2.).to_pixels(rem);
+            let reply_box = reply_box.width(width);
+            div().p(PADDING).child(reply_box).into_any_element()
+        });
         let thread = thread
             .open(open)
             .offers(self.offers)
@@ -257,12 +283,12 @@ impl RenderOnce for CommentCard {
                     .debug_selector(|| "comment-card".into())
                     .max_w(WIDEST)
                     .child(
-                        ThreadCard::new(thread).current(self.current).when_some(
-                            self.on_click,
-                            |card, handler| {
+                        ThreadCard::new(thread)
+                            .current(self.current)
+                            .rows(reply_box)
+                            .when_some(self.on_click, |card, handler| {
                                 card.on_click(move |window, cx| handler((), window, cx))
-                            },
-                        ),
+                            }),
                     ),
             )
     }

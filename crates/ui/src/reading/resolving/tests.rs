@@ -1,8 +1,8 @@
-use gpui::{Modifiers, Point, TestAppContext};
+use gpui::TestAppContext;
 use model::{ForgeProblem, PullRequest, WriteProblem};
 
 use crate::reading::{
-    comments::{Comment, CommentId},
+    comments::CommentId,
     lines::RowKind,
     saving::{Saving, tests::Shown},
     tests::settle,
@@ -27,33 +27,6 @@ const REOPENED: ThreadOnPage = ThreadOnPage {
 };
 
 impl Shown<'_> {
-    /// Opens the first thread that's on lines of code. Threads on a whole file start out open.
-    fn open_thread(&mut self) -> CommentId {
-        let id = self.view().update_in(self.cx, |view, window, cx| {
-            let on_lines = |comment: &&Comment| !comment.is_on_file();
-            let id = view.comments.unresolved().find(on_lines).unwrap().id;
-            view.go_to_comment(id, window, cx);
-            view.toggle_thread(id, cx);
-            id
-        });
-        settle(self.cx);
-        id
-    }
-
-    fn point_at(&mut self, id: CommentId) {
-        let view = self.view();
-        let card = view.update_in(self.cx, |view, window, _| view.on_card(id, window));
-        self.cx
-            .simulate_mouse_move(card.unwrap(), None, Modifiers::none());
-        settle(self.cx);
-    }
-
-    fn point_away(&mut self) {
-        self.cx
-            .simulate_mouse_move(Point::default(), None, Modifiers::none());
-        settle(self.cx);
-    }
-
     fn shows(&mut self, id: CommentId) -> ThreadOnPage {
         self.view().read_with(self.cx, |view, _| {
             let comment = view.comments.get(id).unwrap();

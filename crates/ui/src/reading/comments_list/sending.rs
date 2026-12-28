@@ -14,7 +14,7 @@ use super::{
         prompt::{Asked, prompt},
         snippet::{diff_text, numbers, snippet},
     },
-    Copying,
+    Copying, Reveal,
 };
 use crate::change_after;
 
@@ -109,7 +109,9 @@ impl ReadingView {
     pub(in crate::reading) fn show_prompt(&mut self, cx: &mut Context<Self>) {
         let list = &mut self.comment_list;
         list.prompt_open = !list.prompt_open;
-        list.reveal = list.chosen.is_some();
+        if list.chosen.is_some() {
+            list.reveal = Reveal::Start;
+        }
         cx.notify();
     }
 }

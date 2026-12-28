@@ -70,6 +70,12 @@ impl ReadingView {
             ));
             fix.into_iter().chain(edit).chain([delete])
         });
+        let reply = comment.can_reply().then(|| {
+            Button::new("reply-to-comment", "Reply")
+                .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
+                    this.start_reply(id, window, cx)
+                }))
+        });
         let resolve = comment.can_resolve().then(|| {
             let label = match comment.thread.resolved {
                 true => "Reopen",
@@ -86,11 +92,16 @@ impl ReadingView {
         let buttons = ButtonRow::new(
             width,
             iter::once(copy).chain(go),
-            changes.into_iter().flatten().chain(resolve),
+            changes.into_iter().flatten().chain(reply).chain(resolve),
         );
+        let reply_box = self.reply_box(comment, window, cx);
+        let under = match reply_box {
+            Some(reply_box) => reply_box.width(width).into_any_element(),
+            None => buttons.into_any_element(),
+        };
         div()
             .child(self.comment_code(comment, window, cx).mt_1p5().mb_2p5())
-            .child(buttons)
+            .child(under)
     }
 
     fn comment_code(&self, comment: &Comment, window: &Window, cx: &App) -> Div {

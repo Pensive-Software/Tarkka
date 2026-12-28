@@ -199,7 +199,7 @@ impl ReadingView {
             RowKind::Header => self.file_title(file, false, window, cx),
             RowKind::Comment(id) => self
                 .measurements(window, cx)
-                .and_then(|measured| self.comment_card(*id, measured.width, cx))
+                .and_then(|measured| self.comment_card(*id, measured.width, window, cx))
                 .map_or_else(|| div().into_any_element(), IntoElement::into_any_element),
             RowKind::Writing => self
                 .writing_box(window, cx)

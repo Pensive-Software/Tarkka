@@ -24,6 +24,8 @@ const TALLEST: Dp = dp(440.);
 /// there's no code beside it to keep in view.
 const MOST: f32 = 0.62;
 const MOST_NARROW: f32 = 0.8;
+/// What the comments need to show a reply being written, under the name of the file.
+const REPLY_ROOM: Dp = dp(150.);
 const TOP_BAR: Dp = dp(46.);
 const FOOTER: Dp = dp(48.);
 const FOOTER_PADDING: Dp = dp(12.);
@@ -48,17 +50,24 @@ impl ReadingView {
         let density = cx.density().clone();
         let geometry = self.comment_list.heights(&items, &density, rem);
         let empty = items.is_empty();
+        let tallest = |most| TALLEST.to_pixels(rem).min(page.size.height * most);
         let most = match self.is_narrow(window) {
             true => MOST_NARROW,
             false => MOST,
         };
-        let tallest = TALLEST.to_pixels(rem).min(page.size.height * most);
         let inside = self.comments_width(window)?;
         let footer = match empty {
             true => Pixels::ZERO,
             false => height_at(inside, self.comments_footer(inside, window, cx), window, cx),
         };
-        let bars = (TOP_BAR + dp(2.)).to_pixels(rem) + footer;
+        let top_bar = (TOP_BAR + dp(2.)).to_pixels(rem);
+        let left = tallest(most) - top_bar - footer;
+        // All that isn't the reply makes way for it.
+        let only_reply = self.replies_in_list() && left < REPLY_ROOM.to_pixels(rem);
+        let (tallest, bars) = match only_reply {
+            true => (tallest(MOST_NARROW), top_bar),
+            false => (tallest(most), top_bar + footer),
+        };
         let height = match self.comment_list.prompt_open && !empty {
             true => tallest,
             false => (geometry.height() + bars).min(tallest),
@@ -67,7 +76,7 @@ impl ReadingView {
             (true, _) => self.no_comments(cx).into_any_element(),
             (false, true) => self.prompt_preview(cx).into_any_element(),
             (false, false) => self
-                .comment_rows_list(&items, &geometry, window, cx)
+                .comment_rows_list(&items, &geometry, !only_reply, window, cx)
                 .into_any_element(),
         };
         let theme = cx.theme();
@@ -82,6 +91,8 @@ impl ReadingView {
             .w(WIDTH)
             .max_w((page.size.width - (MARGIN * 2.).to_pixels(rem)).max(Pixels::ZERO))
             .when(!empty, |panel| panel.h(height))
+            // Keeps the row at the end inside the round corners, as the footer does.
+            .when(only_reply, |panel| panel.pb_1())
             .overflow_hidden()
             .rounded(density.radius_lg)
             .border_1()
@@ -94,7 +105,7 @@ impl ReadingView {
             .occlude()
             .child(self.comments_bar(empty, cx))
             .child(body)
-            .children((!empty).then(|| self.comments_footer(inside, window, cx)));
+            .children((!empty && !only_reply).then(|| self.comments_footer(inside, window, cx)));
         Some(panel.into_any_element())
     }
 

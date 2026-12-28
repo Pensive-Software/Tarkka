@@ -19,7 +19,7 @@ use super::{
         saving::Saving,
         snippet::numbers,
     },
-    CommentsList,
+    CommentsList, Reveal,
 };
 use crate::{file_icon::file_icon, view_callback, view_callback_with};
 
@@ -76,11 +76,14 @@ impl ReadingView {
         items
     }
 
-    /// Draws only the rows on screen, between room for the ones before and after them.
+    /// Draws only the rows on screen, between room for the ones before and after them. With
+    /// `keeps_title`, the title of the comments at the top stays over them, until the next one
+    /// pushes it out.
     pub(super) fn comment_rows_list(
         &mut self,
         items: &[Item],
         geometry: &Geometry,
+        keeps_title: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -94,12 +97,11 @@ impl ReadingView {
             .clone()
             .map(|row| self.item(items[row], window, cx))
             .collect();
-        // The title of the comments at the top stays over them, until the next one pushes it out.
         let is_title = |item: &Item| !matches!(item, Item::Comment { .. });
         let over = items[..=shown.start]
             .iter()
             .rposition(is_title)
-            .filter(|&row| top > geometry.top(row))
+            .filter(|&row| keeps_title && top > geometry.top(row))
             .map(|row| {
                 let height = geometry.bottom(row) - geometry.top(row);
                 let next = items[row + 1..].iter().position(is_title);
@@ -141,7 +143,8 @@ impl ReadingView {
             .children(over)
     }
 
-    /// Shows the open comment under its title, once it's been drawn and its height is known.
+    /// Shows the open comment under its title, or its end, once it's been drawn and its height is
+    /// known.
     fn reveal_comment(
         &mut self,
         items: &[Item],
@@ -150,7 +153,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         let list = &mut self.comment_list;
-        let Some(open) = list.chosen.filter(|_| list.reveal) else {
+        let Some(open) = list.chosen.filter(|_| list.reveal != Reveal::Nothing) else {
             return;
         };
         let row = items
@@ -164,17 +167,23 @@ impl ReadingView {
         let scrolled = -scroll.handle().offset().y;
         let title = geometry.bottom(0);
         let (top, bottom) = (geometry.top(row) - title, geometry.bottom(row));
-        let known = list.open_height.get().is_some_and(|(id, _)| id == open);
-        if !known {
+        let height = list.open_height.get().filter(|(id, _)| *id == open);
+        let Some((_, height)) = height else {
             // It's drawn, and so measured, only when some of it shows.
             if top < scrolled || geometry.top(row) >= scrolled + page {
                 scroll.handle().set_offset(gpui::point(Pixels::ZERO, -top));
             }
             return;
-        }
-        list.reveal = false;
-        // The top wins when all of it doesn't fit.
-        let to = scrolled.max(bottom - page).min(top);
+        };
+        let to = scrolled.max(bottom - page);
+        let to = match list.reveal {
+            // It hasn't been drawn since.
+            Reveal::End { was } if was == Some(height) => return,
+            Reveal::End { .. } => to,
+            // The top wins when all of it doesn't fit.
+            _ => to.min(top),
+        };
+        list.reveal = Reveal::Nothing;
         if to == scrolled {
             return;
         }
@@ -233,7 +242,7 @@ impl ReadingView {
         let width = self.comments_width(window)?;
         let problem = match &comment.saving {
             Saving::Failed(failed) => Some(failed.why.clone()),
-            _ => None,
+            _ => self.reply_problem(comment, cx),
         };
         let row = CommentRow::new(("listed-comment", id), comment.said(), place, width)
             .named(comment.status == Status::OnForge)

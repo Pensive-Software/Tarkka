@@ -27,6 +27,7 @@ mod paging;
 mod picking;
 mod prompt;
 mod pull_request;
+mod replying;
 mod resolving;
 mod retry;
 mod review;
@@ -77,6 +78,7 @@ use self::{
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
     pull_request::Reader,
+    replying::Replying,
     retry::Retry,
     review::Reviewing,
     unsent::Keeping,
@@ -103,6 +105,7 @@ actions!(
         PickMoreUp,
         PickMoreDown,
         WriteComment,
+        WriteReply,
         AddComment,
         TakeLineAbove,
         TakeLineBelow,
@@ -147,6 +150,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("end", GoToEnd, page, cx),
         key_binding("c", WriteComment, page, cx),
         key_binding("x", ToggleIncluded, page, cx),
+        key_binding("a", WriteReply, page, cx),
         key_binding("e", ToggleResolved, page, cx),
         key_binding("s", StageFile, page, cx),
         key_binding("r", WriteReview, page, cx),
@@ -231,6 +235,7 @@ pub(crate) struct ReadingView {
     picked_by: PickedBy,
     drag: Option<Drag>,
     writing: Option<Writing>,
+    replying: Replying,
     reviewing: Reviewing,
     dropped: Dropped,
     focus_handle: FocusHandle,
@@ -299,6 +304,7 @@ impl ReadingView {
             picked_by: PickedBy::default(),
             drag: None,
             writing: None,
+            replying: Replying::default(),
             reviewing: Reviewing::default(),
             dropped: Dropped::default(),
             focus_handle: cx.focus_handle(),
@@ -404,6 +410,7 @@ impl ReadingView {
         self.keys_open
             || self.find.focus_handle(cx).is_focused(window)
             || self.list.open
+            || self.answered(window, cx).is_some()
             || self.comment_list.is_open()
             || self.reviewing.is_open()
             || self.escape_cancels_writing()
@@ -411,14 +418,17 @@ impl ReadingView {
     }
 
     /// Closes one thing at a time. The keys go first, then the search while its field has focus or
-    /// the list that's over the page, then the comments or the review, then what's being written,
-    /// then what a search left in the list, and then the page if there's a place to go back to.
+    /// the list that's over the page, then a reply while its field has focus, then the comments or
+    /// the review, then what's being written, then what a search left in the list, and then the
+    /// page if there's a place to go back to.
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         let finding = self.find.focus_handle(cx).is_focused(window);
         if self.keys_open {
             self.keys_open = false;
         } else if finding || self.list.open {
             self.close_list(window, cx);
+        } else if let Some(id) = self.answered(window, cx) {
+            self.cancel_reply(id, window, cx);
         } else if self.comment_list.is_open() {
             self.close_comments(true, window, cx);
         } else if self.reviewing.is_open() {
@@ -463,6 +473,7 @@ impl Render for ReadingView {
         }
         self.track(window, cx);
         self.follow_writing(window, cx);
+        self.follow_reply(window, cx);
         self.keep_pick_in_view(window, cx);
         let title = self.title_row(window, cx);
         let content = match self.instead_of_page(window, cx) {
@@ -489,6 +500,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::go_to_end))
             .on_action(cx.listener(Self::write_comment))
             .on_action(cx.listener(Self::toggle_included))
+            .on_action(cx.listener(Self::reply_to_chosen))
             .on_action(cx.listener(Self::toggle_resolved))
             .on_action(cx.listener(Self::go_to_lines))
             .on_action(cx.listener(Self::undo_drop))

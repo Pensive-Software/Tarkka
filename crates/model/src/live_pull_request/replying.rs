@@ -307,7 +307,7 @@ impl LivePullRequest {
     }
 
     /// The threads whose replies are for the person's review, but couldn't be saved in it.
-    pub(super) fn failed_review_replies(&self) -> impl Iterator<Item = &ForgeId> {
+    pub fn failed_review_replies(&self) -> impl Iterator<Item = &ForgeId> {
         let replies = self.replies.iter();
         let failed = replies.filter(|reply| reply.failed.is_some() && reply.for_review);
         failed.map(|reply| &reply.thread)

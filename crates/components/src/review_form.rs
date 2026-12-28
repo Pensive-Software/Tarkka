@@ -64,7 +64,8 @@ pub struct ReviewForm {
     sending: bool,
     comments: usize,
     replies: usize,
-    unsaved: usize,
+    unsaved_comments: usize,
+    unsaved_replies: usize,
     editing: bool,
     pushed: Option<SharedString>,
     failed: Option<SharedString>,
@@ -103,7 +104,8 @@ impl ReviewForm {
             sending: false,
             comments: 0,
             replies: 0,
-            unsaved: 0,
+            unsaved_comments: 0,
+            unsaved_replies: 0,
             editing: false,
             pushed: None,
             failed: None,
@@ -148,14 +150,19 @@ impl ReviewForm {
     /// they are, or it would go without them.
     pub fn comments(mut self, count: usize, unsaved: usize) -> Self {
         self.comments = count;
-        self.unsaved = unsaved;
+        self.unsaved_comments = unsaved;
         self
     }
 
-    /// How many replies are sent with the review.
-    pub fn replies(mut self, count: usize) -> Self {
+    /// The same for replies.
+    pub fn replies(mut self, count: usize, unsaved: usize) -> Self {
         self.replies = count;
+        self.unsaved_replies = unsaved;
         self
+    }
+
+    fn unsaved(&self) -> usize {
+        self.unsaved_comments + self.unsaved_replies
     }
 
     /// Whether one of its comments is still being changed. It can't be sent until that's done, or
@@ -224,7 +231,7 @@ impl ReviewForm {
     }
 
     fn is_ready(&self) -> bool {
-        !self.sending && self.unsaved == 0 && !self.editing && !self.needs_words
+        !self.sending && self.unsaved() == 0 && !self.editing && !self.needs_words
     }
 
     fn verdicts(&self, width: Pixels, window: &Window) -> SegmentedControl {
@@ -248,36 +255,23 @@ impl ReviewForm {
     fn lines(&self) -> Vec<Line> {
         let muted: ColorRole = |colors| colors.text_muted;
         let failed: ColorRole = |colors| colors.diff_removed;
-        let counted = |count: usize, one: &str, many: &str| match count {
-            0 => None,
-            1 => Some(format!("1 {one}")),
-            _ => Some(format!("{count} {many}")),
-        };
-        let comments = counted(self.comments, "comment", "comments");
-        let replies = counted(self.replies, "reply", "replies");
-        let goes = match self.comments + self.replies {
-            1 => "goes",
-            _ => "go",
-        };
-        let with_it = match (comments, replies) {
-            (None, None) if self.needs_words => {
-                "Write a summary, or comment on a line first".into()
-            }
-            (None, None) => "No comments to send with it".into(),
-            (Some(comments), Some(replies)) => format!("{comments} and {replies} {goes} with it"),
-            (Some(some), None) | (None, Some(some)) => format!("{some} {goes} with it"),
+        let verb = |count, one, more| if count == 1 { one } else { more };
+        let count = self.comments + self.replies;
+        let goes = verb(count, "goes", "go");
+        let with_it = match counted(self.comments, self.replies) {
+            Some(some) => format!("{some} {goes} with it"),
+            None if self.needs_words => "Write a summary, or comment on a line first".into(),
+            None => "No comments to send with it".into(),
         };
         let comments = Line::new(IconName::MessageSquare, muted, with_it);
-        let comments = match self.comments + self.replies {
+        let comments = match count {
             0 => comments,
             _ => comments.button("Show", &self.on_show_comments),
         };
-        let unsaved = match self.unsaved {
-            0 => None,
-            1 => Some("1 comment isn't saved on GitHub yet".into()),
-            count => Some(format!("{count} comments aren't saved on GitHub yet")),
-        };
-        let unsaved = unsaved.map(|text| {
+        let isnt = verb(self.unsaved(), "isn't", "aren't");
+        let unsaved = counted(self.unsaved_comments, self.unsaved_replies);
+        let unsaved = unsaved.map(|some| {
+            let text = format!("{some} {isnt} saved on GitHub yet");
             Line::new(IconName::CircleX, failed, text).button("Try again", &self.on_save)
         });
         let editing = self.editing.then(|| {
@@ -298,6 +292,20 @@ impl ReviewForm {
         let why = why.map(|why| Line::new(IconName::CircleX, failed, why));
         let lines = [Some(comments), unsaved, editing, pushed, why];
         lines.into_iter().flatten().collect()
+    }
+}
+
+/// `None` when there are neither.
+fn counted(comments: usize, replies: usize) -> Option<String> {
+    let count = |count: usize, one: &str, more: &str| match count {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{count} {more}")),
+    };
+    let comments = count(comments, "comment", "comments");
+    match (comments, count(replies, "reply", "replies")) {
+        (Some(comments), Some(replies)) => Some(format!("{comments} and {replies}")),
+        (comments, replies) => comments.or(replies),
     }
 }
 
@@ -371,7 +379,7 @@ impl RenderOnce for ReviewForm {
         let kept = window.use_keyed_state(child_id(&self.id, "kept"), cx, |_, _| Kept::default());
         let scroll = kept.update(cx, |kept, _| {
             // What stands in its way goes last, where a short window wouldn't show it.
-            let stuck = self.failed.is_some() || self.unsaved > 0 || self.editing;
+            let stuck = self.failed.is_some() || self.unsaved() > 0 || self.editing;
             if stuck && !kept.stuck {
                 kept.scroll.scroll_to_bottom();
             }
