@@ -64,8 +64,9 @@ impl<B: ?Sized + Send + Sync + 'static> Backend<B> {
         })
     }
 
-    /// Runs `work` on the background executor, for something the app is as good without, so a failure
-    /// is `None` and never a notice.
+    /// Runs `work` on the background executor. When `work` fails, the task gives `None` and the person
+    /// sees no notice, so only use this for something nobody has to know is missing, such as a profile
+    /// picture.
     pub fn try_call<T: Send + 'static>(
         &self,
         work: impl FnOnce(&B) -> Result<T> + Send + 'static,

@@ -281,7 +281,7 @@ impl Api {
         }
         let read = |body: &str| {
             let answer: Value = serde_json::from_str(body)?;
-            self.pictures.note(&answer);
+            self.pictures.keep_addresses(&answer);
             serde_json::from_value(answer)
         };
         let answer = read(&reply.body).context("couldn't read GitHub's answer");

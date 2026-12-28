@@ -1,5 +1,5 @@
-//! A person's picture. Until it's there, and for someone without one, it's a round pattern worked out
-//! from their name, the same every time.
+//! A person's profile picture. While the picture loads, and for someone who has none, the avatar is a
+//! round pattern worked out from their name, so the same person always gets the same pattern.
 
 use std::sync::Arc;
 
@@ -12,8 +12,9 @@ use theme::{ActiveTheme, Dp, ThemeColors, dp};
 /// How many cells the pattern has on each side.
 const CELLS: usize = 5;
 
-/// Finds someone's picture by their name. An [`Avatar`] calls it each time it's drawn, so the picture
-/// can be loaded then, and has to be drawn again once it's there.
+/// Finds a person's picture by their name. Every [`Avatar`] calls this function each time the avatar is
+/// drawn. A function that returns `None` because the picture is still loading has to have the window
+/// drawn again once the picture has loaded.
 #[derive(Clone, Copy)]
 pub struct Pictures(pub fn(&SharedString, &mut App) -> Option<Arc<RenderImage>>);
 

@@ -88,8 +88,9 @@ impl PullRequestLists {
         Some(open)
     }
 
-    /// Reads the picture of whoever the forge calls `name`, as an image file, or `None` when it has
-    /// none that Tarkka knows of. A task that gives `None` couldn't read it.
+    /// Reads the picture of the person or team called `name`, as the bytes of an image file. Returns
+    /// `None` when the forge has no picture of them. The task gives `None` when reading the picture
+    /// failed.
     pub fn picture(name: &str, cx: &App) -> Option<Task<Option<Vec<u8>>>> {
         let lists = cx.try_global::<GlobalLists>()?.0.read(cx);
         let backend = lists.backend.as_ref()?;

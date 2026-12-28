@@ -483,7 +483,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             from_git(FakeGit::default(), talk_long, |_, _, _| {}, window, cx)
         })
         .size(1100., 800.),
-        // With everyone's picture but the bot's.
+        // Everyone has a profile picture except coverage-bot, which shows its pattern.
         mock_window::fixed("reading", "pull_request_pictures", |window, cx| {
             crate::people::init(cx);
             let then: Then = |view, _, cx| view.toggle_others(cx);

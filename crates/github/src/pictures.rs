@@ -1,5 +1,6 @@
-//! The profile pictures of the people and teams GitHub's answers name. They come from another host than
-//! the API, so nothing here has the token.
+//! Reads the profile pictures of the people and teams in GitHub's answers. GitHub keeps pictures on
+//! another host than its API. That host must never get the person's token, so this file doesn't handle
+//! the token at all.
 
 use std::{collections::HashMap, sync::Mutex, time::Duration};
 
@@ -7,16 +8,17 @@ use anyhow::{Context as _, Result, ensure};
 use serde_json::Value;
 use ureq::http::Uri;
 
-/// Where GitHub keeps every picture. An address is only as good as the answer it was in, so no other
-/// host is asked.
+/// The only host that's asked for a picture. GitHub's answers give the full address of each picture, and
+/// following any address in an answer could make Tarkka send requests to a server that isn't GitHub's.
 const HOST: &str = "avatars.githubusercontent.com";
-/// Pictures 80 px wide take up to about 35 KB.
-const LARGEST: u64 = 1024 * 1024;
+/// The most bytes to read of one picture, far more than a profile picture needs. The largest of 22 that
+/// were measured was 34 KB.
+const LARGEST_FILE: u64 = 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) struct Pictures {
     agent: ureq::Agent,
-    /// By the login or the team's name.
+    /// The address of each picture, by the person's login or the team's name.
     addresses: Mutex<HashMap<String, String>>,
 }
 
@@ -24,7 +26,7 @@ impl Default for Pictures {
     fn default() -> Self {
         let config = ureq::Agent::config_builder()
             .https_only(true)
-            // One could lead to another host.
+            // A redirect could lead to a host other than `HOST`.
             .max_redirects(0)
             .user_agent("Tarkka")
             .timeout_global(Some(Duration::from_secs(15)));
@@ -36,10 +38,9 @@ impl Default for Pictures {
 }
 
 impl Pictures {
-    /// Keeps the address of each picture in `answer`, beside whose it is.
-    pub(crate) fn note(&self, answer: &Value) {
+    pub(crate) fn keep_addresses(&self, answer: &Value) {
         let mut found = Vec::new();
-        find(answer, &mut found);
+        find_addresses(answer, &mut found);
         let mut addresses = self.addresses.lock().expect("not poisoned");
         addresses.extend(found);
     }
@@ -59,7 +60,7 @@ impl Pictures {
             "{address} isn't one of GitHub's pictures"
         );
         let mut response = self.agent.get(address).call()?;
-        let body = response.body_mut().with_config().limit(LARGEST);
+        let body = response.body_mut().with_config().limit(LARGEST_FILE);
         Ok(body.read_to_vec()?)
     }
 }
@@ -68,16 +69,18 @@ fn is_allowed(address: &Uri) -> bool {
     address.scheme_str() == Some("https") && address.host() == Some(HOST)
 }
 
-fn find(answer: &Value, found: &mut Vec<(String, String)>) {
+fn find_addresses(answer: &Value, found: &mut Vec<(String, String)>) {
     match answer {
-        Value::Array(items) => items.iter().for_each(|item| find(item, found)),
+        Value::Array(items) => items.iter().for_each(|item| find_addresses(item, found)),
         Value::Object(fields) => {
             let text = |field| fields.get(field).and_then(Value::as_str);
             if let (Some(name), Some(address)) = (text("login").or(text("name")), text("avatarUrl"))
             {
                 found.push((name.into(), address.into()));
             }
-            fields.values().for_each(|value| find(value, found));
+            fields
+                .values()
+                .for_each(|value| find_addresses(value, found));
         }
         _ => {}
     }

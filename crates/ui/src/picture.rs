@@ -1,4 +1,4 @@
-//! Takes the bytes of a picture apart into an image GPUI shows, and has GPUI let go of it.
+//! Decodes picture files into images GPUI can draw, and frees the memory GPUI keeps for them.
 
 use std::{io::Cursor, sync::Arc};
 
@@ -6,8 +6,9 @@ use components::Picture;
 use gpui::{App, RenderImage};
 use image::{DynamicImage, Frame, ImageDecoder as _, ImageReader, metadata::Orientation};
 
-/// A copy whose sides are at most `longest`, or `None` for bytes that aren't a picture GPUI can show.
-/// Slow, so call it off the UI thread.
+/// Decodes the picture file in `bytes`, and shrinks the picture until neither side is longer than
+/// `longest`. Gives `None` when `bytes` isn't a picture that can be decoded. Decoding is slow, so call
+/// this off the UI thread.
 pub(crate) fn picture(bytes: &[u8], longest: u32) -> Option<Picture> {
     let reader = ImageReader::new(Cursor::new(bytes));
     let mut decoder = reader.with_guessed_format().ok()?.into_decoder().ok()?;

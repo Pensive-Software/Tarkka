@@ -14,7 +14,8 @@ use crate::{
     picture::{let_go, picture},
 };
 
-/// The longest side a picture is kept at, enough for how big it shows on a sharp display.
+/// A picture with a longer side than this many pixels is shrunk to it, which saves memory. The conflict
+/// screen shows pictures small enough that the shrunk one is still sharp.
 const LONGEST: u32 = 1024;
 
 pub(super) struct BinaryFile {
@@ -160,7 +161,8 @@ impl BinaryFile {
     }
 }
 
-/// Slow, so call it off the UI thread. `None` when there's no file.
+/// Decodes the picture in `version`, or gives `None` when `version` has no file. Decoding is slow, so
+/// call this off the UI thread.
 fn preview(version: &Version) -> Option<Preview> {
     let bytes = version.bytes()?;
     Some(Preview {

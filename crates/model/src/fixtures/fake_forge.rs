@@ -35,7 +35,7 @@ pub struct FakeForge {
     failing_writes: Mutex<Option<WriteProblem>>,
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
-    pictured: Mutex<Vec<String>>,
+    pictures_read: Mutex<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -62,7 +62,7 @@ impl FakeForge {
             failing_writes: Mutex::default(),
             failing_reads: Mutex::default(),
             loses_writes: AtomicBool::default(),
-            pictured: Mutex::default(),
+            pictures_read: Mutex::default(),
         }
     }
 
@@ -107,9 +107,9 @@ impl FakeForge {
         *self.failing_reads.lock().expect("not poisoned") = problem;
     }
 
-    /// Whose picture was read, once for each time it was.
-    pub fn pictured(&self) -> Vec<String> {
-        self.pictured.lock().expect("not poisoned").clone()
+    /// The names whose pictures were read. A name is in here twice when that picture was read twice.
+    pub fn pictures_read(&self) -> Vec<String> {
+        self.pictures_read.lock().expect("not poisoned").clone()
     }
 
     fn refuse(&self) -> Result<()> {
@@ -186,9 +186,9 @@ impl Said {
     }
 }
 
-/// An invented picture for `name`: the sun over the sea, in colors and at a height of its own. It's a
-/// PPM, the image file that's easiest to write.
-fn landscape(name: &str) -> Vec<u8> {
+/// A picture of the sun over the sea, as an image file. `name` decides the colors and where the sun is,
+/// so people can be told apart. The file is a PPM, which is only a short header and then the pixels.
+fn invented_picture(name: &str) -> Vec<u8> {
     const SIDE: usize = 80;
     let sum = name.bytes().fold(7_usize, |sum, byte| {
         sum.wrapping_mul(31).wrapping_add(byte.into())
@@ -290,17 +290,17 @@ impl ForgeBackend for FakeForge {
         Ok(full)
     }
 
-    /// Has one of everybody but the bot, whose pattern shows what someone without one looks like.
+    /// Everyone has a picture except the bot, so mocks also show an avatar without a picture.
     fn has_picture(&self, name: &str) -> bool {
         name != "coverage-bot"
     }
 
     fn picture(&self, name: &str) -> Result<Vec<u8>> {
-        let mut pictured = self.pictured.lock().expect("not poisoned");
-        pictured.push(name.into());
-        drop(pictured);
+        let mut pictures_read = self.pictures_read.lock().expect("not poisoned");
+        pictures_read.push(name.into());
+        drop(pictures_read);
         self.refuse()?;
-        Ok(landscape(name))
+        Ok(invented_picture(name))
     }
 
     /// It doesn't have the changes themselves, so it takes comments further away too.
