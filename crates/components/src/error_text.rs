@@ -1,4 +1,4 @@
-//! What an error says, in the code font, with an outline around the commands in it.
+//! What an error says, in the code font.
 
 use gpui::{App, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*};
 use markdown::Text;
@@ -16,6 +16,6 @@ impl RenderOnce for ErrorText {
             .font_family(cx.theme().fonts.code.clone())
             .typeset(cx.density().label)
             .font_weight(FontWeight::NORMAL)
-            .child(Prose::new("error", Text::with_code(&self.0)).outlined())
+            .child(Prose::new("error", Text::with_code(&self.0)))
     }
 }

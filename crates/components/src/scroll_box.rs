@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Context, Div, DragMoveEvent, ElementId, Empty, MouseButton, Pixels,
     ScrollEvent, ScrollHandle, Stateful, Window, canvas, div, point, prelude::*,
 };
-use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, dp};
+use theme::{ActiveTheme, Dp, HAIRLINE, dp};
 
 use crate::{
     SmoothScroll, child_id, draw_again,
@@ -27,7 +27,6 @@ const BAR_GROUP: &str = "scroll-bar";
 pub struct ScrollBox {
     id: ElementId,
     content: AnyElement,
-    background: ColorRole,
     title: Option<AnyElement>,
     corner: Option<AnyElement>,
     fits: bool,
@@ -55,18 +54,12 @@ impl ScrollBox {
         Self {
             id: id.into(),
             content: content.into_any_element(),
-            background: |colors| colors.surface_panel,
             title: None,
             corner: None,
             fits: false,
             hovered: false,
             scrolled: dp(0.),
         }
-    }
-
-    pub fn background(mut self, background: ColorRole) -> Self {
-        self.background = background;
-        self
     }
 
     /// Goes over the content, and stays put when that scrolls.
@@ -107,7 +100,7 @@ impl RenderOnce for ScrollBox {
         let shown = self.hovered || grabbed.get().is_some();
         let wide = scroll.target().most() > HAIRLINE;
         let colors = &cx.theme().colors;
-        let background = (self.background)(colors);
+        let background = colors.surface_app;
         let bright = colors.control_outline;
 
         let bar = wide.then(|| {

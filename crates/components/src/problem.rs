@@ -240,19 +240,17 @@ impl Command {
             .gap_x_3()
             .gap_y_2()
             .child(
-                code(&self.text, cx)
-                    .flex()
+                outlined(cx)
                     .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .text_color(cx.theme().colors.text_muted)
-                    .child(words(&self.text))
+                    // As tall as the button beside it.
+                    .py(dp(1.))
+                    .child(code(&self.text, cx))
                     .child(CopyButton::new(child_id(id, "copy"), self.text).with_tooltip()),
             )
             .children(run)
     }
 
-    /// In a box as wide as the card, with its buttons at the end.
+    /// As wide as the card, with its buttons at the end.
     fn draw_boxed(self, id: &ElementId, cx: &App) -> impl IntoElement + use<> {
         let colors = &cx.theme().colors;
         let run = self.run.map(|(label, run)| {
@@ -273,43 +271,41 @@ impl Command {
             .gap_0p5()
             .child(CopyButton::new(child_id(id, "copy"), self.text.clone()).with_tooltip())
             .children(run);
-        div()
-            .flex()
+        outlined(cx)
             .flex_wrap()
-            .items_center()
             .justify_end()
             .w_full()
-            .p_0p5()
-            .rounded(cx.density().radius_md)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.surface_app)
-            .child(
-                code(&self.text, cx)
-                    .flex_grow(1.)
-                    .flex_basis(TEXT)
-                    .min_w_0()
-                    .px_1p5()
-                    .text_color(colors.text)
-                    .child(words(&self.text)),
-            )
+            .child(code(&self.text, cx).flex_grow(1.).flex_basis(TEXT))
             .child(buttons)
     }
 }
 
-/// `command`, which goes on to another line only between words. Text of its own could break inside a
-/// flag, after its dashes.
-fn words(command: &str) -> gpui::Div {
-    let words = command.split_inclusive(' ').map(str::to_owned);
-    div().flex().flex_wrap().min_w_0().children(words)
+/// The box around a command and its buttons, which looks as code in a sentence does.
+fn outlined(cx: &App) -> gpui::Div {
+    let colors = &cx.theme().colors;
+    div()
+        .flex()
+        .items_center()
+        .p_0p5()
+        .rounded(cx.density().radius_md)
+        .border_1()
+        .border_color(colors.control_outline)
+        .bg(colors.surface_panel)
 }
 
+/// `command`, which goes on to another line only between words. Text of its own could break inside a
+/// flag, after its dashes.
 fn code(command: &SharedString, cx: &App) -> gpui::Div {
     let selector = format!("command:{command}");
+    let words = command.split_inclusive(' ').map(str::to_owned);
     div()
         .debug_selector(|| selector)
+        .min_w_0()
+        .px_1p5()
         .font_family(cx.theme().fonts.code.clone())
         .typeset(cx.density().small)
+        .text_color(cx.theme().colors.text)
+        .child(div().flex().flex_wrap().min_w_0().children(words))
 }
 
 impl RenderOnce for Problem {

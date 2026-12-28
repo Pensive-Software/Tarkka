@@ -60,7 +60,6 @@ impl Drawing<'_> {
                 id,
                 base.flex().flex_col().whitespace_nowrap().children(lines),
             )
-            .background(|colors| colors.surface_app)
             .title(title)
             .into_any_element();
         }

@@ -4,7 +4,7 @@ use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
     App, AvailableSpace, Bounds, CursorStyle, DispatchPhase, ElementId, FontStyle, FontWeight,
-    HighlightStyle, Hitbox, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    HighlightStyle, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, SharedString, StrikethroughStyle, StyledText, TextAlign,
     TextLayout, Window, canvas, div, fill, point, prelude::*, size,
 };
@@ -13,11 +13,9 @@ use theme::{ActiveTheme, Dp, HAIRLINE, TextSize, Theme, Typeset, dp};
 
 use crate::child_id;
 
-/// How far the fill behind code reaches past it, and in from the lines above and below.
+/// How far the box around code reaches past it, and in from the lines above and below.
 const CODE_X: Dp = dp(3.);
-const CODE_Y: Dp = dp(2.);
-/// The same with an outline, which needs more room above and below the text.
-const OUTLINED_Y: Dp = dp(1.);
+const CODE_Y: Dp = dp(1.);
 /// The space each side of code. It doesn't break, so a line never starts with the one after it.
 const NARROW: char = '\u{202F}';
 
@@ -26,7 +24,6 @@ pub(crate) struct Prose {
     id: ElementId,
     text: Text,
     on_one_line: bool,
-    outlined: bool,
 }
 
 impl Prose {
@@ -35,7 +32,6 @@ impl Prose {
             id: id.into(),
             text: spaced(text),
             on_one_line: false,
-            outlined: false,
         }
     }
 
@@ -44,24 +40,13 @@ impl Prose {
         self.on_one_line = true;
         self
     }
-
-    /// Draws an outline around its code, for text that's in the code font too.
-    pub fn outlined(mut self) -> Self {
-        self.outlined = true;
-        self
-    }
 }
 
 impl RenderOnce for Prose {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let text = SharedString::from(self.text.text.clone());
-        let colors = &theme.colors;
-        let code_color = match self.outlined {
-            true => colors.text,
-            false => colors.text_strong,
-        };
-        let styled = styled(&self.text, code_color, theme);
+        let styled = styled(&self.text, theme);
         let layout = styled.layout().clone();
         let code: Vec<_> = (self.text.spans.iter())
             .filter(|span| span.style.code)
@@ -84,21 +69,14 @@ impl RenderOnce for Prose {
         });
         let theme = cx.theme();
         let radius = cx.density().radius_sm.to_pixels(window.rem_size());
-        let look = |color| fill(Bounds::default(), color).corner_radii(radius);
-        let (look, inset) = match self.outlined {
-            true => {
-                let outlined = look(theme.colors.surface_panel).border_widths(HAIRLINE);
-                (
-                    outlined.border_color(theme.colors.control_outline),
-                    OUTLINED_Y,
-                )
-            }
-            false => (look(theme.colors.surface_selected), CODE_Y),
-        };
+        let look = fill(Bounds::default(), theme.colors.surface_panel)
+            .corner_radii(radius)
+            .border_widths(HAIRLINE)
+            .border_color(theme.colors.control_outline);
         let code = (!code.is_empty()).then(|| {
             canvas(
                 |_, _, _| {},
-                move |_, _, window, _| paint_code(&code, &text, &layout, &look, inset, window),
+                move |_, _, window, _| paint_code(&code, &text, &layout, &look, window),
             )
             .absolute()
             .inset_0()
@@ -118,14 +96,14 @@ impl RenderOnce for Prose {
 }
 
 /// `text`, already [`spaced`], in the theme's fonts and colors, over what it inherits.
-fn styled(text: &Text, code: Hsla, theme: &Theme) -> StyledText {
+fn styled(text: &Text, theme: &Theme) -> StyledText {
     let colors = &theme.colors;
     let highlights = text.spans.iter().map(|span| {
         let style = span.style;
         let color = if span.link.is_some() {
             Some(colors.accent_fg)
         } else if style.code {
-            Some(code)
+            Some(colors.text)
         } else if style.strong {
             Some(colors.text_strong)
         } else {
@@ -159,7 +137,7 @@ fn styled(text: &Text, code: Hsla, theme: &Theme) -> StyledText {
         .with_font_family_overrides(families)
 }
 
-/// `text` with a narrow space each side of its code, for the fill behind that to reach into.
+/// `text` with a narrow space each side of its code, for the box around that to reach into.
 fn spaced(text: Text) -> Text {
     if !text.spans.iter().any(|span| span.style.code) {
         return text;
@@ -198,11 +176,7 @@ pub(crate) fn styled_width(
         .typeset(size)
         .when_some(weight, |line, weight| line.font_weight(weight))
         .whitespace_nowrap()
-        .child(styled(
-            &spaced(text.clone()),
-            theme.colors.text_strong,
-            theme,
-        ));
+        .child(styled(&spaced(text.clone()), theme));
     let room = gpui::size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
     line.into_any_element()
         .layout_as_root(room, window, cx)
@@ -265,11 +239,10 @@ fn paint_code(
     text: &str,
     layout: &TextLayout,
     look: &PaintQuad,
-    inset: Dp,
     window: &mut Window,
 ) {
     let rem = window.rem_size();
-    let (x, y) = (CODE_X.to_pixels(rem), inset.to_pixels(rem));
+    let (x, y) = (CODE_X.to_pixels(rem), CODE_Y.to_pixels(rem));
     let align = window.text_style().text_align;
     for bounds in (code.iter()).flat_map(|range| boxes(range, text, layout, align)) {
         let bounds = Bounds::new(

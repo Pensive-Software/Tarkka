@@ -69,10 +69,7 @@ impl Drawing<'_> {
         let rows: Vec<_> = rows.collect();
         let whole = columns.iter().copied().sum::<Pixels>();
         let grid = div().flex().flex_col().w(whole).children(rows);
-        ScrollBox::new(id.clone(), grid)
-            .background(|colors| colors.surface_app)
-            .fits()
-            .into_any_element()
+        ScrollBox::new(id.clone(), grid).fits().into_any_element()
     }
 
     fn cell(&self, text: Text, id: ElementId, align: Align) -> gpui::Div {

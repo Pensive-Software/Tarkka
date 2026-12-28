@@ -113,8 +113,7 @@ impl ReadingView {
             .typeset(cx.density().code)
             .text_color(theme.colors.text)
             .children(rows);
-        let code = ScrollBox::new(("comment-code", comment.id), code)
-            .background(|colors| colors.surface_app);
+        let code = ScrollBox::new(("comment-code", comment.id), code);
         div().child(code)
     }
 }
