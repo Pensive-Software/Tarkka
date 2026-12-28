@@ -108,10 +108,16 @@ impl ListRow {
         Self::step(density) - dp(4.)
     }
 
-    /// Where the guide nearest a row `depth` levels into a narrow list is, from the row's edge.
+    /// Where the guide nearest a row `depth` levels into a narrow list is, from the row's edge. The
+    /// outermost rows are on no guide, so theirs is that edge.
     fn innermost_guide(depth: usize, density: &Density) -> Dp {
-        let outside = depth.saturating_sub(1) as f32;
-        dp(8.) + Self::narrow_level(density) * outside + Self::mark(density) / 2.
+        match depth.checked_sub(1) {
+            None => dp(0.),
+            Some(outside) => {
+                let outside = Self::narrow_level(density) * outside as f32;
+                dp(8.) + outside + Self::mark(density) / 2.
+            }
+        }
     }
 
     /// How many levels in, each one step.

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use gpui::{Animation, App, Div, Empty, Window, div, ease_out_quint, prelude::*};
+use gpui::{Animation, App, Div, Window, div, ease_out_quint, prelude::*};
 use theme::{ActiveTheme, Dp, dp};
 
 use super::ListRow;
@@ -66,10 +66,6 @@ impl RenderOnce for ListRowHighlight {
         let density = cx.density();
         let height = density.row_height;
         let part = self.part;
-        // The outermost rows are on no guide.
-        if part == Part::Guide && self.at.depth == 0 {
-            return Empty.into_any_element();
-        }
         let corner = |place: RowPlace| {
             let left = ListRow::innermost_guide(place.depth, density);
             (left, height * place.row)
