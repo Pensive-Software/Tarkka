@@ -79,7 +79,6 @@ pub(crate) fn mark(tone: Tone, size: IconSize, cx: &App) -> Option<Icon> {
     }
 }
 
-/// `outcome` fading in, at the pace the outline and the label change.
 pub(crate) fn fade_in(id: ElementId, outcome: Div) -> AnyElement {
     outcome
         .animate(
