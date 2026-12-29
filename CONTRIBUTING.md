@@ -76,7 +76,7 @@ A normal debug build gives you backtraces and breakpoints, but no variables, bec
 
 On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. In those, the Update button opens `https://updates.pensivecode.com/download` instead. It runs on Debian or Ubuntu, and needs `sudo apt install rpm squashfs-tools`. What it packs only runs on systems with a glibc at least as new as yours, so the workflow below uses Ubuntu 22.04.
 
-The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs for a pull request that changes how installers are made, and from the Actions tab.
+The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs on master after a merge that changes the version or how installers are made, so release from that run. To try a change to how installers are made before merging it, run the workflow on your branch from the Actions tab.
 
 An installed Tarkka looks for updates on `https://updates.pensivecode.com`, which doesn't exist yet, and only takes a release list signed with one of the YubiKeys in `crates/update/release_keys.pub`. To try an update with a server and a key of your own:
 
