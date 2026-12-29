@@ -186,12 +186,12 @@ impl RenderOnce for DiffRow {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let (hue, fill) = (self.kind.hue(colors), self.kind.line_fill(colors));
-        let line_height = density.code.line_height;
+        let line_height = density.code.lines(1, window);
         let marks = self.marks.then(|| {
             let rem = window.rem_size();
             let marks = continuation_marks(
                 colors.text_disabled,
-                line_height.to_pixels(rem),
+                density.code.line(window),
                 density.icon_sm.to_pixels(rem),
             );
             div().flex_1().child(marks)

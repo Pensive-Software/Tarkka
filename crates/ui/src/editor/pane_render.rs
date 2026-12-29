@@ -292,7 +292,7 @@ impl Editor {
     ) -> AnyElement {
         let whole = self.conflicts.whole();
         if index == 0 && whole.is_none() && self.deleted_side(cx) == Some(side) {
-            return self.render_deleted_note(side, cx);
+            return self.render_deleted_note(side, window, cx);
         }
         let Some((Row::Bar { conflict }, _)) = self.panes.row(index) else {
             return self.render_side_cell(index, cell, side, window, cx);

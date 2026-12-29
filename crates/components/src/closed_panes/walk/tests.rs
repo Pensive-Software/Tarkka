@@ -16,6 +16,10 @@ impl Heights for Tens {
         let missing = pane > 0 && (20..25).contains(&row);
         px(if missing { 0. } else { 10. })
     }
+
+    fn snap(&self, y: Pixels) -> Pixels {
+        y
+    }
 }
 
 /// Where rows 0, 20 and 25 start in the first pane and in the second, in a view 90 tall with

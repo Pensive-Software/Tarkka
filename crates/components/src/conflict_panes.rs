@@ -212,9 +212,9 @@ impl PaneRow {
 }
 
 impl RenderOnce for PaneRow {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = &cx.theme().colors;
-        let height = cx.density().code.line_height;
+        let height = cx.density().code.lines(1, window);
         let crossing = self.crossing.map(|crossing| {
             let Crossing { id, from, up, line } = crossing;
             let start = match from {
@@ -351,9 +351,9 @@ impl RenderOnce for ResultBar {
 pub struct PaneGap;
 
 impl RenderOnce for PaneGap {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         div()
-            .h(cx.density().code.line_height)
+            .h(cx.density().code.lines(1, window))
             .w_full()
             .bg(cx.theme().colors.surface_panel)
     }

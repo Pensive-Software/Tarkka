@@ -92,6 +92,10 @@ impl Heights for Cells<'_> {
             None => own,
         }
     }
+
+    fn snap(&self, y: Pixels) -> Pixels {
+        self.window.pixel_snap(y)
+    }
 }
 
 impl Made {

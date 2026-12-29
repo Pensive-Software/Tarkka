@@ -1,6 +1,6 @@
 //! Where each row of the page is, whether or not it's been drawn.
 
-use gpui::Pixels;
+use gpui::{Pixels, Window};
 
 /// The top of every row, then the bottom of the last.
 pub(super) struct Geometry(Vec<Pixels>);
@@ -13,15 +13,29 @@ impl Default for Geometry {
 
 impl Geometry {
     pub fn new(heights: impl IntoIterator<Item = Pixels>) -> Self {
-        Self::under(Pixels::ZERO, heights)
+        Self::stacked(Pixels::ZERO, heights, |top| top)
     }
 
-    /// The rows start `above` down.
-    pub fn under(above: Pixels, heights: impl IntoIterator<Item = Pixels>) -> Self {
-        let mut top = above;
+    /// The rows start `above` down, each on a whole pixel of the display. Adding up thousands of
+    /// heights is off by a little more each time, which would leave a gap or an overlap between
+    /// some rows.
+    pub fn under(
+        above: Pixels,
+        heights: impl IntoIterator<Item = Pixels>,
+        window: &Window,
+    ) -> Self {
+        Self::stacked(above, heights, |top| window.pixel_snap(top))
+    }
+
+    fn stacked(
+        above: Pixels,
+        heights: impl IntoIterator<Item = Pixels>,
+        placed: impl Fn(Pixels) -> Pixels,
+    ) -> Self {
+        let mut top = placed(above);
         let mut tops = vec![top];
         tops.extend(heights.into_iter().map(|height| {
-            top += height;
+            top = placed(top + height);
             top
         }));
         Self(tops)

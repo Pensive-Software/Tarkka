@@ -1,7 +1,7 @@
 //! A conflicted file that one side deleted and the other kept.
 
 use components::DiffRow;
-use gpui::{AnyElement, App, SharedString, div, prelude::*};
+use gpui::{AnyElement, App, SharedString, Window, div, prelude::*};
 use model::ConflictSide;
 use theme::{ActiveTheme, Typeset};
 
@@ -49,13 +49,18 @@ impl Editor {
     }
 
     /// Shows in the deleted side's pane in place of the file.
-    pub(super) fn render_deleted_note(&self, side: ConflictSide, cx: &App) -> AnyElement {
+    pub(super) fn render_deleted_note(
+        &self,
+        side: ConflictSide,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
         let theme = cx.theme();
         let density = cx.density();
         div()
             .flex()
             .items_center()
-            .h(density.code.line_height)
+            .h(density.code.lines(1, window))
             .pl_3()
             .bg(theme.colors.surface_panel)
             .font_family(theme.fonts.ui.clone())

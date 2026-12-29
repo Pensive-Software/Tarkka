@@ -171,9 +171,8 @@ impl ReadingView {
         }
         if let Some(overview) = &mut self.overview {
             overview.top = Some((from, top));
-            let rem = window.rem_size();
-            let end = overview.conversation.place(top, cx.density(), rem);
-            overview.height = Some(end + PADDING_BOTTOM.to_pixels(rem));
+            let end = overview.conversation.place(top, cx.density(), window);
+            overview.height = Some(end + PADDING_BOTTOM.to_pixels(window.rem_size()));
         }
         self.measured = None;
     }

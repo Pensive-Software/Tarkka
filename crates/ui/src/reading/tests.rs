@@ -799,3 +799,35 @@ fn page_keys_scroll_the_list_of_comments_while_it_is_open(cx: &mut TestAppContex
     assert_eq!(listed(cx), px(0.));
     assert_eq!(scrolled(&view, cx), page, "the page under it moved");
 }
+
+#[gpui::test]
+fn rows_meet_at_every_zoom_and_display_scale(cx: &mut TestAppContext) {
+    // Narrow, so some lines wrap.
+    let (view, cx) = page(700., cx);
+    let rows = view.read_with(cx, |view, _| view.lines.rows.len());
+    let names: Vec<&'static str> = (0..rows)
+        .map(|row| &*format!("reading-row:{row}").leak())
+        .collect();
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        cx.simulate_scale_factor_change(scale);
+        for zoom in [0.9, 1., 1.1, 1.25] {
+            cx.update(|window, _| {
+                window.set_rem_size(px(16. * zoom));
+                window.refresh();
+            });
+            settle(cx);
+            let on_display = |y: Pixels| (f32::from(y) * scale).round();
+            let mut met = 0;
+            for pair in names.windows(2) {
+                let shown = cx.debug_bounds(pair[0]).zip(cx.debug_bounds(pair[1]));
+                let Some((over, under)) = shown else {
+                    continue;
+                };
+                let (end, start) = (on_display(over.bottom()), on_display(under.top()));
+                assert_eq!(end, start, "{pair:?} at zoom {zoom} and scale {scale}");
+                met += 1;
+            }
+            assert!(met > 0, "no rows on screen");
+        }
+    }
+}

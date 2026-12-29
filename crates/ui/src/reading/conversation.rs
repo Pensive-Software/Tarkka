@@ -124,14 +124,14 @@ impl Conversation {
     }
 
     /// Puts the cards under each other, the first of them `above` down. Returns where they end.
-    pub fn place(&mut self, above: Pixels, density: &Density, rem: Pixels) -> Pixels {
-        let fold = (ABOVE + ThreadFold::height(density)).to_pixels(rem);
+    pub fn place(&mut self, above: Pixels, density: &Density, window: &Window) -> Pixels {
+        let fold = (ABOVE + ThreadFold::height(density)).to_pixels(window.rem_size());
         self.pieces = self.shown();
         let heights = self.pieces.iter().map(|&piece| {
             let entry = self.entry(piece);
             entry.map_or(fold, |entry| entry.state.height())
         });
-        self.places = Geometry::under(above, heights);
+        self.places = Geometry::under(above, heights, window);
         self.places.height()
     }
 

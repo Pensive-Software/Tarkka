@@ -1,7 +1,7 @@
 //! Sizes that change between the Calm and Dense presets. Spacing doesn't change, so it uses
 //! GPUI's spacing methods (`gap_1`, `p_3`, ...) directly.
 
-use gpui::{FontWeight, Global, Styled};
+use gpui::{FontWeight, Global, Pixels, Styled, Window};
 use serde::{Deserialize, Serialize};
 use strum::{IntoStaticStr, VariantArray};
 
@@ -46,6 +46,22 @@ pub struct TextSize {
     pub size: Dp,
     pub line_height: Dp,
     pub weight: FontWeight,
+}
+
+impl TextSize {
+    /// How far apart GPUI draws the lines of a text, which is the line height at the window's zoom,
+    /// rounded to a whole pixel.
+    pub fn line(&self, window: &Window) -> Pixels {
+        self.line_height.to_pixels(window.rem_size()).round()
+    }
+
+    /// How tall GPUI lays out a text of `count` lines. GPUI rounds that height up to a whole pixel
+    /// of the display, so rows of text placed by `line_height` would overlap by a pixel or leave a
+    /// gap between them.
+    pub fn lines(&self, count: usize, window: &Window) -> Pixels {
+        let scale = window.scale_factor();
+        (self.line(window) * count as f32 * scale).ceil() / scale
+    }
 }
 
 #[derive(Clone, Debug)]

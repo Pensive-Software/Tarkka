@@ -12,6 +12,9 @@ pub(super) trait Heights {
 
     /// How tall `row` is in `pane`, which is never more than in full.
     fn own(&mut self, row: usize, pane: usize) -> Pixels;
+
+    /// The closest whole pixel of the display to `y`.
+    fn snap(&self, y: Pixels) -> Pixels;
 }
 
 /// The rows of one pane that reach into view.
@@ -78,7 +81,9 @@ pub(super) fn walk(
             true => into.min(heights.own(row, pane)),
             false => Pixels::ZERO,
         };
-        let start = level - held;
+        // From half a pixel of the display, the end of a row and the start of the next could round
+        // to different pixels, which leaves a gap or an overlap between them.
+        let start = heights.snap(level - held);
         let mut tops = Vec::new();
         let (mut first, mut y) = (row, start);
         while first > 0 && y > Pixels::ZERO {

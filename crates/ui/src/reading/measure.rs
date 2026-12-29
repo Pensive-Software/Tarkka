@@ -19,6 +19,8 @@ use crate::editor::{self, Wrap, code_style, line_rows};
 pub(super) struct Measured {
     pub width: Pixels,
     rem: Pixels,
+    /// The display's scale. Every row is a whole number of the display's pixels tall.
+    scale: f32,
     line_height: Dp,
     text_size: Dp,
     row_height: Dp,
@@ -93,6 +95,7 @@ impl ReadingView {
         Some(Measured {
             width: self.bounds.get()?.size.width,
             rem: window.rem_size(),
+            scale: window.scale_factor(),
             line_height: density.code.line_height,
             text_size: density.code.size,
             row_height: density.row_height,
@@ -137,13 +140,12 @@ impl ReadingView {
         });
         let header = header_height(density).to_pixels(rem);
         let fold = FoldRow::height(density).to_pixels(rem);
-        let line = density.code.line_height.to_pixels(rem);
         let blocked =
             blocked::height(density, self.is_under(blocked::ONE_LINE, window)).to_pixels(rem);
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
             RowKind::Note(why) if why.blocks() => blocked,
-            RowKind::Note(_) => line,
+            RowKind::Note(_) => density.code.lines(1, window),
             RowKind::Comment(id) => {
                 let comment = self.comments.get(*id);
                 comment.map_or(Pixels::ZERO, |comment| comment.state.height())
@@ -154,10 +156,11 @@ impl ReadingView {
                 let rows = wrapping
                     .as_ref()
                     .map_or(1, |wrapping| wrapping.rows(self, row.file, code, cx));
-                line * rows as f32
+                density.code.lines(rows, window)
             }
         });
-        self.geometry = Geometry::under(self.overview_height().unwrap_or_default(), heights);
+        self.geometry =
+            Geometry::under(self.overview_height().unwrap_or_default(), heights, window);
         self.measured = Some(measured);
         if let Some((row, was)) = held {
             self.scroll.shift(was - self.geometry.top(row));
