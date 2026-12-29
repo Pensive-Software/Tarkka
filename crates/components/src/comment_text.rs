@@ -11,12 +11,14 @@ use markdown::{Document, Holds};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
 use crate::{
-    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, Tone, child_id,
+    Avatar, Callback, CodeLook, Icon, IconName, MarkdownText, Tone, callback, child_id,
     fade_text::{Edge, fade_cut, paint_fade},
     markdown_text::image_name,
     more_line::MoreLine,
+    natural_width,
     outcome::fade_in,
     prose::Prose,
+    thread::{Look, Offer, Offers},
 };
 
 /// How many lines of a long comment show at first, and the fewest worth hiding.
@@ -41,6 +43,7 @@ pub struct Said {
     turned: BTreeSet<Part>,
     age: Option<SharedString>,
     success: Option<&'static str>,
+    offers: Vec<Offer>,
 }
 
 /// A part of a comment that opens and closes.
@@ -61,7 +64,33 @@ impl Said {
             turned: BTreeSet::new(),
             age: None,
             success: None,
+            offers: Vec::new(),
         }
+    }
+
+    /// Adds a button to change this comment. The buttons of a thread only show while the pointer is
+    /// over the thread, but the buttons of a comment always show.
+    pub fn on_edit(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.offer("Edit", IconName::Pencil, handler)
+    }
+
+    pub fn on_delete(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.offer("Delete", IconName::Trash2, handler)
+    }
+
+    fn offer(
+        mut self,
+        label: &'static str,
+        icon: IconName,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.offers.push(Offer {
+            label,
+            icon,
+            always_icon: false,
+            handler: callback(handler),
+        });
+        self
     }
 
     /// How long ago it was said, such as `2h`.
@@ -328,8 +357,34 @@ impl SaidInFull {
     }
 }
 
+impl SaidInFull {
+    /// The person's own buttons, as words where those fit beside the name, and otherwise as icons.
+    fn offers(&mut self, window: &mut Window, cx: &mut App) -> Option<Div> {
+        let offers = Offers {
+            all: std::mem::take(&mut self.said.offers),
+            stay: true,
+        };
+        if offers.is_empty() {
+            return None;
+        }
+        let line = self
+            .said
+            .titled(cx)
+            .child(div())
+            .children(self.said.aged(cx))
+            .child(offers.draw(&self.id, Look::Words));
+        let room = self.width - (self.left + self.right).to_pixels(window.rem_size());
+        let look = match natural_width(line, window, cx) <= room {
+            true => Look::Words,
+            false => Look::Icons,
+        };
+        Some(offers.draw(&self.id, look))
+    }
+}
+
 impl RenderOnce for SaidInFull {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let offers = self.offers(window, cx);
         let rem = window.rem_size();
         let line = cx.density().body.line_height.to_pixels(rem);
         let left = self.left + Avatar::SIZE + BESIDE;
@@ -392,6 +447,7 @@ impl RenderOnce for SaidInFull {
             .child(div().flex_1())
             .children(self.actions)
             .children(success.or_else(|| Some(self.said.aged(cx)?.into_any_element())))
+            .children(offers)
             .children(self.after);
         div()
             .relative()

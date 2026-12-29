@@ -25,14 +25,14 @@ pub(crate) struct Offer {
     pub handler: Callback<()>,
 }
 
-pub(super) struct Offers {
+pub(crate) struct Offers {
     pub all: Vec<Offer>,
     /// Shows them without the pointer too.
     pub stay: bool,
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Look {
+pub(crate) enum Look {
     Words,
     Icons,
 }

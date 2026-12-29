@@ -3,14 +3,15 @@
 
 use components::{Button, ReviewForm, SENT_FOR, Tone};
 use gpui::{
-    AnyElement, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div, prelude::*,
+    AnyElement, App, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div,
+    prelude::*,
 };
 use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
 use theme::{Dp, dp};
 
 use super::{
     Dismiss, ReadingView, SendReview, WriteComment, WriteReview,
-    comments::Status,
+    comments::{CommentId, Status},
     loading::Loading,
     new_commits::{show_label, who_pushed},
     pull_request::Reader,
@@ -102,7 +103,7 @@ impl ReadingView {
     }
 
     pub(super) fn send_review(&mut self, _: &SendReview, _: &mut Window, cx: &mut Context<Self>) {
-        if self.reviewing.is_open() && self.is_editing() {
+        if self.reviewing.is_open() && self.is_editing(cx) {
             return;
         }
         match self.reader.as_ref().filter(|_| self.reviewing.is_open()) {
@@ -114,10 +115,16 @@ impl ReadingView {
         }
     }
 
-    /// Whether a comment that would go with the review is still being changed. It would go out with
-    /// its old words, and the new ones would become a second comment.
-    fn is_editing(&self) -> bool {
-        (self.writing.as_ref()).is_some_and(|writing| writing.was().is_some())
+    /// Whether a comment or reply that would go with the review is still being changed. It would go
+    /// out with its old words, and the new ones would become a second comment.
+    fn is_editing(&self, cx: &App) -> bool {
+        let comment = (self.writing.as_ref()).is_some_and(|writing| writing.was().is_some());
+        comment || self.thread_with_change(cx).is_some()
+    }
+
+    fn thread_with_change(&self, cx: &App) -> Option<CommentId> {
+        let thread = self.reader.as_ref()?.forge.read(cx).thread_with_change()?;
+        Some(self.comments.on_forge(thread)?.id)
     }
 
     /// Keeps the form open for what was written since.
@@ -192,7 +199,7 @@ impl ReadingView {
         let pushed = new.map(|new| (who_pushed(&new), show_label(&new)));
         let failed = review.failed.as_ref();
         let comments = forge.pending().count();
-        let failed_replies = forge.failed_review_replies().count();
+        let failed_replies = forge.failed_replies();
         // "Show" opens a part of the comments list. A reply is listed with the thread it answers, not
         // with the unsent comments, so a review that has only replies opens the threads.
         let part = match comments {
@@ -206,7 +213,7 @@ impl ReadingView {
             .sending(review.sending)
             .comments(comments, forge.failed_comments() - failed_replies)
             .replies(forge.waiting() - comments, failed_replies)
-            .editing(self.is_editing())
+            .editing(self.is_editing(cx))
             .pushed(pushed)
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))
             .keys(shortcut(&Dismiss, cx), shortcut(&SendReview, cx))
@@ -235,7 +242,11 @@ impl ReadingView {
                 this.show_commits(cx)
             }))
             .on_edit(view_callback(cx, |this: &mut Self, window, cx| {
-                this.write_comment(&WriteComment, window, cx)
+                let Some(thread) = this.thread_with_change(cx) else {
+                    return this.write_comment(&WriteComment, window, cx);
+                };
+                this.close_review(cx);
+                this.start_reply(thread, window, cx);
             }))
             .on_cancel(view_callback(cx, |this: &mut Self, _, cx| {
                 this.close_review(cx)

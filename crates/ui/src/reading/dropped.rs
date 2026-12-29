@@ -29,6 +29,10 @@ pub(super) enum What {
         thread: CommentId,
         reply: Box<DraftReply>,
     },
+    DeletedReply {
+        thread: CommentId,
+        reply: Box<DraftReply>,
+    },
 }
 
 struct Drop {
@@ -55,7 +59,7 @@ impl Dropped {
     pub fn comments_mut(&mut self) -> impl Iterator<Item = &mut Comment> {
         self.all.iter_mut().flat_map(|drop| match &mut drop.what {
             What::Deleted(comments) | What::Copied(comments) => comments.as_mut_slice(),
-            What::Draft { .. } | What::Reply { .. } => &mut [],
+            What::Draft { .. } | What::Reply { .. } | What::DeletedReply { .. } => &mut [],
         })
     }
 
@@ -66,7 +70,7 @@ impl Dropped {
         let at = self.all.iter().position(is_it)?;
         match self.all.remove(at).what {
             What::Deleted(mut comments) => comments.pop(),
-            What::Copied(_) | What::Draft { .. } | What::Reply { .. } => None,
+            _ => None,
         }
     }
 
@@ -164,6 +168,13 @@ impl ReadingView {
         let Some(drop) = self.dropped.take(id) else {
             return;
         };
+        if let What::Reply { thread, .. } | What::DeletedReply { thread, .. } = &drop.what
+            && (self.comments.get(*thread)).is_some_and(Comment::is_sending_reply)
+        {
+            // A thread has room for one reply that isn't sent yet, so the toast stays until the
+            // other reply is.
+            return self.dropped.all.push(drop);
+        }
         match drop.what {
             What::Draft {
                 target,
@@ -193,7 +204,10 @@ impl ReadingView {
                     self.scroll_to_row(row, window, cx);
                 }
             }
-            What::Reply { thread, reply } => self.undo_cancel_reply(thread, *reply, window, cx),
+            What::Reply { thread, reply } => self.write_reply_again(thread, *reply, window, cx),
+            What::DeletedReply { thread, reply } => {
+                self.undo_deleting_reply(thread, *reply, window, cx)
+            }
         }
         cx.notify();
     }
@@ -213,6 +227,10 @@ impl ReadingView {
                     1 => "Discarded your comment".into(),
                     count => format!("Discarded {count} comments"),
                 },
+                What::DeletedReply { .. } => "Deleted your reply".into(),
+                What::Reply { reply, .. } if reply.changes().is_some() => {
+                    "Discarded your edit".into()
+                }
                 What::Reply { .. } => "Discarded your reply".into(),
             };
             let countdown = &drop.countdown;

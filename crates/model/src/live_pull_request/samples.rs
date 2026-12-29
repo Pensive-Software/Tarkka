@@ -38,6 +38,13 @@ impl LivePullRequest {
         }
     }
 
+    /// As when GitHub answers with `error` to deleting the reply that was deleted last.
+    pub fn refuse_deleting_reply(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
+        if let Some(id) = self.deletions.last().map(|deletion| deletion.id.clone()) {
+            self.deletion_answered(&id, Err(error), cx);
+        }
+    }
+
     /// As when the forge answers with `error` to sending the review.
     pub fn refuse_review(&mut self, error: anyhow::Error, cx: &mut Context<Self>) {
         self.review.failed = Some(error);

@@ -100,7 +100,12 @@ impl LivePullRequest {
     /// sent until they are, since it goes out with whatever GitHub has.
     pub fn failed_comments(&self) -> usize {
         let comments = self.pending().filter(|it| it.failed.is_some());
-        comments.count() + self.failed_review_replies().count()
+        comments.count() + self.failed_replies()
+    }
+
+    /// The part of [`Self::failed_comments`] that's replies.
+    pub fn failed_replies(&self) -> usize {
+        self.failed_review_replies().count() + self.failed_deletions().count()
     }
 
     fn is_nothing(&self, review: &NewReview) -> bool {
@@ -122,6 +127,7 @@ impl LivePullRequest {
             self.try_again(id, cx);
         }
         self.retry_failed_review_replies(cx);
+        self.retry_failed_deletions(cx);
     }
 
     /// Sends the review with every comment, once those are saved. `commit` is the newest one the

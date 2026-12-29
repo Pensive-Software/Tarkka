@@ -243,7 +243,8 @@ impl ReadingView {
             Saving::Failed(failed) => Some(failed.why.clone()),
             _ => self.reply_problem(comment, cx),
         };
-        let row = CommentRow::new(("listed-comment", id), comment.said(), place, width)
+        let said = self.offer_changes(comment, comment.said(), cx);
+        let row = CommentRow::new(("listed-comment", id), said, place, width)
             .named(comment.status == Status::OnForge)
             .included(comment.included)
             .stripe(stripe)

@@ -6,7 +6,6 @@ use std::rc::Rc;
 use gpui::{AnyElement, App, Div, ElementId, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, ColorRole, Dp, IconSize, Typeset, dp};
 
-use self::offers::{Look, Offers};
 use crate::{
     Avatar, Callback, Icon, Part, Said, Tone, child_id,
     comment_text::{BESIDE, SaidInFull, after_name, replies},
@@ -335,7 +334,7 @@ mod row;
 pub use card::ThreadCard;
 pub(crate) use card::edge;
 pub use fold::ThreadFold;
-pub(crate) use offers::Offer;
+pub(crate) use offers::{Look, Offer, Offers};
 pub use row::ThreadRow;
 
 #[cfg(feature = "mocks")]

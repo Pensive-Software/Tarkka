@@ -8,7 +8,7 @@ use components::{ReplyBox, SENT_FOR};
 use gpui::{
     App, Context, Entity, Focusable, Pixels, SharedString, Subscription, Window, div, prelude::*,
 };
-use model::{DraftReply, EarlierTextArrived, ForgeId, LivePullRequest};
+use model::{DraftReply, EarlierTextArrived, ForgeId, LivePullRequest, WriteProblem};
 
 use super::{
     AddComment, Dismiss, ReadingView, WRITING, WriteReply,
@@ -54,7 +54,7 @@ impl Comment {
     }
 
     /// The thread shows a reply while it's being sent, but the reply has no id from GitHub yet.
-    fn is_sending_reply(&self) -> bool {
+    pub(super) fn is_sending_reply(&self) -> bool {
         let mut comments = self.thread.comments.iter();
         self.status == Status::OnForge && comments.any(|comment| comment.on_forge.is_none())
     }
@@ -117,7 +117,10 @@ impl ReadingView {
         }
     }
 
-    fn thread_on_forge(&self, id: CommentId) -> Option<(Entity<LivePullRequest>, ForgeId)> {
+    pub(super) fn thread_on_forge(
+        &self,
+        id: CommentId,
+    ) -> Option<(Entity<LivePullRequest>, ForgeId)> {
         let on_forge = self.comments.get(id)?.thread.on_forge.as_ref()?;
         Some((self.reader.as_ref()?.forge.clone(), on_forge.id.clone()))
     }
@@ -171,6 +174,11 @@ impl ReadingView {
                 comment.state.set_open(true);
             }
         }
+        let live = forge.read(cx);
+        self.dropped.keep(|what| match what {
+            What::DeletedReply { reply, .. } => !live.is_in_thread(reply),
+            _ => true,
+        });
         for comment in self.comments.iter_mut() {
             let id = comment.id;
             comment.saving = match (&comment.saving, comment.is_sending_reply()) {
@@ -216,7 +224,7 @@ impl ReadingView {
         let reply = forge.update(cx, |forge, cx| forge.take_reply(&thread, cx));
         let place = self.comments.get(id).map(|it| self.place_in_words(it));
         if let Some((reply, place)) = reply.zip(place)
-            && !reply.text.trim().is_empty()
+            && reply.says_something_new()
         {
             self.offer_back_noting(
                 What::Reply {
@@ -231,13 +239,15 @@ impl ReadingView {
         window.focus(&self.focus_handle, cx);
     }
 
-    pub(super) fn undo_cancel_reply(
+    pub(super) fn write_reply_again(
         &mut self,
         id: CommentId,
         reply: DraftReply,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A reply that's being written makes way, and is offered back in turn.
+        self.cancel_reply(id, window, cx);
         if let Some(reader) = &self.reader {
             (reader.forge).update(cx, |forge, cx| forge.put_reply_back(reply, cx));
         }
@@ -251,13 +261,18 @@ impl ReadingView {
         Some(self.comments.on_forge(&open.thread)?.id)
     }
 
-    /// Why the reply in the box of `comment` couldn't be sent.
+    /// Why the reply in the box of `comment` couldn't be sent, or why a reply in the thread couldn't
+    /// be deleted.
     pub(super) fn reply_problem(&self, comment: &Comment, cx: &App) -> Option<SharedString> {
         let forge = self.reader.as_ref()?.forge.read(cx);
+        if let Some(error) = forge.not_deleted(&comment.thread.on_forge.as_ref()?.id) {
+            let may_be = matches!(error.downcast_ref(), Some(WriteProblem::Unanswered));
+            return Some(why_not_done(error, "deleted", may_be, forge.repository()));
+        }
         let reply = forge.reply_to(&self.replying.box_on(comment)?.thread)?;
         let (error, may_be_sent) = (reply.failed.as_ref()?, reply.may_have_arrived());
         if error.is::<EarlierTextArrived>() {
-            return Some("Your first try did arrive, so this isn't sent yet".into());
+            return Some("Your earlier text was sent already, so this isn't sent yet".into());
         }
         Some(why_not_done(error, "sent", may_be_sent, forge.repository()))
     }
@@ -286,7 +301,8 @@ impl ReadingView {
         cx: &Context<Self>,
     ) -> Option<ReplyBox> {
         let (id, input) = (comment.id, self.replying.box_on(comment)?.input.clone());
-        let joins_review = self.reader.as_ref()?.forge.read(cx).replies_join_review();
+        let (forge, thread) = self.thread_on_forge(id)?;
+        let joins_review = forge.read(cx).joins_review(&thread);
         let focused = input.focus_handle(cx).is_focused(window);
         let input = div()
             .key_context(WRITING)
@@ -326,4 +342,4 @@ impl ReadingView {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

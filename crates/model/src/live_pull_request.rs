@@ -12,14 +12,15 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{App, Context, Task};
 
+use self::{
+    deleting::Deletion,
+    pending::{Step, There},
+    resolving::Resolving,
+};
 pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
     replying::{DraftReply, EarlierTextArrived},
     sending::{DraftReview, ReviewSent},
-};
-use self::{
-    pending::{Step, There},
-    resolving::Resolving,
 };
 use crate::{
     Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,
@@ -27,6 +28,7 @@ use crate::{
     queue::Queue,
 };
 
+mod deleting;
 mod pending;
 mod replying;
 mod resolving;
@@ -77,6 +79,7 @@ pub struct LivePullRequest {
     resolving: Vec<Resolving>,
     /// The replies the person is writing or sending, at most one for each thread.
     replies: Vec<DraftReply>,
+    deletions: Vec<Deletion>,
     /// When [`Self::catch_up`] last read the pull request.
     caught_up_at: Option<SystemTime>,
 }
@@ -104,6 +107,7 @@ impl LivePullRequest {
             review: DraftReview::default(),
             resolving: Vec::new(),
             replies: Vec::new(),
+            deletions: Vec::new(),
             caught_up_at: None,
         }
     }
@@ -472,6 +476,7 @@ impl LivePullRequest {
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
         full.threads = threads;
         self.keep_resolving(&mut full);
+        self.keep_deleting(&mut full);
         self.match_replies(&mut full);
         let read = pending.into_iter();
         let mut read: Vec<_> = read

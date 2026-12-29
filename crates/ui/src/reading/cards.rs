@@ -158,6 +158,7 @@ impl ReadingView {
             true => comment.said_by(self.projects.read(cx).now()).collect(),
             false => comment.said().collect(),
         };
+        let said = self.offer_changes(comment, said, cx);
         let card = CommentCard::new(("comment", id), said, width)
             .on_file(on_file)
             .open(open)

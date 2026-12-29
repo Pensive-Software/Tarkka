@@ -43,6 +43,7 @@ mod texts;
 mod thread_state;
 mod title_row;
 mod unsent;
+mod waiting_replies;
 mod writing;
 
 use std::{
