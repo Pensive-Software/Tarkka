@@ -60,7 +60,7 @@ impl Editor {
         div()
             .flex()
             .items_center()
-            .h(density.code.lines(1, window))
+            .h(density.code.height_of_lines(1, window))
             .pl_3()
             .bg(theme.colors.surface_panel)
             .font_family(theme.fonts.ui.clone())

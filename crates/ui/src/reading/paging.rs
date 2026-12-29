@@ -50,7 +50,7 @@ impl ReadingView {
     fn page_to(&mut self, to: To, window: &Window, cx: &mut Context<Self>) {
         let density = window.density(cx);
         // A line already read stays in view, unless there's only room for the next one.
-        let line = density.code.lines(1, window);
+        let line = density.code.height_of_lines(1, window);
         if self.comment_list.is_open() {
             let scroll = self.comment_list.shown_scroll();
             // The title that stays at the top covers some of it.

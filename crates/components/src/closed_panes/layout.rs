@@ -34,7 +34,7 @@ impl<'a> Layout<'a> {
             widths: [third - band, third - HAIRLINE, third - band],
             band,
             edge: window.pixel_snap(EDGE.to_pixels(rem)),
-            line: cx.density().code.lines(1, window),
+            line: cx.density().code.height_of_lines(1, window),
             bar: cx.density().row_height.to_pixels(rem),
         }
     }

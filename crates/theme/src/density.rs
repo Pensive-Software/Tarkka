@@ -49,18 +49,16 @@ pub struct TextSize {
 }
 
 impl TextSize {
-    /// How far apart GPUI draws the lines of a text, which is the line height at the window's zoom,
-    /// rounded to a whole pixel.
-    pub fn line(&self, window: &Window) -> Pixels {
+    /// GPUI rounds the line height at the window's zoom to a whole pixel.
+    pub fn line_spacing(&self, window: &Window) -> Pixels {
         self.line_height.to_pixels(window.rem_size()).round()
     }
 
-    /// How tall GPUI lays out a text of `count` lines. GPUI rounds that height up to a whole pixel
-    /// of the display, so rows of text placed by `line_height` would overlap by a pixel or leave a
-    /// gap between them.
-    pub fn lines(&self, count: usize, window: &Window) -> Pixels {
+    /// GPUI rounds the height of a text up to a whole pixel of the display, so rows of text placed
+    /// by `line_height` would overlap by a pixel or leave a gap between them.
+    pub fn height_of_lines(&self, count: usize, window: &Window) -> Pixels {
         let scale = window.scale_factor();
-        (self.line(window) * count as f32 * scale).ceil() / scale
+        (self.line_spacing(window) * count as f32 * scale).ceil() / scale
     }
 }
 

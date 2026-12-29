@@ -42,7 +42,7 @@ impl Lengths {
         let rem = window.rem_size();
         Self {
             header: header.to_pixels(rem),
-            line: density.code.lines(1, window),
+            line: density.code.height_of_lines(1, window),
             landing: LANDING.to_pixels(rem),
             tolerance: TOLERANCE.to_pixels(rem),
         }

@@ -145,7 +145,7 @@ impl ReadingView {
         let heights = self.lines.rows.iter().map(|row| match &row.kind {
             RowKind::Header => header,
             RowKind::Note(why) if why.blocks() => blocked,
-            RowKind::Note(_) => density.code.lines(1, window),
+            RowKind::Note(_) => density.code.height_of_lines(1, window),
             RowKind::Comment(id) => {
                 let comment = self.comments.get(*id);
                 comment.map_or(Pixels::ZERO, |comment| comment.state.height())
@@ -156,7 +156,7 @@ impl ReadingView {
                 let rows = wrapping
                     .as_ref()
                     .map_or(1, |wrapping| wrapping.rows(self, row.file, code, cx));
-                density.code.lines(rows, window)
+                density.code.height_of_lines(rows, window)
             }
         });
         self.geometry =

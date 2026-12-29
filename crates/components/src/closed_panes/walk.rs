@@ -81,8 +81,8 @@ pub(super) fn walk(
             true => into.min(heights.own(row, pane)),
             false => Pixels::ZERO,
         };
-        // From half a pixel of the display, the end of a row and the start of the next could round
-        // to different pixels, which leaves a gap or an overlap between them.
+        // If the rows started on half a pixel of the display, one row's end and the next one's
+        // start could round to different pixels, which would leave a gap or an overlap.
         let start = heights.snap(level - held);
         let mut tops = Vec::new();
         let (mut first, mut y) = (row, start);
