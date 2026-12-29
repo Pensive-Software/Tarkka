@@ -4,7 +4,7 @@
 //! still there when the page is closed and opened again, and every window that shows the pull
 //! request has a box with the same text.
 
-use components::ReplyBox;
+use components::{ReplyBox, SENT_FOR};
 use gpui::{
     App, Context, Entity, Focusable, Pixels, SharedString, Subscription, Window, div, prelude::*,
 };
@@ -18,7 +18,6 @@ use super::{
     saving::{Saving, why_not_done},
 };
 use crate::{
-    change_after,
     shortcut::shortcut,
     slow_load::SLOW,
     text_input::{Changed, TextInput},
@@ -58,6 +57,19 @@ impl Comment {
     fn is_sending_reply(&self) -> bool {
         let mut comments = self.thread.comments.iter();
         self.status == Status::OnForge && comments.any(|comment| comment.on_forge.is_none())
+    }
+
+    /// The reply that `forge` just finished sending. `None` if sending failed, or if the reply is
+    /// waiting in the person's review.
+    fn sent_reply(&self, forge: &LivePullRequest) -> Option<ForgeId> {
+        if forge.reply_to(&self.thread.on_forge.as_ref()?.id).is_some() {
+            return None;
+        }
+        let me = &forge.known().full()?.me;
+        let mut comments = self.thread.comments.iter();
+        let reply = comments.rfind(|comment| comment.author == *me)?;
+        let on_forge = reply.on_forge.as_ref()?;
+        (!on_forge.pending).then(|| on_forge.id.clone())
     }
 }
 
@@ -163,10 +175,18 @@ impl ReadingView {
             let id = comment.id;
             comment.saving = match (&comment.saving, comment.is_sending_reply()) {
                 _ if comment.status == Status::Unsent => continue,
-                (Saving::Saved, true) => Saving::Started {
-                    _slow: change_after(SLOW, move |this: &mut Self| this.saving_is_slow(id), cx),
+                (Saving::Saved | Saving::ReplySent { .. }, true) => Saving::Started {
+                    _slow: Self::change_saving_after(SLOW, id, Saving::Slow, cx),
                 },
-                (Saving::Started { .. } | Saving::Slow, false) => Saving::Saved,
+                (Saving::Started { .. } | Saving::Slow, false) => {
+                    match comment.sent_reply(forge.read(cx)) {
+                        Some(reply) => Saving::ReplySent {
+                            reply,
+                            _over: Self::change_saving_after(SENT_FOR, id, Saving::Saved, cx),
+                        },
+                        None => Saving::Saved,
+                    }
+                }
                 _ => continue,
             };
             comment.state.rewritten();

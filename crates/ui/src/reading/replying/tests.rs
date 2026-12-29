@@ -1,9 +1,14 @@
+use components::SENT_FOR;
 use gpui::TestAppContext;
 use model::{ForgeProblem, PullRequest, ReviewPlace, WriteProblem};
 
 use super::{Comment, CommentId, ReadingView, Status};
 use crate::{
-    reading::{commented_place, saving::tests::Shown, tests::settle},
+    reading::{
+        commented_place,
+        saving::{Saving, tests::Shown},
+        tests::settle,
+    },
     test_support::secondary,
 };
 
@@ -62,6 +67,14 @@ impl Shown<'_> {
         })
     }
 
+    /// Whether the thread says that a reply of the person's was just sent.
+    fn says_sent(&mut self, id: CommentId) -> bool {
+        self.view().read_with(self.cx, |view, _| {
+            let comment = view.comments.get(id).unwrap();
+            matches!(comment.saving, Saving::ReplySent { .. })
+        })
+    }
+
     /// Where GitHub has each reply that says `text`.
     fn on_github(&self, text: &str) -> Vec<Saved> {
         self.forge.fail(None);
@@ -96,8 +109,13 @@ fn without_a_review_a_reply_shows_at_once_and_is_sent_right_away(cx: &mut TestAp
     drop(slow);
     settle(page.cx);
     assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
+    assert!(page.says_sent(id));
     page.write_reply(id, "And thanks.");
     page.click("button:Reply now");
+    assert!(page.says_sent(id));
+    page.cx.executor().advance_clock(SENT_FOR);
+    settle(page.cx);
+    assert!(!page.says_sent(id));
     assert_eq!(page.on_github("And thanks."), [Saved::InTheThread]);
 }
 
@@ -109,6 +127,7 @@ fn a_reply_written_during_a_review_is_sent_with_the_review(cx: &mut TestAppConte
     page.write_reply(id, REPLY);
     page.click("button:Add reply");
     assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
+    assert!(!page.says_sent(id));
     assert!(page.cx.debug_bounds("button:Review 2").is_some());
 
     // With the comment deleted, the review still has the reply to send.
@@ -139,6 +158,12 @@ fn a_reply_that_couldn_t_be_sent_is_back_in_its_box(cx: &mut TestAppContext) {
     assert_eq!(page.in_box(id), None);
     assert_eq!(page.last_comment(id), REPLY);
     assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
+
+    // The thread doesn't say that a reply was sent when only an earlier one was.
+    page.write_reply(id, "And thanks.");
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.click("button:Reply now");
+    assert!(!page.says_sent(id));
 }
 
 #[gpui::test]

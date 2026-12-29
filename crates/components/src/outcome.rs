@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnyElement, App, ElementId, FontWeight, Hsla, Pixels, SharedString, Window, div,
-    ease_in_out, prelude::*,
+    Animation, AnyElement, App, Div, ElementId, FontWeight, Hsla, Pixels, SharedString, Window,
+    div, ease_in_out, prelude::*,
 };
 use theme::{ActiveTheme, Dp, IconSize, TextSize, faded};
 
@@ -16,6 +16,8 @@ use crate::{
 
 /// How long something says that it copied.
 pub const COPIED_FOR: Duration = Duration::from_secs(1);
+/// How long something says that it was sent.
+pub const SENT_FOR: Duration = Duration::from_secs(3);
 /// How long the outline and the label take to change.
 const EASE: Duration = Duration::from_millis(250);
 
@@ -75,6 +77,17 @@ pub(crate) fn mark(tone: Tone, size: IconSize, cx: &App) -> Option<Icon> {
         Tone::Success | Tone::Error => tone.icon(size, &cx.theme().colors),
         Tone::Neutral | Tone::Warning => None,
     }
+}
+
+/// `outcome` fading in, at the pace the outline and the label change.
+pub(crate) fn fade_in(id: ElementId, outcome: Div) -> AnyElement {
+    outcome
+        .animate(
+            id,
+            Animation::new(EASE).with_easing(ease_in_out),
+            |outcome, delta| outcome.opacity(delta),
+        )
+        .into_any_element()
 }
 
 /// The last label a control showed, how wide it was and the tone it was in, so a new one can ease

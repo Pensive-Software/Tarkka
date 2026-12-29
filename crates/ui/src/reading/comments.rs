@@ -145,9 +145,14 @@ impl Comment {
                 _ if self.status == Status::Unsent => said,
                 Some(known) if known.pending => said.age("Not sent"),
                 None if matches!(self.saving, Saving::Slow) => said.age("Sending"),
+                Some(known) if self.just_sent(&known.id) => said.success("Reply sent"),
                 _ => said,
             }
         })
+    }
+
+    fn just_sent(&self, id: &ForgeId) -> bool {
+        matches!(&self.saving, Saving::ReplySent { reply, .. } if reply == id)
     }
 
     /// The same with how long before `now` each was said, where the forge knows it.

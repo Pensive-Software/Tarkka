@@ -711,6 +711,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             };
             from_git(FakeGit::default(), waits, open_thread, window, cx)
         }),
+        mock_window::mock("reading", "reply_sent", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_thread(view, window, cx);
+                write_reply(view, window, cx);
+                view.add_reply(THREAD, window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
         mock_window::mock("reading", "reply_failed", |window, cx| {
             let then: Then = |view, window, cx| {
                 open_thread(view, window, cx);

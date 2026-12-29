@@ -161,7 +161,7 @@ pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
-pub use outcome::COPIED_FOR;
+pub use outcome::{COPIED_FOR, SENT_FOR};
 pub use panel_message::PanelMessage;
 pub use problem::{Problem, Way};
 pub use rail::{Rail, RailButton, RailItem};

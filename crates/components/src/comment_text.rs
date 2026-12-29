@@ -15,6 +15,7 @@ use crate::{
     fade_text::{Edge, fade_cut, paint_fade},
     markdown_text::image_name,
     more_line::MoreLine,
+    outcome::fade_in,
     prose::Prose,
 };
 
@@ -39,6 +40,7 @@ pub struct Said {
     look: Rc<[CodeLook]>,
     turned: BTreeSet<Part>,
     age: Option<SharedString>,
+    success: Option<&'static str>,
 }
 
 /// A part of a comment that opens and closes.
@@ -58,12 +60,19 @@ impl Said {
             look: Rc::default(),
             turned: BTreeSet::new(),
             age: None,
+            success: None,
         }
     }
 
     /// How long ago it was said, such as `2h`.
     pub fn age(mut self, age: impl Into<SharedString>) -> Self {
         self.age = Some(age.into());
+        self
+    }
+
+    /// Says that something just worked, such as `Reply sent`, where [`Self::age`] would be.
+    pub fn success(mut self, words: &'static str) -> Self {
+        self.success = Some(words);
         self
     }
 
@@ -196,8 +205,12 @@ pub(crate) fn after_name(icon: Icon, words: &'static str, cx: &App) -> Div {
 }
 
 pub(crate) fn resolved(cx: &App) -> Option<Div> {
+    succeeded("Resolved", cx)
+}
+
+fn succeeded(words: &'static str, cx: &App) -> Option<Div> {
     let icon = Tone::Success.icon(IconSize::Medium, &cx.theme().colors)?;
-    Some(after_name(icon, "Resolved", cx))
+    Some(after_name(icon, words, cx))
 }
 
 /// Who replied to the first of `said` and how many times, or nothing when nobody has.
@@ -363,6 +376,8 @@ impl RenderOnce for SaidInFull {
         }));
         let colors = &cx.theme().colors;
         let title_height = cx.density().small.line_height + TITLE;
+        let success = self.said.success.and_then(|words| succeeded(words, cx));
+        let success = success.map(|it| fade_in(child_id(&self.id, "success"), it));
         let title = div()
             .flex()
             .items_center()
@@ -376,7 +391,7 @@ impl RenderOnce for SaidInFull {
             .children(self.beside)
             .child(div().flex_1())
             .children(self.actions)
-            .children(self.said.aged(cx))
+            .children(success.or_else(|| Some(self.said.aged(cx)?.into_any_element())))
             .children(self.after);
         div()
             .relative()

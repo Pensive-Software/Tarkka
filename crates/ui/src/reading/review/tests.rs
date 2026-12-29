@@ -1,9 +1,9 @@
+use components::SENT_FOR;
 use gpui::TestAppContext;
 use model::{
     ForgeId, ForgeProblem, NewReview, PullRequest, Remark, ReviewComment, Verdict, WriteProblem,
 };
 
-use super::SENT_FOR;
 use crate::{
     reading::{
         ReadingView,

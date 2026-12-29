@@ -1,10 +1,12 @@
 //! Shows the comments of the pull request's review that aren't sent, tells the review what's
 //! written here, and words why one of them isn't saved.
 
+use std::time::Duration;
+
 use anyhow::Error;
 use gpui::{App, Context, SharedString, Task};
 use model::{
-    ForgeRepository, LivePullRequest, NotSaved, PendingComment, ReviewPlace, TokenSource,
+    ForgeId, ForgeRepository, LivePullRequest, NotSaved, PendingComment, ReviewPlace, TokenSource,
     WriteProblem,
 };
 
@@ -26,6 +28,11 @@ pub(super) enum Saving {
         _slow: Task<()>,
     },
     Slow,
+    /// The person's reply just went out. Its thread says so until `_over` ends.
+    ReplySent {
+        reply: ForgeId,
+        _over: Task<()>,
+    },
     Failed(Failed),
 }
 
@@ -151,7 +158,7 @@ impl ReadingView {
         let older: Vec<_> = older.collect();
 
         for id in started {
-            let slow = change_after(SLOW, move |this: &mut Self| this.saving_is_slow(id), cx);
+            let slow = Self::change_saving_after(SLOW, id, Saving::Slow, cx);
             if let Some(comment) = self.comments.get_mut(id) {
                 comment.saving = Saving::Started { _slow: slow };
             }
@@ -204,11 +211,19 @@ impl ReadingView {
         Some(id)
     }
 
-    pub(super) fn saving_is_slow(&mut self, id: CommentId) {
-        if let Some(comment) = self.comments.get_mut(id) {
-            comment.saving = Saving::Slow;
-            comment.state.rewritten();
-        }
+    pub(super) fn change_saving_after(
+        duration: Duration,
+        id: CommentId,
+        saving: Saving,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let change = move |this: &mut Self| {
+            if let Some(comment) = this.comments.get_mut(id) {
+                comment.saving = saving;
+                comment.state.rewritten();
+            }
+        };
+        change_after(duration, change, cx)
     }
 }
 

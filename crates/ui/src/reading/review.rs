@@ -1,9 +1,7 @@
 //! The form that sends the person's review of a pull request, over the page, and the button that
 //! opens it.
 
-use std::time::Duration;
-
-use components::{Button, ReviewForm, Tone};
+use components::{Button, ReviewForm, SENT_FOR, Tone};
 use gpui::{
     AnyElement, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div, prelude::*,
 };
@@ -25,7 +23,6 @@ use crate::{
     view_callback, view_callback_with,
 };
 
-const SENT_FOR: Duration = Duration::from_secs(3);
 /// At least this much of the page shows around it.
 const MARGIN: Dp = dp(8.);
 

@@ -215,7 +215,9 @@ impl ReadingView {
         let card = match &comment.saving {
             Saving::Started { .. } => return card,
             Saving::Slow => return card.saving(),
-            Saving::Saved => card.when(self.subject.number().is_some(), CommentCard::not_sent),
+            Saving::Saved | Saving::ReplySent { .. } => {
+                card.when(self.subject.number().is_some(), CommentCard::not_sent)
+            }
             Saving::Failed(failed) => {
                 let card = card.problem(failed.why.clone());
                 match failed.fix {

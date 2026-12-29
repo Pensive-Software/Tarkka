@@ -73,8 +73,8 @@ impl ReplyBox {
 impl RenderOnce for ReplyBox {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (note, add) = match self.joins_review {
-            true => ("Goes out with your review", "Add reply"),
-            false => ("Everyone sees it right away", "Reply now"),
+            true => (Some("Goes out with your review"), "Add reply"),
+            false => (None, "Reply now"),
         };
         let button = |id, label, handler: Option<Callback<()>>, keys| {
             Button::new(id, label)
@@ -99,7 +99,7 @@ impl RenderOnce for ReplyBox {
             // Clicking a thread closes it. Clicking in the box shouldn't.
             .occlude()
             .child(text_area(self.input, self.focused, cx))
-            .child(ButtonRow::new(self.width, [], buttons).note(note))
+            .child(ButtonRow::new(self.width, [], buttons).when_some(note, ButtonRow::note))
     }
 }
 
