@@ -57,7 +57,8 @@ impl LivePullRequest {
             async move |this, cx| {
                 let reply = id.clone();
                 let deleting = this.update(cx, |this, cx| {
-                    // The review may have been sent since, and then the reply isn't deleted.
+                    // The reply isn't deleted if the person pressed Undo since, or if the review
+                    // was sent.
                     let still = this.deletions.iter().any(|it| it.id == id);
                     let delete = "Couldn't delete your reply";
                     still.then(|| this.call(delete, move |it| it.delete_comment(&reply), cx))

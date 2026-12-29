@@ -61,14 +61,15 @@ pub struct DraftReply {
     /// Set when GitHub didn't answer, until reading the thread shows whether the reply arrived.
     unanswered: Option<Attempt>,
     pub(super) changes: Option<Change>,
-    /// The reply that this one changes, while the thread shows this one in its place.
+    /// While this draft is being sent, the thread shows the draft's text in place of the reply that
+    /// the draft changes. That reply is kept here.
     covers: Option<ReviewComment>,
 }
 
 /// A reply in the person's unsent review that a [`DraftReply`] changes.
 pub(super) struct Change {
     id: ForgeId,
-    /// What GitHub has without the draft. Empty when the reply was deleted.
+    /// What the reply says on GitHub. Empty if the reply was deleted there.
     pub(super) text: String,
 }
 
@@ -109,7 +110,7 @@ impl DraftReply {
         }
     }
 
-    /// The reply in the person's review that this one changes.
+    /// The reply in the person's review that this draft changes.
     pub fn changes(&self) -> Option<&ForgeId> {
         self.changes.as_ref().map(|change| &change.id)
     }
@@ -305,7 +306,8 @@ impl LivePullRequest {
             })?;
             if has_arrived {
                 // The reply arrived. It's only still here if its text was changed after it was sent.
-                // A reply that waits in the review can be changed again.
+                // A draft that changes a reply in the review then sends its new text as another
+                // change.
                 let left = this.read_with(cx, |this, _| {
                     (this.reply_to(thread)).map(|reply| reply.changes.is_some())
                 })?;

@@ -246,7 +246,7 @@ impl ReadingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A reply that's being written makes way, and is offered back in turn.
+        // If the box already has a reply, that reply goes to a toast with its own Undo.
         self.cancel_reply(id, window, cx);
         if let Some(reader) = &self.reader {
             (reader.forge).update(cx, |forge, cx| forge.put_reply_back(reply, cx));
