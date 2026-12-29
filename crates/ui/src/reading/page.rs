@@ -64,7 +64,15 @@ impl ReadingView {
                 let header = (reached >= self.geometry.top(0)).then(|| {
                     let over = self.geometry.row_at(reached);
                     let header = self.file_title(self.lines.rows[over].file, true, window, cx);
-                    div().absolute().top_0().left_0().right_0().child(header)
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        // The line under the header gets no clicks, but the wheel still scrolls
+                        // the page.
+                        .block_mouse_except_scroll()
+                        .child(header)
                 });
                 (rows, header)
             }

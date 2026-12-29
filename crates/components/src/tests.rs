@@ -86,3 +86,27 @@ fn a_control_takes_its_click_from_the_row_around_it(cx: &mut TestAppContext) {
         assert_eq!(row_clicks.get(), 0, "{name}'s click reached the row");
     }
 }
+
+#[gpui::test]
+fn a_notice_keeps_its_clicks_from_what_it_is_over(cx: &mut TestAppContext) {
+    cx.update(theme::init);
+    let notices: [(&str, Control); 2] = [
+        ("Toast", |_| {
+            Toast::new("notice", Tone::Error, "Fetch failed").into_any_element()
+        }),
+        ("NoticeList", |_| {
+            let row = NoticeRow::new("notice", Tone::Error, "Fetch failed");
+            NoticeList::new([row]).into_any_element()
+        }),
+    ];
+    for (name, control) in notices {
+        let row_clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view(|_, _| Row {
+            control,
+            control_clicks: Rc::default(),
+            row_clicks: row_clicks.clone(),
+        });
+        cx.simulate_click(point(px(20.), px(20.)), Modifiers::none());
+        assert_eq!(row_clicks.get(), 0, "a click on {name} went through it");
+    }
+}

@@ -198,6 +198,7 @@ impl RenderOnce for NoticeList {
                 )
         });
         div()
+            .block_mouse_except_scroll()
             .flex()
             .flex_col()
             .w(WIDTH)

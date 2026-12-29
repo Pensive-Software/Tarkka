@@ -724,6 +724,63 @@ fn a_drag_over_numbers_comments_unless_shift_is_held(cx: &mut TestAppContext) {
     assert_eq!(written(&view, cx).map(|(_, lines)| lines), Some(lines));
 }
 
+/// Scrolls until a line of code is under the number column of the title at the top, and returns
+/// where on the title that is.
+fn title_over_a_line(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Point<Pixels> {
+    press(cx, "pagedown");
+    let in_title = point(px(20.), px(8.));
+    view.read_with(cx, |view, _| {
+        let row = view.geometry.row_at(view.scroll_top() + in_title.y);
+        assert!(view.lines.rows[row].line().is_some(), "no line is under it");
+        view.bounds.get().unwrap().origin + in_title
+    })
+}
+
+#[gpui::test]
+fn the_title_at_the_top_keeps_clicks_from_the_line_under_it(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let title = title_over_a_line(&view, cx);
+    let before = picked(&view, cx);
+    click(cx, title);
+    settle(cx);
+    assert_eq!(written(&view, cx), None);
+    click(cx, title + point(px(500.), px(0.)));
+    settle(cx);
+    assert_eq!(picked(&view, cx), before);
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_the_page_with_the_pointer_on_the_title_at_the_top(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let title = title_over_a_line(&view, cx);
+    let before = scrolled(&view, cx);
+    cx.simulate_event(gpui::ScrollEvent {
+        position: title,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        ..Default::default()
+    });
+    settle(cx);
+    assert_eq!(scrolled(&view, cx), before + px(10.));
+}
+
+#[gpui::test]
+fn a_drag_let_go_over_the_title_at_the_top_comments_on_its_lines(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let title = title_over_a_line(&view, cx);
+    let (file, line) = view.read_with(cx, |view, _| {
+        let row = view.geometry.row_at(view.scroll_top() + px(200.));
+        let mut rows = view.lines.rows[row..].iter();
+        rows.find_map(|row| Some((row.file, row.line()?))).unwrap()
+    });
+    let from = number(file, line, &view, cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(title, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_up(title, MouseButton::Left, Modifiers::default());
+    settle(cx);
+    let lines = written(&view, cx).map(|(_, lines)| lines);
+    assert_eq!(lines, Some((line, line)));
+}
+
 #[gpui::test]
 fn a_shift_click_gives_a_draft_more_lines(cx: &mut TestAppContext) {
     let (view, cx) = page(1400., cx);

@@ -157,6 +157,7 @@ impl RenderOnce for Toast {
         div()
             .id(self.id)
             .debug_selector(|| "toast".into())
+            .block_mouse_except_scroll()
             .relative()
             .flex()
             .gap_2p5()
