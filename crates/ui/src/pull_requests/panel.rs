@@ -111,9 +111,7 @@ impl Render for FiltersPanel {
             false => list.total(),
         };
         let wanted = finder.pulls(cx).map_or(0, |pulls| pulls.wanted().count());
-        let suggested: Vec<_> = (finder.suggestions(cx))
-            .map(|entry| self.entry(entry, cx))
-            .collect();
+        let suggested = (finder.entries(Kind::Suggested)).map(|entry| self.entry(entry, cx));
         div()
             .id("pull-requests-panel")
             .flex()
@@ -128,18 +126,15 @@ impl Render for FiltersPanel {
             .child(section().child(self.row(Place::ForYou, (wanted > 0).then_some(wanted), cx)))
             .child(
                 section()
-                    .when(suggested.is_empty(), |section| section.border_b(dp(0.)))
                     .child(heading("Your filters"))
                     .children(own)
                     .child(self.new_filter(cx)),
             )
-            .when(!suggested.is_empty(), |panel| {
-                panel.child(
-                    section()
-                        .border_b(dp(0.))
-                        .child(heading("Suggested"))
-                        .children(suggested),
-                )
-            })
+            .child(
+                section()
+                    .border_b(dp(0.))
+                    .child(heading("Suggested"))
+                    .children(suggested),
+            )
     }
 }

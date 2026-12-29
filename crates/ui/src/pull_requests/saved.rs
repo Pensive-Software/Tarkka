@@ -20,9 +20,6 @@ pub(crate) fn declare_settings(cx: &mut App) {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SavedFilters {
-    /// The names of the ones the person hid or made their own.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hidden_suggestions: Vec<SharedString>,
     /// In the panel's order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub filters: Vec<SavedFilter>,

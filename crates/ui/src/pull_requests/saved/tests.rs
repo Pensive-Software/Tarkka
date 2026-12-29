@@ -28,7 +28,6 @@ fn filters_read_back_from_the_file_as_they_were(cx: &mut TestAppContext) {
     narrow.text = "Berths: ".into();
     let huge = Filter::of([Value::Size(Size::between(Some(1000), None))]);
     let saved = SavedFilters {
-        hidden_suggestions: vec!["Quick reviews".into()],
         filters: vec![
             SavedFilter::new("Mine".into(), Some(IconName::Rocket), AMBER, &narrow),
             SavedFilter::new("Huge".into(), None, GRAY, &huge),

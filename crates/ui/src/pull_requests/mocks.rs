@@ -47,7 +47,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "one_open", |window, cx| {
             busy(
                 |page, window, cx| {
-                    show_own(page, cx);
+                    show_first(page, Kind::Own, cx);
                     set_forge(cx);
                     page.open(906, window, cx);
                 },
@@ -58,7 +58,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "own_filter_changed", |window, cx| {
             busy(
                 |page, _, cx| {
-                    show_own(page, cx);
+                    show_first(page, Kind::Own, cx);
                     set(page, Value::State(State::Ready), cx);
                 },
                 window,
@@ -81,7 +81,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("pull_requests", "picking_an_icon", |window, cx| {
             busy(
                 |page, window, cx| {
-                    show_own(page, cx);
+                    show_first(page, Kind::Own, cx);
                     page.open_popover(Menu::Icon, window, cx);
                 },
                 window,
@@ -97,10 +97,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("pull_requests", "suggested_filter", |window, cx| {
             busy(
+                |page, _, cx| show_first(page, Kind::Suggested, cx),
+                window,
+                cx,
+            )
+        }),
+        mock_window::mock("pull_requests", "suggested_filter_changed", |window, cx| {
+            busy(
                 |page, _, cx| {
-                    let quick = page.finder.read(cx).entries(Kind::Suggested);
-                    let place = Place::Filter(quick.map(|entry| entry.id).next().unwrap());
-                    go(page, place, cx);
+                    show_first(page, Kind::Suggested, cx);
+                    set(page, Value::Folder("berths".into()), cx);
                 },
                 window,
                 cx,
@@ -165,7 +171,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             loading(|_, _, _| {}, window, cx)
         }),
         mock_window::mock("pull_requests", "loading_a_filter", |window, cx| {
-            loading(|page, _, cx| show_own(page, cx), window, cx)
+            loading(|page, _, cx| show_first(page, Kind::Own, cx), window, cx)
         }),
         mock_window::mock("pull_requests", "nothing_matches_yet", |window, cx| {
             loading(
@@ -359,12 +365,9 @@ fn set(page: &mut Page, value: Value, cx: &mut Context<Page>) {
     page.narrow(|filter| filter.set(value), cx);
 }
 
-/// Shows the first of the two filters [`busy`] starts with.
-fn show_own(page: &mut Page, cx: &mut Context<Page>) {
-    let mut own = page.finder.read(cx).entries(Kind::Own);
-    let place = Place::Filter(own.next().expect("busy keeps two").id);
-    drop(own);
-    go(page, place, cx);
+fn show_first(page: &mut Page, kind: Kind, cx: &mut Context<Page>) {
+    let first = page.finder.read(cx).entries(kind).next().map(|it| it.id);
+    go(page, Place::Filter(first.expect("there is one")), cx);
 }
 
 fn hover(page: &mut Page, spot: fn(RowId) -> Spot, number: usize) {

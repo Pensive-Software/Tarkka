@@ -1,7 +1,7 @@
 use gpui::{AppContext, Entity, TestAppContext};
 use model::fixtures::{
     TARKKA, just_read,
-    pull_requests::{branch_files, busy, small},
+    pull_requests::{branch_files, busy},
 };
 
 use super::*;
@@ -32,6 +32,24 @@ fn saving_all_open_makes_a_filter_and_leaves_it_whole(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn saving_a_changed_suggestion_makes_a_filter_and_leaves_it_as_it_was(cx: &mut TestAppContext) {
+    finder(cx).update(cx, |finder, cx| {
+        let suggested = Place::Filter(finder.entries(Kind::Suggested).next().unwrap().id);
+        finder.show(suggested, cx);
+        let before = finder.filter().unwrap().clone();
+        finder.change(|filter| filter.set(Value::Folder("berths".into())), cx);
+        let changed = finder.filter().unwrap().clone();
+        finder.save(cx);
+        let entry = finder.entry().unwrap();
+        assert_eq!((entry.kind, entry.saved()), (Kind::Own, &changed));
+        finder.show(suggested, cx);
+        let entry = finder.entry().unwrap();
+        assert_eq!((entry.kind, entry.saved()), (Kind::Suggested, &before));
+        assert!(!entry.changed());
+    });
+}
+
+#[gpui::test]
 fn a_filter_keeps_its_changes_until_they_are_undone(cx: &mut TestAppContext) {
     finder(cx).update(cx, |finder, cx| {
         finder.change(|filter| filter.set(Value::State(State::Draft)), cx);
@@ -43,17 +61,6 @@ fn a_filter_keeps_its_changes_until_they_are_undone(cx: &mut TestAppContext) {
         assert!(finder.entry().unwrap().changed());
         finder.undo(cx);
         assert!(!finder.entry().unwrap().changed());
-    });
-}
-
-#[gpui::test]
-fn keeping_a_suggestion_makes_it_yours(cx: &mut TestAppContext) {
-    finder(cx).update(cx, |finder, cx| {
-        let quick = finder.entries(Kind::Suggested).next().unwrap().id;
-        finder.show(Place::Filter(quick), cx);
-        finder.save(cx);
-        assert_eq!(names(finder, Kind::Own), ["Quick reviews"]);
-        assert!(!names(finder, Kind::Suggested).contains(&"Quick reviews".into()));
     });
 }
 
@@ -76,15 +83,6 @@ fn a_picked_icon_stays_while_the_filter_changes(cx: &mut TestAppContext) {
         finder.set_icon(IconName::Rocket, cx);
         finder.change(|filter| filter.clear(By::Author), cx);
         assert_eq!(finder.entry().unwrap().look().icon, IconName::Rocket);
-    });
-}
-
-#[gpui::test]
-fn a_short_list_gets_no_suggestions(cx: &mut TestAppContext) {
-    let list = cx.update(|cx| just_read(small(), cx));
-    let finder = cx.new(|cx| Finder::new(list, None, cx));
-    finder.read_with(cx, |finder, cx| {
-        assert_eq!(finder.suggestions(cx).count(), 0)
     });
 }
 
@@ -201,21 +199,15 @@ fn a_name_is_saved_when_typing_stops_or_its_window_closes(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn a_suggestion_hidden_or_kept_stays_that_way(cx: &mut TestAppContext) {
+fn suggestions_an_older_version_hid_come_back(cx: &mut TestAppContext) {
     let one = saving(cx);
-    one.update(cx, |finder, cx| {
-        let suggested: Vec<_> = (finder.entries(Kind::Suggested))
-            .map(|entry| entry.id)
-            .collect();
-        finder.show(Place::Filter(suggested[0]), cx);
-        finder.save(cx);
-        finder.show(Place::Filter(suggested[1]), cx);
-        finder.remove(cx);
-    });
-    let other = saving(cx);
-    assert_eq!(own(&other, cx), ["Quick reviews"]);
-    let suggested = other.read_with(cx, |finder, _| names(finder, Kind::Suggested));
-    assert_eq!(suggested, ["New since review"]);
+    let source = "[pull_requests]\nhidden_suggestions = [\"Quick reviews\", \"New since review\"]\n\n[[pull_requests.filters]]\nname = \"Quick reviews\"\nmax_lines = 50\n";
+    let problems = cx.update(|cx| Settings::load_project(TARKKA, source, cx));
+    assert!(problems.is_empty(), "{problems:?}");
+    cx.run_until_parked();
+    assert_eq!(own(&one, cx), ["Quick reviews"]);
+    let suggested = one.read_with(cx, |finder, _| finder.entries(Kind::Suggested).count());
+    assert_eq!(suggested, 3);
 }
 
 #[gpui::test]

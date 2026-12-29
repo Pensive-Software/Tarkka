@@ -265,11 +265,14 @@ impl Page {
             None if set => vec![save("Save as filter")],
             None => Vec::new(),
             Some(entry) => match entry.kind {
-                Kind::Suggested => vec![act("Hide", Finder::remove), save("Keep this filter")],
+                Kind::Own | Kind::Suggested if !entry.changed() => Vec::new(),
+                Kind::Own => vec![act("Undo", Finder::undo), save("Save")],
+                Kind::Suggested if set => {
+                    vec![act("Undo", Finder::undo), save("Save as filter")]
+                }
+                Kind::Suggested => vec![act("Undo", Finder::undo)],
                 Kind::New if set => vec![act("Cancel", Finder::remove), save("Save")],
                 Kind::New => vec![act("Cancel", Finder::remove)],
-                Kind::Own if entry.changed() => vec![act("Undo", Finder::undo), save("Save")],
-                Kind::Own => Vec::new(),
             },
         }
     }

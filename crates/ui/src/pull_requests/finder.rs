@@ -17,8 +17,6 @@ use super::{
     saved::{SavedFilter, SavedFilters},
 };
 
-/// Fewer than this fit on a screen, where suggesting filters is no help.
-const WORTH_SUGGESTING: usize = 10;
 /// How long after the last key a name is saved.
 const NAME_SETTLES: Duration = Duration::from_millis(400);
 
@@ -90,8 +88,6 @@ pub struct Finder {
     project: Option<ProjectId>,
     /// As last saved or read.
     saved: SavedFilters,
-    /// The names of the suggestions hidden or made the person's own.
-    hidden: Vec<SharedString>,
     /// Saves a name that's being typed.
     naming: Option<Task<()>>,
     _saving: [Subscription; 2],
@@ -114,7 +110,6 @@ impl Finder {
             next: 0,
             project,
             saved: SavedFilters::default(),
-            hidden: Vec::new(),
             naming: None,
             _saving: [
                 cx.observe_global::<Settings>(Self::follow_saved),
@@ -157,10 +152,8 @@ impl Finder {
             return;
         }
         let entries = mem::take(&mut self.entries).into_iter();
-        let (mut own, mut others): (Vec<_>, Vec<_>) =
+        let (mut own, others): (Vec<_>, Vec<_>) =
             entries.partition(|entry| entry.kind == Kind::Own);
-        self.hidden = saved.hidden_suggestions.clone();
-        others.retain(|entry| entry.kind != Kind::Suggested || !self.hidden.contains(&entry.name));
         self.entries = others;
         for kept in &saved.filters {
             let gone = |entry: &Entry| saved.filters.iter().all(|kept| kept.name != entry.name);
@@ -198,7 +191,6 @@ impl Finder {
             SavedFilter::new(entry.name.clone(), entry.icon, entry.color, &entry.saved)
         });
         let saved = SavedFilters {
-            hidden_suggestions: self.hidden.clone(),
             filters: filters.collect(),
         };
         if saved.save(project, cx) {
@@ -293,13 +285,6 @@ impl Finder {
         (self.entries.iter()).filter(move |entry| entry.kind == kind)
     }
 
-    /// None when there are few pull requests.
-    pub fn suggestions(&self, cx: &App) -> impl Iterator<Item = &Entry> {
-        let list = self.list.read(cx);
-        let few = list.pulls().is_some() && list.total() < WORTH_SUGGESTING;
-        self.entries(Kind::Suggested).filter(move |_| !few)
-    }
-
     /// `None` while All open or For you shows.
     pub fn entry(&self) -> Option<&Entry> {
         let Place::Filter(id) = self.place else {
@@ -385,20 +370,24 @@ impl Finder {
         self.show(Place::Filter(id), cx);
     }
 
-    /// Saves the changes to the filter that shows. From All open that makes a new filter, which
-    /// leaves All open whole again.
+    /// Saves the changes to the filter that shows. Changes to All open or a suggested filter are
+    /// saved as a new filter, and the one they were made to goes back to how it was.
     pub fn save(&mut self, cx: &mut Context<Self>) {
-        if self.place == Place::All {
-            let filter = std::mem::take(&mut self.all);
+        let for_new = match self.entry_mut() {
+            Some(entry) if entry.kind == Kind::Suggested => {
+                Some(mem::replace(&mut entry.shown, entry.saved.clone()))
+            }
+            Some(entry) => {
+                entry.saved = entry.shown.clone();
+                entry.name = entry.title();
+                entry.kind = Kind::Own;
+                None
+            }
+            None => Some(mem::take(&mut self.all)),
+        };
+        if let Some(filter) = for_new {
             let id = self.add(Kind::Own, filter.name(), self.next_color(), filter);
             self.place = Place::Filter(id);
-        } else if let Some(entry) = self.entry_mut() {
-            entry.saved = entry.shown.clone();
-            entry.name = entry.title();
-            let suggested = entry.kind == Kind::Suggested;
-            let name = entry.name.clone();
-            entry.kind = Kind::Own;
-            self.hidden.extend(suggested.then_some(name));
         }
         self.save_own(cx);
         cx.notify();
@@ -414,11 +403,6 @@ impl Finder {
     /// Shows All open in its place.
     pub fn remove(&mut self, cx: &mut Context<Self>) {
         let place = self.place;
-        let suggested = self
-            .entry()
-            .filter(|entry| entry.kind == Kind::Suggested)
-            .map(|entry| entry.name.clone());
-        self.hidden.extend(suggested);
         self.entries
             .retain(|entry| place != Place::Filter(entry.id));
         self.save_own(cx);
