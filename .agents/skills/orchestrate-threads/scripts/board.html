@@ -107,7 +107,6 @@
 
   const escaped = (text) => new Option(text).innerHTML.replaceAll('"', "&quot;");
   const link = (text, url) => `<a href="${escaped(url)}" target="_blank">${escaped(text)}</a>`;
-  // An app link opens T3 Code itself, so it can't have a tab of its own.
   const opens = (text, it) => `<a href="${escaped(it.thread)}">${escaped(text)}</a>`;
 
   let menus = 0;
@@ -179,9 +178,11 @@
 
   let board;
   let drawn;
+  let loaded;
   async function refresh() {
     try {
-      const { unsorted, hooked, ...lists } = await (await fetch("board.json")).json();
+      const { unsorted, hooked, page, ...lists } = await (await fetch("board.json")).json();
+      if (page !== (loaded ??= page)) return location.reload();
       const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
       sync.className = behind || !hooked ? "behind" : "";
@@ -202,10 +203,19 @@
       sync.textContent = "Stopped updating";
     }
   }
-  main.addEventListener("click", async ({ target }) => {
-    if (target.dataset.seen === undefined) return;
-    await fetch("seen", { method: "POST", headers: { "X-Board": "1" }, body: target.dataset.seen });
-    refresh();
+  const send = (to, body) => fetch(to, { method: "POST", headers: { "X-Board": "1" }, body });
+  main.addEventListener("click", async (event) => {
+    const { seen } = event.target.dataset;
+    if (seen !== undefined) {
+      await send("seen", seen);
+      return refresh();
+    }
+    const thread = event.target.closest('a[href^="t3code:"]')?.getAttribute("href");
+    if (!thread) return;
+    event.preventDefault();
+    // If the server can't open it, the browser can, once the user allows it.
+    const opened = await send("open", JSON.stringify(thread)).catch(() => null);
+    if (!opened?.ok) location.href = thread;
   });
   addEventListener("resize", () => board && fit(board));
   document.fonts.ready.then(refresh);
