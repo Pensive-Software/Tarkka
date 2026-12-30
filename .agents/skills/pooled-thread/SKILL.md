@@ -1,6 +1,7 @@
 ---
 name: pooled-thread
-description: Start a new thread or agent for Tarkka work in a pooled worktree, which keeps its build from earlier tasks, or queue it until one is free. Use whenever you start a new thread, chat or agent for Tarkka in its own worktree, in place of a fresh worktree. Also use to start queued tasks.
+description: Start a new thread or agent for Tarkka work in a pooled worktree, which keeps its build from earlier tasks, or queue it until one is free. Also starts queued tasks.
+disable-model-invocation: true
 ---
 
 # Pooled thread
@@ -20,6 +21,10 @@ The steps say what to do, not which tool does it. Use whatever your environment 
 1. Start a thread with the task's title and brief, working in the slot's path on its branch. It works in the slot as it is, never in a worktree of its own. If the launch fails, run `script/worktree release <path>`.
 2. Run `script/worktree own <path> <id>` with an id that names the new thread, so a later check can tell when it's gone.
 
+End the brief with how to give the slot back, because nothing else tells the thread that it's in one:
+
+> This checkout is a slot in a pool of worktrees. When the user says the work is done, run `script/worktree release`. It keeps the branch, so delete the branch after that if its pull request has merged. Then start any queued tasks, as `.agents/skills/pooled-thread/SKILL.md` says.
+
 If your environment can't start a thread in a folder, give the user the slot's path, its branch and the brief, so they can start one there.
 
 ## Freeing slots
@@ -29,7 +34,7 @@ Run `script/worktree list`. A claimed slot is done when its branch's pull reques
 ## Queueing a task
 
 1. Pipe the task to `script/worktree queue <branch> [<base>]`: the thread title on the first line, then the brief.
-2. Schedule a check titled "Start queued Tarkka tasks" to run once, about 15 minutes from now, with the prompt "Start queued tasks with the pooled-thread skill." Keep to one check: skip this step if one is already coming, and reuse a finished one over adding another. If your environment can't schedule, ask the user to have queued tasks started once a slot frees up.
+2. Schedule a check titled "Start queued Tarkka tasks" to run once, about 15 minutes from now, with the prompt "Start queued Tarkka tasks, as `.agents/skills/pooled-thread/SKILL.md` says." It gives the path because an agent can't start this skill by name. Keep to one check: skip this step if one is already coming, and reuse a finished one over adding another. If your environment can't schedule, ask the user to have queued tasks started once a slot frees up.
 3. Tell the user the task is queued and its place in line.
 
 ## Starting queued tasks

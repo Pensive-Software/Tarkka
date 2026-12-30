@@ -41,11 +41,6 @@ If it fits none of them, leave it out. A new feature is no reason to edit a doc,
 
 If a task asks for a new script or tool, first say what could already do the job, such as a mock or `FakeGit`, and why it isn't enough.
 
-## Worktrees
-
-- To start a new thread for a task in its own worktree, use the `pooled-thread` skill. It reuses a worktree with a warm build.
-- If your checkout is a slot in that pool (`script/worktree list` shows it), run `script/worktree release` when the user says the work is done. It keeps the branch, so delete the branch after releasing if its pull request has merged. Then start any queued tasks with the `pooled-thread` skill.
-
 ## Skills
 
 Repo skills live in `.agents/skills/`, and each one is linked from `.claude/skills/`. When adding a skill, turn off automatic invocation for both harnesses unless asked for one that runs on its own: `disable-model-invocation: true` in the frontmatter, and `policy.allow_implicit_invocation: false` in `agents/openai.yaml`.

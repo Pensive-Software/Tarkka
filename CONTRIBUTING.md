@@ -78,7 +78,7 @@ On Linux it also packs a `.deb` and a `.rpm`, which Velopack doesn't update. In 
 
 The Installers workflow does the same on GitHub for Windows, Linux, Apple silicon and Intel Macs, and keeps the results with its run. It runs on master after a merge that changes the version or how installers are made, so release from that run. To try a change to how installers are made before merging it, run the workflow on your branch from the Actions tab.
 
-An installed Tarkka looks for updates on `https://updates.pensivecode.com`, which doesn't exist yet, and only takes a release list signed with one of the YubiKeys in `crates/update/release_keys.pub`. To try an update with a server and a key of your own:
+An installed Tarkka looks for updates on `https://updates.pensivecode.com`, and only takes a release list signed with one of the YubiKeys in `crates/update/release_keys.pub`. To try an update with a server and a key of your own:
 
 1. Make a key with `ssh-keygen -t ed25519 -f trial-key`.
 2. Pack two versions with `TARKKA_UPDATE_SERVER` set to a local address, such as `http://127.0.0.1:8000`, and `TARKKA_UPDATE_KEYS` set to what's in `trial-key.pub`. Install the older one.
@@ -93,16 +93,11 @@ A new Git worktree builds Tarkka from scratch, which takes several minutes and a
 
 It never hands out or frees a worktree with uncommitted files. Each one is locked, so a tool that cleans up after a task can't delete it. To remove one yourself, run `git worktree unlock <path>`, then `git worktree remove <path>`.
 
+Two agent skills use the pool. `pooled-thread` starts a task in it, and `orchestrate-threads` runs a list of tickets that way. Agents don't start either one by themselves, so you can ignore both if you work differently.
+
 ### Settings for your machine
 
-`.cargo/local.toml` holds Cargo settings for one machine. Git ignores it, and every worktree in the pool links to the one in your main checkout. Only use it for how fast Tarkka builds, not what it builds, so your builds match CI:
-
-```toml
-[build]
-rustc-wrapper = "sccache"  # compiles each dependency once for every worktree
-```
-
-[sccache](https://github.com/mozilla/sccache) needs `cargo install sccache --locked` first. Keep incremental compilation on: it rebuilds Tarkka's own crates, which sccache can't cache.
+`.cargo/local.toml` holds Cargo settings for one machine. Git ignores it, and every worktree in the pool links to the one in your main checkout. Only use it for how fast Tarkka builds, not what it builds, so your builds match CI.
 
 Old builds pile up in `target/`. [cargo-sweep](https://github.com/holmgr/cargo-sweep) deletes the ones you haven't used for a while, such as `cargo sweep --recursive --time 7 ../Tarkka-pool`.
 

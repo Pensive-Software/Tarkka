@@ -21,7 +21,7 @@ List the files each ticket will likely touch. Tickets that share files go in one
 
 ## Starting threads
 
-Start every thread with the `pooled-thread` skill, on Opus 5.6 at high effort. Name the model in the launch, because a thread that isn't given one inherits yours.
+Start every thread as `.agents/skills/pooled-thread/SKILL.md` says, on Opus 5.6 at high effort. Read that file, because you can't start the skill by name. Name the model in the launch, because a thread that isn't given one inherits yours.
 
 Each brief has:
 
