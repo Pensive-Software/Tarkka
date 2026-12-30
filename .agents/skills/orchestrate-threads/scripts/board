@@ -221,9 +221,9 @@ def recheck():
             order = orders.get(it["number"])
             if order and all(prs.get(number) for number in order):
                 it["prs"] = [status(prs[number], reviewed.get(number)) for number in order]
-            # Merging one merges those under it, so it's only as ready as they are.
+            # Merging one merges those under it, so it's only as ready as they are. A closed one blocks it.
             under_ready = True
-            for pr in (pr for pr in it["prs"] if pr["open"]):
+            for pr in (pr for pr in it["prs"] if pr["problem"] != "merged"):
                 pr["ready"] = under_ready = under_ready and pr["ready"] and pr["number"] in reviewed
     return board
 
@@ -244,10 +244,10 @@ def not_ready(board, entry):
 
 
 def under(board, number):
-    """The PRs that would merge with this one and aren't ready."""
+    """The PRs that have to merge with this one and aren't ready."""
     stack = next((it["prs"] for it in board["stacks"] if find(it["prs"], number=number)), [])
     below = takewhile(lambda pr: pr["number"] != number, stack)
-    return [f"#{pr['number']}" for pr in below if pr["open"] and not pr["ready"]]
+    return [f"#{pr['number']}" for pr in below if pr["problem"] != "merged" and not pr["ready"]]
 
 
 def refuse_without_goal(number):
@@ -285,8 +285,11 @@ def ready(args):
     now = status(pr, args.reviewed)
     if not now["ready"]:
         sys.exit(f"#{args.number} isn't ready: {why_not(now)}.")
-    if waits := under(recheck(), args.number):
-        sys.exit(f"Merging #{args.number} would merge {', '.join(waits)} too. List what's under it first.")
+    board = recheck()
+    if not board["reached"]:
+        sys.exit("gh couldn't read every PR on the board, so what's under it isn't known.")
+    if waits := under(board, args.number):
+        sys.exit(f"#{args.number} can't merge without {', '.join(waits)}. List what's under it first.")
     with editing() as board:
         entry = {"name": str(args.number), "thread": args.thread, "reviewed": args.reviewed, "pr": now}
         put(board["ready"], entry, "name")

@@ -140,7 +140,8 @@
   const working = (it) => `<div class="row">${words(escaped(it.doing), it.url ?? it.thread, more(it))}${opensThread(it)}</div>`;
 
   function stack(it, folded) {
-    const prs = it.prs.filter((pr) => pr.open).reverse();
+    const top = it.prs.findLastIndex((pr) => pr.open);
+    const prs = it.prs.slice(0, top + 1).filter((pr) => pr.problem !== "merged").reverse();
     const ready = prs.filter((pr) => pr.ready);
     const broken = prs.find((pr) => pr.problem);
     const short = `<span class="status">${broken ? problem(broken) : `${ready.length} ready`}</span>`;
@@ -198,7 +199,7 @@
   let loaded;
   async function refresh() {
     try {
-      const { unsorted, hooked, reached, page, ...lists } = await (await fetch("board.json")).json();
+      const { unsorted, hooked, reached, rechecked, page, ...lists } = await (await fetch("board.json")).json();
       if (page !== (loaded ??= page)) return location.reload();
       const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
