@@ -319,7 +319,7 @@ impl ReadingView {
             .items_center()
             .gap_2()
             // Pressing it doesn't pick the line under it.
-            .occlude()
+            .block_mouse_except_scroll()
             .font_family(theme.fonts.ui.clone())
             .typeset(cx.density().small)
             .text_color(theme.colors.text_muted)

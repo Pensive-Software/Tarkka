@@ -393,7 +393,7 @@ impl ReadingView {
                     .right_0()
                     .px_2()
                     .bg(cx.theme().colors.surface_panel)
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .child(self.list_row(&rows[row], reading, cx))
             });
         self.list(rows.len(), shown, drawn, [fill, guide], cx)

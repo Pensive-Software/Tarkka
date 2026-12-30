@@ -154,12 +154,18 @@ impl SmoothScroll {
     }
 
     /// Scrolls `element`'s children through this, gliding each wheel notch. The element is
-    /// hidden rather than scrolled, so the wheel is this one's alone.
+    /// hidden rather than scrolled, so the wheel is this one's alone. While everything in it shows,
+    /// the wheel scrolls what the element is in.
     pub fn scrolls<V: 'static>(&self, element: Stateful<Div>, cx: &Context<V>) -> Stateful<Div> {
+        let (scroll, wheel) = (self.clone(), self.wheel_listener(cx));
         element
             .overflow_hidden()
             .track_scroll(self.handle())
-            .on_scroll(self.wheel_listener(cx))
+            .on_scroll(move |event, window, cx| {
+                if scroll.takes(event, window) {
+                    wheel(event, window, cx);
+                }
+            })
     }
 
     /// Moves the page just far enough to show all of its child at `index`, as it was last drawn.

@@ -97,7 +97,7 @@ impl RenderOnce for ReplyBox {
             .typeset(cx.density().body)
             .whitespace_nowrap()
             // Clicking a thread closes it. Clicking in the box shouldn't.
-            .occlude()
+            .block_mouse_except_scroll()
             .child(text_area(self.input, self.focused, cx))
             .child(ButtonRow::new(self.width, [], buttons).when_some(note, ButtonRow::note))
     }

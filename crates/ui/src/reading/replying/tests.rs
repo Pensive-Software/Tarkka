@@ -7,9 +7,9 @@ use crate::{
     reading::{
         commented_place,
         saving::{Saving, tests::Shown},
-        tests::settle,
+        tests::{scrolled, settle, wheel},
     },
-    test_support::secondary,
+    test_support::{px, secondary},
 };
 
 pub const REPLY: &str = "Then it's covered.";
@@ -302,4 +302,16 @@ fn someone_who_may_not_reply_isn_t_offered_to(cx: &mut TestAppContext) {
     let id = page.open_thread();
     page.point_at(id);
     assert!(page.cx.debug_bounds("button:Reply").is_none());
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_the_page_with_the_pointer_on_a_reply_box(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let id = page.open_thread();
+    page.write_reply(id, REPLY);
+    let view = page.view();
+    let before = scrolled(&view, page.cx);
+    let reply_box = page.cx.debug_bounds("reply-box").unwrap();
+    wheel(page.cx, reply_box.center());
+    assert_eq!(scrolled(&view, page.cx), before + px(10.));
 }

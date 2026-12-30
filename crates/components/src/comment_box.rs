@@ -204,7 +204,7 @@ impl RenderOnce for CommentBox {
                     .border_color(colors.control_outline)
                     .bg(colors.surface_app)
                     // A click in it is for writing, not for the lines around it.
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .child(head)
                     .child(
                         text_area(self.input, self.focused, cx)

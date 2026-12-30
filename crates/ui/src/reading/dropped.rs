@@ -252,7 +252,7 @@ impl ReadingView {
                     move |this: &mut Self, hovered, _, cx| this.hold_drop(id, hovered, cx),
                 ));
             // In a row of its own, it gets narrower where there's no room for all of it.
-            div().flex().max_w_full().occlude().child(toast)
+            div().flex().max_w_full().child(toast)
         });
         let corner = div()
             .absolute()

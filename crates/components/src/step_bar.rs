@@ -265,7 +265,7 @@ impl StepBar {
             .typeset(density.body)
             .whitespace_nowrap()
             // The code under it doesn't take its clicks.
-            .occlude()
+            .block_mouse_except_scroll()
             .child(step("back", &self.back, shows == Shows::All, &self.on_back).rounded_l(inner))
             .child(line())
             .child(next)

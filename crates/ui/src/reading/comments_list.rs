@@ -377,3 +377,6 @@ impl ReadingView {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests;

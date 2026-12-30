@@ -17,7 +17,7 @@ type Page<'a> = (Entity<ReadingView>, &'a mut VisualTestContext);
 type Sample = fn(&mut App) -> (Vec<reading::ChangedFile>, Vec<ReviewThread>);
 
 /// The everyday sample as a pull request, with every thread on it, in a window `width` wide.
-fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
+pub(super) fn page(width: f32, cx: &mut TestAppContext) -> Page<'_> {
     page_of(
         |cx| {
             let files = reading::everyday(cx);
@@ -58,6 +58,16 @@ pub(super) fn settle(cx: &mut VisualTestContext) {
 
 fn press(cx: &mut VisualTestContext, keys: &str) {
     cx.simulate_keystrokes(keys);
+    settle(cx);
+}
+
+/// Turns the wheel over `at` until what's there has scrolled 10 pixels down.
+pub(super) fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>) {
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        ..Default::default()
+    });
     settle(cx);
 }
 
@@ -754,13 +764,28 @@ fn the_wheel_scrolls_the_page_with_the_pointer_on_the_title_at_the_top(cx: &mut 
     let (view, cx) = page(1400., cx);
     let title = title_over_a_line(&view, cx);
     let before = scrolled(&view, cx);
-    cx.simulate_event(gpui::ScrollEvent {
-        position: title,
-        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
-        ..Default::default()
-    });
-    settle(cx);
+    wheel(cx, title);
     assert_eq!(scrolled(&view, cx), before + px(10.));
+}
+
+#[gpui::test]
+fn the_wheel_scrolls_the_page_with_the_pointer_on_what_s_over_its_lines(cx: &mut TestAppContext) {
+    let (view, cx) = page(1400., cx);
+    let turn_over = |selector, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        let before = scrolled(&view, cx);
+        wheel(cx, at);
+        assert_eq!(scrolled(&view, cx), before + px(10.), "{selector}");
+    };
+    press(cx, "down");
+    turn_over("button:Comment", cx);
+    draft(cx);
+    settle(cx);
+    turn_over("comment-field", cx);
+    turn_over("button:Cancel", cx);
+    press(cx, "escape");
+    turn_over("toast", cx);
+    turn_over("step-help", cx);
 }
 
 #[gpui::test]
@@ -803,7 +828,7 @@ fn a_shift_click_gives_a_draft_more_lines(cx: &mut TestAppContext) {
     assert_eq!(written(&view, cx), grown);
 }
 
-fn scrolled(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Pixels {
+pub(super) fn scrolled(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> Pixels {
     view.read_with(cx, |view, _| view.scroll_top())
 }
 

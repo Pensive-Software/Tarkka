@@ -112,7 +112,7 @@ impl ReadingView {
                     .top(pushed)
                     .left_0()
                     .right_0()
-                    .occlude()
+                    .block_mouse_except_scroll()
                     .child(self.item(items[row], window, cx))
             });
         div()
