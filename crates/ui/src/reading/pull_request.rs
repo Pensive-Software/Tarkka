@@ -268,18 +268,21 @@ impl ReadingView {
     /// Shows what's new about the pull request, whether this window or another one read it. The files
     /// stay those of the commits on the page, until [`Self::show_commits`].
     pub(super) fn show_newer(&mut self, cx: &mut Context<Self>) {
+        // Until the files are here, there's no code to put the threads in.
         let done = matches!(self.loading, Loading::Done { .. });
         let Some(pull_request) = &self.pull_request else {
             return;
         };
         let newest = pull_request.forge.read(cx).known().full();
         let shown = pull_request.overview.known.full();
-        let Some((newest, shown)) = newest.zip(shown).filter(|_| done) else {
+        let Some((newest, shown)) = newest.zip(shown) else {
             return;
         };
         if !Rc::ptr_eq(newest, shown) {
             self.show_overview(newest.clone(), cx);
-            self.show_threads(cx);
+            if done {
+                self.show_threads(cx);
+            }
         }
     }
 

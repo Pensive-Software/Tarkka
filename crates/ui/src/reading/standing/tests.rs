@@ -1,5 +1,8 @@
 use gpui::{TestAppContext, size};
-use model::{ForgeBackend as _, ForgeProblem, PullRequest, StateChange, fixtures::pull_requests};
+use model::{
+    ForgeBackend as _, ForgeProblem, PullRequest, StateChange,
+    fixtures::{FailingRead, pull_requests},
+};
 
 use crate::{
     reading::{saving::tests::Shown, tests::settle},
@@ -14,6 +17,14 @@ impl Shown<'_> {
     fn pick_action(&mut self, action: &'static str) {
         self.click("more-actions");
         self.click(action);
+    }
+
+    /// Has the page read what someone else did.
+    fn change_elsewhere(&mut self, change: StateChange) {
+        self.forge.change_state(&self.pull.id, change).unwrap();
+        let reading = self.on_forge.update(self.cx, |pull, cx| pull.read(cx));
+        reading.detach();
+        settle(self.cx);
     }
 }
 
@@ -50,18 +61,24 @@ fn closing_asks_first(cx: &mut TestAppContext) {
 fn one_closed_elsewhere_is_no_longer_asked_about(cx: &mut TestAppContext) {
     let mut page = Shown::new(cx);
     page.pick_action("menu-item:Close");
-    let change = |page: &mut Shown, change| {
-        page.forge.change_state(&page.pull.id, change).unwrap();
-        let reading = page.on_forge.update(page.cx, |pull, cx| pull.read(cx));
-        reading.detach();
-        settle(page.cx);
-    };
-    change(&mut page, StateChange::Close);
+    page.change_elsewhere(StateChange::Close);
     assert!(page.has("stands:Closed") && !page.has("confirm-warning"));
-    change(&mut page, StateChange::Reopen);
+    page.change_elsewhere(StateChange::Reopen);
     assert!(page.has("stands:Open") && !page.has("confirm-warning"));
     page.press("r");
     assert!(page.has("review-form"));
+}
+
+#[gpui::test]
+fn a_change_shows_while_the_files_can_t_be_read(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.close();
+    page.git.fail(Some(FailingRead::NoGit));
+    page.open();
+    page.click("button:Convert to draft");
+    assert!(page.has("stands:Draft"));
+    page.change_elsewhere(StateChange::Close);
+    assert!(page.has("stands:Closed"));
 }
 
 #[gpui::test]
