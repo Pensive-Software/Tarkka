@@ -7,9 +7,9 @@ use gpui::{
     Animation, App, ElementId, FontWeight, HighlightStyle, SharedString, StyledText, Window, div,
     ease_out_quint, prelude::*,
 };
-use theme::{ActiveTheme, Dp, HAIRLINE, Typeset, dp};
+use theme::{ActiveTheme, Dp, Typeset, dp};
 
-use crate::{Animate, Callback};
+use crate::{Animate, Callback, guide_line};
 
 /// How long the highlight takes to reach a new page.
 const SLIDE: Duration = Duration::from_millis(150);
@@ -87,15 +87,7 @@ impl RenderOnce for NavList {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let height = density.row_height;
-        let guide = |color| {
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(GUIDE)
-                .w(HAIRLINE)
-                .bg(color)
-        };
+        let guide = |color| guide_line(GUIDE, color);
         let highlight = self.selected.map(|to| {
             let top = move |index: usize| height * index as f32;
             let highlight = div()

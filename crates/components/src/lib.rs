@@ -40,6 +40,7 @@ mod folder_field;
 mod form_panel;
 #[cfg(feature = "mocks")]
 mod gallery;
+mod guide_line;
 mod hanging;
 mod hover;
 mod hover_card;
@@ -150,6 +151,7 @@ pub use fold_row::FoldRow;
 pub use folder_field::FolderField;
 #[cfg(feature = "mocks")]
 pub use gallery::Gallery;
+pub use guide_line::guide_line;
 pub use hover_card::HoverCard;
 pub use icon::{Icon, IconName};
 pub use icon_button::IconButton;

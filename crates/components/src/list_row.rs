@@ -14,7 +14,7 @@ use gpui::{
 use theme::{ActiveTheme, ColorRole, Density, Dp, HAIRLINE, Typeset, dp};
 
 pub use self::highlight::{ListRowHighlight, RowPlace};
-use crate::{Callback, FadeText, Icon, IconName, Tone, callback, hover::hover_state};
+use crate::{Callback, FadeText, Icon, IconName, Tone, callback, guide_line, hover::hover_state};
 
 #[derive(IntoElement)]
 pub struct ListRow {
@@ -317,15 +317,10 @@ impl RenderOnce for ListRow {
                     .self_stretch()
                     .w(level * self.depth as f32)
                     .when(self.guides, |indent| {
-                        indent.children((0..self.depth).map(|nth| {
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left(level * nth as f32 + mark / 2.)
-                                .w(HAIRLINE)
-                                .bg(guide)
-                        }))
+                        indent.children(
+                            (0..self.depth)
+                                .map(|nth| guide_line(level * nth as f32 + mark / 2., guide)),
+                        )
                     }),
             )
             .children(self.disclosure.map(|disclosure| {

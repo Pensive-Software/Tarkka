@@ -1,9 +1,9 @@
 //! How a pull request's checks went, in one line that lists them when it's clicked.
 
-use components::{FadeText, Icon, IconButton, IconName, Spinner, text_tooltip};
+use components::{FadeText, Icon, IconButton, IconName, Spinner, guide_line, text_tooltip};
 use gpui::{AnyElement, App, Context, Div, ElementId, SharedString, div, prelude::*};
 use model::{Check, CheckState, Checks, PullRequest};
-use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     ReadingView,
@@ -120,8 +120,13 @@ impl ReadingView {
             .debug_selector(|| "checks".into())
             .cursor_pointer()
             .whitespace_nowrap()
-            .child(icon("checks-running", state, cx))
-            .child(summary)
+            .child(
+                div()
+                    .debug_selector(|| "checks-mark".into())
+                    .flex_none()
+                    .child(icon("checks-running", state, cx)),
+            )
+            .child(div().debug_selector(|| "checks-text".into()).child(summary))
             .child(arrow(list.open, cx))
             .on_click(self.turns(cx, |list| list.open = !list.open));
         Some(line)
@@ -171,13 +176,8 @@ impl ReadingView {
             return None;
         }
         let mark = cx.density().icon(IconSize::Medium);
-        let guide = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(mark / 2.)
-            .w(HAIRLINE)
-            .bg(cx.theme().colors.border);
+        let guide = guide_line(mark / 2., cx.theme().colors.border)
+            .debug_selector(|| "checks-guide".into());
         let listed = div().debug_selector(|| "listed-checks".into()).relative();
         Some(listed.pl(mark + GAP).child(guide).children(rows))
     }
@@ -235,6 +235,7 @@ impl ReadingView {
             .child(faded(check.name.clone()));
         let row = row()
             .id(("check", at))
+            .debug_selector(|| format!("check:{}", check.name))
             .tooltip(text_tooltip(format!("{}: {how}", check.name).into()))
             .child(icon(("check-running", at), check.state, cx))
             .child(name.text_color(colors.text_strong));

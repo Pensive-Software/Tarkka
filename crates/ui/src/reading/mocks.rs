@@ -630,6 +630,13 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_checks_failed", |window, cx| {
             from_git(FakeGit::default(), fail_checks, |_, _, _| {}, window, cx)
         }),
+        // Its checks and reviewers wouldn't fit on one line.
+        mock_window::fixed(
+            "reading",
+            "pull_request_checks_failed_small",
+            |window, cx| from_git(FakeGit::default(), fail_checks, |_, _, _| {}, window, cx),
+        )
+        .size(360., 640.),
         mock_window::mock("reading", "pull_request_stacked", |window, cx| {
             from_git(
                 FakeGit::default(),

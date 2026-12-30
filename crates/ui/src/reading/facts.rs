@@ -156,6 +156,9 @@ impl ReadingView {
                 .child(div().min_w_0().child(person.faded_name()))
                 .child(person.mark(cx))
         });
+        let listed = self.listed_checks(&overview.checks, full, Place::UnderTitle, cx);
+        // Takes a row of its own, right under the line it belongs to. The people go after it.
+        let listed = listed.map(|listed| listed.w_full().mb(dp(6.)));
         let line = div()
             .flex()
             .flex_wrap()
@@ -163,16 +166,13 @@ impl ReadingView {
             .gap_x(dp(18.))
             .gap_y(dp(2.))
             .children(self.checks_line(&overview.checks, full, cx))
+            .children(listed)
             .children(everyone)
             .children(nobody);
-        let listed = self.listed_checks(&overview.checks, full, Place::UnderTitle, cx);
-        // Apart from the people, who can be on the line right above.
-        let listed = listed.map(|listed| listed.mt(dp(10.)));
         div()
             .debug_selector(|| "facts-under-title".into())
             .child(self.standing_under_title(full, cx))
             .child(line.mt(dp(6.)))
-            .children(listed)
             .child(
                 div()
                     .mt(dp(12.))
