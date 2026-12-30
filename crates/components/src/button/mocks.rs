@@ -69,6 +69,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(2288., 424.),
+        .size(2288., 464.),
     ]
 }

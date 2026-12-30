@@ -28,8 +28,8 @@ impl ReadingView {
         let colors = &cx.theme().colors;
         let density = cx.density();
         let folds = self.folds_list(window);
-        let about = (!self.files.is_empty() || self.waiting() > 0).then(|| {
-            let comments = Button::new("comments", "")
+        let comments = (!self.files.is_empty() || self.waiting() > 0).then(|| {
+            Button::new("comments", "")
                 .style(ButtonStyle::Bare)
                 .icon(IconName::MessageSquare)
                 .icon_color(|colors| colors.text_muted)
@@ -38,10 +38,15 @@ impl ReadingView {
                 .on_click(view_callback(cx, |this: &mut Self, window, cx| {
                     this.close_list_over_page(window, cx);
                     this.toggle_comments(window, cx)
-                }));
-            let about = div().flex().flex_none().gap_2().ml_auto().child(comments);
-            let about = about.children(self.review_button(window, cx));
-            self.arriving(about, "about-arriving")
+                }))
+        });
+        let buttons = [comments, self.review_button(window, cx)];
+        let about = buttons.iter().any(Option::is_some).then(|| {
+            let about = div().flex().flex_none().gap_2().ml_auto();
+            self.arriving(
+                about.children(buttons.into_iter().flatten()),
+                "about-arriving",
+            )
         });
         let back = self.came_from.clone().map(|place| {
             // The key makes room for the button that opens the list.

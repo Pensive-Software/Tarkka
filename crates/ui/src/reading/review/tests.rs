@@ -2,6 +2,7 @@ use components::SENT_FOR;
 use gpui::{TestAppContext, size};
 use model::{
     ForgeId, ForgeProblem, NewReview, PullRequest, Remark, ReviewComment, Verdict, WriteProblem,
+    fixtures::reading,
 };
 
 use crate::{
@@ -94,6 +95,26 @@ fn the_button_that_s_only_an_icon_in_a_narrow_window_opens_the_form(cx: &mut Tes
     settle(page.cx);
     let icon = page.cx.debug_bounds("button:Submit review").unwrap();
     assert!(icon.size.width < wide.size.width / 2.);
+    page.click("button:Submit review");
+    assert!(page.form_is_open());
+}
+
+#[gpui::test]
+fn one_that_changes_no_files_can_be_reviewed_too(cx: &mut TestAppContext) {
+    let mut page = Shown::with(|full| full.threads.clear(), cx);
+    page.close();
+    let undo_it_all = |base: &_, head: &mut _| *head = Clone::clone(base);
+    let pushed = reading::push(
+        &page.git,
+        &page.forge,
+        &page.repository,
+        &page.pull,
+        undo_it_all,
+    );
+    page.pull = pushed;
+    page.open();
+    let files = |page: &Shown| page.view().read_with(page.cx, |view, _| view.files.len());
+    assert_eq!(files(&page), 0);
     page.click("button:Submit review");
     assert!(page.form_is_open());
 }
