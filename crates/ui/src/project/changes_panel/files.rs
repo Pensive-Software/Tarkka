@@ -104,6 +104,7 @@ impl ChangesPanel {
 
     fn file_row(&self, key: FileKey, file: &FileChange, cx: &mut Context<Self>) -> ListRow {
         let uncommitted = key.source == Source::Uncommitted;
+        let staged = uncommitted && file.staging() == Staging::Staged;
         let fill = match uncommitted {
             true => ring_fill(file.staging()),
             false => RingFill::Full,
@@ -125,7 +126,7 @@ impl ChangesPanel {
         let row = ListRow::new(element_id("file", &key), file.name())
             .narrow()
             .leading(ring)
-            .when(fill == RingFill::Checked, ListRow::muted)
+            .when(staged, ListRow::muted)
             .map(|row| match file.is_conflicted() {
                 true => row.trailing(
                     div()
@@ -194,7 +195,7 @@ pub(super) fn ring_fill(staging: Staging) -> RingFill {
     match staging {
         Staging::Unstaged => RingFill::Empty,
         Staging::Partly => RingFill::Half,
-        Staging::Staged => RingFill::Checked,
+        Staging::Staged => RingFill::Full,
     }
 }
 

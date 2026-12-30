@@ -124,7 +124,7 @@ impl ConflictScreen {
         let id = |part: &str| ElementId::Name(format!("conflict-file-{part}-{at}").into());
         let settled = file.is_settled(&self.worktree, cx);
         let fill = if settled {
-            RingFill::Checked
+            RingFill::Full
         } else if file.answered(settled, cx).contains(&true) {
             RingFill::Half
         } else {

@@ -75,7 +75,7 @@ fn row(nth: usize, commit: &Replayed, progress: Progress, cx: &Context<ConflictS
     let ring = |fill| StatusRing::new(("conflict-commit", nth), fill);
     let faint: ColorRole = |colors| colors.text_faint;
     let (ring, color) = match progress {
-        Progress::Done => (ring(RingFill::Checked).color(faint), colors.text_muted),
+        Progress::Done => (ring(RingFill::Full).color(faint), colors.text_muted),
         Progress::Stopped => (
             ring(RingFill::Empty).color(|colors| colors.diff_modified),
             colors.text_strong,

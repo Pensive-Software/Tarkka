@@ -127,7 +127,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                                     .depth(1)
                                     .disclosure(true)
                                     .muted(),
-                                file("r", "header.rs", RingFill::Checked)
+                                file("r", "header.rs", RingFill::Full)
                                     .narrow()
                                     .depth(2)
                                     .muted(),

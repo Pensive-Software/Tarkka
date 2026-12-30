@@ -46,7 +46,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "Locked",
                     [("Has to stay staged", {
-                        let locked = StatusRing::new("ring", RingFill::Checked).locked(true);
+                        let locked = StatusRing::new("ring", RingFill::Full).locked(true);
                         locked.color(Status::Added.color()).into_any_element()
                     })],
                 )

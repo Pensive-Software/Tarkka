@@ -30,7 +30,6 @@ pub enum IconName {
     Braces,
     Bug,
     Check,
-    CheckHeavy,
     ChevronDown,
     ChevronRight,
     ChevronUp,

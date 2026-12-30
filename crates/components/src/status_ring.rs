@@ -5,17 +5,14 @@ use gpui::{App, ElementId, Window, div, prelude::*};
 use strum::{IntoStaticStr, VariantArray};
 use theme::{ActiveTheme, ColorRole, Dp, dp};
 
-use crate::{Callback, Icon, IconName, OnClick as _, callback};
+use crate::{Callback, OnClick as _, callback};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, VariantArray, IntoStaticStr)]
 pub enum RingFill {
     Empty,
     /// Some of it, such as a few of the uncommitted files.
     Half,
-    /// All of it, with nothing left to choose, such as a file in a commit.
     Full,
-    /// All of it, once someone staged or settled it. Its row goes quiet with `ListRow::muted`.
-    Checked,
 }
 
 #[derive(IntoElement)]
@@ -79,7 +76,6 @@ impl RenderOnce for StatusRing {
             .id(self.id)
             .flex()
             .flex_none()
-            .items_center()
             .size(self.size)
             .rounded_full()
             // See-through, the stroke would show over the fill.
@@ -92,11 +88,6 @@ impl RenderOnce for StatusRing {
                     ring.child(div().w(inner / 2.).h_full().rounded_l(inner / 2.).bg(color))
                 }
                 RingFill::Full => ring.bg(color),
-                RingFill::Checked => ring.justify_center().bg(color).child(
-                    Icon::new(IconName::CheckHeavy)
-                        .exact_size(inner)
-                        .color(colors.surface_panel),
-                ),
             })
             .when(on_click.is_some(), |ring| ring.cursor_pointer())
             .on_click_callback(on_click)
