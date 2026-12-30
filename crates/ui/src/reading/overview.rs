@@ -3,9 +3,7 @@
 
 use std::{collections::BTreeSet, iter, mem, rc::Rc};
 
-use components::{
-    Avatar, DiffStat, FadeText, Icon, IconName, MarkdownText, height_at, text_tooltip,
-};
+use components::{Avatar, DiffStat, FadeText, Icon, IconButton, IconName, MarkdownText, height_at};
 use gpui::{
     App, Context, Div, IntoElement, Pixels, SharedString, Size, Task, Window, div, prelude::*,
 };
@@ -28,8 +26,8 @@ use crate::{age::age, is_narrow, view_callback_with, written::Written};
 const WIDEST: Dp = dp(760.);
 /// From this much of the page, there's room for a column beside the text.
 const TWO_COLUMNS: Dp = dp(840.);
-/// Under this much, what's under the title takes more than one line.
-const ONE_LINE: Dp = dp(600.);
+/// Where the text is narrower than this, what's under the title takes more than one line.
+const ONE_LINE: Dp = dp(552.);
 const PADDING_X: Dp = dp(24.);
 const PADDING_BOTTOM: Dp = dp(28.);
 
@@ -282,7 +280,11 @@ impl ReadingView {
                     .text_color(theme.colors.text_strong)
                     .child(pull.title.clone()),
             )
-            .child(self.about(pull, self.is_under(ONE_LINE, window), cx));
+            .child(self.about(
+                pull,
+                layout.text < ONE_LINE.to_pixels(window.rem_size()),
+                cx,
+            ));
         let top = div()
             .flex()
             .flex_col()
@@ -349,13 +351,11 @@ impl ReadingView {
                 .child(FadeText::new(name.clone(), |colors| colors.surface_app))
         };
         let url = pull.url.clone();
-        let on_forge = div()
-            .id("open-on-forge")
-            .debug_selector(|| "open-on-forge".into())
-            .cursor_pointer()
-            .tooltip(text_tooltip("Open on GitHub".into()))
-            .child(icon(IconName::Globe).color(colors.accent_fg))
-            .on_click(move |_, _, cx| cx.open_url(&url));
+        let on_forge = IconButton::new("open-on-forge", IconName::Globe)
+            .size(dp(20.))
+            .color(|colors| colors.accent_fg)
+            .tooltip("Open on GitHub")
+            .on_click(move |_, cx| cx.open_url(&url));
         div()
             .flex()
             .when(wraps, |about| about.flex_wrap())
@@ -367,11 +367,17 @@ impl ReadingView {
             .text_color(colors.text_muted)
             .child(
                 part()
+                    .flex_none()
                     .child(Avatar::new(pull.author.clone()).small())
-                    .child(pull.author.clone()),
+                    .child(
+                        div()
+                            .debug_selector(|| "author".into())
+                            .child(pull.author.clone()),
+                    ),
             )
             .child(
                 part()
+                    .debug_selector(|| "branches".into())
                     .max_w_full()
                     .child(icon(IconName::GitBranch).color(colors.text_muted))
                     .child(branch(&pull.head))

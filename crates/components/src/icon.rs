@@ -23,6 +23,7 @@ pub enum IconName {
     ArrowRightLeft,
     ArrowUp,
     ArrowUpFromLine,
+    ArrowUpRight,
     Bell,
     BookOpen,
     Bookmark,

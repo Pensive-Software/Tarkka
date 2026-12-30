@@ -64,8 +64,10 @@ fn reviewed(full: &PullRequest) -> Vec<Person> {
 }
 
 fn requested(full: &PullRequest) -> Vec<Person> {
-    let asked = full.waiting_on.iter();
-    let mut people: Vec<_> = asked
+    // The forge may name only the person's team.
+    let through_team = full.pull.wants_you && !full.waiting_on.contains(&full.me);
+    let asked = through_team.then_some(&full.me).into_iter();
+    let mut people: Vec<_> = (asked.chain(&full.waiting_on))
         .map(|who| Person::new(who, ReviewMark::Requested, full))
         .collect();
     people.sort_by_key(|person| !person.is_me);
@@ -156,13 +158,17 @@ impl ReadingView {
             .flex_wrap()
             .items_center()
             .gap_x(dp(18.))
+            .gap_y(dp(2.))
             .children(self.checks_line(&overview.checks, full, cx))
             .children(everyone)
             .children(nobody);
+        let listed = self.check_rows(&overview.checks, full, Place::UnderTitle, cx);
+        // Apart from the people, who can be on the line right above.
+        let listed = (!listed.is_empty()).then(|| div().mt(dp(10.)).children(listed));
         div()
             .debug_selector(|| "facts-under-title".into())
             .child(line)
-            .children(self.check_rows(&overview.checks, full, Place::UnderTitle, cx))
+            .children(listed)
             .child(
                 div()
                     .mt(dp(12.))

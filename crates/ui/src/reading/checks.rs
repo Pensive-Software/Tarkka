@@ -1,6 +1,6 @@
 //! How a pull request's checks went, in one line that lists them when it's clicked.
 
-use components::{Button, ButtonStyle, FadeText, Icon, IconName, Spinner, text_tooltip};
+use components::{FadeText, Icon, IconButton, IconName, Spinner, text_tooltip};
 use gpui::{AnyElement, App, Context, Div, ElementId, SharedString, div, prelude::*};
 use model::{Check, CheckState, Checks, PullRequest};
 use theme::{ActiveTheme, IconSize, Typeset, dp};
@@ -205,23 +205,25 @@ impl ReadingView {
         let log = log
             .filter(|_| check.state == CheckState::Failed)
             .map(|url| {
-                Button::new(("check-log", at), "Open log")
-                    .style(ButtonStyle::Quiet)
-                    .small()
-                    .on_click(move |_, cx| cx.open_url(&url))
+                let open = IconButton::new(("check-log", at), IconName::ArrowUpRight)
+                    .tooltip("Open log")
+                    .on_click(move |_, cx| cx.open_url(&url));
+                // Lines its icon up with the marks of the people.
+                div().flex_none().mr(dp(-5.)).child(open)
             });
         let faded = |text: SharedString| FadeText::new(text, |colors| colors.surface_app);
         let name = div()
             .min_w_0()
-            // Beside the text, nothing but the button for its log follows it.
+            // Beside the text, nothing but the way to its log follows it.
             .when(place == Place::Beside, |name| name.flex_1())
             .child(faded(check.name.clone()));
         let row = row()
             .id(("check", at))
+            .tooltip(text_tooltip(format!("{}: {how}", check.name).into()))
             .child(icon(("check-running", at), check.state, cx))
             .child(name.text_color(colors.text_strong));
         let row = match place {
-            Place::Beside => row.tooltip(text_tooltip(how)),
+            Place::Beside => row,
             Place::UnderTitle => row.child(
                 div()
                     .flex_1()

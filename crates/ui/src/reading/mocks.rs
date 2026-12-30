@@ -184,7 +184,11 @@ fn everyday(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
 /// Two of its checks failed and one is still running.
 fn fail_checks(full: &mut PullRequest) {
     let ended = [
-        ("test (windows)", CheckState::Failed, 252),
+        (
+            "test (windows-latest, every feature)",
+            CheckState::Failed,
+            252,
+        ),
         ("mocks", CheckState::Failed, 110),
         ("test (linux)", CheckState::Running, 180),
     ];
@@ -603,6 +607,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_checks_failed", |window, cx| {
             from_git(FakeGit::default(), fail_checks, |_, _, _| {}, window, cx)
         }),
+        // Just enough room for the column beside the text.
+        mock_window::fixed("reading", "pull_request_long_branch", |window, cx| {
+            let long = |full: &mut PullRequest| {
+                full.pull.head = "ragna/hold-the-berth-while-a-late-boat-comes-in".into();
+            };
+            from_git(FakeGit::default(), long, |_, _, _| {}, window, cx)
+        })
+        .size(1125., 600.),
         // Everyone went on until it was approved.
         mock_window::fixed("reading", "pull_request_talk", |window, cx| {
             from_git(FakeGit::default(), talk_long, |_, _, _| {}, window, cx)

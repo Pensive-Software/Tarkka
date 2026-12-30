@@ -142,7 +142,7 @@ fn the_files_wait_for_the_forge_under_what_the_list_knows(cx: &mut TestAppContex
     };
     let (view, cx) = opening(Arc::new(FakeGit::default()), |_| {}, slow, cx);
     run_frames(cx, SLOW / 2);
-    assert!(cx.debug_bounds("open-on-forge").is_some());
+    assert!(cx.debug_bounds("icon-button:Open on GitHub").is_some());
     assert!(cx.debug_bounds("opening").is_none());
     run_frames(cx, SLOW);
     assert!(cx.debug_bounds("opening").is_some());

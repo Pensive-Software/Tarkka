@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use gpui::{Bounds, Entity, TestAppContext, VisualTestContext, size};
-use model::{PullRequest, fixtures::FakeGit};
+use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
+use model::{CheckState, PullRequest, fixtures::FakeGit};
 
 use super::*;
 use crate::{
@@ -79,4 +79,43 @@ fn you_come_first_among_those_asked_for_a_review(cx: &mut TestAppContext) {
     let you = cx.debug_bounds("Requested:you").unwrap();
     let noor = cx.debug_bounds("Requested:noor").unwrap();
     assert!(you.top() < noor.top());
+}
+
+#[gpui::test]
+fn a_request_to_a_team_you_re_in_lists_you_too(cx: &mut TestAppContext) {
+    let ask_the_team = |full: &mut PullRequest| {
+        full.pull.wants_you = true;
+        full.waiting_on = vec!["Deck crew".into()];
+    };
+    let (_, cx) = page(ask_the_team, cx);
+    assert!(cx.debug_bounds("Requested:you").is_some());
+    assert!(cx.debug_bounds("Requested:Deck crew").is_some());
+}
+
+#[gpui::test]
+fn a_long_branch_leaves_room_for_who_wrote_it(cx: &mut TestAppContext) {
+    let long = |full: &mut PullRequest| full.pull.head = "hold-the-berth/".repeat(12).into();
+    let (_, cx) = page(long, cx);
+    assert!(cx.debug_bounds("facts-beside").is_some());
+    let author = cx.debug_bounds("author").unwrap();
+    let branches = cx.debug_bounds("branches").unwrap();
+    assert!(author.right() < branches.left() || author.bottom() <= branches.top());
+}
+
+#[gpui::test]
+fn a_check_s_tooltip_has_its_whole_name(cx: &mut TestAppContext) {
+    let fail_one = |full: &mut PullRequest| {
+        let check = &mut full.checks[0];
+        check.name = "test (windows-latest, stable, every feature)".into();
+        check.state = CheckState::Failed;
+        check.ended = None;
+    };
+    let (_, cx) = page(fail_one, cx);
+    let line = cx.debug_bounds("checks").unwrap();
+    let below = line.center() + point(px(0.), line.size.height);
+    cx.simulate_mouse_move(below, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx);
+    let tooltip = "tooltip:test (windows-latest, stable, every feature): failed";
+    assert!(cx.debug_bounds(tooltip).is_some());
 }
