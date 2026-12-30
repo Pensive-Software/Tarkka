@@ -35,6 +35,12 @@ impl Countdown {
         self.running.as_ref().map(|(since, _)| *since)
     }
 
+    /// The seconds left now, rounded up, and 1 until whatever holds this acts on the end of it.
+    pub fn seconds_left(&self, cx: &App) -> u64 {
+        let left = self.left_at(cx.background_executor().now());
+        (left.as_secs_f32().ceil() as u64).max(1)
+    }
+
     fn left_at(&self, now: Instant) -> Duration {
         match &self.running {
             Some((since, _)) => self.left.saturating_sub(now.duration_since(*since)),

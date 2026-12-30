@@ -1,10 +1,11 @@
 //! A notice in the window's corner, outlined in its tone, with a line along its bottom that
 //! drains until it folds away.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui::{
-    Animation, AnyElement, App, ElementId, Hsla, SharedString, Window, div, prelude::*, relative,
+    Animation, AnyElement, App, Div, ElementId, FontFeatures, Hsla, SharedString, Window, div,
+    prelude::*, relative,
 };
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 use web_time::Instant;
@@ -63,7 +64,16 @@ impl Toast {
 
     /// A second line in the interface's font, such as what happens next.
     pub fn note(mut self, note: impl Into<SharedString>) -> Self {
-        self.detail = Some(note.into().into_any_element());
+        self.detail = Some(note_line(note.into()).into_any_element());
+        self
+    }
+
+    /// A [`Self::note`] with a number that counts down. Its digits all take the same width, so the
+    /// text after them doesn't shift.
+    pub fn counting_note(mut self, note: impl Into<SharedString>) -> Self {
+        let even_digits = FontFeatures(Arc::new(vec![("tnum".into(), 1)]));
+        let line = note_line(note.into()).font_features(even_digits);
+        self.detail = Some(line.into_any_element());
         self
     }
 
@@ -220,6 +230,12 @@ impl RenderOnce for Toast {
                 toast.on_hover(move |hovered, window, cx| handler(*hovered, window, cx))
             })
     }
+}
+
+fn note_line(note: SharedString) -> Div {
+    div()
+        .debug_selector(|| format!("toast-note:{note}"))
+        .child(note)
 }
 
 /// How much of a toast's time is left, and since when it runs.

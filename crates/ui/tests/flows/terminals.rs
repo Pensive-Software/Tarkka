@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use gpui::TestAppContext;
 use model::{
     UNDO_FOR,
@@ -183,6 +185,57 @@ fn a_closed_terminals_toast_runs_its_time_down_and_holds_it_under_the_pointer(
     near(left_after(UNDO_FOR / 4, &mut window), 0.75);
     window.hover("terminal-pick");
     near(left_after(UNDO_FOR / 4, &mut window), 0.5);
+}
+
+/// The seconds that closed terminals' toasts say are left, the fewest first.
+fn seconds_left(window: &mut Window) -> Vec<u64> {
+    let says = |seconds: &u64| {
+        let unit = if *seconds == 1 { "second" } else { "seconds" };
+        window.shows(&format!("toast-note:Its shell stops in {seconds} {unit}"))
+    };
+    (0..=UNDO_FOR.as_secs()).filter(says).collect()
+}
+
+#[gpui::test]
+fn a_closed_terminals_toast_counts_its_seconds_down_and_stops_under_the_pointer(
+    cx: &mut TestAppContext,
+) {
+    let (_app, mut window) = with_terminals(cx);
+    window.click("terminal");
+    window.click("close-tab:zsh");
+    let full = UNDO_FOR.as_secs();
+    let moment = Duration::from_millis(100);
+    assert_eq!(seconds_left(&mut window), [full]);
+    window.wait(Duration::from_secs(1) - moment);
+    assert_eq!(seconds_left(&mut window), [full], "it changed early");
+    window.wait(moment * 2);
+    assert_eq!(seconds_left(&mut window), [full - 1], "it changed late");
+
+    window.hover("toast");
+    window.wait(UNDO_FOR);
+    assert_eq!(seconds_left(&mut window), [full - 1], "it ran while held");
+    window.hover("terminal-pick");
+    window.wait(Duration::from_secs(1));
+    assert_eq!(seconds_left(&mut window), [full - 2]);
+
+    window.wait(Duration::from_secs(full - 2) - moment * 2);
+    assert_eq!(seconds_left(&mut window), [1], "just before it goes");
+    window.wait(moment * 2);
+    assert!(!window.shows("toast"));
+}
+
+#[gpui::test]
+fn each_closed_terminals_toast_counts_its_own_seconds(cx: &mut TestAppContext) {
+    let (_app, mut window) = with_terminals(cx);
+    window.click("terminal");
+    new_terminal(&mut window);
+    window.click("close-tab:zsh 2");
+    window.wait(Duration::from_secs(3));
+    window.click("close-tab:zsh");
+    let full = UNDO_FOR.as_secs();
+    assert_eq!(seconds_left(&mut window), [full - 3, full]);
+    window.wait(Duration::from_secs(1));
+    assert_eq!(seconds_left(&mut window), [full - 4, full - 1]);
 }
 
 /// Closes a terminal's tab with tabs on, then brings it back with Undo under `tabs`.

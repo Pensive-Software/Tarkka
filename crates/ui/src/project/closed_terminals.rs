@@ -1,11 +1,8 @@
 //! The toasts that offer to bring back the worktree's closed terminals until their shells end.
 
-use std::time::Duration;
-
 use components::{Toast, Tone};
 use gpui::{AnyElement, Context, Entity, Window, div, prelude::*};
-use model::{Terminal, Terminals, UNDO_FOR};
-use web_time::Instant;
+use model::{Closing, Terminal, Terminals, UNDO_FOR};
 
 use super::ProjectView;
 use crate::{terminal, view_callback};
@@ -15,23 +12,13 @@ impl ProjectView {
     pub(super) fn closed_terminals(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let terminals = Terminals::try_global(cx)?;
         let list = terminals.read(cx);
-        let closing: Vec<(Entity<Terminal>, Duration, Option<Instant>)> = list
+        let toasts: Vec<Toast> = list
             .closing_in(&self.worktree.path, cx)
-            .map(|closing| {
-                let countdown = closing.countdown();
-                let (left, since) = (countdown.left(), countdown.running_since());
-                (closing.terminal().clone(), left, since)
-            })
+            .map(|closing| Self::closed_terminal(&terminals, closing, cx))
             .collect();
-        if closing.is_empty() {
+        if toasts.is_empty() {
             return None;
         }
-        let toasts: Vec<Toast> = closing
-            .into_iter()
-            .map(|(terminal, left, since)| {
-                self.closed_terminal(&terminals, terminal, left, since, cx)
-            })
-            .collect();
         let corner = div()
             .absolute()
             .right_3()
@@ -44,24 +31,26 @@ impl ProjectView {
         Some(corner.into_any_element())
     }
 
-    /// The pointer on it holds its time.
+    /// The pointer on it holds its time. While that runs, the toast's timer line draws this view
+    /// again each frame, which keeps the seconds in its note right too.
     fn closed_terminal(
-        &self,
         terminals: &Entity<Terminals>,
-        terminal: Entity<Terminal>,
-        left: Duration,
-        since: Option<Instant>,
-        cx: &mut Context<Self>,
+        closing: &Closing,
+        cx: &Context<Self>,
     ) -> Toast {
+        let (terminal, countdown) = (closing.terminal().clone(), closing.countdown());
         let id = ("closed-terminal", terminal.entity_id().as_u64() as usize);
         let title = format!("Closed {}", terminal::title(terminal.read(cx)));
-        let note = format!("Its shell stops in {} seconds", UNDO_FOR.as_secs());
+        let left = match countdown.seconds_left(cx) {
+            1 => "1 second".to_string(),
+            seconds => format!("{seconds} seconds"),
+        };
         let undo = terminal.clone();
         let (end, hold) = (terminals.clone(), terminals.clone());
         let held = terminal.clone();
         Toast::new(id, Tone::Neutral, title)
-            .note(note)
-            .timer(UNDO_FOR, left, since)
+            .counting_note(format!("Its shell stops in {left}"))
+            .timer(UNDO_FOR, countdown.left(), countdown.running_since())
             .action(
                 "Undo",
                 view_callback(cx, move |this: &mut Self, window, cx| {

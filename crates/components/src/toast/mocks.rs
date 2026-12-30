@@ -26,7 +26,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                         (
                             "Neutral, with an action",
                             Toast::new("action", Tone::Neutral, "Closed cargo test")
-                                .note("Its shell stops in 8 seconds")
+                                .counting_note("Its shell stops in 8 seconds")
                                 .action("Undo", |_, _| {})
                                 .timer(Duration::from_secs(20), Duration::from_secs(12), None)
                                 .into_any_element(),
