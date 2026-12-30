@@ -1,7 +1,7 @@
 //! Reading the pull request again while the forge works out whether it conflicts. GitHub only starts
 //! on that once someone asks, and takes a few seconds.
 
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{Context, Task};
 
@@ -19,7 +19,16 @@ pub(super) struct Looking {
     _next: Option<Task<()>>,
 }
 
+/// A page that shows the pull request has one of these for as long as it does.
+#[derive(Clone, Default)]
+pub struct OnPage(Rc<()>);
+
 impl LivePullRequest {
+    /// Have it for as long as a page shows the pull request. Without any, it stops looking.
+    pub fn on_page(&self) -> OnPage {
+        self.pages.clone()
+    }
+
     /// Call it once something was read.
     pub(super) fn keep_looking(&mut self, cx: &mut Context<Self>) {
         let mergeable = self.known.full().and_then(|full| full.mergeable);
@@ -29,7 +38,11 @@ impl LivePullRequest {
             self.looking.looks += 1;
             self.looking._next = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(LOOK_AGAIN_AFTER).await;
-                this.update(cx, |this, cx| this.refresh(cx)).ok();
+                this.update(cx, |this, cx| match Rc::strong_count(&this.pages.0) {
+                    1 => this.looking = Looking::default(),
+                    _ => this.refresh(cx),
+                })
+                .ok();
             }));
         }
     }

@@ -20,6 +20,7 @@ use self::{
     resolving::Resolving,
 };
 pub use self::{
+    looking::OnPage,
     pending::{NotSaved, PendingComment, PendingId},
     replying::{DraftReply, EarlierTextArrived},
     sending::{DraftReview, ReviewSent},
@@ -87,6 +88,7 @@ pub struct LivePullRequest {
     deletions: Vec<Deletion>,
     changing: Option<Changing>,
     looking: Looking,
+    pages: OnPage,
     /// When [`Self::catch_up`] last read the pull request.
     caught_up_at: Option<SystemTime>,
 }
@@ -117,6 +119,7 @@ impl LivePullRequest {
             deletions: Vec::new(),
             changing: None,
             looking: Looking::default(),
+            pages: OnPage::default(),
             caught_up_at: None,
         }
     }

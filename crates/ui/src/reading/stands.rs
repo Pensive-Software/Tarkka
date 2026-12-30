@@ -18,11 +18,12 @@ pub(super) fn stands(full: &PullRequest, now: SystemTime) -> (&'static str, Opti
         (PullRequestState::Closed, _) => ("Closed", Some("Not merged".into())),
         _ if full.pull.draft => ("Draft", Some("Not up for review yet".into())),
         (_, None) => ("Open", None),
-        (_, Some(Mergeable::Unknown)) => ("Open", Some("GitHub is checking for conflicts".into())),
+        (_, Some(Mergeable::Unknown)) => (
+            "Open",
+            Some("GitHub hasn't said yet if it can merge".into()),
+        ),
         (_, Some(Mergeable::Ready)) => ("Ready to merge", ready(full)),
-        (_, Some(Mergeable::Blocked(block))) => {
-            ("Can't merge yet", Some(why_blocked(block, &full.pull.base)))
-        }
+        (_, Some(Mergeable::Blocked(block))) => ("Can't merge yet", Some(why_blocked(block, full))),
     }
 }
 
@@ -37,31 +38,35 @@ fn merged(full: &PullRequest, now: SystemTime) -> Option<String> {
 
 fn ready(full: &PullRequest) -> Option<String> {
     let under: Vec<_> = merging_before(&full.stack, full.pull.number).collect();
-    match under.as_slice() {
-        [] if full.pull.checks.failed > 0 => Some("Its failed checks aren't required".into()),
+    let with_it = match under.as_slice() {
         [] => None,
         [one] => Some(format!("#{} merges with it", one.number)),
         _ => {
             let under = named(&under, |count| format!("The {count} under it"));
             Some(format!("{under} merge with it"))
         }
+    };
+    match (with_it, full.pull.checks.failed > 0) {
+        (with_it, false) => with_it,
+        (None, true) => Some("Its failed checks aren't required".into()),
+        (Some(with_it), true) => Some(format!("{with_it}, and its failed checks aren't required")),
     }
 }
 
-fn why_blocked(block: Block, base: &str) -> String {
+fn why_blocked(block: Block, full: &PullRequest) -> String {
     match block {
         Block::Under(number, UnderBlock::Closed) => format!("#{number} is closed"),
         Block::Under(number, UnderBlock::Draft) => format!("#{number} is a draft"),
         Block::Under(number, UnderBlock::Conflicts) => format!("#{number} has conflicts"),
         Block::Under(number, UnderBlock::Other) => format!("#{number} can't merge yet"),
-        Block::Conflicts => format!("It conflicts with {base}"),
+        Block::Conflicts => format!("It conflicts with {}", full.pull.base),
         Block::OutOfStep => "Its stack has to be rebased".into(),
         Block::Checks(1) => "1 check has to pass first".into(),
         Block::Checks(count) => format!("{count} checks have to pass first"),
         Block::ChangesRequested => "Changes were asked for".into(),
         Block::NeedsApproval => "It needs an approval".into(),
-        Block::Behind => format!("It's behind {base}"),
-        Block::Rule => format!("A rule on {base} blocks it"),
+        Block::Behind => format!("It's behind {}", full.target()),
+        Block::Rule => format!("A rule on {} blocks it", full.target()),
     }
 }
 

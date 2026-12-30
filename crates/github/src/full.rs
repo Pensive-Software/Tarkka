@@ -254,8 +254,7 @@ fn read_with(
         checks: &checks,
     };
     let mergeable = (may_merge && pull.is_up_for_review())
-        .then(|| mergeable::mergeable(api, repository, &pull, &own, &stack, &states))
-        .transpose()?;
+        .then(|| mergeable::mergeable(api, repository, &pull, &own, &stack, &states));
     let id = &pull.id.0;
     let waiting = requests.all(api, id, full.review_requests)?.into_iter();
     let waiting = waiting.filter_map(|request| request.requested_reviewer);

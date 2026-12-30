@@ -62,7 +62,11 @@ pub(crate) fn mergeable(
     own: &Own,
     stack: &[PullRequestSummary],
     states: &HashMap<usize, MergeStateAnswer>,
-) -> Result<Mergeable> {
+) -> Mergeable {
+    if !stack.is_empty() && stack.iter().all(|it| it.number != pull.number) {
+        // Only the first 100 of a stack are read, so what's under it isn't known.
+        return Mergeable::Unknown;
+    }
     let under: Vec<_> = merging_before(stack, pull.number).collect();
     let state_of = |number| {
         let known = states.get(&number).copied();
@@ -77,22 +81,26 @@ pub(crate) fn mergeable(
         Some(Block::Under(under.number, block?))
     });
     if let Some(block) = blocked {
-        return Ok(Mergeable::Blocked(block));
+        return Mergeable::Blocked(block);
     }
     if own.state == MergeStateAnswer::Dirty {
-        return Ok(Mergeable::Blocked(Block::Conflicts));
+        return Mergeable::Blocked(Block::Conflicts);
     }
-    if out_of_step(api, repository, &under, pull)? {
-        return Ok(Mergeable::Blocked(Block::OutOfStep));
+    // The rest of the page doesn't need this answer, so it does without when there's none, even once
+    // GitHub takes no more requests for now.
+    let out_of_step = out_of_step(api, repository, &under, pull).ok();
+    if out_of_step == Some(true) {
+        return Mergeable::Blocked(Block::OutOfStep);
     }
     let waits = |number| state_of(number) == MergeStateAnswer::Unknown;
-    Ok(match own.state {
+    match own.state {
         MergeStateAnswer::Blocked => Mergeable::Blocked(own.block()),
         MergeStateAnswer::Behind => Mergeable::Blocked(Block::Behind),
         MergeStateAnswer::Unknown => Mergeable::Unknown,
+        _ if out_of_step.is_none() => Mergeable::Unknown,
         _ if under.iter().any(|under| waits(under.number)) => Mergeable::Unknown,
         _ => Mergeable::Ready,
-    })
+    }
 }
 
 impl Own<'_> {

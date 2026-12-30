@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use self::discussed::Discussed;
 use super::*;
 use crate::{
-    api::Request,
+    api::{Reply, Request},
     test_support::{api, github_with, ok},
 };
 
@@ -580,7 +580,7 @@ fn a_review_started_for_a_reply_stays_when_github_doesnt_answer() {
         }
         // The reply may still get into the review, so deleting that could lose it.
         assert!(body.contains("changed: addPullRequestReviewThreadReply("));
-        Ok(crate::api::Reply {
+        Ok(Reply {
             status: 502,
             ..Default::default()
         })

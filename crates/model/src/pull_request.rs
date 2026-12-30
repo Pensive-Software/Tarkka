@@ -10,7 +10,7 @@ use std::{
 
 use gpui::SharedString;
 
-use crate::{Mergeable, MergedBy, Remark, ReviewThread};
+use crate::{Mergeable, MergedBy, Remark, ReviewThread, merging_before};
 
 /// What a forge calls one of its things, such as a comment. Only its backend can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -297,6 +297,13 @@ impl PullRequest {
         }
         self.can = StateChange::open_to(&self.pull).to_vec();
         self.mergeable = self.pull.is_up_for_review().then_some(Mergeable::Unknown);
+    }
+
+    /// The branch its commits end up on. In a stack that's the base of the lowest one that hasn't
+    /// merged, whose rules are the ones that count.
+    pub fn target(&self) -> &SharedString {
+        let mut under = merging_before(&self.stack, self.pull.number);
+        &under.next().unwrap_or(&self.pull).base
     }
 
     /// The commits that were pushed after `commit`, or `None` when that's still the newest.

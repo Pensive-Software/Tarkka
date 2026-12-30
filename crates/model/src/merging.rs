@@ -10,7 +10,7 @@ use crate::{PullRequestState, PullRequestSummary};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mergeable {
     Ready,
-    /// The forge is still working out whether it conflicts. It lets the person try.
+    /// The forge hasn't said, such as while it works out whether it conflicts. It lets the person try.
     Unknown,
     Blocked(Block),
 }

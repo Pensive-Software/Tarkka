@@ -12,6 +12,10 @@ struct Asked {
     /// How many commits each one is behind the one below it.
     behind: usize,
     permission: &'static str,
+    /// Whether GitHub breaks down when it's asked how far behind they are.
+    breaks_down: bool,
+    /// Whether the stack is so long that number 3 isn't in what was read of it.
+    left_out: bool,
 }
 
 fn up(number: usize, state: &str) -> Value {
@@ -28,6 +32,8 @@ impl Asked {
             under: Vec::new(),
             behind: 0,
             permission: "WRITE",
+            breaks_down: false,
+            left_out: false,
         }
     }
 
@@ -42,7 +48,8 @@ impl Asked {
     }
 
     fn read(self) -> PullRequest {
-        let stack = self.under.into_iter().chain([up(3, "CLEAN")]).enumerate();
+        let own = (!self.left_out).then(|| up(3, "CLEAN"));
+        let stack = self.under.into_iter().chain(own).enumerate();
         let entries: Vec<_> = stack
             .map(|(at, pull)| json!({ "position": at + 1, "pullRequest": pull }))
             .collect();
@@ -55,6 +62,12 @@ impl Asked {
             let body: Value = serde_json::from_str(&body)?;
             let query = body["query"].as_str().unwrap();
             let repository = if query.starts_with("query Steps") {
+                if self.breaks_down {
+                    return Ok(Reply {
+                        status: 502,
+                        ..Reply::default()
+                    });
+                }
                 let variables = &body["variables"];
                 assert_eq!(variables["below0"], "refs/heads/bell-1");
                 assert_eq!(variables["above1"], "bell-3");
@@ -130,6 +143,26 @@ fn a_stack_has_to_be_in_step_and_known() {
     };
     let out_of_step = Mergeable::Blocked(Block::OutOfStep);
     assert_eq!(behind.mergeable(), Some(out_of_step));
+}
+
+#[test]
+fn what_github_doesn_t_answer_leaves_the_rest_of_the_page() {
+    let asked = |state| Asked {
+        breaks_down: true,
+        ..Asked::new(state).on(&[up(1, "CLEAN"), up(2, "CLEAN")])
+    };
+    assert_eq!(asked("CLEAN").mergeable(), Some(Mergeable::Unknown));
+    let behind = Mergeable::Blocked(Block::Behind);
+    assert_eq!(asked("BEHIND").mergeable(), Some(behind));
+}
+
+#[test]
+fn one_left_out_of_its_own_stack_isn_t_called_ready() {
+    let long = Asked {
+        left_out: true,
+        ..Asked::new("CLEAN").on(&[up(1, "CLEAN")])
+    };
+    assert_eq!(long.mergeable(), Some(Mergeable::Unknown));
 }
 
 #[test]

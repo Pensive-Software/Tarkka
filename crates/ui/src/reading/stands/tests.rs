@@ -37,6 +37,10 @@ fn failed_checks_that_block_nothing_are_explained() {
     assert_eq!(note(&full), "");
     full.pull.checks.failed = 1;
     assert_eq!(note(&full), "Its failed checks aren't required");
+    stack(&mut full);
+    full.stack.remove(1);
+    let both = "#415 merges with it, and its failed checks aren't required";
+    assert_eq!(note(&full), both);
 }
 
 #[test]
@@ -50,6 +54,21 @@ fn what_blocks_it_is_said() {
     ] {
         full.mergeable = Some(Mergeable::Blocked(block));
         assert_eq!(stands(&full, as_of()).0, "Can't merge yet");
+        assert_eq!(note(&full), why);
+    }
+}
+
+#[test]
+fn in_a_stack_the_rules_are_those_of_the_branch_it_all_ends_up_on() {
+    let mut full = discussed();
+    stack(&mut full);
+    full.pull.base = "tell-the-harbor".into();
+    for (block, why) in [
+        (Block::Conflicts, "It conflicts with tell-the-harbor"),
+        (Block::Behind, "It's behind main"),
+        (Block::Rule, "A rule on main blocks it"),
+    ] {
+        full.mergeable = Some(Mergeable::Blocked(block));
         assert_eq!(note(&full), why);
     }
 }
