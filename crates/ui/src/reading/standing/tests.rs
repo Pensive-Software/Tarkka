@@ -1,0 +1,74 @@
+use gpui::{TestAppContext, size};
+use model::{ForgeProblem, PullRequest, StateChange, fixtures::pull_requests};
+
+use crate::{
+    reading::{saving::tests::Shown, tests::settle},
+    test_support::{px, secondary},
+};
+
+impl Shown<'_> {
+    fn has(&mut self, what: &'static str) -> bool {
+        self.cx.debug_bounds(what).is_some()
+    }
+
+    fn pick_action(&mut self, action: &'static str) {
+        self.click("more-actions");
+        self.click(action);
+    }
+}
+
+#[gpui::test]
+fn a_draft_is_marked_as_ready_and_made_one_again(cx: &mut TestAppContext) {
+    let mut page = Shown::with(|full| full.change(StateChange::ConvertToDraft), cx);
+    assert!(page.has("stands:Draft"));
+    page.click("button:Mark as ready");
+    assert!(page.has("stands:Open"));
+    page.click("button:Convert to draft");
+    assert!(page.has("stands:Draft"));
+    assert!(page.read_there().pull.draft);
+}
+
+#[gpui::test]
+fn closing_asks_first(cx: &mut TestAppContext) {
+    let mut page = Shown::with(pull_requests::stack, cx);
+    page.pick_action("menu-item:Close");
+    assert!(page.has("confirm-warning") && !page.has("menu"));
+    // Keys that act on the page don't reach it.
+    page.press("r");
+    assert!(!page.has("review-form"));
+    page.press("escape");
+    assert!(page.has("stands:Open") && !page.has("confirm-warning"));
+
+    page.pick_action("menu-item:Close");
+    page.press(&secondary("enter"));
+    assert!(page.has("stands:Closed"));
+    page.click("button:Reopen");
+    assert!(page.has("stands:Open"));
+}
+
+#[gpui::test]
+fn only_what_you_re_allowed_to_do_is_offered(cx: &mut TestAppContext) {
+    let nothing = |full: &mut PullRequest| full.can.clear();
+    let mut page = Shown::with(nothing, cx);
+    assert!(page.has("stands:Open"));
+    assert!(!page.has("more-actions") && !page.has("button:Convert to draft"));
+}
+
+#[gpui::test]
+fn a_change_that_didn_t_go_through_says_why_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let height = |page: &mut Shown| {
+        page.view()
+            .read_with(page.cx, |view, _| view.overview_height())
+    };
+    page.cx.simulate_resize(size(px(900.), px(900.)));
+    settle(page.cx);
+    let before = height(&mut page);
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.click("button:Convert to draft");
+    assert!(page.has("not-changed") && page.has("stands:Open"));
+    assert!(height(&mut page) > before, "it covers what's under it");
+    page.forge.fail(None);
+    page.click("button:Convert to draft");
+    assert!(!page.has("not-changed") && page.has("stands:Draft"));
+}

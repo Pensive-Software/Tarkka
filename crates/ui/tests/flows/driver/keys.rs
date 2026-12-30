@@ -33,6 +33,7 @@ pub enum Key {
     /// In the palette, a branch named after what's typed.
     CreateBranch,
     /// In the palette, the selected row's other action, such as showing a setting in Settings.
+    /// In a dialog that shows it, goes ahead.
     ConfirmSecondary,
     /// In the palette, the selected row's trash.
     DeleteRow,

@@ -10,7 +10,7 @@ use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
 use theme::{Dp, dp};
 
 use super::{
-    Dismiss, ReadingView, SendReview, WriteComment, WriteReview,
+    Dismiss, ReadingView, Submit, WriteComment, WriteReview,
     comments::{CommentId, Status},
     loading::Loading,
     new_commits::{show_label, who_pushed},
@@ -111,20 +111,13 @@ impl ReadingView {
         }
     }
 
-    pub(super) fn send_review(&mut self, _: &SendReview, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_reviewing() && self.is_editing(cx) {
+    pub(super) fn send_review(&self, cx: &mut Context<Self>) {
+        if self.is_editing(cx) {
             return;
         }
-        match self
-            .pull_request
-            .as_ref()
-            .filter(|it| it.reviewing.is_open())
-        {
-            Some(PullRequestPage { forge, commits, .. }) => {
-                let commit = commits.head.clone();
-                forge.update(cx, |forge, cx| forge.send_review(commit, cx));
-            }
-            None => cx.propagate(),
+        if let Some(PullRequestPage { forge, commits, .. }) = &self.pull_request {
+            let commit = commits.head.clone();
+            forge.update(cx, |forge, cx| forge.send_review(commit, cx));
         }
     }
 
@@ -246,7 +239,7 @@ impl ReadingView {
             .editing(self.is_editing(cx))
             .pushed(pushed)
             .failed(failed.map(|error| not_sent(error, review, forge.repository())))
-            .keys(shortcut(&Dismiss, cx), shortcut(&SendReview, cx))
+            .keys(shortcut(&Dismiss, cx), shortcut(&Submit, cx))
             .on_verdict(view_callback_with(cx, |this: &mut Self, mark, _, cx| {
                 let verdicts = [
                     Verdict::Commented,
@@ -281,8 +274,8 @@ impl ReadingView {
             .on_cancel(view_callback(cx, |this: &mut Self, _, cx| {
                 this.close_review(cx)
             }))
-            .on_send(view_callback(cx, |this: &mut Self, window, cx| {
-                this.send_review(&SendReview, window, cx)
+            .on_send(view_callback(cx, |this: &mut Self, _, cx| {
+                this.send_review(cx)
             }));
         let form = div().absolute().top_1().right_2().child(form);
         Some(form.into_any_element())

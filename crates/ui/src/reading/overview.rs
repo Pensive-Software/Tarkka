@@ -65,6 +65,7 @@ struct AroundFrom {
     updated: SharedString,
     /// Set until it's opened.
     opening: Option<Loading>,
+    not_changed: Option<SharedString>,
 }
 
 impl Overview {
@@ -179,6 +180,7 @@ impl ReadingView {
             page: measured,
             updated: self.updated(overview.known.pull(), cx),
             opening: overview.is_opening().then(|| self.loading.clone()),
+            not_changed: self.not_changed(cx),
         };
         let known = overview.around.as_ref().filter(|(known, _)| *known == from);
         let known = known.map(|(_, around)| *around);

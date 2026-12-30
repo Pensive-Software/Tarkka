@@ -64,6 +64,7 @@ pub struct WarningDialog {
     text: SharedString,
     confirm: SharedString,
     cancel_keys: Option<SharedString>,
+    confirm_keys: Option<SharedString>,
     on_confirm: Option<Callback<()>>,
     on_cancel: Option<Callback<()>>,
     apart: Option<(&'static str, ButtonStyle, Callback<()>)>,
@@ -87,6 +88,7 @@ impl WarningDialog {
             text: text.into(),
             confirm: confirm.into(),
             cancel_keys: None,
+            confirm_keys: None,
             on_confirm: None,
             on_cancel: None,
             apart: None,
@@ -134,6 +136,12 @@ impl WarningDialog {
     /// The keys that cancel, shown on Cancel.
     pub fn cancel_keys(mut self, keys: Option<SharedString>) -> Self {
         self.cancel_keys = keys;
+        self
+    }
+
+    /// The keys that go ahead, shown on that button.
+    pub fn confirm_keys(mut self, keys: Option<SharedString>) -> Self {
+        self.confirm_keys = keys;
         self
     }
 
@@ -187,6 +195,7 @@ impl RenderOnce for WarningDialog {
         // Outlined, so going ahead is no louder than cancelling.
         let confirm =
             Button::new(child_id(&self.id, "confirm"), self.confirm).style(ButtonStyle::Outline);
+        let confirm = confirm.when_some(self.confirm_keys, Button::shortcut);
         let confirm = match self.on_confirm {
             Some(handler) => confirm.on_click(move |window, cx| handler((), window, cx)),
             None => confirm,

@@ -126,9 +126,8 @@ pub fn everyday_on_forge(
     with(&mut full);
     let pull = full.pull.clone();
     let forge = Arc::new(FakeForge::of(full));
-    let mut lists = PullRequestLists::new(Some(forge.clone()));
-    let on_forge = lists.open(repository, pull.clone(), cx);
-    let lists = cx.new(|_| lists);
+    let lists = cx.new(|_| PullRequestLists::new(Some(forge.clone())));
+    let on_forge = lists.update(cx, |lists, cx| lists.open(repository, pull.clone(), cx));
     PullRequestLists::set_global(lists, cx);
     let on_forge = on_forge.expect("it has a forge");
     (pull, forge, on_forge)

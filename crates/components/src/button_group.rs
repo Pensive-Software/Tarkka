@@ -31,6 +31,7 @@ impl RenderOnce for ButtonGroup {
                         button.joined = Some(Joined {
                             first: index == 0,
                             last: index == last,
+                            edge: true,
                         });
                         button
                     }),

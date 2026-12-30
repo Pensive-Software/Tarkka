@@ -39,9 +39,10 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     "Asking",
                     [
                         (
-                            "With the key for Cancel",
+                            "With the keys for both",
                             dialog("keys", "5e35ea9 is on origin/feat/command-palette")
                                 .cancel_keys(Some("Esc".into()))
+                                .confirm_keys(Some("Ctrl+Enter".into()))
                                 .into_any_element(),
                         ),
                         (

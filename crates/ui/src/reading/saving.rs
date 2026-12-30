@@ -309,6 +309,16 @@ pub(super) fn why_not_done(
     if let Some(WriteProblem::Gone) = error.downcast_ref() {
         return "GitHub no longer has this comment".into();
     }
+    why_not(error, done, may_be_done, repository)
+}
+
+/// The same for something other than a thread.
+pub(super) fn why_not(
+    error: &Error,
+    done: &str,
+    may_be_done: bool,
+    repository: &ForgeRepository,
+) -> SharedString {
     let is_it = if may_be_done { "may not be" } else { "isn't" };
     match refusal(error, repository) {
         Some((why, None)) => format!("{why}, so this {is_it} {done}"),

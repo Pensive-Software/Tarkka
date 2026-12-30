@@ -77,8 +77,8 @@ pub use language_server::{
     ServerProvider, SessionFile, Stamped, Started, Starting,
 };
 pub use live_pull_request::{
-    DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest, LivePullRequest, NotSaved,
-    PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
+    Changing, DraftReply, DraftReview, EarlierTextArrived, KnownPullRequest, LivePullRequest,
+    NotSaved, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
 pub use notice::{Detail, Fix, FixStep, FixtureGap, Notice, Origin, Severity};
@@ -96,7 +96,7 @@ pub use pty::{Exit, GridSize, Pty, PtyBackend, PtyEvent, PtyProcess};
 pub use pull_request::{
     ChangedPaths, Check, CheckState, Checks, CommitOnForge, ForgeId, Label, NewCommits, NextPart,
     PullRequest, PullRequestPart, PullRequestState, PullRequestSummary, PullRequests, Review,
-    Verdict,
+    StateChange, Verdict,
 };
 pub use pull_request_list::{PullRequestList, PullRequestLists, Unread};
 pub use recent::{RecentBackend, RecentProject};

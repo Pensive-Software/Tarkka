@@ -10,7 +10,8 @@ use gpui::{
 use mock::Mock;
 use model::{
     CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
-    LivePullRequest, Projects, PullRequest, ReviewThread, TokenSource, Verdict, WriteProblem,
+    LivePullRequest, Projects, PullRequest, PullRequestState, ReviewThread, StateChange,
+    TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -20,8 +21,8 @@ use settings::Scope;
 use theme::DensityPreset;
 
 use super::{
-    AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, SendReview, ShowKeys, StepBack,
-    StepForward, Subject, WriteComment, WriteReview,
+    AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack, StepForward,
+    Subject, WriteComment, WriteReview,
     comments::{CommentId, Status},
     comments_list::Copying,
     lines::RowKind,
@@ -29,8 +30,9 @@ use super::{
     picking::Pick,
     retry::Retry,
     saving::Saving,
+    standing::{Closing, More},
 };
-use crate::{changed_files::FileLayout, mock_window, sign_in::SignIn};
+use crate::{changed_files::FileLayout, mock_window, popover::PopoverHost as _, sign_in::SignIn};
 
 fn files(files: Vec<ChangedFile>) -> Vec<ReadFile> {
     files
@@ -179,6 +181,11 @@ fn everyday(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     let threads = reading::everyday_threads(&read, cx);
     let subject = pull_request(418, "Hold boats for late trains");
     open(subject, files(read), threads, then, window, cx)
+}
+
+fn merge(full: &mut PullRequest) {
+    full.pull.state = PullRequestState::Merged;
+    full.can.clear();
 }
 
 /// Two of its checks failed and one is still running.
@@ -377,11 +384,11 @@ fn reviewing(with: fn(&mut PullRequest), then: Then, window: &mut Window, cx: &m
 }
 
 /// Its forge gives no answer.
-fn send_unanswered(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+fn send_unanswered(view: &mut ReadingView, _: &mut Window, cx: &mut Context<ReadingView>) {
     if let Some(pull_request) = &view.pull_request {
         mem::forget((pull_request.forge).update(cx, |pull, cx| pull.hold(cx)));
     }
-    view.send_review(&SendReview, window, cx);
+    view.send_review(cx);
 }
 
 /// As when its forge answers with `error` to sending it.
@@ -601,7 +608,7 @@ pub(crate) fn mocks() -> Vec<Mock> {
             reviewing(|_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "review_sent", |window, cx| {
-            let then: Then = |view, window, cx| view.send_review(&SendReview, window, cx);
+            let then: Then = |view, _, cx| view.send_review(cx);
             reviewing(|_| {}, then, window, cx)
         }),
         mock_window::mock("reading", "pull_request_checks_failed", |window, cx| {
@@ -615,6 +622,39 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 window,
                 cx,
             )
+        }),
+        mock_window::mock("reading", "pull_request_draft", |window, cx| {
+            let draft = |full: &mut PullRequest| full.change(StateChange::ConvertToDraft);
+            from_git(FakeGit::default(), draft, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_closed", |window, cx| {
+            let closed = |full: &mut PullRequest| full.change(StateChange::Close);
+            from_git(FakeGit::default(), closed, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_merged", |window, cx| {
+            from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
+        }),
+        // With no room for a column, under the title.
+        mock_window::fixed("reading", "pull_request_merged_small", |window, cx| {
+            from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
+        })
+        .size(720., 480.),
+        mock_window::mock("reading", "pull_request_more", |window, cx| {
+            let then: Then = |view, window, cx| view.open_popover(More, window, cx);
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_closing", |window, cx| {
+            let then: Then = |view, window, cx| view.open_popover(Closing, window, cx);
+            let stack = fixtures::pull_requests::stack;
+            from_git(FakeGit::default(), stack, then, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_not_changed", |window, cx| {
+            let offline = |forge: &FakeForge, _: &_, _: &mut _| {
+                forge.fail_writes(Some(WriteProblem::Unanswered));
+                forge.lose_writes();
+            };
+            let then: Then = |view, _, cx| view.change_state_now(StateChange::ConvertToDraft, cx);
+            on_forge(FakeGit::default(), |_| {}, offline, then, window, cx)
         }),
         // Just enough room for what's under the title to stay on one line.
         mock_window::fixed("reading", "pull_request_long_branch", |window, cx| {

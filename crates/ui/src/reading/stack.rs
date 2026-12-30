@@ -132,7 +132,9 @@ impl ReadingView {
                 PullRequestState::Open => pull.draft.then_some("draft"),
             };
             let word = word.map(|word| {
-                let word = div().child(word);
+                let word = div()
+                    .debug_selector(|| format!("{word}:{}", pull.number))
+                    .child(word);
                 word.typeset(density.small).text_color(colors.text_faint)
             });
             let to = pull.clone();

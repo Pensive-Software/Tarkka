@@ -38,9 +38,11 @@ mod review;
 mod saving;
 mod snippet;
 mod stack;
+mod standing;
 mod step_bar;
 mod steps;
 mod subject;
+mod submitting;
 mod tab;
 mod texts;
 mod thread_state;
@@ -91,6 +93,7 @@ use self::{
 };
 use crate::{
     key_binding,
+    popover::Popover,
     text_input::{Changed, TextInput},
 };
 
@@ -126,7 +129,7 @@ actions!(
         StackUp,
         StackDown,
         WriteReview,
-        SendReview
+        Submit
     ]
 );
 
@@ -137,7 +140,7 @@ const FINDING: &str = "ReadingFind";
 const WRITING: &str = "ReadingWriting";
 
 pub(crate) fn bind_keys(cx: &mut App) {
-    let page = Some("Reading && !TextInput");
+    let page = Some("Reading && !TextInput && !Menu");
     cx.bind_keys([
         key_binding("space", StepForward, page, cx),
         key_binding("shift-space", StepBack, page, cx),
@@ -163,7 +166,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("]", StackUp, page, cx),
         key_binding("[", StackDown, page, cx),
         key_binding("r", WriteReview, page, cx),
-        key_binding("secondary-enter", SendReview, Some(CONTEXT), cx),
+        key_binding("secondary-enter", Submit, Some(CONTEXT), cx),
         key_binding("enter", GoToLines, page, cx),
         key_binding("secondary-z", UndoDrop, page, cx),
         key_binding("secondary-enter", AddComment, Some(WRITING), cx),
@@ -244,6 +247,8 @@ pub(crate) struct ReadingView {
     drag: Option<Drag>,
     writing: Option<Writing>,
     dropped: Dropped,
+    more: Popover<standing::More>,
+    closing: Popover<standing::Closing>,
     focus_handle: FocusHandle,
     _find: Subscription,
 }
@@ -310,6 +315,8 @@ impl ReadingView {
             drag: None,
             writing: None,
             dropped: Dropped::default(),
+            more: Popover::default(),
+            closing: Popover::default(),
             focus_handle: cx.focus_handle(),
             _find: typed,
         };
@@ -476,7 +483,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::stack_up))
             .on_action(cx.listener(Self::stack_down))
             .on_action(cx.listener(Self::write_review))
-            .on_action(cx.listener(Self::send_review))
+            .on_action(cx.listener(Self::submit))
             .flex()
             .flex_col()
             .size_full()
@@ -488,6 +495,7 @@ impl Render for ReadingView {
             .child(title)
             .children(under_title)
             .child(content)
+            .children(self.closing_dialog(window, cx))
     }
 }
 

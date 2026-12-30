@@ -1,0 +1,17 @@
+//! What the key that goes ahead does: it answers the dialog that's open, or sends the form.
+
+use gpui::{Context, Window};
+
+use super::{ReadingView, Submit};
+
+impl ReadingView {
+    pub(super) fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asks_to_close() {
+            self.close_it(window, cx);
+        } else if self.is_reviewing() {
+            self.send_review(cx);
+        } else {
+            cx.propagate();
+        }
+    }
+}

@@ -7,7 +7,8 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    DiffLine, ForgeId, NextPart, PullRequest, PullRequestPart, ReviewComment, ReviewThread, Verdict,
+    DiffLine, ForgeId, NextPart, PullRequest, PullRequestPart, ReviewComment, ReviewThread,
+    StateChange, Verdict,
 };
 
 /// A repository on a forge.
@@ -90,6 +91,8 @@ pub trait ForgeBackend: Send + Sync + fmt::Debug {
     /// Sends a review of `pull` with every comment that waits for one. When none do, the review is
     /// of `commit`, the newest one they've seen. Sending the same review twice makes two of it.
     fn send_review(&self, pull: &ForgeId, commit: &str, review: &NewReview) -> Result<()>;
+    /// Makes a change that's in [`PullRequest::can`].
+    fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()>;
 }
 
 /// A comment to save.

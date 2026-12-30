@@ -118,6 +118,8 @@ impl ButtonStyle {
 pub(crate) struct Joined {
     pub(crate) first: bool,
     pub(crate) last: bool,
+    /// Whether it draws the edge it shares with the next one.
+    pub(crate) edge: bool,
 }
 
 #[derive(Clone, IntoElement)]
@@ -132,8 +134,8 @@ pub struct Button {
     tooltip: Option<(SharedString, Option<SharedString>)>,
     small: bool,
     wraps: bool,
-    disabled: bool,
-    busy: bool,
+    pub(crate) disabled: bool,
+    pub(crate) busy: bool,
     outcome: crate::Tone,
     hovered: bool,
     pub(crate) joined: Option<Joined>,
@@ -300,9 +302,10 @@ impl RenderOnce for Button {
         } else {
             density.radius_md
         };
-        let Joined { first, last } = self.joined.unwrap_or(Joined {
+        let Joined { first, last, edge } = self.joined.unwrap_or(Joined {
             first: true,
             last: true,
+            edge: true,
         });
         // A joined button is one segment of a group, so its icon sits closer to a short label.
         let icon = |icon| match self.joined {
@@ -355,7 +358,7 @@ impl RenderOnce for Button {
                     .rounded_tr(nested(radius, self.corner_radius))
             })
             .border_y_1()
-            .border_r_1()
+            .when(edge, |button| button.border_r_1())
             .bg(fill)
             .text_color(text)
             .typeset(density.small)

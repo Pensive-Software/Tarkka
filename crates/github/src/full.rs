@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result};
 use jiff::Timestamp;
 use model::{
     CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, PullRequest, Remark,
-    ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict,
+    ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, Verdict,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -39,6 +39,9 @@ struct PullRequestAnswer {
     #[serde(flatten)]
     pull: PullRequestSummaryAnswer,
     whole_stack: Option<StackAnswer<BriefAnswer>>,
+    viewer_can_update: bool,
+    viewer_can_close: bool,
+    viewer_can_reopen: bool,
     body: String,
     newest: NodesAnswer<CommitAnswer>,
     review_requests: Option<PageAnswer<ReviewRequestAnswer>>,
@@ -204,7 +207,10 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
-                pullRequest(number: $number) {{ {} {} body {NEWEST_COMMITS} {} {} {} {} }}
+                pullRequest(number: $number) {{
+                    {} {} viewerCanUpdate viewerCanClose viewerCanReopen
+                    body {NEWEST_COMMITS} {} {} {} {}
+                }}
             }}
         }}",
         pull::fields(),
@@ -254,6 +260,13 @@ fn read_with(
         remarks,
         stack: (full.whole_stack.into_iter().flat_map(StackAnswer::in_order))
             .map(BriefAnswer::read)
+            .collect(),
+        can: (StateChange::open_to(&pull).iter().copied())
+            .filter(|change| match change {
+                StateChange::MarkReady | StateChange::ConvertToDraft => full.viewer_can_update,
+                StateChange::Close => full.viewer_can_close,
+                StateChange::Reopen => full.viewer_can_reopen,
+            })
             .collect(),
         pull,
     })

@@ -37,6 +37,21 @@ impl Discussed {
         }
     }
 
+    /// Has it as `changes` says, in its stack too.
+    fn change_state(&mut self, changes: Value) -> Value {
+        let id = self.pull["id"].clone();
+        let entries = self.pull["wholeStack"]["entries"]["nodes"].as_array_mut();
+        let pulls = entries
+            .into_iter()
+            .flatten()
+            .map(|it| &mut it["pullRequest"]);
+        for pull in pulls.filter(|it| it["id"] == id) {
+            *pull = with(pull.take(), changes.clone());
+        }
+        self.pull = with(self.pull.take(), changes);
+        json!({})
+    }
+
     pub fn pull(&self) -> Value {
         let changes = json!({
             "reviewThreads": page_before("more", &self.threads[..1]),
@@ -204,6 +219,16 @@ impl Discussed {
                 review["state"] = state.into();
                 review["submittedAt"] = day(20).into();
                 json!({})
+            }
+            "markPullRequestReadyForReview" => self.change_state(json!({ "isDraft": false })),
+            "convertPullRequestToDraft" => self.change_state(json!({ "isDraft": true })),
+            "closePullRequest" | "reopenPullRequest" => {
+                let open = mutation == "reopenPullRequest";
+                self.change_state(json!({
+                    "state": if open { "OPEN" } else { "CLOSED" },
+                    "viewerCanClose": open,
+                    "viewerCanReopen": !open,
+                }))
             }
             _ => panic!("GitHub has no {mutation}"),
         };

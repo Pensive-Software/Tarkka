@@ -65,6 +65,27 @@ pub enum PullRequestState {
     Closed,
 }
 
+/// Something the person does to a whole pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateChange {
+    MarkReady,
+    ConvertToDraft,
+    Close,
+    Reopen,
+}
+
+impl StateChange {
+    /// Those that would change something about `pull`, whether or not the person may.
+    pub fn open_to(pull: &PullRequestSummary) -> &'static [Self] {
+        match pull.state {
+            PullRequestState::Open if pull.draft => &[Self::MarkReady, Self::Close],
+            PullRequestState::Open => &[Self::ConvertToDraft, Self::Close],
+            PullRequestState::Merged => &[],
+            PullRequestState::Closed => &[Self::Reopen],
+        }
+    }
+}
+
 /// The files a pull request changes, and the folders they're in by the name people know them by.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChangedPaths {
@@ -201,6 +222,15 @@ impl PullRequestSummary {
         (self.reviews.first()).is_some_and(|newest| self.pushed > newest.at)
     }
 
+    pub(crate) fn change(&mut self, change: StateChange) {
+        match change {
+            StateChange::MarkReady => self.draft = false,
+            StateChange::ConvertToDraft => self.draft = true,
+            StateChange::Close => self.state = PullRequestState::Closed,
+            StateChange::Reopen => self.state = PullRequestState::Open,
+        }
+    }
+
     /// Lines added and removed.
     pub fn lines(&self) -> usize {
         self.added + self.removed
@@ -226,6 +256,8 @@ pub struct PullRequest {
     /// Its stack from the one that merges first, with itself and those that merged or were closed.
     /// They're without their checks, reviews, labels and paths. Empty when it isn't stacked.
     pub stack: Vec<PullRequestSummary>,
+    /// What the person may do to it as it is now.
+    pub can: Vec<StateChange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -245,6 +277,16 @@ pub struct NewCommits {
 }
 
 impl PullRequest {
+    /// Has it as it is after `change`, in its stack too.
+    pub fn change(&mut self, change: StateChange) {
+        let number = self.pull.number;
+        let in_stack = self.stack.iter_mut().filter(|it| it.number == number);
+        for pull in in_stack.chain([&mut self.pull]) {
+            pull.change(change);
+        }
+        self.can = StateChange::open_to(&self.pull).to_vec();
+    }
+
     /// The commits that were pushed after `commit`, or `None` when that's still the newest.
     pub fn since(&self, commit: &str) -> Option<NewCommits> {
         if self.pull.head_commit == commit {

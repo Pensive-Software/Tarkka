@@ -12,6 +12,7 @@ use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::{App, Context, Task};
 
+pub(crate) use self::standing::StateChanged;
 use self::{
     deleting::Deletion,
     pending::{Step, There},
@@ -21,6 +22,7 @@ pub use self::{
     pending::{NotSaved, PendingComment, PendingId},
     replying::{DraftReply, EarlierTextArrived},
     sending::{DraftReview, ReviewSent},
+    standing::Changing,
 };
 use crate::{
     Backend, CommentsOn, Failure, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment,
@@ -33,6 +35,7 @@ mod pending;
 mod replying;
 mod resolving;
 mod sending;
+mod standing;
 
 /// The least time between two reads by [`LivePullRequest::catch_up`].
 const CATCH_UP_AFTER: Duration = Duration::from_secs(60);
@@ -80,6 +83,7 @@ pub struct LivePullRequest {
     /// The replies the person is writing or sending, at most one for each thread.
     replies: Vec<DraftReply>,
     deletions: Vec<Deletion>,
+    changing: Option<Changing>,
     /// When [`Self::catch_up`] last read the pull request.
     caught_up_at: Option<SystemTime>,
 }
@@ -108,6 +112,7 @@ impl LivePullRequest {
             resolving: Vec::new(),
             replies: Vec::new(),
             deletions: Vec::new(),
+            changing: None,
             caught_up_at: None,
         }
     }
@@ -204,6 +209,11 @@ impl LivePullRequest {
             self.caught_up_at = Some(now);
             self.read(cx).detach();
         }
+    }
+
+    /// Has [`Self::catch_up`] read it again however recently it did.
+    pub(crate) fn fell_behind(&mut self) {
+        self.caught_up_at = None;
     }
 
     /// GitHub just refused a comment because the pull request has newer commits. This reads the pull
@@ -472,6 +482,7 @@ impl LivePullRequest {
     /// each one that has nothing left to save.
     fn take(&mut self, mut full: PullRequest, cx: &mut Context<Self>) {
         self.find_review(&full, cx);
+        self.find_change(&full);
         let is_pending = |thread: &_| There::of(thread).is_some_and(|there| there.pending);
         let (pending, threads): (Vec<_>, Vec<_>) = full.threads.into_iter().partition(is_pending);
         full.threads = threads;

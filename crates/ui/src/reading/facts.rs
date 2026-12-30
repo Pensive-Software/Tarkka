@@ -1,5 +1,5 @@
-//! Where a pull request stands: its checks and its reviewers, beside the overview's text, or under
-//! the title where there's no room for that.
+//! What decides whether a pull request can go on: where it stands, its checks and its reviewers.
+//! They're beside the overview's text, or under the title where there's no room for that.
 
 use components::{Avatar, FadeText, ReviewMark, text_tooltip};
 use gpui::{AnyElement, App, Context, Div, Pixels, SharedString, Stateful, div, prelude::*};
@@ -132,6 +132,7 @@ impl ReadingView {
             .pb(dp(24.))
             .pl(dp(12.))
             .pr(dp(24.))
+            .child(self.standing_beside(full, cx))
             .children(checks)
             .children(people("Reviewed", &reviewed, cx))
             .children(people("Requested", &requested, cx))
@@ -170,7 +171,8 @@ impl ReadingView {
         let listed = (!listed.is_empty()).then(|| div().mt(dp(10.)).children(listed));
         div()
             .debug_selector(|| "facts-under-title".into())
-            .child(line)
+            .child(self.standing_under_title(full, cx))
+            .child(line.mt(dp(6.)))
             .children(listed)
             .child(
                 div()

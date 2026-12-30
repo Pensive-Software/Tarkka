@@ -408,3 +408,25 @@ fn one_gone_back_to_in_a_stack_is_read_by_itself_once_a_limit_ends(cx: &mut Test
     window.wait(minute);
     assert!(window.shows("button:Comments 0"), "its files never came");
 }
+
+#[gpui::test]
+fn closing_one_takes_it_off_the_list_and_tells_the_rest_of_its_stack(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("pull:891");
+    // The second time, the one above has just caught up.
+    window.type_text("][][");
+    window.click("more-actions");
+    window.click("menu-item:Close");
+    window.press(Key::Confirm);
+    assert!(window.shows("stands:Open"), "Enter alone closed it");
+    window.press(Key::ConfirmSecondary);
+    assert!(window.shows("stands:Closed"));
+    window.type_text("]");
+    assert!(
+        window.shows("closed:891"),
+        "the one above still has it open"
+    );
+    window.type_text("[");
+    window.press(Key::Dismiss);
+    assert!(!window.shows("pull:891"), "the list still has it");
+}

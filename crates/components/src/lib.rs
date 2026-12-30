@@ -76,6 +76,7 @@ mod setting_row;
 mod settings_heading;
 mod smooth_scroll;
 mod spinner;
+mod split_button;
 mod status_mark;
 mod status_ring;
 mod step_bar;
@@ -180,6 +181,7 @@ pub use setting_row::SettingRow;
 pub use settings_heading::{CardLabel, CategoryHeading, PageHeading};
 pub use smooth_scroll::{Scrollable, SmoothScroll, WHEEL_GLIDE, declare_scroll_settings};
 pub use spinner::Spinner;
+pub use split_button::SplitButton;
 pub use status_mark::StatusMark;
 pub use status_ring::{RingFill, StatusRing};
 pub use step_bar::{Step, StepBar};
@@ -298,6 +300,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         tab_bar::mocks(),
         button::mocks(),
         button_group::mocks(),
+        split_button::mocks(),
         button_row::mocks(),
         icon_button::mocks(),
         copy_button::mocks(),

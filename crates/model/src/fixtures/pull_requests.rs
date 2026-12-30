@@ -11,7 +11,7 @@ use super::{HOUR, as_of, reading::on_forge};
 use crate::{
     ChangedPaths, Check, CheckState, Checks, CommitOnForge, DiffLine, ForgeId, Label, PullRequest,
     PullRequestCommits, PullRequestPart, PullRequestState, PullRequestSummary, PullRequests,
-    Remark, Review, ReviewComment, ReviewPlace, ReviewThread, Verdict,
+    Remark, Review, ReviewComment, ReviewPlace, ReviewThread, StateChange, Verdict,
 };
 
 pub(super) const ME: &str = "vera";
@@ -646,6 +646,7 @@ pub fn unsaid(pull: PullRequestSummary) -> PullRequest {
         threads: Vec::new(),
         remarks: Vec::new(),
         stack: Vec::new(),
+        can: StateChange::open_to(&pull).to_vec(),
         pull,
     }
 }

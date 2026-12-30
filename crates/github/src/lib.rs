@@ -25,7 +25,7 @@ mod write;
 use anyhow::Result;
 use model::{
     ForgeBackend, ForgeId, ForgeRepository, ForgeSignIn, NewComment, NewReview, NextPart,
-    PullRequest, PullRequestPart, ReviewComment, ReviewThread, Verdict,
+    PullRequest, PullRequestPart, ReviewComment, ReviewThread, StateChange, Verdict,
 };
 
 #[derive(Debug)]
@@ -121,6 +121,10 @@ impl ForgeBackend for GitHub {
 
     fn send_review(&self, pull: &ForgeId, commit: &str, review: &NewReview) -> Result<()> {
         write::send_review(&self.api, pull, commit, review)
+    }
+
+    fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()> {
+        write::change_state(&self.api, pull, change)
     }
 }
 

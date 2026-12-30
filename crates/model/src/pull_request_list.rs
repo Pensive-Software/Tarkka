@@ -12,7 +12,8 @@ use gpui::{App, AppContext, AsyncApp, Context, Entity, Global, Task, WeakEntity}
 
 use crate::{
     Backend, Failure, ForgeBackend, ForgeProblem, ForgeRepository, ForgeSignIn, LivePullRequest,
-    NextPart, Origin, PullRequestPart, PullRequestSummary, PullRequests, ReadError,
+    NextPart, Origin, PullRequestPart, PullRequestSummary, PullRequests, ReadError, clock,
+    live_pull_request::StateChanged,
 };
 
 /// How long a list goes for each part it took to read, before it's old enough to read again
@@ -76,7 +77,7 @@ impl PullRequestLists {
         &mut self,
         repository: ForgeRepository,
         pull: PullRequestSummary,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Option<Entity<LivePullRequest>> {
         let mut opened = self.opened.iter();
         if let Some(open) = opened.find(|it| it.read(cx).is(&repository, pull.number)) {
@@ -84,8 +85,28 @@ impl PullRequestLists {
         }
         let backend = self.backend.clone()?;
         let open = cx.new(|_| LivePullRequest::new(backend, repository, pull));
+        cx.subscribe(&open, |lists, changed, _: &StateChanged, cx| {
+            lists.follow_change(&changed, cx)
+        })
+        .detach();
         self.opened.push(open.clone());
         Some(open)
+    }
+
+    /// Has the rest of the repository catch up with what the person did to one: its list, and the
+    /// ones that may have it in their stack.
+    fn follow_change(&self, changed: &Entity<LivePullRequest>, cx: &mut Context<Self>) {
+        let repository = changed.read(cx).repository().clone();
+        for list in self.lists.values() {
+            if list.read(cx).repository() == Some(&repository) {
+                list.update(cx, |list, cx| list.start_round(clock::now(), cx));
+            }
+        }
+        for other in self.opened.iter().filter(|other| *other != changed) {
+            if *other.read(cx).repository() == repository {
+                other.update(cx, |other, _| other.fell_behind());
+            }
+        }
     }
 
     /// Reads the picture of the person or team called `name`, as the bytes of an image file. Returns

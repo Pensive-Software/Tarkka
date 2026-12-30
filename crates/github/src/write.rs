@@ -1,11 +1,13 @@
-//! Writes on a pull request: comments, replies, and the review they're sent with.
+//! Writes on a pull request: comments, replies, and the review they're sent with. Also makes it a
+//! draft, closes it, or takes that back.
 //!
 //! GitHub keeps comments that aren't sent in a pending review, one for each person and pull request.
 //! It starts one by itself for the first comment, and drops it with the last unless it has a summary.
 
 use anyhow::{Context as _, Result, bail};
 use model::{
-    DiffLine, ForgeId, NewComment, NewReview, ReviewComment, ReviewThread, Verdict, WriteProblem,
+    DiffLine, ForgeId, NewComment, NewReview, ReviewComment, ReviewThread, StateChange, Verdict,
+    WriteProblem,
 };
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::{Value, json};
@@ -222,6 +224,16 @@ pub(crate) fn send_review(
             change(api, "addPullRequestReview", input)
         }
     }
+}
+
+pub(crate) fn change_state(api: &Api, pull: &ForgeId, to: StateChange) -> Result<()> {
+    let mutation = match to {
+        StateChange::MarkReady => "markPullRequestReadyForReview",
+        StateChange::ConvertToDraft => "convertPullRequestToDraft",
+        StateChange::Close => "closePullRequest",
+        StateChange::Reopen => "reopenPullRequest",
+    };
+    change(api, mutation, json!({ "pullRequestId": pull.0 }))
 }
 
 fn start_review(api: &Api, pull: &ForgeId) -> Result<String> {

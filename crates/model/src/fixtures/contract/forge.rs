@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use crate::{
     Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment, NewReview,
-    PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread, Verdict,
-    WriteProblem,
+    PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread, StateChange,
+    Verdict, WriteProblem,
 };
 
 /// What the backend under test has to read, which the checks compare its answers with.
@@ -48,6 +48,7 @@ macro_rules! forge_contract {
                 a_thread_is_resolved_and_reopened,
                 a_review_takes_its_comments_along,
                 a_review_that_says_nothing_isnt_sent,
+                a_pull_request_turns_into_a_draft_closes_and_comes_back,
             },
         }
     };
@@ -304,6 +305,30 @@ fn a_review_that_says_nothing_isnt_sent(backend: &dyn ForgeBackend, served: &Ser
     let before = read(backend, served);
     send().unwrap_err();
     assert_eq!(read(backend, served), before);
+}
+
+fn a_pull_request_turns_into_a_draft_closes_and_comes_back(
+    backend: &dyn ForgeBackend,
+    served: &Served,
+) {
+    let mut expected = served.full.pull.clone();
+    for change in [
+        StateChange::ConvertToDraft,
+        StateChange::MarkReady,
+        StateChange::Close,
+        StateChange::Reopen,
+    ] {
+        let before = read(backend, served);
+        assert!(before.can.contains(&change), "{:?}", before.can);
+        backend.change_state(&expected.id, change).unwrap();
+        expected.change(change);
+        let after = read(backend, served);
+        let mut stack = after.stack.iter();
+        let in_stack = stack.find(|pull| pull.number == expected.number);
+        for pull in [&after.pull, in_stack.unwrap()] {
+            assert_eq!((pull.state, pull.draft), (expected.state, expected.draft));
+        }
+    }
 }
 
 /// Checks that both reads fail with `problem` on a backend whose forge has it.

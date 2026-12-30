@@ -18,9 +18,9 @@ use super::{
 };
 use crate::{
     CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, ForgeSignIn,
-    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequestSummary,
-    PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict,
-    WriteProblem,
+    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequestState,
+    PullRequestSummary, PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread,
+    StateChange, ThreadOnForge, Verdict, WriteProblem,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -30,9 +30,7 @@ const PART: usize = 25;
 
 #[derive(Debug)]
 pub struct FakeForge {
-    pulls: Mutex<PullRequests>,
-    /// The ones the list leaves out, since they merged.
-    merged: Vec<PullRequestSummary>,
+    pulls: Mutex<Pulls>,
     /// The ones that were read, with what was written on them since.
     said: Mutex<Vec<Said>>,
     failing: Mutex<Option<ForgeProblem>>,
@@ -40,6 +38,15 @@ pub struct FakeForge {
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
     pictures_read: Mutex<Vec<String>>,
+}
+
+#[derive(Debug)]
+struct Pulls {
+    listed: PullRequests,
+    /// The ones that merged or were closed.
+    unlisted: Vec<PullRequestSummary>,
+    /// The numbers in each stack, from the one that merges first.
+    stacks: Vec<Vec<usize>>,
 }
 
 #[derive(Debug)]
@@ -53,18 +60,83 @@ struct Said {
 
 impl Default for FakeForge {
     fn default() -> Self {
+        Self::with(Pulls::new(busy(), merged()))
+    }
+}
+
+impl Pulls {
+    /// Those in `unlisted` go under the open ones with the same stack.
+    fn new(listed: PullRequests, unlisted: Vec<PullRequestSummary>) -> Self {
+        let mut stacks = Vec::new();
+        for pull in &listed.open {
+            let under = unlisted.iter().filter(|it| it.stack == pull.stack);
+            let numbers = under.map(|it| it.number).chain(pull.stack.iter().copied());
+            let numbers: Vec<_> = numbers.collect();
+            if !pull.stack.is_empty() && !stacks.contains(&numbers) {
+                stacks.push(numbers);
+            }
+        }
         Self {
-            merged: merged(),
-            ..Self::new(busy())
+            listed,
+            unlisted,
+            stacks,
+        }
+    }
+
+    fn get(&self, number: usize) -> Option<&PullRequestSummary> {
+        let mut unlisted = self.unlisted.iter();
+        (self.listed.get(number)).or_else(|| unlisted.find(|pull| pull.number == number))
+    }
+
+    /// Everything in the stack `number` is in.
+    fn stack_of(&self, number: usize) -> Vec<PullRequestSummary> {
+        let mut stacks = self.stacks.iter();
+        let stack = stacks.find(|stack| stack.contains(&number)).into_iter();
+        let pulls = stack.flatten().filter_map(|&number| self.get(number));
+        pulls.cloned().map(PullRequestSummary::brief).collect()
+    }
+
+    fn change(&mut self, id: &ForgeId, change: StateChange) -> Result<()> {
+        let mut all = self.listed.open.iter().chain(&self.unlisted);
+        let pull = all.find(|pull| pull.id == *id);
+        let mut pull = pull.context(WriteProblem::Gone)?.clone();
+        ensure!(
+            StateChange::open_to(&pull).contains(&change),
+            "it's like that already"
+        );
+        let open = &mut self.listed.open;
+        let at = open.iter().position(|it| it.id == *id).unwrap_or(0);
+        open.retain(|it| it.id != *id);
+        self.unlisted.retain(|it| it.id != *id);
+        pull.change(change);
+        match pull.state {
+            PullRequestState::Open => open.insert(at, pull),
+            _ => self.unlisted.push(pull),
+        }
+        self.count_open_in_stacks();
+        Ok(())
+    }
+
+    fn count_open_in_stacks(&mut self) {
+        for stack in &self.stacks {
+            let open = stack.iter().filter(|&&it| self.listed.get(it).is_some());
+            let open: Vec<_> = open.copied().collect();
+            let all = self.listed.open.iter_mut().chain(&mut self.unlisted);
+            for pull in all.filter(|pull| stack.contains(&pull.number)) {
+                pull.stack.clone_from(&open);
+            }
         }
     }
 }
 
 impl FakeForge {
     pub fn new(pulls: PullRequests) -> Self {
+        Self::with(Pulls::new(pulls, Vec::new()))
+    }
+
+    fn with(pulls: Pulls) -> Self {
         Self {
             pulls: Mutex::new(pulls),
-            merged: Vec::new(),
             said: Mutex::default(),
             failing: Mutex::default(),
             failing_writes: Mutex::default(),
@@ -74,12 +146,24 @@ impl FakeForge {
         }
     }
 
-    /// Has only the pull request that `full` is everything about.
+    /// Has only the pull request that `full` is everything about, and the others in its stack.
     pub fn of(full: PullRequest) -> Self {
-        let forge = Self::new(PullRequests {
+        let others = full.stack.iter().filter(|it| it.number != full.pull.number);
+        let others = others.map(|it| PullRequestSummary {
+            stack: full.pull.stack.clone(),
+            ..it.clone()
+        });
+        let all = [full.pull.clone()].into_iter().chain(others);
+        let (open, unlisted) = all.partition(|pull| pull.state == PullRequestState::Open);
+        let listed = PullRequests {
             me: ME.into(),
-            open: vec![full.pull.clone()],
+            open,
             unread: HashSet::new(),
+        };
+        let forge = Self::with(Pulls {
+            listed,
+            unlisted,
+            stacks: vec![full.stack.iter().map(|pull| pull.number).collect()],
         });
         forge
             .said
@@ -91,7 +175,8 @@ impl FakeForge {
 
     /// Answers with `pulls` from now on, as after someone pushes or merges.
     pub fn serve(&self, pulls: PullRequests) {
-        *self.pulls.lock().expect("not poisoned") = pulls;
+        let mut known = self.pulls.lock().expect("not poisoned");
+        *known = Pulls::new(pulls, std::mem::take(&mut known.unlisted));
     }
 
     /// Moves the threads on `path` one line down, as GitHub does when someone pushes a commit that
@@ -149,32 +234,28 @@ impl FakeForge {
         is_it: impl Fn(&PullRequest) -> bool,
         write: impl FnOnce(&mut Said) -> Result<T>,
     ) -> Result<T> {
-        self.refuse()?;
-        let problem = *self.failing_writes.lock().expect("not poisoned");
-        let lost = self.loses_writes.load(Ordering::Relaxed);
-        if let Some(problem) = problem.filter(|it| lost || *it != WriteProblem::Unanswered) {
-            return Err(problem.into());
-        }
+        let unanswered = self.refuse_write()?;
         let mut said = self.said.lock().expect("not poisoned");
         let said = said.iter_mut().find(|said| is_it(&said.full));
         let written = write(said.context(WriteProblem::Gone)?)?;
-        problem.map_or(Ok(written), |problem| Err(problem.into()))
+        unanswered.map_or(Ok(written), |problem| Err(problem.into()))
     }
 
-    fn whole_stack(
-        &self,
-        of: &PullRequestSummary,
-        pulls: &PullRequests,
-    ) -> Vec<PullRequestSummary> {
-        let merged = self.merged.iter();
-        let merged = merged.filter(|pull| !of.stack.is_empty() && pull.stack == of.stack);
-        let open = of.stack.iter().filter_map(|&number| pulls.get(number));
-        let stack = merged.chain(open).cloned();
-        stack.map(PullRequestSummary::brief).collect()
+    /// Fails when nothing may be written. Otherwise gives what to answer with once it is, if that's
+    /// [`WriteProblem::Unanswered`].
+    fn refuse_write(&self) -> Result<Option<WriteProblem>> {
+        self.refuse()?;
+        let problem = *self.failing_writes.lock().expect("not poisoned");
+        let lost = self.loses_writes.load(Ordering::Relaxed);
+        match problem {
+            Some(problem) if lost || problem != WriteProblem::Unanswered => Err(problem.into()),
+            _ => Ok(problem),
+        }
     }
 
     fn me(&self) -> String {
-        self.pulls.lock().expect("not poisoned").me.to_string()
+        let pulls = self.pulls.lock().expect("not poisoned");
+        pulls.listed.me.to_string()
     }
 }
 
@@ -286,6 +367,7 @@ impl ForgeBackend for FakeForge {
     ) -> Result<PullRequestPart> {
         self.refuse()?;
         let pulls = self.pulls.lock().expect("not poisoned");
+        let pulls = &pulls.listed;
         let open = &pulls.open;
         let start = after.map_or(Ok(0), |NextPart(start)| start.parse())?;
         let end = open.len().min(start + PART);
@@ -303,8 +385,7 @@ impl ForgeBackend for FakeForge {
             return Err(problem.into());
         }
         let pulls = self.pulls.lock().expect("not poisoned");
-        let mut merged = self.merged.iter();
-        let pull = (pulls.get(number)).or_else(|| merged.find(|pull| pull.number == number));
+        let pull = pulls.get(number);
         let pull = pull.with_context(|| format!("there's no pull request #{number}"))?;
         let mut all = self.said.lock().expect("not poisoned");
         if let Some(said) = all.iter_mut().find(|said| said.full.pull.id == pull.id) {
@@ -318,17 +399,17 @@ impl ForgeBackend for FakeForge {
                     description: std::mem::take(&mut said.full.description),
                     threads: std::mem::take(&mut said.full.threads),
                     remarks: std::mem::take(&mut said.full.remarks),
-                    stack: std::mem::take(&mut said.full.stack),
                     ..unsaid(pull.clone())
                 };
             }
+            said.full.stack = pulls.stack_of(number);
             return Ok(said.full.clone());
         }
         let discussed = discussed();
         let full = match *pull == discussed.pull {
             true => discussed,
             false => PullRequest {
-                stack: self.whole_stack(pull, &pulls),
+                stack: pulls.stack_of(number),
                 ..unsaid(pull.clone())
             },
         };
@@ -468,6 +549,13 @@ impl ForgeBackend for FakeForge {
 
     fn takes_empty(&self, verdict: Verdict) -> bool {
         verdict == Verdict::Approved
+    }
+
+    fn change_state(&self, pull: &ForgeId, change: StateChange) -> Result<()> {
+        let unanswered = self.refuse_write()?;
+        let mut pulls = self.pulls.lock().expect("not poisoned");
+        pulls.change(pull, change)?;
+        unanswered.map_or(Ok(()), |problem| Err(problem.into()))
     }
 
     fn send_review(&self, pull: &ForgeId, _: &str, review: &NewReview) -> Result<()> {

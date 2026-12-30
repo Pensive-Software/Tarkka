@@ -4,7 +4,7 @@ use jiff::Timestamp;
 use model::{
     ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine, ForgeId,
     ForgeProblem, Label, PullRequestState, PullRequestSummary, Remark, Review, ReviewComment,
-    ReviewPlace, ReviewThread, ThreadOnForge, TokenSource, Verdict, WriteProblem,
+    ReviewPlace, ReviewThread, StateChange, ThreadOnForge, TokenSource, Verdict, WriteProblem,
     fixtures::contract::forge::{Served, fails_with},
 };
 use serde_json::{Value, json};
@@ -305,6 +305,9 @@ fn discussed() -> (Value, PullRequest) {
         answer,
         json!({
             "wholeStack": whole_stack().0,
+            "viewerCanUpdate": true,
+            "viewerCanClose": true,
+            "viewerCanReopen": false,
             "body": "Only at *noon*.",
             "newest": { "nodes": [
                 commit("cafe", json!({ "name": "Vera", "user": { "login": "vera" } })),
@@ -384,6 +387,7 @@ fn discussed() -> (Value, PullRequest) {
             remark("covered", "tide", None, 8, "All tested."),
         ],
         stack: whole_stack().1,
+        can: vec![StateChange::ConvertToDraft, StateChange::Close],
     };
     (answer, full)
 }
@@ -433,6 +437,9 @@ fn github() -> GitHub {
         } else if variables["number"] == 5 {
             let nothing_said = json!({
                 "wholeStack": null,
+                "viewerCanUpdate": true,
+                "viewerCanClose": false,
+                "viewerCanReopen": false,
                 "body": "",
                 "newest": { "nodes": [] },
                 "reviewRequests": page(&[]),
