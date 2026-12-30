@@ -18,6 +18,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 reviewer("leif", ReviewMark::Approved),
                 reviewer("amal", ReviewMark::Commented),
                 reviewer("emil", ReviewMark::Dismissed),
+                reviewer("noah", ReviewMark::Requested),
             ])
             .pushed(Some("4w".into()));
             let one = ReviewsCard::new(vec![reviewer("leif", ReviewMark::Approved)]);

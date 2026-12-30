@@ -31,7 +31,7 @@ fn page(
 }
 
 /// The page of a pull request `with` something about it changed.
-fn page_with(
+pub(in crate::reading) fn page_with(
     git: Arc<FakeGit>,
     with: fn(&mut PullRequest),
     cx: &mut TestAppContext,
@@ -230,7 +230,7 @@ fn commits_pushed_since_the_list_was_read_are_the_ones_on_the_page(cx: &mut Test
     view.read_with(cx, |view, _| assert_eq!(view.files.len(), 18));
 }
 
-fn scroll(view: &Entity<ReadingView>, by: f32, cx: &mut VisualTestContext) {
+pub(in crate::reading) fn scroll(view: &Entity<ReadingView>, by: f32, cx: &mut VisualTestContext) {
     let page = view.read_with(cx, |view, _| view.bounds.get().unwrap());
     cx.simulate_event(ScrollEvent {
         position: page.center(),
@@ -327,6 +327,9 @@ fn listing_the_checks_moves_the_files_down_and_folding_them_moves_them_back(
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = page(Arc::new(FakeGit::default()), cx);
+    // Too narrow for them to go beside the text.
+    cx.simulate_resize(size(px(900.), px(900.)));
+    settle(cx);
     let mut turned = || {
         let checks = cx.debug_bounds("checks").unwrap();
         click(cx, checks.center());

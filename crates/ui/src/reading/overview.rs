@@ -3,39 +3,47 @@
 
 use std::{collections::BTreeSet, iter, mem, rc::Rc};
 
-use components::{Avatar, DiffStat, FadeText, Icon, IconName, MarkdownText, height_at};
+use components::{
+    Avatar, DiffStat, FadeText, Icon, IconName, MarkdownText, height_at, text_tooltip,
+};
 use gpui::{
     App, Context, Div, IntoElement, Pixels, SharedString, Size, Task, Window, div, prelude::*,
 };
 use markdown::Document;
 use model::{KnownPullRequest, PullRequest, PullRequestSummary};
-use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, WindowTheme, dp};
 
 use super::{
     ReadingView,
+    checks::{self, ChecksList},
     conversation::Conversation,
+    facts::{COLUMN, column_top},
     loading::Loading,
     measure::Measured,
-    status::{self, Status},
+    step_bar,
 };
 use crate::{age::age, is_narrow, view_callback_with, written::Written};
 
 /// How wide its text gets, as a comment does.
 const WIDEST: Dp = dp(760.);
+/// From this much of the page, there's room for a column beside the text.
+const TWO_COLUMNS: Dp = dp(840.);
+/// Under this much, what's under the title takes more than one line.
+const ONE_LINE: Dp = dp(600.);
 const PADDING_X: Dp = dp(24.);
 const PADDING_BOTTOM: Dp = dp(28.);
 
 pub(super) struct Overview {
     /// What it shows, which goes on being what the list has while it opens.
     pub known: KnownPullRequest,
-    pub status: Status,
+    pub checks: ChecksList,
     description: Written,
     /// The sections of the description that were opened or closed.
     turned: BTreeSet<usize>,
     pub conversation: Conversation,
-    /// How tall what's over the remarks is, and what that was measured from. `None` once
+    /// How tall what's over and beside the remarks is, and what that was measured from. `None` once
     /// something in it has changed.
-    top: Option<(TopFrom, Pixels)>,
+    around: Option<(AroundFrom, Around)>,
     /// `None` until it's measured.
     height: Option<Pixels>,
     /// Whether it's what is being read, rather than a file.
@@ -44,9 +52,17 @@ pub(super) struct Overview {
     _coloring: Task<()>,
 }
 
-/// What the height of the part over the remarks depends on.
+/// How tall the parts that go around the remarks are.
+#[derive(Clone, Copy)]
+struct Around {
+    top: Pixels,
+    /// Zero where there's no room for a column.
+    column: Pixels,
+}
+
+/// What their heights depend on.
 #[derive(PartialEq)]
-struct TopFrom {
+struct AroundFrom {
     page: Measured,
     updated: SharedString,
     /// Set until it's opened.
@@ -58,11 +74,11 @@ impl Overview {
     pub fn new(pull: PullRequestSummary) -> Self {
         Self {
             known: KnownPullRequest::Listed(pull.into()),
-            status: Status::default(),
+            checks: ChecksList::default(),
             description: Written::default(),
             turned: BTreeSet::new(),
             conversation: Conversation::default(),
-            top: None,
+            around: None,
             height: None,
             being_read: true,
             _coloring: Task::ready(()),
@@ -73,7 +89,7 @@ impl Overview {
     /// the address of a number such as `#12` starts with.
     pub fn show(&mut self, full: Rc<PullRequest>, issues: &str, cx: &mut Context<ReadingView>) {
         if self.is_opening() {
-            self.status = Status::new(&full);
+            self.checks = ChecksList::new(&full);
         }
         let description = Written::new(Document::comment_in(&full.description, issues));
         self.description = description.or_same(mem::take(&mut self.description));
@@ -90,7 +106,7 @@ impl Overview {
 
     /// Whether a check failed, as far as it's known.
     pub fn failed(&self) -> bool {
-        self.known.full().is_some_and(|full| status::failed(full))
+        self.known.full().is_some_and(|full| checks::failed(full))
     }
 
     fn written(&mut self) -> impl Iterator<Item = &mut Written> {
@@ -123,9 +139,9 @@ impl Overview {
         })
     }
 
-    /// Call it when something over the remarks changed.
+    /// Call it when something over or beside the remarks changed.
     pub fn measure_again(&mut self) {
-        self.top = None;
+        self.around = None;
     }
 }
 
@@ -160,26 +176,33 @@ impl ReadingView {
         let Some(overview) = self.overview() else {
             return;
         };
-        let inside = width_inside(measured.width, window);
-        let from = TopFrom {
+        let layout = Layout::new(measured.width, window);
+        let from = AroundFrom {
             page: measured,
             updated: self.updated(overview.known.pull(), cx),
             opening: overview.is_opening().then(|| self.loading.clone()),
         };
-        let known = overview.top.as_ref().filter(|(known, _)| *known == from);
-        let known = known.map(|(_, height)| *height);
-        let top = known.unwrap_or_else(|| {
-            let top = self.draw_top(overview, inside, is_narrow(window), cx);
-            height_at(measured.width, top, window, cx)
+        let known = overview.around.as_ref().filter(|(known, _)| *known == from);
+        let known = known.map(|(_, around)| *around);
+        let around = known.unwrap_or_else(|| {
+            let top = self.draw_top(overview, layout, window, cx);
+            let column = self.draw_column(overview, layout, cx);
+            Around {
+                top: height_at(measured.width, top, window, cx),
+                column: column.map_or(Pixels::ZERO, |(_, column)| {
+                    height_at(measured.width, column, window, cx)
+                }),
+            }
         });
-        let remarks_changed = self.measure_remarks(measured, inside, window, cx);
+        let remarks_changed = self.measure_remarks(measured, layout.text, window, cx);
         if known.is_some() && !remarks_changed {
             return;
         }
         if let Some(overview) = self.overview_mut() {
-            overview.top = Some((from, top));
-            let end = overview.conversation.place(top, cx.density(), window);
-            overview.height = Some(end + PADDING_BOTTOM.to_pixels(window.rem_size()));
+            overview.around = Some((from, around));
+            let end = (overview.conversation).place(around.top, cx.density(), window);
+            let end = end + PADDING_BOTTOM.to_pixels(window.rem_size());
+            overview.height = Some(end.max(around.column));
         }
         self.measured = None;
     }
@@ -218,27 +241,33 @@ impl ReadingView {
         if scrolled >= height {
             return Vec::new();
         }
-        let inside = width_inside(page.width, window);
+        let layout = Layout::new(page.width, window);
         let shown = (scrolled, scrolled + page.height);
-        let remarks = self.remarks_between(&overview.conversation, shown, inside, cx);
+        let remarks = self.remarks_between(&overview.conversation, shown, layout.text, cx);
         let remarks = remarks.into_iter().map(|(top, card)| {
-            let place = div().absolute().left(PADDING_X).top(top).w(inside);
+            let place = div().absolute().left(PADDING_X).top(top).w(layout.text);
             place.child(as_text(card, cx))
         });
-        let ends = overview.top.as_ref().map(|(_, height)| *height);
-        let top = (ends > Some(scrolled)).then(|| {
+        let around = overview.around.as_ref().map(|(_, around)| *around);
+        let top = around.filter(|around| around.top > scrolled).map(|_| {
             let place = div().absolute().top_0().left_0().right_0();
-            place.child(self.draw_top(overview, inside, is_narrow(window), cx))
+            place.child(self.draw_top(overview, layout, window, cx))
         });
-        top.into_iter().chain(remarks).collect()
+        let column = around.zip(self.draw_column(overview, layout, cx));
+        let column = column.map(|(around, (left, column))| {
+            let bar = step_bar::room(window.density(cx)).to_pixels(window.rem_size());
+            let top = column_top(scrolled, page.height - bar, around.column, height);
+            div().absolute().left(left).top(top).child(column)
+        });
+        top.into_iter().chain(column).chain(remarks).collect()
     }
 
-    /// Everything over the remarks, `inside` wide without the space around it.
+    /// Everything over the remarks.
     fn draw_top(
         &self,
         overview: &Overview,
-        inside: Pixels,
-        narrow: bool,
+        layout: Layout,
+        window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
@@ -253,16 +282,34 @@ impl ReadingView {
                     .text_color(theme.colors.text_strong)
                     .child(pull.title.clone()),
             )
-            .child(self.about(pull, cx));
-        let top = div().flex().flex_col().gap_4().w(inside).child(heading);
+            .child(self.about(pull, self.is_under(ONE_LINE, window), cx));
+        let top = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w(layout.text)
+            .child(heading);
         let top = match overview.known.full() {
-            None => top.children(self.instead_of_opened(narrow, cx)),
+            None => top.children(self.instead_of_opened(is_narrow(window), cx)),
             Some(full) => {
-                let top = top.child(self.draw_status(&overview.status, full, cx));
-                self.draw_said(top, overview, inside, cx)
+                let facts = layout.column.is_none();
+                let facts = facts.then(|| self.facts_under_title(overview, full, cx));
+                self.draw_said(top.children(facts), overview, layout.text, cx)
             }
         };
         as_text(div().w_full().px(PADDING_X).pt(dp(22.)).child(top), cx)
+    }
+
+    /// What goes beside the text and the remarks, and where. `None` until it's opened, or where
+    /// there's no room for it.
+    fn draw_column(
+        &self,
+        overview: &Overview,
+        layout: Layout,
+        cx: &Context<Self>,
+    ) -> Option<(Pixels, Div)> {
+        let (left, full) = layout.column.zip(overview.known.full())?;
+        Some((left, as_text(self.facts_beside(overview, full, cx), cx)))
     }
 
     /// Adds its description to `top`, and the title of the conversation.
@@ -290,7 +337,7 @@ impl ReadingView {
     }
 
     /// Who wrote it, where it merges, its size and age, and the way to its page.
-    fn about(&self, pull: &PullRequestSummary, cx: &Context<Self>) -> Div {
+    fn about(&self, pull: &PullRequestSummary, wraps: bool, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let colors = &theme.colors;
         let part = || div().flex().min_w_0().items_center().gap(dp(6.));
@@ -302,10 +349,18 @@ impl ReadingView {
                 .child(FadeText::new(name.clone(), |colors| colors.surface_app))
         };
         let url = pull.url.clone();
+        let on_forge = div()
+            .id("open-on-forge")
+            .debug_selector(|| "open-on-forge".into())
+            .cursor_pointer()
+            .tooltip(text_tooltip("Open on GitHub".into()))
+            .child(icon(IconName::Globe).color(colors.accent_fg))
+            .on_click(move |_, _, cx| cx.open_url(&url));
         div()
             .flex()
-            .flex_wrap()
+            .when(wraps, |about| about.flex_wrap())
             .items_center()
+            .whitespace_nowrap()
             .gap_x(dp(14.))
             .gap_y(dp(6.))
             .typeset(cx.density().small)
@@ -325,17 +380,12 @@ impl ReadingView {
                     .child(branch(&pull.base).flex_none().max_w_1_2()),
             )
             .child(DiffStat::new(pull.added, pull.removed))
-            .child(self.updated(pull, cx))
+            // Together, so the globe doesn't go on a line alone.
             .child(
                 part()
-                    .id("open-on-forge")
-                    .debug_selector(|| "open-on-forge".into())
-                    .cursor_pointer()
-                    .text_color(colors.accent_fg)
-                    .hover(|link| link.underline())
-                    .child(icon(IconName::Globe).color(colors.accent_fg))
-                    .child("Open on GitHub")
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                    .gap(dp(14.))
+                    .child(self.updated(pull, cx))
+                    .child(on_forge),
             )
     }
 
@@ -359,9 +409,27 @@ fn as_text(part: impl IntoElement, cx: &App) -> Div {
         .child(part)
 }
 
-/// How wide what's in it is on a page `width` wide.
-fn width_inside(width: Pixels, window: &Window) -> Pixels {
-    let rem = window.rem_size();
-    let inside = width - (PADDING_X * 2.).to_pixels(rem);
-    inside.min(WIDEST.to_pixels(rem))
+/// How the overview shares out the width of a page.
+#[derive(Clone, Copy)]
+struct Layout {
+    text: Pixels,
+    /// Where the column beside the text starts.
+    column: Option<Pixels>,
+}
+
+impl Layout {
+    fn new(page: Pixels, window: &Window) -> Self {
+        let rem = window.rem_size();
+        let around = (PADDING_X * 2.).to_pixels(rem);
+        let two = page >= TWO_COLUMNS.to_pixels(rem);
+        let beside = match two {
+            true => COLUMN.to_pixels(rem),
+            false => Pixels::ZERO,
+        };
+        let text = (page - around - beside).min(WIDEST.to_pixels(rem));
+        Self {
+            text,
+            column: two.then_some(text + around),
+        }
+    }
 }

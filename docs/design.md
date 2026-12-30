@@ -22,7 +22,7 @@ Actions and feedback sit next to what they're about. Git actions live in the Cha
 
 ## Room to read
 
-Navigation keeps to the top and left edges, so content is never boxed in from both sides. There is no status bar. A long path or commit title fades at the edge, so it never ends in a row of dots.
+Navigation keeps to the top and left edges, and nothing opens beside what you're reading and squeezes it. Details can fill room the text doesn't need, and they make way when the window gets narrow. There is no status bar. A long path or commit title fades at the edge, so it never ends in a row of dots.
 
 ## Nothing changes by accident
 

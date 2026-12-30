@@ -38,6 +38,7 @@ pub enum IconName {
     ChevronsRight,
     ChevronsUpDown,
     CircleCheck,
+    CircleHelp,
     CircleHelpFilled,
     CircleX,
     Clock,

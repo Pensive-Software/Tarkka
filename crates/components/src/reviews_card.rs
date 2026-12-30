@@ -9,7 +9,7 @@ const VERDICT: Dp = dp(150.);
 const AGE: Dp = dp(28.);
 const PICTURE: Dp = dp(16.);
 
-/// How a review leaves a pull request.
+/// Where someone's review of a pull request stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewMark {
     Approved,
@@ -17,6 +17,8 @@ pub enum ReviewMark {
     Commented,
     /// It stopped counting.
     Dismissed,
+    /// They were asked for one, and haven't given it yet.
+    Requested,
 }
 
 impl ReviewMark {
@@ -31,13 +33,14 @@ impl ReviewMark {
             Self::Approved => IconName::MessageSquareCheck,
             Self::ChangesRequested => IconName::MessageSquareWarning,
             Self::Commented | Self::Dismissed => IconName::MessageSquare,
+            Self::Requested => IconName::CircleHelp,
         }
     }
 
     pub(crate) fn color(self) -> ColorRole {
         match self {
             Self::Approved => |colors| colors.diff_added,
-            Self::ChangesRequested => |colors| colors.diff_modified,
+            Self::ChangesRequested | Self::Requested => |colors| colors.diff_modified,
             Self::Commented | Self::Dismissed => |colors| colors.text_muted,
         }
     }
@@ -49,6 +52,7 @@ impl ReviewMark {
             Self::ChangesRequested => "asked for changes",
             Self::Commented => "reviewed",
             Self::Dismissed => "had a review dismissed",
+            Self::Requested => "was asked for a review",
         }
     }
 
@@ -58,6 +62,7 @@ impl ReviewMark {
             Self::ChangesRequested => "Changes requested",
             Self::Commented => "Commented",
             Self::Dismissed => "Dismissed",
+            Self::Requested => "Review requested",
         }
     }
 }

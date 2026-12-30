@@ -13,8 +13,8 @@ use settings::Scope;
 use theme::{ActiveTheme, IconSize, Typeset, dp};
 
 use super::{
-    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, loading::Loading, noted_bounds,
-    status::failed_mark, subject::Subject,
+    FINDING, FindFile, NextMatch, PreviousMatch, ReadingView, checks::failed_mark,
+    loading::Loading, noted_bounds, subject::Subject,
 };
 use crate::{
     changed_files::{Entry, FileLayout, Folder, Toggled, count, folder_row, outline},
