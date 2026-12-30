@@ -1,5 +1,5 @@
-//! A labeled button in one of six emphases or as a warning that it discards work, with an
-//! optional icon and shortcut, that can show its work running.
+//! A labeled button in one of a few emphases, or as a warning that it discards work, that can show
+//! its work running.
 
 use gpui::{App, ElementId, FontWeight, Hsla, SharedString, Window, div, prelude::*};
 use strum::{IntoStaticStr, VariantArray};
@@ -7,6 +7,7 @@ use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, ThemeColors, Typeset
 
 use crate::{
     Callback, Icon, IconName, OnClick as _, Spinner, callback, outcome, title_bar::nested,
+    tooltip::tooltip_with_keys,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, VariantArray, IntoStaticStr)]
@@ -24,6 +25,9 @@ pub enum ButtonStyle {
     Tinted,
     /// An outline with nothing in it, for actions repeated down a page.
     Quiet,
+    /// No box until the pointer is on it, for a way to somewhere rather than an action. It blends in on
+    /// `surface_app`.
+    Bare,
     /// The removed red on its edge and label, for an action that discards work.
     Danger,
 }
@@ -88,6 +92,14 @@ impl ButtonStyle {
                 divider: colors.border,
                 hint: colors.text_faint,
             },
+            ButtonStyle::Bare => Tone {
+                fill: colors.surface_app,
+                hover: colors.surface_hover,
+                border: colors.surface_app,
+                label: colors.text,
+                divider: colors.border,
+                hint: colors.text_faint,
+            },
             ButtonStyle::Danger => Tone {
                 fill: colors.surface_raised,
                 hover: colors.surface_selected,
@@ -116,6 +128,8 @@ pub struct Button {
     icon: Option<IconName>,
     icon_color: Option<ColorRole>,
     shortcut: Option<SharedString>,
+    count: Option<usize>,
+    tooltip: Option<(SharedString, Option<SharedString>)>,
     small: bool,
     wraps: bool,
     disabled: bool,
@@ -136,6 +150,8 @@ impl Button {
             icon: None,
             icon_color: None,
             shortcut: None,
+            count: None,
+            tooltip: None,
             small: false,
             wraps: false,
             disabled: false,
@@ -168,6 +184,19 @@ impl Button {
     /// The keys that press it, shown inside after a divider so they read as this button's.
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
         self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// How many things it's about, after its label.
+    pub fn count(mut self, count: Option<usize>) -> Self {
+        self.count = count;
+        self
+    }
+
+    /// What it does, for a button with no label, or the keys that press it where they'd be too much
+    /// inside.
+    pub fn tooltip(mut self, text: impl Into<SharedString>, keys: Option<SharedString>) -> Self {
+        self.tooltip = Some((text.into(), keys));
         self
     }
 
@@ -228,8 +257,16 @@ impl Button {
 
 impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let bare = self.label.is_empty();
-        let named = self.label.clone();
+        let bare = self.label.is_empty() && self.count.is_none();
+        let named = match &self.tooltip {
+            Some((text, _)) if self.label.is_empty() => text.clone(),
+            _ => self.label.clone(),
+        };
+        let named = match self.count {
+            Some(count) => format!("{named} {count}").into(),
+            None => named,
+        };
+        let unlabeled = self.label.is_empty();
         let size = cx.density().small;
         let label = match self.wraps {
             true => div().min_w_0().child(self.label).into_any_element(),
@@ -272,6 +309,16 @@ impl RenderOnce for Button {
             Some(_) => Icon::new(icon).exact_size(density.icon_sm - dp(2.)),
             None => Icon::new(icon).size(IconSize::Small),
         };
+        let in_pill = self.style != ButtonStyle::Bare;
+        let count = self.count.map(|count| {
+            let count = div().child(count.to_string());
+            count.when(in_pill, |pill| {
+                pill.px(dp(5.))
+                    .mr(dp(-4.))
+                    .rounded(density.radius_sm)
+                    .bg(tone.divider)
+            })
+        });
         let id = self.id.clone();
         let busy = self.busy;
         let height = if self.small { dp(24.) } else { dp(28.) };
@@ -326,7 +373,11 @@ impl RenderOnce for Button {
                     button.children(self.icon.map(|name| icon(name).color(color)))
                 }
             })
-            .child(label)
+            .when(!unlabeled, |button| button.child(label))
+            .children(count)
+            .when_some(self.tooltip, |button, (text, keys)| {
+                button.tooltip(tooltip_with_keys(text, keys))
+            })
             .when(!self.disabled && !self.busy, |button| {
                 button
                     .hover(move |button| button.bg(tone.hover))

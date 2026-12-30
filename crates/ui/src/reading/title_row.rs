@@ -1,7 +1,7 @@
 //! The row over the page: the way back to where it was opened from, the list of files while that's
 //! folded, what's being read, and the ways to every comment and to the review.
 
-use components::{BackButton, Button, FadeText};
+use components::{BackButton, Button, ButtonStyle, FadeText, IconName};
 use gpui::{Context, Div, IntoElement, Window, div, prelude::*};
 use theme::{ActiveTheme, Dp, Typeset, dp};
 
@@ -29,7 +29,12 @@ impl ReadingView {
         let density = cx.density();
         let folds = self.folds_list(window);
         let about = (!self.files.is_empty() || self.waiting() > 0).then(|| {
-            let comments = Button::new("comments", format!("Comments {}", self.waiting()))
+            let comments = Button::new("comments", "")
+                .style(ButtonStyle::Bare)
+                .icon(IconName::MessageSquare)
+                .icon_color(|colors| colors.text_muted)
+                .count(Some(self.waiting()))
+                .tooltip("Comments", None)
                 .on_click(view_callback(cx, |this: &mut Self, window, cx| {
                     this.close_list_over_page(window, cx);
                     this.toggle_comments(window, cx)

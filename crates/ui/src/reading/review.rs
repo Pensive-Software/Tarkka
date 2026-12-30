@@ -1,7 +1,7 @@
 //! The form that sends the person's review of a pull request, over the page, and the button that
 //! opens it.
 
-use components::{Button, ReviewForm, SENT_FOR, Tone};
+use components::{Button, ButtonStyle, IconName, ReviewForm, SENT_FOR, Tone};
 use gpui::{
     AnyElement, App, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div,
     prelude::*,
@@ -192,17 +192,15 @@ impl ReadingView {
         let folds = self.folds_list(window);
         let button = |label: &str, short: &str| {
             let label = if folds { short } else { label };
-            Button::new("review", label.to_string())
+            Button::new("review", label.to_string()).style(ButtonStyle::Outline)
         };
         let button = if reviewing.sent.is_some() {
             button("Review sent", "Sent").outcome(Tone::Success)
         } else if reviewing.is_open() || (!review.sending && review.failed.is_none()) {
-            let label = match forge.waiting() {
-                0 => "Review".into(),
-                count => format!("Review {count}"),
-            };
-            let keys = shortcut(&WriteReview, cx).filter(|_| !folds);
-            button(&label, &label).when_some(keys, Button::shortcut)
+            button("Submit review", "")
+                .icon(IconName::Send)
+                .count(Some(forge.waiting()).filter(|&count| count > 0))
+                .tooltip("Submit review", shortcut(&WriteReview, cx))
         } else if review.sending {
             button("Sending", "Sending").busy(true)
         } else {

@@ -123,11 +123,11 @@ fn a_reply_written_during_a_review_is_sent_with_the_review(cx: &mut TestAppConte
     page.click("button:Add reply");
     assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
     assert!(!page.says_sent(id));
-    assert!(page.cx.debug_bounds("button:Review 2").is_some());
+    assert!(page.cx.debug_bounds("button:Submit review 2").is_some());
 
     // With the comment deleted, the review still has the reply to send.
     page.delete(comment);
-    assert!(page.cx.debug_bounds("button:Review 1").is_some());
+    assert!(page.cx.debug_bounds("button:Submit review 1").is_some());
     page.write_reply(id, "And thanks.");
     page.click("button:Add reply");
     assert_eq!(page.on_github("And thanks."), [Saved::InTheUnsentReview]);

@@ -187,7 +187,7 @@ fn a_review_summary_is_copied_before_quitting(cx: &mut TestAppContext) {
     window.click("rail:Pull requests");
     let newest = busy().open.into_iter().max_by_key(|pull| pull.updated);
     window.click(&format!("pull:{}", newest.unwrap().number));
-    window.click("button:Review");
+    window.click("button:Submit review");
     window.type_text("Nearly there.");
     window.close();
     window.click("button:Copy as prompt");

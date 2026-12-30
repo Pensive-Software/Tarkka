@@ -1,5 +1,5 @@
 use components::SENT_FOR;
-use gpui::TestAppContext;
+use gpui::{TestAppContext, size};
 use model::{
     ForgeId, ForgeProblem, NewReview, PullRequest, Remark, ReviewComment, Verdict, WriteProblem,
 };
@@ -10,7 +10,7 @@ use crate::{
         saving::tests::{Shown, saved},
         tests::settle,
     },
-    test_support::secondary,
+    test_support::{px, secondary},
 };
 
 impl Shown<'_> {
@@ -83,7 +83,19 @@ fn a_review_goes_out_with_its_comments(cx: &mut TestAppContext) {
     assert!(page.cx.debug_bounds("button:Review sent").is_some());
     page.cx.executor().advance_clock(SENT_FOR);
     settle(page.cx);
-    assert!(page.cx.debug_bounds("button:Review").is_some());
+    assert!(page.cx.debug_bounds("button:Submit review").is_some());
+}
+
+#[gpui::test]
+fn the_button_that_s_only_an_icon_in_a_narrow_window_opens_the_form(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let wide = page.cx.debug_bounds("button:Submit review").unwrap();
+    page.cx.simulate_resize(size(px(500.), px(800.)));
+    settle(page.cx);
+    let icon = page.cx.debug_bounds("button:Submit review").unwrap();
+    assert!(icon.size.width < wide.size.width / 2.);
+    page.click("button:Submit review");
+    assert!(page.form_is_open());
 }
 
 #[gpui::test]
@@ -98,7 +110,7 @@ fn a_reply_left_waiting_on_the_forge_goes_with_it(cx: &mut TestAppContext) {
         said.push(reply);
     };
     let mut page = Shown::with(waits, cx);
-    page.click("button:Review 1");
+    page.click("button:Submit review 1");
     page.press(&secondary("enter"));
     assert!(!page.form_is_open());
     let threads = page.read_there().threads.into_iter();
@@ -248,7 +260,7 @@ fn it_waits_for_a_comment_thats_being_changed(cx: &mut TestAppContext) {
     page.click("button:Edit");
     page.press(&secondary("a"));
     page.cx.simulate_input("Which pier?");
-    page.click("button:Review 1");
+    page.click("button:Submit review 1");
     page.cx.simulate_input("Nearly there.");
     page.press(&secondary("enter"));
     assert!(page.sent().is_empty() && page.form_is_open());

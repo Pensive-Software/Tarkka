@@ -127,17 +127,34 @@ impl RenderOnce for Tooltip {
 
 /// A tooltip of plain text for GPUI's own `tooltip`, which shows it after the pointer rests.
 pub fn text_tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView {
-    move |_, cx| cx.new(|_| TextTooltip(text.clone())).into()
+    tooltip_with_keys(text, None)
 }
 
-struct TextTooltip(SharedString);
+/// The same, with the keys that do what it says.
+pub(crate) fn tooltip_with_keys(
+    text: SharedString,
+    keys: Option<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    move |_, cx| {
+        let (text, keys) = (text.clone(), keys.clone());
+        cx.new(|_| TextTooltip { text, keys }).into()
+    }
+}
+
+struct TextTooltip {
+    text: SharedString,
+    keys: Option<SharedString>,
+}
 
 impl Render for TextTooltip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let text = self.0.clone();
+        let text = self.text.clone();
+        let keys = self.keys.clone().map(Kbd::new);
+        let content = div().flex().items_center().gap_2();
+        let content = content.child(text.clone()).children(keys);
         div()
             .debug_selector(|| format!("tooltip:{text}"))
-            .child(Tooltip::new(text.clone()))
+            .child(Tooltip::new(content))
     }
 }
 

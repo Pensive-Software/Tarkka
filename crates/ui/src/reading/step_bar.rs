@@ -160,7 +160,7 @@ impl ReadingView {
                 (true, "Pick a line", &[&PickUp, &PickDown]),
                 (true, "Pick several lines", &[&PickMoreUp, &PickMoreDown]),
                 (true, "Comment on them", &[&WriteComment]),
-                (reviews, "Send your review", &[&WriteReview]),
+                (reviews, "Submit your review", &[&WriteReview]),
                 (true, "Undo discarding a comment", &[&UndoDrop]),
                 (finds, "Find a file", &[&FindFile]),
                 (true, "Close what's open", &[&Dismiss]),

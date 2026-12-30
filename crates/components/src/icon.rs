@@ -105,6 +105,7 @@ pub enum IconName {
     ScrollText,
     Search,
     SearchX,
+    Send,
     Settings,
     Shield,
     ShieldOff,

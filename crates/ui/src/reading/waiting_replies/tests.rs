@@ -74,7 +74,7 @@ fn the_review_waits_until_a_reply_is_changed(cx: &mut TestAppContext) {
     page.click("button:Edit");
     page.cx.simulate_input(" Thanks.");
     let changed = format!("{REPLY} Thanks.");
-    page.click("button:Review 1");
+    page.click("button:Submit review 1");
     page.press(&secondary("enter"));
     assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
     page.click("button:Go to it");
