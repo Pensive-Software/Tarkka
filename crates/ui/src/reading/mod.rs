@@ -7,6 +7,7 @@ mod cards;
 mod comments;
 mod comments_list;
 mod conversation;
+mod dismissing;
 mod dropped;
 mod far;
 mod file_title;
@@ -398,51 +399,6 @@ impl ReadingView {
             return cx.propagate();
         }
         window.focus(&self.find.focus_handle(cx), cx);
-    }
-
-    /// Whether [`Self::dismiss`] has something to close before it leaves the page.
-    fn has_something_open(&self, window: &Window, cx: &App) -> bool {
-        self.keys_open
-            || self.find.focus_handle(cx).is_focused(window)
-            || self.list.open
-            || self.focused_reply_box(window, cx).is_some()
-            || self.comment_list.is_open()
-            || self.is_reviewing()
-            || self.escape_cancels_writing()
-            || self.is_finding(cx)
-    }
-
-    /// Closes one thing at a time, in this order:
-    ///
-    /// 1. the list of keys
-    /// 2. the file search that has focus, or the list of files that's over the page
-    /// 3. the reply box that has focus
-    /// 4. the comments list, or the review form
-    /// 5. the comment that's being written
-    /// 6. what a search left in the list of files
-    /// 7. the page itself, if there's a place to go back to
-    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
-        let finding = self.find.focus_handle(cx).is_focused(window);
-        if self.keys_open {
-            self.keys_open = false;
-        } else if finding || self.list.open {
-            self.close_list(window, cx);
-        } else if let Some(id) = self.focused_reply_box(window, cx) {
-            self.cancel_reply(id, window, cx);
-        } else if self.comment_list.is_open() {
-            self.close_comments(true, window, cx);
-        } else if self.is_reviewing() {
-            self.close_review(cx);
-        } else if self.escape_cancels_writing() {
-            self.cancel_writing(window, cx);
-        } else if self.is_finding(cx) {
-            self.stop_finding(cx);
-        } else if self.came_from.is_some() {
-            cx.emit(ReadingEvent::Left);
-        } else {
-            cx.propagate();
-        }
-        cx.notify();
     }
 }
 

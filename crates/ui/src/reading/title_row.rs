@@ -40,7 +40,7 @@ impl ReadingView {
         });
         let back = self.came_from.clone().map(|place| {
             // The key makes room for the button that opens the list.
-            let closed = self.has_something_open(window, cx) || folds;
+            let closed = self.closes_next(window, cx).is_some() || folds;
             BackButton::new("way-back", place)
                 .keys(shortcut(&Dismiss, cx), closed)
                 .on_click(view_callback(cx, |_: &mut Self, _, cx| {
