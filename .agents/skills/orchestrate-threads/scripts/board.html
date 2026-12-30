@@ -158,7 +158,7 @@
 
   function fit(board) {
     main.style.zoom = 1;
-    const steps = board.needs.length + 2;
+    const steps = Math.max(1, board.needs.length) + 2;
     for (let squeeze = 0; squeeze <= steps; squeeze++) {
       draw(board, squeeze);
       if (main.scrollHeight <= main.clientHeight) return;
