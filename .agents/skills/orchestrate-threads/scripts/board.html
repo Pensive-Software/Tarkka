@@ -33,15 +33,18 @@
   a { color: inherit; text-decoration: none; }
   a:hover { color: var(--text_strong); text-decoration: underline; }
   a:focus-visible { outline: 2px solid var(--accent_fg); outline-offset: 2px; border-radius: 2px; }
-  header { flex: none; height: 44px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; background: var(--surface_panel); border-bottom: 1px solid var(--border_subtle); }
+  header { flex: none; height: 44px; padding-inline: max(18px, 50% - 402px); display: flex; align-items: center; justify-content: space-between; background: var(--surface_panel); border-bottom: 1px solid var(--border_subtle); }
+  /* Centers the letters, not the line they're on, which has more room over them. */
+  header * { text-box: trim-both cap alphabetic; }
   header b { color: var(--text_strong); font-weight: 600; }
-  #sync { display: flex; align-items: center; gap: 7px; font: var(--label); color: var(--text_faint); }
-  #sync::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  #sync { font-weight: 500; color: var(--text_faint); }
+  #sync::before { content: ""; display: inline-block; margin-right: 7px; vertical-align: 1px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   #sync.behind { color: var(--diff_modified); }
   main { flex: 1; width: min(100%, 840px); min-height: 0; margin-inline: auto; overflow: hidden; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
   section, .clear, .queue { flex: none; overflow-wrap: anywhere; }
-  h2 { margin-bottom: 7px; font: var(--label); color: var(--text_muted); }
-  h2 span { margin-left: 5px; color: var(--text_faint); }
+  h2 { margin-bottom: 7px; display: flex; align-items: center; font: var(--label); font-weight: 600; color: var(--text_strong); }
+  h2 span { margin-left: 5px; font-weight: 500; color: var(--text_faint); }
+  h2::after { content: ""; flex: 1; margin-left: 12px; border-top: 1px solid var(--border_subtle); }
   .one-line { padding-right: 28px; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 
   .need { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 12px; padding: 11px 13px 11px 11px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
@@ -66,9 +69,14 @@
   .menu a { display: block; padding: 5px 8px; border-radius: 4px; font: var(--small); }
   .menu a:hover { background: var(--surface_selected); text-decoration: none; }
 
-  .row { height: var(--row_height); display: grid; grid-template-columns: 20px minmax(0, 2fr) minmax(0, 3fr) auto auto; gap: 10px; align-items: center; color: var(--text_faint); }
-  .row.wide { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
-  .row.names { height: auto; min-height: var(--row_height); }
+  .rows { display: grid; grid-template-columns: 15px minmax(0, 2fr) minmax(0, 3fr) minmax(32px, auto) auto; column-gap: 10px; }
+  .rows.wide { grid-template-columns: 15px minmax(0, 1fr) auto auto; }
+  .row { height: var(--row_height); grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; color: var(--text_faint); }
+  .row > svg { margin-left: -2px; }
+  .row time { text-align: right; }
+  .row .buttons { display: grid; grid-template-columns: auto 78px; }
+  .row .button { justify-content: center; }
+  .row.names { height: auto; min-height: var(--row_height); grid-template-columns: 15px minmax(0, 1fr); }
   .problem { color: var(--diff_modified); white-space: nowrap; }
   button { background: none; cursor: pointer; }
   .seen { padding: 0; border: 0; color: var(--text_muted); font: inherit; }
@@ -136,10 +144,11 @@
     <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span>${end}${buttons(it)}</div>`;
   const problem = (it) => it.name in board.problems && `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
   const pullRequest = (it) => `
-    <div class="row wide">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${problem(it) || "<span>reviewed, checks pass</span>"}${buttons(it)}</div>`;
-  const inline = (icon, names) => `<div class="row wide names">${icons[icon]}<span>${names.join(", ")}</span></div>`;
+    <div class="row">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${problem(it) || "<span>reviewed, checks pass</span>"}${buttons(it)}</div>`;
+  const inline = (icon, names) => `<div class="row names">${icons[icon]}<span>${names.join(", ")}</span></div>`;
   const names = (icon, entries) => inline(icon, entries.map((it) => opens(it.name, it)));
   const pullRequests = (entries) => inline(entries.some(problem) ? "alert" : "check", entries.map((it) => opens(`#${it.name}`, it) + (problem(it) ? ` ${problem(it)}` : "")));
+  const rows = (entries, row) => `<div class="rows">${entries.map(row).join("")}</div>`;
   const section = (title, entries, body) => entries.length ? `<section><h2>${title}<span>${entries.length}</span></h2>${body}</section>` : "";
 
   /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
@@ -150,9 +159,9 @@
       (board.needs.length
         ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
         : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
-      section("Ready to merge", board.ready, squeeze > 2 ? pullRequests(board.ready) : board.ready.map(pullRequest).join("")) +
-      section("To read, no answer needed", board.read, squeeze > 1 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`)).join("")) +
-      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing, time(it.since, "age"))).join("")) +
+      section("Ready to merge", board.ready, squeeze > 2 ? pullRequests(board.ready) : `<div class="rows wide">${board.ready.map(pullRequest).join("")}</div>`) +
+      section("To read, no answer needed", board.read, squeeze > 1 ? names("page", board.read) : rows(board.read, (it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`))) +
+      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : rows(board.working, (it) => row("busy", it, it.doing, time(it.since, "age")))) +
       (board.queue.length ? `<p class="queue">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
   }
 
