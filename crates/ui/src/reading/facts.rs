@@ -115,9 +115,8 @@ impl ReadingView {
         cx: &Context<Self>,
     ) -> Div {
         let checks = self.checks_line(&overview.checks, full, cx).map(|line| {
-            let listed = self.check_rows(&overview.checks, full, Place::Beside, cx);
-            let rows = [line.into_any_element()].into_iter().chain(listed);
-            group("Checks", rows, cx)
+            let listed = self.listed_checks(&overview.checks, full, Place::Beside, cx);
+            group("Checks", [line.into_any_element()], cx).children(listed)
         });
         let (reviewed, requested) = (reviewed(full), requested(full));
         let nobody = reviewed.is_empty() && requested.is_empty();
@@ -166,9 +165,9 @@ impl ReadingView {
             .children(self.checks_line(&overview.checks, full, cx))
             .children(everyone)
             .children(nobody);
-        let listed = self.check_rows(&overview.checks, full, Place::UnderTitle, cx);
+        let listed = self.listed_checks(&overview.checks, full, Place::UnderTitle, cx);
         // Apart from the people, who can be on the line right above.
-        let listed = (!listed.is_empty()).then(|| div().mt(dp(10.)).children(listed));
+        let listed = listed.map(|listed| listed.mt(dp(10.)));
         div()
             .debug_selector(|| "facts-under-title".into())
             .child(self.standing_under_title(full, cx))

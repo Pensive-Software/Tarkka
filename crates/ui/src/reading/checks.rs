@@ -3,7 +3,7 @@
 use components::{FadeText, Icon, IconButton, IconName, Spinner, text_tooltip};
 use gpui::{AnyElement, App, Context, Div, ElementId, SharedString, div, prelude::*};
 use model::{Check, CheckState, Checks, PullRequest};
-use theme::{ActiveTheme, IconSize, Typeset, dp};
+use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Typeset, dp};
 
 use super::{
     ReadingView,
@@ -13,6 +13,9 @@ use crate::{
     age::{age, took},
     view_callback,
 };
+
+/// Between a row's mark and its text.
+const GAP: Dp = dp(9.);
 
 /// Which checks are listed.
 #[derive(Default)]
@@ -94,7 +97,7 @@ fn arrow(open: bool, cx: &App) -> Icon {
 }
 
 fn row() -> Div {
-    div().flex().items_center().gap(dp(9.)).h(ROW)
+    div().flex().items_center().gap(GAP).h(ROW)
 }
 
 impl ReadingView {
@@ -124,17 +127,17 @@ impl ReadingView {
         Some(line)
     }
 
-    /// Lists the failed ones first, then the ones still running, and the rest only when asked to.
-    /// Empty while they aren't listed.
-    pub(super) fn check_rows(
+    /// Lists the failed ones first, then the ones still running, and the rest only when asked to,
+    /// all along a guide from the line's mark. `None` while they aren't listed.
+    pub(super) fn listed_checks(
         &self,
         list: &ChecksList,
         full: &PullRequest,
         place: Place,
         cx: &Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Option<Div> {
         if !list.open {
-            return Vec::new();
+            return None;
         }
         let first = [CheckState::Failed, CheckState::Running];
         let first = first.into_iter().flat_map(|state| those(full, state));
@@ -163,7 +166,20 @@ impl ReadingView {
         if !folds || list.passed_open {
             rows.extend(those(full, CheckState::Passed).map(row_of));
         }
-        rows
+        // It can have nothing but skipped ones.
+        if rows.is_empty() {
+            return None;
+        }
+        let mark = cx.density().icon(IconSize::Medium);
+        let guide = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(mark / 2.)
+            .w(HAIRLINE)
+            .bg(cx.theme().colors.border);
+        let listed = div().debug_selector(|| "listed-checks".into()).relative();
+        Some(listed.pl(mark + GAP).child(guide).children(rows))
     }
 
     /// Changes which are listed, which makes the overview taller or shorter.

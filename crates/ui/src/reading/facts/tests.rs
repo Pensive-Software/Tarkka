@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{Bounds, Entity, Modifiers, TestAppContext, VisualTestContext, point, size};
 use model::{CheckState, PullRequest, fixtures::FakeGit};
@@ -137,4 +137,37 @@ fn a_check_s_tooltip_has_its_whole_name(cx: &mut TestAppContext) {
     settle(cx);
     let tooltip = "tooltip:test (windows-latest, stable, every feature): failed";
     assert!(cx.debug_bounds(tooltip).is_some());
+}
+
+#[gpui::test]
+fn the_checks_are_listed_further_in_than_their_line(cx: &mut TestAppContext) {
+    let fail_one = |full: &mut PullRequest| full.checks[0].state = CheckState::Failed;
+    let (_, cx) = page(fail_one, cx);
+    for (width, place) in [(1200., "facts-beside"), (900., "facts-under-title")] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(cx);
+        assert!(cx.debug_bounds(place).is_some());
+        let line = cx.debug_bounds("checks").unwrap();
+        assert!(cx.debug_bounds("passed-checks").unwrap().left() > line.left());
+    }
+}
+
+#[gpui::test]
+fn nothing_is_listed_once_every_check_was_skipped(cx: &mut TestAppContext) {
+    let fail_one = |full: &mut PullRequest| full.checks[0].state = CheckState::Failed;
+    let (view, cx) = page(fail_one, cx);
+    cx.simulate_resize(size(px(900.), px(900.)));
+    settle(cx);
+    assert!(cx.debug_bounds("listed-checks").is_some());
+    view.update(cx, |view, cx| {
+        let overview = view.overview_mut().unwrap();
+        let mut full = PullRequest::clone(overview.known.full().unwrap());
+        for check in &mut full.checks {
+            check.state = CheckState::Skipped;
+        }
+        overview.show(Rc::new(full), "", cx);
+        cx.notify();
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("listed-checks").is_none());
 }
