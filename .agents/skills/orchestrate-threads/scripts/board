@@ -9,6 +9,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -70,13 +71,13 @@ def editing():
         part.replace(path)
 
 
-def find(entries, field, value):
-    return next((it for it in entries if it[field] == value), None)
+def find(entries, **fields):
+    return next((it for it in entries if fields.items() <= it.items()), None)
 
 
-def put(entries, entry, field="name"):
-    """Adds the entry, or updates the one it's about without losing its place."""
-    old = find(entries, field, entry[field])
+def put(entries, entry, *fields):
+    """Adds the entry, or updates the one with the same fields without losing its place."""
+    old = find(entries, **{field: entry[field] for field in fields})
     if old:
         old.update(entry)
     else:
@@ -89,18 +90,33 @@ def take_off(board, name, *lists):
 
 
 def pull_request(number):
+    """What GitHub says about the PR, or `None` if it can't be read."""
     fields = "title,url,state,isDraft,headRefOid,mergeable,statusCheckRollup"
-    out = subprocess.run(
-        ["gh", "pr", "view", str(number), "--json", fields], cwd=HERE, capture_output=True, text=True
-    )
-    return json.loads(out.stdout) if out.returncode == 0 else None
+    command = ["gh", "pr", "view", str(number), "--json", fields]
+    try:
+        return json.loads(subprocess.check_output(command, cwd=HERE, stderr=subprocess.DEVNULL, timeout=30))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
-def replaced(run, runs):
-    """GitHub keeps listing a run that a newer one replaced. A cancelled one can have another name."""
-    newer = [it for it in runs if it.get("startedAt", "") > run.get("startedAt", "")]
-    newer = [it for it in newer if it.get("workflowName") == run.get("workflowName")]
-    return any(it.get("name") == run.get("name") or run.get("conclusion") == "CANCELLED" for it in newer)
+def workflow_run(check):
+    found = re.search(r"/actions/runs/(\d+)/", check.get("detailsUrl") or "")
+    return int(found[1]) if found else 0
+
+
+def replaced(check, checks):
+    """GitHub keeps listing a check that a newer one replaced. If its whole run was cancelled early, the
+    newer one can have another name."""
+
+    def replaces(it):
+        if it.get("workflowName") != check.get("workflowName"):
+            return False
+        if check.get("conclusion") == "CANCELLED" and workflow_run(it) > workflow_run(check) > 0:
+            return True
+        same = (it.get("name"), it.get("context")) == (check.get("name"), check.get("context"))
+        return same and it.get("startedAt", "") > check.get("startedAt", "")
+
+    return any(replaces(it) for it in checks)
 
 
 def why_not_ready(pr, reviewed):
@@ -144,11 +160,11 @@ def about(args):
 def needs(args):
     entry = about(args) | {"question": args.question, "pick": args.pick, "links": args.link}
     with editing() as board:
-        if not find(board["needs"], "question", args.question):
+        if not find(board["needs"], name=args.name, question=args.question):
             board["asked"] += 1
             # Two digits fit the page.
             entry["number"] = (board["asked"] - 1) % 99 + 1
-        put(board["needs"], entry, "question")
+        put(board["needs"], entry, "name", "question")
         take_off(board, args.name, "working", "queue")
 
 
@@ -160,50 +176,55 @@ def ready(args):
     with editing() as board:
         shown = {"number": args.number, "title": pr["title"], "url": pr["url"]}
         entry = {"name": str(args.number), "thread": args.thread, "prs": [shown]}
-        put(board["ready"], entry | {"reviewed": args.reviewed})
+        put(board["ready"], entry | {"reviewed": args.reviewed}, "name")
 
 
 def read(args):
     entry = about(args) | {"summary": args.summary}
     with editing() as board:
-        put(board["read"], entry)
+        put(board["read"], entry, "name", "summary")
+        take_off(board, args.name, "queue")
 
 
 def working(args):
     entry = about(args) | {"doing": args.doing}
     with editing() as board:
-        asked = find(board["needs"], "name", args.name)
+        asked = find(board["needs"], name=args.name)
         if asked:
             sys.exit(f"Question {asked['number']} of {args.name} has no answer yet. Drop it once it does.")
-        old = find(board["working"], "name", args.name)
+        old = find(board["working"], name=args.name)
         if old and old["doing"] != args.doing:
             old["since"] = time.time()
-        put(board["working"], entry)
+        put(board["working"], entry, "name")
         take_off(board, args.name, "queue")
 
 
 def queue(args):
     with editing() as board:
-        put(board["queue"], {"name": args.name})
+        if find(board["working"], name=args.name) or find(board["needs"], name=args.name):
+            sys.exit(f"{args.name} has started already.")
+        put(board["queue"], {"name": args.name}, "name")
 
 
 def drop(args):
     with editing() as board:
-        field, key = ("number", int(args.key)) if args.list == "needs" else ("name", args.key)
-        entry = find(board[args.list], field, key) or sys.exit(f"No {args.key} under {args.list}.")
-        board[args.list].remove(entry)
+        field = "number" if args.list == "needs" else "name"
+        left = [it for it in board[args.list] if str(it[field]) != args.key]
+        if left == board[args.list]:
+            sys.exit(f"No {args.key} under {args.list}.")
+        board[args.list] = left
 
 
 def finish_sorting(_):
     began = time.time()
     entries = load()["ready"]
     wrong = problems(entries)
+    serve_in_background()
     if wrong:
         said = (f"#{name} is listed as ready, but {why or 'gh cannot read it'}." for name, why in wrong.items())
         sys.exit("\n".join(said))
     with editing() as board:
         board["unsorted"] = [it for it in board["unsorted"] if it > began]
-    serve_in_background()
 
 
 def hook_input():
@@ -277,9 +298,9 @@ class Page(BaseHTTPRequestHandler):
         # Another site can't send this header without permission, which this server never gives.
         if self.path != "/seen" or "X-Board" not in self.headers:
             return self.send_error(404)
-        name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        seen = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with editing() as board:
-            take_off(board, name, "read")
+            board["read"] = [it for it in board["read"] if [it["name"], it["summary"]] != seen]
         self.reply("application/json", b"{}")
 
     def reply(self, kind, body):
@@ -322,17 +343,24 @@ def serve_in_background():
     sys.exit(f"The page didn't start on port {PORT}. Something else may be using it.")
 
 
+def has_hooks(settings):
+    added = json.loads(settings.read_text()).get("hooks", {}) if settings.exists() else {}
+    return all(ours in added.get(event, []) for event, groups in HOOKS.items() for ours in groups)
+
+
 def start(_):
+    # A plain terminal has no session. The board then stays with the one it had, but the page only
+    # says it's up to date again once a hook has run there.
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     with editing() as board:
-        if session and session != board["session"]:
-            if board["session"]:
+        if session != board["session"]:
+            if session and board["session"]:
                 print("This session has taken the board over from another one.")
-            board |= {"session": session, "hooked": False}
+            board |= {"session": session or board["session"], "hooked": False}
     serve_in_background()
     print(URL)
     settings = main_checkout() / ".claude/settings.local.json"
-    if not settings.exists() or SCRIPT not in settings.read_text():
+    if not has_hooks(settings):
         print(f"Nothing makes you keep the board up to date yet. Add these hooks to {settings}:")
         print(json.dumps({"hooks": HOOKS}, indent=2))
 

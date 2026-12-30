@@ -80,7 +80,7 @@ After every message, sort what came in, then run `board sorted`. Read what a thr
 - **working**: a thread or a review agent that's busy. Drop it once its PR is ready and it has nothing else to do.
 - **queue**: a task waiting for a slot.
 
-Each entry has a T3 button that opens its thread and a GitHub button that opens its PRs. Give the thread's link with `--thread`, and each of its PRs with `--pr`.
+An entry's T3 button opens its thread, and its GitHub button opens its PRs. Give the thread's link with `--thread`, and each of its PRs with `--pr`.
 
 Drop a question only when the user has answered it, never because it's old or you'd decide it yourself.
 
@@ -93,7 +93,7 @@ Two hooks keep you from forgetting the board. They run in every Claude Code sess
 - **UserPromptSubmit** runs `board arrived`, which counts a message as not sorted yet. The page shows that count.
 - **Stop** runs `board check`. If you end a turn with messages not sorted, it sends you back once to sort them.
 
-They go in `.claude/settings.local.json`, which is never committed, because hooks in a skill's frontmatter are lost when a session resumes. If they're missing, `board start` prints them. Ask the user before you add them, and keep what's already in the file. Until they've run, the page says "Hooks haven't run yet".
+They go in `.claude/settings.local.json`, which Git ignores, because hooks in a skill's frontmatter are lost when a session resumes. If they're missing, `board start` prints them. Ask the user before you add them, and keep what's already in the file. Until they've run, the page says "Hooks haven't run yet".
 
 ## Notes
 

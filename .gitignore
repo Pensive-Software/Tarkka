@@ -1,3 +1,4 @@
 /target
 /.cargo/local.toml
 /.claude/notes/
+/.claude/settings.local.json

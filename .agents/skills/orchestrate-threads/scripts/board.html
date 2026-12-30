@@ -51,8 +51,9 @@
   .pick { margin-top: 2px; }
   .pick span { color: var(--text_faint); }
   .about { margin-top: 7px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font: var(--label); color: var(--text_muted); }
-  .about .one-line { min-width: 0; margin-right: -28px; }
-  .about time { margin-left: auto; color: var(--text_faint); }
+  .about .one-line { max-width: 100%; margin-right: -28px; }
+  .about .end { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+  .about time { color: var(--text_faint); }
   .need.short { height: 36px; grid-template-columns: 24px minmax(0, 1fr) auto; padding-block: 0; align-items: center; }
   .need.short + .need.short { margin-top: 4px; }
   .need.short .question { font: var(--small); font-weight: 500; }
@@ -75,6 +76,7 @@
   .row .name { color: var(--text); }
   svg { width: 15px; height: 15px; justify-self: center; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .check { stroke: var(--diff_added); }
+  .alert { stroke: var(--diff_modified); }
   .page { stroke: var(--text_muted); }
   .clear { padding: 26px 0 22px; text-align: center; font: var(--body); color: var(--text_muted); }
   .clear b { display: block; font-weight: 600; color: var(--text_strong); }
@@ -87,6 +89,7 @@
   const sync = document.querySelector("#sync");
   const icons = {
     check: '<svg class="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    alert: '<svg class="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>',
     page: '<svg class="page" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M8 13h8M8 17h5"/></svg>',
     more: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
     busy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></svg>',
@@ -116,7 +119,8 @@
     return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
   }
 
-  const waiting = (it) => age(it.since) === "now" ? "new" : `waiting ${age(it.since)}`;
+  const ages = { age, waiting: (since) => age(since) === "now" ? "new" : `waiting ${age(since)}` };
+  const time = (since, as) => `<time data-since="${since}" data-as="${as}">${ages[as](since)}</time>`;
   const need = (it, short) => short
     ? `<article class="need short"><span class="number">${it.number}</span><p class="question one-line">${escaped(it.question)}</p>${buttons(it)}</article>`
     : `
@@ -125,19 +129,17 @@
       <div>
         <p class="question">${escaped(it.question)}</p>
         <p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>
-        <div class="about"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<time>${waiting(it)}</time>${buttons(it)}</div>
+        <div class="about"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<span class="end">${time(it.since, "waiting")}${buttons(it)}</span></div>
       </div>
     </article>`;
   const row = (icon, it, detail, end) => `
     <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span>${end}${buttons(it)}</div>`;
-  const status = (it) => {
-    if (!(it.name in board.problems)) return "<span>reviewed, checks pass</span>";
-    return `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
-  };
+  const problem = (it) => it.name in board.problems && `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
   const pullRequest = (it) => `
-    <div class="row wide">${icons.check}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${status(it)}${buttons(it)}</div>`;
-  const names = (icon, entries) => `
-    <div class="row wide names">${icons[icon]}<span>${entries.map((it) => opens(icon === "check" ? `#${it.name}` : it.name, it)).join(", ")}</span></div>`;
+    <div class="row wide">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${problem(it) || "<span>reviewed, checks pass</span>"}${buttons(it)}</div>`;
+  const inline = (icon, names) => `<div class="row wide names">${icons[icon]}<span>${names.join(", ")}</span></div>`;
+  const names = (icon, entries) => inline(icon, entries.map((it) => opens(it.name, it)));
+  const pullRequests = (entries) => inline(entries.some(problem) ? "alert" : "check", entries.map((it) => opens(`#${it.name}`, it) + (problem(it) ? ` ${problem(it)}` : "")));
   const section = (title, entries, body) => entries.length ? `<section><h2>${title}<span>${entries.length}</span></h2>${body}</section>` : "";
 
   /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
@@ -149,9 +151,9 @@
       (board.needs.length
         ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
         : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
-      section("Ready to merge", board.ready, lists > 1 ? names("check", board.ready) : board.ready.map(pullRequest).join("")) +
-      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(it.name)}">Seen</button>`)).join("")) +
-      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing, `<time>${age(it.since)}</time>`)).join("")) +
+      section("Ready to merge", board.ready, lists > 1 ? pullRequests(board.ready) : board.ready.map(pullRequest).join("")) +
+      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`)).join("")) +
+      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing, time(it.since, "age"))).join("")) +
       (board.queue.length ? `<p class="queue">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
   }
 
@@ -169,18 +171,18 @@
   let drawn;
   async function refresh() {
     try {
-      const reply = await (await fetch("board.json")).text();
-      // Drawing again would drop the focus and any selected text, so it waits for a change.
-      const now = reply + Math.floor(Date.now() / 60000);
-      if (now === drawn || main.querySelector(":popover-open")) return;
-      board = JSON.parse(reply);
-      const behind = board.unsorted.length;
+      const { unsorted, hooked, ...lists } = await (await fetch("board.json")).json();
+      const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
-      sync.className = behind || !board.hooked ? "behind" : "";
-      sync.textContent = behind ? `${messages} not sorted yet, ${age(board.unsorted[0])}` : board.hooked ? "Up to date" : "Hooks haven't run yet";
+      sync.className = behind || !hooked ? "behind" : "";
+      sync.textContent = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : hooked ? "Up to date" : "Hooks haven't run yet";
+      for (const it of main.querySelectorAll("time")) it.textContent = ages[it.dataset.as](it.dataset.since);
+      // Drawing again closes an open menu and drops the focus and any selected text, so it waits for a change.
+      if (JSON.stringify(lists) === drawn) return;
+      board = lists;
       document.title = board.needs.length ? `(${board.needs.length}) Threads` : "Threads";
       fit(board);
-      drawn = now;
+      drawn = JSON.stringify(lists);
     } catch {
       drawn = undefined;
       sync.className = "behind";
@@ -189,7 +191,7 @@
   }
   main.addEventListener("click", async ({ target }) => {
     if (target.dataset.seen === undefined) return;
-    await fetch("seen", { method: "POST", headers: { "X-Board": "1" }, body: JSON.stringify(target.dataset.seen) });
+    await fetch("seen", { method: "POST", headers: { "X-Board": "1" }, body: target.dataset.seen });
     refresh();
   });
   addEventListener("resize", () => board && fit(board));
