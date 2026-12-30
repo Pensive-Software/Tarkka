@@ -181,7 +181,7 @@ impl ReadingView {
         if !self.is_kept() || self.lists_sent() {
             return None;
         }
-        if !self.saves_comments() {
+        if !self.is_pull_request() {
             return Some("Kept until you quit".into());
         }
         let failed = |comment: &&Comment| matches!(&comment.saving, Saving::Failed(failed) if !failed.deleting);

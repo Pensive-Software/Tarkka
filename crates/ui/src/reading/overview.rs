@@ -112,7 +112,7 @@ impl Overview {
             let looks = looks.await;
             view.update(cx, |view: &mut ReadingView, cx| {
                 for (at, look) in looks {
-                    let overview = view.overview.as_mut();
+                    let overview = view.overview_mut();
                     if let Some(written) = overview.and_then(|it| it.written().nth(at)) {
                         written.look = look.into();
                     }
@@ -130,18 +130,26 @@ impl Overview {
 }
 
 impl ReadingView {
+    pub(super) fn overview(&self) -> Option<&Overview> {
+        Some(&self.pull_request.as_ref()?.overview)
+    }
+
+    pub(super) fn overview_mut(&mut self) -> Option<&mut Overview> {
+        Some(&mut self.pull_request.as_mut()?.overview)
+    }
+
     pub(super) fn reads_overview(&self) -> bool {
-        (self.overview.as_ref()).is_some_and(|overview| overview.being_read)
+        self.overview().is_some_and(|overview| overview.being_read)
     }
 
     /// Whether only what the list knows of a pull request is here so far.
     pub(super) fn is_opening(&self) -> bool {
-        (self.overview.as_ref()).is_some_and(Overview::is_opening)
+        self.overview().is_some_and(Overview::is_opening)
     }
 
     /// `None` when it has none.
     pub(super) fn overview_height(&self) -> Option<Pixels> {
-        self.overview.as_ref()?.height
+        self.overview()?.height
     }
 
     /// Only drawing it tells how tall it is. Only for while the page draws.
@@ -149,7 +157,7 @@ impl ReadingView {
         let Some(measured) = self.measurements(window, cx) else {
             return;
         };
-        let Some(overview) = &self.overview else {
+        let Some(overview) = self.overview() else {
             return;
         };
         let inside = width_inside(measured.width, window);
@@ -168,7 +176,7 @@ impl ReadingView {
         if known.is_some() && !remarks_changed {
             return;
         }
-        if let Some(overview) = &mut self.overview {
+        if let Some(overview) = self.overview_mut() {
             overview.top = Some((from, top));
             let end = overview.conversation.place(top, cx.density(), window);
             overview.height = Some(end + PADDING_BOTTOM.to_pixels(window.rem_size()));
@@ -186,7 +194,7 @@ impl ReadingView {
     }
 
     fn turn_section(&mut self, section: usize, cx: &mut Context<Self>) {
-        if let Some(overview) = &mut self.overview {
+        if let Some(overview) = self.overview_mut() {
             if !overview.turned.remove(&section) {
                 overview.turned.insert(section);
             }
@@ -204,7 +212,7 @@ impl ReadingView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Vec<Div> {
-        let Some((overview, height)) = self.overview.as_ref().zip(self.overview_height()) else {
+        let Some((overview, height)) = self.overview().zip(self.overview_height()) else {
             return Vec::new();
         };
         if scrolled >= height {

@@ -14,7 +14,7 @@ use super::{
     comments::{CommentId, Status},
     loading::Loading,
     new_commits::{show_label, who_pushed},
-    pull_request::Reader,
+    pull_request::PullRequestPage,
     saving::refusal,
 };
 use crate::{
@@ -46,6 +46,11 @@ impl Reviewing {
 }
 
 impl ReadingView {
+    pub(super) fn is_reviewing(&self) -> bool {
+        let pull_request = self.pull_request.as_ref();
+        pull_request.is_some_and(|it| it.reviewing.is_open())
+    }
+
     pub(super) fn write_review(
         &mut self,
         _: &WriteReview,
@@ -53,11 +58,11 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         let done = matches!(self.loading, Loading::Done { .. });
-        let Some(reader) = self.reader.as_ref().filter(|_| done) else {
+        let Some(pull_request) = self.pull_request.as_ref().filter(|_| done) else {
             return cx.propagate();
         };
-        let forge = reader.forge.clone();
-        if self.reviewing.form.is_none() {
+        let forge = pull_request.forge.clone();
+        if !self.is_reviewing() {
             self.keys_open = false;
             self.close_list_over_page(window, cx);
             self.close_comments(false, window, cx);
@@ -71,14 +76,17 @@ impl ReadingView {
                 let text = summary.read(cx).text().to_string();
                 this.change_review(|review| review.text = text, cx);
             });
-            self.reviewing.form = Some(Form {
-                summary,
-                _typed: typed,
-            });
+            if let Some(pull_request) = &mut self.pull_request {
+                pull_request.reviewing.form = Some(Form {
+                    summary,
+                    _typed: typed,
+                });
+            }
             // Finds newer commits to tell of. When that fails, sending does too and says why.
             forge.update(cx, |forge, cx| forge.read(cx)).detach();
         }
-        if let Some(form) = &self.reviewing.form {
+        let pull_request = self.pull_request.as_ref();
+        if let Some(form) = pull_request.and_then(|it| it.reviewing.form.as_ref()) {
             window.focus(&form.summary.focus_handle(cx), cx);
         }
         cx.notify();
@@ -89,25 +97,30 @@ impl ReadingView {
         change: impl FnOnce(&mut NewReview),
         cx: &mut Context<Self>,
     ) {
-        if let Some(reader) = &self.reader {
-            (reader.forge).update(cx, |forge, cx| forge.write_review(change, cx));
+        if let Some(pull_request) = &self.pull_request {
+            (pull_request.forge).update(cx, |forge, cx| forge.write_review(change, cx));
         }
     }
 
     /// What's written stays.
     pub(super) fn close_review(&mut self, cx: &mut Context<Self>) {
-        if let Some(form) = self.reviewing.form.take() {
+        let pull_request = self.pull_request.as_mut();
+        if let Some(form) = pull_request.and_then(|it| it.reviewing.form.take()) {
             self.put_away = Some(form.summary.focus_handle(cx));
             cx.notify();
         }
     }
 
     pub(super) fn send_review(&mut self, _: &SendReview, _: &mut Window, cx: &mut Context<Self>) {
-        if self.reviewing.is_open() && self.is_editing(cx) {
+        if self.is_reviewing() && self.is_editing(cx) {
             return;
         }
-        match self.reader.as_ref().filter(|_| self.reviewing.is_open()) {
-            Some(Reader { forge, commits, .. }) => {
+        match self
+            .pull_request
+            .as_ref()
+            .filter(|it| it.reviewing.is_open())
+        {
+            Some(PullRequestPage { forge, commits, .. }) => {
                 let commit = commits.head.clone();
                 forge.update(cx, |forge, cx| forge.send_review(commit, cx));
             }
@@ -123,27 +136,44 @@ impl ReadingView {
     }
 
     fn thread_with_change(&self, cx: &App) -> Option<CommentId> {
-        let thread = self.reader.as_ref()?.forge.read(cx).thread_with_change()?;
+        let thread = self
+            .pull_request
+            .as_ref()?
+            .forge
+            .read(cx)
+            .thread_with_change()?;
         Some(self.comments.on_forge(thread)?.id)
     }
 
     /// Keeps the form open for what was written since.
     pub(super) fn review_sent(&mut self, _: &ReviewSent, cx: &mut Context<Self>) {
-        let review = (self.reader.as_ref()).map(|reader| &reader.forge.read(cx).review().written);
-        if review.is_some_and(|written| written.text.trim().is_empty()) {
+        let Some(PullRequestPage {
+            forge, reviewing, ..
+        }) = &mut self.pull_request
+        else {
+            return;
+        };
+        let done = |view: &mut Self| {
+            if let Some(pull_request) = &mut view.pull_request {
+                pull_request.reviewing.sent = None;
+            }
+        };
+        reviewing.sent = Some(change_after(SENT_FOR, done, cx));
+        if forge.read(cx).review().written.text.trim().is_empty() {
             self.close_review(cx);
         }
-        let done = |view: &mut Self| view.reviewing.sent = None;
-        self.reviewing.sent = Some(change_after(SENT_FOR, done, cx));
         cx.notify();
     }
 
     /// Has the form show what's written in another window.
     pub(super) fn show_review(&mut self, cx: &mut Context<Self>) {
-        let (Some(reader), Some(form)) = (&self.reader, &self.reviewing.form) else {
+        let Some(pull_request) = &self.pull_request else {
             return;
         };
-        let text = &reader.forge.read(cx).review().written.text;
+        let Some(form) = &pull_request.reviewing.form else {
+            return;
+        };
+        let text = &pull_request.forge.read(cx).review().written.text;
         if form.summary.read(cx).text() != text {
             let text = text.clone();
             (form.summary).update(cx, |summary, cx| summary.set_text(text, cx));
@@ -153,7 +183,10 @@ impl ReadingView {
     /// `None` until everything about the pull request is read.
     pub(super) fn review_button(&self, window: &Window, cx: &Context<Self>) -> Option<Button> {
         let done = matches!(self.loading, Loading::Done { .. });
-        let forge = self.reader.as_ref().filter(|_| done)?.forge.read(cx);
+        let PullRequestPage {
+            forge, reviewing, ..
+        } = self.pull_request.as_ref().filter(|_| done)?;
+        let forge = forge.read(cx);
         forge.known().full()?;
         let review = forge.review();
         let folds = self.folds_list(window);
@@ -161,9 +194,9 @@ impl ReadingView {
             let label = if folds { short } else { label };
             Button::new("review", label.to_string())
         };
-        let button = if self.reviewing.sent.is_some() {
+        let button = if reviewing.sent.is_some() {
             button("Review sent", "Sent").outcome(Tone::Success)
-        } else if self.reviewing.is_open() || (!review.sending && review.failed.is_none()) {
+        } else if reviewing.is_open() || (!review.sending && review.failed.is_none()) {
             let label = match forge.waiting() {
                 0 => "Review".into(),
                 count => format!("Review {count}"),
@@ -177,8 +210,7 @@ impl ReadingView {
         };
         Some(
             button.on_click(view_callback(cx, |this: &mut Self, window, cx| match this
-                .reviewing
-                .is_open()
+                .is_reviewing()
             {
                 true => this.close_review(cx),
                 false => this.write_review(&WriteReview, window, cx),
@@ -187,9 +219,9 @@ impl ReadingView {
     }
 
     pub(super) fn review_form(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
-        let summary = self.reviewing.form.as_ref()?.summary.clone();
-        let (reader, page) = (self.reader.as_ref()?, self.bounds.get()?);
-        let forge = reader.forge.read(cx);
+        let (pull_request, page) = (self.pull_request.as_ref()?, self.bounds.get()?);
+        let summary = pull_request.reviewing.form.as_ref()?.summary.clone();
+        let forge = pull_request.forge.read(cx);
         let (pull, review) = (forge.known().pull(), forge.review());
         let around = (MARGIN * 2.).to_pixels(window.rem_size());
         let room = page.size.map(|side| (side - around).max(Pixels::ZERO));
@@ -234,8 +266,8 @@ impl ReadingView {
                 this.open_comments(part, cx)
             }))
             .on_save(view_callback(cx, |this: &mut Self, _, cx| {
-                if let Some(reader) = &this.reader {
-                    (reader.forge).update(cx, |forge, cx| forge.try_failed_again(cx));
+                if let Some(pull_request) = &this.pull_request {
+                    (pull_request.forge).update(cx, |forge, cx| forge.try_failed_again(cx));
                 }
             }))
             .on_show_commits(view_callback(cx, |this: &mut Self, _, cx| {

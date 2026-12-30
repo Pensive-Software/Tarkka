@@ -105,7 +105,7 @@ impl ReadingView {
     fn read_at(&mut self, change: usize, on_overview: bool, cx: &mut Context<Self>) {
         let from = self.current_file();
         self.current = change;
-        if let Some(overview) = &mut self.overview {
+        if let Some(overview) = self.overview_mut() {
             overview.being_read = on_overview;
         }
         let to = self.current_file();
@@ -181,7 +181,7 @@ impl ReadingView {
         }
         let rem = window.rem_size();
         let line = self.scroll_top() + TRACKING_LINE.to_pixels(rem);
-        if self.overview.is_some() && line < self.geometry.top(0) {
+        if self.is_pull_request() && line < self.geometry.top(0) {
             return self.read_overview(cx);
         }
         let file = self.lines.rows[self.geometry.row_at(line)].file;

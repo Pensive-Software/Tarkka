@@ -35,9 +35,9 @@ impl ReadingView {
     /// The commits that were pushed after the ones on the page, or `None` when there are none.
     pub(super) fn new_commits(&self, cx: &Context<Self>) -> Option<NewCommits> {
         let done = matches!(self.loading, Loading::Done { .. });
-        let reader = self.reader.as_ref().filter(|_| done)?;
-        let full = reader.forge.read(cx).known().full()?;
-        full.since(&reader.commits.head)
+        let pull_request = self.pull_request.as_ref().filter(|_| done)?;
+        let full = pull_request.forge.read(cx).known().full()?;
+        full.since(&pull_request.commits.head)
     }
 
     pub(super) fn new_commits_notice(&self, cx: &Context<Self>) -> Option<Div> {

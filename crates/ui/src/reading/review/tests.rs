@@ -70,7 +70,7 @@ fn a_review_goes_out_with_its_comments(cx: &mut TestAppContext) {
     assert!(!page.form_is_open());
     assert_eq!(page.written(), NewReview::default());
     let shown = page.view().read_with(page.cx, |view, _| {
-        let overview = view.overview.as_ref().unwrap();
+        let overview = view.overview().unwrap();
         let full = overview.known.full().unwrap();
         let last = full.remarks.last().unwrap().text.clone();
         let threads = view.comments.unresolved();

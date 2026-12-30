@@ -14,7 +14,7 @@ const NUMBER: Dp = dp(36.);
 impl ReadingView {
     /// Only the number while the overview is read, which has the rest.
     fn title(&self) -> String {
-        match &self.overview {
+        match self.overview() {
             Some(overview) if overview.being_read => format!("#{}", overview.known.pull().number),
             _ => self.subject.title(),
         }
@@ -71,7 +71,7 @@ impl ReadingView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .when(self.subject.number().is_some(), |title| title.min_w(NUMBER))
+                    .when(self.is_pull_request(), |title| title.min_w(NUMBER))
                     .child(FadeText::new(self.title(), |colors| colors.surface_app)),
             )
             .children(self.new_commits_notice(cx).filter(|_| !folds))
@@ -82,7 +82,7 @@ impl ReadingView {
     /// title row. The review form has the same notice and needs the height, so the row makes way for
     /// it.
     pub(super) fn under_title(&self, window: &Window, cx: &Context<Self>) -> Option<Div> {
-        let shows = self.folds_list(window) && !self.reviewing.is_open();
+        let shows = self.folds_list(window) && !self.is_reviewing();
         let notice = self.new_commits_notice(cx).filter(|_| shows)?;
         let density = cx.density();
         let row = div()

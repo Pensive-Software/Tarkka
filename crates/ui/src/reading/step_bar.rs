@@ -130,7 +130,7 @@ impl ReadingView {
     fn key_list(&self, cx: &App) -> KeyList {
         let finds = !self.listed_beside;
         let stages = self.subject.is_uncommitted();
-        let reviews = self.reader.is_some();
+        let reviews = self.is_pull_request();
         let replies = self.comments.threads().any(Comment::can_reply);
         let resolves = self.comments.threads().any(Comment::can_resolve);
         // Whether each one does something here, what it does and the actions it runs.

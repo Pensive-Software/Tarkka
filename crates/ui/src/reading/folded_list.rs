@@ -113,10 +113,10 @@ impl ReadingView {
             }
             list => files.children(list).child(page),
         };
-        match self.overview {
-            // It was already there while they were read.
-            Some(_) => files.into_any_element(),
-            None => self.arriving(files, "files-arriving"),
+        match self.is_pull_request() {
+            // The overview was already there while they were read.
+            true => files.into_any_element(),
+            false => self.arriving(files, "files-arriving"),
         }
     }
 }

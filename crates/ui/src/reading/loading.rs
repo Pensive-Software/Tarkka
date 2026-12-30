@@ -107,7 +107,7 @@ impl ReadingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.overview.is_some() {
+        if self.is_pull_request() {
             return None;
         }
         let instead = self.instead_of_files(cx)?;
@@ -162,15 +162,15 @@ impl ReadingView {
 
     /// Says why a pull request couldn't be opened, as the list says it for itself.
     fn unopened(&self, why: &Unread, narrow: bool, cx: &Context<Self>) -> Problem {
-        let (Unread::Problem(problem), Some(reader)) = (why, &self.reader) else {
+        let (Unread::Problem(problem), Some(pull_request)) = (why, &self.pull_request) else {
             return failed("Couldn't read the pull request", why, cx);
         };
-        let sign_in = reader.sign_in.read(cx);
+        let sign_in = pull_request.sign_in.read(cx);
         let now = self.projects.read(cx).now();
         let explained = sign_in.explain(
             "the pull request",
             problem,
-            Some(reader.forge.read(cx).repository()),
+            Some(pull_request.forge.read(cx).repository()),
             now,
             narrow,
             cx,

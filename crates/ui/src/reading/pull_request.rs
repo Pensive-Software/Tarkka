@@ -9,10 +9,14 @@ use model::{
     PullRequestSummary, Unread,
 };
 
-use super::{ReadingEvent, ReadingView, Subject, loading::Loading, overview::Overview};
+use super::{
+    ReadingEvent, ReadingView, Subject, loading::Loading, overview::Overview, replying::Replying,
+    review::Reviewing,
+};
 use crate::sign_in::{SignIn, StepEnded};
 
-pub(super) struct Reader {
+/// What only the page of a pull request has.
+pub(super) struct PullRequestPage {
     pub forge: Entity<LivePullRequest>,
     /// A worktree of the repository it's open in.
     worktree: PathBuf,
@@ -25,9 +29,13 @@ pub(super) struct Reader {
     /// Whether the forge hasn't answered yet.
     asking: bool,
     _reading: Task<()>,
+    /// Over the files.
+    pub overview: Overview,
+    pub replying: Replying,
+    pub reviewing: Reviewing,
 }
 
-impl Reader {
+impl PullRequestPage {
     fn compare(&self, projects: &Entity<Projects>, cx: &mut App) -> Task<Result<Comparison>> {
         projects.update(cx, |projects, cx| {
             projects.compare(&self.worktree, self.wanted_commits.clone(), cx)
@@ -76,7 +84,7 @@ impl ReadingView {
         })
         .detach();
         let commits = PullRequestCommits::new(&repository, &pull);
-        view.reader = Some(Reader {
+        view.pull_request = Some(PullRequestPage {
             forge,
             wanted_commits: commits.clone(),
             commits,
@@ -84,14 +92,16 @@ impl ReadingView {
             sign_in,
             asking: false,
             _reading: Task::ready(()),
+            overview: Overview::new(pull),
+            replying: Replying::default(),
+            reviewing: Reviewing::default(),
         });
-        view.overview = Some(Overview::new(pull));
         cx.subscribe_self(|this, event: &ReadingEvent, cx| match event {
             ReadingEvent::ReadAgain => this.read_itself(cx),
             ReadingEvent::Shown(document) => {
-                if let Some(reader) = &this.reader {
+                if let Some(pull_request) = &this.pull_request {
                     this.projects.update(cx, |projects, cx| {
-                        projects.analyze(&reader.worktree, document, cx)
+                        projects.analyze(&pull_request.worktree, document, cx)
                     });
                 }
             }
@@ -100,6 +110,10 @@ impl ReadingView {
         .detach();
         view.read_itself(cx);
         view
+    }
+
+    pub(super) fn is_pull_request(&self) -> bool {
+        self.pull_request.is_some()
     }
 
     fn read_itself(&mut self, cx: &mut Context<Self>) {
@@ -111,18 +125,22 @@ impl ReadingView {
     /// the forge is being asked.
     fn start_reading(&mut self, cx: &mut Context<Self>) {
         let opening = self.is_opening();
-        let Some(reader) = self.reader.as_mut().filter(|reader| !reader.asking) else {
+        let Some(pull_request) = self
+            .pull_request
+            .as_mut()
+            .filter(|pull_request| !pull_request.asking)
+        else {
             return;
         };
-        reader.asking = opening;
-        let asking = opening.then(|| reader.forge.update(cx, |forge, cx| forge.read(cx)));
-        let mut comparing = reader.compare(&self.projects, cx);
-        reader._reading = cx.spawn(async move |this, cx| {
+        pull_request.asking = opening;
+        let asking = opening.then(|| pull_request.forge.update(cx, |forge, cx| forge.read(cx)));
+        let mut comparing = pull_request.compare(&self.projects, cx);
+        pull_request._reading = cx.spawn(async move |this, cx| {
             if let Some(asking) = asking {
                 let answer = asking.await;
                 let opened = this.update(cx, |this, cx| {
-                    if let Some(reader) = &mut this.reader {
-                        reader.asking = false;
+                    if let Some(pull_request) = &mut this.pull_request {
+                        pull_request.asking = false;
                     }
                     match answer {
                         Ok(()) => {
@@ -174,12 +192,12 @@ impl ReadingView {
     /// The reason it refused stays on the page until GitHub answers, since the person didn't ask to
     /// try again.
     pub fn catch_up(&mut self, now: SystemTime, cx: &mut Context<Self>) {
-        match (self.unread(), &self.reader) {
+        match (self.unread(), &self.pull_request) {
             (Some(Unread::Problem(problem)), _) if problem.may_be_over(now) => {
                 self.start_reading(cx)
             }
-            (None, Some(reader)) if !self.is_opening() => {
-                (reader.forge).update(cx, |forge, cx| forge.catch_up(now, cx));
+            (None, Some(pull_request)) if !self.is_opening() => {
+                (pull_request.forge).update(cx, |forge, cx| forge.catch_up(now, cx));
             }
             _ => {}
         }
@@ -188,7 +206,7 @@ impl ReadingView {
     /// Draws why it couldn't be read again, since what that depends on changed.
     pub fn explain_again(&mut self, cx: &mut Context<Self>) {
         if self.unread().is_some()
-            && let Some(overview) = &mut self.overview
+            && let Some(overview) = self.overview_mut()
         {
             overview.measure_again();
             cx.notify();
@@ -198,32 +216,35 @@ impl ReadingView {
     /// Shows everything about it. When commits were pushed since the list was read, this compares
     /// those instead.
     fn opened(&mut self, cx: &mut Context<Self>) -> Option<Task<Result<Comparison>>> {
-        let forge = self.reader.as_ref()?.forge.read(cx);
+        let forge = self.pull_request.as_ref()?.forge.read(cx);
         let full = forge.known().full()?.clone();
         let commits = PullRequestCommits::new(forge.repository(), &full.pull);
         self.show_overview(full, cx);
-        let reader = self.reader.as_mut()?;
-        (commits != reader.wanted_commits).then(|| {
-            reader.wanted_commits = commits;
-            reader.compare(&self.projects, cx)
+        let pull_request = self.pull_request.as_mut()?;
+        (commits != pull_request.wanted_commits).then(|| {
+            pull_request.wanted_commits = commits;
+            pull_request.compare(&self.projects, cx)
         })
     }
 
     /// Shows the files of the newest commits. The files on the page stay until the new ones are read.
     pub(super) fn show_commits(&mut self, cx: &mut Context<Self>) {
-        let Some(reader) = &mut self.reader else {
+        let Some(pull_request) = &mut self.pull_request else {
             return;
         };
-        let forge = reader.forge.read(cx);
-        reader.wanted_commits = PullRequestCommits::new(forge.repository(), forge.known().pull());
+        let forge = pull_request.forge.read(cx);
+        pull_request.wanted_commits =
+            PullRequestCommits::new(forge.repository(), forge.known().pull());
         self.close_review(cx);
         self.try_again(cx);
     }
 
-    /// Call it when the files of [`Reader::wanted_commits`] go on the page.
+    /// Call it when the files of [`PullRequestPage::wanted_commits`] go on the page.
     pub(super) fn wanted_commits_shown(&mut self) {
-        if let Some(reader) = &mut self.reader {
-            reader.commits.clone_from(&reader.wanted_commits);
+        if let Some(pull_request) = &mut self.pull_request {
+            pull_request
+                .commits
+                .clone_from(&pull_request.wanted_commits);
         }
     }
 
@@ -232,7 +253,7 @@ impl ReadingView {
             *title = full.pull.title.to_string();
         }
         let issues = self.comments.issues.as_deref().unwrap_or_default();
-        if let Some(overview) = &mut self.overview {
+        if let Some(PullRequestPage { overview, .. }) = &mut self.pull_request {
             overview.show(full, issues, cx);
         }
         cx.notify();
@@ -242,11 +263,11 @@ impl ReadingView {
     /// stay those of the commits on the page, until [`Self::show_commits`].
     pub(super) fn show_newer(&mut self, cx: &mut Context<Self>) {
         let done = matches!(self.loading, Loading::Done { .. });
-        let (Some(reader), Some(overview)) = (&self.reader, &self.overview) else {
+        let Some(pull_request) = &self.pull_request else {
             return;
         };
-        let newest = reader.forge.read(cx).known().full();
-        let shown = overview.known.full();
+        let newest = pull_request.forge.read(cx).known().full();
+        let shown = pull_request.overview.known.full();
         let Some((newest, shown)) = newest.zip(shown).filter(|_| done) else {
             return;
         };
@@ -260,12 +281,13 @@ impl ReadingView {
     /// forge has newer commits they stay on their lines too, and the rest are left out, since
     /// theirs are lines of those commits.
     pub(super) fn show_threads(&mut self, cx: &App) {
-        let overview = self.overview.as_ref();
-        let full = overview.and_then(|overview| overview.known.full().cloned());
-        let (Some(reader), Some(full)) = (&self.reader, full) else {
+        let Some(pull_request) = &self.pull_request else {
             return;
         };
-        let same_commits = full.pull.head_commit == reader.commits.head;
+        let Some(full) = pull_request.overview.known.full().cloned() else {
+            return;
+        };
+        let same_commits = full.pull.head_commit == pull_request.commits.head;
         let ids = full
             .threads
             .iter()
@@ -302,13 +324,13 @@ impl ReadingView {
     }
 
     fn read_compared(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
-        let Some(reader) = &self.reader else {
+        let Some(pull_request) = &self.pull_request else {
             return;
         };
         let Comparison { source, files } = comparison;
         let paths = files.iter().map(|file| file.path.clone());
         let openings = self.projects.update(cx, |projects, cx| {
-            projects.open_files(&reader.worktree, &source, paths, cx)
+            projects.open_files(&pull_request.worktree, &source, paths, cx)
         });
         if let Subject::PullRequest { source: known, .. } = &mut self.subject {
             *known = Some(source);

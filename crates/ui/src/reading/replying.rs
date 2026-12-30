@@ -15,6 +15,7 @@ use super::{
     comments::{Comment, CommentId, Status},
     dropped::What,
     lines::RowKind,
+    pull_request::PullRequestPage,
     saving::why_not_done,
 };
 use crate::{
@@ -30,17 +31,13 @@ pub(super) struct Replying {
     scroll_to: Option<CommentId>,
 }
 
-struct OpenBox {
+pub(super) struct OpenBox {
     thread: ForgeId,
     input: Entity<TextInput>,
     _typed: Subscription,
 }
 
 impl Replying {
-    pub fn has_box_on(&self, comment: &Comment) -> bool {
-        self.box_on(comment).is_some()
-    }
-
     fn box_on(&self, comment: &Comment) -> Option<&OpenBox> {
         let thread = &comment.thread.on_forge.as_ref()?.id;
         self.boxes.iter().find(|it| it.thread == *thread)
@@ -77,6 +74,11 @@ impl Comment {
 }
 
 impl ReadingView {
+    /// The box for replying to `comment`. `None` when no reply to it is being written.
+    pub(super) fn box_on(&self, comment: &Comment) -> Option<&OpenBox> {
+        self.pull_request.as_ref()?.replying.box_on(comment)
+    }
+
     pub(super) fn start_reply(
         &mut self,
         id: CommentId,
@@ -93,7 +95,7 @@ impl ReadingView {
         }
         self.show_replies(cx);
         let comment = self.comments.get(id);
-        if let Some(open) = comment.and_then(|comment| self.replying.box_on(comment)) {
+        if let Some(open) = comment.and_then(|comment| self.box_on(comment)) {
             window.focus(&open.input.focus_handle(cx), cx);
         }
         if self.is_open_in_list(id) {
@@ -102,7 +104,9 @@ impl ReadingView {
             if let Some(comment) = self.comments.get_mut(id) {
                 comment.state.set_open(true);
             }
-            self.replying.scroll_to = Some(id);
+            if let Some(pull_request) = &mut self.pull_request {
+                pull_request.replying.scroll_to = Some(id);
+            }
         }
         cx.notify();
     }
@@ -125,13 +129,19 @@ impl ReadingView {
         id: CommentId,
     ) -> Option<(Entity<LivePullRequest>, ForgeId)> {
         let on_forge = self.comments.get(id)?.thread.on_forge.as_ref()?;
-        Some((self.reader.as_ref()?.forge.clone(), on_forge.id.clone()))
+        Some((
+            self.pull_request.as_ref()?.forge.clone(),
+            on_forge.id.clone(),
+        ))
     }
 
     /// Opens a box for each reply that's being written, including those from another window or from
     /// before the page was closed. Closes the box of a reply that's being sent or was discarded.
     pub(super) fn show_replies(&mut self, cx: &mut Context<Self>) {
-        let Some(forge) = self.reader.as_ref().map(|reader| reader.forge.clone()) else {
+        let Some(PullRequestPage {
+            forge, replying, ..
+        }) = &mut self.pull_request
+        else {
             return;
         };
         let replies = forge.read(cx).replies().iter();
@@ -142,7 +152,7 @@ impl ReadingView {
                 Some((id, reply.thread.clone(), reply.text.clone()))
             })
             .collect();
-        self.replying.boxes.retain(|open| {
+        replying.boxes.retain(|open| {
             let stays = written.iter().any(|(_, thread, _)| *thread == open.thread);
             if !stays {
                 self.put_away = Some(open.input.focus_handle(cx));
@@ -150,7 +160,7 @@ impl ReadingView {
             stays
         });
         for (id, thread, text) in written {
-            let mut boxes = self.replying.boxes.iter();
+            let mut boxes = replying.boxes.iter();
             if let Some(open) = boxes.find(|open| open.thread == thread) {
                 if *open.input.read(cx).text() != text {
                     (open.input).update(cx, |input, cx| input.set_text(text, cx));
@@ -168,7 +178,7 @@ impl ReadingView {
                 let text = input.read(cx).text().to_string();
                 forge.update(cx, |forge, cx| forge.write_reply(&on, text, cx));
             });
-            self.replying.boxes.push(OpenBox {
+            replying.boxes.push(OpenBox {
                 thread,
                 input,
                 _typed: typed,
@@ -231,15 +241,15 @@ impl ReadingView {
     ) {
         // If the box already has a reply, that reply goes to a toast with its own Undo.
         self.cancel_reply(id, window, cx);
-        if let Some(reader) = &self.reader {
-            (reader.forge).update(cx, |forge, cx| forge.put_reply_back(reply, cx));
+        if let Some(pull_request) = &self.pull_request {
+            (pull_request.forge).update(cx, |forge, cx| forge.put_reply_back(reply, cx));
         }
         self.start_reply(id, window, cx);
     }
 
     /// The thread whose reply box has focus.
     pub(super) fn focused_reply_box(&self, window: &Window, cx: &App) -> Option<CommentId> {
-        let mut boxes = self.replying.boxes.iter();
+        let mut boxes = self.pull_request.as_ref()?.replying.boxes.iter();
         let open = boxes.find(|open| open.input.focus_handle(cx).is_focused(window))?;
         Some(self.comments.on_forge(&open.thread)?.id)
     }
@@ -247,12 +257,12 @@ impl ReadingView {
     /// Why the reply in the box of `comment` couldn't be sent, or why a reply in the thread couldn't
     /// be deleted.
     pub(super) fn reply_problem(&self, comment: &Comment, cx: &App) -> Option<SharedString> {
-        let forge = self.reader.as_ref()?.forge.read(cx);
+        let forge = self.pull_request.as_ref()?.forge.read(cx);
         if let Some(error) = forge.not_deleted(&comment.thread.on_forge.as_ref()?.id) {
             let may_be = matches!(error.downcast_ref(), Some(WriteProblem::Unanswered));
             return Some(why_not_done(error, "deleted", may_be, forge.repository()));
         }
-        let reply = forge.reply_to(&self.replying.box_on(comment)?.thread)?;
+        let reply = forge.reply_to(&self.box_on(comment)?.thread)?;
         let (error, may_be_sent) = (reply.failed.as_ref()?, reply.may_have_arrived());
         if error.is::<EarlierTextArrived>() {
             return Some("Your earlier text was sent already, so this isn't sent yet".into());
@@ -264,12 +274,12 @@ impl ReadingView {
     /// comments list, the box is in the list instead.
     pub(super) fn shows_reply_box_in_card(&self, comment: &Comment) -> bool {
         let shows = comment.state.is_open() && !self.is_open_in_list(comment.id);
-        shows && self.replying.has_box_on(comment)
+        shows && self.box_on(comment).is_some()
     }
 
     pub(super) fn shows_reply_box_in_list(&self) -> bool {
         let chosen = self.chosen_comment();
-        self.comment_list.is_open() && chosen.is_some_and(|it| self.replying.has_box_on(it))
+        self.comment_list.is_open() && chosen.is_some_and(|it| self.box_on(it).is_some())
     }
 
     fn is_open_in_list(&self, id: CommentId) -> bool {
@@ -283,7 +293,7 @@ impl ReadingView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<ReplyBox> {
-        let (id, input) = (comment.id, self.replying.box_on(comment)?.input.clone());
+        let (id, input) = (comment.id, self.box_on(comment)?.input.clone());
         let (forge, thread) = self.thread_on_forge(id)?;
         let live = forge.read(cx);
         let joins_review = live.joins_review(&thread);
@@ -312,10 +322,13 @@ impl ReadingView {
     /// Scrolls a reply box that was just opened into view. This has to wait until the page has been
     /// laid out with the box.
     pub(super) fn scroll_to_reply_box(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(id) = self.replying.scroll_to.filter(|_| self.measured.is_some()) else {
+        if self.measured.is_none() {
+            return;
+        }
+        let pull_request = self.pull_request.as_mut();
+        let Some(id) = pull_request.and_then(|it| it.replying.scroll_to.take()) else {
             return;
         };
-        self.replying.scroll_to = None;
         let mut rows = self.lines.rows.iter();
         let row = rows.position(|row| row.kind == RowKind::Comment(id));
         if let Some((row, band)) = row.zip(self.band(window, cx)) {

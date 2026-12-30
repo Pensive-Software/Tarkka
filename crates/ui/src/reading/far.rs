@@ -43,10 +43,10 @@ impl ReadingView {
     /// Whether a comment on these lines has to go on the whole file. It never does where no forge
     /// takes it.
     pub(super) fn is_far(&self, pick: Pick, cx: &App) -> bool {
-        let (Some(reader), Some(rows)) = (&self.reader, self.pick_rows(pick)) else {
+        let (Some(pull_request), Some(rows)) = (&self.pull_request, self.pick_rows(pick)) else {
             return false;
         };
-        let reach = reader.forge.read(cx).comment_reach();
+        let reach = pull_request.forge.read(cx).comment_reach();
         let is_near = |row| is_near(&self.lines, row, reach);
         !(is_near(*rows.start()) && is_near(*rows.end()))
     }

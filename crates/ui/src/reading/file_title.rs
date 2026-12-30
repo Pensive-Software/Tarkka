@@ -132,7 +132,7 @@ impl ReadingView {
     ) -> AnyElement {
         let change = &self.files[file].file.change;
         // A pull request's branch can be any, not the one that's checked out.
-        let editable = self.reader.is_none()
+        let editable = !self.is_pull_request()
             && change.status() != FileStatus::Deleted
             && self.files[file].file.document.is_some();
         let path = change.path.clone();

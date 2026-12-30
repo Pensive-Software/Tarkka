@@ -166,7 +166,7 @@ impl ReadingView {
             };
             (summary, self.match_list(&matches, window, cx))
         } else {
-            let count = match (&self.loading, &self.overview) {
+            let count = match (&self.loading, self.overview()) {
                 (Loading::Done { .. }, _) | (_, None) => self.files.len(),
                 (_, Some(overview)) => overview.known.pull().files,
             };
@@ -184,7 +184,9 @@ impl ReadingView {
             (summary, list)
         };
         let slow = self.loading == Loading::Slow && !finding;
-        let overview = (self.overview.is_some()).then(|| self.overview_row(finding, cx));
+        let overview = self
+            .is_pull_request()
+            .then(|| self.overview_row(finding, cx));
         let colors = &cx.theme().colors;
         let density = cx.density();
         let field = div()
@@ -241,7 +243,7 @@ impl ReadingView {
             false => cx.theme().colors.text_muted,
         });
         // Seen from the code too, where the checks and the conversation aren't.
-        let ends_with = self.overview.as_ref().map(|overview| {
+        let ends_with = self.overview().map(|overview| {
             div()
                 .flex()
                 .items_center()

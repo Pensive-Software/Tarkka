@@ -184,7 +184,7 @@ fn out_of_reach(cx: &mut TestAppContext) -> (Entity<ReadingView>, &mut VisualTes
 /// Keeps the forge from answering what it's asked from now on until what this gives is dropped.
 fn hold(view: &Entity<ReadingView>, cx: &mut VisualTestContext) -> oneshot::Sender<()> {
     view.update(cx, |view, cx| {
-        let forge = &view.reader.as_ref().unwrap().forge;
+        let forge = &view.pull_request.as_ref().unwrap().forge;
         forge.update(cx, |forge, cx| forge.hold(cx))
     })
 }
@@ -211,7 +211,7 @@ fn a_sign_in_that_ends_takes_why_it_failed_away(cx: &mut TestAppContext) {
     let (view, cx) = out_of_reach(cx);
     let _slow = hold(&view, cx);
     view.update(cx, |view, cx| {
-        let sign_in = view.reader.as_ref().unwrap().sign_in.clone();
+        let sign_in = view.pull_request.as_ref().unwrap().sign_in.clone();
         sign_in.update(cx, |_, cx| cx.emit(StepEnded));
     });
     run_frames(cx, SLOW * 3 / 2);
@@ -415,7 +415,7 @@ impl<'a> Open<'a> {
     /// Reads it again, as a page of it in another window does.
     fn read_elsewhere(&mut self) {
         self.view.update(self.cx, |view, cx| {
-            let forge = &view.reader.as_ref().unwrap().forge;
+            let forge = &view.pull_request.as_ref().unwrap().forge;
             forge.update(cx, |forge, cx| forge.read(cx)).detach();
         });
         settle(self.cx);
@@ -489,7 +489,7 @@ fn what_another_window_reads_shows_and_leaves_the_rest_of_the_page_alone(cx: &mu
         assert!(!view.lines.rows.iter().any(shows));
         assert_eq!(view.written(cx).unwrap().0, "Which be");
         assert_eq!(at_top(view), top);
-        let overview = view.overview.as_ref().unwrap();
+        let overview = view.overview().unwrap();
         let remarks = &overview.known.full().unwrap().remarks;
         assert_eq!(remarks.last().unwrap().text, "Off you go.");
         assert_eq!(overview.conversation.said, remarks.len());
@@ -504,15 +504,15 @@ fn newer_commits_leave_the_threads_on_their_lines_and_new_ones_out_of_the_code(
     let [(known, id)] = page.threads();
     let place = |page: &mut Open| {
         page.view.read_with(page.cx, |view, _| {
-            let reader = view.reader.as_ref().unwrap();
+            let pull_request = view.pull_request.as_ref().unwrap();
             let place = view.comments.get(known).unwrap().thread.place.clone();
-            (place, reader.commits.clone(), placed(view))
+            (place, pull_request.commits.clone(), placed(view))
         })
     };
     let before = place(&mut page);
     let repository = page.view.read_with(page.cx, |view, cx| {
-        let reader = view.reader.as_ref().unwrap();
-        reader.forge.read(cx).repository().clone()
+        let pull_request = view.pull_request.as_ref().unwrap();
+        pull_request.forge.read(cx).repository().clone()
     });
     let pushed = reading::push_everyday(&page.git, &page.forge, &repository, &page.pull);
     page.forge.reply(&pushed.id, &id, "Done.", false).unwrap();
@@ -524,7 +524,7 @@ fn newer_commits_leave_the_threads_on_their_lines_and_new_ones_out_of_the_code(
         let known = view.comments.get(known).unwrap();
         assert_eq!(known.thread.comments.last().unwrap().text, "Done.");
         assert!(view.comments.on_forge(&new).is_none());
-        let full = view.overview.as_ref().unwrap().known.full().unwrap();
+        let full = view.overview().unwrap().known.full().unwrap();
         let mut ids = full.threads.iter().filter_map(|it| it.on_forge.as_ref());
         assert!(ids.any(|it| it.id == new));
     });

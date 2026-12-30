@@ -323,8 +323,8 @@ fn behind(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
         full.commits.splice(0..0, earlier);
     };
     let read_before: Then = |view, _, cx| {
-        if let Some(reader) = &mut view.reader {
-            reader.commits.head = "read".into();
+        if let Some(pull_request) = &mut view.pull_request {
+            pull_request.commits.head = "read".into();
         }
         cx.notify();
     };
@@ -374,16 +374,16 @@ fn reviewing(with: fn(&mut PullRequest), then: Then, window: &mut Window, cx: &m
 
 /// Its forge gives no answer.
 fn send_unanswered(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
-    if let Some(reader) = &view.reader {
-        mem::forget((reader.forge).update(cx, |pull, cx| pull.hold(cx)));
+    if let Some(pull_request) = &view.pull_request {
+        mem::forget((pull_request.forge).update(cx, |pull, cx| pull.hold(cx)));
     }
     view.send_review(&SendReview, window, cx);
 }
 
 /// As when its forge answers with `error` to sending it.
 fn refuse_review(error: anyhow::Error, view: &ReadingView, cx: &mut Context<ReadingView>) {
-    if let Some(reader) = &view.reader {
-        (reader.forge).update(cx, |pull, cx| pull.refuse_review(error, cx));
+    if let Some(pull_request) = &view.pull_request {
+        (pull_request.forge).update(cx, |pull, cx| pull.refuse_review(error, cx));
     }
 }
 
@@ -418,8 +418,8 @@ fn point_at_thread(window: &Window, cx: &mut Context<ReadingView>) {
 
 /// As when the forge answers with `error` to resolving a thread.
 fn refuse_resolving(error: anyhow::Error, view: &ReadingView, cx: &mut Context<ReadingView>) {
-    if let Some(reader) = &view.reader {
-        (reader.forge).update(cx, |forge, cx| forge.refuse_resolving(error, cx));
+    if let Some(pull_request) = &view.pull_request {
+        (pull_request.forge).update(cx, |forge, cx| forge.refuse_resolving(error, cx));
     }
 }
 
@@ -427,8 +427,8 @@ fn write_reply(view: &mut ReadingView, window: &mut Window, cx: &mut Context<Rea
     view.start_reply(THREAD, window, cx);
     let comment = view.comments.get(THREAD);
     let on_forge = comment.and_then(|comment| comment.thread.on_forge.as_ref());
-    if let (Some(reader), Some(on_forge)) = (&view.reader, on_forge) {
-        (reader.forge).update(cx, |forge, cx| {
+    if let (Some(pull_request), Some(on_forge)) = (&view.pull_request, on_forge) {
+        (pull_request.forge).update(cx, |forge, cx| {
             forge.write_reply(&on_forge.id, REPLY.into(), cx)
         });
     }
@@ -439,8 +439,8 @@ fn send_reply_without_an_answer(
     window: &mut Window,
     cx: &mut Context<ReadingView>,
 ) {
-    if let Some(reader) = &view.reader {
-        mem::forget((reader.forge).update(cx, |forge, cx| forge.hold(cx)));
+    if let Some(pull_request) = &view.pull_request {
+        mem::forget((pull_request.forge).update(cx, |forge, cx| forge.hold(cx)));
     }
     view.add_reply(THREAD, window, cx);
 }
@@ -463,7 +463,11 @@ fn waiting_reply() -> ForgeId {
 }
 
 fn refuse_deleting_reply(view: &mut ReadingView, cx: &mut Context<ReadingView>) {
-    let Some(forge) = view.reader.as_ref().map(|reader| reader.forge.clone()) else {
+    let Some(forge) = view
+        .pull_request
+        .as_ref()
+        .map(|pull_request| pull_request.forge.clone())
+    else {
         return;
     };
     mem::forget(forge.update(cx, |forge, cx| forge.hold(cx)));
@@ -494,8 +498,8 @@ fn far_comment(view: &mut ReadingView, window: &mut Window, cx: &mut Context<Rea
 
 /// Writes one on the first change that its forge gives no answer to.
 fn unanswered_comment(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
-    if let Some(reader) = &view.reader {
-        mem::forget((reader.forge).update(cx, |pull, cx| pull.hold(cx)));
+    if let Some(pull_request) = &view.pull_request {
+        mem::forget((pull_request.forge).update(cx, |pull, cx| pull.hold(cx)));
     }
     step(view, 1, window, cx);
     comment(view, 1, "Say which berth this is.", window, cx);
@@ -510,8 +514,8 @@ fn refused_comment(
     cx: &mut Context<ReadingView>,
 ) {
     unanswered_comment(view, window, cx);
-    if let Some(reader) = &view.reader {
-        (reader.forge).update(cx, |pull, cx| pull.refuse(error, cx));
+    if let Some(pull_request) = &view.pull_request {
+        (pull_request.forge).update(cx, |pull, cx| pull.refuse(error, cx));
     }
 }
 
@@ -760,9 +764,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 open_thread(view, window, cx);
                 write_reply(view, window, cx);
                 send_reply_without_an_answer(view, window, cx);
-                if let Some(reader) = &view.reader {
+                if let Some(pull_request) = &view.pull_request {
                     let offline = ForgeProblem::Offline.into();
-                    (reader.forge).update(cx, |forge, cx| forge.refuse_reply(offline, cx));
+                    (pull_request.forge).update(cx, |forge, cx| forge.refuse_reply(offline, cx));
                 }
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)

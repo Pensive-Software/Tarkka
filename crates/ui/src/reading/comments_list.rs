@@ -140,11 +140,7 @@ impl ReadingView {
 
     /// Counts the comments waiting to be sent or resolved.
     pub(super) fn waiting(&self) -> usize {
-        let sent = match self.subject.number() {
-            Some(_) => self.comments.unresolved().count(),
-            None => 0,
-        };
-        self.comments.unsent().count() + sent
+        self.comments.unsent().count() + self.comments.unresolved().count()
     }
 
     pub(super) fn toggle_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {

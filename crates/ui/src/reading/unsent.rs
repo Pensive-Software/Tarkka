@@ -45,7 +45,7 @@ impl ReadingView {
     pub(super) fn unsent_page(&self, cx: &App) -> Option<UnsentPage> {
         let keeping = self.keeping.as_ref()?;
         let mut comments = keeping.waiting.clone();
-        if !self.saves_comments() {
+        if !self.is_pull_request() {
             comments.extend(self.comments.unsent().map(|comment| self.kept(comment)));
         }
         comments.extend(self.kept_draft(cx));
@@ -70,7 +70,7 @@ impl ReadingView {
             !draft.text.is_empty() && !same
         });
         let Some(draft) = new else {
-            let was = was.filter(|_| !self.saves_comments());
+            let was = was.filter(|_| !self.is_pull_request());
             return was.map(|was| self.kept(was));
         };
         Some(UnsentComment {
@@ -122,7 +122,7 @@ impl ReadingView {
             let unreadable = file.is_some_and(|file| self.files[file].file.failed.is_some());
             // Only what was still being written waits on a pull request, and the box has room for
             // one.
-            if unreadable || (self.saves_comments() && std::mem::take(&mut drafts) == 0) {
+            if unreadable || (self.is_pull_request() && std::mem::take(&mut drafts) == 0) {
                 waits.push(unsent);
                 continue;
             }
@@ -138,7 +138,7 @@ impl ReadingView {
         self.lay_out();
         let ids: Vec<_> = restored.iter().map(|(id, _)| *id).collect();
         self.judge(&ids, cx);
-        if self.saves_comments() {
+        if self.is_pull_request() {
             for (id, changes) in restored {
                 self.write_again(id, changes, cx);
             }

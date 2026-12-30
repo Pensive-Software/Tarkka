@@ -203,7 +203,7 @@ impl ReadingView {
         turn: impl Fn(&mut Status) + 'static,
     ) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
         let turn = view_callback(cx, move |this: &mut Self, _, cx| {
-            if let Some(overview) = &mut this.overview {
+            if let Some(overview) = this.overview_mut() {
                 turn(&mut overview.status);
                 overview.measure_again();
             }

@@ -137,8 +137,8 @@ impl ReadingView {
         let pending = comment.pending;
         let place = self.place_in_words(&comment);
         self.offer_back_noting(What::Deleted(vec![comment]), place, cx);
-        if let (Some(reader), Some(pending)) = (&self.reader, pending) {
-            (reader.forge).update(cx, |forge, cx| forge.delete(pending, cx));
+        if let (Some(pull_request), Some(pending)) = (&self.pull_request, pending) {
+            (pull_request.forge).update(cx, |forge, cx| forge.delete(pending, cx));
         }
         cx.notify();
     }

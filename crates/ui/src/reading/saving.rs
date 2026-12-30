@@ -71,20 +71,16 @@ impl Fix {
 }
 
 impl ReadingView {
-    /// Whether the comments here are kept on a forge as they're written.
-    pub(super) fn saves_comments(&self) -> bool {
-        self.reader.is_some()
-    }
-
     /// Has the review take the comment as it is here. Does nothing where there's no forge.
     /// `moved` is whether it's on other lines than before.
     pub(super) fn save(&mut self, id: CommentId, moved: bool, cx: &mut Context<Self>) {
-        let (Some(reader), Some(comment)) = (&self.reader, self.comments.get(id)) else {
+        let (Some(pull_request), Some(comment)) = (&self.pull_request, self.comments.get(id))
+        else {
             return;
         };
         let (pending, unsent) = (comment.pending, self.kept(comment));
-        let commit = reader.commits.head.clone();
-        let pending = (reader.forge).update(cx, |forge, cx| {
+        let commit = pull_request.commits.head.clone();
+        let pending = (pull_request.forge).update(cx, |forge, cx| {
             forge.put(pending, unsent, commit, moved, cx)
         });
         if let Some(comment) = self.comments.get_mut(id) {
@@ -107,17 +103,17 @@ impl ReadingView {
         if matches!(&comment.saving, Saving::Failed(failed) if failed.deleting) {
             return self.delete_comment(id, cx);
         }
-        if let (Some(reader), Some(pending)) = (&self.reader, comment.pending) {
-            (reader.forge).update(cx, |forge, cx| forge.try_again(pending, cx));
+        if let (Some(pull_request), Some(pending)) = (&self.pull_request, comment.pending) {
+            (pull_request.forge).update(cx, |forge, cx| forge.try_again(pending, cx));
         }
     }
 
     /// Tells the review which comments are ticked.
     pub(super) fn mark_pending(&self, cx: &mut Context<Self>) {
-        if let Some(reader) = &self.reader {
+        if let Some(pull_request) = &self.pull_request {
             let unsent = self.comments.unsent();
             let marks = unsent.filter_map(|it| Some((it.pending?, it.included)));
-            (reader.forge).update(cx, |forge, cx| forge.mark(marks, cx));
+            (pull_request.forge).update(cx, |forge, cx| forge.mark(marks, cx));
         }
     }
 
@@ -125,10 +121,13 @@ impl ReadingView {
     /// What's being changed here waits until that ends.
     pub(super) fn show_pending(&mut self, cx: &mut Context<Self>) {
         let done = matches!(self.loading, Loading::Done { .. });
-        let Some(reader) = self.reader.as_ref().filter(|_| done) else {
+        let Some(pull_request) = self.pull_request.as_ref().filter(|_| done) else {
             return;
         };
-        let (forge, commit) = (reader.forge.clone(), reader.commits.head.clone());
+        let (forge, commit) = (
+            pull_request.forge.clone(),
+            pull_request.commits.head.clone(),
+        );
         let writing = self.writing.as_ref();
         let changing = writing.and_then(|writing| writing.was()?.pending);
         let review = forge.read(cx);
@@ -205,7 +204,7 @@ impl ReadingView {
         let reply_problem = self.reply_problem(comment, cx);
         // The reply box takes the place of the Resolve button, so with the box open, the reply was
         // tried last.
-        match self.replying.has_box_on(comment) {
+        match self.box_on(comment).is_some() {
             true => reply_problem.or(not_resolved),
             false => not_resolved.or(reply_problem),
         }

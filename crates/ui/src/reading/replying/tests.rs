@@ -48,13 +48,7 @@ impl Shown<'_> {
     pub fn in_box(&mut self, id: CommentId) -> Option<(String, Option<String>)> {
         self.view().read_with(self.cx, |view, cx| {
             let comment = view.comments.get(id).unwrap();
-            let text = view
-                .replying
-                .box_on(comment)?
-                .input
-                .read(cx)
-                .text()
-                .to_string();
+            let text = view.box_on(comment)?.input.read(cx).text().to_string();
             let why = view.reply_problem(comment, cx);
             Some((text, why.map(|why| why.to_string())))
         })

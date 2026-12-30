@@ -101,7 +101,7 @@ impl ReadingView {
             && (self.files.iter().zip(&files))
                 .all(|(was, now)| was.file.change.path == now.change.path);
         let draft = self.draft(cx);
-        let kept = self.kept_draft(cx).filter(|_| self.saves_comments());
+        let kept = self.kept_draft(cx).filter(|_| self.is_pull_request());
         let followed = self.take_files(files, cx);
         if same_paths && followed.moves.is_empty() {
             return;

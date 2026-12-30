@@ -173,7 +173,7 @@ impl ReadingView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(overview) = &self.overview else {
+        let Some(overview) = self.overview() else {
             return false;
         };
         let conversation = &overview.conversation;
@@ -189,7 +189,7 @@ impl ReadingView {
         let any = !cards.is_empty();
         for (piece, card) in cards {
             let height = height_at(width, card, window, cx);
-            let overview = self.overview.as_mut();
+            let overview = self.overview_mut();
             if let Some(entry) = overview.and_then(|it| it.conversation.entry_mut(piece)) {
                 entry.state.measure(measured, height);
             }
@@ -254,7 +254,7 @@ impl ReadingView {
     }
 
     pub(super) fn toggle_others(&mut self, cx: &mut Context<Self>) {
-        if let Some(overview) = &mut self.overview {
+        if let Some(overview) = self.overview_mut() {
             let conversation = &mut overview.conversation;
             conversation.others_open = !conversation.others_open;
             overview.measure_again();
@@ -297,7 +297,7 @@ impl ReadingView {
         change: impl FnOnce(&mut Entry),
         cx: &mut Context<Self>,
     ) {
-        let overview = self.overview.as_mut();
+        let overview = self.overview_mut();
         if let Some(entry) = overview.and_then(|it| it.conversation.entry_mut(piece)) {
             change(entry);
         }

@@ -43,7 +43,8 @@ impl ReadingView {
     /// Resolves an open thread, or reopens a resolved one. A thread that was just resolved stays in
     /// its place until the page closes, so someone who clicked by mistake can reopen it there.
     pub(super) fn turn_resolved(&mut self, id: CommentId, cx: &mut Context<Self>) {
-        let (Some(reader), Some(comment)) = (&self.reader, self.comments.get_mut(id)) else {
+        let (Some(pull_request), Some(comment)) = (&self.pull_request, self.comments.get_mut(id))
+        else {
             return;
         };
         let Some(on_forge) = &comment.thread.on_forge else {
@@ -53,7 +54,7 @@ impl ReadingView {
         comment.stays = true;
         comment.state.set_open(!resolved);
         let thread = on_forge.id.clone();
-        (reader.forge).update(cx, |forge, cx| forge.set_resolved(&thread, resolved, cx));
+        (pull_request.forge).update(cx, |forge, cx| forge.set_resolved(&thread, resolved, cx));
     }
 
     /// The key for this works on the thread that's selected in the comments list.

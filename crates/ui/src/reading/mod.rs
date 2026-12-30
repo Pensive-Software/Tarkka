@@ -76,13 +76,10 @@ use self::{
     loading::Loading,
     measure::Measured,
     moving::Wanted,
-    overview::Overview,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
-    pull_request::Reader,
-    replying::Replying,
+    pull_request::PullRequestPage,
     retry::Retry,
-    review::Reviewing,
     unsent::Keeping,
     writing::Writing,
 };
@@ -185,12 +182,9 @@ pub(crate) enum ReadingEvent {
 
 pub(crate) struct ReadingView {
     subject: Subject,
-    /// Set for a pull request that reads itself.
-    reader: Option<Reader>,
+    pull_request: Option<PullRequestPage>,
     /// `None` when its comments go with it.
     keeping: Option<Keeping>,
-    /// Over the files of a pull request.
-    overview: Option<Overview>,
     projects: Entity<Projects>,
     loading: Loading,
     /// Shows the spinner of the wait that started last.
@@ -237,8 +231,6 @@ pub(crate) struct ReadingView {
     picked_by: PickedBy,
     drag: Option<Drag>,
     writing: Option<Writing>,
-    replying: Replying,
-    reviewing: Reviewing,
     dropped: Dropped,
     focus_handle: FocusHandle,
     _find: Subscription,
@@ -270,9 +262,8 @@ impl ReadingView {
         let list = FilesList::new(paths, files_list::layout(&subject, cx));
         let mut view = Self {
             subject,
-            reader: None,
+            pull_request: None,
             keeping: None,
-            overview: None,
             projects,
             slow: Task::ready(()),
             loading: Loading::Done {
@@ -306,8 +297,6 @@ impl ReadingView {
             picked_by: PickedBy::default(),
             drag: None,
             writing: None,
-            replying: Replying::default(),
-            reviewing: Reviewing::default(),
             dropped: Dropped::default(),
             focus_handle: cx.focus_handle(),
             _find: typed,
@@ -418,7 +407,7 @@ impl ReadingView {
             || self.list.open
             || self.focused_reply_box(window, cx).is_some()
             || self.comment_list.is_open()
-            || self.reviewing.is_open()
+            || self.is_reviewing()
             || self.escape_cancels_writing()
             || self.is_finding(cx)
     }
@@ -442,7 +431,7 @@ impl ReadingView {
             self.cancel_reply(id, window, cx);
         } else if self.comment_list.is_open() {
             self.close_comments(true, window, cx);
-        } else if self.reviewing.is_open() {
+        } else if self.is_reviewing() {
             self.close_review(cx);
         } else if self.escape_cancels_writing() {
             self.cancel_writing(window, cx);

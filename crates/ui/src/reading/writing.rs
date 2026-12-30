@@ -321,7 +321,7 @@ impl ReadingView {
             return;
         }
         self.put_away = Some(writing.input.focus_handle(cx));
-        if !self.saves_comments() {
+        if !self.is_pull_request() {
             return self.end_writing(draft, cx);
         }
         // If the person was changing a comment, the review still has that comment as it was.
@@ -490,9 +490,9 @@ impl ReadingView {
             Target::File(_) => CommentBox::new("The whole file", input, width),
             Target::Lines(pick) => {
                 let (lines, quoted) = self.names_of(pick)?;
-                let reader = self.reader.as_ref().filter(|_| self.is_far(pick, cx));
-                let far = reader.map(|reader| {
-                    let reach = reader.forge.read(cx).comment_reach();
+                let pull_request = self.pull_request.as_ref().filter(|_| self.is_far(pick, cx));
+                let far = pull_request.map(|pull_request| {
+                    let reach = pull_request.forge.read(cx).comment_reach();
                     format!(
                         "GitHub only takes comments within {reach} lines of a change. This one \
                          goes on the whole file, with {quoted} quoted in it."
@@ -512,7 +512,7 @@ impl ReadingView {
         };
         let form = form
             .focused(focused)
-            .private(self.saves_comments())
+            .private(self.is_pull_request())
             .editing(writing.was.is_some())
             .keys(shortcut(&Dismiss, cx), shortcut(&AddComment, cx))
             .on_cancel(view_callback(cx, Self::cancel_writing))

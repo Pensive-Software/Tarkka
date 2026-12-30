@@ -87,8 +87,8 @@ impl ReadingView {
     ) {
         // If the box already has a reply, that reply goes to a toast with its own Undo.
         self.cancel_reply(thread, window, cx);
-        if let Some(reader) = &self.reader {
-            (reader.forge).update(cx, |forge, cx| forge.undo_deleting_reply(reply, cx));
+        if let Some(pull_request) = &self.pull_request {
+            (pull_request.forge).update(cx, |forge, cx| forge.undo_deleting_reply(reply, cx));
         }
     }
 }
