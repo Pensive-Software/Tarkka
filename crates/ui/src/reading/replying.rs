@@ -4,7 +4,7 @@
 //! still there when the page is closed and opened again, and every window that shows the pull
 //! request has a box with the same text.
 
-use components::{ReplyBox, SENT_FOR};
+use components::ReplyBox;
 use gpui::{
     App, Context, Entity, Focusable, Pixels, SharedString, Subscription, Window, div, prelude::*,
 };
@@ -15,11 +15,10 @@ use super::{
     comments::{Comment, CommentId, Status},
     dropped::What,
     lines::RowKind,
-    saving::{Saving, why_not_done},
+    saving::why_not_done,
 };
 use crate::{
     shortcut::shortcut,
-    slow_load::SLOW,
     text_input::{Changed, TextInput},
     view_callback,
 };
@@ -38,6 +37,10 @@ struct OpenBox {
 }
 
 impl Replying {
+    pub fn has_box_on(&self, comment: &Comment) -> bool {
+        self.box_on(comment).is_some()
+    }
+
     fn box_on(&self, comment: &Comment) -> Option<&OpenBox> {
         let thread = &comment.thread.on_forge.as_ref()?.id;
         self.boxes.iter().find(|it| it.thread == *thread)
@@ -61,7 +64,7 @@ impl Comment {
 
     /// The reply that `forge` just finished sending. `None` if sending failed, or if the reply is
     /// waiting in the person's review.
-    fn sent_reply(&self, forge: &LivePullRequest) -> Option<ForgeId> {
+    pub(super) fn sent_reply(&self, forge: &LivePullRequest) -> Option<ForgeId> {
         if forge.reply_to(&self.thread.on_forge.as_ref()?.id).is_some() {
             return None;
         }
@@ -179,26 +182,6 @@ impl ReadingView {
             What::DeletedReply { reply, .. } => !live.is_in_thread(reply),
             _ => true,
         });
-        for comment in self.comments.iter_mut() {
-            let id = comment.id;
-            comment.saving = match (&comment.saving, comment.is_sending_reply()) {
-                _ if comment.status == Status::Unsent => continue,
-                (Saving::Saved | Saving::ReplySent { .. }, true) => Saving::Started {
-                    _slow: Self::change_saving_after(SLOW, id, Saving::Slow, cx),
-                },
-                (Saving::Started { .. } | Saving::Slow, false) => {
-                    match comment.sent_reply(forge.read(cx)) {
-                        Some(reply) => Saving::ReplySent {
-                            reply,
-                            _over: Self::change_saving_after(SENT_FOR, id, Saving::Saved, cx),
-                        },
-                        None => Saving::Saved,
-                    }
-                }
-                _ => continue,
-            };
-            comment.state.rewritten();
-        }
         cx.notify();
     }
 
@@ -281,12 +264,12 @@ impl ReadingView {
     /// comments list, the box is in the list instead.
     pub(super) fn shows_reply_box_in_card(&self, comment: &Comment) -> bool {
         let shows = comment.state.is_open() && !self.is_open_in_list(comment.id);
-        shows && self.replying.box_on(comment).is_some()
+        shows && self.replying.has_box_on(comment)
     }
 
     pub(super) fn shows_reply_box_in_list(&self) -> bool {
         let chosen = self.chosen_comment();
-        self.comment_list.is_open() && chosen.is_some_and(|it| self.replying.box_on(it).is_some())
+        self.comment_list.is_open() && chosen.is_some_and(|it| self.replying.has_box_on(it))
     }
 
     fn is_open_in_list(&self, id: CommentId) -> bool {

@@ -16,7 +16,6 @@ use super::{
         comments::{Comment, CommentId, Status},
         geometry::Geometry,
         noted_bounds,
-        saving::Saving,
         snippet::numbers,
     },
     CommentsList, Reveal,
@@ -239,10 +238,7 @@ impl ReadingView {
                 .unwrap_or_else(|| "Removed".into()),
         };
         let width = self.comments_width(window)?;
-        let problem = match &comment.saving {
-            Saving::Failed(failed) => Some(failed.why.clone()),
-            _ => self.reply_problem(comment, cx),
-        };
+        let problem = self.problem(comment, cx);
         let said = self.offer_changes(comment, comment.said(), cx);
         let row = CommentRow::new(("listed-comment", id), said, place, width)
             .named(comment.status == Status::OnForge)

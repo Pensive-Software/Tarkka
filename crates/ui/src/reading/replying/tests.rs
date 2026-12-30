@@ -13,6 +13,7 @@ use crate::{
 };
 
 pub const REPLY: &str = "Then it's covered.";
+const NOT_RESOLVED: &str = "Can't reach GitHub, so this isn't resolved";
 
 /// Where a reply is on GitHub.
 #[derive(Debug, PartialEq)]
@@ -164,6 +165,38 @@ fn a_reply_that_couldn_t_be_sent_is_back_in_its_box(cx: &mut TestAppContext) {
     page.forge.fail(Some(ForgeProblem::Offline));
     page.click("button:Reply now");
     assert!(!page.says_sent(id));
+}
+
+/// The page, with a thread on it that couldn't be resolved.
+fn with_failed_resolve(cx: &mut TestAppContext) -> (Shown<'_>, CommentId) {
+    let mut page = Shown::new(cx);
+    let id = page.open_thread();
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.point_at(id);
+    page.click("button:Resolve");
+    page.forge.fail(None);
+    assert_eq!(page.problem(id).as_deref(), Some(NOT_RESOLVED));
+    (page, id)
+}
+
+#[gpui::test]
+fn a_reply_after_a_failed_resolve_says_that_it_was_sent(cx: &mut TestAppContext) {
+    let (mut page, id) = with_failed_resolve(cx);
+    page.write_reply(id, REPLY);
+    page.press(&secondary("enter"));
+    assert_eq!(page.on_github(REPLY), [Saved::InTheThread]);
+    assert!(page.says_sent(id));
+    assert_eq!(page.problem(id).as_deref(), Some(NOT_RESOLVED));
+}
+
+#[gpui::test]
+fn a_reply_that_fails_after_a_failed_resolve_says_why(cx: &mut TestAppContext) {
+    let (mut page, id) = with_failed_resolve(cx);
+    page.write_reply(id, REPLY);
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.press(&secondary("enter"));
+    let why = "Can't reach GitHub, so this isn't sent";
+    assert_eq!(page.problem(id).as_deref(), Some(why));
 }
 
 #[gpui::test]

@@ -1,12 +1,12 @@
 //! Resolving and reopening the threads of a pull request, from the page and from the comments list.
 
 use gpui::{Context, Window};
-use model::WriteProblem;
+use model::{LivePullRequest, WriteProblem};
 
 use super::{
     ReadingView, ToggleResolved,
     comments::{Comment, CommentId, Status},
-    saving::{Failed, Saving, why_not_done},
+    saving::why_not_done,
 };
 
 impl Comment {
@@ -14,6 +14,28 @@ impl Comment {
     pub fn can_resolve(&self) -> bool {
         let on_forge = self.thread.on_forge.as_ref();
         self.status == Status::OnForge && on_forge.is_some_and(|it| it.can_resolve)
+    }
+
+    /// Notes why GitHub couldn't resolve or reopen this thread, and forgets that once GitHub has.
+    pub(super) fn note_not_resolved(&mut self, forge: &LivePullRequest) {
+        let thread = self.thread.on_forge.as_ref();
+        let error = thread.and_then(|thread| forge.not_resolved(&thread.id));
+        if error.is_some() == self.not_resolved.is_some() {
+            return;
+        }
+        self.not_resolved = error.map(|error| {
+            let done = match self.thread.resolved {
+                true => "reopened",
+                false => "resolved",
+            };
+            let may_be_done = error.downcast_ref() == Some(&WriteProblem::Unanswered);
+            why_not_done(error, done, may_be_done, forge.repository())
+        });
+        if self.not_resolved.is_some() {
+            // A closed thread only shows that something went wrong. Open, it shows why.
+            self.state.set_open(true);
+        }
+        self.state.rewritten();
     }
 }
 
@@ -47,45 +69,6 @@ impl ReadingView {
         {
             Some(comment) => self.turn_resolved(comment.id, cx),
             None => cx.propagate(),
-        }
-    }
-
-    /// Shows on each thread why GitHub couldn't resolve or reopen it, and removes that once GitHub
-    /// has.
-    pub(super) fn show_not_resolved(&mut self, cx: &mut Context<Self>) {
-        let Some(reader) = &self.reader else {
-            return;
-        };
-        let forge = reader.forge.read(cx);
-        let mut changed = false;
-        for comment in self.comments.iter_mut() {
-            let thread = comment.thread.on_forge.as_ref();
-            let Some(thread) = thread.filter(|_| comment.status == Status::OnForge) else {
-                continue;
-            };
-            let error = forge.not_resolved(&thread.id);
-            if error.is_some() == matches!(comment.saving, Saving::Failed(_)) {
-                continue;
-            }
-            comment.saving = match error {
-                Some(error) => {
-                    // A closed thread only shows that something went wrong. Open, it shows why.
-                    comment.state.set_open(true);
-                    let done = match comment.thread.resolved {
-                        true => "reopened",
-                        false => "resolved",
-                    };
-                    let may_be_done = error.downcast_ref() == Some(&WriteProblem::Unanswered);
-                    let why = why_not_done(error, done, may_be_done, forge.repository());
-                    Saving::Failed(Failed::told(why))
-                }
-                None => Saving::Saved,
-            };
-            comment.state.rewritten();
-            changed = true;
-        }
-        if changed {
-            cx.notify();
         }
     }
 }

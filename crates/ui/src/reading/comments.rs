@@ -3,7 +3,7 @@
 use std::{path::PathBuf, rc::Rc, time::SystemTime};
 
 use components::{CodeLook, Said};
-use gpui::{App, Task};
+use gpui::{App, SharedString, Task};
 use markdown::Document;
 use model::{DiffLine, ForgeId, PendingId, ReviewComment, ReviewPlace, ReviewThread};
 
@@ -60,6 +60,8 @@ pub(super) struct Comment {
     /// What the pull request's review calls it, for one that isn't sent.
     pub pending: Option<PendingId>,
     pub saving: Saving,
+    /// Why GitHub couldn't resolve the thread, or reopen it.
+    pub not_resolved: Option<SharedString>,
     /// Whether it stays where it is once it's resolved, for one that was resolved or reopened here.
     pub stays: bool,
 }
@@ -372,6 +374,7 @@ impl Comments {
             code: None,
             pending: None,
             saving: Saving::default(),
+            not_resolved: None,
             stays: false,
         });
         self.all.last_mut().expect("it was just added")

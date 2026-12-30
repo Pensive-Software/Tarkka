@@ -1,12 +1,7 @@
 use gpui::TestAppContext;
 use model::{ForgeProblem, PullRequest, WriteProblem};
 
-use crate::reading::{
-    comments::CommentId,
-    lines::RowKind,
-    saving::{Saving, tests::Shown},
-    tests::settle,
-};
+use crate::reading::{comments::CommentId, lines::RowKind, saving::tests::Shown, tests::settle};
 
 #[derive(Debug, PartialEq)]
 struct ThreadOnPage {
@@ -38,12 +33,11 @@ impl Shown<'_> {
         })
     }
 
-    fn not_resolved(&mut self, id: CommentId) -> Option<String> {
-        self.view().read_with(self.cx, |view, _| {
-            match &view.comments.get(id).unwrap().saving {
-                Saving::Failed(failed) => Some(failed.why.to_string()),
-                _ => None,
-            }
+    /// What the thread says GitHub couldn't do.
+    pub fn problem(&mut self, id: CommentId) -> Option<String> {
+        self.view().read_with(self.cx, |view, cx| {
+            let problem = view.problem(view.comments.get(id).unwrap(), cx);
+            problem.map(|problem| problem.to_string())
         })
     }
 
@@ -95,24 +89,42 @@ fn a_thread_that_couldnt_be_resolved_says_why_and_stays_open(cx: &mut TestAppCon
     page.click("button:Resolve");
     assert_eq!(page.shows(id), REOPENED);
     let why = "Can't reach GitHub, so this isn't resolved";
-    assert_eq!(page.not_resolved(id).as_deref(), Some(why));
+    assert_eq!(page.problem(id).as_deref(), Some(why));
     page.forge.fail(None);
     page.point_away();
     page.click("button:Resolve");
-    assert_eq!(page.not_resolved(id), None);
+    assert_eq!(page.problem(id), None);
     assert!(page.is_resolved_there(id));
 
     page.forge.fail_writes(Some(WriteProblem::Unanswered));
     page.click("button:Reopen");
     let why = "GitHub didn't answer, so this may not be reopened";
-    assert_eq!(page.not_resolved(id).as_deref(), Some(why));
+    assert_eq!(page.problem(id).as_deref(), Some(why));
     // GitHub did reopen the thread, so reading the pull request again clears the message.
     page.on_forge
         .update(page.cx, |forge, cx| forge.read(cx))
         .detach();
     settle(page.cx);
-    assert_eq!(page.not_resolved(id), None);
+    assert_eq!(page.problem(id), None);
     assert_eq!(page.shows(id), REOPENED);
+}
+
+#[gpui::test]
+fn a_page_opened_again_says_what_couldn_t_be_resolved(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let id = page.open_thread();
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.point_at(id);
+    page.click("button:Resolve");
+    page.forge.fail(None);
+    page.close();
+    page.open();
+    let problems = page.view().read_with(page.cx, |view, cx| {
+        let threads = view.comments.threads();
+        let problems = threads.filter_map(|comment| view.problem(comment, cx));
+        problems.collect::<Vec<_>>()
+    });
+    assert_eq!(problems, ["Can't reach GitHub, so this isn't resolved"]);
 }
 
 #[gpui::test]

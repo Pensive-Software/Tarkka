@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use anyhow::Error;
-use gpui::{App, Context, SharedString, Task};
+use components::SENT_FOR;
+use gpui::{App, Context, Entity, SharedString, Task};
 use model::{
     ForgeId, ForgeRepository, LivePullRequest, NotSaved, PendingComment, ReviewPlace, TokenSource,
     WriteProblem,
@@ -34,6 +35,14 @@ pub(super) enum Saving {
         _over: Task<()>,
     },
     Failed(Failed),
+}
+
+/// How saving a comment goes, or sending a reply to it, as [`LivePullRequest`] has it. [`Saving`] also
+/// says how long that has been so.
+enum Progress {
+    Running,
+    Failed(Failed),
+    Done,
 }
 
 pub(super) struct Failed {
@@ -143,13 +152,9 @@ impl ReadingView {
             self.lay_out_in_place();
             self.judge(&placed, cx);
         }
-        let mut started = Vec::new();
-        for pending in pending() {
-            let id = self.comments.pending(pending.id).map(|comment| comment.id);
-            if let Some(comment) = id.and_then(|id| self.comments.get_mut(id))
-                && comment.note(pending, review)
-            {
-                started.push(comment.id);
+        for comment in self.comments.iter_mut() {
+            if let Some(pending) = pending().find(|it| Some(it.id) == comment.pending) {
+                comment.included = pending.unsent.included;
             }
         }
         // The review has the lines of an older commit for these.
@@ -157,16 +162,53 @@ impl ReadingView {
         let older = older.filter_map(|it| Some(self.comments.pending(it.id)?.id));
         let older: Vec<_> = older.collect();
 
-        for id in started {
-            let slow = Self::change_saving_after(SLOW, id, Saving::Slow, cx);
-            if let Some(comment) = self.comments.get_mut(id) {
-                comment.saving = Saving::Started { _slow: slow };
-            }
-        }
+        self.show_saving(&forge, cx);
         for id in older {
             self.save(id, true, cx);
         }
         cx.notify();
+    }
+
+    /// Has each comment say how it goes with saving it, replying to it and resolving it.
+    fn show_saving(&mut self, forge: &Entity<LivePullRequest>, cx: &mut Context<Self>) {
+        for comment in self.comments.iter_mut() {
+            comment.note_not_resolved(forge.read(cx));
+            let id = comment.id;
+            let was_running = matches!(comment.saving, Saving::Started { .. } | Saving::Slow);
+            let had_failed = matches!(comment.saving, Saving::Failed(_));
+            comment.saving = match comment.progress(forge.read(cx)) {
+                Progress::Running if was_running => continue,
+                Progress::Running => Saving::Started {
+                    _slow: Self::change_saving_after(SLOW, id, Saving::Slow, cx),
+                },
+                Progress::Failed(failed) => Saving::Failed(failed),
+                Progress::Done if was_running => match comment.sent_reply(forge.read(cx)) {
+                    Some(reply) => Saving::ReplySent {
+                        reply,
+                        _over: Self::change_saving_after(SENT_FOR, id, Saving::Saved, cx),
+                    },
+                    None => Saving::Saved,
+                },
+                Progress::Done if had_failed => Saving::Saved,
+                Progress::Done => continue,
+            };
+            comment.state.rewritten();
+        }
+    }
+
+    /// Why GitHub couldn't do what the person last asked of `comment`.
+    pub(super) fn problem(&self, comment: &Comment, cx: &App) -> Option<SharedString> {
+        if let Saving::Failed(failed) = &comment.saving {
+            return Some(failed.why.clone());
+        }
+        let not_resolved = comment.not_resolved.clone();
+        let reply_problem = self.reply_problem(comment, cx);
+        // The reply box takes the place of the Resolve button, so with the box open, the reply was
+        // tried last.
+        match self.replying.has_box_on(comment) {
+            true => reply_problem.or(not_resolved),
+            false => not_resolved.or(reply_problem),
+        }
     }
 
     /// Whether `comment` says what it does in the review, and is on the lines it's on there, as far
@@ -278,29 +320,23 @@ pub(super) fn why_not_done(
 }
 
 impl Comment {
-    /// Takes how saving it goes. Returns whether that has just started.
-    fn note(&mut self, pending: &PendingComment, review: &LivePullRequest) -> bool {
-        self.included = pending.unsent.included;
-        self.state.rewritten();
-        self.saving = match &pending.failed {
-            Some(failed) => Saving::Failed(Failed::new(pending, failed, review)),
-            None if pending.is_saved() => Saving::Saved,
-            None => return !matches!(self.saving, Saving::Started { .. } | Saving::Slow),
+    fn progress(&self, forge: &LivePullRequest) -> Progress {
+        let mut pending = forge.pending();
+        let running = match pending.find(|pending| Some(pending.id) == self.pending) {
+            Some(pending) => match &pending.failed {
+                Some(failed) => return Progress::Failed(Failed::new(pending, failed, forge)),
+                None => !pending.is_saved(),
+            },
+            None => self.is_sending_reply(),
         };
-        false
+        match running {
+            true => Progress::Running,
+            false => Progress::Done,
+        }
     }
 }
 
 impl Failed {
-    /// Where the buttons beside it say what can be done already.
-    pub fn told(why: SharedString) -> Self {
-        Self {
-            why,
-            fix: None,
-            deleting: false,
-        }
-    }
-
     fn new(pending: &PendingComment, failed: &NotSaved, forge: &LivePullRequest) -> Self {
         let done = match failed.deleting {
             true => "deleted",
