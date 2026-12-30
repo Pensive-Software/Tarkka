@@ -3,27 +3,19 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString, Size, Window,
-    canvas, div, prelude::*,
-};
-use theme::{ActiveTheme, ColorRole, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
+use gpui::{AnyElement, App, ElementId, Pixels, SharedString, Size, Window, div, prelude::*};
+use theme::{ActiveTheme, ColorRole, Typeset};
 
 use crate::{
-    Button, ButtonRow, ButtonStyle, Callback, Icon, IconName, ReviewMark, SegmentedControl,
-    callback, child_id,
-    fade_text::{Edge, paint_fade},
+    Button, ButtonStyle, Callback, IconName, ReviewMark, SegmentedControl, callback, child_id,
+    form_panel::{FormLine, FormPanel, clicks},
     text_area::text_area,
 };
-
-const WIDTH: Dp = dp(440.);
-const PADDING: Dp = dp(12.);
-/// In less room the verdicts go by their short names, without icons.
-const ROOMY: Dp = dp(420.);
 
 struct Choice {
     mark: ReviewMark,
     name: &'static str,
+    /// What it goes by in little room, without its icon.
     short: &'static str,
     /// What the button that sends it says.
     sends: &'static str,
@@ -236,14 +228,14 @@ impl ReviewForm {
         !self.sending && self.unsaved() == 0 && !self.editing && !self.needs_words
     }
 
-    fn verdicts(&self, width: Pixels, window: &Window) -> SegmentedControl {
+    fn verdicts(&self, window: &Window) -> SegmentedControl {
         let id = child_id(&self.id, "verdict");
         let at = CHOICES.iter().position(|it| it.mark == self.verdict);
-        let control = if width < ROOMY.to_pixels(window.rem_size()) {
-            SegmentedControl::new(id, CHOICES.map(|it| it.short), at).compact()
-        } else {
+        let control = if FormPanel::is_roomy(self.room, window) {
             let options = CHOICES.map(|it| (it.mark.icon_name(), it.mark.color(), it.name));
             SegmentedControl::labeled(id, options, at)
+        } else {
+            SegmentedControl::new(id, CHOICES.map(|it| it.short), at).compact()
         };
         control.fill().locked(self.own || self.sending).when_some(
             self.on_verdict.clone(),
@@ -254,7 +246,7 @@ impl ReviewForm {
     }
 
     /// What goes with it, and what the person should know before they send it.
-    fn lines(&self) -> Vec<Line> {
+    fn lines(&self) -> Vec<FormLine> {
         let muted: ColorRole = |colors| colors.text_muted;
         let failed: ColorRole = |colors| colors.diff_removed;
         let verb = |count, one, more| if count == 1 { one } else { more };
@@ -265,7 +257,7 @@ impl ReviewForm {
             None if self.needs_words => "Write a summary, or comment on a line first".into(),
             None => "No comments to send with it".into(),
         };
-        let comments = Line::new(IconName::MessageSquare, muted, with_it);
+        let comments = FormLine::new(IconName::MessageSquare, muted, with_it);
         let comments = match count {
             0 => comments,
             _ => comments.button("Show", &self.on_show_comments),
@@ -274,24 +266,18 @@ impl ReviewForm {
         let unsaved = counted(self.unsaved_comments, self.unsaved_replies);
         let unsaved = unsaved.map(|some| {
             let text = format!("{some} {isnt} saved on GitHub yet");
-            Line::new(IconName::CircleX, failed, text).button("Try again", &self.on_save)
+            FormLine::new(IconName::CircleX, failed, text).button("Try again", &self.on_save)
         });
         let editing = self.editing.then(|| {
             let text = "You're still changing a comment";
-            Line::new(IconName::Pencil, |colors| colors.diff_modified, text)
+            FormLine::new(IconName::Pencil, |colors| colors.diff_modified, text)
                 .button("Go to it", &self.on_edit)
         });
         let pushed = self.pushed.as_ref().map(|(pushed, show)| {
-            let text = format!("{pushed} you haven't seen");
-            Line::new(
-                IconName::GitCommitHorizontal,
-                |colors| colors.diff_modified,
-                text,
-            )
-            .button(show, &self.on_show_commits)
+            FormLine::unseen_commits(pushed).button(show, &self.on_show_commits)
         });
         let why = self.failed.clone();
-        let why = why.map(|why| Line::new(IconName::CircleX, failed, why));
+        let why = why.map(|why| FormLine::new(IconName::CircleX, failed, why));
         let lines = [Some(comments), unsaved, editing, pushed, why];
         lines.into_iter().flatten().collect()
     }
@@ -311,97 +297,20 @@ fn counted(comments: usize, replies: usize) -> Option<String> {
     }
 }
 
-/// A line under the summary.
-struct Line {
-    icon: IconName,
-    color: ColorRole,
-    text: SharedString,
-    button: Option<Button>,
-}
-
-impl Line {
-    fn new(icon: IconName, color: ColorRole, text: impl Into<SharedString>) -> Self {
-        Self {
-            icon,
-            color,
-            text: text.into(),
-            button: None,
-        }
-    }
-
-    /// Leaves it out when there's nothing to handle it.
-    fn button(mut self, label: &'static str, handler: &Option<Callback<()>>) -> Self {
-        self.button = handler.clone().map(|handler| {
-            let button = Button::new(label, label).style(ButtonStyle::Quiet).small();
-            clicks(button, Some(handler))
-        });
-        self
-    }
-
-    fn draw(self, cx: &App) -> impl IntoElement + use<> {
-        let line = dp(24.);
-        let icon = Icon::new(self.icon)
-            .size(IconSize::Medium)
-            .color((self.color)(&cx.theme().colors));
-        let text = cx.density().small;
-        div()
-            .flex()
-            .gap_2()
-            .typeset(text)
-            .child(div().flex().flex_none().items_center().h(line).child(icon))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .py((line - text.line_height) / 2.)
-                    .child(self.text),
-            )
-            .children(self.button)
-    }
-}
-
-fn clicks(button: Button, handler: Option<Callback<()>>) -> Button {
-    button.when_some(handler, |button, handler| {
-        button.on_click(move |window, cx| handler((), window, cx))
-    })
-}
-
-/// What the body keeps between frames.
-#[derive(Default)]
-struct Kept {
-    scroll: ScrollHandle,
-    stuck: bool,
-}
-
 impl RenderOnce for ReviewForm {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rem = window.rem_size();
-        let width = WIDTH.to_pixels(rem).min(self.room.width);
-        let inside = width - HAIRLINE * 2. - (PADDING * 2.).to_pixels(rem);
-        let kept = window.use_keyed_state(child_id(&self.id, "kept"), cx, |_, _| Kept::default());
-        let scroll = kept.update(cx, |kept, _| {
-            // What stands in its way goes last, where a short window wouldn't show it.
-            let stuck = self.failed.is_some() || self.unsaved() > 0 || self.editing;
-            if stuck && !kept.stuck {
-                kept.scroll.scroll_to_bottom();
-            }
-            kept.stuck = stuck;
-            kept.scroll.clone()
-        });
         let ready = self.is_ready();
-        let verdicts = self.verdicts(width, window);
+        let stuck = self.failed.is_some() || self.unsaved() > 0 || self.editing;
+        let verdicts = self.verdicts(window);
         let lines = self.lines();
-        let theme = cx.theme();
-        let colors = &theme.colors;
-        let density = cx.density();
         let title = match self.own {
             true => format!("Review your own #{}", self.number),
             false => format!("Review #{}", self.number),
         };
         let own = self.own.then(|| {
             div()
-                .typeset(density.small)
-                .text_color(colors.text_muted)
+                .typeset(cx.density().small)
+                .text_color(cx.theme().colors.text_muted)
                 .child(
                     "GitHub doesn't let you approve or ask for changes on your own pull request.",
                 )
@@ -409,34 +318,6 @@ impl RenderOnce for ReviewForm {
         let summary = text_area(self.summary, self.focused, cx)
             .debug_selector(|| "review-summary".into())
             .flex_none();
-        let background = colors.surface_app;
-        let fade = canvas(|_, _, _| {}, {
-            let scroll = scroll.clone();
-            move |bounds, _, window, _| {
-                if scroll.offset().y > HAIRLINE - scroll.max_offset().y {
-                    paint_fade(bounds, Edge::Bottom, background, window);
-                }
-            }
-        });
-        let body = div()
-            .id(child_id(&self.id, "body"))
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .gap(dp(10.))
-            .p(PADDING)
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors.text_strong)
-                    .child(title),
-            )
-            .child(verdicts)
-            .children(own)
-            .child(summary)
-            .children(lines.into_iter().map(|line| line.draw(cx)));
         let [cancel_keys, send_keys] = self.keys;
         let cancel = Button::new("cancel-review", "Cancel").disabled(self.sending);
         let cancel = clicks(cancel, self.on_cancel);
@@ -451,47 +332,16 @@ impl RenderOnce for ReviewForm {
             .busy(self.sending)
             .disabled(!ready && !self.sending);
         let send = clicks(send, self.on_send);
-        let buttons = [
-            cancel.when_some(cancel_keys, Button::shortcut),
-            send.when_some(send_keys, Button::shortcut),
-        ];
-        div()
-            .id(self.id)
-            .debug_selector(|| "review-form".into())
-            .flex()
-            .flex_col()
-            .w(width)
-            .max_h(self.room.height)
-            .overflow_hidden()
-            .rounded(density.radius_lg)
-            .border_1()
-            .border_color(colors.control_outline)
-            .bg(background)
-            .shadow(Shadow::Medium.layers(cx))
-            .font_family(theme.fonts.ui.clone())
-            .typeset(density.body)
-            .text_color(colors.text)
-            .whitespace_normal()
-            .occlude()
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .child(body)
-                    .child(fade.absolute().inset_0()),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(PADDING)
-                    .py(dp(9.))
-                    .border_t_1()
-                    .border_color(colors.control_outline)
-                    .bg(colors.surface_panel)
-                    .child(ButtonRow::new(inside, [], buttons)),
-            )
+        FormPanel::new(self.id, "review-form", title, self.room)
+            .stuck(stuck)
+            .child(verdicts)
+            .children(own)
+            .child(summary)
+            .children(lines.into_iter().map(|line| line.draw(cx)))
+            .buttons([
+                cancel.when_some(cancel_keys, Button::shortcut),
+                send.when_some(send_keys, Button::shortcut),
+            ])
     }
 }
 

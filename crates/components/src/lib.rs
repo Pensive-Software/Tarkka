@@ -37,6 +37,7 @@ mod filter_menu;
 mod fix;
 mod fold_row;
 mod folder_field;
+mod form_panel;
 #[cfg(feature = "mocks")]
 mod gallery;
 mod hanging;
