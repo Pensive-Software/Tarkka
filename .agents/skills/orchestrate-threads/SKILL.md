@@ -75,12 +75,13 @@ Mark a PR ready when its current head has been reviewed, you want no changes and
 After every message, sort what came in, then run `board sorted`. Read what a thread wrote and decide which it is, since threads ask questions in plain text and T3 Code shows those as finished:
 
 - **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here. A thread with several questions gets an entry for each.
-- **ready**: a PR you've marked ready.
+- **stack**: what a stack is for, in words that make sense to someone who hasn't read its PRs. Write it when a thread opens the first PR of a stack, since the board refuses a stacked PR without it. The PRs, their order and their state come from GitHub. Name PRs still to come with `--next`, and run it again without the ones that have opened.
+- **ready**: a PR you've marked ready. The page shows it under its stack if it has one.
 - **read**: a write-up worth the user's time that asks nothing. The user takes it off with its Seen button.
-- **working**: a thread or a review agent that's busy. Drop it once its PR is ready and it has nothing else to do.
+- **working**: a thread or a review agent that's busy. The page shows only what it's doing, so write that to make sense alone, like "Building the merge form". Drop it once its PR is ready and it has nothing else to do.
 - **queue**: a task waiting for a slot.
 
-An entry's T3 button opens its thread, and its GitHub button opens its PRs. Give the thread's link with `--thread`, and each of its PRs with `--pr`.
+Clicking an entry opens what the user would act on: the PR if it has one, or else the thread. The icon at its end always opens the thread.
 
 Drop a question only when the user has answered it, never because it's old or you'd decide it yourself.
 

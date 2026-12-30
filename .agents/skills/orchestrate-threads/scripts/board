@@ -30,9 +30,18 @@ URL = f"http://127.0.0.1:{PORT}"
 IDLE_SECONDS = 60 * 60
 RECHECK_SECONDS = 60
 QUIET = {name: subprocess.DEVNULL for name in ("stdin", "stdout", "stderr")}
-LISTS = ("needs", "ready", "read", "working", "queue")
+LISTS = ("needs", "stacks", "ready", "read", "working", "queue")
 SCRIPT = ".agents/skills/orchestrate-threads/scripts/board"
 RUN = f'b="$CLAUDE_PROJECT_DIR/{SCRIPT}"; [ ! -x "$b" ] || "$b"'
+PASSED = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+RUNNING = {"PENDING", "EXPECTED"}
+STACK = """query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      stack { entries(first: 100) { nodes { position pullRequest { number } } } }
+    }
+  }
+}"""
 HOOKS = {
     # Exit code 2 here would block the user's message, so it never fails.
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{RUN} arrived || true"}]}],
@@ -55,7 +64,8 @@ def load():
     empty = {name: [] for name in (*LISTS, "unsorted")}
     # `asked` counts every question, so that a late answer never lands on a newer one. `hooked` is
     # whether a hook has run in this session, which is how the page knows it's kept up to date.
-    board = empty | {"asked": 0, "session": None, "hooked": False}
+    # `reached` is whether GitHub answered for every PR the last time.
+    board = empty | {"asked": 0, "session": None, "hooked": False, "reached": True}
     return board | (json.loads(path.read_text()) if path.exists() else {})
 
 
@@ -91,14 +101,28 @@ def take_off(board, name, *lists):
         board[it] = [entry for entry in board[it] if entry["name"] != name]
 
 
-def pull_request(number):
-    """What GitHub says about the PR, or `None` if it can't be read."""
-    fields = "title,url,state,isDraft,headRefOid,mergeable,statusCheckRollup"
-    command = ["gh", "pr", "view", str(number), "--json", fields]
+def gh(*args):
+    """What `gh` answers, or `None` if it can't reach GitHub or GitHub refuses."""
     try:
-        return json.loads(subprocess.check_output(command, cwd=HERE, stderr=subprocess.DEVNULL, timeout=30))
+        return json.loads(subprocess.check_output(["gh", *args], cwd=HERE, stderr=subprocess.DEVNULL, timeout=30))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def pull_request(number):
+    fields = "number,title,url,state,isDraft,headRefOid,mergeable,statusCheckRollup"
+    return gh("pr", "view", str(number), "--json", fields)
+
+
+def stack_of(number):
+    """The numbers of the PRs in its stack, the first to merge first. One that isn't in a stack is alone."""
+    given = {"query": STACK, "owner": "{owner}", "repo": "{repo}", "number": number}
+    answer = gh("api", "graphql", *(part for key, value in given.items() for part in ("-F", f"{key}={value}")))
+    if answer is None:
+        return None
+    stack = answer["data"]["repository"]["pullRequest"]["stack"]
+    entries = sorted(stack["entries"]["nodes"], key=lambda it: it["position"]) if stack else []
+    return [it["pullRequest"]["number"] for it in entries if it["pullRequest"]] or [number]
 
 
 def workflow_run(check):
@@ -121,46 +145,71 @@ def replaced(check, checks):
     return any(replaces(it) for it in checks)
 
 
-def why_not_ready(pr, reviewed):
+def checks_of(pr):
+    checks = pr["statusCheckRollup"]
+    results = {it.get("conclusion") or it.get("state") or "PENDING" for it in checks if not replaced(it, checks)}
+    if results - PASSED - RUNNING:
+        return "failed"
+    # GitHub takes a moment to list the checks of a new commit.
+    return "running" if results & RUNNING or not results else "passed"
+
+
+def status(pr, reviewed):
+    """What the page shows about a PR. `reviewed` is the commit it was listed as ready at, if it was."""
+    checks = checks_of(pr)
+    is_reviewed = bool(reviewed) and pr["headRefOid"].startswith(reviewed)
+    problem = None
     if pr["state"] != "OPEN":
-        return f"it's {pr['state'].lower()}"
-    if pr["isDraft"]:
-        return "it's a draft"
-    if not pr["headRefOid"].startswith(reviewed):
-        return "it has commits since the review"
-    if pr["mergeable"] == "CONFLICTING":
-        return "it has conflicts"
-    runs = [it for it in pr["statusCheckRollup"] if not replaced(it, pr["statusCheckRollup"])]
-    if not runs:
-        return "it has no checks yet"
-    if any((it.get("conclusion") or it.get("state")) not in ("SUCCESS", "SKIPPED", "NEUTRAL") for it in runs):
-        return "its checks haven't all passed"
-    return None
+        problem = pr["state"].lower()
+    elif pr["mergeable"] == "CONFLICTING":
+        problem = "conflicts"
+    elif checks == "failed":
+        problem = "checks failed"
+    elif reviewed and pr["isDraft"]:
+        problem = "in draft"
+    elif reviewed and not is_reviewed:
+        problem = "new commits"
+    return {
+        **{key: pr[key] for key in ("number", "title", "url")},
+        "open": pr["state"] == "OPEN",
+        "reviewed": is_reviewed,
+        "checks": checks,
+        "problem": problem,
+        "ready": is_reviewed and checks == "passed" and not problem,
+    }
 
 
-def problems(entries):
-    """What's wrong with each PR listed as ready, by its name. `None` is one that `gh` couldn't read."""
+def recheck():
+    """Reads every PR on the board from GitHub again. What it can't read stays as it was."""
+    board = load()
     with ThreadPoolExecutor() as pool:
-        prs = pool.map(lambda it: pull_request(it["name"]), entries)
-    found = {}
-    for entry, pr in zip(entries, prs):
-        problem = pr and why_not_ready(pr, entry["reviewed"])
-        if problem or pr is None:
-            found[entry["name"]] = problem
-    return found
+        stacks = [it["number"] for it in board["stacks"]]
+        orders = dict(zip(stacks, pool.map(stack_of, stacks)))
+        numbers = {int(it["name"]) for it in board["ready"]}.union(*filter(None, orders.values()))
+        prs = dict(zip(numbers, pool.map(pull_request, numbers)))
+    with editing() as board:
+        board["reached"] = None not in (*orders.values(), *prs.values())
+        reviewed = {int(it["name"]): it["reviewed"] for it in board["ready"]}
+        for it in board["ready"]:
+            if pr := prs.get(int(it["name"])):
+                it["pr"] = status(pr, it["reviewed"])
+        for it in board["stacks"]:
+            order = orders.get(it["number"])
+            if order and all(prs[number] for number in order):
+                it["prs"] = [status(prs[number], reviewed.get(number)) for number in order]
+    return board
 
 
-def about(args):
-    """What every entry about a thread has."""
-    prs = []
-    for number in args.pr:
-        pr = pull_request(number) or sys.exit(f"Couldn't read #{number} with gh.")
-        prs.append({"number": number, "title": pr["title"], "url": pr["url"]})
-    return {"name": args.name, "thread": args.thread, "prs": prs}
+def refuse_without_goal(number):
+    """A stack makes sense as a whole, so none of its PRs goes on the board before what it's for."""
+    order = stack_of(number) or sys.exit(f"Couldn't read #{number} with gh.")
+    if len(order) > 1 and not find(load()["stacks"], number=order[0]):
+        sys.exit(f"#{number} is in a stack. Say what the stack is for first, with `board stack`.")
 
 
 def needs(args):
-    entry = about(args) | {"question": args.question, "pick": args.pick, "links": args.link}
+    entry = {"name": args.name, "thread": args.thread, "question": args.question}
+    entry |= {"pick": args.pick, "links": args.link}
     with editing() as board:
         if not find(board["needs"], name=args.name, question=args.question):
             board["asked"] += 1
@@ -170,26 +219,39 @@ def needs(args):
         take_off(board, args.name, "working", "queue")
 
 
-def ready(args):
-    pr = pull_request(args.number) or sys.exit(f"Couldn't read #{args.number} with gh.")
-    problem = why_not_ready(pr, args.reviewed)
-    if problem:
-        sys.exit(f"#{args.number} isn't ready: {problem}.")
+def stack(args):
+    order = stack_of(args.pr) or sys.exit(f"Couldn't read #{args.pr} with gh.")
+    entry = {"name": args.goal, "thread": args.thread, "number": order[0], "next": args.next}
     with editing() as board:
-        shown = {"number": args.number, "title": pr["title"], "url": pr["url"]}
-        entry = {"name": str(args.number), "thread": args.thread, "prs": [shown]}
-        put(board["ready"], entry | {"reviewed": args.reviewed}, "name")
+        put(board["stacks"], {"prs": []} | entry, "number")
+    recheck()
+
+
+def ready(args):
+    refuse_without_goal(args.number)
+    pr = pull_request(args.number) or sys.exit(f"Couldn't read #{args.number} with gh.")
+    now = status(pr, args.reviewed)
+    if not now["ready"]:
+        sys.exit(f"#{args.number} isn't ready: {now['problem'] or 'checks running'}.")
+    with editing() as board:
+        entry = {"name": str(args.number), "thread": args.thread, "reviewed": args.reviewed, "pr": now}
+        put(board["ready"], entry, "name")
+    recheck()
 
 
 def read(args):
-    entry = about(args) | {"summary": args.summary}
+    entry = {"name": args.name, "thread": args.thread, "summary": args.summary}
     with editing() as board:
         put(board["read"], entry, "name", "summary")
         take_off(board, args.name, "queue")
 
 
 def working(args):
-    entry = about(args) | {"doing": args.doing}
+    entry = {"name": args.name, "thread": args.thread, "doing": args.doing, "url": None}
+    if args.pr:
+        refuse_without_goal(args.pr)
+        pr = pull_request(args.pr) or sys.exit(f"Couldn't read #{args.pr} with gh.")
+        entry["url"] = pr["url"]
     with editing() as board:
         asked = find(board["needs"], name=args.name)
         if asked:
@@ -215,16 +277,28 @@ def drop(args):
         if left == board[args.list]:
             sys.exit(f"No {args.key} under {args.list}.")
         board[args.list] = left
+    if args.list == "ready":
+        recheck()
 
 
 def finish_sorting(_):
     began = time.time()
-    entries = load()["ready"]
-    wrong = problems(entries)
     serve_in_background()
+    board = recheck()
+    if not board["reached"]:
+        sys.exit("gh couldn't read every PR on the board.")
+    wrong = [
+        f"#{it['name']} is listed as ready, but: {it['pr']['problem'] or 'checks running'}."
+        for it in board["ready"]
+        if not it["pr"]["ready"]
+    ]
+    wrong += [
+        f"“{it['name']}” has no open PR left. Drop it from stacks."
+        for it in board["stacks"]
+        if not any(pr["open"] for pr in it["prs"])
+    ]
     if wrong:
-        said = (f"#{name} is listed as ready, but {why or 'gh cannot read it'}." for name, why in wrong.items())
-        sys.exit("\n".join(said))
+        sys.exit("\n".join(wrong))
     with editing() as board:
         board["unsorted"] = [it for it in board["unsorted"] if it > began]
 
@@ -270,7 +344,7 @@ def open_thread(link):
     """T3 Code asks before a page in its browser opens an app link, so the page has the server do it.
     It opens nothing but the threads on the board."""
     board = load()
-    if not any(entry.get("thread") == link for name in LISTS for entry in board[name]):
+    if not link or not any(entry.get("thread") == link for name in LISTS for entry in board[name]):
         return False
     opener = "open" if sys.platform == "darwin" else "xdg-open"
     try:
@@ -282,7 +356,6 @@ def open_thread(link):
 class Server(ThreadingHTTPServer):
     last_request = time.monotonic()
     page = (HERE / "board.html").read_bytes()
-    problems = {}
 
     def verify_request(self, *_):
         self.last_request = time.monotonic()
@@ -295,7 +368,7 @@ class Server(ThreadingHTTPServer):
     def keep_checking(self):
         """Notices a PR that merged or broke since the orchestrator last looked."""
         while True:
-            self.problems = problems(load()["ready"])
+            recheck()
             time.sleep(RECHECK_SECONDS)
 
 
@@ -304,8 +377,7 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/":
             self.reply("text/html; charset=utf-8", self.server.page)
         elif self.path == "/board.json":
-            board = load() | {"checkout": str(main_checkout()), "problems": self.server.problems}
-            board["page"] = zlib.crc32(self.server.page)
+            board = load() | {"checkout": str(main_checkout()), "page": zlib.crc32(self.server.page)}
             self.reply("application/json", json.dumps(board).encode())
         else:
             self.send_error(404)
@@ -433,13 +505,17 @@ def main():
         it = command(name, run, help)
         it.add_argument("name", type=text(80), help="the thread's title in the sidebar")
         it.add_argument("--thread", **THREAD)
-        it.add_argument("--pr", type=int, action="append", default=[], help="a PR of the thread's. Repeat for more")
         return it
 
     it = about_a_thread("needs", needs, "a question only the user can answer")
     it.add_argument("question", type=text(120))
     it.add_argument("--pick", type=text(75), required=True, help="what you'd choose, and why")
     it.add_argument("--link", nargs=2, action=Link, default=[], metavar=("LABEL", "URL"))
+    it = command("stack", stack, "what a stack is for, shown over its PRs. Run it again to change it")
+    it.add_argument("goal", type=text(60))
+    it.add_argument("--thread", **THREAD)
+    it.add_argument("--pr", type=int, required=True, help="any PR in the stack. GitHub knows the rest")
+    it.add_argument("--next", type=text(60), action="append", default=[], help="a PR to come on top. Repeat for more")
     it = command("ready", ready, "a reviewed PR the user can merge. Checked against GitHub")
     it.add_argument("number", type=int)
     it.add_argument("--thread", **THREAD)
@@ -447,7 +523,8 @@ def main():
     it = about_a_thread("read", read, "a write-up worth reading that asks nothing")
     it.add_argument("summary", type=text(60))
     it = about_a_thread("working", working, "a thread or review agent that's busy")
-    it.add_argument("doing", type=text(50))
+    it.add_argument("doing", type=text(50), help="all the page shows, so it has to make sense alone")
+    it.add_argument("--pr", type=int, help="the PR that a click opens, instead of the thread")
     command("queue", queue, "a task waiting for a slot").add_argument("name", type=text(70))
     it = command("drop", drop, "take an entry off once it's settled")
     it.add_argument("list", choices=LISTS)

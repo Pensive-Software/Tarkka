@@ -47,47 +47,51 @@
   h2::after { content: ""; flex: 1; margin-left: 12px; border-top: 1px solid var(--border_subtle); }
   .one-line { padding-right: 28px; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 
-  .need { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 12px; padding: 11px 13px 11px 11px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
+  .need { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px; gap: 0 12px; padding: 10px 4px 10px 10px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
+  .need:hover { border-color: var(--control_outline); }
   .need + .need { margin-top: 8px; }
   .number { height: 22px; display: grid; place-items: center; border-radius: 4px; background: var(--accent_tint_hover); color: var(--accent_fg); font-weight: 600; }
   .question { font: var(--body); font-weight: 500; color: var(--text_strong); }
   .pick { margin-top: 2px; }
   .pick span { color: var(--text_faint); }
-  .about { margin-top: 7px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font: var(--label); color: var(--text_muted); }
-  .about .one-line { max-width: 100%; margin-right: -28px; }
-  .about .end { margin-left: auto; display: flex; align-items: center; gap: 14px; }
-  .about time { color: var(--text_faint); }
-  .need.short { height: 36px; grid-template-columns: 24px minmax(0, 1fr) auto; padding-block: 0; align-items: center; }
+  .links { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 14px; font: var(--label); color: var(--text_muted); }
+  .links a { position: relative; }
+  .need.short { height: 36px; padding-block: 0; align-items: center; }
   .need.short + .need.short { margin-top: 4px; }
   .need.short .question { font: var(--small); font-weight: 500; }
 
-  .buttons { display: flex; gap: 6px; }
-  .button { height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 4px; white-space: nowrap; border: 1px solid var(--control_outline); border-radius: 4px; font: var(--label); color: var(--text); }
-  .button:hover { background: var(--surface_selected); text-decoration: none; }
-  .button svg { width: 12px; height: 12px; }
-  .menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; max-width: min(420px, 90vw); padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface_raised); color: var(--text); }
-  .menu a { display: block; padding: 5px 8px; border-radius: 4px; font: var(--small); }
-  .menu a:hover { background: var(--surface_selected); text-decoration: none; }
+  .rows { display: flex; flex-direction: column; }
+  .row { position: relative; height: var(--row_height); margin-inline: -8px; padding: 0 4px 0 8px; display: flex; align-items: center; gap: 10px; border-radius: 4px; }
+  .row:hover { background: var(--surface_raised); }
+  .names { min-height: var(--row_height); display: flex; align-items: center; }
+  .later { color: var(--text_faint); }
+  /* The whole row is the link, except what's drawn over it. */
+  .main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+  .main::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+  .main:hover, :hover > .main { color: var(--text_strong); text-decoration: none; }
+  .main:focus-visible { outline: none; }
+  .main:focus-visible::after { outline: 2px solid var(--accent_fg); outline-offset: -2px; border-radius: 4px; }
+  .main .one-line { flex: 1; }
+  .thread { position: relative; flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--text_muted); }
+  .thread:hover { background: var(--surface_selected); }
 
-  .rows { display: grid; grid-template-columns: 15px minmax(0, 2fr) minmax(0, 3fr) minmax(32px, auto) auto; column-gap: 10px; }
-  .rows.wide { grid-template-columns: 15px minmax(60px, 1fr) minmax(0, auto) auto; }
-  .row { height: var(--row_height); grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; color: var(--text_faint); }
-  .row > svg { margin-left: -2px; }
-  .row time { text-align: right; }
-  .row .buttons { grid-column: -2; display: grid; grid-template-columns: auto 78px; }
-  .row .button { justify-content: center; }
-  .row.names { height: auto; min-height: var(--row_height); grid-template-columns: 15px minmax(0, 1fr); column-gap: 10px; }
-  .problem { color: var(--diff_modified); }
-  .status { margin-right: -10px; padding-right: 10px; text-align: right; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 10px), transparent); }
-  @media (max-width: 480px) { .passed { display: none; } }
+  .goal .main { font-weight: 500; color: var(--text_strong); }
+  .goal .status { font: var(--label); color: var(--text_faint); }
+  .stack { position: relative; margin-bottom: 8px; padding-left: 18px; }
+  .stack::before { content: ""; position: absolute; left: 3px; top: 0; bottom: 13px; border-left: 1px solid var(--border); }
+  .stack .row { height: 26px; padding-right: 38px; }
+  .stack .row::before { content: ""; position: absolute; left: -7px; width: 8px; border-top: 1px solid var(--border); }
+  .status { flex: none; display: flex; align-items: center; gap: 8px; color: var(--text_faint); }
+  /* Over the link's own area, so that pointing at one says what it means. */
+  .status svg { position: relative; }
+  .broken { color: var(--diff_modified); }
+  .problem { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--diff_modified); }
   button { background: none; cursor: pointer; }
-  .seen { padding: 0; border: 0; color: var(--text_muted); font: inherit; }
+  .seen { position: relative; padding: 0; border: 0; color: var(--text_muted); font: inherit; }
   .seen:hover { color: var(--text_strong); text-decoration: underline; }
-  .row .name { color: var(--text); }
+  .summary { margin-left: 10px; color: var(--text_faint); }
   svg { width: 15px; height: 15px; justify-self: center; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .check { stroke: var(--diff_added); }
-  .alert { stroke: var(--diff_modified); }
-  .page { stroke: var(--text_muted); }
+  .done { stroke: var(--diff_added); }
   .clear { padding: 26px 0 22px; text-align: center; font: var(--body); color: var(--text_muted); }
   .clear b { display: block; font-weight: 600; color: var(--text_strong); }
   .queue { color: var(--text_faint); }
@@ -97,27 +101,24 @@
 <script>
   const main = document.querySelector("main");
   const sync = document.querySelector("#sync");
+  const icon = (paths, title = "", done = false) => `<svg class="${done ? "done" : ""}" viewBox="0 0 24 24">${title && `<title>${title}</title>`}${paths}</svg>`;
+  const person = '<path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/>';
   const icons = {
-    check: '<svg class="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
-    alert: '<svg class="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>',
-    page: '<svg class="page" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M8 13h8M8 17h5"/></svg>',
-    more: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
-    busy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></svg>',
+    alert: icon('<circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/>'),
+    thread: icon('<path d="M21 12v3a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h7"/><path d="M16 3h5v5"/><path d="m16 8 5-5"/>'),
+    reviewed: icon(`${person}<path d="m16 19 2 2 4-4"/>`, "Reviewed", true),
+    unreviewed: icon(`${person}<path d="M16.5 20h.01M20 20h.01"/>`, "Not reviewed yet"),
+    passed: icon('<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>', "Checks pass", true),
+    running: icon('<circle cx="12" cy="12" r="9" stroke-dasharray="3.5 3.6"/>', "Checks are running"),
   };
 
   const escaped = (text) => new Option(text).innerHTML.replaceAll('"', "&quot;");
-  const link = (text, url) => `<a href="${escaped(url)}" target="_blank">${escaped(text)}</a>`;
-  const opens = (text, it) => `<a href="${escaped(it.thread)}">${escaped(text)}</a>`;
-
-  let menus = 0;
-  function buttons({ thread, prs }) {
-    const t3 = `<a class="button" href="${escaped(thread)}" title="Open the thread in T3 Code">T3</a>`;
-    if (!prs.length) return `<span class="buttons">${t3}</span>`;
-    if (prs.length === 1) return `<span class="buttons">${t3}<a class="button" href="${escaped(prs[0].url)}" target="_blank" title="Open #${prs[0].number} on GitHub">GitHub</a></span>`;
-    const menu = `menu-${menus++}`;
-    const items = prs.map((pr) => link(`#${pr.number}  ${pr.title}`, pr.url)).join("");
-    return `<span class="buttons">${t3}<button class="button" popovertarget="${menu}" style="anchor-name: --${menu}">GitHub ${icons.more}</button><div popover class="menu" id="${menu}" style="position-anchor: --${menu}">${items}</div></span>`;
-  }
+  const link = (text, url, attributes = "") => `<a href="${escaped(url)}" ${url.startsWith("t3code:") ? "" : 'target="_blank"'} ${attributes}>${text}</a>`;
+  const opensThread = (it) => link(icons.thread, it.thread, 'class="thread" title="Open the thread" aria-label="Open the thread"');
+  /// The words of a row, and its status. A click anywhere on the row that isn't on something else opens `url`.
+  const words = (text, url, attributes = "", status = "") => link(`<span class="one-line">${text}</span>${status}`, url, `class="main" ${attributes}`);
+  /// What a row leaves out, which shows when it's pointed at.
+  const more = (it) => `data-name="${escaped(it.name)}" data-since="${it.since}"`;
 
   const threads = (count) => count === 1 ? "1 thread is" : `${count || "No"} threads are`;
 
@@ -128,47 +129,66 @@
     return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
   }
 
-  const ages = { age, waiting: (since) => age(since) === "now" ? "new" : `waiting ${age(since)}` };
-  const time = (since, as) => `<time data-since="${since}" data-as="${as}">${ages[as](since)}</time>`;
-  const need = (it, short) => short
-    ? `<article class="need short"><span class="number">${it.number}</span><p class="question one-line">${escaped(it.question)}</p>${buttons(it)}</article>`
-    : `
-    <article class="need">
-      <span class="number">${it.number}</span>
-      <div>
-        <p class="question">${escaped(it.question)}</p>
-        <p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>
-        <div class="about"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<span class="end">${time(it.since, "waiting")}${buttons(it)}</span></div>
-      </div>
-    </article>`;
-  const row = (icon, it, detail, end) => `
-    <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span>${end}${buttons(it)}</div>`;
-  const problem = (it) => it.name in board.problems && `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
-  const pullRequest = (it) => `
-    <div class="row">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span><span class="status${problem(it) ? "" : " passed"}">${problem(it) || "reviewed, checks pass"}</span>${buttons(it)}</div>`;
-  const inline = (icon, names) => `<div class="row names">${icons[icon]}<span>${names.join(", ")}</span></div>`;
-  const names = (icon, entries) => inline(icon, entries.map((it) => opens(it.name, it)));
-  const pullRequests = (entries) => inline(entries.some(problem) ? "alert" : "check", entries.map((it) => opens(`#${it.name}`, it) + (problem(it) ? ` ${problem(it)}` : "")));
-  const rows = (entries, row) => `<div class="rows">${entries.map(row).join("")}</div>`;
-  const section = (title, entries, body) => entries.length ? `<section><h2>${title}<span>${entries.length}</span></h2>${body}</section>` : "";
+  function need(it, short) {
+    const links = it.links.map(([label, url]) => link(escaped(label), url)).join("");
+    const question = `<a class="main" href="${escaped(it.thread)}" ${more(it)}><span class="question${short ? " one-line" : ""}">${escaped(it.question)}</span></a>`;
+    const rest = `<p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>${links && `<p class="links">${links}</p>`}`;
+    return `<article class="need${short ? " short" : ""}"><span class="number">${it.number}</span><div>${question}${short ? "" : rest}</div>${opensThread(it)}</article>`;
+  }
+
+  const problem = (pr) => `<span class="problem">${icons.alert}${escaped(pr.problem)}</span>`;
+  const status = (pr) => `<span class="status">${pr.problem ? problem(pr) : icons[pr.reviewed ? "reviewed" : "unreviewed"] + icons[pr.checks]}</span>`;
+  const pullRequest = (pr, end = "") => `<div class="row${pr.ready || pr.problem ? "" : " later"}">${words(`#${pr.number}&ensp;${escaped(pr.title)}`, pr.url, 'title="Review it on GitHub"', status(pr))}${end}</div>`;
+  const writeUp = (it) => `<div class="row">${words(`${escaped(it.name)}<span class="summary">${escaped(it.summary)}</span>`, it.thread, more(it))}<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>${opensThread(it)}</div>`;
+  const working = (it) => `<div class="row">${words(escaped(it.doing), it.url ?? it.thread, more(it))}${opensThread(it)}</div>`;
+
+  function stack(it, folded) {
+    const prs = it.prs.filter((pr) => pr.open).reverse();
+    const ready = prs.filter((pr) => pr.ready);
+    const broken = prs.find((pr) => pr.problem);
+    const short = `<span class="status">${broken ? problem(broken) : `${ready.length} ready`}</span>`;
+    // Merging the highest one that's ready merges those under it.
+    const goal = `<div class="row goal">${words(escaped(it.name), (ready[0] ?? prs[0]).url, `title="${ready.length ? "Review the highest one that's ready" : "Review it on GitHub"}"`, folded ? short : "")}${opensThread(it)}</div>`;
+    if (folded) return goal;
+    const next = it.next.map((title) => `<div class="row later"><span class="main" title="Not up yet"><span class="one-line">${escaped(title)}</span></span></div>`);
+    return `${goal}<div class="stack">${next.reverse().join("")}${prs.map((pr) => pullRequest(pr)).join("")}</div>`;
+  }
+
+  const inline = (items) => items.length ? `<p class="names"><span>${items.join(", ")}</span></p>` : "";
+  const section = (title, count, rows) => count ? `<section><h2>${title}<span>${count}</span></h2><div class="rows">${rows}</div></section>` : "";
 
   /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
   function draw(board, squeeze) {
-    const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 3));
-    menus = 0;
+    const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 4));
+    const listed = new Set(board.ready.map((it) => Number(it.name)));
+    const stacked = new Set(board.stacks.flatMap((it) => it.prs.map((pr) => pr.number)));
+    const alone = board.ready.filter((it) => !stacked.has(Number(it.name)) && it.pr.problem !== "merged");
+    const open = board.stacks.filter((it) => it.prs.some((pr) => pr.open));
+    const toMerge = (it) => it.prs.filter((pr) => pr.open && listed.has(pr.number)).length;
+    const stacks = (entries, folded) => entries.map((it) => stack(it, folded)).join("");
+    const mergeable = open.filter(toMerge);
+    const started = open.filter((it) => !toMerge(it));
     main.innerHTML =
       (board.needs.length
-        ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
+        ? section("Needs your answer", board.needs.length, board.needs.map((it, at) => need(it, at >= full)).join(""))
         : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
-      section("Ready to merge", board.ready, squeeze > 2 ? pullRequests(board.ready) : `<div class="rows wide">${board.ready.map(pullRequest).join("")}</div>`) +
-      section("To read, no answer needed", board.read, squeeze > 1 ? names("page", board.read) : rows(board.read, (it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`))) +
-      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : rows(board.working, (it) => row("busy", it, it.doing, time(it.since, "age")))) +
+      section("Ready to merge", alone.length + mergeable.reduce((sum, it) => sum + toMerge(it), 0), stacks(mergeable, squeeze > 2) + (squeeze > 3
+        ? inline(alone.map(({ pr }) => link(`#${pr.number}`, pr.url) + (pr.problem ? ` <span class="broken">${escaped(pr.problem)}</span>` : "")))
+        : alone.map((it) => pullRequest(it.pr, opensThread(it))).join(""))) +
+      section("To read, no answer needed", board.read.length, squeeze > 1 ? inline(board.read.map((it) => link(escaped(it.name), it.thread))) : board.read.map(writeUp).join("")) +
+      section("Working", board.working.length + started.length, stacks(started, squeeze > 0) + (squeeze > 0 ? inline(board.working.map((it) => link(escaped(it.doing), it.url ?? it.thread))) : board.working.map(working).join(""))) +
       (board.queue.length ? `<p class="queue">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
+    tell();
+  }
+
+  /// Says how long ago things started, which changes without the board changing.
+  function tell() {
+    for (const it of main.querySelectorAll("[data-since]")) it.title = `${it.dataset.name}, ${age(it.dataset.since)}`;
   }
 
   function fit(board) {
     main.style.zoom = 1;
-    const steps = Math.max(1, board.needs.length) + 2;
+    const steps = Math.max(1, board.needs.length) + 3;
     for (let squeeze = 0; squeeze <= steps; squeeze++) {
       draw(board, squeeze);
       if (main.scrollHeight <= main.clientHeight) return;
@@ -181,17 +201,15 @@
   let loaded;
   async function refresh() {
     try {
-      const { unsorted, hooked, page, ...lists } = await (await fetch("board.json")).json();
+      const { unsorted, hooked, reached, page, ...lists } = await (await fetch("board.json")).json();
       if (page !== (loaded ??= page)) return location.reload();
       const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
-      sync.className = behind || !hooked ? "behind" : "";
-      sync.textContent = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : hooked ? "Up to date" : "Hooks haven't run yet";
-      const times = [...main.querySelectorAll("time")].map((it) => [it, ages[it.dataset.as](it.dataset.since)]);
-      const passed = times.filter(([it, now]) => it.textContent !== now);
-      for (const [it, now] of passed) it.textContent = now;
-      if (passed.length && main.scrollHeight > main.clientHeight) fit(board);
-      // Drawing again closes an open menu and drops the focus and any selected text, so it waits for a change.
+      const wrong = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : !hooked ? "Hooks haven't run yet" : !reached ? "GitHub can't be reached" : "";
+      sync.className = wrong && "behind";
+      sync.textContent = wrong || "Up to date";
+      tell();
+      // Drawing again drops the focus and any selected text, so it waits for a change.
       if (JSON.stringify(lists) === drawn) return;
       board = lists;
       document.title = board.needs.length ? `(${board.needs.length}) Threads` : "Threads";
