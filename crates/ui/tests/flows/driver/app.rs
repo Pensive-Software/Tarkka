@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -130,6 +130,12 @@ impl App {
             PullRequestLists::set_global(lists, cx);
         });
         self
+    }
+
+    /// Waiting moves timers but not the time that Tarkka reads.
+    pub fn set_time(&mut self, now: SystemTime) {
+        let projects = &self.projects;
+        (self.cx).update(|cx| projects.update(cx, |projects, _| projects.as_of = Some(now)));
     }
 
     /// Has the sample language servers analyze files.

@@ -15,7 +15,7 @@ use crate::{pull_request_icon::pull_request_icon, view_callback_with};
 /// How much of the panel it takes at most. It scrolls when it's longer.
 const TALLEST: f32 = 0.35;
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct Stack {
     /// From the one that merges first.
     pulls: Vec<PullRequestSummary>,
@@ -44,6 +44,15 @@ impl Stack {
                 .filter_map(|&number| pulls.get(number))
                 .cloned()
                 .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// For another one in it, whose page scrolls the list by itself.
+    pub fn for_another(&self) -> Self {
+        Self {
+            pulls: self.pulls.clone(),
+            is_whole: self.is_whole,
             ..Self::default()
         }
     }

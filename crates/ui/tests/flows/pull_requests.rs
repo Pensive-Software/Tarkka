@@ -6,7 +6,7 @@ use std::{
 use gpui::TestAppContext;
 use model::{
     ForgeCli, ForgeProblem, TokenSource,
-    fixtures::{FakeForge, TARKKA, TARKKA_ROOT, pull_requests::busy},
+    fixtures::{FakeForge, TARKKA, TARKKA_ROOT, as_of, pull_requests::busy},
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -371,4 +371,40 @@ fn each_of_a_stack_comes_back_as_it_was_left(cx: &mut TestAppContext) {
     assert!(window.shows("row-selected:Overview"), "it's new here");
     window.type_text("[");
     assert!(window.shows("row-selected:Cargo.toml"));
+}
+
+#[gpui::test]
+fn the_one_on_the_page_is_in_view_after_going_back_to_it(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("pull:891");
+    window.resize(1200., 420.);
+    window.type_text("[[[");
+    window.type_text("]]]");
+    let row = window.bounds(TWO_BOATS);
+    let list = window.bounds("stack");
+    assert!(
+        row.top() >= list.top() && row.bottom() <= list.bottom(),
+        "{row:?} isn't in {list:?}"
+    );
+}
+
+#[gpui::test]
+fn one_gone_back_to_in_a_stack_is_read_by_itself_once_a_limit_ends(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let mut app = App::new(cx).with_forge(forge.clone());
+    app.set_time(as_of());
+    let mut window = app.open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    let minute = Duration::from_secs(60);
+    let until = as_of() + minute;
+    forge.fail(Some(ForgeProblem::RateLimited { until, me: None }));
+    window.click("pull:891");
+    forge.fail(None);
+    window.type_text("]");
+    window.type_text("[");
+    assert!(!window.shows("button:Comments 0"), "the limit hasn't ended");
+    app.set_time(until);
+    window.wait(minute);
+    assert!(window.shows("button:Comments 0"), "its files never came");
 }

@@ -55,7 +55,7 @@ impl ProjectView {
         };
         let listed = list.pulls().and_then(|pulls| pulls.get(pull.number));
         let stack = match (from, list.pulls()) {
-            (Some(open), _) => open.view.read(cx).stack().cloned(),
+            (Some(open), _) => open.view.read(cx).stack().map(Stack::for_another),
             (None, pulls) => pulls.map(|pulls| Stack::listed(pulls, pull.number)),
         };
         // The list has more of it than the stack does.
@@ -102,6 +102,7 @@ impl ProjectView {
             _following: [left, limited],
         });
         self.rail.update(cx, |rail, cx| rail.set_filters(None, cx));
+        self.follow_limit(cx);
         self.name_way_back(cx);
         window.focus(&self.focus_handle, cx);
         cx.notify();
