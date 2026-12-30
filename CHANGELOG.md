@@ -2,6 +2,12 @@
 
 What each version changes, for the people who use Tarkka. The Update button shows a version's section before it's installed.
 
+## 0.1.2
+
+**Changed**
+
+- Tarkka also takes updates signed with two new release keys.
+
 ## 0.1.1
 
 **New on pull requests**
