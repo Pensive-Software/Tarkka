@@ -11,10 +11,13 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -23,16 +26,18 @@ PORT = 8766
 URL = f"http://127.0.0.1:{PORT}"
 # The page asks for the board every few seconds, so this long without a request means it's closed.
 IDLE_SECONDS = 60 * 60
+RECHECK_SECONDS = 60
 LISTS = ("needs", "ready", "read", "working", "queue")
 SCRIPT = ".agents/skills/orchestrate-threads/scripts/board"
-# These live in settings rather than in the skill, because Claude Code drops a skill's hooks when it
-# resumes a session, and T3 Code resumes one after each quiet spell.
+RUN = f'b="$CLAUDE_PROJECT_DIR/{SCRIPT}"; [ ! -x "$b" ] || "$b"'
 HOOKS = {
-    event: [{"hooks": [{"type": "command", "command": f'b="$CLAUDE_PROJECT_DIR/{SCRIPT}"; [ ! -x "$b" ] || "$b" {name}'}]}]
-    for event, name in (("UserPromptSubmit", "arrived"), ("Stop", "check"))
+    # Exit code 2 here would block the user's message, so it never fails.
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": f"{RUN} arrived || true"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": f"{RUN} check"}]}],
 }
 
 
+@cache
 def main_checkout():
     git = ["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"]
     return Path(subprocess.check_output(git, text=True).strip()).parent
@@ -42,10 +47,13 @@ def state_file():
     return main_checkout() / ".claude/notes/board.json"
 
 
-def load(path):
-    board = json.loads(path.read_text()) if path.exists() else {}
-    lists = {name: board.get(name, []) for name in (*LISTS, "unsorted")}
-    return lists | {"session": board.get("session")}
+def load():
+    path = state_file()
+    empty = {name: [] for name in (*LISTS, "unsorted")}
+    # `asked` counts every question, so that a late answer never lands on a newer one. `hooked` is
+    # whether a hook has run in this session, which is how the page knows it's kept up to date.
+    board = empty | {"asked": 0, "session": None, "hooked": False}
+    return board | (json.loads(path.read_text()) if path.exists() else {})
 
 
 @contextmanager
@@ -54,7 +62,7 @@ def editing():
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        board = load(path)
+        board = load()
         yield board
         # Replacing the file keeps the page from reading it half written.
         part = path.with_suffix(".part")
@@ -62,25 +70,37 @@ def editing():
         part.replace(path)
 
 
-def find(entries, key):
-    return next((it for it in entries if key in (it["name"], str(it.get("number")))), None)
+def find(entries, field, value):
+    return next((it for it in entries if it[field] == value), None)
 
 
-def put(entries, entry):
-    """Adds the entry, or updates the one with its name without losing its place."""
-    old = find(entries, entry["name"])
+def put(entries, entry, field="name"):
+    """Adds the entry, or updates the one it's about without losing its place."""
+    old = find(entries, field, entry[field])
     if old:
         old.update(entry)
     else:
-        entries.append({**entry, "since": time.time()})
+        entries.append(entry | {"since": time.time()})
+
+
+def take_off(board, name, *lists):
+    for it in lists:
+        board[it] = [entry for entry in board[it] if entry["name"] != name]
 
 
 def pull_request(number):
-    fields = "title,url,state,isDraft,headRefOid,statusCheckRollup"
+    fields = "title,url,state,isDraft,headRefOid,mergeable,statusCheckRollup"
     out = subprocess.run(
         ["gh", "pr", "view", str(number), "--json", fields], cwd=HERE, capture_output=True, text=True
     )
     return json.loads(out.stdout) if out.returncode == 0 else None
+
+
+def replaced(run, runs):
+    """GitHub keeps listing a run that a newer one replaced. A cancelled one can have another name."""
+    newer = [it for it in runs if it.get("startedAt", "") > run.get("startedAt", "")]
+    newer = [it for it in newer if it.get("workflowName") == run.get("workflowName")]
+    return any(it.get("name") == run.get("name") or run.get("conclusion") == "CANCELLED" for it in newer)
 
 
 def why_not_ready(pr, reviewed):
@@ -90,21 +110,46 @@ def why_not_ready(pr, reviewed):
         return "it's a draft"
     if not pr["headRefOid"].startswith(reviewed):
         return f"its latest commit is {pr['headRefOid'][:8]}, and the review was of {reviewed[:8]}"
-    results = [it.get("conclusion") or it.get("state") for it in pr["statusCheckRollup"]]
-    if not results:
+    if pr["mergeable"] == "CONFLICTING":
+        return "it has conflicts"
+    runs = [it for it in pr["statusCheckRollup"] if not replaced(it, pr["statusCheckRollup"])]
+    if not runs:
         return "it has no checks yet"
-    if any(it not in ("SUCCESS", "SKIPPED", "NEUTRAL") for it in results):
+    if any((it.get("conclusion") or it.get("state")) not in ("SUCCESS", "SKIPPED", "NEUTRAL") for it in runs):
         return "its checks haven't all passed"
     return None
 
 
+def problems(entries):
+    """What's wrong with each PR listed as ready, by its name. `None` is one that `gh` couldn't read."""
+    with ThreadPoolExecutor() as pool:
+        prs = pool.map(lambda it: pull_request(it["name"]), entries)
+    found = {}
+    for entry, pr in zip(entries, prs):
+        problem = pr and why_not_ready(pr, entry["reviewed"])
+        if problem or pr is None:
+            found[entry["name"]] = problem
+    return found
+
+
+def about(args):
+    """What every entry about a thread has."""
+    prs = []
+    for number in args.pr:
+        pr = pull_request(number) or sys.exit(f"Couldn't read #{number} with gh.")
+        prs.append({"number": number, "title": pr["title"], "url": pr["url"]})
+    return {"name": args.name, "thread": args.thread, "prs": prs}
+
+
 def needs(args):
+    entry = about(args) | {"question": args.question, "pick": args.pick, "links": args.link}
     with editing() as board:
-        number = max((it["number"] for it in board["needs"]), default=0) + 1
-        old = find(board["needs"], args.name)
-        entry = {"name": args.name, "question": args.question, "pick": args.pick, "links": args.link}
-        put(board["needs"], entry | {"number": old["number"] if old else number})
-        board["working"] = [it for it in board["working"] if it["name"] != args.name]
+        if not find(board["needs"], "question", args.question):
+            board["asked"] += 1
+            # Two digits fit the page.
+            entry["number"] = (board["asked"] - 1) % 99 + 1
+        put(board["needs"], entry, "question")
+        take_off(board, args.name, "working", "queue")
 
 
 def ready(args):
@@ -113,24 +158,28 @@ def ready(args):
     if problem:
         sys.exit(f"#{args.number} isn't ready: {problem}.")
     with editing() as board:
-        entry = {"name": str(args.number), "title": pr["title"], "url": pr["url"]}
+        shown = {"number": args.number, "title": pr["title"], "url": pr["url"]}
+        entry = {"name": str(args.number), "thread": args.thread, "prs": [shown]}
         put(board["ready"], entry | {"reviewed": args.reviewed})
 
 
 def read(args):
+    entry = about(args) | {"summary": args.summary}
     with editing() as board:
-        put(board["read"], {"name": args.name, "summary": args.summary})
+        put(board["read"], entry)
 
 
 def working(args):
+    entry = about(args) | {"doing": args.doing}
     with editing() as board:
-        asked = find(board["needs"], args.name)
+        asked = find(board["needs"], "name", args.name)
         if asked:
             sys.exit(f"Question {asked['number']} of {args.name} has no answer yet. Drop it once it does.")
-        old = find(board["working"], args.name)
+        old = find(board["working"], "name", args.name)
         if old and old["doing"] != args.doing:
             old["since"] = time.time()
-        put(board["working"], {"name": args.name, "doing": args.doing})
+        put(board["working"], entry)
+        take_off(board, args.name, "queue")
 
 
 def queue(args):
@@ -140,66 +189,98 @@ def queue(args):
 
 def drop(args):
     with editing() as board:
-        entry = find(board[args.list], args.key) or sys.exit(f"No {args.key} under {args.list}.")
+        field, key = ("number", int(args.key)) if args.list == "needs" else ("name", args.key)
+        entry = find(board[args.list], field, key) or sys.exit(f"No {args.key} under {args.list}.")
         board[args.list].remove(entry)
 
 
 def finish_sorting(_):
-    entries = load(state_file())["ready"]
-    with ThreadPoolExecutor() as pool:
-        prs = list(pool.map(lambda it: pull_request(it["name"]), entries))
-    stale = []
-    for entry, pr in zip(entries, prs):
-        if pr is None:
-            print(f"Couldn't read #{entry['name']} with gh, so it stays as it is.")
-        elif problem := why_not_ready(pr, entry["reviewed"]):
-            stale.append(f"#{entry['name']} is listed as ready, but {problem}.")
-    if stale:
-        sys.exit("\n".join(stale))
+    began = time.time()
+    entries = load()["ready"]
+    wrong = problems(entries)
+    if wrong:
+        said = (f"#{name} is listed as ready, but {why or 'gh cannot read it'}." for name, why in wrong.items())
+        sys.exit("\n".join(said))
     with editing() as board:
-        board["unsorted"] = []
+        board["unsorted"] = [it for it in board["unsorted"] if it > began]
+    serve_in_background()
 
 
-def is_orchestrator():
-    """Every Claude Code session in the checkout runs the hooks, so they only act in the board's own."""
-    session = load(state_file())["session"]
-    return session is not None and json.load(sys.stdin).get("session_id") == session
+def hook_input():
+    """What Claude Code says about the turn, or `None` in any session but the board's own. The hooks
+    run in every session in the checkout."""
+    session = load()["session"]
+    given = json.load(sys.stdin)
+    return given if session and given.get("session_id") == session else None
 
 
 def message_arrived(_):
-    if is_orchestrator():
+    if hook_input():
         with editing() as board:
+            board["hooked"] = True
             board["unsorted"].append(time.time())
 
 
 def stop_unless_sorted(_):
-    if is_orchestrator() and load(state_file())["unsorted"]:
+    given = hook_input()
+    # Asking once a turn is enough. After that the page says it's behind, and an agent that can't
+    # sort, such as one in plan mode, isn't stuck.
+    if given and not given.get("stop_hook_active") and load()["unsorted"]:
         # Claude Code keeps the turn going on exit code 2, and shows the model what's on stderr.
         print(
             "The board is behind. Put what came in on it, take off what's settled, then run "
-            f"`{Path(__file__).resolve()} sorted`. If nothing changed, just run that.",
+            f"`{SCRIPT} sorted`. If nothing changed, just run that.",
             file=sys.stderr,
         )
         sys.exit(2)
 
 
 def show(_):
-    board = load(state_file())
+    board = load()
     for name in LISTS:
         for entry in board[name]:
             print(name, json.dumps({key: value for key, value in entry.items() if value}))
     print(f"{len(board['unsorted'])} messages not sorted yet")
 
 
+class Server(ThreadingHTTPServer):
+    last_request = time.monotonic()
+    page = (HERE / "board.html").read_bytes()
+    problems = {}
+
+    def verify_request(self, *_):
+        self.last_request = time.monotonic()
+        return True
+
+    def service_actions(self):
+        if time.monotonic() - self.last_request > IDLE_SECONDS:
+            sys.exit()
+
+    def keep_checking(self):
+        """Notices a PR that merged or broke since the orchestrator last looked."""
+        while True:
+            self.problems = problems(load()["ready"])
+            time.sleep(RECHECK_SECONDS)
+
+
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
-        self.server.last_request = time.time()
         if self.path == "/":
-            self.reply("text/html; charset=utf-8", (HERE / "board.html").read_bytes())
+            self.reply("text/html; charset=utf-8", self.server.page)
         elif self.path == "/board.json":
-            self.reply("application/json", json.dumps(load(state_file())).encode())
+            board = load() | {"checkout": str(main_checkout()), "problems": self.server.problems}
+            self.reply("application/json", json.dumps(board).encode())
         else:
             self.send_error(404)
+
+    def do_POST(self):
+        # Another site can't send this header without permission, which this server never gives.
+        if self.path != "/seen" or "X-Board" not in self.headers:
+            return self.send_error(404)
+        name = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        with editing() as board:
+            take_off(board, name, "read")
+        self.reply("application/json", b"{}")
 
     def reply(self, kind, body):
         self.send_response(200)
@@ -213,37 +294,46 @@ class Page(BaseHTTPRequestHandler):
 
 
 def serve(_):
-    with ThreadingHTTPServer(("127.0.0.1", PORT), Page) as server:
-        server.timeout = 60
-        server.last_request = time.time()
-        while time.time() - server.last_request < IDLE_SECONDS:
-            server.handle_request()
+    with Server(("127.0.0.1", PORT), Page) as server:
+        threading.Thread(target=server.keep_checking, daemon=True).start()
+        server.serve_forever()
 
 
-def is_up():
+def served_checkout():
     try:
-        return urllib.request.urlopen(f"{URL}/board.json", timeout=1).status == 200
-    except OSError:
-        return False
+        with urllib.request.urlopen(f"{URL}/board.json", timeout=1) as reply:
+            return json.load(reply).get("checkout")
+    except (OSError, ValueError):
+        return None
 
 
-def start(_):
-    if not is_up():
+def serve_in_background():
+    if served_checkout() is None:
         # Its own session, so it outlives the shell that an agent's command runs in.
         quiet = {name: subprocess.DEVNULL for name in ("stdin", "stdout", "stderr")}
         subprocess.Popen([sys.executable, __file__, "serve"], start_new_session=True, **quiet)
-        for _ in range(50):
-            if is_up():
-                break
-            time.sleep(0.1)
-        else:
-            sys.exit(f"The board didn't start on port {PORT}. Something else may be using it.")
+    for _ in range(50):
+        served = served_checkout()
+        if served == str(main_checkout()):
+            return
+        if served:
+            sys.exit(f"Port {PORT} shows the board of {served}.")
+        time.sleep(0.1)
+    sys.exit(f"The page didn't start on port {PORT}. Something else may be using it.")
+
+
+def start(_):
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
     with editing() as board:
-        board["session"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        if session and session != board["session"]:
+            if board["session"]:
+                print("This session has taken the board over from another one.")
+            board |= {"session": session, "hooked": False}
+    serve_in_background()
     print(URL)
     settings = main_checkout() / ".claude/settings.local.json"
-    if not settings.exists() or "scripts/board" not in settings.read_text():
-        print(f"Nothing keeps the board up to date yet. Add these hooks to {settings}:")
+    if not settings.exists() or SCRIPT not in settings.read_text():
+        print(f"Nothing makes you keep the board up to date yet. Add these hooks to {settings}:")
         print(json.dumps({"hooks": HOOKS}, indent=2))
 
 
@@ -258,18 +348,30 @@ def text(limit):
     return check
 
 
-class Link(argparse.Action):
-    def __call__(self, parser, args, label_and_url, option=None):
-        # T3 Code only follows a thread link inside a chat.
-        if not label_and_url[1].startswith(("https://", "http://")):
-            parser.error("only web links open from the board")
-        setattr(args, self.dest, [*getattr(args, self.dest), label_and_url])
+def thread(value):
+    """T3 Code's tools link a thread as `t3-thread://`, which only works in a chat. The app opens
+    `t3code://` from anywhere."""
+    environment, _, thread_id = value.removeprefix("t3-thread://v2/").partition("/")
+    if not value.startswith("t3-thread://v2/") or not thread_id:
+        raise argparse.ArgumentTypeError("not a t3-thread://v2/ link")
+    return f"t3code://threads/{environment}/{urllib.parse.quote(thread_id, safe='')}"
+
+
+THREAD = {"type": thread, "required": True, "help": "the thread's t3-thread:// link"}
 
 
 def commit(value):
     if len(value) < 7:
         raise argparse.ArgumentTypeError("give at least 7 characters of the commit")
     return value
+
+
+class Link(argparse.Action):
+    def __call__(self, parser, args, label_and_url, option=None):
+        label, url = label_and_url
+        if len(label) > 20 or not url.startswith(("https://", "http://")):
+            parser.error("a link is a label of up to 20 characters and a web address")
+        setattr(args, self.dest, [*getattr(args, self.dest), label_and_url])
 
 
 def main():
@@ -283,7 +385,9 @@ def main():
 
     def about_a_thread(name, run, help):
         it = command(name, run, help)
-        it.add_argument("name", type=text(80), help="the thread's title in the sidebar, so the user can find it")
+        it.add_argument("name", type=text(80), help="the thread's title in the sidebar")
+        it.add_argument("--thread", **THREAD)
+        it.add_argument("--pr", type=int, action="append", default=[], help="a PR of the thread's. Repeat for more")
         return it
 
     it = about_a_thread("needs", needs, "a question only the user can answer")
@@ -292,6 +396,7 @@ def main():
     it.add_argument("--link", nargs=2, action=Link, default=[], metavar=("LABEL", "URL"))
     it = command("ready", ready, "a reviewed PR the user can merge. Checked against GitHub")
     it.add_argument("number", type=int)
+    it.add_argument("--thread", **THREAD)
     it.add_argument("--reviewed", type=commit, required=True, help="the commit that was reviewed")
     it = about_a_thread("read", read, "a write-up worth reading that asks nothing")
     it.add_argument("summary", type=text(60))
@@ -300,7 +405,7 @@ def main():
     command("queue", queue, "a task waiting for a slot").add_argument("name", type=text(70))
     it = command("drop", drop, "take an entry off once it's settled")
     it.add_argument("list", choices=LISTS)
-    it.add_argument("key", help="its name, its PR number, or its question's number")
+    it.add_argument("key", help="the question's or PR's number, or else the name")
     command("sorted", finish_sorting, "say that everything that came in is on the board")
     command("show", show, "print the board")
     command("start", start, "make this session the board's, serve the page and print its address")

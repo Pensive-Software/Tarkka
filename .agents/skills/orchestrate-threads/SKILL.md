@@ -70,19 +70,30 @@ Mark a PR ready when its current head has been reviewed, you want no changes and
 
 ## The board
 
-`.agents/skills/orchestrate-threads/scripts/board` keeps the board, and `--help` lists its commands. When a session starts, run `board show` and drop what's no longer true. Then run `board start` and open its address in a preview tab, or give the user the address if you can't. If it says the hooks are missing, offer to add them.
+`.agents/skills/orchestrate-threads/scripts/board` keeps the board, and `--help` lists its commands. When a session starts, run `board show` and drop what's no longer true. Then run `board start` and open its address in a preview tab, or give the user the address if you can't.
 
-After every message, sort what came in, then run `board sorted`. A hook keeps your turn going until you do. Read what a thread wrote and decide which it is, since threads ask questions in plain text and T3 Code shows those as finished:
+After every message, sort what came in, then run `board sorted`. Read what a thread wrote and decide which it is, since threads ask questions in plain text and T3 Code shows those as finished:
 
-- **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here.
+- **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here. A thread with several questions gets an entry for each.
 - **ready**: a PR you've marked ready.
-- **read**: a write-up worth the user's time that asks nothing. Drop it once they've seen it.
-- **working**: a thread or a review agent that's busy.
+- **read**: a write-up worth the user's time that asks nothing. The user takes it off with its Seen button.
+- **working**: a thread or a review agent that's busy. Drop it once its PR is ready and it has nothing else to do.
 - **queue**: a task waiting for a slot.
+
+Each entry has a T3 button that opens its thread and a GitHub button that opens its PRs. Give the thread's link with `--thread`, and each of its PRs with `--pr`.
 
 Drop a question only when the user has answered it, never because it's old or you'd decide it yourself.
 
 The board is the report, so don't repeat it in chat. Reply with what the user asked, or in a line or two with what changed. Link mockups and screenshots, and never show them inline.
+
+### Hooks
+
+Two hooks keep you from forgetting the board. They run in every Claude Code session in this checkout, but do nothing outside the one that last ran `board start`.
+
+- **UserPromptSubmit** runs `board arrived`, which counts a message as not sorted yet. The page shows that count.
+- **Stop** runs `board check`. If you end a turn with messages not sorted, it sends you back once to sort them.
+
+They go in `.claude/settings.local.json`, which is never committed, because hooks in a skill's frontmatter are lost when a session resumes. If they're missing, `board start` prints them. Ask the user before you add them, and keep what's already in the file. Until they've run, the page says "Hooks haven't run yet".
 
 ## Notes
 

@@ -11,7 +11,10 @@
     --surface_app: #0e0e0e;
     --surface_panel: #141414;
     --surface_raised: #1b1b1b;
+    --surface_selected: #242424;
     --border_subtle: #2b2b2b;
+    --border: #353535;
+    --control_outline: #464646;
     --text_strong: #f3f3f3;
     --text: #d6d6d6;
     --text_muted: #a3a3a3;
@@ -36,27 +39,39 @@
   #sync::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   #sync.behind { color: var(--diff_modified); }
   main { flex: 1; width: min(100%, 840px); min-height: 0; margin-inline: auto; overflow: hidden; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
-  section, .clear, .queue { flex: none; }
+  section, .clear, .queue { flex: none; overflow-wrap: anywhere; }
   h2 { margin-bottom: 7px; font: var(--label); color: var(--text_muted); }
   h2 span { margin-left: 5px; color: var(--text_faint); }
   .one-line { padding-right: 28px; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 
-  .need { display: grid; grid-template-columns: 24px 1fr; gap: 0 12px; padding: 11px 13px 11px 11px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
+  .need { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 12px; padding: 11px 13px 11px 11px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
   .need + .need { margin-top: 8px; }
   .number { height: 22px; display: grid; place-items: center; border-radius: 4px; background: var(--accent_tint_hover); color: var(--accent_fg); font-weight: 600; }
   .question { font: var(--body); font-weight: 500; color: var(--text_strong); }
   .pick { margin-top: 2px; }
   .pick span { color: var(--text_faint); }
-  .links { margin-top: 7px; display: flex; gap: 14px; font: var(--label); color: var(--text_muted); white-space: nowrap; }
-  .links .one-line { margin-right: -28px; }
-  .links time { margin-left: auto; color: var(--text_faint); }
-  .need.short { height: 36px; padding-block: 0; align-items: center; }
+  .about { margin-top: 7px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; font: var(--label); color: var(--text_muted); }
+  .about .one-line { min-width: 0; margin-right: -28px; }
+  .about time { margin-left: auto; color: var(--text_faint); }
+  .need.short { height: 36px; grid-template-columns: 24px minmax(0, 1fr) auto; padding-block: 0; align-items: center; }
   .need.short + .need.short { margin-top: 4px; }
   .need.short .question { font: var(--small); font-weight: 500; }
-  .need.short :is(.pick, .links) { display: none; }
 
-  .row { height: var(--row_height); display: grid; grid-template-columns: 20px minmax(120px, 2fr) 3fr auto; gap: 10px; align-items: center; color: var(--text_faint); }
-  .row.wide { grid-template-columns: 20px 1fr auto; }
+  .buttons { display: flex; gap: 6px; }
+  .button { height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 4px; border: 1px solid var(--control_outline); border-radius: 4px; font: var(--label); color: var(--text); }
+  .button:hover { background: var(--surface_selected); text-decoration: none; }
+  .button svg { width: 12px; height: 12px; }
+  .menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; max-width: min(420px, 90vw); padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface_raised); color: var(--text); }
+  .menu a { display: block; padding: 5px 8px; border-radius: 4px; font: var(--small); }
+  .menu a:hover { background: var(--surface_selected); text-decoration: none; }
+
+  .row { height: var(--row_height); display: grid; grid-template-columns: 20px minmax(0, 2fr) minmax(0, 3fr) auto auto; gap: 10px; align-items: center; color: var(--text_faint); }
+  .row.wide { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
+  .row.names { height: auto; min-height: var(--row_height); }
+  .problem { color: var(--diff_modified); }
+  button { background: none; cursor: pointer; }
+  .seen { padding: 0; border: 0; color: var(--text_muted); font: inherit; }
+  .seen:hover { color: var(--text_strong); text-decoration: underline; }
   .row .name { color: var(--text); }
   svg { width: 15px; height: 15px; justify-self: center; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .check { stroke: var(--diff_added); }
@@ -73,11 +88,25 @@
   const icons = {
     check: '<svg class="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
     page: '<svg class="page" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M8 13h8M8 17h5"/></svg>',
+    more: '<svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
     busy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></svg>',
   };
 
   const escaped = (text) => new Option(text).innerHTML.replaceAll('"', "&quot;");
   const link = (text, url) => `<a href="${escaped(url)}" target="_blank">${escaped(text)}</a>`;
+  // An app link opens T3 Code itself, so it can't have a tab of its own.
+  const opens = (text, it) => `<a href="${escaped(it.thread)}">${escaped(text)}</a>`;
+
+  let menus = 0;
+  function buttons({ thread, prs }) {
+    const t3 = `<a class="button" href="${escaped(thread)}" title="Open the thread in T3 Code">T3</a>`;
+    if (!prs.length) return `<span class="buttons">${t3}</span>`;
+    if (prs.length === 1) return `<span class="buttons">${t3}<a class="button" href="${escaped(prs[0].url)}" target="_blank" title="Open #${prs[0].number} on GitHub">GitHub</a></span>`;
+    const menu = `menu-${menus++}`;
+    const items = prs.map((pr) => link(`#${pr.number}  ${pr.title}`, pr.url)).join("");
+    return `<span class="buttons">${t3}<button class="button" popovertarget="${menu}" style="anchor-name: --${menu}">GitHub ${icons.more}</button><div popover class="menu" id="${menu}" style="position-anchor: --${menu}">${items}</div></span>`;
+  }
+
   const threads = (count) => count === 1 ? "1 thread is" : `${count || "No"} threads are`;
 
   function age(since) {
@@ -87,35 +116,43 @@
     return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
   }
 
-  const need = (it, short) => `
-    <article class="need ${short ? "short" : ""}">
+  const waiting = (it) => age(it.since) === "now" ? "new" : `waiting ${age(it.since)}`;
+  const need = (it, short) => short
+    ? `<article class="need short"><span class="number">${it.number}</span><p class="question one-line">${escaped(it.question)}</p>${buttons(it)}</article>`
+    : `
+    <article class="need">
       <span class="number">${it.number}</span>
-      <div class="${short ? "one-line" : ""}">
+      <div>
         <p class="question">${escaped(it.question)}</p>
         <p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>
-        <p class="links"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<time>${age(it.since) === "now" ? "new" : `waiting ${age(it.since)}`}</time></p>
+        <div class="about"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<time>${waiting(it)}</time>${buttons(it)}</div>
       </div>
     </article>`;
-  const row = (icon, it, detail) => `
-    <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span><time>${age(it.since)}</time></div>`;
+  const row = (icon, it, detail, end) => `
+    <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span>${end}${buttons(it)}</div>`;
+  const status = (it) => {
+    if (!(it.name in board.problems)) return "<span>reviewed, checks pass</span>";
+    return `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
+  };
   const pullRequest = (it) => `
-    <div class="row wide">${icons.check}<span class="name one-line">${link(`#${it.name}  ${it.title}`, it.url)}</span><span>reviewed, checks pass</span></div>`;
+    <div class="row wide">${icons.check}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${status(it)}${buttons(it)}</div>`;
   const names = (icon, entries) => `
-    <div class="row wide">${icons[icon]}<span class="one-line">${entries.map((it) => it.url ? link(`#${it.name}`, it.url) : escaped(it.name)).join(", ")}</span></div>`;
+    <div class="row wide names">${icons[icon]}<span>${entries.map((it) => opens(icon === "check" ? `#${it.name}` : it.name, it)).join(", ")}</span></div>`;
   const section = (title, entries, body) => entries.length ? `<section><h2>${title}<span>${entries.length}</span></h2>${body}</section>` : "";
 
   /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
   function draw(board, squeeze) {
     const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 1));
     const lists = squeeze - board.needs.length;
+    menus = 0;
     main.innerHTML =
       (board.needs.length
         ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
         : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
       section("Ready to merge", board.ready, lists > 1 ? names("check", board.ready) : board.ready.map(pullRequest).join("")) +
-      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary)).join("")) +
-      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing)).join("")) +
-      (board.queue.length ? `<p class="queue one-line">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
+      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(it.name)}">Seen</button>`)).join("")) +
+      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing, `<time>${age(it.since)}</time>`)).join("")) +
+      (board.queue.length ? `<p class="queue">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
   }
 
   function fit(board) {
@@ -129,20 +166,32 @@
   }
 
   let board;
+  let drawn;
   async function refresh() {
     try {
-      const reply = await fetch("board.json");
-      board = await reply.json();
+      const reply = await (await fetch("board.json")).text();
+      // Drawing again would drop the focus and any selected text, so it waits for a change.
+      const now = reply + Math.floor(Date.now() / 60000);
+      if (now === drawn || main.querySelector(":popover-open")) return;
+      board = JSON.parse(reply);
       const behind = board.unsorted.length;
-      sync.className = behind ? "behind" : "";
-      sync.textContent = behind ? `${behind} ${behind === 1 ? "message" : "messages"} not sorted yet, ${age(board.unsorted[0])}` : "Up to date";
+      const messages = behind === 1 ? "1 message" : `${behind} messages`;
+      sync.className = behind || !board.hooked ? "behind" : "";
+      sync.textContent = behind ? `${messages} not sorted yet, ${age(board.unsorted[0])}` : board.hooked ? "Up to date" : "Hooks haven't run yet";
       document.title = board.needs.length ? `(${board.needs.length}) Threads` : "Threads";
       fit(board);
+      drawn = now;
     } catch {
+      drawn = undefined;
       sync.className = "behind";
       sync.textContent = "Stopped updating";
     }
   }
+  main.addEventListener("click", async ({ target }) => {
+    if (target.dataset.seen === undefined) return;
+    await fetch("seen", { method: "POST", headers: { "X-Board": "1" }, body: JSON.stringify(target.dataset.seen) });
+    refresh();
+  });
   addEventListener("resize", () => board && fit(board));
   document.fonts.ready.then(refresh);
   setInterval(refresh, 3000);
