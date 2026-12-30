@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import takewhile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -64,8 +65,8 @@ def load():
     empty = {name: [] for name in (*LISTS, "unsorted")}
     # `asked` counts every question, so that a late answer never lands on a newer one. `hooked` is
     # whether a hook has run in this session, which is how the page knows it's kept up to date.
-    # `reached` is whether GitHub answered for every PR the last time.
-    board = empty | {"asked": 0, "session": None, "hooked": False, "reached": True}
+    # `reached` is whether GitHub answered for every PR the last time, and `rechecked` when that began.
+    board = empty | {"asked": 0, "session": None, "hooked": False, "reached": True, "rechecked": 0}
     return board | (json.loads(path.read_text()) if path.exists() else {})
 
 
@@ -111,7 +112,13 @@ def gh(*args):
 
 def pull_request(number):
     fields = "number,title,url,state,isDraft,headRefOid,mergeable,statusCheckRollup"
-    return gh("pr", "view", str(number), "--json", fields)
+    # GitHub only works out whether a PR conflicts once someone asks, which takes it a few seconds.
+    for wait in (2, 3, 0):
+        pr = gh("pr", "view", str(number), "--json", fields)
+        if not pr or pr["state"] != "OPEN" or pr["mergeable"] != "UNKNOWN":
+            break
+        time.sleep(wait)
+    return pr
 
 
 def stack_of(number):
@@ -175,35 +182,78 @@ def status(pr, reviewed):
         "reviewed": is_reviewed,
         "checks": checks,
         "problem": problem,
-        "ready": is_reviewed and checks == "passed" and not problem,
+        "ready": is_reviewed and checks == "passed" and not problem and pr["mergeable"] != "UNKNOWN",
     }
+
+
+def why_not(pr):
+    """Why a PR that was listed as ready isn't, going by the PR alone."""
+    if pr["problem"]:
+        return pr["problem"]
+    return "checks running" if pr["checks"] != "passed" else "GitHub hasn't said yet if it conflicts"
 
 
 def recheck():
     """Reads every PR on the board from GitHub again. What it can't read stays as it was."""
+    began = time.time()
     board = load()
+    known = {pr["number"] for it in board["stacks"] for pr in it["prs"]}
+    ready = {int(it["name"]) for it in board["ready"]}
     with ThreadPoolExecutor() as pool:
-        stacks = [it["number"] for it in board["stacks"]]
-        orders = dict(zip(stacks, pool.map(stack_of, stacks)))
-        numbers = {int(it["name"]) for it in board["ready"]}.union(*filter(None, orders.values()))
+        # A PR that was alone may have become part of a stack.
+        asked = {it["number"] for it in board["stacks"]} | ready - known
+        orders = dict(zip(asked, pool.map(stack_of, asked)))
+        numbers = ready.union(*(orders[it["number"]] or [] for it in board["stacks"]))
         prs = dict(zip(numbers, pool.map(pull_request, numbers)))
     with editing() as board:
+        if board["rechecked"] > began:
+            return board
+        board["rechecked"] = began
         board["reached"] = None not in (*orders.values(), *prs.values())
         reviewed = {int(it["name"]): it["reviewed"] for it in board["ready"]}
         for it in board["ready"]:
-            if pr := prs.get(int(it["name"])):
+            number = int(it["name"])
+            if pr := prs.get(number):
                 it["pr"] = status(pr, it["reviewed"])
+            order = orders.get(number) or [number]
+            it["needs_goal"] = len(order) > 1 and not goal_of(board, order)
         for it in board["stacks"]:
             order = orders.get(it["number"])
-            if order and all(prs[number] for number in order):
+            if order and all(prs.get(number) for number in order):
                 it["prs"] = [status(prs[number], reviewed.get(number)) for number in order]
+            # Merging one merges those under it, so it's only as ready as they are.
+            under_ready = True
+            for pr in (pr for pr in it["prs"] if pr["open"]):
+                pr["ready"] = under_ready = under_ready and pr["ready"] and pr["number"] in reviewed
     return board
+
+
+def goal_of(board, order):
+    """The entry of the stack with these PRs. A PR can be added at the bottom, so any of them may be its number."""
+    return next((it for it in board["stacks"] if it["number"] in order), None)
+
+
+def not_ready(board, entry):
+    """Why a PR listed as ready can't be merged, or `None` if it can."""
+    if entry["needs_goal"]:
+        return "it's in a stack now, which needs a goal"
+    if not entry["pr"]["ready"]:
+        return why_not(entry["pr"])
+    waits = under(board, int(entry["name"]))
+    return f"{', '.join(waits)} under it isn't" if waits else None
+
+
+def under(board, number):
+    """The PRs that would merge with this one and aren't ready."""
+    stack = next((it["prs"] for it in board["stacks"] if find(it["prs"], number=number)), [])
+    below = takewhile(lambda pr: pr["number"] != number, stack)
+    return [f"#{pr['number']}" for pr in below if pr["open"] and not pr["ready"]]
 
 
 def refuse_without_goal(number):
     """A stack makes sense as a whole, so none of its PRs goes on the board before what it's for."""
     order = stack_of(number) or sys.exit(f"Couldn't read #{number} with gh.")
-    if len(order) > 1 and not find(load()["stacks"], number=order[0]):
+    if len(order) > 1 and not goal_of(load(), order):
         sys.exit(f"#{number} is in a stack. Say what the stack is for first, with `board stack`.")
 
 
@@ -221,10 +271,12 @@ def needs(args):
 
 def stack(args):
     order = stack_of(args.pr) or sys.exit(f"Couldn't read #{args.pr} with gh.")
-    entry = {"name": args.goal, "thread": args.thread, "number": order[0], "next": args.next}
     with editing() as board:
-        put(board["stacks"], {"prs": []} | entry, "number")
-    recheck()
+        old = goal_of(board, order) or {"number": order[0], "prs": []}
+        entry = {"name": args.goal, "thread": args.thread, "next": args.next}
+        put(board["stacks"], old | entry, "number")
+    if not recheck()["reached"]:
+        sys.exit("gh couldn't read every PR on the board. The stack shows once it can.")
 
 
 def ready(args):
@@ -232,7 +284,9 @@ def ready(args):
     pr = pull_request(args.number) or sys.exit(f"Couldn't read #{args.number} with gh.")
     now = status(pr, args.reviewed)
     if not now["ready"]:
-        sys.exit(f"#{args.number} isn't ready: {now['problem'] or 'checks running'}.")
+        sys.exit(f"#{args.number} isn't ready: {why_not(now)}.")
+    if waits := under(recheck(), args.number):
+        sys.exit(f"Merging #{args.number} would merge {', '.join(waits)} too. List what's under it first.")
     with editing() as board:
         entry = {"name": str(args.number), "thread": args.thread, "reviewed": args.reviewed, "pr": now}
         put(board["ready"], entry, "name")
@@ -288,9 +342,9 @@ def finish_sorting(_):
     if not board["reached"]:
         sys.exit("gh couldn't read every PR on the board.")
     wrong = [
-        f"#{it['name']} is listed as ready, but: {it['pr']['problem'] or 'checks running'}."
+        f"#{it['name']} is listed as ready, but: {why}."
         for it in board["ready"]
-        if not it["pr"]["ready"]
+        if (why := not_ready(board, it))
     ]
     wrong += [
         f"“{it['name']}” has no open PR left. Drop it from stacks."

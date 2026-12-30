@@ -92,8 +92,7 @@
   .summary { margin-left: 10px; color: var(--text_faint); }
   svg { width: 15px; height: 15px; justify-self: center; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .done { stroke: var(--diff_added); }
-  .clear { padding: 26px 0 22px; text-align: center; font: var(--body); color: var(--text_muted); }
-  .clear b { display: block; font-weight: 600; color: var(--text_strong); }
+  .clear { padding: 26px 0 22px; text-align: center; font: var(--body); font-weight: 600; color: var(--text_strong); }
   .queue { color: var(--text_faint); }
 </style>
 <header><b>Threads</b><span id="sync"></span></header>
@@ -119,8 +118,6 @@
   const words = (text, url, attributes = "", status = "") => link(`<span class="one-line">${text}</span>${status}`, url, `class="main" ${attributes}`);
   /// What a row leaves out, which shows when it's pointed at.
   const more = (it) => `data-name="${escaped(it.name)}" data-since="${it.since}"`;
-
-  const threads = (count) => count === 1 ? "1 thread is" : `${count || "No"} threads are`;
 
   function age(since) {
     const minutes = Math.floor((Date.now() / 1000 - since) / 60);
@@ -148,9 +145,9 @@
     const broken = prs.find((pr) => pr.problem);
     const short = `<span class="status">${broken ? problem(broken) : `${ready.length} ready`}</span>`;
     // Merging the highest one that's ready merges those under it.
-    const goal = `<div class="row goal">${words(escaped(it.name), (ready[0] ?? prs[0]).url, `title="${ready.length ? "Review the highest one that's ready" : "Review it on GitHub"}"`, folded ? short : "")}${opensThread(it)}</div>`;
+    const goal = `<div class="row goal">${words(escaped(it.name), (ready[0] ?? broken ?? prs[0]).url, `title="${ready.length ? "Review the highest one that's ready" : "Review it on GitHub"}"`, folded ? short : "")}${opensThread(it)}</div>`;
     if (folded) return goal;
-    const next = it.next.map((title) => `<div class="row later"><span class="main" title="Not up yet"><span class="one-line">${escaped(title)}</span></span></div>`);
+    const next = it.next.map((title) => `<div class="row later">${words(escaped(title), it.thread, 'title="Not up yet. Opens the thread"')}</div>`);
     return `${goal}<div class="stack">${next.reverse().join("")}${prs.map((pr) => pullRequest(pr)).join("")}</div>`;
   }
 
@@ -171,7 +168,7 @@
     main.innerHTML =
       (board.needs.length
         ? section("Needs your answer", board.needs.length, board.needs.map((it, at) => need(it, at >= full)).join(""))
-        : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
+        : `<p class="clear">Nothing needs you</p>`) +
       section("Ready to merge", alone.length + mergeable.reduce((sum, it) => sum + toMerge(it), 0), stacks(mergeable, squeeze > 2) + (squeeze > 3
         ? inline(alone.map(({ pr }) => link(`#${pr.number}`, pr.url) + (pr.problem ? ` <span class="broken">${escaped(pr.problem)}</span>` : "")))
         : alone.map((it) => pullRequest(it.pr, opensThread(it))).join(""))) +

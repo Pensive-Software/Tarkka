@@ -76,7 +76,7 @@ After every message, sort what came in, then run `board sorted`. Read what a thr
 
 - **needs**: it can't go on, or shouldn't, until the user answers. Write the question so they can answer it without opening the thread. A write-up that ends in a question belongs here. A thread with several questions gets an entry for each.
 - **stack**: what a stack is for, in words that make sense to someone who hasn't read its PRs. Write it when a thread opens the first PR of a stack, since the board refuses a stacked PR without it. The PRs, their order and their state come from GitHub. Name PRs still to come with `--next`, and run it again without the ones that have opened.
-- **ready**: a PR you've marked ready. The page shows it under its stack if it has one.
+- **ready**: a PR you've marked ready. In a stack, list them from the bottom up, since merging one merges those under it. The page shows it under its stack if it has one.
 - **read**: a write-up worth the user's time that asks nothing. The user takes it off with its Seen button.
 - **working**: a thread or a review agent that's busy. The page shows only what it's doing, so write that to make sense alone, like "Building the merge form". Drop it once its PR is ready and it has nothing else to do.
 - **queue**: a task waiting for a slot.
