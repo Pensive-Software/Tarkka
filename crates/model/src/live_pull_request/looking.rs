@@ -14,7 +14,7 @@ const MOST_LOOKS: usize = 3;
 
 #[derive(Default)]
 pub(super) struct Looking {
-    /// How often it was read again since the forge last knew.
+    /// How often it was read again since the forge last knew, or a page last opened.
     looks: usize,
     _next: Option<Task<()>>,
 }
@@ -24,8 +24,10 @@ pub(super) struct Looking {
 pub struct OnPage(Rc<()>);
 
 impl LivePullRequest {
-    /// Have it for as long as a page shows the pull request. Without any, it stops looking.
-    pub fn on_page(&self) -> OnPage {
+    /// Have it for as long as a page shows the pull request. Without any, it stops looking, and each
+    /// new one has it look again.
+    pub fn on_page(&mut self) -> OnPage {
+        self.looking.looks = 0;
         self.pages.clone()
     }
 

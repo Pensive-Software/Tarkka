@@ -87,7 +87,7 @@ impl ReadingView {
         .detach();
         let commits = PullRequestCommits::new(&repository, &pull);
         view.pull_request = Some(PullRequestPage {
-            _on_page: forge.read(cx).on_page(),
+            _on_page: forge.update(cx, |forge, _| forge.on_page()),
             forge,
             wanted_commits: commits.clone(),
             commits,

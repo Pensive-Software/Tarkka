@@ -9,8 +9,10 @@ struct Asked {
     pull: Value,
     /// From the one that merges first, without number 3.
     under: Vec<Value>,
-    /// How many commits each one is behind the one below it.
+    /// How many commits number 3 is behind the one below it.
     behind: usize,
+    /// Whether GitHub keeps to itself how far behind number 2 is.
+    keeps_one: bool,
     permission: &'static str,
     /// Whether GitHub breaks down when it's asked how far behind they are.
     breaks_down: bool,
@@ -31,6 +33,7 @@ impl Asked {
             pull: with(up(3, state), nothing_said()),
             under: Vec::new(),
             behind: 0,
+            keeps_one: false,
             permission: "WRITE",
             breaks_down: false,
             left_out: false,
@@ -71,8 +74,9 @@ impl Asked {
                 let variables = &body["variables"];
                 assert_eq!(variables["below0"], "refs/heads/bell-1");
                 assert_eq!(variables["above1"], "bell-3");
+                let compare = (!self.keeps_one).then(|| json!({ "behindBy": 0 }));
                 json!({
-                    "pair0": { "compare": { "behindBy": 0 } },
+                    "pair0": { "compare": compare },
                     "pair1": { "compare": { "behindBy": self.behind } },
                 })
             } else {
@@ -154,6 +158,18 @@ fn what_github_doesn_t_answer_leaves_the_rest_of_the_page() {
     assert_eq!(asked("CLEAN").mergeable(), Some(Mergeable::Unknown));
     let behind = Mergeable::Blocked(Block::Behind);
     assert_eq!(asked("BEHIND").mergeable(), Some(behind));
+}
+
+#[test]
+fn one_step_github_keeps_to_itself_isn_t_called_in_step() {
+    let asked = |behind| Asked {
+        behind,
+        keeps_one: true,
+        ..Asked::new("CLEAN").on(&[up(1, "CLEAN"), up(2, "CLEAN")])
+    };
+    assert_eq!(asked(0).mergeable(), Some(Mergeable::Unknown));
+    let out_of_step = Mergeable::Blocked(Block::OutOfStep);
+    assert_eq!(asked(1).mergeable(), Some(out_of_step));
 }
 
 #[test]

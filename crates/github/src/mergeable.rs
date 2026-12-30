@@ -2,7 +2,6 @@
 
 use std::collections::HashMap;
 
-use anyhow::Result;
 use model::{
     Block, Check, CheckState, ForgeRepository, Mergeable, PullRequestSummary, UnderBlock,
     merging_before,
@@ -86,9 +85,7 @@ pub(crate) fn mergeable(
     if own.state == MergeStateAnswer::Dirty {
         return Mergeable::Blocked(Block::Conflicts);
     }
-    // The rest of the page doesn't need this answer, so it does without when there's none, even once
-    // GitHub takes no more requests for now.
-    let out_of_step = out_of_step(api, repository, &under, pull).ok();
+    let out_of_step = out_of_step(api, repository, &under, pull);
     if out_of_step == Some(true) {
         return Mergeable::Blocked(Block::OutOfStep);
     }
@@ -119,13 +116,14 @@ impl Own<'_> {
 }
 
 /// Whether `pull` or one `under` it is without the newest commits of the one right below. GitHub
-/// refuses to merge them then, though it says of each that it can.
+/// refuses to merge them then, though it says of each that it can. `None` when it doesn't answer for
+/// all of them.
 fn out_of_step(
     api: &Api,
     repository: &ForgeRepository,
     under: &[&PullRequestSummary],
     pull: &PullRequestSummary,
-) -> Result<bool> {
+) -> Option<bool> {
     #[derive(Deserialize)]
     struct RefAnswer {
         compare: Option<ComparisonAnswer>,
@@ -136,7 +134,7 @@ fn out_of_step(
         behind_by: usize,
     }
     if under.is_empty() {
-        return Ok(false);
+        return Some(false);
     }
     let above = under.iter().skip(1).copied().chain([pull]);
     let (mut variables, mut declared, mut asked) = (json!({}), String::new(), String::new());
@@ -156,8 +154,15 @@ fn out_of_step(
             repository(owner: $owner, name: $name) {{{asked} }}
         }}"
     );
-    let about =
-        api.ask_about::<HashMap<String, Option<RefAnswer>>>(repository, &query, variables)?;
-    let mut pairs = about.repository.into_values().flatten();
-    Ok(pairs.any(|pair| pair.compare.is_some_and(|it| it.behind_by > 0)))
+    // The rest of the page doesn't need this answer, so it does without when there's none, even once
+    // GitHub takes no more requests for now.
+    let about = api
+        .ask_about::<HashMap<String, Option<RefAnswer>>>(repository, &query, variables)
+        .ok()?;
+    let pairs = about.repository.into_values();
+    let behind: Vec<_> = pairs.map(|pair| Some(pair?.compare?.behind_by)).collect();
+    if behind.iter().flatten().any(|&count| count > 0) {
+        return Some(true);
+    }
+    behind.iter().all(Option::is_some).then_some(false)
 }

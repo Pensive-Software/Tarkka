@@ -5,8 +5,11 @@ use std::{
 
 use gpui::TestAppContext;
 use model::{
-    ForgeCli, ForgeProblem, TokenSource,
-    fixtures::{FakeForge, TARKKA, TARKKA_ROOT, as_of, pull_requests::busy},
+    ForgeBackend as _, ForgeCli, ForgeProblem, Mergeable, StateChange, TokenSource,
+    fixtures::{
+        FakeForge, TARKKA, TARKKA_ROOT, as_of,
+        pull_requests::{busy, unsaid},
+    },
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -429,4 +432,28 @@ fn closing_one_takes_it_off_the_list_and_tells_the_rest_of_its_stack(cx: &mut Te
     window.type_text("[");
     window.press(Key::Dismiss);
     assert!(!window.shows("pull:891"), "the list still has it");
+}
+
+#[gpui::test]
+fn each_time_it_opens_it_looks_again_until_github_knows(cx: &mut TestAppContext) {
+    let mut open = busy().open.into_iter();
+    let mut full = unsaid(open.find(|pull| pull.number == 913).unwrap());
+    full.mergeable = Some(Mergeable::Unknown);
+    let id = full.pull.id.clone();
+    let forge = Arc::new(FakeForge::of(full));
+    let mut window = App::new(cx).with_forge(forge.clone()).open(TARKKA);
+    window.activate();
+    window.click("rail:Pull requests");
+    window.click("pull:913");
+    let until_it_gave_up = Duration::from_secs(20);
+    window.wait(until_it_gave_up);
+    window.press(Key::Dismiss);
+
+    window.click("pull:913");
+    forge
+        .change_state(&id, StateChange::ConvertToDraft)
+        .unwrap();
+    assert!(window.shows("stands:Open"));
+    window.wait(until_it_gave_up);
+    assert!(window.shows("stands:Draft"));
 }

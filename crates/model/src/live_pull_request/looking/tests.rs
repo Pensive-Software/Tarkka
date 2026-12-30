@@ -14,7 +14,7 @@ fn hears_of_a_change_after(looks: usize, stays: bool, cx: &mut TestAppContext) -
         let unknown = |full: &mut crate::PullRequest| full.mergeable = Some(Mergeable::Unknown);
         everyday_on_forge(&git, unknown, cx)
     });
-    let page = pull.read_with(cx, |pull, _| pull.on_page());
+    let page = pull.update(cx, |pull, _| pull.on_page());
     pull.update(cx, |pull, cx| pull.read(cx)).detach();
     cx.run_until_parked();
     for _ in 0..looks {
