@@ -10,8 +10,8 @@ use std::{
 use super::{HOUR, as_of, reading::on_forge};
 use crate::{
     ChangedPaths, Check, CheckState, Checks, CommitOnForge, DiffLine, ForgeId, Label, PullRequest,
-    PullRequestCommits, PullRequestPart, PullRequestSummary, PullRequests, Remark, Review,
-    ReviewComment, ReviewPlace, ReviewThread, Verdict,
+    PullRequestCommits, PullRequestPart, PullRequestState, PullRequestSummary, PullRequests,
+    Remark, Review, ReviewComment, ReviewPlace, ReviewThread, Verdict,
 };
 
 pub(super) const ME: &str = "vera";
@@ -40,6 +40,7 @@ fn pull(
         url: format!("https://github.com/ferry/ferry/pull/{number}"),
         title: title.to_string().into(),
         author: author.to_string().into(),
+        state: PullRequestState::Open,
         draft: false,
         base: "main".into(),
         base_commit: format!("{:040x}", 0xba5e),
@@ -126,6 +127,25 @@ impl PullRequestSummary {
 
     fn reviews(self, reviews: Vec<Review>) -> Self {
         self.with(|pull| pull.reviews = reviews)
+    }
+
+    fn merged(self) -> Self {
+        self.with(|pull| pull.state = PullRequestState::Merged)
+    }
+
+    /// Only what [`PullRequest::stack`] has of it.
+    pub(super) fn brief(self) -> Self {
+        Self {
+            paths: ChangedPaths::default(),
+            labels: Vec::new(),
+            pushed: self.updated,
+            checks: Checks::default(),
+            conflicts: false,
+            reviews: Vec::new(),
+            wants_you: false,
+            stack: Vec::new(),
+            ..self
+        }
     }
 }
 
@@ -510,15 +530,62 @@ pub fn busy() -> PullRequests {
     let mut pulls = read(
         open,
         &[902, 889, 846],
-        &[&[884, 891, 899, 906], &[897, 904]],
+        &[&[884, 891, 899, 906], &[897, 904], &[902]],
     );
     pulls.unread = HashSet::from([911, 889]);
     pulls
 }
 
-/// Whether `commits` are those of one in [`busy`] or [`small`].
+/// The ones that merged under those of [`busy`] with the same `stack`, the first to merge first.
+pub(super) fn merged() -> Vec<PullRequestSummary> {
+    let under = |pull: PullRequestSummary, stack: &[usize]| {
+        pull.merged().with(|pull| pull.stack = stack.to_vec())
+    };
+    let berths = [884, 891, 899, 906];
+    vec![
+        under(
+            pull(868, "ilka", "Berths: Name every berth once", (88, 61), 90),
+            &berths,
+        ),
+        under(
+            pull(
+                876,
+                "ilka",
+                "Berths: Read the harbor's own map",
+                (412, 20),
+                70,
+            ),
+            &berths,
+        ),
+        under(
+            pull(880, "kaito", "Rota: Give each shift an owner", (96, 12), 60),
+            &[902],
+        ),
+    ]
+}
+
+/// Puts `full`, which is [`everyday_pull`], third of the five open ones in its stack. One under it
+/// has merged, and the last is a draft.
+pub fn stack(full: &mut PullRequest) {
+    let by_ragna = |number, title, lines, hours| pull(number, "ragna", title, lines, hours);
+    let stack = [
+        by_ragna(409, "Read the trains from the station", (120, 8), 50).merged(),
+        by_ragna(412, "Keep one clock for boats and trains", (64, 31), 26),
+        by_ragna(415, "Tell the harbor when a train is late", (150, 12), 20),
+        full.pull.clone(),
+        by_ragna(421, "Show the wait on every pier", (87, 9), 2),
+        by_ragna(424, "Let the office end a hold by hand", (41, 0), 1)
+            .with(|pull| pull.draft = true),
+    ];
+    let open = stack.iter().skip(1).map(|pull| pull.number);
+    full.pull.stack = open.collect();
+    full.stack = stack.map(PullRequestSummary::brief).into();
+}
+
+/// Whether `commits` are those of one in [`busy`], [`merged`] or [`small`].
 pub(super) fn is_listed(commits: &PullRequestCommits) -> bool {
-    let mut listed = busy().open.into_iter().chain(small().open);
+    let listed = busy().open.into_iter().chain(small().open);
+    let mut listed = listed.chain(merged());
     listed.any(|pull| pull.base_commit == commits.base && pull.head_commit == commits.head)
 }
 
@@ -578,6 +645,7 @@ pub fn unsaid(pull: PullRequestSummary) -> PullRequest {
         waiting_on: pull.wants_you.then(|| ME.into()).into_iter().collect(),
         threads: Vec::new(),
         remarks: Vec::new(),
+        stack: Vec::new(),
         pull,
     }
 }
@@ -620,6 +688,10 @@ pub fn discussed() -> PullRequest {
         at: ago(days * 24),
         verdict,
     };
+    let pull = busy().get(902).expect("it's one of the newest").clone();
+    let mut merged = merged().into_iter();
+    let under = merged.find(|merged| merged.stack == pull.stack);
+    let under = under.expect("one merged under it");
     PullRequest {
         description: "Two people agree on a trade, and the *office* only hears about it.".into(),
         threads,
@@ -640,7 +712,8 @@ pub fn discussed() -> PullRequest {
             ),
             remark("leif", Some(Verdict::Approved), 1, ""),
         ],
-        ..unsaid(busy().get(902).expect("it's one of the newest").clone())
+        stack: vec![under.brief(), pull.clone().brief()],
+        ..unsaid(pull)
     }
 }
 

@@ -333,3 +333,42 @@ fn opening_a_pull_request_waits_for_trust_since_it_downloads(cx: &mut TestAppCon
     assert!(window.shows("back:All open"));
     assert!(window.shows("button:Comments 0"), "its files never came");
 }
+
+const TWO_BOATS: &str = "row-selected:Berths: Warn when two boats want the same one";
+const SWAP: &str = "row-selected:Berths: Swap two bookings by dragging";
+
+#[gpui::test]
+fn a_stack_lists_the_ones_that_merged_too_which_can_be_read(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("pull:891");
+    assert!(window.shows(TWO_BOATS) && window.shows("stack-place:4/6"));
+    window.click("row:Berths: Name every berth once");
+    assert!(window.shows("stack-place:1/6"));
+    assert!(window.shows("button:Comments 0"), "its files never came");
+}
+
+#[gpui::test]
+fn the_keys_go_up_and_down_a_stack_and_stop_at_its_ends(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("pull:891");
+    window.type_text("]");
+    assert!(window.shows("stack-place:5/6"));
+    window.type_text("]]");
+    assert!(window.shows("stack-place:6/6") && window.shows(SWAP));
+    window.type_text("[[[");
+    assert!(window.shows("stack-place:3/6"));
+    window.press(Key::Dismiss);
+    assert!(window.shows("pull:891"), "one press leaves the whole stack");
+}
+
+#[gpui::test]
+fn each_of_a_stack_comes_back_as_it_was_left(cx: &mut TestAppContext) {
+    let (mut window, _) = listing(cx);
+    window.click("pull:891");
+    window.press(Key::StepForward);
+    assert!(window.shows("row-selected:Cargo.toml"));
+    window.type_text("]");
+    assert!(window.shows("row-selected:Overview"), "it's new here");
+    window.type_text("[");
+    assert!(window.shows("row-selected:Cargo.toml"));
+}

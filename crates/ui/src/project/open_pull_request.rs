@@ -4,15 +4,32 @@ use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Subscription, 
 use model::{PullRequestLists, PullRequestSummary};
 
 use super::{Panel, ProjectView};
-use crate::reading::{ReadingEvent, ReadingView};
+use crate::reading::{ReadingEvent, ReadingView, Stack};
 
 pub(super) struct OpenPullRequest {
     pub view: Entity<ReadingView>,
+    /// The others in its stack that were read since the list was, each as it was left.
+    others: Vec<Entity<ReadingView>>,
     _following: [Subscription; 2],
 }
 
+impl OpenPullRequest {
+    fn other(&self, number: usize, cx: &App) -> Option<Entity<ReadingView>> {
+        let mut others = self.others.iter();
+        let other = others.find(|view| view.read(cx).number() == Some(number));
+        other.cloned()
+    }
+
+    fn all(self) -> Vec<Entity<ReadingView>> {
+        let mut all = self.others;
+        all.push(self.view);
+        all
+    }
+}
+
 impl ProjectView {
-    /// Asks for trust first, since reading its files can download them.
+    /// Asks for trust first, since reading its files can download them. From one in the same stack,
+    /// it goes back to where this one was left.
     pub(super) fn open_pull_request(
         &mut self,
         pull: PullRequestSummary,
@@ -26,9 +43,23 @@ impl ProjectView {
         let Some(shown) = self.pull_requests.as_mut().filter(|_| trusted) else {
             return;
         };
-        let Some(repository) = shown.finder.read(cx).list().read(cx).repository().cloned() else {
+        let from = shown.open.as_ref();
+        if let Some(view) = from.and_then(|open| open.other(pull.number, cx)) {
+            let now = self.worktree.projects.read(cx).now();
+            view.update(cx, |view, cx| view.catch_up(now, cx));
+            return self.show_pull_request(view, window, cx);
+        }
+        let list = shown.finder.read(cx).list().read(cx);
+        let Some(repository) = list.repository().cloned() else {
             return;
         };
+        let listed = list.pulls().and_then(|pulls| pulls.get(pull.number));
+        let stack = match (from, list.pulls()) {
+            (Some(open), _) => open.view.read(cx).stack().cloned(),
+            (None, pulls) => pulls.map(|pulls| Stack::listed(pulls, pull.number)),
+        };
+        // The list has more of it than the stack does.
+        let pull = listed.cloned().unwrap_or(pull);
         let lists = PullRequestLists::global(cx);
         let forge = lists.update(cx, |lists, cx| lists.open(repository, pull.clone(), cx));
         let Some(forge) = forge else {
@@ -36,12 +67,14 @@ impl ProjectView {
         };
         let (worktree, projects) = (self.worktree.path.clone(), self.worktree.projects.clone());
         let sign_in = shown.sign_in.clone();
-        let view =
-            cx.new(|cx| ReadingView::pull_request(pull, forge, worktree, projects, sign_in, cx));
+        let view = cx.new(|cx| {
+            let view = ReadingView::pull_request(pull, forge, worktree, projects, sign_in, cx);
+            view.in_stack(stack.unwrap_or_default())
+        });
         self.show_pull_request(view, window, cx);
     }
 
-    /// In place of the list, which has to be made by now.
+    /// In place of the list, which has to be made by now, or of another one in its stack.
     pub(super) fn show_pull_request(
         &mut self,
         view: Entity<ReadingView>,
@@ -52,14 +85,20 @@ impl ProjectView {
             return;
         };
         let limited = cx.observe(&view, |this, _, cx| this.follow_limit(cx));
-        let left = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-            if let ReadingEvent::Left = event {
+        let left = cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+            ReadingEvent::Left => {
                 this.close_pull_request(cx);
                 window.focus(&this.focus_handle, cx);
             }
+            ReadingEvent::OpenStacked(pull) => this.open_pull_request((**pull).clone(), window, cx),
+            _ => {}
         });
+        let others = shown.open.take().map(OpenPullRequest::all);
+        let mut others = others.unwrap_or_default();
+        others.retain(|other| *other != view);
         shown.open = Some(OpenPullRequest {
             view,
+            others,
             _following: [left, limited],
         });
         self.rail.update(cx, |rail, cx| rail.set_filters(None, cx));

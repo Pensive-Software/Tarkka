@@ -24,6 +24,7 @@ pub struct PullRequestSummary {
     pub url: String,
     pub title: SharedString,
     pub author: SharedString,
+    pub state: PullRequestState,
     pub draft: bool,
     /// The branch it merges into.
     pub base: SharedString,
@@ -50,9 +51,18 @@ pub struct PullRequestSummary {
     pub reviews: Vec<Review>,
     /// Whether it waits for a review from the person looking.
     pub wants_you: bool,
-    /// The numbers of the open ones in its stack, itself included, from the one that merges first.
-    /// Empty when it isn't stacked.
+    /// The numbers of the open ones in its stack, from the one that merges first. Empty when it isn't
+    /// stacked.
     pub stack: Vec<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PullRequestState {
+    #[default]
+    Open,
+    Merged,
+    /// Without merging.
+    Closed,
 }
 
 /// The files a pull request changes, and the folders they're in by the name people know them by.
@@ -213,6 +223,9 @@ pub struct PullRequest {
     pub threads: Vec<ReviewThread>,
     /// What was said about it as a whole, oldest first.
     pub remarks: Vec<Remark>,
+    /// Its stack from the one that merges first, with itself and those that merged or were closed.
+    /// They're without their checks, reviews, labels and paths. Empty when it isn't stacked.
+    pub stack: Vec<PullRequestSummary>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

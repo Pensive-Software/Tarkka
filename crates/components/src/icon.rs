@@ -75,6 +75,7 @@ pub enum IconName {
     GitCommitHorizontal,
     GitMerge,
     GitPullRequest,
+    GitPullRequestClosed,
     GitPullRequestDraft,
     Globe,
     Hash,

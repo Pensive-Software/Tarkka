@@ -3,8 +3,8 @@ use std::{path::Path, sync::Mutex, time::SystemTime};
 use jiff::Timestamp;
 use model::{
     ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine, ForgeId,
-    ForgeProblem, Label, PullRequestSummary, Remark, Review, ReviewComment, ReviewPlace,
-    ReviewThread, ThreadOnForge, TokenSource, Verdict, WriteProblem,
+    ForgeProblem, Label, PullRequestState, PullRequestSummary, Remark, Review, ReviewComment,
+    ReviewPlace, ReviewThread, ThreadOnForge, TokenSource, Verdict, WriteProblem,
     fixtures::contract::forge::{Served, fails_with},
 };
 use serde_json::{Value, json};
@@ -60,6 +60,7 @@ fn quiet(number: usize) -> (Value, PullRequestSummary) {
         "url": format!("https://github.com/ferry/ferry/pull/{number}"),
         "title": "Ring the bell at noon",
         "author": null,
+        "state": "OPEN",
         "isDraft": true,
         "baseRefName": "main",
         "baseRefOid": "ba5e",
@@ -87,6 +88,7 @@ fn quiet(number: usize) -> (Value, PullRequestSummary) {
         url: format!("https://github.com/ferry/ferry/pull/{number}"),
         title: "Ring the bell at noon".into(),
         author: "ghost".into(),
+        state: PullRequestState::Open,
         draft: true,
         base: "main".into(),
         base_commit: "ba5e".into(),
@@ -247,6 +249,38 @@ fn read_thread(id: &str, place: ReviewPlace) -> ReviewThread {
     }
 }
 
+/// The one under [`busy`] in its stack, which merged.
+fn merged() -> (Value, PullRequestSummary) {
+    let (answer, pull) = quiet(5);
+    let answer = with(answer, json!({ "state": "MERGED", "isDraft": false }));
+    let pull = PullRequestSummary {
+        state: PullRequestState::Merged,
+        draft: false,
+        ..pull
+    };
+    (answer, pull)
+}
+
+/// Every one in the stack of [`busy`], as GitHub answers and as they should read.
+fn whole_stack() -> (Value, Vec<PullRequestSummary>) {
+    let ((busy, pull), (last, last_pull)) = (busy(), quiet(10));
+    let entries = [(3, last), (1, merged().0), (2, busy)];
+    let entries = entries.map(|(at, pull)| json!({ "position": at, "pullRequest": pull }));
+    let brief = |pull: PullRequestSummary| PullRequestSummary {
+        paths: ChangedPaths::default(),
+        labels: Vec::new(),
+        pushed: pull.updated,
+        checks: Checks::default(),
+        conflicts: false,
+        reviews: Vec::new(),
+        wants_you: false,
+        stack: Vec::new(),
+        ..pull
+    };
+    let pulls = [merged().1, pull, last_pull].map(brief).into();
+    (json!({ "entries": { "nodes": entries } }), pulls)
+}
+
 /// [`busy`] with what was said about it. Its second page of threads is [`more_threads`].
 fn discussed() -> (Value, PullRequest) {
     let (answer, pull) = busy();
@@ -270,6 +304,7 @@ fn discussed() -> (Value, PullRequest) {
     let answer = with(
         answer,
         json!({
+            "wholeStack": whole_stack().0,
             "body": "Only at *noon*.",
             "newest": { "nodes": [
                 commit("cafe", json!({ "name": "Vera", "user": { "login": "vera" } })),
@@ -348,6 +383,7 @@ fn discussed() -> (Value, PullRequest) {
             remark("approved", "amal", Some(Verdict::Approved), 7, ""),
             remark("covered", "tide", None, 8, "All tested."),
         ],
+        stack: whole_stack().1,
     };
     (answer, full)
 }
@@ -394,6 +430,18 @@ fn github() -> GitHub {
             (json!({ "pullRequests": pulls }), json!([]))
         } else if variables["number"] == 12 {
             (json!({ "pullRequest": discussed.pull() }), json!([]))
+        } else if variables["number"] == 5 {
+            let nothing_said = json!({
+                "wholeStack": null,
+                "body": "",
+                "newest": { "nodes": [] },
+                "reviewRequests": page(&[]),
+                "reviewThreads": page(&[]),
+                "comments": page(&[]),
+                "reviews": page(&[]),
+            });
+            let pull = with(merged().0, nothing_said);
+            (json!({ "pullRequest": pull }), json!([]))
         } else {
             let error = json!({ "type": "NOT_FOUND", "message": "No such pull request" });
             (json!({ "pullRequest": null }), json!([error]))

@@ -37,6 +37,7 @@ mod retry;
 mod review;
 mod saving;
 mod snippet;
+mod stack;
 mod step_bar;
 mod steps;
 mod subject;
@@ -60,12 +61,15 @@ use gpui::{
     App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, SharedString,
     Subscription, Task, WeakEntity, Window, actions, canvas, div, prelude::*,
 };
-use model::{Document, Projects, ReviewThread, Source, SyntaxViewport, list_order};
+use model::{
+    Document, Projects, PullRequestSummary, ReviewThread, Source, SyntaxViewport, list_order,
+};
 use theme::ActiveTheme;
 
 pub(crate) use self::{
     all_unsent::{all_unsent, commented_place, prompt_for},
     page_file::ReadFile,
+    stack::Stack,
     subject::Subject,
 };
 use self::{
@@ -119,6 +123,8 @@ actions!(
         GoToLines,
         UndoDrop,
         StageFile,
+        StackUp,
+        StackDown,
         WriteReview,
         SendReview
     ]
@@ -154,6 +160,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("a", WriteReply, page, cx),
         key_binding("e", ToggleResolved, page, cx),
         key_binding("s", StageFile, page, cx),
+        key_binding("]", StackUp, page, cx),
+        key_binding("[", StackDown, page, cx),
         key_binding("r", WriteReview, page, cx),
         key_binding("secondary-enter", SendReview, Some(CONTEXT), cx),
         key_binding("enter", GoToLines, page, cx),
@@ -180,6 +188,8 @@ pub(crate) enum ReadingEvent {
     Shown(Entity<Document>),
     /// Goes back to the place the page was opened from.
     Left,
+    /// Goes to another pull request in the stack.
+    OpenStacked(Box<PullRequestSummary>),
 }
 
 pub(crate) struct ReadingView {
@@ -463,6 +473,8 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::go_to_lines))
             .on_action(cx.listener(Self::undo_drop))
             .on_action(cx.listener(Self::stage_file))
+            .on_action(cx.listener(Self::stack_up))
+            .on_action(cx.listener(Self::stack_down))
             .on_action(cx.listener(Self::write_review))
             .on_action(cx.listener(Self::send_review))
             .flex()

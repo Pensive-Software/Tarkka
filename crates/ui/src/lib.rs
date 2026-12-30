@@ -23,6 +23,7 @@ mod picture;
 mod popover;
 mod project;
 mod projects_folder;
+mod pull_request_icon;
 mod pull_requests;
 mod rail_gear;
 mod read_error;

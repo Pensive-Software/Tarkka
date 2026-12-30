@@ -4,7 +4,10 @@ use std::cmp::Reverse;
 
 use anyhow::Result;
 use jiff::Timestamp;
-use model::{Check, ForgeId, Label, PullRequestSummary, Review, Verdict};
+use model::{
+    ChangedPaths, Check, Checks, ForgeId, Label, PullRequestState, PullRequestSummary, Review,
+    Verdict,
+};
 use serde::{Deserialize, de::IgnoredAny};
 
 use crate::{
@@ -16,11 +19,29 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PullRequestSummaryAnswer {
+    #[serde(flatten)]
+    brief: BriefAnswer,
+    files: Option<NodesAnswer<FileAnswer>>,
+    labels: Option<NodesAnswer<LabelAnswer>>,
+    mergeable: String,
+    viewer_latest_review_request: Option<IgnoredAny>,
+    latest_reviews: Option<NodesAnswer<LatestReviewAnswer>>,
+    latest_opinionated_reviews: Option<NodesAnswer<LatestReviewAnswer>>,
+    stack: Option<StackAnswer<StackedAnswer>>,
+    commits: NodesAnswer<PullRequestCommitAnswer>,
+    status_check_rollup: Option<RollupAnswer>,
+}
+
+/// What GitHub gives of a pull request without looking anything else up.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BriefAnswer {
     id: String,
     number: usize,
     url: String,
     title: String,
     author: Option<ActorAnswer>,
+    state: StateAnswer,
     is_draft: bool,
     base_ref_name: String,
     base_ref_oid: String,
@@ -29,16 +50,15 @@ pub(crate) struct PullRequestSummaryAnswer {
     additions: usize,
     deletions: usize,
     changed_files: usize,
-    files: Option<NodesAnswer<FileAnswer>>,
-    labels: Option<NodesAnswer<LabelAnswer>>,
     updated_at: Timestamp,
-    mergeable: String,
-    viewer_latest_review_request: Option<IgnoredAny>,
-    latest_reviews: Option<NodesAnswer<LatestReviewAnswer>>,
-    latest_opinionated_reviews: Option<NodesAnswer<LatestReviewAnswer>>,
-    stack: Option<StackAnswer>,
-    commits: NodesAnswer<PullRequestCommitAnswer>,
-    status_check_rollup: Option<RollupAnswer>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+enum StateAnswer {
+    Open,
+    Merged,
+    Closed,
 }
 
 /// Who did something. GitHub gives none for an account that was deleted.
@@ -82,21 +102,21 @@ pub(crate) enum ReviewStateAnswer {
 }
 
 #[derive(Deserialize)]
-struct StackAnswer {
-    entries: NodesAnswer<StackEntryAnswer>,
+pub(crate) struct StackAnswer<T> {
+    entries: NodesAnswer<StackEntryAnswer<T>>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct StackEntryAnswer {
+struct StackEntryAnswer<T> {
     position: usize,
-    pull_request: Option<StackedAnswer>,
+    pull_request: Option<T>,
 }
 
 #[derive(Deserialize)]
 struct StackedAnswer {
     number: usize,
-    state: String,
+    state: StateAnswer,
 }
 
 #[derive(Deserialize)]
@@ -120,19 +140,40 @@ struct FirstCheckSuiteAnswer {
 /// What to read of whoever wrote something, for an [`ActorAnswer`].
 pub(crate) const AUTHOR: &str = "author { __typename login avatarUrl(size: 80) }";
 
+/// What to read of a pull request, for a [`BriefAnswer`].
+fn brief_fields() -> String {
+    format!(
+        "id number url title {AUTHOR} state isDraft baseRefName baseRefOid headRefName headRefOid
+        additions deletions changedFiles updatedAt"
+    )
+}
+
+/// What to read of the stack a pull request is in, for a [`StackAnswer`] of `stacked`.
+fn stack_of(stacked: &str) -> String {
+    format!(
+        "stack {{ entries(first: 100) {{ nodes {{ position pullRequest {{ {stacked} }} }} }} }}"
+    )
+}
+
+/// What to read of everything in its stack, for a [`StackAnswer`] of [`BriefAnswer`].
+pub(crate) fn whole_stack() -> String {
+    format!("wholeStack: {}", stack_of(&brief_fields()))
+}
+
 /// What to read of a pull request, for a [`PullRequestSummaryAnswer`].
 pub(crate) fn fields() -> String {
+    let brief = brief_fields();
+    let stack = stack_of("number state");
     let checks = checks::fields();
     let reviews = format!("nodes {{ {AUTHOR} state submittedAt }}");
     format!(
-        "id number url title {AUTHOR} isDraft
-        baseRefName baseRefOid headRefName headRefOid additions deletions changedFiles
+        "{brief}
         files(first: 100) {{ nodes {{ path }} }}
         labels(first: 100) {{ nodes {{ name color }} }}
-        updatedAt mergeable viewerLatestReviewRequest {{ id }}
+        mergeable viewerLatestReviewRequest {{ id }}
         latestReviews(first: 100) {{ {reviews} }}
         latestOpinionatedReviews(first: 100) {{ {reviews} }}
-        stack {{ entries(first: 100) {{ nodes {{ position pullRequest {{ number state }} }} }} }}
+        {stack}
         commits(last: 1) {{
             nodes {{ commit {{ committedDate checkSuites(first: 1) {{ nodes {{ createdAt }} }} }} }}
         }}
@@ -145,21 +186,8 @@ impl PullRequestSummaryAnswer {
     pub(crate) fn read(self, api: &Api) -> Result<(PullRequestSummary, Vec<Check>)> {
         let checks = checks::read(api, self.status_check_rollup)?;
         let newest = self.commits.into_iter().next();
+        let brief = self.brief.read();
         let pull = PullRequestSummary {
-            id: ForgeId(self.id),
-            number: self.number,
-            url: self.url,
-            title: self.title.into(),
-            author: login(self.author).into(),
-            draft: self.is_draft,
-            base: self.base_ref_name.into(),
-            base_commit: self.base_ref_oid,
-            head: self.head_ref_name.into(),
-            head_commit: self.head_ref_oid,
-            head_ref: format!("refs/pull/{}/head", self.number),
-            added: self.additions,
-            removed: self.deletions,
-            files: self.changed_files,
             paths: (self.files.into_iter().flatten())
                 .map(|file| file.path.into())
                 .collect(),
@@ -169,17 +197,53 @@ impl PullRequestSummaryAnswer {
                     name: label.name.into(),
                 })
                 .collect(),
-            updated: self.updated_at.into(),
-            pushed: newest
-                .map_or(self.updated_at, |node| node.commit.pushed())
-                .into(),
+            pushed: newest.map_or(brief.updated, |node| node.commit.pushed().into()),
             checks: checks.iter().collect(),
             conflicts: self.mergeable == "CONFLICTING",
             reviews: reviews(self.latest_reviews, self.latest_opinionated_reviews),
             wants_you: self.viewer_latest_review_request.is_some(),
-            stack: self.stack.map(StackAnswer::open).unwrap_or_default(),
+            stack: (self.stack.into_iter().flat_map(StackAnswer::in_order))
+                .filter(|pull| pull.state == StateAnswer::Open)
+                .map(|pull| pull.number)
+                .collect(),
+            ..brief
         };
         Ok((pull, checks))
+    }
+}
+
+impl BriefAnswer {
+    pub(crate) fn read(self) -> PullRequestSummary {
+        PullRequestSummary {
+            id: ForgeId(self.id),
+            number: self.number,
+            url: self.url,
+            title: self.title.into(),
+            author: login(self.author).into(),
+            state: match self.state {
+                StateAnswer::Open => PullRequestState::Open,
+                StateAnswer::Merged => PullRequestState::Merged,
+                StateAnswer::Closed => PullRequestState::Closed,
+            },
+            draft: self.is_draft,
+            base: self.base_ref_name.into(),
+            base_commit: self.base_ref_oid,
+            head: self.head_ref_name.into(),
+            head_commit: self.head_ref_oid,
+            head_ref: format!("refs/pull/{}/head", self.number),
+            added: self.additions,
+            removed: self.deletions,
+            files: self.changed_files,
+            paths: ChangedPaths::default(),
+            labels: Vec::new(),
+            updated: self.updated_at.into(),
+            pushed: self.updated_at.into(),
+            checks: Checks::default(),
+            conflicts: false,
+            reviews: Vec::new(),
+            wants_you: false,
+            stack: Vec::new(),
+        }
     }
 }
 
@@ -194,13 +258,12 @@ impl CommitAnswer {
     }
 }
 
-impl StackAnswer {
-    fn open(self) -> Vec<usize> {
+impl<T> StackAnswer<T> {
+    /// From the one that merges first.
+    pub(crate) fn in_order(self) -> impl Iterator<Item = T> {
         let mut entries: Vec<_> = self.entries.into_iter().collect();
         entries.sort_by_key(|entry| entry.position);
-        let pulls = entries.into_iter().filter_map(|entry| entry.pull_request);
-        let open = pulls.filter(|pull| pull.state == "OPEN");
-        open.map(|pull| pull.number).collect()
+        entries.into_iter().filter_map(|entry| entry.pull_request)
     }
 }
 

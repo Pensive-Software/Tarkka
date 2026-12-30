@@ -14,12 +14,13 @@ use anyhow::{Context as _, Result, ensure};
 
 use super::{
     as_of,
-    pull_requests::{ME, busy, discussed, unsaid},
+    pull_requests::{ME, busy, discussed, merged, unsaid},
 };
 use crate::{
     CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, ForgeSignIn,
-    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequests, Remark,
-    ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict, WriteProblem,
+    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequestSummary,
+    PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread, ThreadOnForge, Verdict,
+    WriteProblem,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -30,6 +31,8 @@ const PART: usize = 25;
 #[derive(Debug)]
 pub struct FakeForge {
     pulls: Mutex<PullRequests>,
+    /// The ones the list leaves out, since they merged.
+    merged: Vec<PullRequestSummary>,
     /// The ones that were read, with what was written on them since.
     said: Mutex<Vec<Said>>,
     failing: Mutex<Option<ForgeProblem>>,
@@ -50,7 +53,10 @@ struct Said {
 
 impl Default for FakeForge {
     fn default() -> Self {
-        Self::new(busy())
+        Self {
+            merged: merged(),
+            ..Self::new(busy())
+        }
     }
 }
 
@@ -58,6 +64,7 @@ impl FakeForge {
     pub fn new(pulls: PullRequests) -> Self {
         Self {
             pulls: Mutex::new(pulls),
+            merged: Vec::new(),
             said: Mutex::default(),
             failing: Mutex::default(),
             failing_writes: Mutex::default(),
@@ -152,6 +159,18 @@ impl FakeForge {
         let said = said.iter_mut().find(|said| is_it(&said.full));
         let written = write(said.context(WriteProblem::Gone)?)?;
         problem.map_or(Ok(written), |problem| Err(problem.into()))
+    }
+
+    fn whole_stack(
+        &self,
+        of: &PullRequestSummary,
+        pulls: &PullRequests,
+    ) -> Vec<PullRequestSummary> {
+        let merged = self.merged.iter();
+        let merged = merged.filter(|pull| !of.stack.is_empty() && pull.stack == of.stack);
+        let open = of.stack.iter().filter_map(|&number| pulls.get(number));
+        let stack = merged.chain(open).cloned();
+        stack.map(PullRequestSummary::brief).collect()
     }
 
     fn me(&self) -> String {
@@ -284,7 +303,8 @@ impl ForgeBackend for FakeForge {
             return Err(problem.into());
         }
         let pulls = self.pulls.lock().expect("not poisoned");
-        let pull = pulls.get(number);
+        let mut merged = self.merged.iter();
+        let pull = (pulls.get(number)).or_else(|| merged.find(|pull| pull.number == number));
         let pull = pull.with_context(|| format!("there's no pull request #{number}"))?;
         let mut all = self.said.lock().expect("not poisoned");
         if let Some(said) = all.iter_mut().find(|said| said.full.pull.id == pull.id) {
@@ -298,6 +318,7 @@ impl ForgeBackend for FakeForge {
                     description: std::mem::take(&mut said.full.description),
                     threads: std::mem::take(&mut said.full.threads),
                     remarks: std::mem::take(&mut said.full.remarks),
+                    stack: std::mem::take(&mut said.full.stack),
                     ..unsaid(pull.clone())
                 };
             }
@@ -306,7 +327,10 @@ impl ForgeBackend for FakeForge {
         let discussed = discussed();
         let full = match *pull == discussed.pull {
             true => discussed,
-            false => unsaid(pull.clone()),
+            false => PullRequest {
+                stack: self.whole_stack(pull, &pulls),
+                ..unsaid(pull.clone())
+            },
         };
         all.push(Said::new(full.clone()));
         Ok(full)

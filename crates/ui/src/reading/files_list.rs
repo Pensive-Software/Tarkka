@@ -156,6 +156,7 @@ impl ReadingView {
     }
 
     pub(super) fn files_panel(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let stack = self.stack_list(window, cx);
         let finding = self.is_finding(cx);
         let (summary, list) = if finding {
             let matches = self.matches(cx);
@@ -203,6 +204,7 @@ impl ReadingView {
             .flex()
             .flex_col()
             .size_full()
+            .children(stack)
             .child(field)
             .children(overview)
             .child(

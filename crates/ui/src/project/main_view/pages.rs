@@ -134,6 +134,8 @@ impl MainView {
             }),
             // Its tab closes it.
             ReadingEvent::Left => {}
+            // Only a pull request is stacked.
+            ReadingEvent::OpenStacked(_) => {}
         }
     }
 

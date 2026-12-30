@@ -10,6 +10,7 @@ use super::{
     page::Page,
     row::{RowId, has_two_lines},
 };
+use crate::pull_request_icon::{pull_request_color, pull_request_icon};
 
 /// The widest the titles of a stack get. A longer one fades out.
 const TITLES: Dp = dp(360.);
@@ -46,7 +47,7 @@ impl Stacked<'_> {
                     true => colors.text_strong,
                     false => colors.text_muted,
                 })
-                .child(icon(pull, false, colors).size(IconSize::Medium))
+                .child(pull_request_icon(pull, colors).size(IconSize::Medium))
                 .child(FadeText::new(pull.title.clone(), |colors| {
                     colors.surface_raised
                 }))
@@ -58,22 +59,6 @@ impl Stacked<'_> {
             .max_w(TITLES)
             .py_1()
             .children(lines)
-    }
-}
-
-fn icon(pull: &PullRequestSummary, stacked: bool, colors: &ThemeColors) -> Icon {
-    let name = match (stacked, pull.draft) {
-        (true, _) => IconName::Layers,
-        (false, true) => IconName::GitPullRequestDraft,
-        (false, false) => IconName::GitPullRequest,
-    };
-    Icon::new(name).color(color(pull, colors))
-}
-
-fn color(pull: &PullRequestSummary, colors: &ThemeColors) -> Hsla {
-    match pull.draft {
-        true => colors.text_muted,
-        false => colors.diff_added,
     }
 }
 
@@ -126,7 +111,11 @@ impl Page {
     ) -> Stateful<Div> {
         let colors = &cx.theme().colors;
         let stacked = self.stacked(pull.number, cx);
-        let icon = icon(pull, stacked.is_some(), colors);
+        let color = pull_request_color(pull, colors);
+        let icon = match &stacked {
+            Some(_) => Icon::new(IconName::Layers).color(color),
+            None => pull_request_icon(pull, colors),
+        };
         let state = div()
             .id("state")
             .debug_selector(|| format!("state:{}", pull.number))
@@ -137,8 +126,8 @@ impl Page {
             .h_full();
         let state = match has_two_lines(cx.density()) {
             true => {
-                let badge = stacked
-                    .map(|stacked| badge(stacked.place(), color(pull, colors), background(colors)));
+                let badge =
+                    stacked.map(|stacked| badge(stacked.place(), color, background(colors)));
                 state.mr(dp(18.)).child(
                     div()
                         .relative()

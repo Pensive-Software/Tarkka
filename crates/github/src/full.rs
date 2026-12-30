@@ -12,7 +12,10 @@ use serde_json::json;
 use crate::{
     api::{Api, MissingScope},
     pages::{NodesAnswer, PageAnswer, Paged},
-    pull::{self, AUTHOR, ActorAnswer, PullRequestSummaryAnswer, ReviewStateAnswer, login},
+    pull::{
+        self, AUTHOR, ActorAnswer, BriefAnswer, PullRequestSummaryAnswer, ReviewStateAnswer,
+        StackAnswer, login,
+    },
 };
 
 /// How many lines of the old diff to show for an outdated thread that was on fewer, as GitHub does.
@@ -35,6 +38,7 @@ struct FullAnswer {
 struct PullRequestAnswer {
     #[serde(flatten)]
     pull: PullRequestSummaryAnswer,
+    whole_stack: Option<StackAnswer<BriefAnswer>>,
     body: String,
     newest: NodesAnswer<CommitAnswer>,
     review_requests: Option<PageAnswer<ReviewRequestAnswer>>,
@@ -200,10 +204,11 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
-                pullRequest(number: $number) {{ {} body {NEWEST_COMMITS} {} {} {} {} }}
+                pullRequest(number: $number) {{ {} {} body {NEWEST_COMMITS} {} {} {} {} }}
             }}
         }}",
         pull::fields(),
+        pull::whole_stack(),
         requests.first(),
         threads.first(),
         comments.first(),
@@ -247,6 +252,9 @@ fn read_with(
             .map(|thread| thread.read(api))
             .collect::<Result<_>>()?,
         remarks,
+        stack: (full.whole_stack.into_iter().flat_map(StackAnswer::in_order))
+            .map(BriefAnswer::read)
+            .collect(),
         pull,
     })
 }

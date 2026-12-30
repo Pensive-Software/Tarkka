@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use crate::{
     Checks, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, NewComment, NewReview,
-    PullRequest, PullRequestSummary, ReviewPlace, ReviewThread, Verdict, WriteProblem,
+    PullRequest, PullRequestState, PullRequestSummary, ReviewPlace, ReviewThread, Verdict,
+    WriteProblem,
 };
 
 /// What the backend under test has to read, which the checks compare its answers with.
@@ -15,7 +16,7 @@ pub struct Served {
     pub open: Vec<PullRequestSummary>,
     /// One of `open`, with a thread in each kind of [`ReviewPlace`], and one comment that waits in
     /// the person's unsent review. The forge should also have an older run of one of its checks that
-    /// failed, which `full` leaves out.
+    /// failed, which `full` leaves out. It's stacked on one that merged.
     pub full: PullRequest,
 }
 
@@ -36,6 +37,7 @@ macro_rules! forge_contract {
                 a_repository_is_found_among_other_remotes,
                 the_parts_add_up_to_every_open_pull_request,
                 one_pull_request_reads_with_all_that_was_said,
+                one_that_merged_still_reads,
                 whoever_wrote_a_pull_request_has_a_picture,
                 a_number_no_pull_request_has_fails,
                 a_comment_waits_unsent_until_its_deleted,
@@ -104,6 +106,13 @@ fn one_pull_request_reads_with_all_that_was_said(backend: &dyn ForgeBackend, ser
     assert_eq!(read, served.full);
     let counts: Checks = read.checks.iter().collect();
     assert_eq!(read.pull.checks, counts, "the counts the list shows");
+}
+
+fn one_that_merged_still_reads(backend: &dyn ForgeBackend, served: &Served) {
+    let is_merged = |pull: &&PullRequestSummary| pull.state == PullRequestState::Merged;
+    let merged = served.full.stack.iter().find(is_merged).unwrap();
+    let read = backend.pull_request(&repository(backend, served), merged.number);
+    assert_eq!(read.unwrap().pull.state, PullRequestState::Merged);
 }
 
 fn whoever_wrote_a_pull_request_has_a_picture(backend: &dyn ForgeBackend, served: &Served) {

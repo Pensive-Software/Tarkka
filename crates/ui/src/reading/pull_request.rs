@@ -11,7 +11,7 @@ use model::{
 
 use super::{
     ReadingEvent, ReadingView, Subject, loading::Loading, overview::Overview, replying::Replying,
-    review::Reviewing,
+    review::Reviewing, stack::Stack,
 };
 use crate::sign_in::{SignIn, StepEnded};
 
@@ -31,6 +31,7 @@ pub(super) struct PullRequestPage {
     _reading: Task<()>,
     /// Over the files.
     pub overview: Overview,
+    pub stack: Stack,
     pub replying: Replying,
     pub reviewing: Reviewing,
 }
@@ -93,6 +94,7 @@ impl ReadingView {
             asking: false,
             _reading: Task::ready(()),
             overview: Overview::new(pull),
+            stack: Stack::default(),
             replying: Replying::default(),
             reviewing: Reviewing::default(),
         });
@@ -253,7 +255,11 @@ impl ReadingView {
             *title = full.pull.title.to_string();
         }
         let issues = self.comments.issues.as_deref().unwrap_or_default();
-        if let Some(PullRequestPage { overview, .. }) = &mut self.pull_request {
+        if let Some(PullRequestPage {
+            overview, stack, ..
+        }) = &mut self.pull_request
+        {
+            stack.read(&full.stack);
             overview.show(full, issues, cx);
         }
         cx.notify();

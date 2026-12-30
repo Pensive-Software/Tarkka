@@ -607,6 +607,15 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_checks_failed", |window, cx| {
             from_git(FakeGit::default(), fail_checks, |_, _, _| {}, window, cx)
         }),
+        mock_window::mock("reading", "pull_request_stacked", |window, cx| {
+            from_git(
+                FakeGit::default(),
+                fixtures::pull_requests::stack,
+                |_, _, _| {},
+                window,
+                cx,
+            )
+        }),
         // Just enough room for what's under the title to stay on one line.
         mock_window::fixed("reading", "pull_request_long_branch", |window, cx| {
             let long = |full: &mut PullRequest| {

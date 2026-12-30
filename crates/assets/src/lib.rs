@@ -78,6 +78,7 @@ const FILES: &[(&str, &[u8])] = bundled![
     "icons/git-commit-horizontal.svg",
     "icons/git-merge.svg",
     "icons/git-pull-request.svg",
+    "icons/git-pull-request-closed.svg",
     "icons/git-pull-request-draft.svg",
     "icons/globe.svg",
     "icons/hash.svg",
