@@ -69,7 +69,7 @@
   .row { height: var(--row_height); display: grid; grid-template-columns: 20px minmax(0, 2fr) minmax(0, 3fr) auto auto; gap: 10px; align-items: center; color: var(--text_faint); }
   .row.wide { grid-template-columns: 20px minmax(0, 1fr) auto auto; }
   .row.names { height: auto; min-height: var(--row_height); }
-  .problem { color: var(--diff_modified); }
+  .problem { color: var(--diff_modified); white-space: nowrap; }
   button { background: none; cursor: pointer; }
   .seen { padding: 0; border: 0; color: var(--text_muted); font: inherit; }
   .seen:hover { color: var(--text_strong); text-decoration: underline; }
@@ -144,15 +144,14 @@
 
   /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
   function draw(board, squeeze) {
-    const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 1));
-    const lists = squeeze - board.needs.length;
+    const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 3));
     menus = 0;
     main.innerHTML =
       (board.needs.length
         ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
         : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
-      section("Ready to merge", board.ready, lists > 1 ? pullRequests(board.ready) : board.ready.map(pullRequest).join("")) +
-      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`)).join("")) +
+      section("Ready to merge", board.ready, squeeze > 2 ? pullRequests(board.ready) : board.ready.map(pullRequest).join("")) +
+      section("To read, no answer needed", board.read, squeeze > 1 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary, `<button class="seen" data-seen="${escaped(JSON.stringify([it.name, it.summary]))}">Seen</button>`)).join("")) +
       section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing, time(it.since, "age"))).join("")) +
       (board.queue.length ? `<p class="queue">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
   }
@@ -176,7 +175,10 @@
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
       sync.className = behind || !hooked ? "behind" : "";
       sync.textContent = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : hooked ? "Up to date" : "Hooks haven't run yet";
-      for (const it of main.querySelectorAll("time")) it.textContent = ages[it.dataset.as](it.dataset.since);
+      const times = [...main.querySelectorAll("time")].map((it) => [it, ages[it.dataset.as](it.dataset.since)]);
+      const passed = times.filter(([it, now]) => it.textContent !== now);
+      for (const [it, now] of passed) it.textContent = now;
+      if (passed.length && main.scrollHeight > main.clientHeight) fit(board);
       // Drawing again closes an open menu and drops the focus and any selected text, so it waits for a change.
       if (JSON.stringify(lists) === drawn) return;
       board = lists;

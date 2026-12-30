@@ -125,7 +125,7 @@ def why_not_ready(pr, reviewed):
     if pr["isDraft"]:
         return "it's a draft"
     if not pr["headRefOid"].startswith(reviewed):
-        return f"its latest commit is {pr['headRefOid'][:8]}, and the review was of {reviewed[:8]}"
+        return "it has commits since the review"
     if pr["mergeable"] == "CONFLICTING":
         return "it has conflicts"
     runs = [it for it in pr["statusCheckRollup"] if not replaced(it, pr["statusCheckRollup"])]
