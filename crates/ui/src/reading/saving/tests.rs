@@ -6,14 +6,17 @@ use gpui::{
     VisualTestContext, size,
 };
 use model::{
-    DiffLine, ForgeBackend as _, ForgeProblem, ForgeRepository, LivePullRequest, Projects,
-    PullRequest, PullRequestSummary, SAVE_AGAIN_AFTER, UnsentPage,
+    DiffLine, ForgeBackend as _, ForgeProblem, ForgeRepository, LivePullRequest, NewReview,
+    Projects, PullRequest, PullRequestSummary, SAVE_AGAIN_AFTER, UnsentPage,
     fixtures::{FakeForge, FakeGit, TARKKA_ROOT, reading, trusting},
 };
 
 use super::*;
 use crate::{
-    reading::{all_unsent, lines::PageRow, moving::GLIDE, picking::Pick, tests::settle},
+    reading::{
+        all_unsent, lines::PageRow, moving::GLIDE, picking::Pick, replying::tests::Saved,
+        tests::settle,
+    },
     sign_in::SignIn,
     test_support::{click, init, px, run_frames, secondary},
 };
@@ -242,6 +245,13 @@ impl<'a> Shown<'a> {
         self.forge.delete_comment(id).unwrap();
     }
 
+    /// Sends the person's review, as on the forge's own site.
+    fn send_there(&self) {
+        let (pull, review) = (&self.pull, NewReview::default());
+        let sent = self.forge.send_review(&pull.id, &pull.head_commit, &review);
+        sent.unwrap();
+    }
+
     /// Keeps the forge from answering until what this gives is dropped.
     pub fn hold(&mut self) -> oneshot::Sender<()> {
         self.on_forge.update(self.cx, |pull, cx| pull.hold(cx))
@@ -342,6 +352,55 @@ fn one_the_forge_took_without_an_answer_isn_t_saved_twice(cx: &mut TestAppContex
     page.click("button:Try again");
     assert_eq!(page.here(), [saved("Which berth?")]);
     assert_eq!(page.texts_there(), ["Which berth?"]);
+}
+
+#[gpui::test]
+fn one_that_was_sent_from_the_forge_s_site_isn_t_saved_again(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.forge.fail_writes(Some(WriteProblem::Unanswered));
+    page.comment("Which berth?");
+    page.forge.fail_writes(None);
+    page.send_there();
+    page.click("button:Try again");
+    assert_eq!(page.on_github("Which berth?"), [Saved::InTheThread]);
+    assert!(page.here().is_empty());
+
+    page.comment("And when?");
+    page.forge.fail_writes(Some(WriteProblem::Unanswered));
+    page.click("button:Edit");
+    page.finish("And when is that?");
+    page.forge.fail_writes(None);
+    page.send_there();
+    page.click("button:Try again");
+    assert_eq!(page.on_github("And when is that?"), [Saved::InTheThread]);
+    assert!(page.here().is_empty());
+}
+
+#[gpui::test]
+fn one_that_says_the_same_as_one_that_was_sent_is_saved(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.forge.lose_writes();
+    page.comment("Which berth?");
+    let say_it_again = |page: &mut Shown| {
+        page.forge.fail_writes(Some(WriteProblem::Unanswered));
+        page.press("c");
+        page.finish("Which berth?");
+        page.forge.fail_writes(None);
+        page.click("button:Try again");
+    };
+    page.send_there();
+    say_it_again(&mut page);
+    let two = [Saved::InTheThread, Saved::InTheUnsentReview];
+    assert_eq!(page.on_github("Which berth?"), two);
+
+    // This time the page knows that the others were sent.
+    page.send_there();
+    (page.on_forge)
+        .update(page.cx, |pull, cx| pull.read(cx))
+        .detach();
+    settle(page.cx);
+    say_it_again(&mut page);
+    assert_eq!(page.on_github("Which berth?").len(), 3);
 }
 
 #[gpui::test]

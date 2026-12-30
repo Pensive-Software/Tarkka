@@ -478,12 +478,17 @@ impl LivePullRequest {
         self.keep_resolving(&mut full);
         self.keep_deleting(&mut full);
         self.match_replies(&mut full);
+        // Someone may have sent the review from the forge's own site.
+        let mut sent = started_by_me(&full);
         let read = pending.into_iter();
         let mut read: Vec<_> = read
             .filter_map(|thread| Some((There::of(&thread)?, thread)))
             .collect();
         let known = self.pending.iter().filter_map(|it| it.there.as_ref());
-        let known: HashSet<_> = known.map(|there| there.id.clone()).collect();
+        let known = known.map(|there| there.id.clone());
+        let before = self.known.full().into_iter().flat_map(|full| &full.threads);
+        let before = before.filter_map(|thread| Some(There::of(thread)?.id));
+        let known: HashSet<_> = known.chain(before).collect();
         let head = &full.pull.head_commit;
         self.pending.retain_mut(|comment| {
             let was_saved = comment.is_saved();
@@ -493,8 +498,15 @@ impl LivePullRequest {
                 None => !known.contains(&there.id) && maybe.as_ref() == Some(&there.said),
             });
             let Some((there, thread)) = at.map(|at| read.remove(at)) else {
+                let here = comment.here();
+                let is_it = |there: &There| match &comment.there {
+                    Some(mine) => there.id == mine.id,
+                    None => !known.contains(&there.id) && maybe.as_ref() == Some(&here),
+                };
+                let at = (sent.iter()).position(|there| there.said == here && is_it(there));
+                let was_sent = at.map(|at| sent.remove(at)).is_some();
                 comment.there = None;
-                return !(was_saved || comment.deleted);
+                return !(was_saved || was_sent || comment.deleted);
             };
             if was_saved && (there.said != comment.here() || comment.commit != *head) {
                 comment.unsent.thread = thread;
@@ -536,6 +548,17 @@ impl LivePullRequest {
     ) -> Task<Result<T>> {
         self.backend.call(Failure::quiet(failure), work, cx)
     }
+}
+
+/// The threads in `full` that the person started and everyone can see, without the replies to them.
+fn started_by_me(full: &PullRequest) -> Vec<There> {
+    let threads = full.threads.iter().filter_map(|thread| {
+        let first = thread.comments.first()?;
+        let mut started = thread.clone();
+        started.comments.truncate(1);
+        There::of(&started).filter(|there| !there.pending && first.author == full.me)
+    });
+    threads.collect()
 }
 
 fn thread_of<'a>(full: &'a mut PullRequest, id: &ForgeId) -> Option<&'a mut ReviewThread> {
