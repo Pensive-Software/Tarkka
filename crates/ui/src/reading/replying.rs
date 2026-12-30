@@ -285,7 +285,9 @@ impl ReadingView {
     ) -> Option<ReplyBox> {
         let (id, input) = (comment.id, self.replying.box_on(comment)?.input.clone());
         let (forge, thread) = self.thread_on_forge(id)?;
-        let joins_review = forge.read(cx).joins_review(&thread);
+        let live = forge.read(cx);
+        let joins_review = live.joins_review(&thread);
+        let editing = live.reply_to(&thread)?.changes().is_some();
         let focused = input.focus_handle(cx).is_focused(window);
         let input = div()
             .key_context(WRITING)
@@ -296,6 +298,7 @@ impl ReadingView {
         let reply_box = ReplyBox::new(input)
             .focused(focused)
             .joins_review(joins_review)
+            .editing(editing)
             .keys(shortcut(&Dismiss, cx), shortcut(&AddComment, cx))
             .on_cancel(view_callback(cx, move |this: &mut Self, window, cx| {
                 this.cancel_reply(id, window, cx)

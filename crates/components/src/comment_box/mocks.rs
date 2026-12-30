@@ -9,6 +9,8 @@ enum Kind {
     Local,
     /// Saved before it's sent.
     Private,
+    /// Changed after it was saved.
+    Editing,
     ToFile,
 }
 
@@ -29,6 +31,7 @@ impl RenderOnce for Sample {
             CommentBox::new("3 lines, 53-55", text, width)
                 .focused(true)
                 .private(self.1 != Kind::Local)
+                .editing(self.1 == Kind::Editing)
                 .when(self.1 == Kind::ToFile, |it| {
                     it.to_file(
                         "GitHub only takes comments within 3 lines of a change. This one goes on \
@@ -50,6 +53,7 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                     [
                         ("On several lines", Sample(dp(780.), Kind::Local)),
                         ("Saved before it's sent", Sample(dp(780.), Kind::Private)),
+                        ("Editing a saved one", Sample(dp(780.), Kind::Editing)),
                         ("On a narrow page", Sample(dp(384.), Kind::Private)),
                         ("Far from a change", Sample(dp(780.), Kind::ToFile)),
                         ("The same on a narrow page", Sample(dp(384.), Kind::ToFile)),
@@ -59,6 +63,6 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 )
                 .into_any_element()
         })
-        .size(900., 1480.),
+        .size(900., 1700.),
     ]
 }

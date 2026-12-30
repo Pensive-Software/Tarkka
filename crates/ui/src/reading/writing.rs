@@ -513,6 +513,7 @@ impl ReadingView {
         let form = form
             .focused(focused)
             .private(self.saves_comments())
+            .editing(writing.was.is_some())
             .keys(shortcut(&Dismiss, cx), shortcut(&AddComment, cx))
             .on_cancel(view_callback(cx, Self::cancel_writing))
             .on_add(view_callback(cx, |this: &mut Self, window, cx| {

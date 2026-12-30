@@ -7,6 +7,7 @@ use super::ReplyBox;
 struct Sample {
     width: Dp,
     joins_review: bool,
+    editing: bool,
 }
 
 impl RenderOnce for Sample {
@@ -20,6 +21,7 @@ impl RenderOnce for Sample {
             .width(self.width.to_pixels(window.rem_size()))
             .focused(true)
             .joins_review(self.joins_review)
+            .editing(self.editing)
             .keys(cancel, add)
     }
 }
@@ -31,20 +33,22 @@ pub(crate) fn mocks() -> Vec<mock::Mock> {
                 .section(
                     "Writing",
                     [
-                        ("With a review started", dp(600.), true),
-                        ("With nothing unsent", dp(600.), false),
-                        ("On a narrow page", dp(300.), false),
+                        ("With a review started", dp(600.), true, false),
+                        ("With nothing unsent", dp(600.), false, false),
+                        ("Editing one in the review", dp(600.), true, true),
+                        ("On a narrow page", dp(300.), false, false),
                     ]
-                    .map(|(label, width, joins_review)| {
+                    .map(|(label, width, joins_review, editing)| {
                         let sample = Sample {
                             width,
                             joins_review,
+                            editing,
                         };
                         (label, sample.into_any_element())
                     }),
                 )
                 .into_any_element()
         })
-        .size(700., 580.),
+        .size(700., 760.),
     ]
 }

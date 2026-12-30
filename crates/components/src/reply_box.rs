@@ -14,6 +14,7 @@ pub struct ReplyBox {
     width: Pixels,
     focused: bool,
     joins_review: bool,
+    editing: bool,
     keys: [Option<SharedString>; 2],
     on_cancel: Option<Callback<()>>,
     on_add: Option<Callback<()>>,
@@ -29,6 +30,7 @@ impl ReplyBox {
             width: Pixels::ZERO,
             focused: false,
             joins_review: false,
+            editing: false,
             keys: [None, None],
             on_cancel: None,
             on_add: None,
@@ -53,6 +55,12 @@ impl ReplyBox {
         self
     }
 
+    /// Whether the text is of a reply that's already in the person's unsent review.
+    pub fn editing(mut self, editing: bool) -> Self {
+        self.editing = editing;
+        self
+    }
+
     /// The shortcuts to show on the two buttons.
     pub fn keys(mut self, cancel: Option<SharedString>, add: Option<SharedString>) -> Self {
         self.keys = [cancel, add];
@@ -72,9 +80,11 @@ impl ReplyBox {
 
 impl RenderOnce for ReplyBox {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (note, add) = match self.joins_review {
-            true => (Some("Goes out with your review"), "Add reply"),
-            false => (None, "Reply now"),
+        let note = self.joins_review.then_some("Goes out with your review");
+        let add = match (self.editing, self.joins_review) {
+            (true, _) => "Save",
+            (false, true) => "Add reply",
+            (false, false) => "Reply now",
         };
         let button = |id, label, handler: Option<Callback<()>>, keys| {
             Button::new(id, label)

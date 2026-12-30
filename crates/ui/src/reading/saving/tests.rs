@@ -500,7 +500,9 @@ fn changing_a_saved_comment_changes_the_one_on_the_forge(cx: &mut TestAppContext
     page.comment("Which berth?");
     let (_, place) = page.there().remove(0);
     page.click("button:Edit");
-    page.finish("Which berth is this?");
+    page.press(&secondary("a"));
+    page.cx.simulate_input("Which berth is this?");
+    page.click("button:Save");
     assert_eq!(
         page.there(),
         [("Which berth is this?".into(), place.clone())]

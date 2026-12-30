@@ -79,7 +79,7 @@ fn the_review_waits_until_a_reply_is_changed(cx: &mut TestAppContext) {
     assert_eq!(page.on_github(REPLY), [Saved::InTheUnsentReview]);
     page.click("button:Go to it");
     assert_eq!(page.in_box(thread), Some((changed.clone(), None)));
-    page.click("button:Add reply");
+    page.click("button:Save");
     assert_eq!(page.in_box(thread), None);
     assert!(page.on_github(REPLY).is_empty());
     assert_eq!(page.on_github(&changed), [Saved::InTheUnsentReview]);

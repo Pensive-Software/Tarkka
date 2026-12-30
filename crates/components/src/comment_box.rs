@@ -23,6 +23,7 @@ pub struct CommentBox {
     width: Pixels,
     focused: bool,
     private: bool,
+    editing: bool,
     to_file: Option<SharedString>,
     keys: [Option<SharedString>; 2],
     on_above: Option<Callback<()>>,
@@ -44,6 +45,7 @@ impl CommentBox {
             width,
             focused: false,
             private: false,
+            editing: false,
             to_file: None,
             keys: [None, None],
             on_above: None,
@@ -61,6 +63,12 @@ impl CommentBox {
     /// Says that nobody else sees it yet, for where it's saved before it's sent.
     pub fn private(mut self, private: bool) -> Self {
         self.private = private;
+        self
+    }
+
+    /// Whether the text is of a comment that was already added.
+    pub fn editing(mut self, editing: bool) -> Self {
+        self.editing = editing;
         self
     }
 
@@ -172,17 +180,15 @@ impl RenderOnce for CommentBox {
         let colors = &theme.colors;
         let density = cx.density();
         let [cancel, add] = self.keys;
-        let (label, note) = match (&self.to_file, self.private) {
-            (Some(_), _) => ("Add to the file", None),
-            (None, true) => (
-                "Add comment",
-                Some("Only you see it until you send your review"),
-            ),
-            (None, false) => (
-                "Add comment",
-                Some("Drag over the code to pick other lines"),
-            ),
+        let label = match (&self.to_file, self.editing) {
+            (Some(_), _) => "Add to the file",
+            (None, true) => "Save",
+            (None, false) => "Add comment",
         };
+        let note = self.to_file.is_none().then_some(match self.private {
+            true => "Only you see it until you send your review",
+            false => "Drag over the code to pick other lines",
+        });
         div()
             .pt(ABOVE)
             .pb(BELOW)
