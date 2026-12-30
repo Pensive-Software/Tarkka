@@ -87,19 +87,11 @@ An installed Tarkka looks for updates on `https://updates.pensivecode.com`, and 
 
 Nothing is signed with a certificate yet, so Windows and macOS warn before they open an installer that was downloaded.
 
-## Running several agents at once
+## Settings for your machine
 
-A new Git worktree builds Tarkka from scratch, which takes several minutes and about 12 GB. `script/worktree` keeps a small pool of worktrees and hands them out again, so a new task starts with a warm build. The comment at the top of the script lists its commands.
+`.cargo/local.toml` holds Cargo settings for one machine, and Git ignores it. Only use it for how fast Tarkka builds, not what it builds, so your builds match CI.
 
-It never hands out or frees a worktree with uncommitted files. Each one is locked, so a tool that cleans up after a task can't delete it. To remove one yourself, run `git worktree unlock <path>`, then `git worktree remove <path>`.
-
-Two agent skills use the pool. `pooled-thread` starts a task in it, and `orchestrate-threads` runs a list of tickets that way. Agents don't start either one by themselves, so you can ignore both if you work differently.
-
-### Settings for your machine
-
-`.cargo/local.toml` holds Cargo settings for one machine. Git ignores it, and every worktree in the pool links to the one in your main checkout. Only use it for how fast Tarkka builds, not what it builds, so your builds match CI.
-
-Old builds pile up in `target/`. [cargo-sweep](https://github.com/holmgr/cargo-sweep) deletes the ones you haven't used for a while, such as `cargo sweep --recursive --time 7 ../Tarkka-pool`.
+Old builds pile up in `target/`. [cargo-sweep](https://github.com/holmgr/cargo-sweep) deletes the ones you haven't used for a while, such as `cargo sweep --time 7`.
 
 ## Before opening a pull request
 

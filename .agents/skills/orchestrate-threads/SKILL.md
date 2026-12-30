@@ -17,11 +17,17 @@ disable-model-invocation: true
 
 ## Planning
 
-List the files each ticket will likely touch. Tickets that share files go in one lane, as a stack in one thread, built with the `gh-stack` skill. Lanes that share nothing run in parallel, up to the pool size. The rest wait in a queue.
+List the files each ticket will likely touch. Tickets that share files go in one lane, as a stack in one thread, built with the `gh-stack` skill. Lanes that share nothing run in parallel, one to a slot. The rest wait in a queue in your notes.
 
 ## Starting threads
 
-Start every thread as `.agents/skills/pooled-thread/SKILL.md` says, on Opus 5.6 at high effort. Read that file, because you can't start the skill by name. Name the model in the launch, because a thread that isn't given one inherits yours.
+Every thread works in a slot, a worktree that keeps its build from earlier tasks. `script/worktree` hands them out, and the comment at its top lists its commands. Never start a thread in a fresh worktree, which builds Tarkka from scratch.
+
+1. Run `script/worktree claim <branch> [<base>]`, which prints the slot's path. The base is for work on top of a branch that hasn't merged.
+2. Launch the thread in that path, on Opus 5.6 at high effort. It uses the slot as it is, with no worktree of its own. Name the model, because a thread that isn't given one inherits yours. If the launch fails, release the slot.
+3. Run `script/worktree own <path> <thread id>`, so you can tell later whose slot it is.
+
+If every slot is taken, look for one that's done: its PR has merged, or its thread is archived or gone. Release it with `script/worktree release <path>`. Leave a slot you can't tell about, and one with uncommitted changes. If none is done, the task waits in your queue.
 
 Each brief has:
 
@@ -55,7 +61,7 @@ Mark a PR ready when you've read its current head, want no changes and its check
 2. Check that the branch has no commits past the head that merged. If it does, have the thread open a new PR for them.
 3. If the PR had others above it in a stack, GitHub rebases them. Have the thread run `gh stack sync`, and check that each new head still has the changes you reviewed.
 4. Check every other open PR against the new default branch with `git merge-tree`, and tell each thread that conflicts.
-5. When a lane ends, have the thread release its worktree and delete its merged local branch with `git branch -D`, then settle the thread. Leave remote branches alone.
+5. When a lane ends, release its slot, delete its merged local branch with `git branch -D`, then settle the thread. Leave remote branches alone.
 6. Start the next queued ticket in the free slot.
 
 ## Reporting
