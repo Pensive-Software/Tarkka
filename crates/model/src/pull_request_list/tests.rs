@@ -2,7 +2,7 @@ use gpui::TestAppContext;
 
 use super::*;
 use crate::{
-    PullRequestSummary,
+    PullRequestSummary, StateChange,
     fixtures::{FakeForge, as_of, pull_requests::busy},
 };
 
@@ -86,6 +86,36 @@ fn one_updated_while_the_rest_are_read_is_not_missed(cx: &mut TestAppContext) {
     read_with_first_part(&list, move |_| serving.0.serve(serving.1), cx);
     // More moved than fit in one part.
     assert_eq!(open(&list, cx), later.open);
+}
+
+#[gpui::test]
+fn one_that_changes_after_its_part_was_read_is_not_missed(cx: &mut TestAppContext) {
+    let forge = Arc::new(FakeForge::default());
+    let lists = cx.new(|_| PullRequestLists::new(Some(forge.clone())));
+    let list = lists.update(cx, |lists, cx| lists.of(&[REMOTE.into()], cx));
+    let list = list.unwrap();
+    read(&list, as_of(), cx);
+    let first = open(&list, cx).remove(0);
+    let repository = list.read_with(cx, |list, _| list.repository().unwrap().clone());
+    let opened = lists.update(cx, |lists, cx| lists.open(repository, first.clone(), cx));
+    let opened = opened.unwrap();
+
+    let mut close = Some(move |cx: &mut App| {
+        forge.change_state(&first.id, StateChange::Close).unwrap();
+        opened.update(cx, |_, cx| cx.emit(StateChanged));
+    });
+    let watching = cx.update(|cx| {
+        cx.observe(&list, move |list, cx| {
+            if list.read(cx).progress().is_some()
+                && let Some(close) = close.take()
+            {
+                close(cx);
+            }
+        })
+    });
+    read(&list, as_of(), cx);
+    drop(watching);
+    assert_eq!(open(&list, cx), busy().open[1..]);
 }
 
 #[gpui::test]

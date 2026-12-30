@@ -429,6 +429,7 @@ impl Focusable for ReadingView {
 impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_documents(cx);
+        self.follow_closing(window, cx);
         self.fold_list(window, cx);
         if let Some(was) = self.put_away.take()
             && was.is_focused(window)

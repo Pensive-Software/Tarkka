@@ -1,5 +1,5 @@
 use gpui::{TestAppContext, size};
-use model::{ForgeProblem, PullRequest, StateChange, fixtures::pull_requests};
+use model::{ForgeBackend as _, ForgeProblem, PullRequest, StateChange, fixtures::pull_requests};
 
 use crate::{
     reading::{saving::tests::Shown, tests::settle},
@@ -44,6 +44,24 @@ fn closing_asks_first(cx: &mut TestAppContext) {
     assert!(page.has("stands:Closed"));
     page.click("button:Reopen");
     assert!(page.has("stands:Open"));
+}
+
+#[gpui::test]
+fn one_closed_elsewhere_is_no_longer_asked_about(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    page.pick_action("menu-item:Close");
+    let change = |page: &mut Shown, change| {
+        page.forge.change_state(&page.pull.id, change).unwrap();
+        let reading = page.on_forge.update(page.cx, |pull, cx| pull.read(cx));
+        reading.detach();
+        settle(page.cx);
+    };
+    change(&mut page, StateChange::Close);
+    assert!(page.has("stands:Closed") && !page.has("confirm-warning"));
+    change(&mut page, StateChange::Reopen);
+    assert!(page.has("stands:Open") && !page.has("confirm-warning"));
+    page.press("r");
+    assert!(page.has("review-form"));
 }
 
 #[gpui::test]

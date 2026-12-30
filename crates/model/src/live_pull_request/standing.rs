@@ -6,7 +6,7 @@ use anyhow::{Error, Result};
 use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
 
 use super::{KnownPullRequest, LivePullRequest};
-use crate::{ForgeBackend, PullRequest, StateChange, WriteProblem};
+use crate::{ForgeBackend, ForgeProblem, PullRequest, PullRequestSummary, StateChange};
 
 /// A change the forge doesn't have yet.
 pub struct Changing {
@@ -15,7 +15,7 @@ pub struct Changing {
     pub failed: Option<Error>,
 }
 
-/// The forge took a [`StateChange`].
+/// It was closed, merged, made a draft or the like, here or elsewhere.
 pub(crate) struct StateChanged;
 
 impl EventEmitter<StateChanged> for LivePullRequest {}
@@ -68,13 +68,14 @@ impl LivePullRequest {
         let Err(error) = changing.await else {
             return Ok(());
         };
-        if error.downcast_ref() != Some(&WriteProblem::Unanswered) {
+        if error.is::<ForgeProblem>() {
             return Err(error);
         }
+        // It may have gone through, or been refused because of what someone else did.
         let read = this.update(cx, |this, cx| this.call_read(cx))?.await;
         let went_through = this.update(cx, |this, cx| {
             let Ok(full) = read else { return false };
-            let went_through = is_made(change, &full);
+            let went_through = is_made(change, &full.pull);
             this.take(full, cx);
             went_through
         })?;
@@ -86,27 +87,31 @@ impl LivePullRequest {
 
     /// Shows it at once, and reads what else that changed, such as which checks have to pass.
     fn changed_state(&mut self, change: StateChange, cx: &mut Context<Self>) {
-        match &mut self.known {
-            KnownPullRequest::Read(full) if !is_made(change, full) => {
-                Rc::make_mut(full).change(change)
+        if !is_made(change, self.known.pull()) {
+            match &mut self.known {
+                KnownPullRequest::Read(full) => Rc::make_mut(full).change(change),
+                KnownPullRequest::Listed(pull) => pull.change(change),
             }
-            KnownPullRequest::Read(_) => {}
-            KnownPullRequest::Listed(pull) => pull.change(change),
+            cx.emit(StateChanged);
         }
-        cx.emit(StateChanged);
         self.read(cx).detach();
     }
 
-    /// Call it with everything that's read. A change that failed is no longer worth telling of once
-    /// it was made some other way.
-    pub(super) fn find_change(&mut self, full: &PullRequest) {
+    /// Call it with everything that's read, before that's known. A change that failed is no longer
+    /// worth telling of once it was made some other way.
+    pub(super) fn find_change(&mut self, full: &PullRequest, cx: &mut Context<Self>) {
         self.changing
-            .take_if(|changing| changing.failed.is_some() && is_made(changing.change, full));
+            .take_if(|changing| changing.failed.is_some() && is_made(changing.change, &full.pull));
+        let known = self.known.pull();
+        if (known.state, known.draft) != (full.pull.state, full.pull.draft) {
+            cx.emit(StateChanged);
+        }
     }
 }
 
-fn is_made(change: StateChange, full: &PullRequest) -> bool {
-    !StateChange::open_to(&full.pull).contains(&change)
+/// Also when it no longer applies, such as closing one that merged.
+fn is_made(change: StateChange, pull: &PullRequestSummary) -> bool {
+    !StateChange::open_to(pull).contains(&change)
 }
 
 #[cfg(test)]

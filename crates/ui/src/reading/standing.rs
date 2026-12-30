@@ -202,6 +202,16 @@ impl ReadingView {
         self.closing.key().is_some()
     }
 
+    /// Stops asking once it merged or was closed elsewhere.
+    pub(super) fn follow_closing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pull_request = self.pull_request.as_ref();
+        let full = pull_request.and_then(|it| it.overview.known.full());
+        let may_close = full.is_some_and(|full| full.can.contains(&StateChange::Close));
+        if self.asks_to_close() && !may_close {
+            PopoverHost::<Closing>::close_popover(self, window, cx);
+        }
+    }
+
     pub(super) fn close_it(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         PopoverHost::<Closing>::close_popover(self, window, cx);
         self.change_state_now(StateChange::Close, cx);

@@ -93,13 +93,13 @@ impl PullRequestLists {
         Some(open)
     }
 
-    /// Has the rest of the repository catch up with what the person did to one: its list, and the
-    /// ones that may have it in their stack.
+    /// Has the rest of the repository catch up with a change to one: its list, and the ones that may
+    /// have it in their stack.
     fn follow_change(&self, changed: &Entity<LivePullRequest>, cx: &mut Context<Self>) {
         let repository = changed.read(cx).repository().clone();
         for list in self.lists.values() {
             if list.read(cx).repository() == Some(&repository) {
-                list.update(cx, |list, cx| list.start_round(clock::now(), cx));
+                list.update(cx, |list, cx| list.start_over(clock::now(), cx));
             }
         }
         for other in self.opened.iter().filter(|other| *other != changed) {
@@ -307,6 +307,14 @@ impl PullRequestList {
         if self.unread.take().is_some() {
             cx.notify();
         }
+        self.start_round(now, cx);
+    }
+
+    /// Reads all of it again, since something in it just changed. What this round has so far can be
+    /// from before that.
+    fn start_over(&mut self, now: SystemTime, cx: &mut Context<Self>) {
+        self.reading = None;
+        self.round = None;
         self.start_round(now, cx);
     }
 

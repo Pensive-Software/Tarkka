@@ -298,8 +298,8 @@ pub(super) fn refusal(
 }
 
 /// Says why GitHub didn't do what the person asked of a thread, such as "Can't reach GitHub, so this
-/// isn't resolved". `done` is the "resolved" in that. With `may_be_done` it says "may not be" in
-/// place of "isn't".
+/// isn't resolved". `done` is the "resolved" in that. With `may_be_done` it says "might not have been"
+/// in place of "isn't".
 pub(super) fn why_not_done(
     error: &Error,
     done: &str,
@@ -319,7 +319,11 @@ pub(super) fn why_not(
     may_be_done: bool,
     repository: &ForgeRepository,
 ) -> SharedString {
-    let is_it = if may_be_done { "may not be" } else { "isn't" };
+    let is_it = if may_be_done {
+        "might not have been"
+    } else {
+        "isn't"
+    };
     match refusal(error, repository) {
         Some((why, None)) => format!("{why}, so this {is_it} {done}"),
         Some((why, Some(advice))) => format!("{why}, so this {is_it} {done}. {advice}"),
@@ -352,7 +356,7 @@ impl Failed {
             false => "saved",
         };
         let is_it = match failed.unsure {
-            true => "may not be",
+            true => "might not have been",
             false => "isn't",
         };
         let isn_t = |why: &str| format!("{why}, so this {is_it} {done}");

@@ -98,7 +98,7 @@ fn a_thread_that_couldnt_be_resolved_says_why_and_stays_open(cx: &mut TestAppCon
 
     page.forge.fail_writes(Some(WriteProblem::Unanswered));
     page.click("button:Reopen");
-    let why = "GitHub didn't answer, so this may not be reopened";
+    let why = "GitHub didn't answer, so this might not have been reopened";
     assert_eq!(page.problem(id).as_deref(), Some(why));
     // GitHub did reopen the thread, so reading the pull request again clears the message.
     page.on_forge

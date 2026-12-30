@@ -283,7 +283,7 @@ pub(in crate::reading) fn on_line(line: usize) -> ReviewPlace {
 }
 
 const OFFLINE: &str = "Can't reach GitHub, so this isn't saved";
-const UNSURE: &str = "GitHub didn't answer, so this may not be saved";
+const UNSURE: &str = "GitHub didn't answer, so this might not have been saved";
 
 #[gpui::test]
 fn a_comment_goes_in_the_review_and_comes_back_with_the_page(cx: &mut TestAppContext) {
@@ -346,7 +346,7 @@ fn one_the_forge_took_without_an_answer_isn_t_saved_twice(cx: &mut TestAppContex
     page.forge.fail_writes(None);
     page.forge.fail(Some(ForgeProblem::Offline));
     page.click("button:Try again");
-    let why = "Can't reach GitHub, so this may not be saved";
+    let why = "Can't reach GitHub, so this might not have been saved";
     assert_eq!(page.here(), [("Which berth?".into(), Some(why.into()))]);
     page.forge.fail(None);
     page.click("button:Try again");
