@@ -15,6 +15,7 @@ use gpui::{App, Context, Task};
 pub(crate) use self::standing::StateChanged;
 use self::{
     deleting::Deletion,
+    looking::Looking,
     pending::{Step, There},
     resolving::Resolving,
 };
@@ -31,6 +32,7 @@ use crate::{
 };
 
 mod deleting;
+mod looking;
 mod pending;
 mod replying;
 mod resolving;
@@ -84,6 +86,7 @@ pub struct LivePullRequest {
     replies: Vec<DraftReply>,
     deletions: Vec<Deletion>,
     changing: Option<Changing>,
+    looking: Looking,
     /// When [`Self::catch_up`] last read the pull request.
     caught_up_at: Option<SystemTime>,
 }
@@ -113,6 +116,7 @@ impl LivePullRequest {
             replies: Vec::new(),
             deletions: Vec::new(),
             changing: None,
+            looking: Looking::default(),
             caught_up_at: None,
         }
     }
@@ -216,10 +220,9 @@ impl LivePullRequest {
         self.caught_up_at = None;
     }
 
-    /// GitHub just refused a comment because the pull request has newer commits. This reads the pull
-    /// request, so that the person can be told. Unlike [`Self::read`], it doesn't try to save the
-    /// comments that failed, since GitHub would refuse them again.
-    fn read_newer_commits(&mut self, cx: &mut Context<Self>) {
+    /// Unlike [`Self::read`], this doesn't try to save the comments that failed. GitHub would refuse
+    /// them again when it just did because the pull request has newer commits.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         self.queue.push(
             async move |this, cx| {
                 let Ok(reading) = this.update(cx, |this, cx| this.call_read(cx)) else {
@@ -458,7 +461,7 @@ impl LivePullRequest {
             again,
         });
         if refused_commit.is_some_and(|commit| commit == self.head()) {
-            self.read_newer_commits(cx);
+            self.refresh(cx);
         }
         cx.notify();
     }
@@ -539,6 +542,7 @@ impl LivePullRequest {
         if self.known.full().is_none_or(|known| **known != full) {
             self.known = KnownPullRequest::Read(full.into());
         }
+        self.keep_looking(cx);
         cx.notify();
     }
 

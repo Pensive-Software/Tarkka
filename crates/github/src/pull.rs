@@ -13,6 +13,7 @@ use serde::{Deserialize, de::IgnoredAny};
 use crate::{
     api::Api,
     checks::{self, RollupAnswer},
+    mergeable,
     pages::NodesAnswer,
 };
 
@@ -155,16 +156,18 @@ fn stack_of(stacked: &str) -> String {
     )
 }
 
-/// What to read of everything in its stack, for a [`StackAnswer`] of [`BriefAnswer`].
+/// What to read of everything in its stack, for a [`StackAnswer`] of [`mergeable::InStackAnswer`].
 pub(crate) fn whole_stack() -> String {
-    format!("wholeStack: {}", stack_of(&brief_fields()))
+    let stacked = format!("{} {}", brief_fields(), mergeable::STATE);
+    format!("wholeStack: {}", stack_of(&stacked))
 }
 
-/// What to read of a pull request, for a [`PullRequestSummaryAnswer`].
-pub(crate) fn fields() -> String {
+/// What to read of a pull request, for a [`PullRequestSummaryAnswer`]. `required_by` is its number, to
+/// know which checks it needs.
+pub(crate) fn fields(required_by: Option<usize>) -> String {
     let brief = brief_fields();
     let stack = stack_of("number state");
-    let checks = checks::fields();
+    let checks = checks::fields(required_by);
     let reviews = format!("nodes {{ {AUTHOR} state submittedAt }}");
     format!(
         "{brief}
@@ -182,9 +185,13 @@ pub(crate) fn fields() -> String {
 }
 
 impl PullRequestSummaryAnswer {
-    /// The pull request, and the checks it counts.
-    pub(crate) fn read(self, api: &Api) -> Result<(PullRequestSummary, Vec<Check>)> {
-        let checks = checks::read(api, self.status_check_rollup)?;
+    /// The pull request, and the checks it counts. `required_by` is what its [`fields`] had.
+    pub(crate) fn read(
+        self,
+        api: &Api,
+        required_by: Option<usize>,
+    ) -> Result<(PullRequestSummary, Vec<Check>)> {
+        let checks = checks::read(api, self.status_check_rollup, required_by)?;
         let newest = self.commits.into_iter().next();
         let brief = self.brief.read();
         let pull = PullRequestSummary {

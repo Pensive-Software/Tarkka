@@ -2,9 +2,10 @@ use std::{path::Path, sync::Mutex, time::SystemTime};
 
 use jiff::Timestamp;
 use model::{
-    ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine, ForgeId,
-    ForgeProblem, Label, PullRequestState, PullRequestSummary, Remark, Review, ReviewComment,
-    ReviewPlace, ReviewThread, StateChange, ThreadOnForge, TokenSource, Verdict, WriteProblem,
+    Block, ChangedPaths, Check, CheckState, Checks, CommentOnForge, CommitOnForge, DiffLine,
+    ForgeId, ForgeProblem, Label, Mergeable, PullRequestState, PullRequestSummary, Remark, Review,
+    ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, TokenSource, Verdict,
+    WriteProblem,
     fixtures::contract::forge::{Served, fails_with},
 };
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ use crate::{
 };
 
 mod discussed;
+mod merging;
 
 /// A time on the `day`th of March.
 fn day(day: u32) -> String {
@@ -73,6 +75,7 @@ fn quiet(number: usize) -> (Value, PullRequestSummary) {
         "labels": { "nodes": [] },
         "updatedAt": updated,
         "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
         "viewerLatestReviewRequest": null,
         "latestReviews": { "nodes": [] },
         "latestOpinionatedReviews": { "nodes": [] },
@@ -141,6 +144,7 @@ fn busy() -> (Value, PullRequestSummary) {
     };
     let status = json!({
         "__typename": "StatusContext", "context": "harbor", "state": "PENDING", "targetUrl": null,
+        "isRequired": true,
     });
     let contexts = [build(6, "FAILURE"), build(7, "SUCCESS"), status];
     let stacked = |position, number, state| json!({ "position": position, "pullRequest": { "number": number, "state": state } });
@@ -151,6 +155,7 @@ fn busy() -> (Value, PullRequestSummary) {
             "isDraft": false,
             "labels": { "nodes": [{ "name": "Quick win", "color": "1c8c54" }] },
             "mergeable": "CONFLICTING",
+            "mergeStateStatus": "BLOCKED",
             "viewerLatestReviewRequest": { "id": "request" },
             "latestReviews": { "nodes": [review("amal", "COMMENTED", 9)] },
             "latestOpinionatedReviews": { "nodes": [
@@ -305,6 +310,9 @@ fn discussed() -> (Value, PullRequest) {
         answer,
         json!({
             "wholeStack": whole_stack().0,
+            "reviewDecision": "CHANGES_REQUESTED",
+            "mergedAt": null,
+            "mergedBy": null,
             "viewerCanUpdate": true,
             "viewerCanClose": true,
             "viewerCanReopen": false,
@@ -358,6 +366,7 @@ fn discussed() -> (Value, PullRequest) {
                 started: Some(at(&day(4))),
                 ended: Some(at(&day(5))),
                 log: Some("https://github.com/ferry/ferry/job/1".into()),
+                required: false,
             },
             Check {
                 name: "harbor".into(),
@@ -365,6 +374,7 @@ fn discussed() -> (Value, PullRequest) {
                 started: None,
                 ended: None,
                 log: None,
+                required: true,
             },
         ],
         commits: [("cafe", "vera"), ("bead", "Tide")]
@@ -388,8 +398,29 @@ fn discussed() -> (Value, PullRequest) {
         ],
         stack: whole_stack().1,
         can: vec![StateChange::ConvertToDraft, StateChange::Close],
+        mergeable: Some(Mergeable::Blocked(Block::Checks(1))),
+        merged: None,
     };
     (answer, full)
+}
+
+/// What only a read of one pull request asks for, when it has nothing there.
+fn nothing_said() -> Value {
+    json!({
+        "wholeStack": null,
+        "reviewDecision": null,
+        "mergedAt": null,
+        "mergedBy": null,
+        "viewerCanUpdate": true,
+        "viewerCanClose": false,
+        "viewerCanReopen": false,
+        "body": "",
+        "newest": { "nodes": [] },
+        "reviewRequests": page(&[]),
+        "reviewThreads": page(&[]),
+        "comments": page(&[]),
+        "reviews": page(&[]),
+    })
 }
 
 fn more_threads() -> Value {
@@ -433,21 +464,12 @@ fn github() -> GitHub {
             let pulls = with(pulls, json!({ "totalCount": 3 }));
             (json!({ "pullRequests": pulls }), json!([]))
         } else if variables["number"] == 12 {
-            (json!({ "pullRequest": discussed.pull() }), json!([]))
+            (
+                json!({ "viewerPermission": "WRITE", "pullRequest": discussed.pull() }),
+                json!([]),
+            )
         } else if variables["number"] == 5 {
-            let nothing_said = json!({
-                "wholeStack": null,
-                "viewerCanUpdate": true,
-                "viewerCanClose": false,
-                "viewerCanReopen": false,
-                "body": "",
-                "newest": { "nodes": [] },
-                "reviewRequests": page(&[]),
-                "reviewThreads": page(&[]),
-                "comments": page(&[]),
-                "reviews": page(&[]),
-            });
-            let pull = with(merged().0, nothing_said);
+            let pull = with(merged().0, nothing_said());
             (json!({ "pullRequest": pull }), json!([]))
         } else {
             let error = json!({ "type": "NOT_FOUND", "message": "No such pull request" });
@@ -534,6 +556,7 @@ fn lists_the_token_cant_see_read_as_empty() {
     let mut expected = discussed().1;
     expected.threads.clear();
     expected.waiting_on.clear();
+    expected.mergeable = None;
     expected.remarks.retain(|remark| remark.id.0 == "covered");
     assert_eq!(read.unwrap(), expected);
 }

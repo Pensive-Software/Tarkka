@@ -12,6 +12,7 @@ mod cli;
 mod find;
 mod full;
 mod list;
+mod mergeable;
 mod pages;
 mod pictures;
 mod programs;

@@ -34,6 +34,15 @@ pub(crate) fn age_or_now(now: SystemTime, time: SystemTime) -> SharedString {
     }
 }
 
+/// The same in a sentence: `2h ago`, or `just now` for less than a minute.
+pub(crate) fn ago(now: SystemTime, time: SystemTime) -> String {
+    let gone = now.duration_since(time).unwrap_or_default();
+    match gone < Duration::from_secs(60) {
+        true => "just now".into(),
+        false => format!("{} ago", age(now, time)),
+    }
+}
+
 /// How long something lasted, in its two largest units: `42s`, `4m 12s`, `1h 3m`.
 pub(crate) fn took(lasted: Duration) -> String {
     let seconds = lasted.as_secs();

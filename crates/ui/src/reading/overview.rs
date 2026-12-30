@@ -20,7 +20,7 @@ use super::{
     measure::Measured,
     step_bar,
 };
-use crate::{age::age, is_narrow, view_callback_with, written::Written};
+use crate::{age::ago, is_narrow, view_callback_with, written::Written};
 
 /// How wide its text gets, as a comment does.
 const WIDEST: Dp = dp(760.);
@@ -208,12 +208,8 @@ impl ReadingView {
     }
 
     fn updated(&self, pull: &PullRequestSummary, cx: &Context<Self>) -> SharedString {
-        let age = age(self.projects.read(cx).now(), pull.updated);
-        match age.is_empty() {
-            // The forge's clock can be ahead of this one.
-            true => "updated just now".into(),
-            false => format!("updated {age} ago").into(),
-        }
+        let ago = ago(self.projects.read(cx).now(), pull.updated);
+        format!("updated {ago}").into()
     }
 
     fn turn_section(&mut self, section: usize, cx: &mut Context<Self>) {

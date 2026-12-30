@@ -17,10 +17,10 @@ use super::{
     pull_requests::{ME, busy, discussed, merged, unsaid},
 };
 use crate::{
-    CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository, ForgeSignIn,
-    NewComment, NewReview, NextPart, PullRequest, PullRequestPart, PullRequestState,
-    PullRequestSummary, PullRequests, Remark, ReviewComment, ReviewPlace, ReviewThread,
-    StateChange, ThreadOnForge, Verdict, WriteProblem,
+    Block, CommentOnForge, DiffLine, ForgeBackend, ForgeId, ForgeProblem, ForgeRepository,
+    ForgeSignIn, Mergeable, NewComment, NewReview, NextPart, PullRequest, PullRequestPart,
+    PullRequestState, PullRequestSummary, PullRequests, Remark, ReviewComment, ReviewPlace,
+    ReviewThread, StateChange, ThreadOnForge, UnderBlock, Verdict, WriteProblem, merging_before,
 };
 
 /// The only host it knows. Every repository there has the same pull requests.
@@ -303,6 +303,16 @@ impl Said {
     }
 }
 
+/// `full`, which can't merge while one under it can't.
+fn with_those_under(mut full: PullRequest) -> PullRequest {
+    let blocked = merging_before(&full.stack, full.pull.number)
+        .find_map(|under| Some(Block::Under(under.number, UnderBlock::of(under)?)));
+    if let (Some(mergeable), Some(block)) = (&mut full.mergeable, blocked) {
+        *mergeable = Mergeable::Blocked(block);
+    }
+    full
+}
+
 /// A picture of the sun over the sea, as an image file. `name` decides the colors and where the sun is,
 /// so people can be told apart. The file is a PPM, which is only a short header and then the pixels.
 fn invented_picture(name: &str) -> Vec<u8> {
@@ -403,7 +413,7 @@ impl ForgeBackend for FakeForge {
                 };
             }
             said.full.stack = pulls.stack_of(number);
-            return Ok(said.full.clone());
+            return Ok(with_those_under(said.full.clone()));
         }
         let discussed = discussed();
         let full = match *pull == discussed.pull {
@@ -414,7 +424,7 @@ impl ForgeBackend for FakeForge {
             },
         };
         all.push(Said::new(full.clone()));
-        Ok(full)
+        Ok(with_those_under(full))
     }
 
     /// Everyone has a picture except the bot, so mocks also show an avatar without a picture.

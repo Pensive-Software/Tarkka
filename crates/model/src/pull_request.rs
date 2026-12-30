@@ -10,7 +10,7 @@ use std::{
 
 use gpui::SharedString;
 
-use crate::{Remark, ReviewThread};
+use crate::{Mergeable, MergedBy, Remark, ReviewThread};
 
 /// What a forge calls one of its things, such as a comment. Only its backend can read it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -171,6 +171,8 @@ pub struct Check {
     pub ended: Option<SystemTime>,
     /// The address of its log, or of whatever page it gives instead.
     pub log: Option<String>,
+    /// Whether it has to pass before the pull request can merge.
+    pub required: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +224,11 @@ impl PullRequestSummary {
         (self.reviews.first()).is_some_and(|newest| self.pushed > newest.at)
     }
 
+    /// Whether it's open and no draft.
+    pub fn is_up_for_review(&self) -> bool {
+        self.state == PullRequestState::Open && !self.draft
+    }
+
     pub(crate) fn change(&mut self, change: StateChange) {
         match change {
             StateChange::MarkReady => self.draft = false,
@@ -258,6 +265,10 @@ pub struct PullRequest {
     pub stack: Vec<PullRequestSummary>,
     /// What the person may do to it as it is now.
     pub can: Vec<StateChange>,
+    /// `None` when it isn't up for review, or the person may not merge it.
+    pub mergeable: Option<Mergeable>,
+    /// `None` until it merges.
+    pub merged: Option<MergedBy>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,6 +296,7 @@ impl PullRequest {
             pull.change(change);
         }
         self.can = StateChange::open_to(&self.pull).to_vec();
+        self.mergeable = self.pull.is_up_for_review().then_some(Mergeable::Unknown);
     }
 
     /// The commits that were pushed after `commit`, or `None` when that's still the newest.

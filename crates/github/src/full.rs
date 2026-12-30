@@ -1,20 +1,22 @@
 //! One pull request with everything said about it.
 
+use std::collections::HashMap;
+
 use anyhow::{Context as _, Result};
 use jiff::Timestamp;
 use model::{
-    CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, PullRequest, Remark,
-    ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, Verdict,
+    CommentOnForge, CommitOnForge, DiffLine, ForgeId, ForgeRepository, MergedBy, PullRequest,
+    Remark, ReviewComment, ReviewPlace, ReviewThread, StateChange, ThreadOnForge, Verdict,
 };
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     api::{Api, MissingScope},
+    mergeable::{self, InStackAnswer, MergeStateAnswer, Own, ReviewDecisionAnswer, STATE},
     pages::{NodesAnswer, PageAnswer, Paged},
     pull::{
-        self, AUTHOR, ActorAnswer, BriefAnswer, PullRequestSummaryAnswer, ReviewStateAnswer,
-        StackAnswer, login,
+        self, AUTHOR, ActorAnswer, PullRequestSummaryAnswer, ReviewStateAnswer, StackAnswer, login,
     },
 };
 
@@ -30,6 +32,7 @@ const NEWEST_COMMITS: &str =
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FullAnswer {
+    viewer_permission: Option<String>,
     pull_request: Option<PullRequestAnswer>,
 }
 
@@ -38,7 +41,11 @@ struct FullAnswer {
 struct PullRequestAnswer {
     #[serde(flatten)]
     pull: PullRequestSummaryAnswer,
-    whole_stack: Option<StackAnswer<BriefAnswer>>,
+    whole_stack: Option<StackAnswer<InStackAnswer>>,
+    merge_state_status: MergeStateAnswer,
+    review_decision: Option<ReviewDecisionAnswer>,
+    merged_at: Option<Timestamp>,
+    merged_by: Option<ActorAnswer>,
     viewer_can_update: bool,
     viewer_can_close: bool,
     viewer_can_reopen: bool,
@@ -207,13 +214,16 @@ fn read_with(
         "query Full($owner: String!, $name: String!, $number: Int!) {{
             viewer {{ login avatarUrl(size: 80) }}
             repository(owner: $owner, name: $name) {{
+                viewerPermission
                 pullRequest(number: $number) {{
-                    {} {} viewerCanUpdate viewerCanClose viewerCanReopen
+                    {} {} {STATE} reviewDecision
+                    mergedAt mergedBy {{ __typename login avatarUrl(size: 80) }}
+                    viewerCanUpdate viewerCanClose viewerCanReopen
                     body {NEWEST_COMMITS} {} {} {} {}
                 }}
             }}
         }}",
-        pull::fields(),
+        pull::fields(Some(number)),
         pull::whole_stack(),
         requests.first(),
         threads.first(),
@@ -222,10 +232,30 @@ fn read_with(
     );
     let variables = json!({ "number": number });
     let about = api.ask_about::<FullAnswer>(repository, &query, variables)?;
+    let may_merge = matches!(
+        about.repository.viewer_permission.as_deref(),
+        Some("ADMIN" | "MAINTAIN" | "WRITE")
+    );
     let full = about.repository.pull_request;
     let full = full.with_context(|| format!("there's no pull request #{number}"))?;
 
-    let (pull, checks) = full.pull.read(api)?;
+    let (pull, checks) = full.pull.read(api, Some(number))?;
+    let stack = full.whole_stack.into_iter().flat_map(StackAnswer::in_order);
+    let (stack, states): (Vec<_>, HashMap<_, _>) = stack
+        .map(|stacked| {
+            let pull = stacked.brief.read();
+            let state = (pull.number, stacked.merge_state_status);
+            (pull, state)
+        })
+        .unzip();
+    let own = Own {
+        state: full.merge_state_status,
+        decision: full.review_decision,
+        checks: &checks,
+    };
+    let mergeable = (may_merge && pull.is_up_for_review())
+        .then(|| mergeable::mergeable(api, repository, &pull, &own, &stack, &states))
+        .transpose()?;
     let id = &pull.id.0;
     let waiting = requests.all(api, id, full.review_requests)?.into_iter();
     let waiting = waiting.filter_map(|request| request.requested_reviewer);
@@ -258,9 +288,12 @@ fn read_with(
             .map(|thread| thread.read(api))
             .collect::<Result<_>>()?,
         remarks,
-        stack: (full.whole_stack.into_iter().flat_map(StackAnswer::in_order))
-            .map(BriefAnswer::read)
-            .collect(),
+        stack,
+        mergeable,
+        merged: full.merged_at.map(|at| MergedBy {
+            name: login(full.merged_by).into(),
+            at: at.into(),
+        }),
         can: (StateChange::open_to(&pull).iter().copied())
             .filter(|change| match change {
                 StateChange::MarkReady | StateChange::ConvertToDraft => full.viewer_can_update,

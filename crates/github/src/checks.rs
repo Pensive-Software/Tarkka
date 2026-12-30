@@ -28,6 +28,8 @@ enum ContextAnswer {
         context: String,
         state: StatusStateAnswer,
         target_url: Option<String>,
+        #[serde(default)]
+        is_required: bool,
     },
 }
 
@@ -40,6 +42,8 @@ struct CheckRunAnswer {
     started_at: Option<Timestamp>,
     completed_at: Option<Timestamp>,
     details_url: Option<String>,
+    #[serde(default)]
+    is_required: bool,
     check_suite: CheckSuiteAnswer,
 }
 
@@ -93,26 +97,33 @@ enum StatusStateAnswer {
     Failure,
 }
 
-fn contexts() -> Paged {
+/// Asks whether the pull request numbered `required_by` needs each to pass, which takes GitHub longer.
+fn contexts(required_by: Option<usize>) -> Paged {
+    let required = required_by.map(|number| format!("isRequired(pullRequestNumber: {number})"));
+    let required = required.unwrap_or_default();
     let run = "name conclusion startedAt completedAt detailsUrl checkSuite { id createdAt \
                app { slug } workflowRun { runNumber event workflow { id } } }";
     Paged {
         on: "StatusCheckRollup",
         field: "contexts",
         item: format!(
-            "__typename ... on CheckRun {{ {run} }} \
-             ... on StatusContext {{ context state targetUrl }}"
+            "__typename ... on CheckRun {{ {run} {required} }} \
+             ... on StatusContext {{ context state targetUrl {required} }}"
         ),
     }
 }
 
 /// What to read of a pull request's `statusCheckRollup`, for a [`RollupAnswer`].
-pub(crate) fn fields() -> String {
-    format!("id {}", contexts().first())
+pub(crate) fn fields(required_by: Option<usize>) -> String {
+    format!("id {}", contexts(required_by).first())
 }
 
 /// Each check, in GitHub's order. A commit nothing checks has no `rollup`.
-pub(crate) fn read(api: &Api, rollup: Option<RollupAnswer>) -> Result<Vec<Check>> {
+pub(crate) fn read(
+    api: &Api,
+    rollup: Option<RollupAnswer>,
+    required_by: Option<usize>,
+) -> Result<Vec<Check>> {
     let Some(RollupAnswer {
         id,
         contexts: first,
@@ -120,7 +131,7 @@ pub(crate) fn read(api: &Api, rollup: Option<RollupAnswer>) -> Result<Vec<Check>
     else {
         return Ok(Vec::new());
     };
-    let all: Vec<ContextAnswer> = contexts().all(api, &id, first)?;
+    let all: Vec<ContextAnswer> = contexts(required_by).all(api, &id, first)?;
     let runs = || {
         all.iter().filter_map(|context| match context {
             ContextAnswer::CheckRun(run) => Some(run),
@@ -186,12 +197,14 @@ impl ContextAnswer {
                     started: time(run.started_at),
                     ended: time(run.completed_at),
                     log: run.details_url.clone(),
+                    required: run.is_required,
                 }
             }
             Self::StatusContext {
                 context,
                 state,
                 target_url,
+                is_required,
             } => Check {
                 name: context.clone().into(),
                 state: match state {
@@ -202,6 +215,7 @@ impl ContextAnswer {
                 started: None,
                 ended: None,
                 log: target_url.clone(),
+                required: *is_required,
             },
         }
     }

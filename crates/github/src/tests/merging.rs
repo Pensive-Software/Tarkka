@@ -1,0 +1,153 @@
+//! What GitHub says of a pull request and those under it, and what that comes to.
+
+use model::{MergedBy, UnderBlock};
+
+use super::*;
+
+/// Number 3 and what's under it on an invented GitHub, for someone who may write.
+struct Asked {
+    pull: Value,
+    /// From the one that merges first, without number 3.
+    under: Vec<Value>,
+    /// How many commits each one is behind the one below it.
+    behind: usize,
+    permission: &'static str,
+}
+
+fn up(number: usize, state: &str) -> Value {
+    let up = json!({
+        "isDraft": false, "mergeStateStatus": state, "headRefName": format!("bell-{number}"),
+    });
+    with(quiet(number).0, up)
+}
+
+impl Asked {
+    fn new(state: &str) -> Self {
+        Self {
+            pull: with(up(3, state), nothing_said()),
+            under: Vec::new(),
+            behind: 0,
+            permission: "WRITE",
+        }
+    }
+
+    fn with(mut self, changes: Value) -> Self {
+        self.pull = with(self.pull, changes);
+        self
+    }
+
+    fn on(mut self, under: &[Value]) -> Self {
+        self.under = under.to_vec();
+        self
+    }
+
+    fn read(self) -> PullRequest {
+        let stack = self.under.into_iter().chain([up(3, "CLEAN")]).enumerate();
+        let entries: Vec<_> = stack
+            .map(|(at, pull)| json!({ "position": at + 1, "pullRequest": pull }))
+            .collect();
+        let entries = json!({ "entries": { "nodes": entries } });
+        let pull = with(self.pull, json!({ "wholeStack": entries }));
+        let api = api(move |request| {
+            let Request::Query(body) = request else {
+                panic!("it knows who is signed in");
+            };
+            let body: Value = serde_json::from_str(&body)?;
+            let query = body["query"].as_str().unwrap();
+            let repository = if query.starts_with("query Steps") {
+                let variables = &body["variables"];
+                assert_eq!(variables["below0"], "refs/heads/bell-1");
+                assert_eq!(variables["above1"], "bell-3");
+                json!({
+                    "pair0": { "compare": { "behindBy": 0 } },
+                    "pair1": { "compare": { "behindBy": self.behind } },
+                })
+            } else {
+                assert!(query.contains("isRequired(pullRequestNumber: 3)"));
+                json!({ "viewerPermission": self.permission, "pullRequest": pull })
+            };
+            let data = json!({ "viewer": { "login": "vera" }, "repository": repository });
+            Ok(ok(json!({ "data": data })))
+        });
+        let github = github_with(api);
+        let repository = github.find(&["github.com/ferry/ferry".into()]);
+        let repository = repository.unwrap().unwrap();
+        github.pull_request(&repository, 3).unwrap()
+    }
+
+    fn mergeable(self) -> Option<Mergeable> {
+        self.read().mergeable
+    }
+}
+
+#[test]
+fn a_check_that_doesn_t_have_to_pass_blocks_nothing() {
+    for state in ["CLEAN", "UNSTABLE", "HAS_HOOKS"] {
+        assert_eq!(Asked::new(state).mergeable(), Some(Mergeable::Ready));
+    }
+    assert_eq!(Asked::new("UNKNOWN").mergeable(), Some(Mergeable::Unknown));
+}
+
+#[test]
+fn what_blocks_it_is_told_from_the_rest_of_the_answer() {
+    let decided = |decision| Asked::new("BLOCKED").with(json!({ "reviewDecision": decision }));
+    let blocked = [
+        (Asked::new("DIRTY"), Block::Conflicts),
+        (Asked::new("BEHIND"), Block::Behind),
+        (decided("CHANGES_REQUESTED"), Block::ChangesRequested),
+        (decided("REVIEW_REQUIRED"), Block::NeedsApproval),
+        (decided("APPROVED"), Block::Rule),
+    ];
+    for (asked, block) in blocked {
+        assert_eq!(asked.mergeable(), Some(Mergeable::Blocked(block)));
+    }
+}
+
+#[test]
+fn one_under_it_that_can_t_merge_blocks_it() {
+    let closed = with(up(2, "CLEAN"), json!({ "state": "CLOSED" }));
+    let draft = with(up(2, "CLEAN"), json!({ "isDraft": true }));
+    for (under, block) in [
+        (closed, UnderBlock::Closed),
+        (draft, UnderBlock::Draft),
+        (up(2, "DIRTY"), UnderBlock::Conflicts),
+        (up(2, "BLOCKED"), UnderBlock::Other),
+    ] {
+        let asked = Asked::new("DIRTY").on(&[up(1, "CLEAN"), under]);
+        let block = Block::Under(2, block);
+        assert_eq!(asked.mergeable(), Some(Mergeable::Blocked(block)));
+    }
+}
+
+#[test]
+fn a_stack_has_to_be_in_step_and_known() {
+    let on = |state| Asked::new("CLEAN").on(&[up(1, state), up(2, "CLEAN")]);
+    assert_eq!(on("CLEAN").mergeable(), Some(Mergeable::Ready));
+    assert_eq!(on("UNKNOWN").mergeable(), Some(Mergeable::Unknown));
+    let behind = Asked {
+        behind: 2,
+        ..on("CLEAN")
+    };
+    let out_of_step = Mergeable::Blocked(Block::OutOfStep);
+    assert_eq!(behind.mergeable(), Some(out_of_step));
+}
+
+#[test]
+fn someone_who_can_only_read_isn_t_told_about_merging() {
+    let reader = Asked {
+        permission: "READ",
+        ..Asked::new("CLEAN")
+    };
+    assert_eq!(reader.mergeable(), None);
+}
+
+#[test]
+fn a_merged_one_says_who_merged_it() {
+    let merged = json!({ "state": "MERGED", "mergedAt": day(8), "mergedBy": person("noor") });
+    let full = Asked::new("UNKNOWN").with(merged).read();
+    let by = MergedBy {
+        name: "noor".into(),
+        at: at(&day(8)),
+    };
+    assert_eq!((full.merged, full.mergeable), (Some(by), None));
+}

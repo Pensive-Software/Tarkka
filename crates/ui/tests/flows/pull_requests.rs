@@ -418,7 +418,7 @@ fn closing_one_takes_it_off_the_list_and_tells_the_rest_of_its_stack(cx: &mut Te
     window.click("more-actions");
     window.click("menu-item:Close");
     window.press(Key::Confirm);
-    assert!(window.shows("stands:Open"), "Enter alone closed it");
+    assert!(!window.shows("stands:Closed"), "Enter alone closed it");
     window.press(Key::ConfirmSecondary);
     assert!(window.shows("stands:Closed"));
     window.type_text("]");

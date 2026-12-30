@@ -27,7 +27,7 @@ fn left(contexts: &[Value]) -> Vec<(String, CheckState)> {
     let page = json!({ "pageInfo": { "hasNextPage": false }, "nodes": contexts });
     let rollup = json!({ "id": "rollup", "contexts": page });
     let api = api(|_| panic!("it has every check"));
-    let checks = read(&api, serde_json::from_value(rollup).unwrap()).unwrap();
+    let checks = read(&api, serde_json::from_value(rollup).unwrap(), None).unwrap();
     let named = checks.into_iter();
     named.map(|it| (it.name.to_string(), it.state)).collect()
 }
@@ -68,6 +68,8 @@ fn checks_past_the_first_page_are_read_too() {
             body["variables"],
             json!({ "id": "rollup", "after": "more" })
         );
+        let query = body["query"].as_str().unwrap();
+        assert!(query.contains("isRequired(pullRequestNumber: 9)"));
         let page = json!({
             "pageInfo": { "hasNextPage": false }, "nodes": [run("ci", 7, "docs", "SUCCESS")],
         });
@@ -78,7 +80,7 @@ fn checks_past_the_first_page_are_read_too() {
         "nodes": [run("ci", 7, "build", "SUCCESS")],
     });
     let rollup = json!({ "id": "rollup", "contexts": first });
-    let checks = read(&api, serde_json::from_value(rollup).unwrap()).unwrap();
+    let checks = read(&api, serde_json::from_value(rollup).unwrap(), Some(9)).unwrap();
     let names: Vec<_> = checks.iter().map(|check| check.name.as_ref()).collect();
     assert_eq!(names, ["build", "docs"]);
 }

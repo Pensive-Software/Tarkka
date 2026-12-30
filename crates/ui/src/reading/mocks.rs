@@ -9,9 +9,9 @@ use gpui::{
 };
 use mock::Mock;
 use model::{
-    CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
-    LivePullRequest, Projects, PullRequest, PullRequestState, ReviewThread, StateChange,
-    TokenSource, Verdict, WriteProblem,
+    Block, CheckState, CommentsOn, CommitOnForge, DiffLine, ForgeCli, ForgeId, ForgeProblem,
+    LivePullRequest, Mergeable, MergedBy, Projects, PullRequest, PullRequestState, ReviewThread,
+    StateChange, TokenSource, Verdict, WriteProblem,
     fixtures::{
         self, FakeForge, FakeGit, RefusedWrite,
         reading::{self, ChangedFile},
@@ -186,9 +186,14 @@ fn everyday(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
 fn merge(full: &mut PullRequest) {
     full.pull.state = PullRequestState::Merged;
     full.can.clear();
+    full.mergeable = None;
+    full.merged = Some(MergedBy {
+        name: full.me.clone(),
+        at: fixtures::as_of(),
+    });
 }
 
-/// Two of its checks failed and one is still running.
+/// Two of its checks failed and one is still running. Each has to pass.
 fn fail_checks(full: &mut PullRequest) {
     let ended = [
         (
@@ -205,7 +210,9 @@ fn fail_checks(full: &mut PullRequest) {
         check.state = state;
         check.started = Some(now - Duration::from_secs(lasted));
         check.ended = (state == CheckState::Failed).then_some(now);
+        check.required = true;
     }
+    full.mergeable = Some(Mergeable::Blocked(Block::Checks(3)));
 }
 
 /// Everyone went on until it was approved.
@@ -623,6 +630,19 @@ pub(crate) fn mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        // With no room for a column, under the title.
+        mock_window::fixed("reading", "pull_request_blocked_small", |window, cx| {
+            let on_closed = |full: &mut PullRequest| {
+                fixtures::pull_requests::stack(full);
+                full.stack[1].state = PullRequestState::Closed;
+            };
+            from_git(FakeGit::default(), on_closed, |_, _, _| {}, window, cx)
+        })
+        .size(720., 480.),
+        mock_window::mock("reading", "pull_request_unknown", |window, cx| {
+            let unknown = |full: &mut PullRequest| full.mergeable = Some(Mergeable::Unknown);
+            from_git(FakeGit::default(), unknown, |_, _, _| {}, window, cx)
+        }),
         mock_window::mock("reading", "pull_request_draft", |window, cx| {
             let draft = |full: &mut PullRequest| full.change(StateChange::ConvertToDraft);
             from_git(FakeGit::default(), draft, |_, _, _| {}, window, cx)
@@ -634,7 +654,6 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_merged", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
         }),
-        // With no room for a column, under the title.
         mock_window::fixed("reading", "pull_request_merged_small", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
         })

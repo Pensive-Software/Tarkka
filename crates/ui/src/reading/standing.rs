@@ -1,14 +1,18 @@
 //! Where a pull request stands, such as a draft, with the button that takes it further, a menu of
 //! what else can be done to it, and the question before closing it.
 
-use components::{Button, FadeText, IconName, MenuAction, SplitButton, WarningDialog};
+use components::{Button, Icon, IconName, MenuAction, SplitButton, WarningDialog};
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
-use model::{PullRequest, PullRequestState, PullRequestSummary, StateChange, WriteProblem};
+use model::{Mergeable, PullRequest, StateChange, WriteProblem};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
-    ReadingView, Submit, checks::failed_mark, facts::ROW, pull_request::PullRequestPage,
+    ReadingView, Submit,
+    checks::failed_mark,
+    facts::ROW,
+    pull_request::PullRequestPage,
     saving::why_not,
+    stands::{above, stands},
 };
 use crate::{
     popover::{self, ClosePopover, Popover, PopoverHost},
@@ -19,8 +23,6 @@ use crate::{
 
 /// Between the icon and the word after it.
 const GAP: Dp = dp(9.);
-/// More pull requests than this are counted instead of named.
-const MOST_NAMED: usize = 3;
 
 /// The menu behind the arrow of the button.
 #[derive(PartialEq)]
@@ -73,39 +75,10 @@ fn words(change: StateChange) -> Words {
     }
 }
 
-/// Where it stands, and what that means when the word doesn't say.
-fn stands(pull: &PullRequestSummary) -> (&'static str, Option<&'static str>) {
-    match pull.state {
-        PullRequestState::Open if pull.draft => ("Draft", Some("Not up for review yet")),
-        PullRequestState::Open => ("Open", None),
-        PullRequestState::Merged => ("Merged", None),
-        PullRequestState::Closed => ("Closed", Some("Not merged")),
-    }
-}
-
-/// The open ones that can't merge before it does, such as "#421 and #424".
-fn above(full: &PullRequest) -> Option<String> {
-    let mut stack = full.stack.iter();
-    stack.find(|it| it.number == full.pull.number)?;
-    let above = stack.filter(|it| it.state == PullRequestState::Open);
-    let above: Vec<_> = above.map(|it| format!("#{}", it.number)).collect();
-    Some(match above.as_slice() {
-        [] => return None,
-        [one] => one.clone(),
-        [first @ .., last] if above.len() <= MOST_NAMED => {
-            format!("{} and {last}", first.join(", "))
-        }
-        _ => format!("The {} above it in its stack", above.len()),
-    })
-}
-
 impl ReadingView {
     pub(super) fn standing_beside(&self, full: &PullRequest, cx: &Context<Self>) -> Div {
-        let (state, note) = self.state(full, cx);
-        let past_icon = cx.density().icon(IconSize::Medium) + GAP;
         div()
-            .child(state)
-            .children(note.map(|note| note.mt_0p5().ml(past_icon)))
+            .child(self.state(full, |words| words.flex_col().gap_0p5(), cx))
             .children(self.next_button(full, cx).map(|button| {
                 let row = div().flex().mt(dp(12.));
                 row.child(button)
@@ -114,39 +87,57 @@ impl ReadingView {
     }
 
     pub(super) fn standing_under_title(&self, full: &PullRequest, cx: &Context<Self>) -> Div {
-        let (state, note) = self.state(full, cx);
+        // What the word leaves out goes under it when there's no room beside it.
+        let state = self.state(
+            full,
+            |words| words.flex_wrap().items_center().gap_x(dp(12.)),
+            cx,
+        );
         let row = div()
             .flex()
             .items_center()
             .gap(dp(12.))
             .min_h(ROW)
-            .child(state)
-            .child(div().flex_1().min_w_0().children(note))
+            .child(state.flex_1())
             .children(self.next_button(full, cx));
         div().child(row).children(self.why_not_changed(cx))
     }
 
-    fn state(&self, full: &PullRequest, cx: &App) -> (Div, Option<Div>) {
+    /// `lay_out` places the word and what it leaves out.
+    fn state(&self, full: &PullRequest, lay_out: impl FnOnce(Div) -> Div, cx: &App) -> Div {
         let colors = &cx.theme().colors;
-        let (state, note) = stands(&full.pull);
-        let icon = pull_request_icon(&full.pull, colors).size(IconSize::Medium);
-        let state = div()
-            .debug_selector(|| format!("stands:{state}"))
+        let (state, note) = stands(full, self.projects.read(cx).now());
+        let mark = match full.mergeable {
+            Some(Mergeable::Ready) => Icon::new(IconName::GitMerge).color(colors.diff_added),
+            Some(Mergeable::Blocked(_)) => failed_mark(cx),
+            Some(Mergeable::Unknown) | None => pull_request_icon(&full.pull, colors),
+        };
+        let icon = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(GAP)
+            .h(cx.density().body.line_height)
+            .child(mark.size(IconSize::Medium));
+        let word = div()
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(colors.text_strong)
-            .child(icon)
             .child(state);
         let note = note.map(|note| {
             div()
+                .debug_selector(|| "stands-note".into())
+                .max_w_full()
                 .typeset(cx.density().small)
                 .text_color(colors.text_faint)
-                .child(FadeText::new(note, |colors| colors.surface_app))
+                .child(note)
         });
-        (state, note)
+        let words = lay_out(div().flex().flex_1().min_w_0());
+        div()
+            .debug_selector(|| format!("stands:{state}"))
+            .flex()
+            .min_w_0()
+            .gap(GAP)
+            .child(icon)
+            .child(words.child(word).children(note))
     }
 
     /// `None` when there's nothing the person may do to it.

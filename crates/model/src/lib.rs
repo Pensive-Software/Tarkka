@@ -21,6 +21,7 @@ mod git_problem;
 mod language_server;
 mod live_pull_request;
 mod load;
+mod merging;
 mod notice;
 mod notices;
 mod package_file;
@@ -81,6 +82,7 @@ pub use live_pull_request::{
     NotSaved, PendingComment, PendingId, ReviewSent, SAVE_AGAIN_AFTER,
 };
 pub use load::{Load, ReadError};
+pub use merging::{Block, Mergeable, MergedBy, UnderBlock, merging_before};
 pub use notice::{Detail, Fix, FixStep, FixtureGap, Notice, Origin, Severity};
 pub use notices::{Held, Notices};
 pub use package_file::{PACKAGE_FILE, PackageFile, PackageManager};

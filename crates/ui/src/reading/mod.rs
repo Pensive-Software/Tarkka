@@ -39,6 +39,7 @@ mod saving;
 mod snippet;
 mod stack;
 mod standing;
+mod stands;
 mod step_bar;
 mod steps;
 mod subject;

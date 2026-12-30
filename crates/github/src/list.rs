@@ -45,7 +45,7 @@ pub(crate) fn open(
                 ) {{ totalCount pageInfo {{ hasNextPage endCursor }} nodes {{ {} }} }}
             }}
         }}",
-        pull::fields()
+        pull::fields(None)
     );
     let after = after.map(|NextPart(cursor)| cursor);
     let about = api.ask_about::<OpenAnswer>(repository, &query, json!({ "after": after }))?;
@@ -54,7 +54,7 @@ pub(crate) fn open(
     let pulls = page
         .items
         .into_iter()
-        .map(|pull| pull.read(api).map(|(pull, _)| pull));
+        .map(|pull| pull.read(api, None).map(|(pull, _)| pull));
     Ok(PullRequestPart {
         me: about.me.into(),
         pulls: pulls.collect::<Result<_>>()?,
