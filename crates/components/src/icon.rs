@@ -20,6 +20,7 @@ pub enum IconName {
     ArrowDown,
     ArrowDownToLine,
     ArrowLeft,
+    ArrowRight,
     ArrowRightLeft,
     ArrowUp,
     ArrowUpFromLine,

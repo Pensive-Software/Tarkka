@@ -93,13 +93,32 @@ fn a_request_to_a_team_you_re_in_lists_you_too(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_long_branch_leaves_room_for_who_wrote_it(cx: &mut TestAppContext) {
+fn a_long_branch_leaves_room_for_the_rest_of_its_row(cx: &mut TestAppContext) {
     let long = |full: &mut PullRequest| full.pull.head = "hold-the-berth/".repeat(12).into();
     let (_, cx) = page(long, cx);
-    assert!(cx.debug_bounds("facts-beside").is_some());
-    let author = cx.debug_bounds("author").unwrap();
-    let branches = cx.debug_bounds("branches").unwrap();
-    assert!(author.right() < branches.left() || author.bottom() <= branches.top());
+    for width in [500., 900., 1145., 1600.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(cx);
+        let author = cx.debug_bounds("author").unwrap();
+        let branches = cx.debug_bounds("branches").unwrap();
+        assert!(author.right() < branches.left() || author.bottom() <= branches.top());
+        let end = cx.debug_bounds("facts-beside").map(|facts| facts.left());
+        let globe = cx.debug_bounds("icon-button:Open on GitHub").unwrap();
+        assert!(globe.right() <= end.unwrap_or(px(width)), "at {width}");
+    }
+}
+
+#[gpui::test]
+fn a_long_name_leaves_room_for_its_mark(cx: &mut TestAppContext) {
+    let ask_a_team = |full: &mut PullRequest| {
+        full.waiting_on =
+            vec!["Everyone who has ever moored at the north pier or the south one".into()];
+    };
+    let (_, cx) = page(ask_a_team, cx);
+    cx.simulate_resize(size(px(400.), px(900.)));
+    settle(cx);
+    let mark = "Requested:Everyone who has ever moored at the north pier or the south one";
+    assert!(cx.debug_bounds(mark).unwrap().right() <= px(400.));
 }
 
 #[gpui::test]

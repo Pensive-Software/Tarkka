@@ -381,7 +381,7 @@ impl ReadingView {
                     .max_w_full()
                     .child(icon(IconName::GitBranch).color(colors.text_muted))
                     .child(branch(&pull.head))
-                    .child("into")
+                    .child(icon(IconName::ArrowRight).color(colors.text_faint))
                     // A long name for the other gives way to it.
                     .child(branch(&pull.base).flex_none().max_w_1_2()),
             )
@@ -389,6 +389,7 @@ impl ReadingView {
             // Together, so the globe doesn't go on a line alone.
             .child(
                 part()
+                    .flex_none()
                     .gap(dp(14.))
                     .child(self.updated(pull, cx))
                     .child(on_forge),

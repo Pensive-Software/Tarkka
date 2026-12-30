@@ -607,14 +607,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
         mock_window::mock("reading", "pull_request_checks_failed", |window, cx| {
             from_git(FakeGit::default(), fail_checks, |_, _, _| {}, window, cx)
         }),
-        // Just enough room for the column beside the text.
+        // Just enough room for what's under the title to stay on one line.
         mock_window::fixed("reading", "pull_request_long_branch", |window, cx| {
             let long = |full: &mut PullRequest| {
-                full.pull.head = "ragna/hold-the-berth-while-a-late-boat-comes-in".into();
+                full.pull.head = "ragna/hold-the-berth-while-a-late-boat-comes-in-from-sea".into();
             };
             from_git(FakeGit::default(), long, |_, _, _| {}, window, cx)
         })
-        .size(1125., 600.),
+        .size(1145., 600.),
         // Everyone went on until it was approved.
         mock_window::fixed("reading", "pull_request_talk", |window, cx| {
             from_git(FakeGit::default(), talk_long, |_, _, _| {}, window, cx)

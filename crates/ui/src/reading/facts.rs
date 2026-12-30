@@ -46,6 +46,10 @@ impl Person {
         }
     }
 
+    fn faded_name(&self) -> FadeText {
+        FadeText::new(self.name(), |colors| colors.surface_app)
+    }
+
     fn mark(&self, cx: &App) -> Stateful<Div> {
         let mark = self.mark;
         div()
@@ -90,14 +94,13 @@ fn group(name: &'static str, rows: impl IntoIterator<Item = AnyElement>, cx: &Ap
 
 fn people(name: &'static str, people: &[Person], cx: &App) -> Option<Div> {
     let rows = people.iter().map(|person| {
-        let name = FadeText::new(person.name(), |colors| colors.surface_app);
         div()
             .flex()
             .items_center()
             .gap_2()
             .h(ROW)
             .child(person.picture())
-            .child(div().flex_1().min_w_0().child(name))
+            .child(div().flex_1().min_w_0().child(person.faded_name()))
             .child(person.mark(cx))
             .into_any_element()
     });
@@ -146,11 +149,11 @@ impl ReadingView {
         let everyone = everyone.iter().map(|person| {
             div()
                 .flex()
-                .min_w_0()
+                .max_w_full()
                 .items_center()
                 .gap(dp(7.))
                 .child(person.picture())
-                .child(person.name())
+                .child(div().min_w_0().child(person.faded_name()))
                 .child(person.mark(cx))
         });
         let line = div()
