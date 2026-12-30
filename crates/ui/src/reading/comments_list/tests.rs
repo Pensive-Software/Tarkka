@@ -3,14 +3,16 @@ use gpui::{TestAppContext, VisualTestContext, point};
 use crate::{
     reading::{
         comments::Status,
-        tests::{page, settle, wheel},
+        saving::tests::Shown,
+        tests::{settle, wheel},
     },
     test_support::px,
 };
 
 #[gpui::test]
 fn the_wheel_scrolls_the_comments_list_with_the_pointer_on_its_title(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let page = Shown::new(cx);
+    let (view, cx) = (page.view(), page.cx);
     view.update(cx, |view, cx| view.open_comments(Status::OnForge, cx));
     settle(cx);
     let scrolled = |cx: &mut VisualTestContext| {

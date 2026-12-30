@@ -46,7 +46,7 @@ impl ReadingView {
 
     /// Not on a pull request, whose comments end up in its review.
     fn copying_discards(&self) -> bool {
-        self.subject.number().is_none()
+        !self.is_pull_request()
     }
 
     /// `what` is a count, or "this".

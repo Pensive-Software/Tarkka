@@ -8,7 +8,7 @@ use model::{
 
 use super::*;
 use crate::{
-    reading::{comments::Status, retry::Retry, tests::read_again},
+    reading::{comments::Status, retry::Retry, saving::tests::Shown, tests::read_again},
     test_support::{click, init, px, run_frames, secondary},
 };
 
@@ -381,26 +381,19 @@ fn a_comment_deleted_after_its_files_went_can_be_brought_back(cx: &mut TestAppCo
 
 #[gpui::test]
 fn only_a_page_that_can_send_comments_says_that_one_is_not_sent(cx: &mut TestAppContext) {
-    let title = String::from("Hold boats for late trains");
     let commit = Subject::Commit {
         sha: "a81be07".into(),
-        title: title.clone(),
+        title: "Hold boats for late trains".into(),
     };
-    let pull_request = Subject::PullRequest {
-        number: 418,
-        title,
-        source: None,
-    };
-    for (subject, says) in [
-        (pull_request, true),
-        (commit, false),
-        (Subject::Uncommitted, false),
-    ] {
+    for subject in [commit, Subject::Uncommitted] {
         let (view, _, cx) = page(subject.clone(), cx);
         load(&view, |_| {}, cx);
         comment(cx);
-        assert_eq!(cx.debug_bounds("not-sent").is_some(), says, "{subject:?}");
+        assert!(cx.debug_bounds("not-sent").is_none(), "{subject:?}");
     }
+    let mut pull_request = Shown::new(cx);
+    pull_request.comment("Hold it for how long?");
+    assert!(pull_request.cx.debug_bounds("not-sent").is_some());
 }
 
 #[gpui::test]

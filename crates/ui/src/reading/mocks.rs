@@ -1016,10 +1016,12 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         // Your own comment among others', one of them open.
         mock_window::fixed("reading", "threads", |window, cx| {
-            everyday(
+            from_git(
+                FakeGit::default(),
+                |_| {},
                 |view, window, cx| {
                     view.toggle_thread(0, cx);
-                    step(view, 5, window, cx);
+                    step(view, 6, window, cx);
                     comment(view, 1, "Say which train here.", window, cx);
                     view.add_comment(&AddComment, window, cx);
                 },
@@ -1039,30 +1041,36 @@ pub(crate) fn mocks() -> Vec<Mock> {
             everyday(|view, _, cx| open_threads(view, &[6], cx), window, cx)
         }),
         mock_window::mock("reading", "comments", |window, cx| {
-            everyday(
+            from_git(
+                FakeGit::default(),
+                |_| {},
                 |view, window, cx| {
                     view.open_comments(Status::OnForge, cx);
-                    step(view, 1, window, cx);
+                    step(view, 2, window, cx);
                 },
                 window,
                 cx,
             )
         }),
         mock_window::fixed("reading", "comments_resolved", |window, cx| {
-            everyday(
+            from_git(
+                FakeGit::default(),
+                |_| {},
                 |view, window, cx| {
                     view.open_comments(Status::OnForge, cx);
                     view.show_resolved(cx);
-                    step(view, 10, window, cx);
+                    step(view, 11, window, cx);
                 },
                 window,
                 cx,
             )
         }),
         mock_window::fixed("reading", "comments_unsent", |window, cx| {
-            everyday(
+            from_git(
+                FakeGit::default(),
+                |_| {},
                 |view, window, cx| {
-                    step(view, 1, window, cx);
+                    step(view, 2, window, cx);
                     comment(view, 0, "This one can wait.", window, cx);
                     view.add_comment(&AddComment, window, cx);
                     step(view, 4, window, cx);
@@ -1076,7 +1084,9 @@ pub(crate) fn mocks() -> Vec<Mock> {
             )
         }),
         mock_window::fixed("reading", "comments_prompt", |window, cx| {
-            everyday(
+            from_git(
+                FakeGit::default(),
+                |_| {},
                 |view, _, cx| {
                     view.open_comments(Status::OnForge, cx);
                     view.show_prompt(cx);

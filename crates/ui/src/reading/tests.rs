@@ -9,6 +9,7 @@ use model::{
 
 use super::{
     comments::{CommentId, Status},
+    saving::tests::Shown,
     *,
 };
 use crate::test_support::{click, init, px, run_frames, secondary};
@@ -380,7 +381,8 @@ fn picking_lines_and_commenting_on_them_with_the_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let shown = Shown::new(cx);
+    let (view, cx) = (shown.view(), shown.cx);
     press(cx, "space space");
     let before = view.read_with(cx, |view, _| (view.current, view.scroll_top()));
     view.update_in(cx, ReadingView::toggle_comments);
@@ -389,7 +391,8 @@ fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
     press(cx, "space");
     let first = chosen(&view, cx).unwrap();
     press(cx, "space");
-    assert_ne!(chosen(&view, cx), Some(first));
+    let second = chosen(&view, cx).unwrap();
+    assert_ne!(second, first);
     press(cx, "shift-space");
     assert_eq!(chosen(&view, cx), Some(first));
 
@@ -404,10 +407,11 @@ fn the_list_of_comments_goes_by_the_same_keys(cx: &mut TestAppContext) {
     assert_eq!(after, before);
 
     view.update_in(cx, ReadingView::toggle_comments);
-    press(cx, "space enter");
+    // The first is on a whole file, which has no lines to go to.
+    press(cx, "space space enter");
     view.read_with(cx, |view, _| {
         assert!(!view.comment_list.is_open());
-        let comment = view.comments.get(first).unwrap();
+        let comment = view.comments.get(second).unwrap();
         let picked = view
             .pick
             .and_then(|pick| Some((pick.file, view.pick_lines(pick)?)));
@@ -503,7 +507,9 @@ fn add_draft(view: &Entity<ReadingView>, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn a_draft_stays_on_its_lines_while_the_list_goes_to_others(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let shown = Shown::new(cx);
+    let (view, cx) = (shown.view(), shown.cx);
+    press(cx, "space");
     let lines = draft(cx);
     view.update_in(cx, ReadingView::toggle_comments);
     press(cx, "space space enter");
@@ -866,7 +872,8 @@ fn page_keys_and_home_and_end_scroll_the_page(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn page_keys_scroll_the_list_of_comments_while_it_is_open(cx: &mut TestAppContext) {
-    let (view, cx) = page(1400., cx);
+    let shown = Shown::new(cx);
+    let (view, cx) = (shown.view(), shown.cx);
     press(cx, "pagedown");
     let page = scrolled(&view, cx);
     view.update_in(cx, |view, _, cx| view.open_comments(Status::OnForge, cx));

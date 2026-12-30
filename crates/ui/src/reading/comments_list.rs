@@ -105,7 +105,7 @@ impl CommentsList {
 impl ReadingView {
     /// Only a pull request has comments on the forge.
     fn lists_sent(&self) -> bool {
-        self.comment_list.lists == Status::OnForge && self.subject.number().is_some()
+        self.comment_list.lists == Status::OnForge && self.is_pull_request()
     }
 
     pub(super) fn chosen_comment(&self) -> Option<&Comment> {

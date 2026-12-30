@@ -124,8 +124,9 @@ impl ReadingView {
             (_, true) => Ticked::All,
             (_, false) => Ticked::Some,
         };
-        let which = match self.subject.number() {
-            Some(number) => {
+        let which = match self.overview() {
+            Some(overview) => {
+                let number = overview.known.pull().number;
                 let sent = self.comments.unresolved().count();
                 let options = [format!("Not sent {unsent}"), format!("On #{number} {sent}")];
                 SegmentedControl::new("whose-comments", options, self.comment_list.lists as usize)

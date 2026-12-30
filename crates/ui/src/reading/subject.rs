@@ -38,14 +38,6 @@ impl Subject {
         }
     }
 
-    /// Its number, if comments can be sent to it.
-    pub fn number(&self) -> Option<usize> {
-        match self {
-            Subject::PullRequest { number, .. } => Some(*number),
-            _ => None,
-        }
-    }
-
     pub fn in_prompt(&self) -> String {
         match self {
             Subject::PullRequest { number, title, .. } => {
