@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""The orchestration board: which threads need the user, on one page that never scrolls.
+
+Commands refuse an entry that would leave the user guessing, such as a question without a
+recommendation. Entries are kept in `.claude/notes/board.json` in the main checkout, which Git ignores.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PORT = 8766
+URL = f"http://127.0.0.1:{PORT}"
+# The page asks for the board every few seconds, so this long without a request means it's closed.
+IDLE_SECONDS = 60 * 60
+LISTS = ("needs", "ready", "read", "working", "queue")
+SCRIPT = ".agents/skills/orchestrate-threads/scripts/board"
+# These live in settings rather than in the skill, because Claude Code drops a skill's hooks when it
+# resumes a session, and T3 Code resumes one after each quiet spell.
+HOOKS = {
+    event: [{"hooks": [{"type": "command", "command": f'b="$CLAUDE_PROJECT_DIR/{SCRIPT}"; [ ! -x "$b" ] || "$b" {name}'}]}]
+    for event, name in (("UserPromptSubmit", "arrived"), ("Stop", "check"))
+}
+
+
+def main_checkout():
+    git = ["git", "-C", HERE, "rev-parse", "--path-format=absolute", "--git-common-dir"]
+    return Path(subprocess.check_output(git, text=True).strip()).parent
+
+
+def state_file():
+    return main_checkout() / ".claude/notes/board.json"
+
+
+def load(path):
+    board = json.loads(path.read_text()) if path.exists() else {}
+    lists = {name: board.get(name, []) for name in (*LISTS, "unsorted")}
+    return lists | {"session": board.get("session")}
+
+
+@contextmanager
+def editing():
+    path = state_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        board = load(path)
+        yield board
+        # Replacing the file keeps the page from reading it half written.
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps(board, indent=2))
+        part.replace(path)
+
+
+def find(entries, key):
+    return next((it for it in entries if key in (it["name"], str(it.get("number")))), None)
+
+
+def put(entries, entry):
+    """Adds the entry, or updates the one with its name without losing its place."""
+    old = find(entries, entry["name"])
+    if old:
+        old.update(entry)
+    else:
+        entries.append({**entry, "since": time.time()})
+
+
+def pull_request(number):
+    fields = "title,url,state,isDraft,headRefOid,statusCheckRollup"
+    out = subprocess.run(
+        ["gh", "pr", "view", str(number), "--json", fields], cwd=HERE, capture_output=True, text=True
+    )
+    return json.loads(out.stdout) if out.returncode == 0 else None
+
+
+def why_not_ready(pr, reviewed):
+    if pr["state"] != "OPEN":
+        return f"it's {pr['state'].lower()}"
+    if pr["isDraft"]:
+        return "it's a draft"
+    if not pr["headRefOid"].startswith(reviewed):
+        return f"its latest commit is {pr['headRefOid'][:8]}, and the review was of {reviewed[:8]}"
+    results = [it.get("conclusion") or it.get("state") for it in pr["statusCheckRollup"]]
+    if not results:
+        return "it has no checks yet"
+    if any(it not in ("SUCCESS", "SKIPPED", "NEUTRAL") for it in results):
+        return "its checks haven't all passed"
+    return None
+
+
+def needs(args):
+    with editing() as board:
+        number = max((it["number"] for it in board["needs"]), default=0) + 1
+        old = find(board["needs"], args.name)
+        entry = {"name": args.name, "question": args.question, "pick": args.pick, "links": args.link}
+        put(board["needs"], entry | {"number": old["number"] if old else number})
+        board["working"] = [it for it in board["working"] if it["name"] != args.name]
+
+
+def ready(args):
+    pr = pull_request(args.number) or sys.exit(f"Couldn't read #{args.number} with gh.")
+    problem = why_not_ready(pr, args.reviewed)
+    if problem:
+        sys.exit(f"#{args.number} isn't ready: {problem}.")
+    with editing() as board:
+        entry = {"name": str(args.number), "title": pr["title"], "url": pr["url"]}
+        put(board["ready"], entry | {"reviewed": args.reviewed})
+
+
+def read(args):
+    with editing() as board:
+        put(board["read"], {"name": args.name, "summary": args.summary})
+
+
+def working(args):
+    with editing() as board:
+        asked = find(board["needs"], args.name)
+        if asked:
+            sys.exit(f"Question {asked['number']} of {args.name} has no answer yet. Drop it once it does.")
+        old = find(board["working"], args.name)
+        if old and old["doing"] != args.doing:
+            old["since"] = time.time()
+        put(board["working"], {"name": args.name, "doing": args.doing})
+
+
+def queue(args):
+    with editing() as board:
+        put(board["queue"], {"name": args.name})
+
+
+def drop(args):
+    with editing() as board:
+        entry = find(board[args.list], args.key) or sys.exit(f"No {args.key} under {args.list}.")
+        board[args.list].remove(entry)
+
+
+def finish_sorting(_):
+    entries = load(state_file())["ready"]
+    with ThreadPoolExecutor() as pool:
+        prs = list(pool.map(lambda it: pull_request(it["name"]), entries))
+    stale = []
+    for entry, pr in zip(entries, prs):
+        if pr is None:
+            print(f"Couldn't read #{entry['name']} with gh, so it stays as it is.")
+        elif problem := why_not_ready(pr, entry["reviewed"]):
+            stale.append(f"#{entry['name']} is listed as ready, but {problem}.")
+    if stale:
+        sys.exit("\n".join(stale))
+    with editing() as board:
+        board["unsorted"] = []
+
+
+def is_orchestrator():
+    """Every Claude Code session in the checkout runs the hooks, so they only act in the board's own."""
+    session = load(state_file())["session"]
+    return session is not None and json.load(sys.stdin).get("session_id") == session
+
+
+def message_arrived(_):
+    if is_orchestrator():
+        with editing() as board:
+            board["unsorted"].append(time.time())
+
+
+def stop_unless_sorted(_):
+    if is_orchestrator() and load(state_file())["unsorted"]:
+        # Claude Code keeps the turn going on exit code 2, and shows the model what's on stderr.
+        print(
+            "The board is behind. Put what came in on it, take off what's settled, then run "
+            f"`{Path(__file__).resolve()} sorted`. If nothing changed, just run that.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+
+def show(_):
+    board = load(state_file())
+    for name in LISTS:
+        for entry in board[name]:
+            print(name, json.dumps({key: value for key, value in entry.items() if value}))
+    print(f"{len(board['unsorted'])} messages not sorted yet")
+
+
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.last_request = time.time()
+        if self.path == "/":
+            self.reply("text/html; charset=utf-8", (HERE / "board.html").read_bytes())
+        elif self.path == "/board.json":
+            self.reply("application/json", json.dumps(load(state_file())).encode())
+        else:
+            self.send_error(404)
+
+    def reply(self, kind, body):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_):
+        pass
+
+
+def serve(_):
+    with ThreadingHTTPServer(("127.0.0.1", PORT), Page) as server:
+        server.timeout = 60
+        server.last_request = time.time()
+        while time.time() - server.last_request < IDLE_SECONDS:
+            server.handle_request()
+
+
+def is_up():
+    try:
+        return urllib.request.urlopen(f"{URL}/board.json", timeout=1).status == 200
+    except OSError:
+        return False
+
+
+def start(_):
+    if not is_up():
+        # Its own session, so it outlives the shell that an agent's command runs in.
+        quiet = {name: subprocess.DEVNULL for name in ("stdin", "stdout", "stderr")}
+        subprocess.Popen([sys.executable, __file__, "serve"], start_new_session=True, **quiet)
+        for _ in range(50):
+            if is_up():
+                break
+            time.sleep(0.1)
+        else:
+            sys.exit(f"The board didn't start on port {PORT}. Something else may be using it.")
+    with editing() as board:
+        board["session"] = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    print(URL)
+    settings = main_checkout() / ".claude/settings.local.json"
+    if not settings.exists() or "scripts/board" not in settings.read_text():
+        print(f"Nothing keeps the board up to date yet. Add these hooks to {settings}:")
+        print(json.dumps({"hooks": HOOKS}, indent=2))
+
+
+def text(limit):
+    def check(value):
+        if not value.strip():
+            raise argparse.ArgumentTypeError("it's empty")
+        if len(value) > limit:
+            raise argparse.ArgumentTypeError(f"{len(value)} characters, and {limit} fit on the board")
+        return value
+
+    return check
+
+
+class Link(argparse.Action):
+    def __call__(self, parser, args, label_and_url, option=None):
+        # T3 Code only follows a thread link inside a chat.
+        if not label_and_url[1].startswith(("https://", "http://")):
+            parser.error("only web links open from the board")
+        setattr(args, self.dest, [*getattr(args, self.dest), label_and_url])
+
+
+def commit(value):
+    if len(value) < 7:
+        raise argparse.ArgumentTypeError("give at least 7 characters of the commit")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(required=True, metavar="COMMAND")
+
+    def command(name, run, help):
+        it = commands.add_parser(name, help=help, description=help)
+        it.set_defaults(run=run)
+        return it
+
+    def about_a_thread(name, run, help):
+        it = command(name, run, help)
+        it.add_argument("name", type=text(80), help="the thread's title in the sidebar, so the user can find it")
+        return it
+
+    it = about_a_thread("needs", needs, "a question only the user can answer")
+    it.add_argument("question", type=text(120))
+    it.add_argument("--pick", type=text(75), required=True, help="what you'd choose, and why")
+    it.add_argument("--link", nargs=2, action=Link, default=[], metavar=("LABEL", "URL"))
+    it = command("ready", ready, "a reviewed PR the user can merge. Checked against GitHub")
+    it.add_argument("number", type=int)
+    it.add_argument("--reviewed", type=commit, required=True, help="the commit that was reviewed")
+    it = about_a_thread("read", read, "a write-up worth reading that asks nothing")
+    it.add_argument("summary", type=text(60))
+    it = about_a_thread("working", working, "a thread or review agent that's busy")
+    it.add_argument("doing", type=text(50))
+    command("queue", queue, "a task waiting for a slot").add_argument("name", type=text(70))
+    it = command("drop", drop, "take an entry off once it's settled")
+    it.add_argument("list", choices=LISTS)
+    it.add_argument("key", help="its name, its PR number, or its question's number")
+    command("sorted", finish_sorting, "say that everything that came in is on the board")
+    command("show", show, "print the board")
+    command("start", start, "make this session the board's, serve the page and print its address")
+    command("serve", serve, "serve the page in this process, until it's been closed for an hour")
+    command("arrived", message_arrived, "hook: a message came in")
+    command("check", stop_unless_sorted, "hook: keep the turn going until the board is sorted")
+    args = parser.parse_args()
+    args.run(args)
+
+
+if __name__ == "__main__":
+    main()

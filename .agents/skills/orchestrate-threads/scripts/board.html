@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Threads</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Tarkka Dark at the Calm size, from the theme crate. */
+  :root {
+    color-scheme: dark;
+    --surface_app: #0e0e0e;
+    --surface_panel: #141414;
+    --surface_raised: #1b1b1b;
+    --border_subtle: #2b2b2b;
+    --text_strong: #f3f3f3;
+    --text: #d6d6d6;
+    --text_muted: #a3a3a3;
+    --text_faint: #858585;
+    --diff_added: #4cc38a;
+    --diff_modified: #e5b45a;
+    --accent_fg: #6cb0f5;
+    --accent_tint_hover: rgb(47 111 224 / 20%);
+    --body: 400 14px/22px Inter, sans-serif;
+    --small: 400 13px/18px Inter, sans-serif;
+    --label: 500 12px/16px Inter, sans-serif;
+    --row_height: 30px;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--surface_app); color: var(--text); font: var(--small); }
+  a { color: inherit; text-decoration: none; }
+  a:hover { color: var(--text_strong); text-decoration: underline; }
+  a:focus-visible { outline: 2px solid var(--accent_fg); outline-offset: 2px; border-radius: 2px; }
+  header { flex: none; height: 44px; padding: 0 18px; display: flex; align-items: center; justify-content: space-between; background: var(--surface_panel); border-bottom: 1px solid var(--border_subtle); }
+  header b { color: var(--text_strong); font-weight: 600; }
+  #sync { display: flex; align-items: center; gap: 7px; font: var(--label); color: var(--text_faint); }
+  #sync::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  #sync.behind { color: var(--diff_modified); }
+  main { flex: 1; width: min(100%, 840px); min-height: 0; margin-inline: auto; overflow: hidden; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
+  section, .clear, .queue { flex: none; }
+  h2 { margin-bottom: 7px; font: var(--label); color: var(--text_muted); }
+  h2 span { margin-left: 5px; color: var(--text_faint); }
+  .one-line { padding-right: 28px; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+
+  .need { display: grid; grid-template-columns: 24px 1fr; gap: 0 12px; padding: 11px 13px 11px 11px; background: var(--surface_raised); border: 1px solid var(--border_subtle); border-radius: 6px; }
+  .need + .need { margin-top: 8px; }
+  .number { height: 22px; display: grid; place-items: center; border-radius: 4px; background: var(--accent_tint_hover); color: var(--accent_fg); font-weight: 600; }
+  .question { font: var(--body); font-weight: 500; color: var(--text_strong); }
+  .pick { margin-top: 2px; }
+  .pick span { color: var(--text_faint); }
+  .links { margin-top: 7px; display: flex; gap: 14px; font: var(--label); color: var(--text_muted); white-space: nowrap; }
+  .links .one-line { margin-right: -28px; }
+  .links time { margin-left: auto; color: var(--text_faint); }
+  .need.short { height: 36px; padding-block: 0; align-items: center; }
+  .need.short + .need.short { margin-top: 4px; }
+  .need.short .question { font: var(--small); font-weight: 500; }
+  .need.short :is(.pick, .links) { display: none; }
+
+  .row { height: var(--row_height); display: grid; grid-template-columns: 20px minmax(120px, 2fr) 3fr auto; gap: 10px; align-items: center; color: var(--text_faint); }
+  .row.wide { grid-template-columns: 20px 1fr auto; }
+  .row .name { color: var(--text); }
+  svg { width: 15px; height: 15px; justify-self: center; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .check { stroke: var(--diff_added); }
+  .page { stroke: var(--text_muted); }
+  .clear { padding: 26px 0 22px; text-align: center; font: var(--body); color: var(--text_muted); }
+  .clear b { display: block; font-weight: 600; color: var(--text_strong); }
+  .queue { color: var(--text_faint); }
+</style>
+<header><b>Threads</b><span id="sync"></span></header>
+<main></main>
+<script>
+  const main = document.querySelector("main");
+  const sync = document.querySelector("#sync");
+  const icons = {
+    check: '<svg class="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    page: '<svg class="page" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M8 13h8M8 17h5"/></svg>',
+    busy: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></svg>',
+  };
+
+  const escaped = (text) => new Option(text).innerHTML.replaceAll('"', "&quot;");
+  const link = (text, url) => `<a href="${escaped(url)}" target="_blank">${escaped(text)}</a>`;
+  const threads = (count) => count === 1 ? "1 thread is" : `${count || "No"} threads are`;
+
+  function age(since) {
+    const minutes = Math.floor((Date.now() / 1000 - since) / 60);
+    if (minutes < 1) return "now";
+    if (minutes < 60) return `${minutes}m`;
+    return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+  }
+
+  const need = (it, short) => `
+    <article class="need ${short ? "short" : ""}">
+      <span class="number">${it.number}</span>
+      <div class="${short ? "one-line" : ""}">
+        <p class="question">${escaped(it.question)}</p>
+        <p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>
+        <p class="links"><span class="one-line">${escaped(it.name)}</span>${it.links.map(([label, url]) => link(label, url)).join("")}<time>${age(it.since) === "now" ? "new" : `waiting ${age(it.since)}`}</time></p>
+      </div>
+    </article>`;
+  const row = (icon, it, detail) => `
+    <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span><time>${age(it.since)}</time></div>`;
+  const pullRequest = (it) => `
+    <div class="row wide">${icons.check}<span class="name one-line">${link(`#${it.name}  ${it.title}`, it.url)}</span><span>reviewed, checks pass</span></div>`;
+  const names = (icon, entries) => `
+    <div class="row wide">${icons[icon]}<span class="one-line">${entries.map((it) => it.url ? link(`#${it.name}`, it.url) : escaped(it.name)).join(", ")}</span></div>`;
+  const section = (title, entries, body) => entries.length ? `<section><h2>${title}<span>${entries.length}</span></h2>${body}</section>` : "";
+
+  /// `squeeze` is how many steps of detail to leave out. What needs the user gives way last.
+  function draw(board, squeeze) {
+    const full = Math.max(1, board.needs.length - Math.max(0, squeeze - 1));
+    const lists = squeeze - board.needs.length;
+    main.innerHTML =
+      (board.needs.length
+        ? section("Needs your answer", board.needs, board.needs.map((it, at) => need(it, at >= full)).join(""))
+        : `<div class="clear"><b>Nothing needs you</b>${threads(board.working.length)} working.</div>`) +
+      section("Ready to merge", board.ready, lists > 1 ? names("check", board.ready) : board.ready.map(pullRequest).join("")) +
+      section("To read, no answer needed", board.read, lists > 0 ? names("page", board.read) : board.read.map((it) => row("page", it, it.summary)).join("")) +
+      section("Working", board.working, squeeze > 0 ? names("busy", board.working) : board.working.map((it) => row("busy", it, it.doing)).join("")) +
+      (board.queue.length ? `<p class="queue one-line">Next when a slot is free: ${board.queue.map((it) => escaped(it.name)).join(", ")}</p>` : "");
+  }
+
+  function fit(board) {
+    main.style.zoom = 1;
+    const steps = board.needs.length + 2;
+    for (let squeeze = 0; squeeze <= steps; squeeze++) {
+      draw(board, squeeze);
+      if (main.scrollHeight <= main.clientHeight) return;
+    }
+    main.style.zoom = main.clientHeight / main.scrollHeight;
+  }
+
+  let board;
+  async function refresh() {
+    try {
+      const reply = await fetch("board.json");
+      board = await reply.json();
+      const behind = board.unsorted.length;
+      sync.className = behind ? "behind" : "";
+      sync.textContent = behind ? `${behind} ${behind === 1 ? "message" : "messages"} not sorted yet, ${age(board.unsorted[0])}` : "Up to date";
+      document.title = board.needs.length ? `(${board.needs.length}) Threads` : "Threads";
+      fit(board);
+    } catch {
+      sync.className = "behind";
+      sync.textContent = "Stopped updating";
+    }
+  }
+  addEventListener("resize", () => board && fit(board));
+  document.fonts.ready.then(refresh);
+  setInterval(refresh, 3000);
+</script>
+</html>
