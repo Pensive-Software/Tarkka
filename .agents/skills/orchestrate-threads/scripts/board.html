@@ -62,7 +62,7 @@
   .need.short .question { font: var(--small); font-weight: 500; }
 
   .buttons { display: flex; gap: 6px; }
-  .button { height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 4px; border: 1px solid var(--control_outline); border-radius: 4px; font: var(--label); color: var(--text); }
+  .button { height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 4px; white-space: nowrap; border: 1px solid var(--control_outline); border-radius: 4px; font: var(--label); color: var(--text); }
   .button:hover { background: var(--surface_selected); text-decoration: none; }
   .button svg { width: 12px; height: 12px; }
   .menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; max-width: min(420px, 90vw); padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface_raised); color: var(--text); }
@@ -70,14 +70,16 @@
   .menu a:hover { background: var(--surface_selected); text-decoration: none; }
 
   .rows { display: grid; grid-template-columns: 15px minmax(0, 2fr) minmax(0, 3fr) minmax(32px, auto) auto; column-gap: 10px; }
-  .rows.wide { grid-template-columns: 15px minmax(0, 1fr) auto auto; }
+  .rows.wide { grid-template-columns: 15px minmax(60px, 1fr) minmax(0, auto) auto; }
   .row { height: var(--row_height); grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; color: var(--text_faint); }
   .row > svg { margin-left: -2px; }
   .row time { text-align: right; }
-  .row .buttons { display: grid; grid-template-columns: auto 78px; }
+  .row .buttons { grid-column: -2; display: grid; grid-template-columns: auto 78px; }
   .row .button { justify-content: center; }
-  .row.names { height: auto; min-height: var(--row_height); grid-template-columns: 15px minmax(0, 1fr); }
-  .problem { color: var(--diff_modified); white-space: nowrap; }
+  .row.names { height: auto; min-height: var(--row_height); grid-template-columns: 15px minmax(0, 1fr); column-gap: 10px; }
+  .problem { color: var(--diff_modified); }
+  .status { margin-right: -10px; padding-right: 10px; text-align: right; white-space: nowrap; overflow: hidden; mask-image: linear-gradient(90deg, #000 calc(100% - 10px), transparent); }
+  @media (max-width: 480px) { .passed { display: none; } }
   button { background: none; cursor: pointer; }
   .seen { padding: 0; border: 0; color: var(--text_muted); font: inherit; }
   .seen:hover { color: var(--text_strong); text-decoration: underline; }
@@ -144,7 +146,7 @@
     <div class="row">${icons[icon]}<span class="name one-line">${escaped(it.name)}</span><span class="one-line">${escaped(detail)}</span>${end}${buttons(it)}</div>`;
   const problem = (it) => it.name in board.problems && `<span class="problem">${escaped(board.problems[it.name] ?? "GitHub can't be reached")}</span>`;
   const pullRequest = (it) => `
-    <div class="row">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span>${problem(it) || "<span>reviewed, checks pass</span>"}${buttons(it)}</div>`;
+    <div class="row">${icons[problem(it) ? "alert" : "check"]}<span class="name one-line">#${it.name}&ensp;${escaped(it.prs[0].title)}</span><span class="status${problem(it) ? "" : " passed"}">${problem(it) || "reviewed, checks pass"}</span>${buttons(it)}</div>`;
   const inline = (icon, names) => `<div class="row names">${icons[icon]}<span>${names.join(", ")}</span></div>`;
   const names = (icon, entries) => inline(icon, entries.map((it) => opens(it.name, it)));
   const pullRequests = (entries) => inline(entries.some(problem) ? "alert" : "check", entries.map((it) => opens(`#${it.name}`, it) + (problem(it) ? ` ${problem(it)}` : "")));
