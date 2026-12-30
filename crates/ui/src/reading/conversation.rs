@@ -7,7 +7,7 @@ mod review;
 
 use std::collections::HashMap;
 
-use components::{Button, ButtonStyle, IconName, ThreadCard, ThreadFold, height_at};
+use components::{ThreadCard, ThreadFold, height_at};
 use gpui::{AnyElement, Context, Div, Pixels, Window, div, prelude::*};
 use model::{PullRequest, Remark};
 use theme::{ActiveTheme, Density, Dp, Typeset, dp};
@@ -134,14 +134,10 @@ impl Conversation {
         self.places = Geometry::under(above, heights, window);
         self.places.height()
     }
-
-    fn height(&self) -> Pixels {
-        self.places.height() - self.places.top(0)
-    }
 }
 
 impl ReadingView {
-    /// What goes over the cards, with a way to the newest when they don't fit on the page.
+    /// What goes over the cards.
     pub(super) fn conversation_title(
         &self,
         conversation: &Conversation,
@@ -153,25 +149,11 @@ impl ReadingView {
             0 => ("Conversation", conversation.others.len()),
             reviews => ("Reviews", reviews),
         };
-        let page = self.bounds.get().map(|page| page.size.height);
-        // The line the others fold into says what's newest.
-        let long = conversation.reviews.is_empty()
-            && page.is_some_and(|page| conversation.height() > page);
-        let newest = long.then(|| {
-            Button::new("newest-remark", "Newest")
-                .icon(IconName::ArrowDown)
-                .style(ButtonStyle::Quiet)
-                .small()
-                .on_click(view_callback(cx, |this: &mut Self, window, cx| {
-                    this.go_to_newest(window, cx);
-                }))
-        });
         div()
             .flex()
             .items_center()
             .gap_2()
             .mt(dp(6.))
-            // As tall without the button.
             .h(density.row_height)
             .child(
                 div()
@@ -179,13 +161,7 @@ impl ReadingView {
                     .text_color(colors.text_strong)
                     .child(title),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .text_color(colors.text_muted)
-                    .child(count.to_string()),
-            )
-            .children(newest)
+            .child(div().text_color(colors.text_muted).child(count.to_string()))
     }
 
     /// Only drawing a card tells how tall it is. Skips those that were measured as they are now.

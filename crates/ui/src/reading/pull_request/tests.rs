@@ -345,26 +345,6 @@ fn unreviewed(full: &mut PullRequest) {
 }
 
 #[gpui::test]
-fn newest_goes_to_the_end_of_a_conversation_too_long_for_the_page(cx: &mut TestAppContext) {
-    let (_, cx) = page(Arc::new(FakeGit::default()), cx);
-    assert!(cx.debug_bounds("button:Newest").is_none());
-
-    let talk = |full: &mut PullRequest| {
-        unreviewed(full);
-        let more = (0..20).map(|age| reading::remark("wanda", None, age, "Still waiting."));
-        full.remarks.extend(more);
-    };
-    let (view, cx) = page_with(Arc::new(FakeGit::default()), talk, cx);
-    let newest = cx.debug_bounds("button:Newest").unwrap();
-    click(cx, newest.center());
-    settle(cx);
-    let page = view.read_with(cx, |view, _| view.bounds.get().unwrap());
-    let last = cx.debug_bounds("remark").unwrap();
-    assert!(last.bottom() < page.bottom() && last.top() > page.center().y);
-    assert_eq!(reading(&view, cx), None);
-}
-
-#[gpui::test]
 fn a_bot_s_remark_opens_and_folds_when_it_s_clicked(cx: &mut TestAppContext) {
     let only_a_bot = |full: &mut PullRequest| {
         unreviewed(full);

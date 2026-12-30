@@ -9,7 +9,7 @@ use gpui::{
 };
 use markdown::Document;
 use model::{KnownPullRequest, PullRequest, PullRequestSummary};
-use theme::{ActiveTheme, Dp, IconSize, Typeset, WindowTheme, dp};
+use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     ReadingView,
@@ -17,7 +17,6 @@ use super::{
     loading::Loading,
     measure::Measured,
     status::{self, Status},
-    step_bar,
 };
 use crate::{age::age, is_narrow, view_callback_with, written::Written};
 
@@ -336,18 +335,6 @@ impl ReadingView {
     pub(super) fn go_to_overview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.read_overview(cx);
         self.glide(Pixels::ZERO, window, cx);
-        window.focus(&self.focus_handle, cx);
-        cx.notify();
-    }
-
-    /// Goes to the end of the conversation, over what floats at the bottom of the page.
-    pub(super) fn go_to_newest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((overview, page)) = self.overview_height().zip(self.bounds.get()) else {
-            return;
-        };
-        let covered = step_bar::room(window.density(cx)) - PADDING_BOTTOM + dp(8.);
-        let end = overview + covered.to_pixels(window.rem_size()) - page.size.height;
-        self.glide(end.max(Pixels::ZERO), window, cx);
         window.focus(&self.focus_handle, cx);
         cx.notify();
     }
