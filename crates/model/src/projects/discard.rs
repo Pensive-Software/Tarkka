@@ -255,13 +255,19 @@ impl Projects {
         })
     }
 
-    /// Shows the uncommitted files at `paths` in `worktree` as discarded, with no end to it, for
-    /// a mock.
+    /// Shows the uncommitted files at `paths` in `worktree` as discarded into `stash`, with no end
+    /// to it, for a mock.
     #[cfg(any(test, feature = "fixtures"))]
-    pub fn show_discarded(&mut self, worktree: &Path, paths: &[PathBuf], cx: &mut App) {
+    pub fn show_discarded(
+        &mut self,
+        worktree: &Path,
+        paths: &[PathBuf],
+        stash: &str,
+        cx: &mut App,
+    ) {
         let changes = self.changes(worktree, cx).expect("the changes are read");
         let mut changes = Changes::clone(changes);
-        let discarded = Discarded::of(&changes, paths, "d15ca4d");
+        let discarded = Discarded::of(&changes, paths, stash);
         changes
             .uncommitted
             .retain(|file| !paths.contains(&file.path));

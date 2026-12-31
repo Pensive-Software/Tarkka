@@ -3,20 +3,20 @@
 use std::{sync::Arc, time::Duration};
 
 use components::IconName;
-use gpui::{AnyView, App, AppContext, Context, Entity, Window};
+use gpui::{AnyView, App, AppContext, Context, Entity, Focusable, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     ForgeCli, ForgeProblem, PullRequestList, PullRequestLists, PullRequests, TokenSource, Unread,
-    fixtures::{FakeForge, TARKKA, as_of, just_read, pull_requests},
+    fixtures::{FakeForge, TARKKA, as_of, ferry, just_read, pull_requests},
 };
 
-use theme::{DensityPreset, Theme};
+use theme::{DensityPreset, Dp, Theme, dp};
 
 use super::{
-    filter::{By, Filter, Size, State, Value},
+    filter::{By, Filter, Reviewed, Size, State, Value},
     finder::{Finder, Kind, Place},
     hover::Spot,
-    look::{GREEN, Look},
+    look::{BLUE, GREEN, Look, ORANGE},
     page::{Menu, Page},
     row::RowId,
 };
@@ -29,11 +29,17 @@ use crate::{
 
 /// Its index in `look::COLORS`.
 const PURPLE: usize = 6;
+/// How wide the filters are beside the website's list.
+const FILTERS: Dp = dp(250.);
 /// How many are read in the mocks of a list that's being read.
 const READ: usize = 50;
 
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::website("inbox", inbox),
+        mock_window::website("app", |window, cx| {
+            ferry(|page, _, cx| go(page, Place::ForYou, cx), window, cx)
+        }),
         mock_window::mock("pull_requests", "all_open", |window, cx| {
             busy(|_, _, _| {}, window, cx)
         }),
@@ -328,6 +334,71 @@ fn limited(me: Option<&'static str>) -> Unread {
     })
 }
 
+/// The ferry company's, where the person has made three filters.
+fn ferry(setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {
+    ferry::set_forge(cx);
+    let list = just_read(ferry::open(), cx);
+    let finder = cx.new(|cx| {
+        let mut finder = Finder::new(list, None, cx);
+        finder.keep(
+            "Ready to merge",
+            Look::new(IconName::Rocket, GREEN),
+            Filter::of([
+                Value::State(State::Ready),
+                Value::Review(Reviewed::Approved),
+            ]),
+        );
+        finder.keep(
+            "Breaking changes",
+            Look::new(IconName::Flame, ORANGE),
+            Filter::of([Value::Label("Breaking".into())]),
+        );
+        finder.keep(
+            "Berths",
+            Look::new(IconName::Folder, BLUE),
+            Filter::of([Value::Folder("berths".into())]),
+        );
+        finder
+    });
+    let tarkka = mock_window::tarkka_on(ferry::projects(cx), Some(ferry::FERRY), window, cx);
+    shown_in(tarkka, finder, setup, window, cx)
+}
+
+/// The filters and what they find, or the pull request opened from there. Neither leads to the rest
+/// of the app.
+fn inbox(window: &mut Window, cx: &mut App) -> AnyView {
+    let tarkka = ferry(|page, _, cx| go(page, Place::ForYou, cx), window, cx);
+    let tarkka = tarkka.downcast::<Tarkka>().expect("it is one");
+    let view = tarkka
+        .read(cx)
+        .project_view()
+        .expect("a project is open")
+        .clone();
+    let (filters, page) = view.read(cx).pull_request_list().expect("it was just set");
+    let mut focused = None;
+    let follow = window.observe(&view, cx, move |view, window, cx| {
+        let open = view.read(cx).open_pull();
+        if let Some(open) = open.as_ref().filter(|open| focused.as_ref() != Some(*open)) {
+            window.focus(&open.focus_handle(cx), cx);
+        }
+        focused = open;
+    });
+    follow.detach();
+    let draw = move |cx: &App| {
+        // The window opens what's clicked, so it stays for as long.
+        let _ = &tarkka;
+        let shown = div().flex().size_full();
+        match view.read(cx).open_pull() {
+            Some(open) => shown.child(open),
+            None => shown
+                .child(div().flex().flex_none().w(FILTERS).child(filters.clone()))
+                .child(page.clone()),
+        }
+        .into_any_element()
+    };
+    mock_window::alone(draw, cx)
+}
+
 /// Nothing of the list was read, because of `unread`.
 fn unread(unread: Unread, window: &mut Window, cx: &mut App) -> AnyView {
     mock_window::set_terminals(cx);
@@ -421,6 +492,16 @@ fn filtered(mut finder: Finder) -> Finder {
 
 fn shown(finder: Entity<Finder>, setup: Setup, window: &mut Window, cx: &mut App) -> AnyView {
     let tarkka = mock_window::tarkka(Some(TARKKA), window, cx);
+    shown_in(tarkka, finder, setup, window, cx)
+}
+
+fn shown_in(
+    tarkka: Entity<Tarkka>,
+    finder: Entity<Finder>,
+    setup: Setup,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let view = tarkka
         .read(cx)
         .project_view()

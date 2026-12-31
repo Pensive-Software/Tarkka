@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AnyView, App, Context, Pixels, Point, Window, div, prelude::*};
+use gpui::{AnyView, App, Context, Entity, Pixels, Point, Window, div, prelude::*};
 use mock::Mock;
 use model::{
     Changes, FileKey, GitBackend as _, InProgress, Notice, Operation, Origin, ProjectId, Projects,
@@ -11,7 +11,7 @@ use model::{
     skipped_conflicted,
 };
 use settings::Scope;
-use theme::{Dp, dp};
+use theme::{ActiveTheme, Dp, dp};
 
 use super::{
     ChangesPanel,
@@ -24,6 +24,7 @@ use crate::{
     mock_window,
     popover::PopoverHost as _,
     project::{Control, StashVerb, mocks::at, rail::NARROWEST},
+    root::Tarkka,
 };
 
 /// Git's refusal of a push the remote is ahead of.
@@ -112,6 +113,7 @@ impl ChangesPanel {
 
 pub(in crate::project) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::website("discard", discarded_files),
         mock("nothing_staged", |window, cx| {
             sample(|panel, _, cx| panel.set_all_staged(false, cx), window, cx)
         }),
@@ -354,6 +356,46 @@ pub(in crate::project) fn mocks() -> Vec<Mock> {
 fn offer_revert_message(panel: &mut ChangesPanel, _: &mut Window, cx: &mut Context<ChangesPanel>) {
     let message = panel.revert_message(cx).expect("a commit is reverted");
     panel.offer_message(message, cx)
+}
+
+/// The timeline alone, without the branch over it or the commit box under it.
+struct Files {
+    panel: Entity<ChangesPanel>,
+    /// Discards what the panel asks it to.
+    _tarkka: Entity<Tarkka>,
+}
+
+impl Render for Files {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let alone = div()
+            .relative()
+            .size_full()
+            .p_1()
+            .bg(theme.colors.surface_panel)
+            .text_color(theme.colors.text)
+            .font_family(theme.fonts.ui.clone());
+        self.panel.update(cx, |panel, cx| {
+            panel.hovered.keep_while_drawn(window);
+            let changes = panel.worktree.changes(cx);
+            panel.update_timeline(&changes, window, cx);
+            alone
+                .child(panel.timeline(cx))
+                .children(panel.changes_menu(cx))
+        })
+    }
+}
+
+fn discarded_files(window: &mut Window, cx: &mut App) -> AnyView {
+    let projects = fixtures::discarded_projects(|file| file.name() == "palette.rs", cx);
+    let tarkka = mock_window::tarkka_on(projects, Some(TARKKA), window, cx);
+    let view = (tarkka.read(cx).project_view()).expect("the window opens on a project");
+    let panel = view.read(cx).changes_panel.clone();
+    cx.new(|_| Files {
+        panel,
+        _tarkka: tarkka,
+    })
+    .into()
 }
 
 /// Leaves room on each side for the tooltips and menus that run past the panel.

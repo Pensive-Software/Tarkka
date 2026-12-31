@@ -33,7 +33,9 @@ use crate::{
     clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
-pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
+pub(super) use worktree::{
+    ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, line_counts, set,
+};
 
 /// The tarkka sample's `.tarkka/project.toml`. The other samples have none.
 pub(crate) const SAMPLE_PROJECT_FILE: &str = r#"[[run]]
@@ -244,6 +246,18 @@ impl FakeGit {
             Ok(())
         });
         popped.expect("a sample worktree");
+        git
+    }
+
+    /// The sample repositories with `repository` in place of the first, whose worktrees are `states`
+    /// by their folders.
+    pub(super) fn with_first(
+        repository: Repository,
+        states: HashMap<PathBuf, FakeWorktree>,
+    ) -> Self {
+        let git = Self::default();
+        git.repositories.lock().expect("not poisoned")[0] = repository;
+        git.worktrees.lock().expect("not poisoned").extend(states);
         git
     }
 

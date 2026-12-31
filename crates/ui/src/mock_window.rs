@@ -144,3 +144,8 @@ pub(crate) fn fixed(
 ) -> Mock {
     Mock::new(subject, name, build).size(1920., 1080.)
 }
+
+/// A scene the website runs live: one part of the app alone, with no way out of it to the rest.
+pub(crate) fn website(name: &'static str, build: fn(&mut Window, &mut App) -> AnyView) -> Mock {
+    fixed("website", name, build).size(1200., 640.)
+}

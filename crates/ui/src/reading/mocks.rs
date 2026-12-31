@@ -5,7 +5,7 @@ use std::{mem, sync::Arc, time::Duration};
 use components::after_layout;
 use gpui::{
     AnyView, App, AppContext, Context, Entity, Focusable, Modifiers, MouseMoveEvent, Pixels,
-    PlatformInput, Window, point,
+    PlatformInput, Window, div, point, prelude::*,
 };
 use mock::Mock;
 use model::{
@@ -13,12 +13,12 @@ use model::{
     ForgeProblem, LivePullRequest, MergeQueue, Mergeable, MergedBy, Projects, PullRequest,
     PullRequestState, QueuePlace, ReviewThread, StateChange, TokenSource, Verdict, WriteProblem,
     fixtures::{
-        self, FakeForge, FakeGit, RefusedWrite,
+        self, FakeForge, FakeGit, RefusedWrite, ferry,
         reading::{self, ChangedFile},
     },
 };
 use settings::Scope;
-use theme::{DensityPreset, dp};
+use theme::{ActiveTheme, DensityPreset, dp};
 
 use super::{
     AddComment, FindFile, OpenMerge, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack,
@@ -354,6 +354,20 @@ pub(crate) fn everyday_from(
     view
 }
 
+/// The ferry company's retries of card payments, with no list to go back to.
+fn payments(then: Then, window: &mut Window, cx: &mut App) -> Entity<ReadingView> {
+    let projects = ferry::projects(cx);
+    let projects = cx.new(|_| projects);
+    let build = |cx: &mut Context<_>| {
+        let (pull, on_forge) = ferry::live(ferry::PAYMENTS, cx);
+        let sign_in = cx.new(|_| SignIn::unanswered());
+        let worktree = ferry::ROOT.into();
+        ReadingView::pull_request(pull, on_forge, worktree, projects, sign_in, cx)
+    };
+    let view = show(build, then, window, cx);
+    view.downcast().expect("it is one")
+}
+
 /// Its forge hasn't answered yet, and it's slow enough for a spinner.
 fn opening(window: &mut Window, cx: &mut App) -> Entity<ReadingView> {
     let never = |_: &FakeForge, pull: &Entity<LivePullRequest>, cx: &mut App| {
@@ -390,9 +404,21 @@ fn behind(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
     };
     let view = from_git(FakeGit::default(), pushed, read_before, window, cx);
     if let Ok(view) = view.clone().downcast() {
-        once_laid_out(view, then, window);
+        once_read(view, read_before, then, window);
     }
     view
+}
+
+/// Waits for the files too, which the browser is still reading on its first frames.
+fn once_read(view: Entity<ReadingView>, first: Then, then: Then, window: &Window) {
+    after_layout(window, move |window, cx| {
+        if matches!(view.read(cx).loading, Loading::Done { .. }) {
+            view.update(cx, |view, cx| first(view, window, cx));
+            once_laid_out(view, then, window);
+        } else {
+            once_read(view, first, then, window);
+        }
+    });
 }
 
 /// Goes on as many lines as `more` says past the picked one.
@@ -619,8 +645,46 @@ fn open_threads(view: &mut ReadingView, ids: &[CommentId], cx: &mut Context<Read
     view.pinned = false;
 }
 
+/// Comments beside the code they're on, ticked to go to an agent. Whatever closes the list opens it
+/// again.
+fn for_an_agent(window: &mut Window, cx: &mut App) -> AnyView {
+    /// The one about charging twice.
+    const FIRST: usize = 2;
+    let list: Then = |view, _, cx| view.open_comments(Status::OnForge, cx);
+    let choose: Then = |view, window, cx| step(view, FIRST, window, cx);
+    let view = payments(|_, _, _| {}, window, cx);
+    view.update(cx, |view, _| view.listed_beside = true);
+    once_read(view.clone(), list, choose, window);
+    let mut opened = false;
+    cx.observe(&view, move |view, cx| {
+        let open = view.read(cx).comment_list.is_open();
+        if opened && !open {
+            view.update(cx, |view, cx| view.open_comments(Status::OnForge, cx));
+        }
+        opened |= open;
+    })
+    .detach();
+    let draw = move |cx: &App| {
+        let title_row = cx.density().row_height + dp(10.);
+        let page = div().flex().flex_1().min_h_0().mt(-title_row);
+        let page = page.child(view.clone());
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .overflow_hidden()
+            .child(page)
+            .into_any_element()
+    };
+    mock_window::alone(draw, cx)
+}
+
 pub(crate) fn mocks() -> Vec<Mock> {
     vec![
+        mock_window::website("review", |window, cx| {
+            payments(|_, _, _| {}, window, cx).into()
+        }),
+        mock_window::website("agent", for_an_agent),
         mock_window::mock("reading", "everyday", |window, cx| {
             everyday(|_, _, _| {}, window, cx)
         }),

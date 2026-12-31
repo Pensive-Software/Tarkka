@@ -28,7 +28,7 @@ const DESIGN: (&str, [u8; 3]) = ("Design", [124, 80, 214]);
 const HARBOR: (&str, [u8; 3]) = ("From a harbor", [18, 126, 150]);
 
 /// A pull request with nothing said about it, updated and pushed `hours` ago.
-fn pull(
+pub(super) fn pull(
     number: usize,
     author: &str,
     title: &str,
@@ -67,14 +67,14 @@ fn ago(hours: u64) -> SystemTime {
     as_of() - Duration::from_secs(hours * HOUR)
 }
 
-fn passed(passed: usize) -> Checks {
+pub(super) fn passed(passed: usize) -> Checks {
     Checks {
         passed,
         ..Checks::default()
     }
 }
 
-fn failed(passed: usize, failed: usize) -> Checks {
+pub(super) fn failed(passed: usize, failed: usize) -> Checks {
     Checks {
         passed,
         failed,
@@ -82,7 +82,7 @@ fn failed(passed: usize, failed: usize) -> Checks {
     }
 }
 
-fn review(by: &str, verdict: Verdict, days: u64) -> Review {
+pub(super) fn review(by: &str, verdict: Verdict, days: u64) -> Review {
     Review {
         by: by.to_string().into(),
         verdict,

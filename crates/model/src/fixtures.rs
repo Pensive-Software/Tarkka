@@ -10,6 +10,7 @@ mod fake_language_server;
 mod fake_pty;
 mod fake_recent;
 mod fake_updates;
+pub mod ferry;
 mod incoming;
 mod on_branch;
 pub mod pull_requests;
@@ -102,20 +103,27 @@ fn projects_after(root: &str, change: impl FnOnce(&FakeGit, &Path), cx: &mut App
 }
 
 /// `projects` with each main worktree's sample changes and files read.
-fn with_samples_read(mut projects: Projects, cx: &mut App) -> Projects {
-    let samples = FakeGit::default();
-    for (repository, _) in repositories() {
-        let root = repository.root;
-        let changes = all_changes(&samples, &root);
-        projects.want_earlier(&root, usize::MAX, cx);
-        let files = samples
-            .files(&root, Trust::Trusted)
-            .expect("a sample repository");
-        projects.insert_changes(&root, Load::Ready(changes), cx);
-        projects.insert_files(&root, files, cx);
-    }
+fn with_samples_read(projects: Projects, cx: &mut App) -> Projects {
+    let mut projects = with_read(projects, &FakeGit::default(), &repositories(), cx);
     let file = crate::ProjectFile::parse(fake_git::SAMPLE_PROJECT_FILE).expect("the sample parses");
     projects.insert_run_configs(TARKKA, file.run);
+    projects
+}
+
+/// `projects` with the changes and files `git` has in the main worktree of each of `repositories`.
+fn with_read(
+    mut projects: Projects,
+    git: &FakeGit,
+    repositories: &[(Repository, SystemTime)],
+    cx: &mut App,
+) -> Projects {
+    for (repository, _) in repositories {
+        let root = &repository.root;
+        projects.want_earlier(root, usize::MAX, cx);
+        let files = git.files(root, Trust::Trusted);
+        projects.insert_changes(root, Load::Ready(all_changes(git, root)), cx);
+        projects.insert_files(root, files.expect("a sample repository"), cx);
+    }
     projects
 }
 
@@ -279,15 +287,16 @@ pub fn amended_projects(cx: &mut App) -> Projects {
 
 /// The sample projects, with what `discarded` picks of tarkka's uncommitted files just discarded.
 pub fn discarded_projects(discarded: fn(&FileChange) -> bool, cx: &mut App) -> Projects {
-    let mut projects = projects(cx);
-    let root = PathBuf::from(TARKKA_ROOT);
-    let files = &projects
-        .changes(&root, cx)
-        .expect("the samples are read")
-        .uncommitted;
-    let paths: Vec<_> = files.iter().filter(|file| discarded(file)).collect();
-    let paths: Vec<_> = paths.into_iter().map(|file| file.path.clone()).collect();
-    projects.show_discarded(&root, &paths, cx);
+    let root = Path::new(TARKKA_ROOT);
+    let git = FakeGit::default();
+    let changes = all_changes(&git, root);
+    let files = changes.uncommitted.iter().filter(|file| discarded(file));
+    let paths: Vec<_> = files.map(|file| file.path.clone()).collect();
+    let stash = git
+        .discard(root, Trust::Trusted, &paths, "Discarded")
+        .expect("the samples have it changed");
+    let mut projects = with_samples_read(projects_on(git), cx);
+    projects.show_discarded(root, &paths, &stash, cx);
     projects
 }
 
@@ -525,9 +534,13 @@ pub fn failing_projects(read: FailingRead) -> Projects {
 
 /// Every sample repository, which the sample projects trust so their servers start.
 pub fn trusted() -> TrustedRepositories {
-    TrustedRepositories::new(repositories().into_iter().map(|(repository, _)| {
+    trusting_each(&repositories())
+}
+
+fn trusting_each(repositories: &[(Repository, SystemTime)]) -> TrustedRepositories {
+    TrustedRepositories::new(repositories.iter().map(|(repository, _)| {
         let key = trust_key(&repository.root.to_string_lossy());
-        (repository.root, key)
+        (repository.root.clone(), key)
     }))
 }
 
@@ -539,12 +552,17 @@ pub fn trust_key(root: &str) -> String {
 /// The sample projects, reading through `git`, with every sample repository trusted. Trust needs
 /// the key a project's repository keeps, so a worktree no project holds is never trusted.
 pub fn trusting(git: Arc<FakeGit>) -> Projects {
+    opened(git, &repositories())
+}
+
+/// `repositories`, each trusted and opened when it says, reading through `git`.
+fn opened(git: Arc<FakeGit>, repositories: &[(Repository, SystemTime)]) -> Projects {
     let mut projects = Projects::new(git.clone());
-    projects.insert_trusted(trusted());
-    for (repository, opened) in repositories() {
+    projects.insert_trusted(trusting_each(repositories));
+    for (repository, opened) in repositories {
         // As `git` reads it, so a checked-out branch's upstream agrees with its changes.
         let read = git.repository(&repository.root, Trust::Trusted);
-        projects.add(read.unwrap_or(repository), opened);
+        projects.add(read.unwrap_or_else(|_| repository.clone()), *opened);
     }
     projects
 }

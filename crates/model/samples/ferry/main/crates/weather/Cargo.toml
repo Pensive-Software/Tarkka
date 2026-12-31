@@ -1,0 +1,6 @@
+[package]
+name = "weather"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
