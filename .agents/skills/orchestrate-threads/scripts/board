@@ -264,7 +264,7 @@ def refuse_without_goal(number):
 
 def needs(args):
     entry = {"name": args.name, "thread": args.thread, "question": args.question}
-    entry |= {"pick": args.pick, "links": args.link}
+    entry |= {"pick": args.pick, "links": args.link, "answered": False}
     with editing() as board:
         if not find(board["needs"], name=args.name, question=args.question):
             board["asked"] += 1
@@ -272,6 +272,12 @@ def needs(args):
             entry["number"] = (board["asked"] - 1) % 99 + 1
         put(board["needs"], entry, "name", "question")
         take_off(board, args.name, "working", "queue")
+
+
+def answered(args):
+    with editing() as board:
+        question = find(board["needs"], number=args.number) or sys.exit(f"No question {args.number}.")
+        question["answered"] = not args.undo
 
 
 def stack(args):
@@ -315,9 +321,9 @@ def working(args):
         pr = pull_request(args.pr) or sys.exit(f"Couldn't read #{args.pr} with gh.")
         entry["url"] = pr["url"]
     with editing() as board:
-        asked = find(board["needs"], name=args.name)
+        asked = next((it for it in board["needs"] if it["name"] == args.name and not it.get("answered")), None)
         if asked:
-            sys.exit(f"Question {asked['number']} of {args.name} has no answer yet. Drop it once it does.")
+            sys.exit(f"Question {asked['number']} of {args.name} has no answer yet. Mark it `answered` once it does.")
         old = find(board["working"], name=args.name)
         if old and old["doing"] != args.doing:
             old["since"] = time.time()
@@ -358,6 +364,12 @@ def finish_sorting(_):
         f"“{it['name']}” has no open PR left. Drop it from stacks."
         for it in board["stacks"]
         if not any(pr["open"] for pr in it["prs"])
+    ]
+    wrong += [
+        f"Question {it['number']} was answered in {it['name']}. Read the answer, then drop the question if that "
+        f"settles it, or run `board answered {it['number']} --undo`."
+        for it in board["needs"]
+        if it.get("answered")
     ]
     if wrong:
         sys.exit("\n".join(wrong))
@@ -596,6 +608,9 @@ def main():
     it.add_argument("question", type=text(120))
     it.add_argument("--pick", type=text(75), required=True, help="what you'd choose, and why")
     it.add_argument("--link", nargs=2, action=Link, default=[], metavar=("LABEL", "URL"))
+    it = command("answered", answered, "mark a question the user has answered, until the orchestrator has checked it")
+    it.add_argument("number", type=int)
+    it.add_argument("--undo", action="store_true", help="the answer didn't settle it")
     it = command("stack", stack, "what a stack is for, shown over its PRs. Run it again to change it")
     it.add_argument("goal", type=text(60))
     it.add_argument("--thread", **THREAD)

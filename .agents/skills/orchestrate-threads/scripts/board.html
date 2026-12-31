@@ -65,6 +65,7 @@
   .need:hover { border-color: var(--control_outline); }
   .need + .need { margin-top: 8px; }
   .number { height: 22px; display: grid; place-items: center; border-radius: 4px; background: var(--accent_tint_hover); color: var(--accent_fg); font-weight: 600; }
+  .answered .number { background: var(--surface_selected); color: var(--text_faint); }
   .question { font: var(--body); font-weight: 500; color: var(--text_strong); }
   .pick { margin-top: 2px; }
   .pick span { color: var(--text_faint); }
@@ -143,9 +144,10 @@
 
   function need(it, short) {
     const links = it.links.map(([label, url]) => link(escaped(label), url)).join("");
-    const question = `<a class="main" href="${escaped(it.thread)}" ${more(it)}><span class="question${short ? " one-line" : ""}">${escaped(it.question)}</span></a>`;
-    const rest = `<p class="pick"><span>My pick:</span> ${escaped(it.pick)}</p>${links && `<p class="links">${links}</p>`}`;
-    return `<article class="need${short ? " short" : ""}"><span class="number">${it.number}</span><div>${question}${short ? "" : rest}</div>${opensThread(it)}</article>`;
+    const question = `<a class="main" href="${escaped(it.thread)}" ${more(it)}><span class="question${short ? " one-line" : ""}">${escaped(it.question)}</span>${short && it.answered ? '<span class="status">Answered</span>' : ""}</a>`;
+    const pick = it.answered ? "<span>Answered, being checked</span>" : `<span>My pick:</span> ${escaped(it.pick)}`;
+    const rest = `<p class="pick">${pick}</p>${links && `<p class="links">${links}</p>`}`;
+    return `<article class="need${short ? " short" : ""}${it.answered ? " answered" : ""}"><span class="number">${it.number}</span><div>${question}${short ? "" : rest}</div>${opensThread(it)}</article>`;
   }
 
   const problem = (pr) => `<span class="problem">${icons.alert}${escaped(pr.problem)}</span>`;
