@@ -94,10 +94,14 @@ pub(crate) struct Place {
 pub struct Editor {
     document: Option<Entity<Document>>,
     mode: Mode,
-    /// Whether there was nothing to fold around when the file or the mode was last shown, and
-    /// `None` until the diff that tells is in. It stays as the diff changes, so typing neither
-    /// folds nor unfolds the text around the cursor.
-    unchanged: Option<bool>,
+    /// Whether there was nothing to fold around when that was last decided.
+    unchanged: bool,
+    /// Whether to decide `unchanged` once the diff is in. Typing doesn't ask for that, so it
+    /// neither folds nor unfolds the text around the cursor.
+    undecided: bool,
+    /// Where a [`Place`] was scrolled to, until it's known whether the rows are laid out as they
+    /// were there.
+    returning: Option<(Mode, ListOffset)>,
     /// Unchanged lines opened from folds in Changes mode, by line.
     revealed: Vec<Range<usize>>,
     /// A conflicted file's conflicts, which show as their sides in the three panes, and inline
@@ -155,7 +159,9 @@ impl Editor {
         Self {
             document: None,
             mode: Mode::default(),
-            unchanged: None,
+            unchanged: false,
+            undecided: false,
+            returning: None,
             revealed: Vec::new(),
             conflicts: Conflicts::default(),
             panes: PaneView::default(),
@@ -212,18 +218,18 @@ impl Editor {
         self.clear_hover(cx);
         self._document = document.as_ref().map(|document| {
             let observed = cx.observe(document, |this, _, cx| {
-                if this.rows_from == this.lines_stamp(cx) {
-                    cx.notify();
-                } else if this.unchanged.is_none() {
-                    this.reveal_cursor(cx);
-                } else {
+                if this.rows_from != this.lines_stamp(cx) {
+                    let was = this.laid_out_as();
                     this.update_rows(cx);
+                    this.follow_layout(was, cx);
+                } else {
+                    cx.notify();
                 }
             });
-            let edited = cx.subscribe(document, |this, _, event, cx| {
-                if let DocumentEvent::Changed(change) = event {
-                    this.text_changed(change, cx);
-                }
+            let edited = cx.subscribe(document, |this, _, event, cx| match event {
+                DocumentEvent::Changed(change) => this.text_changed(change, cx),
+                DocumentEvent::ReadAgain => this.undecided = true,
+                DocumentEvent::Saved => {}
             });
             [observed, edited]
         });
@@ -247,7 +253,8 @@ impl Editor {
         self.link = None;
         self.definition = None;
         self.goal = None;
-        self.unchanged = None;
+        self.unchanged = false;
+        self.undecided = true;
         self.revealed.clear();
         let revision = (self.document.as_ref()).map_or(0, |it| editing::revision(it.read(cx)));
         let given = place.as_ref().map(|place| place.given.clone());
@@ -264,11 +271,19 @@ impl Editor {
         }
         self.search_text(cx);
         self.reveal_cursor(cx);
-        if let Some(place) = place.filter(|place| place.laid_out_as == self.laid_out_as()) {
-            self.list.scroll_to(place.scroll_top);
-            self.autoscroll = false;
-            self.unshown = None;
+        if let Some(place) = place {
+            if place.laid_out_as == self.laid_out_as() {
+                self.scroll_back(place.scroll_top);
+            } else if self.undecided {
+                self.returning = Some((place.laid_out_as, place.scroll_top));
+            }
         }
+    }
+
+    fn scroll_back(&mut self, scroll_top: ListOffset) {
+        self.list.scroll_to(scroll_top);
+        self.autoscroll = false;
+        self.unshown = None;
     }
 
     /// For [`Self::set_document_at`].
@@ -305,29 +320,51 @@ impl Editor {
         self.mode
     }
 
+    /// Decides again whether there's anything to fold around, even when it has that mode already.
     pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let was = self.laid_out_as();
         self.mode = mode;
-        self.unchanged = None;
+        self.undecided = true;
         self.update_rows(cx);
-        self.reveal_cursor(cx);
+        self.follow_layout(was, cx);
+    }
+
+    /// Scrolls back to the place the editor is returning to, or else to the cursor, unless the rows
+    /// are still laid out as they `was`.
+    fn follow_layout(&mut self, was: Mode, cx: &mut Context<Self>) {
+        let returning = match self.undecided {
+            true => None,
+            false => self.returning.take(),
+        };
+        let laid_out_as = self.laid_out_as();
+        if laid_out_as == was {
+            return;
+        }
+        match returning.filter(|(place, _)| *place == laid_out_as) {
+            Some((_, scroll_top)) => self.scroll_back(scroll_top),
+            None => self.reveal_cursor(cx),
+        }
     }
 
     /// A file with nothing to fold around shows whole in Changes mode too.
     fn laid_out_as(&self) -> Mode {
         match self.mode {
-            Mode::Changes if self.unchanged == Some(true) => Mode::File,
+            Mode::Changes if self.unchanged => Mode::File,
             mode => mode,
         }
     }
 
     fn find_unchanged(&mut self, cx: &App) {
-        if self.unchanged.is_none()
-            && let Some(document) = &self.document
-        {
-            let document = document.read(cx);
-            let unchanged =
-                document.diff().changes.is_empty() && self.conflicts.framed().is_empty();
-            self.unchanged = document.is_diff_current().then_some(unchanged);
+        let Some(document) = self.document.as_ref().map(|it| it.read(cx)) else {
+            return;
+        };
+        if self.undecided && document.is_diff_current() {
+            self.undecided = false;
+            // Git can have the file as conflicted before its text is read again, and the conflict
+            // screen keeps settled conflicts framed after.
+            self.unchanged = document.diff().changes.is_empty()
+                && !self.conflicts.conflicted()
+                && self.conflicts.framed().is_empty();
         }
     }
 
@@ -419,6 +456,7 @@ impl Editor {
             self.show_row(row);
         }
         self.autoscroll = true;
+        self.returning = None;
         cx.notify();
     }
 

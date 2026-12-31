@@ -34,6 +34,8 @@ pub enum DocumentEvent {
     Changed(TextChange),
     /// The text on disk now matches the document.
     Saved,
+    /// The committed text or the file was read again and had changed. The diff for it isn't in yet.
+    ReadAgain,
 }
 
 pub struct Document {
@@ -675,6 +677,7 @@ impl Document {
         if *self.base.text != *base {
             self.base = BaseText::new(self.base.snapshot.stamp().next(), base);
             self.rediff(cx);
+            cx.emit(DocumentEvent::ReadAgain);
         }
         if !self.is_dirty() && on_disk != self.on_disk {
             self.take_disk_text(on_disk, cx);
@@ -729,6 +732,7 @@ impl Document {
                 cx,
             );
             self.history.break_group();
+            cx.emit(DocumentEvent::ReadAgain);
         }
         self.set_on_disk(on_disk);
         self.saved_revision = self.revision;

@@ -493,8 +493,7 @@ impl Editor {
         let kept = self.on_conflict_screen;
         if self.conflicts.set_conflicted(conflicted, kept) {
             self.follow_settled_file(cx);
-            self.unchanged = None;
-            self.update_rows(cx);
+            self.set_mode(self.mode, cx);
         }
     }
 

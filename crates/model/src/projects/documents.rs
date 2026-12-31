@@ -254,7 +254,7 @@ impl Projects {
         let changes_in = worktree.to_path_buf();
         cx.subscribe(&document, move |this, _, event, cx| match event {
             DocumentEvent::Saved => this.read_changes(changes_in.clone(), cx).detach(),
-            DocumentEvent::Changed(_) => {}
+            DocumentEvent::Changed(_) | DocumentEvent::ReadAgain => {}
         })
         .detach();
         self.update_worktree(worktree, cx, |state, cx| state.keep(key, &document, cx));

@@ -20,6 +20,45 @@ fn show_again(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
     });
 }
 
+/// [`show_again`], with the diff not in until the test next waits.
+fn show_again_early(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| {
+        let (document, place) = (editor.document.clone().unwrap(), editor.place());
+        editor.set_document(None, cx);
+        document.update(cx, |document, cx| {
+            document.edit(0..0, "x", cx);
+            document.undo(cx);
+        });
+        editor.set_document_at(Some(document), Some(place), cx);
+    });
+}
+
+fn scroll_to(row: usize, editor: &Entity<Editor>, cx: &mut VisualTestContext) {
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: Pixels::ZERO,
+        });
+        cx.notify();
+    });
+    run_frames(cx, Duration::from_millis(20));
+}
+
+/// The row at the top of the view.
+fn top(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> usize {
+    run_frames(cx, Duration::from_millis(20));
+    editor.read_with(cx, |editor, _| editor.list.logical_scroll_top().item_ix)
+}
+
+fn cursor_in_view(editor: &Entity<Editor>, cx: &mut VisualTestContext) -> bool {
+    run_frames(cx, Duration::from_millis(20));
+    editor.read_with(cx, |editor, cx| {
+        let view = editor.list.viewport_bounds();
+        let row = editor.list.bounds_for_item(editor.cursor_row(cx).unwrap());
+        row.is_some_and(|row| row.top() >= view.top() && row.bottom() <= view.bottom())
+    })
+}
+
 /// Opens a long file with no changes, and puts the cursor at its end.
 async fn unchanged_editor(cx: &mut TestAppContext) -> (Entity<Editor>, &mut VisualTestContext) {
     let git = FakeGit::clean();
@@ -55,6 +94,32 @@ async fn undoing_the_last_change_keeps_the_folds(cx: &mut TestAppContext) {
 
     show_again(&editor, cx);
     assert_eq!(folds(&editor, cx), 0);
+    assert!(cursor_in_view(&editor, cx));
+}
+
+#[gpui::test]
+async fn an_unchanged_file_comes_back_where_it_was_scrolled_to(cx: &mut TestAppContext) {
+    let (editor, cx) = unchanged_editor(cx).await;
+    for show_again in [show_again, show_again_early] {
+        scroll_to(10, &editor, cx);
+        show_again(&editor, cx);
+        assert_eq!(top(&editor, cx), 10);
+    }
+
+    show_again_early(&editor, cx);
+    editor.update_in(cx, |editor, window, cx| {
+        editor.move_cursor(0, false, window, cx)
+    });
+    assert_eq!(top(&editor, cx), 0, "it left the cursor behind");
+}
+
+#[gpui::test]
+async fn a_late_diff_that_folds_nothing_leaves_the_scroll_position(cx: &mut TestAppContext) {
+    let (editor, cx) = unchanged_editor(cx).await;
+    editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
+    scroll_to(10, &editor, cx);
+    show_again_early(&editor, cx);
+    assert_eq!(top(&editor, cx), 10);
 }
 
 #[gpui::test]
@@ -84,6 +149,7 @@ async fn a_file_shown_before_its_diff_is_known_waits_for_it_to_show_whole(cx: &m
 
     retyped("", cx);
     assert_eq!(folds(&editor, cx), 0, "its last change is gone");
+    assert!(cursor_in_view(&editor, cx));
 }
 
 #[gpui::test]
@@ -104,10 +170,11 @@ async fn a_file_settled_as_it_was_committed_shows_whole_once_its_not_conflicted(
     });
     cx.run_until_parked();
     show_again(&editor, cx);
-    editor.update(cx, |editor, cx| editor.set_conflicted(true, cx));
-    editor.read_with(cx, |editor, cx| {
+    editor.update(cx, |editor, cx| {
         let document = editor.document().unwrap().read(cx);
         assert!(document.diff().changes.is_empty());
+        assert_eq!(editor.laid_out_as(), Mode::Changes);
+        editor.set_conflicted(true, cx);
         assert_eq!(editor.laid_out_as(), Mode::Changes);
     });
 
@@ -116,4 +183,12 @@ async fn a_file_settled_as_it_was_committed_shows_whole_once_its_not_conflicted(
         editor.read_with(cx, |editor, _| editor.laid_out_as()),
         Mode::File
     );
+}
+
+/// Git's status comes in before the file is read again.
+#[gpui::test]
+async fn an_unchanged_file_a_merge_leaves_conflicted_doesnt_stay_whole(cx: &mut TestAppContext) {
+    let (editor, cx) = unchanged_editor(cx).await;
+    editor.update(cx, |editor, cx| editor.set_conflicted(true, cx));
+    assert_eq!(folds(&editor, cx), 1);
 }

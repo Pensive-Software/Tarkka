@@ -32,6 +32,7 @@ mod syncing;
 mod tabs;
 mod terminals;
 mod trust;
+mod unchanged_files;
 mod unfinished;
 mod unsaved;
 mod updating;

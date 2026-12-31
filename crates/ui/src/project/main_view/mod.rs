@@ -180,9 +180,12 @@ impl MainView {
         cx.notify();
     }
 
+    /// Picking the same mode again folds a file that got its first changes since it was shown.
     pub(super) fn pick_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         *self.modes.beside(self.rail.read(cx).panel()) = mode;
-        self.show_mode(cx);
+        for which in self.halves.each() {
+            (self.halves[which].editor).update(cx, |editor, cx| editor.set_mode(mode, cx));
+        }
     }
 
     fn show_mode(&mut self, cx: &mut Context<Self>) {
