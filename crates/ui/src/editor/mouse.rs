@@ -6,7 +6,10 @@ use gpui::{
 use theme::WindowTheme;
 
 use super::{Editor, hover::HOVER_DELAY};
-use crate::text_editing::{TextEditing, movement};
+use crate::{
+    popover::PopoverHost as _,
+    text_editing::{TextEditing, movement},
+};
 
 impl Editor {
     /// Goes by where lines were painted last frame.
@@ -122,6 +125,7 @@ impl Editor {
     ) {
         self.clear_hover(cx);
         self.close_blame_card(cx);
+        self.close_popover(window, cx);
         if self.wrap.is_some() {
             return;
         }

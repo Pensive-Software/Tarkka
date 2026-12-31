@@ -43,7 +43,7 @@ impl Target {
 }
 
 pub(super) struct Writing {
-    input: Entity<TextInput>,
+    pub input: Entity<TextInput>,
     /// Its lines stay when others are picked.
     target: Target,
     /// The comment being changed, which comes back if this is canceled.

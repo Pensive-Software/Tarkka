@@ -8,9 +8,11 @@ use theme::{Dp, dp};
 use super::{
     ReadingEvent, ReadingView, StepBack, StepForward,
     comments::Status,
+    line_menu::LineMenu,
     loading::Loading,
     steps::{Back, Next},
 };
+use crate::popover::PopoverHost;
 
 /// How long a step or a click takes to glide there.
 pub(super) const GLIDE: Duration = Duration::from_millis(200);
@@ -205,6 +207,7 @@ impl ReadingView {
     ) {
         self.pinned = false;
         self.close_blame_card(cx);
+        PopoverHost::<LineMenu>::close_popover(self, window, cx);
         let view = cx.entity_id();
         self.scroll.wheel(event, view, window, cx);
     }

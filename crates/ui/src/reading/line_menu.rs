@@ -1,7 +1,9 @@
 //! The right-click menu of the page's lines.
 
 use components::{IconName, MenuAction};
-use gpui::{AnyElement, App, ClipboardItem, Context, MouseDownEvent, Pixels, Point, Window};
+use gpui::{
+    AnyElement, App, ClipboardItem, Context, Focusable as _, MouseDownEvent, Pixels, Point, Window,
+};
 use model::DiffLine;
 
 use super::{
@@ -59,6 +61,11 @@ impl ReadingView {
     ) {
         // The menu takes the focus, which the page would otherwise take back.
         window.prevent_default();
+        let keyboard = match &self.writing {
+            Some(writing) => writing.input.focus_handle(cx),
+            None => self.focus_handle.clone(),
+        };
+        window.focus(&keyboard, cx);
         self.close_comments(false, window, cx);
         self.close_blame_card(cx);
         if !self.picked_with_others(row) {

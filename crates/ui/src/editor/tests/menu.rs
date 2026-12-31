@@ -79,3 +79,17 @@ async fn no_hover_card_opens_while_the_menu_is_open(cx: &mut TestAppContext) {
     right_click(4, &editor, cx);
     assert!(!hovers(cx));
 }
+
+#[gpui::test]
+async fn scrolling_closes_the_menu(cx: &mut TestAppContext) {
+    let (editor, _, cx) = editor(cx).await;
+    right_click(0, &editor, cx);
+    assert!(cx.debug_bounds("menu-item:Paste").is_some());
+    let beside = within(0, &editor, cx) - point(px(8.), px(0.));
+    cx.simulate_event(gpui::ScrollEvent {
+        position: beside,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-10.))),
+        ..Default::default()
+    });
+    assert!(cx.debug_bounds("menu-item:Paste").is_none());
+}
