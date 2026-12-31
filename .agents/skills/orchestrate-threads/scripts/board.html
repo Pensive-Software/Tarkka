@@ -214,6 +214,8 @@
   let loaded;
   let asked = 0;
   let answered = 0;
+  /// When the CPU switch last failed to turn, which the page says for a few seconds.
+  let stuck = -Infinity;
   async function refresh() {
     const turn = ++asked;
     try {
@@ -226,7 +228,7 @@
       half.ariaChecked = half_cpu;
       const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
-      const wrong = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : !hooked ? "Hooks haven't run yet" : !reached ? "GitHub can't be reached" : "";
+      const wrong = Date.now() - stuck < 6000 ? "Couldn't change the CPU limit" : behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : !hooked ? "Hooks haven't run yet" : !reached ? "GitHub can't be reached" : "";
       sync.className = wrong && "behind";
       sync.textContent = wrong || "Up to date";
       tell();
@@ -258,10 +260,8 @@
   });
   half.addEventListener("click", async () => {
     const turned = await send("half-cpu", half.ariaChecked !== "true").catch(() => null);
-    await refresh();
-    if (turned?.ok) return;
-    sync.className = "behind";
-    sync.textContent = "Couldn't change the CPU limit";
+    if (!turned?.ok) stuck = Date.now();
+    refresh();
   });
   addEventListener("resize", () => board && fit(board));
   document.fonts.ready.then(refresh);

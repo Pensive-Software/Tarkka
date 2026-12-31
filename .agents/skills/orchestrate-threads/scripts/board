@@ -619,7 +619,7 @@ def main():
     it = command("half-cpu", turn_half_cpu, "keep half of the processor free of the agents, as the page's switch does")
     it.add_argument("to", choices=("on", "off"))
     command("start", start, "make this session the board's, serve the page and print its address")
-    command("serve", serve, "serve the page in this process, until it's been closed for an hour")
+    command("serve", serve, "serve the page in this process, until it's been closed for an hour and the CPU switch is off")
     command("arrived", message_arrived, "hook: a message came in")
     command("check", stop_unless_sorted, "hook: keep the turn going until the board is sorted")
     args = parser.parse_args()
