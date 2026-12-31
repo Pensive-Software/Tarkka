@@ -26,6 +26,14 @@ use crate::{
     Staging, Upstream, Version, WorktreeFiles,
 };
 
+/// What's in a sample's ignored folder.
+const BUILT: [&str; 4] = [
+    "CACHEDIR.TAG",
+    "debug/build/tarkka.log",
+    "debug/tarkka",
+    "release/tarkka",
+];
+
 /// Tarkka's: seven uncommitted files, two staged and one partly staged, then two unpushed commits
 /// and one pushed.
 pub fn changes() -> Changes {
@@ -162,6 +170,13 @@ impl WorktreeSamples {
             let text = self.newest(&path);
             for tree in [&mut state.disk, &mut state.index, &mut state.head] {
                 tree.insert(path.clone(), text.clone());
+            }
+        }
+        for ignored in &state.ignored_folders {
+            for file in BUILT {
+                state
+                    .disk
+                    .insert(ignored.join(file), Version::Text("".into()));
             }
         }
         if !changed {

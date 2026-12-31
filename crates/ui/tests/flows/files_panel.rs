@@ -81,6 +81,35 @@ fn a_file_the_tree_doesnt_list_yet_is_refused_by_the_backend(cx: &mut TestAppCon
     assert_eq!(app.file(TARKKA_ROOT, &unlisted), "kept\n");
 }
 
+#[gpui::test]
+fn an_open_ignored_folder_stays_open_while_a_build_makes_it_again(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "README.md");
+    window.click("rail:Files");
+    window.click("row:target");
+    assert!(window.shows("row:CACHEDIR.TAG"));
+    assert!(!window.shows("row:tarkka"), "a folder inside opened too");
+    window.click("row:debug");
+    assert!(window.shows("row:tarkka"));
+
+    let root = Path::new(TARKKA_ROOT);
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        git.lose_file(root, "target/debug/tarkka");
+        git.lose_file(root, "target/debug/build/tarkka.log");
+    });
+    window.activate();
+    assert!(!window.shows("row:debug"));
+
+    window.deactivate();
+    app.outside_tarkka(|git| {
+        git.create_file(root, Path::new("target/debug/new.log"))
+            .unwrap()
+    });
+    window.activate();
+    assert!(window.shows("row:new.log"));
+}
+
 /// colors.rs, in crates/theme/src, shows in the Files panel once it's been opened.
 fn files_panel_at_colors(window: &mut Window) {
     window.click("row:colors.rs");

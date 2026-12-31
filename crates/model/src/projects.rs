@@ -46,9 +46,9 @@ pub use unsent_comments::{CommentedCode, CommentsOn, UnsentComment, UnsentPage, 
 pub use writes::skipped_conflicted;
 
 use crate::{
-    Backend, Changes, Claims, Failure, FileChange, FileKey, GitBackend, Load, Origin, PackageFile,
-    Popped, RecentProject, Repository, RunConfig, Source, TomlFile, Unmerged, Version,
-    WorktreeFiles, clock,
+    Backend, Changes, Claims, Failure, FileChange, FileKey, GitBackend, Load, OpenedFolders,
+    Origin, PackageFile, Popped, RecentProject, Repository, RunConfig, Source, TomlFile, Unmerged,
+    Version, WorktreeFiles, clock,
     generation::{Generation, Ticket},
     queue::Queue,
 };
@@ -244,6 +244,9 @@ pub struct WorktreeState {
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,
     file_reads: Generation<FilesRead>,
+    /// One that can't be read has nothing in it, and is still read again with the files, since a
+    /// build can delete a folder and make it again.
+    opened_folders: Arc<OpenedFolders>,
     /// What each pull request read here changes.
     compared: HashMap<Source, Vec<FileChange>>,
     /// Each commit opened here, by its SHA in full.
@@ -296,6 +299,10 @@ impl WorktreeState {
     /// The files in the worktree, once read. Shared, as the changes are.
     pub fn files(&self) -> Option<&Arc<WorktreeFiles>> {
         self.files.as_ref()
+    }
+
+    pub fn opened_folders(&self) -> &Arc<OpenedFolders> {
+        &self.opened_folders
     }
 
     /// What `source` changes, as last read.
@@ -461,22 +468,61 @@ impl Projects {
         })
     }
 
-    /// Lists the files in the worktree at `worktree`, replacing what's cached. As with the changes,
-    /// a read that finishes after a newer one started is dropped.
+    /// Lists the files in the worktree at `worktree`, replacing what's cached, and reads the
+    /// ignored folders opened so far again. As with the changes, a read that finishes after a newer
+    /// one started is dropped.
     pub fn read_files(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
-        let ticket = self.update_worktree(&worktree, cx, |state, _| state.file_reads.advance());
+        let (ticket, opened) = self.update_worktree(&worktree, cx, |state, _| {
+            (state.file_reads.advance(), state.opened_folders.clone())
+        });
         let read = self.call_git(
             &worktree,
             "Couldn't list files",
-            |git, path, trust| git.files(path, trust),
+            move |git, path, trust| {
+                let files = git.files(path, trust)?;
+                let read = |folder: &PathBuf| {
+                    let contents = git.read_folder(path, folder).unwrap_or_default();
+                    (folder.clone(), Arc::new(contents))
+                };
+                Ok((files, opened.keys().map(read).collect()))
+            },
             cx,
         );
         cx.spawn(async move |this, cx| {
-            let files = read.await?;
+            let (files, folders) = read.await?;
             this.update(cx, |this, cx| {
-                this.finish_listing(&worktree, ticket, files, cx)
+                this.finish_listing(&worktree, ticket, files, folders, cx)
             })
         })
+    }
+
+    /// Reads what's in the ignored folder at `folder`.
+    pub fn open_ignored_folder(
+        &mut self,
+        worktree: PathBuf,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let title = format!("Couldn't open {}", folder.display());
+        let read = self.git.call(
+            title,
+            {
+                let (worktree, folder) = (worktree.clone(), folder.clone());
+                move |git| git.read_folder(&worktree, &folder)
+            },
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let contents = Arc::new(read.await.unwrap_or_default());
+            this.update(cx, |this, cx| {
+                this.update_worktree(&worktree, cx, |state, cx| {
+                    Arc::make_mut(&mut state.opened_folders).insert(folder, contents);
+                    cx.notify();
+                })
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn finish_listing(
@@ -484,10 +530,14 @@ impl Projects {
         worktree: &Path,
         ticket: Ticket<FilesRead>,
         files: WorktreeFiles,
+        folders: OpenedFolders,
         cx: &mut App,
     ) {
         let state = self.read_worktree(worktree, cx);
         if state.is_some_and(|state| state.file_reads.current() == ticket) {
+            self.update_worktree(worktree, cx, |state, _| {
+                Arc::make_mut(&mut state.opened_folders).extend(folders)
+            });
             self.insert_files(worktree, files, cx);
         }
     }

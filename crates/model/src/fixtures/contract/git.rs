@@ -64,6 +64,7 @@ macro_rules! git_contract {
                 uncommitted_versions_match_the_files,
                 files_are_what_is_on_disk,
                 a_created_file_is_untracked_and_empty,
+                a_folder_lists_what_is_directly_in_it,
                 a_folder_lists_its_toml_files_as_last_written,
             },
             staging::{

@@ -131,10 +131,7 @@ fn a_file_row_points_back_at_its_entry() {
         kinds,
         [
             RowKind::File { index: 0 },
-            RowKind::Folder {
-                open: true,
-                openable: true
-            },
+            RowKind::Folder { open: true },
             RowKind::File { index: 1 },
         ]
     );

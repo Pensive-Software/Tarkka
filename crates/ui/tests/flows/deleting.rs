@@ -73,6 +73,22 @@ fn a_folder_goes_with_edits_that_arent_saved(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_file_in_an_ignored_folder_opens_and_is_deleted(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "README.md");
+    window.click("rail:Files");
+    window.click("row:target");
+    window.click("row:CACHEDIR.TAG");
+    assert!(window.shows_file("CACHEDIR.TAG"));
+
+    delete(&mut window, "CACHEDIR.TAG");
+    assert!(!app.on_disk(TARKKA_ROOT, "target/CACHEDIR.TAG"));
+    assert!(app.on_disk(TARKKA_ROOT, "target/debug/tarkka"));
+    assert!(!window.shows("row:CACHEDIR.TAG"));
+    assert!(!window.shows("tab:CACHEDIR.TAG"));
+}
+
+#[gpui::test]
 fn an_untrusted_project_asks_before_it_deletes(cx: &mut TestAppContext) {
     let mut app = App::new(cx);
     let mut window = app.open_editor(TARKKA, "README.md");

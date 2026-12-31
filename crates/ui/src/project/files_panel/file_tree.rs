@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use model::WorktreeFiles;
+use model::{OpenedFolders, WorktreeFiles};
 
 use crate::{
     project::files_options::IgnoredFiles,
@@ -21,9 +21,11 @@ pub(crate) struct TreeOptions {
     pub sort: Sort,
 }
 
-/// A `filter` matches the whole path, ignoring case, and opens every folder above a match.
+/// A `filter` matches the whole path, ignoring case, and opens every folder above a match. It
+/// leaves out ignored folders.
 pub(crate) fn rows<'a>(
     files: &'a WorktreeFiles,
+    opened: &'a OpenedFolders,
     open: &HashSet<PathBuf>,
     filter: &str,
     options: &TreeOptions,
@@ -38,11 +40,22 @@ pub(crate) fn rows<'a>(
     };
     let with_ignored = options.ignored != IgnoredFiles::Hidden;
     let dim = options.ignored == IgnoredFiles::Dimmed;
-    let ignored = |path: &'a Path, sealed| Entry {
+    let ignored = |path: &'a Path, folder| Entry {
         path,
         ignored: dim,
-        sealed,
+        folder,
     };
+    let mut in_folders = Vec::new();
+    if with_ignored && filter.is_empty() {
+        let mut left: Vec<_> = files.ignored_folders.iter().collect();
+        while let Some(folder) = left.pop() {
+            in_folders.push(ignored(folder, true));
+            if let Some(contents) = opened.get(folder).filter(|_| open.contains(folder)) {
+                in_folders.extend(contents.files.iter().map(|path| ignored(path, false)));
+                left.extend(&contents.folders);
+            }
+        }
+    }
     let entries = files
         .files
         .iter()
@@ -54,13 +67,7 @@ pub(crate) fn rows<'a>(
                 .filter(|_| with_ignored)
                 .map(|path| ignored(path, false)),
         )
-        .chain(
-            files
-                .ignored_folders
-                .iter()
-                .filter(|_| with_ignored && filter.is_empty())
-                .map(|path| ignored(path, true)),
-        )
+        .chain(in_folders)
         .filter(|entry| shown(entry.path));
     let shape = Shape {
         open: if filter.is_empty() {
@@ -74,6 +81,7 @@ pub(crate) fn rows<'a>(
     crate::tree::rows(entries, &shape)
 }
 
+/// Every folder but the ignored ones, which are read only when they're opened one by one.
 pub(crate) fn folders(files: &WorktreeFiles) -> HashSet<PathBuf> {
     files
         .files

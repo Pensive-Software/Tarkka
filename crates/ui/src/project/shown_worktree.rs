@@ -8,8 +8,8 @@ use std::{
 
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Window};
 use model::{
-    Changes, Desktop, FileChange, FileKey, Finished, GitWork, Head, Operation, ProjectId, Projects,
-    Source, WorktreeFiles, WorktreeState,
+    Changes, Desktop, FileChange, FileKey, Finished, GitWork, Head, OpenedFolders, Operation,
+    ProjectId, Projects, Source, WorktreeFiles, WorktreeState,
 };
 use settings::Scope;
 
@@ -94,6 +94,10 @@ impl ShownWorktree {
         self.state.read(cx).files().cloned()
     }
 
+    pub fn opened_folders(&self, cx: &App) -> Arc<OpenedFolders> {
+        self.state.read(cx).opened_folders().clone()
+    }
+
     /// An uncommitted file with no changes, opened from the Files panel, has an empty one.
     pub fn file(&self, key: &FileKey, cx: &App) -> Option<FileChange> {
         let state = self.state.read(cx);
@@ -101,7 +105,7 @@ impl ShownWorktree {
         if let Some(change) = changed.find(|file| file.path == key.path) {
             return Some(change.clone());
         }
-        let listed = (state.files()).is_some_and(|files| files.files.contains(&key.path));
+        let listed = (state.files()).is_some_and(|files| files.has_file(&key.path));
         (key.source == Source::Uncommitted && listed).then(|| FileChange::at(key.path.clone()))
     }
 

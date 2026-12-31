@@ -102,6 +102,22 @@ pub(super) fn a_created_file_is_untracked_and_empty(backend: &dyn GitBackend, wo
     assert_eq!(backend.read_file(worktree, &modified.path).unwrap(), text);
 }
 
+pub(super) fn a_folder_lists_what_is_directly_in_it(backend: &dyn GitBackend, worktree: &Path) {
+    let folder = Path::new("contract-folder");
+    let (file, inner) = (folder.join("file.txt"), folder.join("inner"));
+    for path in [&file, &inner.join("deeper/file.txt")] {
+        backend.create_file(worktree, path).unwrap();
+    }
+    let listed = backend.read_folder(worktree, folder).unwrap();
+    assert_eq!(
+        (listed.files, listed.folders),
+        (vec![file.clone()], vec![inner])
+    );
+    for not_a_folder in [&file, &folder.join("missing")] {
+        assert!(backend.read_folder(worktree, not_a_folder).is_err());
+    }
+}
+
 /// Uses a folder of its own, since a worktree's root can already hold `.toml` files, such as the
 /// tarkka sample's `Cargo.toml`.
 pub(super) fn a_folder_lists_its_toml_files_as_last_written(

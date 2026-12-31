@@ -24,10 +24,10 @@ use super::states::State;
 use super::{BranchCommit, changes};
 use crate::{
     Base, Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide,
-    ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, GitBackend, GitProblem, Head,
-    InProgress, LeftBy, Loss, Merged, Popped, Prompts, PullRequestCommits, Rebasing, Reconcile,
-    RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile, Tracking, Trust,
-    Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
+    ConflictSides, Earlier, FileSource, FileVersions, FixtureGap, FolderContents, GitBackend,
+    GitProblem, Head, InProgress, LeftBy, Loss, Merged, Popped, Prompts, PullRequestCommits,
+    Rebasing, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, Stash, TomlFile,
+    Tracking, Trust, Unmerged, Upstream, Version, Worktree, WorktreeFiles, clock, git_order,
 };
 pub(super) use rebase::BeforeRebase;
 pub(super) use worktree::{ConflictStages, Described, FakeWorktree, Recorded, SetAside, Tree, set};
@@ -869,7 +869,7 @@ impl GitBackend for FakeGit {
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         self.note_trust("files", worktree, trust)?;
         self.in_worktree(worktree, |state| {
-            let mut files: Vec<_> = state.disk.keys().cloned().collect();
+            let mut files: Vec<_> = state.unignored().into_keys().collect();
             files.sort_by(|a, b| git_order(a).cmp(git_order(b)));
             Ok(WorktreeFiles {
                 files,
@@ -877,6 +877,10 @@ impl GitBackend for FakeGit {
                 ignored_folders: state.ignored_folders.clone(),
             })
         })
+    }
+
+    fn read_folder(&self, worktree: &Path, path: &Path) -> Result<FolderContents> {
+        self.in_worktree(worktree, |state| state.read_folder(path))
     }
 
     fn read_file(&self, worktree: &Path, path: &Path) -> Result<Version> {

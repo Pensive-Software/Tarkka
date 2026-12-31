@@ -119,7 +119,7 @@ pub use unmerged::{Loss, Unmerged};
 pub use updates::{Release, Update, UpdateBackend, UpdateStatus, Updates};
 /// The terminal emulator a [`Terminal`]'s screen comes from.
 pub use vt100;
-pub use worktree_files::WorktreeFiles;
+pub use worktree_files::{FolderContents, OpenedFolders, WorktreeFiles};
 
 /// Installs the few grammars this crate's tests use, rather than linking every bundled one.
 #[cfg(test)]

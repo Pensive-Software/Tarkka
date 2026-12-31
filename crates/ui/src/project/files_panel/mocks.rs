@@ -1,5 +1,7 @@
 //! What mocks do to the Files panel, as if a person had.
 
+use std::path::Path;
+
 use gpui::{Context, Pixels, Point, Window};
 
 use super::{Clicked, FilesPanel, new_file::CreateFile};
@@ -8,6 +10,13 @@ impl FilesPanel {
     pub(crate) fn set_file_filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.filter
             .update(cx, |input, cx| input.set_text(text.to_string(), cx));
+    }
+
+    /// Opens the folder at `path` and the ones it's in.
+    pub(crate) fn open_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.open_to(Path::new(path), cx);
+        self.open_folders([path.into()], cx);
+        cx.notify();
     }
 
     pub(crate) fn show_tree_menu(

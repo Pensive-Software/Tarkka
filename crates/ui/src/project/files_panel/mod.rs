@@ -20,7 +20,7 @@ use gpui::{
     MouseDownEvent, ScrollStrategy, Subscription, Task, UniformListScrollHandle, Window, div,
     prelude::*, uniform_list,
 };
-use model::{Changes, FileStatus, WorktreeFiles};
+use model::{Changes, FileStatus, OpenedFolders, WorktreeFiles};
 use settings::Scope;
 use theme::{ActiveTheme, ColorRole, Typeset, dp};
 
@@ -138,12 +138,19 @@ impl FilesPanel {
         };
         let inputs = TreeInputs {
             files,
+            opened: self.worktree.opened_folders(cx),
             open: self.open.clone(),
             filter: self.filter.read(cx).text().to_string(),
             options: tree_options(scope, cx),
         };
         if self.tree.inputs.as_ref() != Some(&inputs) {
-            self.tree.rows = rows(&inputs.files, &inputs.open, &inputs.filter, &inputs.options);
+            self.tree.rows = rows(
+                &inputs.files,
+                &inputs.opened,
+                &inputs.open,
+                &inputs.filter,
+                &inputs.options,
+            );
             self.tree.inputs = Some(inputs);
             self.tree.icons.clear();
         }
@@ -159,9 +166,21 @@ impl FilesPanel {
         }
     }
 
-    fn toggle_folder(&mut self, path: PathBuf) {
+    fn toggle_folder(&mut self, path: PathBuf, cx: &mut App) {
         if !self.open.remove(&path) {
-            self.open.insert(path);
+            self.open_folders([path], cx);
+        }
+    }
+
+    fn open_folders(&mut self, folders: impl IntoIterator<Item = PathBuf>, cx: &mut App) {
+        let files = self.worktree.files(cx).unwrap_or_default();
+        for folder in folders {
+            if self.open.insert(folder.clone()) && files.in_ignored_folder(&folder) {
+                let worktree = self.worktree.path.clone();
+                self.worktree.projects.update(cx, |projects, cx| {
+                    projects.open_ignored_folder(worktree, folder, cx)
+                });
+            }
         }
     }
 
@@ -175,8 +194,8 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn open_to(&mut self, path: &Path) {
-        self.open.extend(ancestors(path));
+    fn open_to(&mut self, path: &Path, cx: &mut App) {
+        self.open_folders(ancestors(path), cx);
     }
 
     /// Finds the row in the unfiltered tree, with the folders open now.
@@ -187,7 +206,8 @@ impl FilesPanel {
         scope: Scope,
         cx: &App,
     ) -> Option<usize> {
-        rows(files, &self.open, "", &tree_options(scope, cx))
+        let opened = self.worktree.opened_folders(cx);
+        rows(files, &opened, &self.open, "", &tree_options(scope, cx))
             .iter()
             .position(|row| row.path == path)
     }
@@ -219,8 +239,8 @@ impl FilesPanel {
             self.scroll_to_index(0);
             return PathBuf::new();
         };
-        self.open_to(&folder);
-        self.open.insert(folder.clone());
+        self.open_to(&folder, cx);
+        self.open_folders([folder.clone()], cx);
         match self.row_index(&folder, files, scope, cx) {
             Some(index) => {
                 self.scroll_to_index(index + 1);
@@ -242,9 +262,9 @@ impl FilesPanel {
     }
 
     /// When following the open file, opens the folders down to the file just selected.
-    pub(super) fn follow(&mut self, path: &Path, cx: &App) {
+    pub(super) fn follow(&mut self, path: &Path, cx: &mut App) {
         if FOLLOW.get_in(self.worktree.scope(), cx) {
-            self.open_to(path);
+            self.open_to(path, cx);
         }
     }
 }
@@ -285,6 +305,7 @@ impl Default for FileTree {
 
 struct TreeInputs {
     files: Arc<WorktreeFiles>,
+    opened: Arc<OpenedFolders>,
     open: HashSet<PathBuf>,
     filter: String,
     options: TreeOptions,
@@ -292,8 +313,9 @@ struct TreeInputs {
 
 impl PartialEq for TreeInputs {
     fn eq(&self, other: &Self) -> bool {
-        // The files are replaced, never changed in place.
+        // Neither changes in place while it's held here.
         Arc::ptr_eq(&self.files, &other.files)
+            && Arc::ptr_eq(&self.opened, &other.opened)
             && self.open == other.open
             && self.filter == other.filter
             && self.options == other.options
@@ -489,21 +511,19 @@ impl FilesPanel {
                     None => base,
                 };
                 let row = match row.kind {
-                    RowKind::Folder { open, openable } => base
+                    RowKind::Folder { open } => base
                         .disclosure(open)
                         .muted()
                         .when(icons != FileIcons::Off, |folder| {
                             folder.leading(icon(FileIcon::folder(open)))
                         })
-                        .when(openable, |folder| {
-                            folder.on_click(view_callback_with(
-                                cx,
-                                move |this: &mut Self, _: usize, _, cx| {
-                                    this.toggle_folder(path.clone());
-                                    cx.notify()
-                                },
-                            ))
-                        }),
+                        .on_click(view_callback_with(
+                            cx,
+                            move |this: &mut Self, _: usize, _, cx| {
+                                this.toggle_folder(path.clone(), cx);
+                                cx.notify()
+                            },
+                        )),
                     RowKind::File { .. } => base
                         .when(icons != FileIcons::Off, |file| {
                             let found = tree.icons.get(&at).cloned();
@@ -549,7 +569,7 @@ impl FilesPanel {
     }
 
     fn locate(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.open_to(path);
+        self.open_to(path, cx);
         let Some(files) = self.worktree.files(cx) else {
             return;
         };

@@ -30,9 +30,9 @@ use std::{
 use anyhow::{Context as _, Result};
 use model::{
     Branch, ChangedFile, Changes, Checkout, CommitChanges, Comparison, ConflictSide, ConflictSides,
-    Earlier, FileVersions, GitBackend, GitProblem, Head, Identity, Loss, Merged, Popped, Prompts,
-    PullRequestCommits, Reconcile, RemoteBranch, Repository, Restore, Restored, Source, TomlFile,
-    Trust, Unmerged, Version, Worktree, WorktreeFiles,
+    Earlier, FileVersions, FolderContents, GitBackend, GitProblem, Head, Identity, Loss, Merged,
+    Popped, Prompts, PullRequestCommits, Reconcile, RemoteBranch, Repository, Restore, Restored,
+    Source, TomlFile, Trust, Unmerged, Version, Worktree, WorktreeFiles,
 };
 
 /// The key in a repository's Git config that holds its project id.
@@ -218,6 +218,10 @@ impl GitBackend for GitCli {
 
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles> {
         files::files(&self.at(worktree, trust)?)
+    }
+
+    fn read_folder(&self, worktree: &Path, path: &Path) -> Result<FolderContents> {
+        disk::read_folder(worktree, path)
     }
 
     fn read_file(&self, worktree: &Path, path: &Path) -> Result<Version> {

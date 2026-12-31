@@ -11,9 +11,9 @@ use anyhow::Result;
 use gpui::SharedString;
 
 use crate::{
-    Branch, Changes, ConflictSide, FileChange, FileVersions, ForgeRepository, GitProblem, Loss,
-    PullRequestSummary, RemoteBranch, Source, TomlFile, Trust, Unmerged, Version, Worktree,
-    WorktreeFiles,
+    Branch, Changes, ConflictSide, FileChange, FileVersions, FolderContents, ForgeRepository,
+    GitProblem, Loss, PullRequestSummary, RemoteBranch, Source, TomlFile, Trust, Unmerged, Version,
+    Worktree, WorktreeFiles,
 };
 
 /// Calls block, so models run them off the UI thread. Each call that runs Git takes the
@@ -120,6 +120,9 @@ pub trait GitBackend: Send + Sync + Debug {
 
     /// Lists every file in the worktree at `worktree`, and what `.gitignore` leaves out.
     fn files(&self, worktree: &Path, trust: Trust) -> Result<WorktreeFiles>;
+
+    /// Lists what's directly in the folder at `path` in the worktree. Fails when none is there.
+    fn read_folder(&self, worktree: &Path, path: &Path) -> Result<FolderContents>;
 
     /// Reads the file at `path` in the worktree as it is on disk.
     fn read_file(&self, worktree: &Path, path: &Path) -> Result<Version>;

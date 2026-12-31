@@ -155,8 +155,20 @@ fn a_listing_that_finishes_after_a_newer_one_started_is_dropped(cx: &mut gpui::A
     };
     let older = start(&mut projects, cx);
     let newer = start(&mut projects, cx);
-    projects.finish_listing(root, newer, fixtures::worktree_files(), cx);
-    projects.finish_listing(root, older, WorktreeFiles::default(), cx);
+    projects.finish_listing(
+        root,
+        newer,
+        fixtures::worktree_files(),
+        Default::default(),
+        cx,
+    );
+    projects.finish_listing(
+        root,
+        older,
+        WorktreeFiles::default(),
+        Default::default(),
+        cx,
+    );
     let files = projects.read_worktree(root, cx).unwrap().files().unwrap();
     assert_eq!(**files, fixtures::worktree_files());
 }

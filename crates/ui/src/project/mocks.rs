@@ -331,6 +331,17 @@ fn window_mocks() -> Vec<Mock> {
                 cx,
             )
         }),
+        mock_window::mock("files_panel", "ignored_folder_open", |window, cx| {
+            framed(
+                |view, _, cx| {
+                    view.show_panel(Panel::Files, cx);
+                    (view.files_panel)
+                        .update(cx, |panel, cx| panel.open_folder("target/debug", cx));
+                },
+                window,
+                cx,
+            )
+        }),
         mock_window::mock("files_panel", "mono", |window, cx| {
             ICONS.set(FileIcons::Mono, cx);
             framed(|view, _, cx| view.show_panel(Panel::Files, cx), window, cx)

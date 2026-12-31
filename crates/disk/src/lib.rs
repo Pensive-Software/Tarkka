@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context as _, Result};
-use model::TomlFile;
+use model::{FolderContents, TomlFile};
 
 /// Each `.toml` file in `folder`, sorted by name. Links are followed, unreadable files are left
 /// out, and a folder that doesn't exist has none.
@@ -30,6 +30,23 @@ pub fn toml_files(folder: &Path) -> Result<Vec<TomlFile>> {
         .collect();
     files.sort();
     Ok(files)
+}
+
+/// What's directly in the folder at `path` in the folder at `root`. As in Git's lists, a link is a
+/// file, and what's neither a file, a folder nor a link is left out, such as a socket.
+pub fn read_folder(root: &Path, path: &Path) -> Result<FolderContents> {
+    let mut contents = FolderContents::default();
+    for entry in fs::read_dir(root.join(path))? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let inside = path.join(entry.file_name());
+        if kind.is_dir() {
+            contents.folders.push(inside);
+        } else if kind.is_file() || kind.is_symlink() {
+            contents.files.push(inside);
+        }
+    }
+    Ok(contents)
 }
 
 /// Replaces the file at `path` in one step, so a crash never leaves half of it. A symlink's

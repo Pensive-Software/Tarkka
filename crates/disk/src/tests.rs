@@ -22,6 +22,19 @@ fn toml_files_follow_links_and_leave_out_what_cant_be_read() {
 }
 
 #[test]
+fn a_linked_folder_is_a_file_and_a_socket_isnt_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("target");
+    fs::create_dir_all(folder.join("debug")).unwrap();
+    symlink("..", folder.join("around")).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(folder.join("socket")).unwrap();
+
+    let listed = read_folder(dir.path(), Path::new("target")).unwrap();
+    assert_eq!(listed.files, [Path::new("target/around")]);
+    assert_eq!(listed.folders, [Path::new("target/debug")]);
+}
+
+#[test]
 fn replacing_keeps_permissions_and_symlinks() {
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("run.sh");

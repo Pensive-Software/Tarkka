@@ -12,8 +12,9 @@ pub(crate) struct Entry<'a> {
     pub path: &'a Path,
     /// Drawn dimmed, for what `.gitignore` leaves out.
     pub ignored: bool,
-    /// A folder whose contents aren't listed, so it can't open.
-    pub sealed: bool,
+    /// A folder, which keeps a row of its own even alone in its parent. Other folders show only
+    /// through the files in them.
+    pub folder: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -21,7 +22,7 @@ impl<'a> Entry<'a> {
         Self {
             path,
             ignored: false,
-            sealed: false,
+            folder: false,
         }
     }
 }
@@ -49,7 +50,6 @@ pub(crate) struct Shape<'a> {
 pub(crate) enum RowKind {
     Folder {
         open: bool,
-        openable: bool,
     },
     /// The file at this index of the entries.
     File {
@@ -76,7 +76,8 @@ struct Node {
     /// Set on a file.
     index: Option<usize>,
     ignored: bool,
-    sealed: bool,
+    /// Set on a folder listed as an entry.
+    own_row: bool,
 }
 
 pub(crate) fn rows<'a>(entries: impl IntoIterator<Item = Entry<'a>>, shape: &Shape) -> Vec<Row> {
@@ -101,9 +102,9 @@ impl Node {
                     ..Node::default()
                 });
         }
-        node.index = (!entry.sealed).then_some(index);
+        node.index = (!entry.folder).then_some(index);
         node.ignored = entry.ignored;
-        node.sealed = entry.sealed;
+        node.own_row = entry.folder;
     }
 
     fn is_folder(&self) -> bool {
@@ -126,7 +127,7 @@ impl Node {
             if node.is_folder() && shape.fold {
                 while let [(next, inner)] = node.children.iter().collect::<Vec<_>>()[..]
                     && inner.is_folder()
-                    && !inner.sealed
+                    && !inner.own_row
                 {
                     name = format!("{name}/{next}");
                     full = full.join(next);
@@ -136,12 +137,10 @@ impl Node {
             let kind = match node.index {
                 Some(index) => RowKind::File { index },
                 None => RowKind::Folder {
-                    open: !node.sealed
-                        && match shape.open {
-                            Open::All => true,
-                            Open::Only(open) => open.contains(&full),
-                        },
-                    openable: !node.sealed,
+                    open: match shape.open {
+                        Open::All => true,
+                        Open::Only(open) => open.contains(&full),
+                    },
                 },
             };
             let open = matches!(kind, RowKind::Folder { open: true, .. });

@@ -13,8 +13,9 @@ use gpui::SharedString;
 use super::rebase::{BeforeRebase, Diverged, Replay};
 use crate::{
     Base, ChangedFile, Changes, Commit, ConflictSide, Earlier, FileChange, FileOrigin, FileSource,
-    FileStatus, FileVersions, Head, InProgress, Joining, LeftBy, LineDiff, Merged, Merging, Picked,
-    Restored, Settling, Source, Tracking, Upstream, Version, fixtures::Incoming, git_order,
+    FileStatus, FileVersions, FolderContents, Head, InProgress, Joining, LeftBy, LineDiff, Merged,
+    Merging, Picked, Restored, Settling, Source, Tracking, Upstream, Version, fixtures::Incoming,
+    git_order,
 };
 
 /// Each file's contents, by its path.
@@ -156,7 +157,7 @@ impl FakeWorktree {
                 .or_insert_with(|| FileChange::at(path));
             (file.renamed_from, file.index) = (renamed_from, Some(status));
         }
-        for (path, _, status) in tree_changes(&self.index, &self.disk, false) {
+        for (path, _, status) in tree_changes(&self.index, &self.unignored(), false) {
             let file = files
                 .entry(path.clone())
                 .or_insert_with(|| FileChange::at(path));
@@ -186,6 +187,33 @@ impl FakeWorktree {
             .collect();
         files.sort_by(|a, b| git_order(&a.path).cmp(git_order(&b.path)));
         files
+    }
+
+    /// The files on disk that aren't in an ignored folder.
+    pub fn unignored(&self) -> Tree {
+        let mut files = self.disk.clone();
+        files.retain(|path, _| !self.ignored_folders.iter().any(|it| path.starts_with(it)));
+        files
+    }
+
+    pub fn read_folder(&self, folder: &Path) -> Result<FolderContents> {
+        let mut contents = FolderContents::default();
+        for path in self.disk.keys() {
+            let Ok(inside) = path.strip_prefix(folder) else {
+                continue;
+            };
+            let mut parts = inside.iter();
+            match (parts.next(), parts.next()) {
+                (Some(_), None) => contents.files.push(path.clone()),
+                (Some(name), Some(_)) => contents.folders.push(folder.join(name)),
+                (None, _) => bail!("{} isn't a folder", folder.display()),
+            }
+        }
+        contents.folders.dedup();
+        if contents == FolderContents::default() {
+            bail!("no such folder: {}", folder.display());
+        }
+        Ok(contents)
     }
 
     /// What brought in the file at `path` without a conflict, if anything did.
