@@ -160,7 +160,7 @@ fn a_window_waits_for_the_read_already_loading(cx: &mut TestAppContext) {
 fn a_file_no_commit_has_is_offered_for_deletion(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_changes(TARKKA);
     window.right_click("row:row.rs");
-    assert!(window.shows("menu-item:Delete file"));
+    assert!(window.shows("menu-item:Delete"));
     assert!(window.shows("menu-item:Copy path"));
     assert!(!window.shows("menu-item:Discard changes"));
 }

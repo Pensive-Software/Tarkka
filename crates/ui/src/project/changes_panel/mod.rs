@@ -63,6 +63,7 @@ pub(crate) enum ChangesEvent {
     CommitOpened(SharedString),
     /// Discard was picked for these uncommitted files.
     DiscardPicked(Vec<PathBuf>),
+    DeletePicked(PathBuf),
     /// Discard all was picked.
     DiscardAllPicked,
     /// Git took uncommitted files away: a commit, an amend, a stash, or a rebase going on or

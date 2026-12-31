@@ -32,7 +32,7 @@ impl DiscardVerb {
     pub fn name(self) -> &'static str {
         match self {
             Self::Discard => "Discard changes",
-            Self::Delete => "Delete file",
+            Self::Delete => "Delete",
         }
     }
 

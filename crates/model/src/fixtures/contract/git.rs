@@ -69,6 +69,7 @@ macro_rules! git_contract {
             staging::{
                 staging_shows_in_the_changes,
                 a_deleted_file_leaves_the_disk_and_is_staged,
+                a_deleted_folder_goes_with_its_new_files,
             },
             stash::{
                 stashed_work_comes_back_as_it_was,

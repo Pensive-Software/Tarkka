@@ -141,7 +141,6 @@ fn a_merge_left_to_finish_offers_no_discard(cx: &mut TestAppContext) {
     window.right_click(&format!("row:{}", file.name()));
     assert!(window.shows("menu-item:Copy path"));
     assert!(!window.shows("menu-item:Discard changes"));
-    assert!(!window.shows("menu-item:Delete file"));
     assert!(!window.shows("Stash"), "More is offered");
 }
 

@@ -431,6 +431,7 @@ impl ProjectView {
                 main_view.open_page(&Source::Commit(sha.clone()), cx);
             }),
             ChangesEvent::DiscardPicked(paths) => self.discard(paths.clone(), cx),
+            ChangesEvent::DeletePicked(path) => self.delete(path, cx),
             ChangesEvent::DiscardAllPicked => self.discard_all(cx),
             ChangesEvent::UncommittedTaken => self.close_gone_files(cx),
             ChangesEvent::StashRestored => {
@@ -457,7 +458,10 @@ impl ProjectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (FilesEvent::Picked(path) | FilesEvent::Created(path)) = event;
+        let path = match event {
+            FilesEvent::Picked(path) | FilesEvent::Created(path) => path,
+            FilesEvent::DeletePicked(path) => return self.delete(path, cx),
+        };
         (self.main_view).update(cx, |main_view, cx| {
             main_view.select_uncommitted_path(path, cx)
         });

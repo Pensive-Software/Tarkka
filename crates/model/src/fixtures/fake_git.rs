@@ -934,7 +934,10 @@ impl GitBackend for FakeGit {
     fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()> {
         trust.allow_write()?;
         self.refuse_write(RefusedWrite::Delete, worktree)?;
-        self.in_worktree(worktree, |state| state.delete(path))
+        self.in_worktree(worktree, |state| {
+            state.delete(path);
+            Ok(())
+        })
     }
 
     fn commit(&self, worktree: &Path, trust: Trust, message: &str) -> Result<()> {

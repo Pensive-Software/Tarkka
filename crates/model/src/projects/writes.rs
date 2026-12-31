@@ -110,6 +110,32 @@ impl Projects {
         );
     }
 
+    /// Deletes the file or folder at `path`. Open files there are saved first, so none has edits
+    /// left that a later save would bring it back with.
+    pub fn delete(
+        &mut self,
+        worktree: &Path,
+        path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let unsaved = self.unsaved_files(worktree, cx).into_iter();
+        let unsaved = unsaved.map(|document| document.read(cx).key().path.clone());
+        let unsaved = unsaved
+            .filter(|unsaved| unsaved.starts_with(path))
+            .collect();
+        let saved = self.save_as_staged(worktree, unsaved, cx);
+        let failure = Failure::from(format!("Couldn't delete {}", path.display()));
+        let path = path.to_path_buf();
+        self.write_after(
+            saved,
+            worktree,
+            failure,
+            Touches::Files,
+            cx,
+            move |git, worktree, trust| git.delete_file(worktree, trust, &path),
+        )
+    }
+
     /// Settles the conflicted file at `path` by taking all of it from `side`, over what's on disk.
     pub fn take_side(
         &mut self,

@@ -513,13 +513,22 @@ impl MainView {
     /// stays.
     pub(super) fn close_gone_files(&mut self, cx: &mut Context<Self>) {
         let changes = self.worktree.changes(cx);
+        self.close_saved(
+            |tab| tab.changed && changes.uncommitted_file(&tab.key).is_none(),
+            cx,
+        );
+    }
+
+    /// Closes the file at `path`, or the files in the folder there. Keeps a tab with unsaved edits.
+    pub(super) fn close_files_in(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.close_saved(|tab| tab.key.path.starts_with(path), cx);
+    }
+
+    fn close_saved(&mut self, closes: impl Fn(&FileTab) -> bool, cx: &mut Context<Self>) {
         self.close_tabs(
             |tab, cx| match tab {
                 Tab::File(tab) => {
-                    tab.key.source == Source::Uncommitted
-                        && tab.changed
-                        && changes.uncommitted_file(&tab.key).is_none()
-                        && !tab.unsaved(cx)
+                    tab.key.source == Source::Uncommitted && closes(tab) && !tab.unsaved(cx)
                 }
                 Tab::Item(_) => false,
             },

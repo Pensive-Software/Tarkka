@@ -1,14 +1,15 @@
 //! The Files panel's right-click menu: a new file in the folder clicked, or in the folder of the
-//! file clicked, and copying the path of what was clicked or opening it in the file manager.
+//! file clicked, and copying the path of what was clicked, opening it in the file manager or
+//! deleting it.
 
 use std::path::{Path, PathBuf};
 
-use components::{ContextMenu, IconName};
+use components::{ContextMenu, IconName, MenuAction};
 use gpui::{
     AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
 };
 
-use super::FilesPanel;
+use super::{FilesEvent, FilesPanel};
 use crate::{
     popover::{self, Popover, PopoverHost},
     view_callback_with,
@@ -52,6 +53,7 @@ enum Item {
     NewFile,
     CopyPath,
     OpenInFileManager,
+    Delete,
 }
 
 impl TreeMenu {
@@ -62,6 +64,9 @@ impl TreeMenu {
         }
         let open = |label| (IconName::FolderOpen, label, Item::OpenInFileManager);
         items.extend(self.open_in_file_manager.clone().map(open));
+        if self.clicked.path().is_some() {
+            items.push((IconName::Trash2, "Delete".into(), Item::Delete));
+        }
         items
     }
 }
@@ -110,15 +115,23 @@ impl FilesPanel {
                     self.worktree.open_in_file_manager(path, cx);
                 }
             }
+            Item::Delete => {
+                if let Some(path) = clicked.path() {
+                    cx.emit(FilesEvent::DeletePicked(path.to_path_buf()));
+                }
+            }
         }
     }
 
     pub(super) fn tree_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
-        let items = menu
-            .items()
-            .into_iter()
-            .map(|(icon, label, _)| (icon, label));
+        let items = menu.items().into_iter().map(|(icon, label, item)| {
+            let action = MenuAction::new(icon, label);
+            match item {
+                Item::Delete => action.divided(),
+                _ => action,
+            }
+        });
         let menu = ContextMenu::new(items)
             .position(menu.position)
             .opened(opened)

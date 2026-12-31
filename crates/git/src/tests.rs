@@ -2263,3 +2263,28 @@ fn a_folder_outside_any_repository_fails() {
             .is_err()
     );
 }
+
+/// Another repository's files could be at the end of a link.
+#[cfg(unix)]
+#[test]
+fn deleting_never_follows_a_link() {
+    use std::os::unix::fs::symlink;
+    let repo = Repo::new();
+    repo.commit_all_empty("first");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("file");
+    fs::write(&file, "elsewhere\n").unwrap();
+    fs::create_dir(repo.path().join("folder")).unwrap();
+    for link in ["link", "folder/link"] {
+        symlink(elsewhere.path(), repo.path().join(link)).unwrap();
+    }
+    let git = GitCli::from_env();
+    let delete = |path: &str| git.delete_file(&repo.path(), Trust::Trusted, Path::new(path));
+
+    assert!(delete("link/file").is_err());
+    for path in ["link", "folder"] {
+        delete(path).unwrap();
+        assert!(repo.path().join(path).symlink_metadata().is_err());
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), "elsewhere\n");
+}

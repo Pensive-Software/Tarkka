@@ -383,16 +383,17 @@ impl FakeWorktree {
         Ok(())
     }
 
-    /// Deletes the file at `path` from the disk and the index, which resolves its conflict.
-    pub fn delete(&mut self, path: &Path) -> Result<()> {
-        let known = [&self.disk, &self.index];
-        if known.iter().all(|tree| !tree.contains_key(path)) && !self.conflicts.contains_key(path) {
-            bail!("pathspec '{}' did not match any files", path.display());
+    /// Deletes the file or folder at `path` from the disk and the index, which resolves its
+    /// conflicts.
+    pub fn delete(&mut self, path: &Path) {
+        let stays = |it: &PathBuf| !it.starts_with(path);
+        self.disk.retain(|it, _| stays(it));
+        self.index.retain(|it, _| stays(it));
+        self.ignored_folders.retain(stays);
+        let conflicted: Vec<_> = self.conflicts.keys().cloned().collect();
+        for conflicted in conflicted.iter().filter(|it| !stays(it)) {
+            self.settle(conflicted);
         }
-        self.disk.remove(path);
-        self.index.remove(path);
-        self.settle(path);
-        Ok(())
     }
 
     /// Commits what's staged as the commit `sha`, with `message`'s first line as its title.

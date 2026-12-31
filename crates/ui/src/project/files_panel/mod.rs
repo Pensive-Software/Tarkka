@@ -53,6 +53,8 @@ use crate::{
 pub(crate) enum FilesEvent {
     Picked(PathBuf),
     Created(PathBuf),
+    /// Delete was picked for the file or folder here.
+    DeletePicked(PathBuf),
 }
 
 pub(crate) struct FilesPanel {

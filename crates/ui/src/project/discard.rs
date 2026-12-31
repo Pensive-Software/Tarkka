@@ -1,8 +1,10 @@
-//! Discarding uncommitted files, from the Changes panel or the palette.
+//! Discarding uncommitted files, from the Changes panel or the palette, and deleting files and
+//! folders.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::Context;
+use model::FileChange;
 
 use super::{Panel, ProjectView};
 
@@ -32,6 +34,36 @@ impl ProjectView {
         cx.spawn(async move |this, cx| {
             if discard.await.is_ok() {
                 this.update(cx, |this, cx| this.close_gone_files(cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Discards a new file instead, which deletes it and offers Undo.
+    pub(super) fn delete(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let changes = self.worktree.changes(cx);
+        if changes.offers_stash() && changes.file(path).is_some_and(FileChange::is_new) {
+            return self.discard(vec![path.to_path_buf()], cx);
+        }
+        let path = path.to_path_buf();
+        let again = path.clone();
+        let trusted = self
+            .worktree
+            .trusted_or_ask(cx, move |this, _, cx| this.delete(&again, cx));
+        if !trusted {
+            return;
+        }
+        let worktree = self.worktree.path.clone();
+        let delete = self
+            .worktree
+            .projects
+            .update(cx, |projects, cx| projects.delete(&worktree, &path, cx));
+        cx.spawn(async move |this, cx| {
+            if delete.await.is_ok() {
+                this.update(cx, |this, cx| {
+                    (this.main_view).update(cx, |main_view, cx| main_view.close_files_in(&path, cx))
+                })
+                .ok();
             }
         })
         .detach();

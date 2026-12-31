@@ -146,9 +146,8 @@ pub trait GitBackend: Send + Sync + Debug {
         staged: bool,
     ) -> Result<()>;
 
-    /// Deletes the file at `path`, relative to the worktree's root, from the disk and the index,
-    /// as `git rm` does, which resolves a conflict left in it. Git deletes it even when it has
-    /// edits no commit has.
+    /// Deletes the file or folder at `path`, relative to the worktree's root, from the disk and the
+    /// index, which resolves the conflicts left in it. Edits and files no commit has go too.
     fn delete_file(&self, worktree: &Path, trust: Trust, path: &Path) -> Result<()>;
 
     /// Commits what's staged in the worktree, with `message`'s first line as the title and the

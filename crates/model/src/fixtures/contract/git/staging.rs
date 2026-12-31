@@ -28,6 +28,22 @@ pub(super) fn staging_shows_in_the_changes(backend: &dyn GitBackend, worktree: &
     assert_staged(&uncommitted, |file| file.path == first.path);
 }
 
+pub(super) fn a_deleted_folder_goes_with_its_new_files(backend: &dyn GitBackend, worktree: &Path) {
+    let folder = Path::new("folder");
+    let [added, new] = ["added.txt", "in/new.txt"].map(|file| folder.join(file));
+    for file in [&added, &new] {
+        backend.create_file(worktree, file).unwrap();
+    }
+    backend
+        .set_staged(worktree, Trusted, &[added], true)
+        .unwrap();
+    backend.delete_file(worktree, Trusted, folder).unwrap();
+    let files = backend.files(worktree, Trusted).unwrap().files;
+    assert!(files.iter().all(|path| !path.starts_with(folder)));
+    let left = changes(backend, worktree).uncommitted;
+    assert!(left.iter().all(|file| !file.path.starts_with(folder)));
+}
+
 pub(super) fn a_deleted_file_leaves_the_disk_and_is_staged(
     backend: &dyn GitBackend,
     worktree: &Path,

@@ -60,13 +60,7 @@ pub fn replace_file(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
 /// leaving it alone, when a file, folder or link is already there, and when a folder on the way is
 /// a link, which could lead out of `root`. Errors name `path`, not `root`.
 pub fn create_file(root: &Path, path: &Path) -> Result<()> {
-    let folders = path.ancestors().skip(1);
-    for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
-        let metadata = fs::symlink_metadata(root.join(folder));
-        if metadata.is_ok_and(|metadata| metadata.file_type().is_symlink()) {
-            anyhow::bail!("{} is a link", folder.display());
-        }
-    }
+    refuse_links_on_the_way(root, path)?;
     let full = root.join(path);
     let folder = full
         .parent()
@@ -81,6 +75,19 @@ pub fn create_file(root: &Path, path: &Path) -> Result<()> {
             .map(drop)
             .with_context(|| format!("Couldn't create {}", path.display())),
     }
+}
+
+/// Fails when a folder on the way from `root` to `path` is a link, which could lead out of `root`.
+/// What's at `path` can be one itself.
+pub fn refuse_links_on_the_way(root: &Path, path: &Path) -> Result<()> {
+    let folders = path.ancestors().skip(1);
+    for folder in folders.filter(|folder| !folder.as_os_str().is_empty()) {
+        let metadata = fs::symlink_metadata(root.join(folder));
+        if metadata.is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            anyhow::bail!("{} is a link", folder.display());
+        }
+    }
+    Ok(())
 }
 
 /// Where `path` ends up after following its symlinks. Unlike `fs::canonicalize`, the end doesn't

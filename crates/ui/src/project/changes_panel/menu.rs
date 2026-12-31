@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use components::{ContextMenu, IconButton, IconName};
+use components::{ContextMenu, IconButton, IconName, MenuAction};
 use gpui::{
     AnyElement, ClipboardItem, Context, Pixels, Point, SharedString, Window, div, prelude::*,
 };
@@ -27,6 +27,8 @@ enum MenuOn {
         /// What discarding the file does, unless Git won't set it aside now, as in a merge.
         discard: Option<DiscardVerb>,
         open_in_file_manager: Option<SharedString>,
+        /// Not offered for a new file, which discarding deletes.
+        delete: bool,
     },
     /// The More button, for every uncommitted file.
     Uncommitted,
@@ -42,6 +44,7 @@ enum Item {
     Discard,
     CopyPath,
     OpenInFileManager,
+    Delete,
     Stash,
     DiscardAll,
     Amend,
@@ -54,13 +57,16 @@ impl ChangesMenu {
             MenuOn::File {
                 discard,
                 open_in_file_manager,
+                delete,
                 ..
             } => {
                 let discard = discard.map(|verb| (verb.icon(), verb.name().into(), Item::Discard));
                 let copy = (IconName::Copy, "Copy path".into(), Item::CopyPath);
                 let open = |label| (IconName::FolderOpen, label, Item::OpenInFileManager);
                 let open = open_in_file_manager.clone().map(open);
-                discard.into_iter().chain([copy]).chain(open).collect()
+                let delete = delete.then(|| (IconName::Trash2, "Delete".into(), Item::Delete));
+                let items = discard.into_iter().chain([copy]);
+                items.chain(open).chain(delete).collect()
             }
             MenuOn::Uncommitted => {
                 let discard = DiscardVerb::Discard.icon();
@@ -110,6 +116,7 @@ impl ChangesPanel {
         self.hovered.set_path(PathTip::Dismissed);
         let on = MenuOn::File {
             open_in_file_manager: self.worktree.open_in_file_manager_label(&path, cx),
+            delete: !file.is_new() && self.worktree.is_on_disk(&path, cx),
             path,
             discard,
         };
@@ -168,6 +175,7 @@ impl ChangesPanel {
                 cx.write_to_clipboard(ClipboardItem::new_string(path));
             }
             (Item::OpenInFileManager, Some(path)) => self.worktree.open_in_file_manager(&path, cx),
+            (Item::Delete, Some(path)) => cx.emit(ChangesEvent::DeletePicked(path)),
             (Item::Stash, _) => self.stash(window, cx),
             (Item::DiscardAll, _) => cx.emit(ChangesEvent::DiscardAllPicked),
             (Item::Amend, _) => {
@@ -176,16 +184,19 @@ impl ChangesPanel {
             (Item::UndoCommit, _) => {
                 self.undo_last_commit(window, cx);
             }
-            (Item::Discard | Item::CopyPath | Item::OpenInFileManager, None) => {}
+            (Item::Discard | Item::CopyPath | Item::OpenInFileManager | Item::Delete, None) => {}
         }
     }
 
     pub(super) fn changes_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (menu, opened) = self.menu.shown()?;
-        let items = menu
-            .items()
-            .into_iter()
-            .map(|(icon, label, _)| (icon, label));
+        let items = menu.items().into_iter().map(|(icon, label, item)| {
+            let action = MenuAction::new(icon, label);
+            match item {
+                Item::Delete => action.divided(),
+                _ => action,
+            }
+        });
         let menu = ContextMenu::new(items)
             .position(menu.position)
             .opened(opened)

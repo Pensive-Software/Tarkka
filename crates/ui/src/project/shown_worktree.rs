@@ -109,11 +109,15 @@ impl ShownWorktree {
     /// isn't on disk, such as a commit's file that's gone since, or there's no file manager.
     pub fn open_in_file_manager_label(&self, path: &Path, cx: &App) -> Option<SharedString> {
         let file_manager = Desktop::global(cx).file_manager?;
-        let changes = self.changes(cx);
-        let on_disk = (changes.file(path))
-            .and_then(FileChange::is_on_disk)
-            .unwrap_or_else(|| self.files(cx).is_some_and(|files| files.has(path)));
+        let on_disk = self.is_on_disk(path, cx);
         on_disk.then(|| format!("Open in {}", file_manager.name).into())
+    }
+
+    /// Whether a file or folder is at `path`, as far as the changes and the list of files tell.
+    pub fn is_on_disk(&self, path: &Path, cx: &App) -> bool {
+        (self.changes(cx).file(path))
+            .and_then(FileChange::is_on_disk)
+            .unwrap_or_else(|| self.files(cx).is_some_and(|files| files.has(path)))
     }
 
     /// `path` is relative to the worktree.

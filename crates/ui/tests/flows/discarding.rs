@@ -62,7 +62,7 @@ fn the_files_panel_follows_a_discard_and_its_undo(cx: &mut TestAppContext) {
     assert!(window.shows("row:row.rs"));
 
     window.click("rail:Changes");
-    window.pick_in_menu("row:row.rs", "Delete file");
+    window.pick_in_menu("row:row.rs", "Delete");
     window.click("rail:Files");
     assert!(window.shows("row:scope.rs"));
     assert!(!window.shows("row:row.rs"));
