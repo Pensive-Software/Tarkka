@@ -53,6 +53,7 @@ mod list_row;
 mod loading_line;
 mod markdown_text;
 mod menu;
+mod merge_form;
 mod more_line;
 mod nav_list;
 mod next_card;
@@ -160,6 +161,7 @@ pub use list_row::{ListRow, ListRowHighlight, RowPlace};
 pub use loading_line::LoadingLine;
 pub use markdown_text::{CodeLook, Colored, MarkdownText, SuggestedLine};
 pub use menu::{MENU_CONTEXT, MenuAction, Opened, OpensMenu};
+pub use merge_form::{MergeForm, MessagePart};
 pub use nav_list::{NavItem, NavList};
 pub use next_card::NextCard;
 pub use notice_list::{NoticeList, NoticeRow};
@@ -284,6 +286,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         icon_picker::mocks(),
         range_slider::mocks(),
         reply_box::mocks(),
+        merge_form::mocks(),
         review_form::mocks(),
         reviews_card::mocks(),
         folder_field::mocks(),
