@@ -129,11 +129,3 @@ fn a_file_or_folder_opens_in_the_file_manager(cx: &mut TestAppContext) {
         assert_eq!(window.in_file_manager(), Some(shown));
     }
 }
-
-#[gpui::test]
-fn a_files_menu_offers_no_file_manager_where_there_is_none(cx: &mut TestAppContext) {
-    let mut window = App::new(cx).without_file_manager().open_changes(TARKKA);
-    window.right_click("row:palette.rs");
-    assert!(window.shows("menu-item:Copy path"));
-    assert_eq!(window.count("menu-item:Open in"), 0);
-}

@@ -7,7 +7,11 @@ use anyhow::{Result, anyhow, bail};
 use futures::channel::oneshot;
 use gpui::{App, Context, SharedString, Task, WeakEntity};
 
-use super::{Projects, UNDO_FOR, WorktreeState, popped::stash_kept, writes::stash_message};
+use super::{
+    Projects, UNDO_FOR, WorktreeState,
+    popped::stash_kept,
+    writes::{Touches, stash_message},
+};
 use crate::{Changes, Failure, FileChange, FileStatus, Notice, Notices, Origin, Restore, Restored};
 
 /// Changes that were discarded and can still come back.
@@ -152,7 +156,9 @@ impl Projects {
                 }
                 .await;
                 // The read shows what Git has, whether or not it set the files aside.
-                if let Ok(read) = this.update(cx, |this, cx| this.read_changes(worktree, cx)) {
+                if let Ok(read) =
+                    this.update(cx, |this, cx| this.read_after(worktree, Touches::Files, cx))
+                {
                     read.await.ok();
                 }
                 done.send(result).ok();
@@ -179,13 +185,19 @@ impl Projects {
         let unfinished = self.changes(worktree, cx).and_then(|it| it.unfinished());
         let popped = Some(sha.clone());
         let failure = Failure::from("Couldn't undo the discard");
-        let restored = self.write(worktree, failure, cx, move |git, worktree, trust| {
-            let restored = git.restore_stash(worktree, trust, &sha, Restore::Pop)?;
-            if restored == Restored::Clean {
-                git.set_staged(worktree, trust, &restage, true)?;
-            }
-            Ok(restored)
-        });
+        let restored = self.write(
+            worktree,
+            failure,
+            Touches::Files,
+            cx,
+            move |git, worktree, trust| {
+                let restored = git.restore_stash(worktree, trust, &sha, Restore::Pop)?;
+                if restored == Restored::Clean {
+                    git.set_staged(worktree, trust, &restage, true)?;
+                }
+                Ok(restored)
+            },
+        );
         let restored = self.remember_popped(worktree, popped, restored, cx);
         cx.spawn(async move |_, cx| {
             let restored = restored.await?;
@@ -230,9 +242,13 @@ impl Projects {
                     return;
                 }
                 let failure = Failure::quiet("Couldn't drop a discarded file's stash");
-                this.write(&worktree, failure, cx, move |git, worktree, trust| {
-                    git.drop_stash(worktree, trust, &sha)
-                })
+                this.write(
+                    &worktree,
+                    failure,
+                    Touches::Git,
+                    cx,
+                    move |git, worktree, trust| git.drop_stash(worktree, trust, &sha),
+                )
                 .detach();
             })
             .ok();

@@ -207,10 +207,16 @@ async fn a_worktrees_head_follows_a_commit_on_no_branch_and_a_rebase(cx: &mut Te
     let branch = SharedString::from("morgan/ui-scaling");
     let stops = projects.update(cx, |projects, cx| {
         let git = git.clone();
-        projects.write(root, "Couldn't pull".into(), cx, move |_, root, _| {
-            git.start_rebase(root, fixtures::rebasing());
-            Ok(())
-        })
+        projects.write(
+            root,
+            "Couldn't pull".into(),
+            Touches::Files,
+            cx,
+            move |_, root, _| {
+                git.start_rebase(root, fixtures::rebasing());
+                Ok(())
+            },
+        )
     });
     stops.await.unwrap();
     let rebasing = Some(Head::Rebasing(branch.clone()));
@@ -347,4 +353,27 @@ async fn a_pull_and_a_background_fetch_never_overlap(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let calls = git.reached_remote();
     assert_eq!(calls[2..], [RemoteCall::Pull], "fetched beside the pull");
+}
+
+/// .config/ghostty/config is only on work-setup.
+#[gpui::test]
+async fn what_a_merge_brings_in_is_listed_until_its_aborted(cx: &mut TestAppContext) {
+    let root = Path::new(fixtures::DOTFILES_ROOT);
+    let projects = cx.new(|_| fixtures::trusting(Arc::default()));
+    let lists_it = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        projects.read_with(cx, |projects, cx| {
+            let files = projects.read_worktree(root, cx).unwrap().files();
+            files.unwrap().lists(Path::new(".config/ghostty/config"))
+        })
+    };
+    let merge = projects.update(cx, |projects, cx| {
+        projects.merge(root, fixtures::WORK_SETUP.into(), cx)
+    });
+    merge.await.unwrap();
+    assert!(lists_it(cx));
+
+    let abort = projects.update(cx, |projects, cx| projects.abort_merge(root, cx));
+    abort.await.unwrap();
+    assert!(!lists_it(cx));
 }

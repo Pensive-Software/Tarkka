@@ -87,9 +87,11 @@ impl FileChange {
         self.index.or(self.worktree).unwrap_or(FileStatus::Modified)
     }
 
-    /// Whether it's there on disk, rather than deleted.
-    pub fn is_on_disk(&self) -> bool {
-        self.worktree.or(self.index) != Some(FileStatus::Deleted)
+    /// Whether it's there on disk, rather than deleted. `None` for a conflicted file, whose status
+    /// is the same when both sides deleted it.
+    pub fn is_on_disk(&self) -> Option<bool> {
+        let status = self.worktree.or(self.index);
+        (!self.is_conflicted()).then_some(status != Some(FileStatus::Deleted))
     }
 
     /// Whether no commit has it, so discarding its changes deletes it.

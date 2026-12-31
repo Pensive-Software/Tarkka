@@ -8,7 +8,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Focusable, Subscription, Window, actions,
     div, prelude::*,
 };
-use model::{Claims, Notice, Origin, WorktreeFiles};
+use model::{Claims, Notice, Origin};
 
 use super::{FilesEvent, FilesPanel};
 use crate::{
@@ -94,7 +94,7 @@ impl FilesPanel {
         if self
             .worktree
             .files(cx)
-            .is_some_and(|files| taken(&files, &path))
+            .is_some_and(|files| files.lists(&path))
         {
             let error = anyhow::anyhow!("{} already exists", path.display());
             return self.refuse_new_file(Notice::failed(FAILED, Origin::Ui, &error), cx);
@@ -207,15 +207,6 @@ fn new_path(folder: &Path, name: &str) -> Result<PathBuf, &'static str> {
         return Err("Name a file inside the worktree");
     }
     Ok(folder.join(path))
-}
-
-fn taken(files: &WorktreeFiles, path: &Path) -> bool {
-    files
-        .files
-        .iter()
-        .chain(&files.ignored_files)
-        .chain(&files.ignored_folders)
-        .any(|listed| listed.starts_with(path))
 }
 
 #[cfg(test)]

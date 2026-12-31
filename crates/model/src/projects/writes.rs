@@ -19,6 +19,15 @@ use crate::{
 /// How long a fetch in the background waits after the last one.
 const BACKGROUND_FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// What a write can change, so what's read again after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Touches {
+    /// Only what Git keeps, such as the index and the branches.
+    Git,
+    /// Which files are in the worktree too. Listing them can be slow in a big repository.
+    Files,
+}
+
 impl WorktreeState {
     /// Runs `change` on the cached changes, ahead of a write that makes it in Git's index, or
     /// returns false before they're read. Until that write is done a read finds the index as it
@@ -92,6 +101,7 @@ impl Projects {
         self.write_index(
             worktree,
             format!("Couldn't delete {}", path.display()),
+            Touches::Files,
             |changes| changes.delete_file(path),
             move |git, worktree, trust| git.delete_file(worktree, trust, &deleted),
             cx,
@@ -110,6 +120,7 @@ impl Projects {
         self.write_index(
             worktree,
             format!("Couldn't settle {}", path.display()),
+            Touches::Files,
             |changes| changes.set_staged_paths(&[path.to_path_buf()], true),
             move |git, worktree, trust| git.take_side(worktree, trust, &taken, side),
             cx,
@@ -130,6 +141,7 @@ impl Projects {
         self.write_index(
             worktree,
             "Couldn't reopen the conflict",
+            Touches::Files,
             |changes| changes.reopen_conflict(path),
             move |git, worktree, trust| {
                 git.reopen_conflict(worktree, trust, &reopened)?;
@@ -163,9 +175,13 @@ impl Projects {
             document.update(cx, |document, cx| document.save(cx));
         }
         let path = path.to_path_buf();
-        let restarted = self.write(worktree, title.into(), cx, move |git, worktree, trust| {
-            git.restart_conflict(worktree, trust, &path)
-        });
+        let restarted = self.write(
+            worktree,
+            title.into(),
+            Touches::Files,
+            cx,
+            move |git, worktree, trust| git.restart_conflict(worktree, trust, &path),
+        );
         cx.spawn(async move |_, cx| {
             restarted.await?;
             if let Some(document) = document {
@@ -194,6 +210,7 @@ impl Projects {
         self.write_index(
             worktree,
             title,
+            Touches::Git,
             |changes| changes.set_staged_paths(paths, staged),
             move |git, worktree, trust| git.set_staged(worktree, trust, &pathspecs, staged),
             cx,
@@ -207,6 +224,7 @@ impl Projects {
         &mut self,
         worktree: &Path,
         failure: impl Into<Failure>,
+        touches: Touches,
         show: impl FnOnce(&mut Changes),
         write: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<()> + Send + 'static,
         cx: &mut Context<Self>,
@@ -235,7 +253,7 @@ impl Projects {
                 written.ok();
                 let read = this.update(cx, |this, cx| {
                     state.update(cx, |state, _| state.unwritten -= 1).ok();
-                    this.read_changes(worktree, cx)
+                    this.read_after(worktree, touches, cx)
                 });
                 if let Ok(read) = read {
                     read.await.ok();
@@ -435,8 +453,8 @@ impl Projects {
         })
     }
 
-    /// Checks out a branch in `worktree`, then reads the project's branches and themes and the
-    /// worktree's files again. Git refuses rather than overwrite uncommitted changes.
+    /// Checks out a branch in `worktree`, then reads the project's branches and themes again. Git
+    /// refuses rather than overwrite uncommitted changes.
     pub fn check_out(
         &mut self,
         project: ProjectId,
@@ -451,16 +469,18 @@ impl Projects {
             }
         };
         // No control shows a refused checkout, so it toasts.
-        let write = self.write(worktree, title.into(), cx, move |git, worktree, trust| {
-            git.check_out(worktree, trust, &checkout)
-        });
-        let worktree = worktree.to_path_buf();
+        let write = self.write(
+            worktree,
+            title.into(),
+            Touches::Files,
+            cx,
+            move |git, worktree, trust| git.check_out(worktree, trust, &checkout),
+        );
         cx.spawn(async move |this, cx| {
             let result = write.await;
             this.update(cx, |this, cx| {
                 this.read_repository(project, cx).detach();
                 this.read_themes(project, cx).detach();
-                this.read_files(worktree, cx).detach();
             })?;
             result
         })
@@ -480,6 +500,7 @@ impl Projects {
         let write = self.write(
             worktree,
             "Couldn't create worktree".into(),
+            Touches::Git,
             cx,
             move |git, worktree, trust| git.add_worktree(worktree, trust, &folder, &checkout),
         );
@@ -502,6 +523,7 @@ impl Projects {
         self.write(
             worktree,
             "Couldn't merge".into(),
+            Touches::Files,
             cx,
             move |git, worktree, trust| git.merge(worktree, trust, &branch),
         )
@@ -597,7 +619,7 @@ impl Projects {
                     }
                     Ok(())
                 };
-                this.write_after(fetched, worktree, failure, cx, git_work)
+                this.write_after(fetched, worktree, failure, work.touches(), cx, git_work)
             },
             says,
             cx,
@@ -619,7 +641,7 @@ impl Projects {
             Operation::git(worktree, work),
             |this, failure, cx| {
                 let saved = this.save_as_staged(worktree, unsaved, cx);
-                this.write_after(saved, worktree, failure, cx, git_work)
+                this.write_after(saved, worktree, failure, work.touches(), cx, git_work)
             },
             says,
             cx,
@@ -627,16 +649,17 @@ impl Projects {
     }
 
     /// Runs `work` on `worktree` after every write before it, so a push sees the commit just
-    /// made, then reads the changes again whether or not Git accepted it. A failure is reported as
-    /// `failure` says and returned.
+    /// made, then reads what it `touches` again whether or not Git accepted it. A failure is reported
+    /// as `failure` says and returned.
     pub(super) fn write<T: Send + 'static>(
         &mut self,
         worktree: &Path,
         failure: Failure,
+        touches: Touches,
         cx: &mut Context<Self>,
         work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
-        self.write_after(async |_, _| Ok(()), worktree, failure, cx, work)
+        self.write_after(async |_, _| Ok(()), worktree, failure, touches, cx, work)
     }
 
     /// [`Self::write`] that does `before` first, once its turn comes, and leaves out `work` when
@@ -646,6 +669,7 @@ impl Projects {
         before: impl AsyncFnOnce(&WeakEntity<Self>, &mut AsyncApp) -> Result<()> + 'static,
         worktree: &Path,
         failure: Failure,
+        touches: Touches,
         cx: &mut Context<Self>,
         work: impl FnOnce(&dyn GitBackend, &Path, Trust) -> Result<T> + Send + 'static,
     ) -> Task<Result<T>> {
@@ -660,7 +684,9 @@ impl Projects {
                 let Some(result) = result else {
                     return;
                 };
-                let read = this.update(cx, |this, cx| this.read_changes(worktree.clone(), cx));
+                let read = this.update(cx, |this, cx| {
+                    this.read_after(worktree.clone(), touches, cx)
+                });
                 if let Ok(read) = read {
                     read.await.ok();
                 }
@@ -672,6 +698,20 @@ impl Projects {
         );
         cx.background_executor()
             .spawn(async move { written.await? })
+    }
+
+    /// Reads `worktree`'s changes again after a write there, and starts listing its files again if
+    /// the write `touches` them. The task doesn't wait for the list.
+    pub(super) fn read_after(
+        &mut self,
+        worktree: PathBuf,
+        touches: Touches,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        if touches == Touches::Files {
+            self.read_files(worktree.clone(), cx).detach();
+        }
+        self.read_changes(worktree, cx)
     }
 
     /// Runs a write whose turn it is, once no save is under way that could land on the files Git

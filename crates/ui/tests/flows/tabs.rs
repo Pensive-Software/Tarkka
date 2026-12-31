@@ -302,6 +302,8 @@ fn a_tabs_file_opens_in_the_file_manager_until_its_deleted(cx: &mut TestAppConte
         let root = Path::new(TARKKA_ROOT);
         git.delete_file(root, Trust::Trusted, Path::new("README.md"))
             .unwrap();
+        git.commit(root, Trust::Trusted, "Delete the readme")
+            .unwrap();
     });
     window.activate();
     window.right_click("tab:README.md");

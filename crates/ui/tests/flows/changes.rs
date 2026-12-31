@@ -6,7 +6,7 @@ use std::{
 use gpui::TestAppContext;
 use model::{
     GitBackend as _, Projects, Staging, Trust,
-    fixtures::{self, FailingRead, FakeGit, HARBOR, TARKKA, TARKKA_ROOT},
+    fixtures::{self, FailingRead, FakeGit, HARBOR, HARBOR_ROOT, TARKKA, TARKKA_ROOT},
 };
 
 use crate::driver::{App, Area, Key, Window};
@@ -176,6 +176,23 @@ fn only_a_file_thats_on_disk_opens_in_the_file_manager(cx: &mut TestAppContext) 
     window.pick_in_menu("row:palette.rs", "Open in Finder");
     let palette = Path::new(TARKKA_ROOT).join(PALETTE);
     assert_eq!(window.in_file_manager(), Some(palette));
+}
+
+/// A rename on each side of a merge leaves the old path conflicted and gone.
+#[gpui::test]
+fn a_conflicted_file_opens_in_the_file_manager_while_its_on_disk(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_changes(HARBOR);
+    window.right_click("row:layout.rs");
+    assert!(window.shows("menu-item:Open in Finder"));
+    window.press(Key::Dismiss);
+
+    window.deactivate();
+    app.outside_tarkka(|git| git.lose_file(Path::new(HARBOR_ROOT), "src/gui/layout.rs"));
+    window.activate();
+    window.right_click("row:layout.rs");
+    assert!(window.shows("menu-item:Copy path"));
+    assert!(!window.shows("menu-item:Open in Finder"));
 }
 
 #[gpui::test]

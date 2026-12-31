@@ -224,6 +224,9 @@ struct ProjectState {
     unmerged: Option<Arc<Unmerged>>,
 }
 
+/// Tags the reads of a worktree's files.
+enum FilesRead {}
+
 /// What Tarkka has read and opened in one worktree. The views showing the worktree observe it, so
 /// a change in one worktree redraws only them.
 #[derive(Default)]
@@ -236,6 +239,7 @@ pub struct WorktreeState {
     /// How many of the base's commits the changes are read with.
     earlier: usize,
     files: Option<Arc<WorktreeFiles>>,
+    file_reads: Generation<FilesRead>,
     /// What each pull request read here changes.
     compared: HashMap<Source, Vec<FileChange>>,
     /// Files open as documents, or being read as one.
@@ -449,8 +453,10 @@ impl Projects {
         })
     }
 
-    /// Lists the files in the worktree at `worktree`, replacing what's cached.
+    /// Lists the files in the worktree at `worktree`, replacing what's cached. As with the changes,
+    /// a read that finishes after a newer one started is dropped.
     pub fn read_files(&mut self, worktree: PathBuf, cx: &mut Context<Self>) -> Task<Result<()>> {
+        let ticket = self.update_worktree(&worktree, cx, |state, _| state.file_reads.advance());
         let read = self.call_git(
             &worktree,
             "Couldn't list files",
@@ -459,7 +465,12 @@ impl Projects {
         );
         cx.spawn(async move |this, cx| {
             let files = read.await?;
-            this.update(cx, |this, cx| this.insert_files(&worktree, files, cx))
+            this.update(cx, |this, cx| {
+                let state = this.read_worktree(&worktree, cx);
+                if state.is_some_and(|state| state.file_reads.current() == ticket) {
+                    this.insert_files(&worktree, files, cx);
+                }
+            })
         })
     }
 

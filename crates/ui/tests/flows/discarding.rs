@@ -56,6 +56,24 @@ fn undo_brings_a_discarded_file_back_and_shows_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_files_panel_follows_a_discard_and_its_undo(cx: &mut TestAppContext) {
+    let mut window = App::new(cx).open_editor(TARKKA, "scope.rs");
+    window.click("rail:Files");
+    assert!(window.shows("row:row.rs"));
+
+    window.click("rail:Changes");
+    window.pick_in_menu("row:row.rs", "Delete file");
+    window.click("rail:Files");
+    assert!(window.shows("row:scope.rs"));
+    assert!(!window.shows("row:row.rs"));
+
+    window.click("rail:Changes");
+    window.click("undo-discard");
+    window.click("rail:Files");
+    assert!(window.shows("row:row.rs"));
+}
+
+#[gpui::test]
 fn the_file_under_a_discarded_one_is_shown_or_else_the_one_above(cx: &mut TestAppContext) {
     let mut window = App::new(cx).open_changes(TARKKA);
     show(&mut window, "colors.rs");

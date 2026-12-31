@@ -130,12 +130,6 @@ impl App {
         self
     }
 
-    /// Has no file manager, as in the browser.
-    pub fn without_file_manager(self) -> Self {
-        self.cx.update(|cx| cx.set_global(Desktop::default()));
-        self
-    }
-
     /// Has pull requests read from the sample forge, which the desktop app doesn't have yet.
     pub fn with_forge(self, forge: Arc<FakeForge>) -> Self {
         self.cx.update(|cx| {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use gpui::{Context, SharedString, Task};
 
-use super::{GitWork, Projects, UNDO_FOR, WorktreeState, operations::Says};
+use super::{GitWork, Projects, UNDO_FOR, WorktreeState, operations::Says, writes::Touches};
 use crate::{Changes, Failure};
 
 /// An amend that can still be undone.
@@ -97,9 +97,13 @@ impl Projects {
         };
         let replaced = pending.amended.replaced;
         let failure = Failure::from("Couldn't undo the amend");
-        self.write(worktree, failure, cx, move |git, worktree, trust| {
-            git.undo_amend(worktree, trust, &replaced)
-        })
+        self.write(
+            worktree,
+            failure,
+            Touches::Git,
+            cx,
+            move |git, worktree, trust| git.undo_amend(worktree, trust, &replaced),
+        )
     }
 
     /// Keeps the amend in `worktree` from ending while `held`, as while the pointer is on its
@@ -133,9 +137,13 @@ impl Projects {
     /// failure toasts, since no control shows it.
     pub fn undo_commit(&mut self, worktree: &Path, cx: &mut Context<Self>) -> Task<Result<()>> {
         let failure = Failure::from("Couldn't undo the commit");
-        self.write(worktree, failure, cx, |git, worktree, trust| {
-            git.undo_commit(worktree, trust)
-        })
+        self.write(
+            worktree,
+            failure,
+            Touches::Git,
+            cx,
+            |git, worktree, trust| git.undo_commit(worktree, trust),
+        )
     }
 
     /// Shows the newest commit in `worktree` as just amended, in place of the commit `replaced`,

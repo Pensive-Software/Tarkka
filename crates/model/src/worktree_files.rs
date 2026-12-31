@@ -18,11 +18,15 @@ impl WorktreeFiles {
     /// Whether a file or folder is at `path`, as far as the lists tell: anything in an ignored
     /// folder counts.
     pub fn has(&self, path: &Path) -> bool {
-        let mut listed = (self.files.iter())
+        self.lists(path) || (self.ignored_folders.iter()).any(|folder| path.starts_with(folder))
+    }
+
+    /// Whether the lists name a file or folder at `path`, or anything in it.
+    pub fn lists(&self, path: &Path) -> bool {
+        (self.files.iter())
             .chain(&self.ignored_files)
-            .chain(&self.ignored_folders);
-        listed.any(|listed| listed.starts_with(path))
-            || (self.ignored_folders.iter()).any(|folder| path.starts_with(folder))
+            .chain(&self.ignored_folders)
+            .any(|listed| listed.starts_with(path))
     }
 }
 

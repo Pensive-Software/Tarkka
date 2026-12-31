@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use gpui::{Context, EventEmitter, SharedString, Task};
 
-use super::Projects;
+use super::{Projects, writes::Touches};
 use crate::{Claim, Failure, Notice, Notices, Origin};
 
 /// Git work a control in a worktree starts.
@@ -46,6 +46,23 @@ impl GitWork {
     /// Whether it talks to the remotes, which two at once of in one repository can make fail.
     pub(super) fn reaches_remote(self) -> bool {
         matches!(self, GitWork::Fetch | GitWork::Pull | GitWork::Push)
+    }
+
+    pub(super) fn touches(self) -> Touches {
+        match self {
+            GitWork::Fetch
+            | GitWork::Push
+            | GitWork::Commit
+            | GitWork::DropStash
+            | GitWork::EndSettling => Touches::Git,
+            GitWork::Pull
+            | GitWork::Stash
+            | GitWork::PopStash
+            | GitWork::ApplyStash
+            | GitWork::ContinueRebase
+            | GitWork::AbortMerge
+            | GitWork::AbortRebase => Touches::Files,
+        }
     }
 
     pub fn failed(self) -> &'static str {

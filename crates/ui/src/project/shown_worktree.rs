@@ -108,10 +108,10 @@ impl ShownWorktree {
     /// isn't on disk, such as a commit's file that's gone since, or there's no file manager.
     pub fn open_in_file_manager_label(&self, path: &Path, cx: &App) -> Option<SharedString> {
         let file_manager = Desktop::global(cx).file_manager?;
-        let on_disk = match self.changes(cx).file(path) {
-            Some(change) => change.is_on_disk(),
-            None => self.files(cx).is_some_and(|files| files.has(path)),
-        };
+        let changes = self.changes(cx);
+        let on_disk = (changes.file(path))
+            .and_then(FileChange::is_on_disk)
+            .unwrap_or_else(|| self.files(cx).is_some_and(|files| files.has(path)));
         on_disk.then(|| format!("Open in {}", file_manager.name).into())
     }
 
@@ -148,3 +148,6 @@ impl ShownWorktree {
         cx.emit(TrustWanted::to(cx.weak_entity(), act));
     }
 }
+
+#[cfg(test)]
+mod tests;
