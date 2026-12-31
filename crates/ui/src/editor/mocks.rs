@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use components::Answer;
 use gpui::{
     AnyView, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, Styled, Window,
-    div,
+    div, point,
 };
 use mock::Mock;
 use model::{
@@ -45,6 +45,11 @@ impl Editor {
         }
         // At once, so a mock can step on from there.
         self.find_typed(cx);
+    }
+
+    fn offset_of(&self, words: &str, cx: &App) -> usize {
+        let text = self.text(cx).expect("the sample is open").to_string();
+        text.find(words).expect("the sample has the text")
     }
 
     pub fn show_link(&mut self, offset: usize, cx: &mut Context<Self>) {
@@ -101,6 +106,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             blamed(Mode::Changes, window, cx)
         })
         .size(380., 520.),
+        Mock::new("editor", "menu", |window, cx| {
+            menu("private final int limit", window, cx)
+        })
+        .size(760., 420.),
+        Mock::new("editor", "menu_nothing_selected", |window, cx| {
+            menu("", window, cx)
+        })
+        .size(760., 420.),
         // The server's colors over tree-sitter's, in a theme that gives parameters their own.
         Mock::new("editor", "language_colors_paper", |window, cx| {
             cx.set_global(Theme::tarkka_paper());
@@ -211,6 +224,24 @@ fn blame_card(row: usize, window: &mut Window, cx: &mut App) -> AnyView {
     )
 }
 
+/// Right-clicked with `selected` selected.
+fn menu(selected: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
+    open(
+        TARKKA_ROOT,
+        SYNTAX_SAMPLE,
+        Mode::File,
+        move |editor, _, window, cx| {
+            let start = editor.offset_of(selected, cx);
+            (editor.selection).select(start..start + selected.len());
+            let at = point(dp(300.), dp(70.)).map(|it| it.to_pixels(window.rem_size()));
+            editor.open_menu(at, window, cx);
+            editor.menu.highlight(Some(3));
+        },
+        window,
+        cx,
+    )
+}
+
 fn conflicted(window: &mut Window, cx: &mut App) -> AnyView {
     open(
         HARBOR_ROOT,
@@ -297,17 +328,13 @@ enum Then {
 
 impl Then {
     fn happen(self, editor: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
-        let offset = |on: &str, cx: &App| {
-            let text = editor.text(cx).expect("the sample is open").to_string();
-            text.find(on).expect("the sample has the text")
-        };
         match self {
             Then::Rests(on) => {
                 // About where the text is, past the line numbers.
                 let x = dp(300.).to_pixels(window.rem_size());
-                editor.hover(offset(on, cx), x, cx);
+                editor.hover(editor.offset_of(on, cx), x, cx);
             }
-            Then::HoldsCtrl(on) => editor.show_link(offset(on, cx), cx),
+            Then::HoldsCtrl(on) => editor.show_link(editor.offset_of(on, cx), cx),
             Then::Finds(query) => editor.find_text(query, window, cx),
         }
     }
@@ -377,6 +404,7 @@ impl Render for Frame {
         div()
             .size_full()
             .bg(cx.theme().colors.surface_app)
+            .font_family(cx.theme().fonts.ui.clone())
             .child(self.0.clone())
     }
 }

@@ -191,20 +191,25 @@ fn selected_text<V: TextEditing>(view: &V, cx: &App) -> Option<String> {
     (!range.is_empty()).then(|| text.byte_slice(range).to_string())
 }
 
-fn copy<V: TextEditing>(view: &mut V, _: &Copy, _: &mut Window, cx: &mut Context<V>) {
+pub(crate) fn copy<V: TextEditing>(view: &mut V, _: &Copy, _: &mut Window, cx: &mut Context<V>) {
     if let Some(text) = selected_text(view, cx) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 }
 
-fn cut<V: TextEditing>(view: &mut V, _: &Cut, window: &mut Window, cx: &mut Context<V>) {
+pub(crate) fn cut<V: TextEditing>(view: &mut V, _: &Cut, window: &mut Window, cx: &mut Context<V>) {
     if let Some(text) = selected_text(view, cx) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         view.replace(None, "", window, cx);
     }
 }
 
-fn paste<V: TextEditing>(view: &mut V, _: &Paste, window: &mut Window, cx: &mut Context<V>) {
+pub(crate) fn paste<V: TextEditing>(
+    view: &mut V,
+    _: &Paste,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) {
     if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
         view.replace(None, &text, window, cx);
     }

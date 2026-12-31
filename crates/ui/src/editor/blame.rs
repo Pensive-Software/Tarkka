@@ -137,7 +137,7 @@ impl Editor {
     fn hover_blame(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
         match &self.blame.source {
             Some(source) if !hovered => source.card.update(cx, |card, cx| card.leave(row, cx)),
-            _ if self.selecting => {}
+            _ if self.selecting || self.menu.key().is_some() => {}
             _ => self.rest_on_blame(row, HOVER_DELAY, cx),
         }
     }

@@ -5,6 +5,7 @@ mod editing;
 mod find;
 mod hover;
 mod lines;
+mod menu;
 mod own_text;
 mod pane_view;
 mod saving;

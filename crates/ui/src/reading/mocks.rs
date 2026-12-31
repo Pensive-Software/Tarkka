@@ -5,7 +5,7 @@ use std::{mem, sync::Arc, time::Duration};
 use components::after_layout;
 use gpui::{
     AnyView, App, AppContext, Context, Entity, Focusable, Modifiers, MouseMoveEvent, Pixels,
-    PlatformInput, Window,
+    PlatformInput, Window, point,
 };
 use mock::Mock;
 use model::{
@@ -18,7 +18,7 @@ use model::{
     },
 };
 use settings::Scope;
-use theme::DensityPreset;
+use theme::{DensityPreset, dp};
 
 use super::{
     AddComment, FindFile, OpenMerge, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack,
@@ -932,6 +932,16 @@ pub(crate) fn mocks() -> Vec<Mock> {
             let then: Then = |view, window, cx| {
                 open_thread(view, window, cx);
                 point_at_thread(window, cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "line_menu", |window, cx| {
+            let then: Then = |view, window, cx| {
+                step(view, 1, window, cx);
+                view.pick_more_down(&PickMoreDown, window, cx);
+                let at = point(dp(560.), dp(156.)).map(|it| it.to_pixels(window.rem_size()));
+                view.open_line_menu(at, window, cx);
+                view.line_menu.highlight(Some(0));
             };
             from_git(FakeGit::default(), |_| {}, then, window, cx)
         }),

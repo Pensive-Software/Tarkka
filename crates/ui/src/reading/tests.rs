@@ -556,7 +556,7 @@ fn a_draft_stays_on_its_lines_while_the_keys_move_on_the_page(cx: &mut TestAppCo
     assert_eq!(unsent(&view, cx), [written]);
 }
 
-fn written(
+pub(super) fn written(
     view: &Entity<ReadingView>,
     cx: &mut VisualTestContext,
 ) -> Option<(String, (DiffLine, DiffLine))> {
@@ -675,7 +675,7 @@ fn each_dropped_comment_has_its_own_time(cx: &mut TestAppContext) {
 }
 
 /// The middle of the number beside `line` of `file`.
-fn number(
+pub(super) fn number(
     file: usize,
     line: DiffLine,
     view: &Entity<ReadingView>,

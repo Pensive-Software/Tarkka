@@ -43,6 +43,7 @@ pub enum IconName {
     CircleHelp,
     CircleHelpFilled,
     CircleX,
+    ClipboardPaste,
     Clock,
     Cloud,
     #[strum(serialize = "columns-2")]
@@ -104,6 +105,7 @@ pub enum IconName {
     Rows2,
     #[strum(serialize = "rows-3")]
     Rows3,
+    Scissors,
     ScrollText,
     Search,
     SearchX,

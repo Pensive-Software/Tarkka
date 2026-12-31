@@ -16,6 +16,7 @@ mod input;
 mod keys;
 mod line;
 mod lines;
+mod menu;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod mouse;
@@ -71,6 +72,7 @@ pub(crate) use wrap::{Wrap, code_style, declare_settings as declare_wrap_setting
 
 use crate::{
     list_splice::splice_changed,
+    popover::Popover,
     text_editing::{Selection, TextEditing, movement},
 };
 
@@ -138,6 +140,7 @@ pub struct Editor {
     layouts: Layouts,
     find: Option<find::Find>,
     blame: BlameColumn,
+    menu: Popover<menu::CodeMenu>,
     hover: Option<HoverState>,
     /// The word under the pointer while Ctrl is held, which a click goes to the definition of.
     link: Option<Range<usize>>,
@@ -187,6 +190,7 @@ impl Editor {
             layouts: Layouts::default(),
             find: None,
             blame: BlameColumn::default(),
+            menu: Popover::default(),
             hover: None,
             link: None,
             definition: None,

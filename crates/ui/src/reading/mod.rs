@@ -18,6 +18,7 @@ mod files_list;
 mod folded_list;
 mod follow;
 mod geometry;
+mod line_menu;
 mod lines;
 mod loading;
 mod measure;
@@ -260,6 +261,7 @@ pub(crate) struct ReadingView {
     pick: Option<Pick>,
     picked_by: PickedBy,
     drag: Option<Drag>,
+    line_menu: Popover<line_menu::LineMenu>,
     writing: Option<Writing>,
     dropped: Dropped,
     more: Popover<standing::More>,
@@ -329,6 +331,7 @@ impl ReadingView {
             pick: None,
             picked_by: PickedBy::default(),
             drag: None,
+            line_menu: Popover::default(),
             writing: None,
             dropped: Dropped::default(),
             more: Popover::default(),
@@ -518,6 +521,7 @@ impl Render for ReadingView {
             .children(under_title)
             .child(content)
             .children(self.confirm_dialog(window, cx))
+            .children(self.render_line_menu(cx))
     }
 }
 

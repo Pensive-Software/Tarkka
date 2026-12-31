@@ -19,6 +19,16 @@ impl Editor {
         Some(layout.offset_at(position, self.scroll_x))
     }
 
+    /// `None` beside the text's lines, such as on a removed one. Goes by where lines were painted
+    /// last frame.
+    pub(super) fn offset_on_line(&self, position: Point<Pixels>) -> Option<usize> {
+        let layouts = self.layouts.borrow();
+        let layout = layouts
+            .iter()
+            .find(|layout| layout.bounds.contains(&position))?;
+        Some(layout.offset_at(position, self.scroll_x))
+    }
+
     pub(super) fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -67,7 +77,7 @@ impl Editor {
             }
             return;
         }
-        if event.pressed_button.is_some() {
+        if event.pressed_button.is_some() || self.menu.key().is_some() {
             return;
         }
         self.update_link(event.position, &event.modifiers, cx);

@@ -5,7 +5,7 @@ mod card;
 
 use std::sync::Arc;
 
-use components::{BlameMark, Changed, IconButton, IconName, Tone};
+use components::{BlameMark, Changed, IconButton, IconName, MenuAction, Tone};
 use gpui::{App, SharedString, actions};
 use model::{Blame, DiffLine, Document, DocumentSide, LineCommit, Load, Projects, Source};
 use settings::{Control, Scope, Setting, Settings};
@@ -54,6 +54,18 @@ pub(crate) fn blame_button(scope: Scope, failed: bool, cx: &App) -> IconButton {
         .on(on)
         .outcome(outcome)
         .on_click(move |_, cx| toggle_blame(scope, cx))
+}
+
+/// Turns it on and off from a right-click menu, in a group of its own. Picked, it calls
+/// [`toggle_blame`].
+pub(crate) fn blame_action(scope: Scope, cx: &App) -> MenuAction {
+    let label = match shows_blame(scope, cx) {
+        true => "Hide blame",
+        false => "Show blame",
+    };
+    MenuAction::new(IconName::History, label)
+        .divided()
+        .keys(shortcut(&ToggleBlame, cx))
 }
 
 const SIDES: [DocumentSide; 2] = [DocumentSide::Base, DocumentSide::New];

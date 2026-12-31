@@ -31,6 +31,19 @@ fn blame_shows_in_every_file_until_its_turned_off(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn blame_is_in_the_right_click_menu_of_the_code(cx: &mut TestAppContext) {
+    let mut app = App::new(cx);
+    let mut window = app.open_editor(TARKKA, "root.rs");
+    window.pick_in_menu("editor:root.rs", "Show blame");
+    assert!(says_who(&mut window));
+
+    window.click("row:palette.rs");
+    assert!(window.shows_page_at("palette.rs") && says_who(&mut window));
+    window.pick_in_menu("blame:Noor Hale", "Hide blame");
+    assert!(!says_who(&mut window));
+}
+
+#[gpui::test]
 fn blame_that_couldnt_be_read_says_so_on_its_button(cx: &mut TestAppContext) {
     const FAILED: &str = "outcome:Couldn't read blame:Error";
     let git = FakeGit::default();

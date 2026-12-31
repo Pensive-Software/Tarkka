@@ -22,7 +22,7 @@ const REST: Duration = Duration::from_millis(150);
 
 pub(super) struct PageBlame {
     worktree: PathBuf,
-    scope: Scope,
+    pub scope: Scope,
     pub card: Entity<BlameCard>,
     /// How far the page was scrolled when it last drew the column. `None` while the setting is off.
     at: Option<Pixels>,
@@ -169,7 +169,7 @@ impl ReadingView {
     fn hover_blame(&mut self, row: usize, hovered: bool, cx: &mut Context<Self>) {
         match &self.blame {
             Some(blame) if !hovered => blame.card.update(cx, |card, cx| card.leave(row, cx)),
-            _ if self.drag.is_some() => {}
+            _ if self.drag.is_some() || self.line_menu.key().is_some() => {}
             _ => self.rest_on_blame(row, HOVER_DELAY, cx),
         }
     }

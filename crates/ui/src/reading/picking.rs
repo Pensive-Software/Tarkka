@@ -74,7 +74,7 @@ impl ReadingView {
     }
 
     /// Picks the line in `row`, or every one from the first of `more` to it when that's in `file`.
-    fn pick_row(&mut self, file: usize, row: usize, more: Option<Pick>, by: PickedBy) {
+    pub(super) fn pick_row(&mut self, file: usize, row: usize, more: Option<Pick>, by: PickedBy) {
         let Some(to) = self.lines.rows[row].line() else {
             return;
         };
@@ -89,6 +89,11 @@ impl ReadingView {
 
     pub(super) fn picked_rows(&self) -> Option<RangeInclusive<usize>> {
         self.pick_rows(self.pick?)
+    }
+
+    pub(super) fn picked_with_others(&self, row: usize) -> bool {
+        let picked = self.picked_rows().filter(|rows| rows.contains(&row));
+        picked.is_some_and(|rows| rows.start() != rows.end())
     }
 
     pub(super) fn pick_rows(&self, pick: Pick) -> Option<RangeInclusive<usize>> {
@@ -251,9 +256,7 @@ impl ReadingView {
             false => Drag::Pick,
         });
         // The number of a line that's already picked with others comments on them all.
-        let picked = self.picked_rows().filter(|rows| rows.contains(&row));
-        let several = picked.is_some_and(|rows| rows.start() != rows.end());
-        if !(on_number && several) {
+        if !(on_number && self.picked_with_others(row)) {
             self.pick_row(file, row, None, PickedBy::Pointer);
         }
         cx.notify();
@@ -295,6 +298,12 @@ impl ReadingView {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, event, window, cx| this.press_line(row, event, window, cx)),
+            )
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event, window, cx| {
+                    this.right_click_line(row, event, window, cx)
+                }),
             )
             .on_mouse_move(cx.listener(move |this, event, _, cx| this.drag_over(row, event, cx)))
             .child(line)
