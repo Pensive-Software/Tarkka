@@ -19,12 +19,12 @@ use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
     ChangesEvent, ChangesPanel,
-    description::unwrapped,
     files::{index_in, part_of, ring_fill},
     menu::ChangesMenu,
 };
 use crate::{
     changed_files::{Entry, FileLayout, Toggled, outline},
+    description::unwrapped,
     list_splice::splice_keyed,
     popover,
     project::Control,

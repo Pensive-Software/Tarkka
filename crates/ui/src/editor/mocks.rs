@@ -1,4 +1,4 @@
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use components::Answer;
 use gpui::{
@@ -88,6 +88,14 @@ pub(crate) fn mocks() -> Vec<Mock> {
             blamed(Mode::File, window, cx)
         })
         .size(760., 620.),
+        Mock::new("editor", "blame_card", |window, cx| {
+            blame_card(2, window, cx)
+        })
+        .size(760., 420.),
+        Mock::new("editor", "blame_card_uncommitted", |window, cx| {
+            blame_card(3, window, cx)
+        })
+        .size(760., 200.),
         // Folded and slim enough to wrap.
         Mock::new("editor", "blame_wrapped", |window, cx| {
             blamed(Mode::Changes, window, cx)
@@ -174,6 +182,26 @@ fn blamed(mode: Mode, window: &mut Window, cx: &mut App) -> AnyView {
         SYNTAX_SAMPLE,
         mode,
         |_, _, _, _| {},
+        window,
+        cx,
+    )
+}
+
+/// The pointer rests on blame beside `row`.
+fn blame_card(row: usize, window: &mut Window, cx: &mut App) -> AnyView {
+    crate::declare_settings(cx);
+    BLAME.set(true, cx);
+    open(
+        TARKKA_ROOT,
+        SYNTAX_SAMPLE,
+        Mode::File,
+        move |editor, _, _, cx| {
+            let document = editor.document.clone().unwrap();
+            let show = move |editor: &mut Editor, _, cx: &mut Context<Editor>| {
+                editor.rest_on_blame(row, Duration::ZERO, cx)
+            };
+            cx.observe(&document, show).detach();
+        },
         window,
         cx,
     )

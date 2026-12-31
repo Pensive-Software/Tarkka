@@ -22,6 +22,7 @@ mod comment_card;
 mod comment_row;
 mod comment_text;
 mod comment_title;
+mod commit_card;
 mod confirm_button;
 mod conflict_panes;
 mod conflict_row;
@@ -137,6 +138,7 @@ pub use comment_card::CommentCard;
 pub use comment_row::CommentRow;
 pub use comment_text::{Part, Said};
 pub use comment_title::CommentTitle;
+pub use commit_card::CommitCard;
 pub use confirm_button::{ConfirmButton, ConfirmState};
 pub use conflict_panes::{AnswerBar, Pane, PaneGap, PaneHeads, PaneRow, ResultBar};
 pub use conflict_row::{ConflictEdge, ConflictEnd, CurrentRow, SideLabel, SideName};
@@ -322,6 +324,7 @@ pub fn mocks() -> Vec<mock::Mock> {
         diff_stat::mocks(),
         list_row::mocks(),
         tooltip::mocks(),
+        commit_card::mocks(),
         hover_card::mocks(),
         timeline_row::mocks(),
         title_bar::mocks(),

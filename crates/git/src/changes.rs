@@ -148,11 +148,7 @@ fn log(
 }
 
 pub(crate) fn commit_changes(cli: &Runner<'_>, sha: &str) -> Result<CommitChanges> {
-    let (title, files) = parse::commit(&cli.git(&parse::commit_args(sha))?);
-    Ok(CommitChanges {
-        title: title.into(),
-        files: files.into(),
-    })
+    Ok(parse::commit(&cli.git(&parse::commit_args(sha))?))
 }
 
 pub(crate) fn changed_paths(cli: &Runner<'_>, commits: &[&str]) -> Result<HashSet<PathBuf>> {

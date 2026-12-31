@@ -806,6 +806,7 @@ impl GitBackend for FakeGit {
             let commit = commit.with_context(|| format!("bad object {sha}"))?;
             Ok(CommitChanges {
                 title: commit.commit.title.clone(),
+                description: commit.commit.description.clone(),
                 files: commit.files.as_slice().into(),
             })
         })

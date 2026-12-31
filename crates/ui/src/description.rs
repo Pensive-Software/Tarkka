@@ -21,7 +21,7 @@ enum Line {
 /// `description` without the line breaks that wrapped it. Nothing marks which those are, so a break
 /// goes only when the word after it wouldn't have fit on the line above, with the paragraph's
 /// longest line standing in for the width it was wrapped at.
-pub(super) fn unwrapped(description: &str) -> String {
+pub(crate) fn unwrapped(description: &str) -> String {
     let lines: Vec<&str> = description.lines().collect();
     let mut shown: Vec<String> = Vec::new();
     let mut fenced = false;

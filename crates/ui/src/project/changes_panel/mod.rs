@@ -4,7 +4,6 @@
 mod amend;
 mod commit_box;
 mod controls;
-mod description;
 mod discarded;
 mod files;
 mod header;

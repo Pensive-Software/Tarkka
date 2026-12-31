@@ -7,7 +7,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use model::{Branch, ConflictSide, FileChange, FileStatus, Tracking};
+use model::{Branch, CommitChanges, ConflictSide, FileChange, FileStatus, Tracking};
 
 pub(crate) const WORKTREES: &[&str] = &["worktree", "list", "--porcelain", "-z"];
 
@@ -343,7 +343,7 @@ fn after_children(mut commits: VecDeque<LoggedCommit>) -> Vec<LoggedCommit> {
 }
 
 /// Lists what the commit at `sha` changes from its first parent, so a merge's files are everything
-/// it brought in, after its title.
+/// it brought in, after its title and description.
 pub(crate) fn commit_args(sha: &str) -> Vec<&str> {
     let options = [
         "--no-walk",
@@ -353,17 +353,25 @@ pub(crate) fn commit_args(sha: &str) -> Vec<&str> {
         "-M",
         "--raw",
         "--numstat",
-        "--format=%s",
+        "--format=%s%x1f%b",
         "--end-of-options",
     ];
     [LOG, &options, &[sha, "--"]].concat()
 }
 
-pub(crate) fn commit(output: &[u8]) -> (String, Vec<FileChange>) {
-    let title_end = output.iter().position(|&byte| byte == 0);
-    let (title, files) = output.split_at(title_end.unwrap_or(output.len()));
-    let title = String::from_utf8_lossy(title).trim().to_owned();
-    (title, compared_files(files.get(1..).unwrap_or_default()))
+pub(crate) fn commit(output: &[u8]) -> CommitChanges {
+    let message_end = output.iter().position(|&byte| byte == 0);
+    let (message, files) = output.split_at(message_end.unwrap_or(output.len()));
+    let mut message = message.split(|&byte| byte == FIELD);
+    let mut text = || {
+        let text = message.next().unwrap_or_default().trim_ascii();
+        String::from_utf8_lossy(text).into_owned()
+    };
+    CommitChanges {
+        title: text().into(),
+        description: Some(text()).filter(|it| !it.is_empty()).map(Into::into),
+        files: compared_files(files.get(1..).unwrap_or_default()).into(),
+    }
 }
 
 /// Lists the paths of the files that any of `commits` changes. Without any, Git would read HEAD.

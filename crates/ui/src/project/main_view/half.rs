@@ -8,7 +8,7 @@ use crate::{editor::Editor, project::shown_worktree::ShownWorktree};
 pub(super) struct Half {
     pub tabs: Tabs,
     pub editor: Entity<Editor>,
-    pub _editor_subscriptions: [Subscription; 2],
+    pub _editor_subscriptions: [Subscription; 3],
 }
 
 impl Half {

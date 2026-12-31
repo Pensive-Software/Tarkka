@@ -337,6 +337,7 @@ impl From<&FileChange> for ChangedFile {
 #[derive(Clone, Debug)]
 pub struct CommitChanges {
     pub title: SharedString,
+    pub description: Option<SharedString>,
     /// Each file's change sits on its `index` side, so it shows as staged: all of it is in.
     pub files: Arc<[FileChange]>,
 }

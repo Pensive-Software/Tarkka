@@ -8,8 +8,8 @@ use components::{
 };
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, CursorStyle, ElementId, ElementInputHandler,
-    Hsla, MouseButton, TextRun, UnderlineStyle, WeakEntity, Window, anchored, canvas, deferred,
-    div, list, point, prelude::*,
+    Hsla, Length, MouseButton, Pixels, TextRun, UnderlineStyle, WeakEntity, Window, anchored,
+    canvas, deferred, div, list, point, prelude::*, relative,
 };
 use model::{ConflictSide, Diagnostic, DiagnosticSeverity, Document, DocumentSide, SyntaxViewport};
 use theme::{ActiveTheme, ThemeColors, Typeset, dp};
@@ -26,6 +26,41 @@ use super::{
     syntax::foregrounds,
 };
 use crate::text_editing::{self, movement};
+
+/// `row` with `card` over what's around it, inside the window. `left` and `top` are from the row's
+/// corner.
+fn hang(
+    row: impl IntoElement,
+    card: impl IntoElement,
+    (left, top): (Pixels, Length),
+    this: &WeakEntity<Editor>,
+    on_hover: fn(&mut Editor, bool, &mut Context<Editor>),
+    window: &Window,
+) -> AnyElement {
+    let hovered = this.clone();
+    let card = div()
+        .id("hover-card")
+        // The editor under it doesn't take the pointer's clicks or scrolling. The card itself
+        // can't do this, or this wouldn't hear that the pointer is on it.
+        .occlude()
+        .child(card)
+        .on_hover(move |hovered_now, _, cx| {
+            hovered
+                .update(cx, |this, cx| on_hover(this, *hovered_now, cx))
+                .ok();
+        });
+    let card = anchored()
+        .position_mode(AnchoredPositionMode::Local)
+        .position(point(left, Pixels::ZERO))
+        .snap_to_window_with_margin(dp(8.).to_pixels(window.rem_size()))
+        .child(card);
+    let card = deferred(card).with_priority(1);
+    div()
+        .relative()
+        .child(row)
+        .child(div().absolute().top(top).left_0().child(card))
+        .into_any_element()
+}
 
 #[derive(Default)]
 struct TextStyle {
@@ -60,9 +95,16 @@ impl Editor {
             Row::Line { line, .. } => self.conflicts.result_with(*line),
             _ => None,
         });
-        match conflict.is_some() && conflict == self.conflicts.current() {
+        let center = match conflict.is_some() && conflict == self.conflicts.current() {
             true => CurrentRow::new(center).into_any_element(),
             false => center,
+        };
+        match self.render_blame_card(index, this, cx) {
+            Some(card) => {
+                let at = (dp(8.).to_pixels(window.rem_size()), relative(1.).into());
+                hang(center, card, at, this, Self::blame_card_hovered, window)
+            }
+            None => center,
         }
     }
 
@@ -78,7 +120,7 @@ impl Editor {
             return div().into_any_element();
         };
         let document = document.read(cx);
-        let blame = self.blame_mark(index, cx);
+        let blame = self.blame_mark(index, this, cx);
         let colors = &cx.theme().colors;
         let panes = self.shows_panes();
         // The three panes mark the result whatever the mode, since the sides say what changed.
@@ -170,33 +212,11 @@ impl Editor {
             } else {
                 x
             };
-            let margin = dp(8.).to_pixels(window.rem_size());
-            let hovered = this.clone();
-            // Right below the row, so the pointer reaches it without crossing other text,
-            // from where it rests, and inside the window.
-            let card =
-                anchored()
-                    .position_mode(AnchoredPositionMode::Local)
-                    .position(point(x, window.line_height() * (row_below + 1) as f32))
-                    .snap_to_window_with_margin(margin)
-                    .child(div().id("hover-card").child(card).on_hover(
-                        move |hovered_now, _, cx| {
-                            hovered
-                                .update(cx, |this, cx| this.hover_card_hovered(*hovered_now, cx))
-                                .ok();
-                        },
-                    ));
-            div()
-                .relative()
-                .child(row)
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .child(deferred(card).with_priority(1)),
-                )
-                .into_any_element()
+            // Right below the row it's on, so the pointer reaches it without crossing other text,
+            // from where it rests.
+            let top = window.line_height() * (row_below + 1) as f32;
+            let on_hover = Self::hover_card_hovered;
+            hang(row, card, (x, top.into()), this, on_hover, window)
         };
         match row.clone() {
             Row::Line { line, .. } if self.conflicts.is_stray(line) => {

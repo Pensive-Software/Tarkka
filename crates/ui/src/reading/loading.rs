@@ -91,7 +91,7 @@ impl ReadingView {
         self.incoming = Some(cx.spawn(async move |this, cx| {
             let commit = commit.await;
             this.update(cx, |this, cx| {
-                let CommitChanges { title, files } = match commit {
+                let CommitChanges { title, files, .. } = match commit {
                     Load::Ready(commit) => commit,
                     Load::Failed(why) => return this.failed(Unread::Failed(why), cx),
                     Load::Loading => return,

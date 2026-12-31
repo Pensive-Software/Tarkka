@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, ElementId, SharedString, Window, div, prelude::*};
+use gpui::{App, Div, ElementId, SharedString, Stateful, Window, div, prelude::*};
 use markdown::Document;
 use theme::{ActiveTheme, Dp, HAIRLINE, IconSize, Shadow, Typeset, dp};
 
@@ -95,30 +95,34 @@ impl RenderOnce for HoverCard {
                 .look(look)
                 .small()
         });
-        div()
-            .id(self.id)
-            .flex()
-            .flex_col()
-            .gap_2()
+        hover_box(self.id, cx)
             .max_w(MAX_WIDTH)
             .max_h(MAX_HEIGHT)
             .overflow_y_scroll()
-            .px(PADDING_X)
-            .py_2()
-            .rounded(density.radius_md)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.surface_raised)
-            .shadow(Shadow::Small.layers(cx))
-            .font_family(theme.fonts.ui.clone())
-            .typeset(density.small)
-            .whitespace_normal()
-            // The editor under it doesn't take the pointer's clicks or scrolling.
-            .occlude()
             .children(problems)
             .children(divider.then(|| div().h(HAIRLINE).bg(colors.border_subtle)))
             .children(docs)
     }
+}
+
+/// The raised box of a card that hangs below what the pointer is on.
+pub(crate) fn hover_box(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
+    let (theme, density) = (cx.theme(), cx.density());
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(PADDING_X)
+        .py_2()
+        .rounded(density.radius_md)
+        .border_1()
+        .border_color(theme.colors.border)
+        .bg(theme.colors.surface_raised)
+        .shadow(Shadow::Small.layers(cx))
+        .font_family(theme.fonts.ui.clone())
+        .typeset(density.small)
+        .whitespace_normal()
 }
 
 #[cfg(feature = "mocks")]

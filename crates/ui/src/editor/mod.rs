@@ -2,6 +2,7 @@
 //! conflicted file's conflicts side by side, and saves as the save setting says.
 
 mod blame;
+mod blame_card;
 mod closed_panes;
 mod conflicts;
 mod definition;
@@ -51,6 +52,7 @@ use model::{Document, DocumentEvent, LinesStamp, Rope, SyntaxViewport};
 use settings::Scope;
 use theme::{Dp, dp};
 
+pub use blame_card::OpenCommit;
 pub use conflicts::{ConflictAnswered, ConflictStep, ConflictsPassed, ConflictsSettled};
 pub use definition::OpenDefinition;
 pub(crate) use diff_line::{LineStyle, line_rows, request_colors};

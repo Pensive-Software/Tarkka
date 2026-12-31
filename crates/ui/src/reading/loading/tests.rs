@@ -436,6 +436,7 @@ fn a_commit_takes_its_title_once_it_s_read(cx: &mut TestAppContext) {
     let (view, _, cx) = page(subject, cx);
     let commit = future::ready(Load::Ready(CommitChanges {
         title: "Hold boats".into(),
+        description: None,
         files: Arc::default(),
     }));
     let open = |_: &[FileChange], _: &mut App| Vec::<future::Ready<Load<Opened>>>::new();

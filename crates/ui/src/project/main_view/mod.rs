@@ -43,7 +43,7 @@ use super::{
     tab_options::{TABS, TabsMode},
 };
 use crate::{
-    editor::{Editor, Mode, OpenDefinition, Place},
+    editor::{Editor, Mode, OpenCommit, OpenDefinition, Place},
     popover::Popover,
     sign_in::SignIn,
     terminal::RunLogView,
@@ -220,13 +220,17 @@ impl MainView {
     }
 
     /// Redraws as the editor changes, for whether its file has unsaved edits.
-    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 2] {
+    fn follow_editor(editor: &Entity<Editor>, cx: &mut Context<Self>) -> [Subscription; 3] {
         let editing = cx.observe(editor, |_, _, cx| cx.notify());
         let definition = cx.subscribe(editor, |this, editor, OpenDefinition(key), cx| {
             this.halves.use_half_of(&editor);
             this.select(key.clone(), cx)
         });
-        [editing, definition]
+        let commit = cx.subscribe(editor, |this, editor, OpenCommit(sha), cx| {
+            this.halves.use_half_of(&editor);
+            this.open_page(&Source::Commit(sha.clone()), cx);
+        });
+        [editing, definition, commit]
     }
 
     /// Returns the editor of the half used last.

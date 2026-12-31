@@ -27,6 +27,7 @@ impl Editor {
     ) {
         window.focus(&self.focus_handle, cx);
         self.clear_hover(cx);
+        self.close_blame_card(cx);
         if self.link.is_some()
             && event.modifiers.secondary(cx)
             && let Some(offset) = self.source_under(event.position)
@@ -110,6 +111,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.clear_hover(cx);
+        self.close_blame_card(cx);
         if self.wrap.is_some() {
             return;
         }

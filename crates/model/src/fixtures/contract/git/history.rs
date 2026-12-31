@@ -102,6 +102,7 @@ pub(super) fn a_commit_is_read_by_itself_listed_or_not(backend: &dyn GitBackend,
         let read = backend.commit_changes(worktree, Trusted, &commit.sha);
         let read = read.unwrap();
         assert_eq!(read.title, commit.title);
+        assert_eq!(read.description, commit.description);
         let source = Source::Commit(commit.sha.clone());
         let versions = checked_versions(backend, worktree, source, &read.files);
         let parents = versions.into_iter().map(|it| it.old_source.origin);

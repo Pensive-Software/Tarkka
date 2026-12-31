@@ -5,6 +5,7 @@ mod changed_files;
 mod control_notice;
 #[cfg(feature = "mocks")]
 mod demo_window;
+mod description;
 mod editor;
 mod file_icon;
 mod focus_back;
