@@ -19,6 +19,7 @@
     --text: #d6d6d6;
     --text_muted: #a3a3a3;
     --text_faint: #858585;
+    --text_disabled: #5e5e5e;
     --diff_added: #4cc38a;
     --diff_modified: #e5b45a;
     --accent_fg: #6cb0f5;
@@ -37,7 +38,20 @@
   /* Centers the letters, not the line they're on, which has more room over them. */
   header * { text-box: trim-both cap alphabetic; }
   header b { color: var(--text_strong); font-weight: 600; }
-  #sync { font-weight: 500; color: var(--text_faint); }
+  header > span, #half { display: flex; align-items: center; }
+  header > span { gap: 20px; min-width: 0; white-space: nowrap; }
+  @media (width < 480px) { header b { display: none; } }
+  #half { flex: none; gap: 8px; padding: 0; border: 0; color: var(--text_muted); font: inherit; }
+  #half[hidden] { display: none; }
+  #half:hover { color: var(--text_strong); }
+  #half:focus-visible { outline: 2px solid var(--accent_fg); outline-offset: 4px; border-radius: 2px; }
+  /* Tarkka's switch, at three quarters of its size. */
+  #half i { position: relative; width: 26px; height: 15px; border: 1px solid var(--control_outline); border-radius: 8px; }
+  #half i::before { content: ""; position: absolute; inset: 1px auto 1px 1px; width: 11px; border-radius: 6px; background: var(--text_disabled); transition: width 120ms ease-out; }
+  #half i::after { content: ""; position: absolute; top: 1px; left: 1px; width: 11px; height: 11px; border-radius: 50%; background: var(--text_disabled); transition: left 120ms ease-out, background 120ms ease-out; }
+  #half[aria-checked="true"] i::before { width: 22px; }
+  #half[aria-checked="true"] i::after { left: 12px; background: var(--text_strong); }
+  #sync { min-width: 0; overflow-x: clip; text-overflow: ellipsis; font-weight: 500; color: var(--text_faint); }
   #sync::before { content: ""; display: inline-block; margin-right: 7px; vertical-align: 1px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
   #sync.behind { color: var(--diff_modified); }
   main { flex: 1; width: min(100%, 840px); min-height: 0; margin-inline: auto; overflow: hidden; padding: 16px 18px; display: flex; flex-direction: column; gap: 18px; }
@@ -95,11 +109,12 @@
   .clear { padding: 26px 0 22px; text-align: center; font: var(--body); font-weight: 600; color: var(--text_strong); }
   .queue { color: var(--text_faint); }
 </style>
-<header><b>Threads</b><span id="sync"></span></header>
+<header><b>Threads</b><span><button id="half" role="switch" title="Agents stay on half of the processor's cores, such as while you play a game" hidden>Keep half the CPU free<i></i></button><span id="sync"></span></span></header>
 <main></main>
 <script>
   const main = document.querySelector("main");
   const sync = document.querySelector("#sync");
+  const half = document.querySelector("#half");
   const icon = (paths, title = "", done = false) => `<svg class="${done ? "done" : ""}" viewBox="0 0 24 24">${title && `<title>${title}</title>`}${paths}</svg>`;
   const person = '<path d="M2 21a8 8 0 0 1 13.292-6"/><circle cx="10" cy="8" r="5"/>';
   const icons = {
@@ -199,8 +214,10 @@
   let loaded;
   async function refresh() {
     try {
-      const { unsorted, hooked, reached, rechecked, page, ...lists } = await (await fetch("board.json")).json();
+      const { unsorted, hooked, reached, rechecked, page, half_cpu, ...lists } = await (await fetch("board.json")).json();
       if (page !== (loaded ??= page)) return location.reload();
+      half.hidden = half_cpu === null;
+      half.ariaChecked = half_cpu;
       const behind = unsorted.length;
       const messages = behind === 1 ? "1 message" : `${behind} messages`;
       const wrong = behind ? `${messages} not sorted yet, ${age(unsorted[0])}` : !hooked ? "Hooks haven't run yet" : !reached ? "GitHub can't be reached" : "";
@@ -232,6 +249,10 @@
     // If the server can't open it, the browser can, once the user allows it.
     const opened = await send("open", JSON.stringify(thread)).catch(() => null);
     if (!opened?.ok) location.href = thread;
+  });
+  half.addEventListener("click", async () => {
+    await send("half-cpu", half.ariaChecked !== "true");
+    refresh();
   });
   addEventListener("resize", () => board && fit(board));
   document.fonts.ready.then(refresh);

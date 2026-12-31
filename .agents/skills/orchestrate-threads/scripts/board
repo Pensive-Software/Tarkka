@@ -24,12 +24,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import takewhile
 from pathlib import Path
 
+# Keeps `__pycache__` out of the skill.
+sys.dont_write_bytecode = True
+import half_cpu
+
 HERE = Path(__file__).resolve().parent
 PORT = 8766
 URL = f"http://127.0.0.1:{PORT}"
 # The page asks for the board every few seconds, so this long without a request means it's closed.
 IDLE_SECONDS = 60 * 60
 RECHECK_SECONDS = 60
+HALF_CPU_SECONDS = 5
 QUIET = {name: subprocess.DEVNULL for name in ("stdin", "stdout", "stderr")}
 LISTS = ("needs", "stacks", "ready", "read", "working", "queue")
 SCRIPT = ".agents/skills/orchestrate-threads/scripts/board"
@@ -397,6 +402,12 @@ def show(_):
     print(f"{len(board['unsorted'])} messages not sorted yet")
 
 
+def turn_half_cpu(args):
+    if half_cpu.state() is None:
+        sys.exit("T3 Code's agents can't be held to half of the processor here. It takes Linux with systemd.")
+    half_cpu.turn(args.to == "on")
+
+
 def open_thread(link):
     """T3 Code asks before a page in its browser opens an app link, so the page has the server do it.
     It opens nothing but the threads on the board."""
@@ -428,24 +439,35 @@ class Server(ThreadingHTTPServer):
             recheck()
             time.sleep(RECHECK_SECONDS)
 
+    def keep_half_cpu(self):
+        while True:
+            half_cpu.keep()
+            time.sleep(HALF_CPU_SECONDS)
+
 
 class Page(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             self.reply("text/html; charset=utf-8", self.server.page)
         elif self.path == "/board.json":
-            board = load() | {"checkout": str(main_checkout()), "page": zlib.crc32(self.server.page)}
+            board = load() | {
+                "checkout": str(main_checkout()),
+                "page": zlib.crc32(self.server.page),
+                "half_cpu": half_cpu.state(),
+            }
             self.reply("application/json", json.dumps(board).encode())
         else:
             self.send_error(404)
 
     def do_POST(self):
         # Another site can't send this header without permission, which this server never gives.
-        if self.path not in ("/seen", "/open") or "X-Board" not in self.headers:
+        if self.path not in ("/seen", "/open", "/half-cpu") or "X-Board" not in self.headers:
             return self.send_error(404)
         given = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/open" and not open_thread(given):
             return self.send_error(502)
+        if self.path == "/half-cpu":
+            half_cpu.turn(given)
         if self.path == "/seen":
             with editing() as board:
                 board["read"] = [it for it in board["read"] if [it["name"], it["summary"]] != given]
@@ -464,7 +486,8 @@ class Page(BaseHTTPRequestHandler):
 
 def serve(_):
     with Server(("127.0.0.1", PORT), Page) as server:
-        threading.Thread(target=server.keep_checking, daemon=True).start()
+        for job in (server.keep_checking, server.keep_half_cpu):
+            threading.Thread(target=job, daemon=True).start()
         server.serve_forever()
 
 
@@ -588,6 +611,8 @@ def main():
     it.add_argument("key", help="the question's or PR's number, or else the name")
     command("sorted", finish_sorting, "say that everything that came in is on the board")
     command("show", show, "print the board")
+    it = command("half-cpu", turn_half_cpu, "keep half of the processor free of the agents, as the page's switch does")
+    it.add_argument("to", choices=("on", "off"))
     command("start", start, "make this session the board's, serve the page and print its address")
     command("serve", serve, "serve the page in this process, until it's been closed for an hour")
     command("arrived", message_arrived, "hook: a message came in")

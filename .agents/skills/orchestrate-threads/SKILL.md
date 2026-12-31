@@ -83,6 +83,8 @@ After every message, sort what came in, then run `board sorted`. Read what a thr
 
 Clicking an entry opens what the user would act on: the PR if it has one, or else the thread. The icon at its end always opens the thread.
 
+On Linux, the switch at the top keeps half of the processor free of the agents, and `board half-cpu` does the same. It's the user's, so turn it on or off only when they ask.
+
 Drop a question only when the user has answered it, never because it's old or you'd decide it yourself.
 
 The board is the report, so don't repeat it in chat. Reply with what the user asked, or in a line or two with what changed. Link mockups and screenshots, and never show them inline.
