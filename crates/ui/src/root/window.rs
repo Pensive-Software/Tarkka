@@ -93,6 +93,9 @@ pub(crate) fn window_options(bounds: WindowBounds) -> WindowOptions {
         window_decorations: Some(WindowDecorations::Client),
         app_id: Some("tarkka".into()),
         icon: Some(assets::app_icon()),
+        // A page that Tarkka is part of has the keyboard itself, so its frame never counts as active.
+        #[cfg(target_family = "wasm")]
+        inactive_frame_interval: None,
         ..Default::default()
     }
 }
