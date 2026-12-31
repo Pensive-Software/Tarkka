@@ -20,15 +20,18 @@ fn show_again(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
     });
 }
 
+/// Leaves the text as it was, and its diff to be worked out again.
+fn edit_and_undo(document: &mut Document, cx: &mut Context<Document>) {
+    document.edit(0..0, "x", cx);
+    document.undo(cx);
+}
+
 /// [`show_again`], with the diff not in until the test next waits.
 fn show_again_early(editor: &Entity<Editor>, cx: &mut VisualTestContext) {
     editor.update(cx, |editor, cx| {
         let (document, place) = (editor.document.clone().unwrap(), editor.place());
         editor.set_document(None, cx);
-        document.update(cx, |document, cx| {
-            document.edit(0..0, "x", cx);
-            document.undo(cx);
-        });
+        document.update(cx, edit_and_undo);
         editor.set_document_at(Some(document), Some(place), cx);
     });
 }
@@ -107,10 +110,49 @@ async fn an_unchanged_file_comes_back_where_it_was_scrolled_to(cx: &mut TestAppC
     }
 
     show_again_early(&editor, cx);
+    show_again_early(&editor, cx);
+    assert_eq!(
+        top(&editor, cx),
+        10,
+        "it was left again before its diff was in"
+    );
+
+    show_again_early(&editor, cx);
+    let document = editor.read_with(cx, |editor, _| editor.document.clone().unwrap());
+    document.update(cx, edit_and_undo);
+    assert_eq!(
+        top(&editor, cx),
+        10,
+        "its text changed before its diff was in"
+    );
+
+    show_again_early(&editor, cx);
     editor.update_in(cx, |editor, window, cx| {
         editor.move_cursor(0, false, window, cx)
     });
     assert_eq!(top(&editor, cx), 0, "it left the cursor behind");
+}
+
+#[gpui::test]
+async fn a_file_laid_out_another_way_shows_its_cursor(cx: &mut TestAppContext) {
+    let (editor, cx) = unchanged_editor(cx).await;
+    editor.update(cx, |editor, cx| editor.set_mode(Mode::Plain, cx));
+    scroll_to(10, &editor, cx);
+    editor.update(cx, |editor, cx| {
+        let (document, place) = (editor.document.clone().unwrap(), editor.place());
+        editor.set_document(None, cx);
+        editor.set_mode(Mode::Changes, cx);
+        document.update(cx, edit_and_undo);
+        editor.set_document_at(Some(document), Some(place), cx);
+    });
+    assert!(cursor_in_view(&editor, cx), "it came back in another mode");
+
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    show_again(&editor, cx);
+    scroll_to(0, &editor, cx);
+    editor.update(cx, |editor, cx| editor.set_mode(Mode::File, cx));
+    assert!(cursor_in_view(&editor, cx), "another mode was picked");
 }
 
 #[gpui::test]
@@ -157,6 +199,9 @@ async fn a_file_settled_as_it_was_committed_shows_whole_once_its_not_conflicted(
     cx: &mut TestAppContext,
 ) {
     let (editor, cx) = conflicted_editor(cx).await;
+    // Too low for the whole file.
+    cx.simulate_resize(size(px(800.), px(100.)));
+    cx.simulate_keystrokes(&secondary("end"));
     editor.update(cx, |editor, cx| {
         for conflict in 0..2 {
             let (ours, theirs) = (ConflictSide::Ours, ConflictSide::Theirs);
@@ -178,17 +223,28 @@ async fn a_file_settled_as_it_was_committed_shows_whole_once_its_not_conflicted(
         assert_eq!(editor.laid_out_as(), Mode::Changes);
     });
 
+    scroll_to(0, &editor, cx);
+    assert!(!cursor_in_view(&editor, cx));
+
     editor.update(cx, |editor, cx| editor.set_conflicted(false, cx));
     assert_eq!(
         editor.read_with(cx, |editor, _| editor.laid_out_as()),
         Mode::File
     );
+    assert!(cursor_in_view(&editor, cx));
 }
 
-/// Git's status comes in before the file is read again.
 #[gpui::test]
-async fn an_unchanged_file_a_merge_leaves_conflicted_doesnt_stay_whole(cx: &mut TestAppContext) {
+async fn a_conflicted_file_with_no_changes_or_markers_shows_whole(cx: &mut TestAppContext) {
     let (editor, cx) = unchanged_editor(cx).await;
-    editor.update(cx, |editor, cx| editor.set_conflicted(true, cx));
-    assert_eq!(folds(&editor, cx), 1);
+    let conflicted = |cx: &mut VisualTestContext| {
+        editor.update(cx, |editor, cx| editor.set_conflicted(true, cx))
+    };
+    conflicted(cx);
+    assert_eq!(folds(&editor, cx), 0);
+
+    scroll_to(10, &editor, cx);
+    show_again(&editor, cx);
+    conflicted(cx);
+    assert_eq!(top(&editor, cx), 10);
 }

@@ -288,12 +288,14 @@ impl Editor {
 
     /// For [`Self::set_document_at`].
     pub(crate) fn place(&self) -> Place {
+        let scrolled = (self.laid_out_as(), self.list.logical_scroll_top());
+        let (laid_out_as, scroll_top) = self.returning.unwrap_or(scrolled);
         Place {
             selection: self.selection.clone(),
             goal: self.goal,
             revealed: self.revealed.clone(),
-            laid_out_as: self.laid_out_as(),
-            scroll_top: self.list.logical_scroll_top(),
+            laid_out_as,
+            scroll_top,
             scroll_x: self.scroll_x,
             given: self.conflicts.given(),
         }
@@ -342,7 +344,14 @@ impl Editor {
         }
         match returning.filter(|(place, _)| *place == laid_out_as) {
             Some((_, scroll_top)) => self.scroll_back(scroll_top),
-            None => self.reveal_cursor(cx),
+            None => {
+                // Forgets the row's height, since the list has none yet for new rows above it and
+                // would take the cursor to be in view.
+                if let Some(row) = self.cursor_row(cx) {
+                    self.list.splice(row..row + 1, 1);
+                }
+                self.reveal_cursor(cx);
+            }
         }
     }
 
@@ -360,11 +369,9 @@ impl Editor {
         };
         if self.undecided && document.is_diff_current() {
             self.undecided = false;
-            // Git can have the file as conflicted before its text is read again, and the conflict
-            // screen keeps settled conflicts framed after.
-            self.unchanged = document.diff().changes.is_empty()
-                && !self.conflicts.conflicted()
-                && self.conflicts.framed().is_empty();
+            // A settled conflict still shows as its sides, even when it left no change.
+            self.unchanged =
+                document.diff().changes.is_empty() && self.conflicts.framed().is_empty();
         }
     }
 
