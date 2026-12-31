@@ -10,6 +10,8 @@ impl ReadingView {
             self.close_it(window, cx);
         } else if self.is_reviewing() {
             self.send_review(cx);
+        } else if self.is_merge_open() {
+            self.merge(cx);
         } else {
             cx.propagate();
         }

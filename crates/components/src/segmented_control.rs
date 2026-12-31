@@ -255,6 +255,7 @@ impl RenderOnce for SegmentedControl {
                     segment
                         .hover(|segment| segment.bg(colors.surface_hover).text_color(colors.text))
                 });
+            let state = if selected { "selected" } else { "segment" };
             match option {
                 Segment::Labeled(icon, color, text) => segment
                     .debug_selector(|| format!("segment:{text}"))
@@ -272,9 +273,7 @@ impl RenderOnce for SegmentedControl {
                     ))
                     .child(label(text)),
                 Segment::Text(text) => segment
-                    .when(selected, |segment| {
-                        segment.debug_selector(|| format!("selected:{text}"))
-                    })
+                    .debug_selector(|| format!("{state}:{text}"))
                     .when_else(
                         self.compact,
                         |segment| segment.px_2(),
@@ -284,7 +283,6 @@ impl RenderOnce for SegmentedControl {
                     .child(label(text)),
                 Segment::Icon(icon) => segment
                     .when_some(tooltip.as_ref(), |segment, tooltip| {
-                        let state = if selected { "selected" } else { "segment" };
                         segment.debug_selector(|| format!("{state}:{tooltip}"))
                     })
                     .w(dp(24.))

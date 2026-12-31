@@ -3,11 +3,13 @@
 
 use components::{Button, Icon, IconName, MenuAction, SplitButton, WarningDialog};
 use gpui::{AnyElement, App, Context, Div, FontWeight, SharedString, Window, div, prelude::*};
-use model::{Asked, Mergeable, PullRequest, StateChange, WriteProblem};
+use model::{
+    Asked, Mergeable, PullRequest, PullRequestState, PullRequestSummary, StateChange, WriteProblem,
+};
 use theme::{ActiveTheme, Dp, IconSize, Typeset, dp};
 
 use super::{
-    ReadingView, Submit,
+    OpenMerge, ReadingEvent, ReadingView, Submit,
     checks::failed_mark,
     facts::ROW,
     pull_request::PullRequestPage,
@@ -86,6 +88,16 @@ fn doing_and_done(asked: Asked) -> (&'static str, &'static str) {
     }
 }
 
+/// The open pull request that merges next, once `full` has.
+fn next_in_stack(full: &PullRequest) -> Option<&PullRequestSummary> {
+    if full.pull.state != PullRequestState::Merged {
+        return None;
+    }
+    let mut stack = full.stack.iter();
+    stack.find(|it| it.number == full.pull.number)?;
+    stack.find(|it| it.state == PullRequestState::Open)
+}
+
 impl ReadingView {
     pub(super) fn standing_beside(&self, full: &PullRequest, cx: &Context<Self>) -> Div {
         div()
@@ -153,15 +165,38 @@ impl ReadingView {
 
     /// `None` when there's nothing the person may do to it.
     fn next_button(&self, full: &PullRequest, cx: &Context<Self>) -> Option<AnyElement> {
-        let (&next, more) = full.can.split_first()?;
         let changing = self.pull_request.as_ref()?.forge.read(cx).changing();
         let changing = changing.filter(|it| it.failed.is_none());
+        let (button, more) = if self.offers_merge(cx) {
+            let button = Button::new("next", "Merge")
+                .disabled(matches!(full.mergeable, Some(Mergeable::Blocked(_))))
+                .tooltip("Merge", shortcut(&OpenMerge, cx))
+                .on_click(view_callback(
+                    cx,
+                    |this: &mut Self, window, cx| match this.is_merge_open() {
+                        true => this.close_merge(cx),
+                        false => this.open_merge(&OpenMerge, window, cx),
+                    },
+                ));
+            (button, &*full.can)
+        } else if let Some((&change, more)) = full.can.split_first() {
+            let button = Button::new("next", words(change).does)
+                .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
+                    this.change_state(change, window, cx)
+                }));
+            (button, more)
+        } else {
+            let above = next_in_stack(full)?.clone();
+            let button = Button::new("next", format!("Open #{}", above.number)).on_click(
+                view_callback(cx, move |_: &mut Self, _, cx| {
+                    cx.emit(ReadingEvent::OpenStacked(above.clone().into()))
+                }),
+            );
+            (button, &[][..])
+        };
         let button = match changing {
             Some(changing) => Button::new("next", doing_and_done(changing.asked).0).busy(true),
-            None => Button::new("next", words(next).does)
-                .on_click(view_callback(cx, move |this: &mut Self, window, cx| {
-                    this.change_state(next, window, cx)
-                })),
+            None => button,
         };
         let more = more.to_vec();
         let actions = more.iter().map(|&change| {
@@ -231,6 +266,11 @@ impl ReadingView {
 
     fn why_not_changed(&self, cx: &App) -> Option<Div> {
         let why = self.not_changed(cx)?;
+        let changing = self.pull_request.as_ref()?.forge.read(cx).changing()?;
+        if self.is_merge_open() && matches!(changing.asked, Asked::Merge(_)) {
+            // The form says it.
+            return None;
+        }
         let icon = div().flex().flex_none().items_center();
         let line = div()
             .debug_selector(|| "not-changed".into())

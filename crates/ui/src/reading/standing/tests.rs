@@ -10,7 +10,7 @@ use crate::{
 };
 
 impl Shown<'_> {
-    fn has(&mut self, what: &'static str) -> bool {
+    pub fn has(&mut self, what: &'static str) -> bool {
         self.cx.debug_bounds(what).is_some()
     }
 
@@ -34,7 +34,7 @@ fn a_draft_is_marked_as_ready_and_made_one_again(cx: &mut TestAppContext) {
     assert!(page.has("stands:Draft"));
     page.click("button:Mark as ready");
     assert!(page.has("stands:Ready to merge"));
-    page.click("button:Convert to draft");
+    page.pick_action("menu-item:Convert to draft");
     assert!(page.has("stands:Draft"));
     assert!(page.read_there().pull.draft);
 }
@@ -65,7 +65,7 @@ fn what_s_in_the_way_never_goes_behind_the_button(cx: &mut TestAppContext) {
     page.cx.simulate_resize(size(px(360.), px(480.)));
     settle(page.cx);
     let note = page.cx.debug_bounds("stands-note").unwrap();
-    let button = page.cx.debug_bounds("button:Convert to draft").unwrap();
+    let button = page.cx.debug_bounds("button:Merge").unwrap();
     assert!(note.right() <= button.left());
 }
 
@@ -87,7 +87,7 @@ fn a_change_shows_while_the_files_can_t_be_read(cx: &mut TestAppContext) {
     page.close();
     page.git.fail(Some(FailingRead::NoGit));
     page.open();
-    page.click("button:Convert to draft");
+    page.pick_action("menu-item:Convert to draft");
     assert!(page.has("stands:Draft"));
     page.change_elsewhere(StateChange::Close);
     assert!(page.has("stands:Closed"));
@@ -115,10 +115,10 @@ fn a_change_that_didn_t_go_through_says_why_and_can_be_tried_again(cx: &mut Test
     settle(page.cx);
     let before = height(&mut page);
     page.forge.fail(Some(ForgeProblem::Offline));
-    page.click("button:Convert to draft");
+    page.pick_action("menu-item:Convert to draft");
     assert!(page.has("not-changed") && page.has("stands:Ready to merge"));
     assert!(height(&mut page) > before, "it covers what's under it");
     page.forge.fail(None);
-    page.click("button:Convert to draft");
+    page.pick_action("menu-item:Convert to draft");
     assert!(!page.has("not-changed") && page.has("stands:Draft"));
 }

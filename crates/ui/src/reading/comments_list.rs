@@ -159,7 +159,7 @@ impl ReadingView {
     /// Lists the comments with `status`.
     pub(super) fn open_comments(&mut self, status: Status, cx: &mut Context<Self>) {
         self.keys_open = false;
-        self.close_review(cx);
+        self.close_forms(cx);
         let top = self.top();
         let on_overview = self.reads_overview().then(|| self.scroll_top());
         let list = &mut self.comment_list;

@@ -180,7 +180,7 @@ impl ReadingView {
         cx: &mut Context<Self>,
     ) {
         self.close_list_over_page(window, cx);
-        self.close_review(cx);
+        self.close_forms(cx);
         let Some(writing) = &mut self.writing else {
             return;
         };

@@ -17,6 +17,7 @@ use crate::{
     reading::{
         comments::CommentId,
         lines::{NoLines, PageRow, RowKind},
+        saving::tests::Shown,
         tests::settle,
     },
     slow_load::SLOW,
@@ -669,4 +670,24 @@ fn a_comment_is_copied_for_an_agent_where_nothing_sends_it(cx: &mut TestAppConte
     settle(cx);
     let left = cx.debug_bounds("button:Comments 10");
     assert!(left.is_some(), "copying discarded it");
+}
+
+#[gpui::test]
+fn files_that_arrive_late_aren_t_taken_for_those_of_newer_commits(cx: &mut TestAppContext) {
+    let page = Shown::new(cx);
+    let (git, forge, repository) = (&page.git, &page.forge, &page.repository);
+    let pushed = reading::push(git, forge, repository, &page.pull, |_, _| {});
+    let reading = page.on_forge.update(page.cx, |pull, cx| pull.read(cx));
+    reading.detach();
+    settle(page.cx);
+    let view = page.view();
+    view.update(page.cx, |view, cx| view.show_commits(cx));
+    view.update(page.cx, |view, _| {
+        let pull_request = view.pull_request.as_mut().unwrap();
+        pull_request.wanted_commits.head = "d".repeat(40);
+    });
+    settle(page.cx);
+    view.read_with(page.cx, |view, _| {
+        assert_eq!(view.seen_commit(), Some(&*pushed.head_commit));
+    });
 }

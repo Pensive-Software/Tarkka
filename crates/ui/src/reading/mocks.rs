@@ -21,8 +21,8 @@ use settings::Scope;
 use theme::DensityPreset;
 
 use super::{
-    AddComment, FindFile, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack, StepForward,
-    Subject, WriteComment, WriteReview,
+    AddComment, FindFile, OpenMerge, PickMoreDown, ReadFile, ReadingView, ShowKeys, StepBack,
+    StepForward, Subject, WriteComment, WriteReview,
     comments::{CommentId, Status},
     comments_list::Copying,
     lines::RowKind,
@@ -185,6 +185,11 @@ fn everyday(then: Then, window: &mut Window, cx: &mut App) -> AnyView {
 
 fn merge(full: &mut PullRequest) {
     full.pull.state = PullRequestState::Merged;
+    let number = full.pull.number;
+    let last = full.stack.iter().position(|pull| pull.number == number);
+    for pull in full.stack.iter_mut().take(last.map_or(0, |last| last + 1)) {
+        pull.state = PullRequestState::Merged;
+    }
     full.can.clear();
     full.mergeable = None;
     full.merged = Some(MergedBy {
@@ -388,6 +393,10 @@ fn reviewing(with: fn(&mut PullRequest), then: Then, window: &mut Window, cx: &m
         once_laid_out(view, then, window);
     }
     view
+}
+
+fn open_merge(view: &mut ReadingView, window: &mut Window, cx: &mut Context<ReadingView>) {
+    view.open_merge(&OpenMerge, window, cx);
 }
 
 /// Its forge gives no answer.
@@ -653,6 +662,58 @@ pub(crate) fn mocks() -> Vec<Mock> {
         }),
         mock_window::mock("reading", "pull_request_merged", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("reading", "pull_request_merged_in_stack", |window, cx| {
+            let merged = |full: &mut PullRequest| {
+                fixtures::pull_requests::stack(full);
+                merge(full);
+            };
+            from_git(FakeGit::default(), merged, |_, _, _| {}, window, cx)
+        }),
+        mock_window::mock("reading", "merge", |window, cx| {
+            from_git(FakeGit::default(), |_| {}, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_stack", |window, cx| {
+            let stack = fixtures::pull_requests::stack;
+            from_git(FakeGit::default(), stack, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_rebase", |window, cx| {
+            let rebase = |full: &mut PullRequest| full.ways.reverse();
+            from_git(FakeGit::default(), rebase, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_blocked", |window, cx| {
+            from_git(FakeGit::default(), fail_checks, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_no_way", |window, cx| {
+            let no_way = |full: &mut PullRequest| {
+                full.ways.clear();
+                full.mergeable = Some(Mergeable::Blocked(Block::NoWay));
+            };
+            from_git(FakeGit::default(), no_way, open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_new_commits", |window, cx| {
+            behind(open_merge, window, cx)
+        }),
+        mock_window::mock("reading", "merge_under_way", |window, cx| {
+            let then: Then = |view, window, cx| {
+                open_merge(view, window, cx);
+                if let Some(pull_request) = &view.pull_request {
+                    mem::forget((pull_request.forge).update(cx, |pull, cx| pull.hold(cx)));
+                }
+                view.merge(cx);
+            };
+            from_git(FakeGit::default(), |_| {}, then, window, cx)
+        }),
+        mock_window::mock("reading", "merge_failed", |window, cx| {
+            let offline = |forge: &FakeForge, _: &_, _: &mut _| {
+                forge.fail_writes(Some(WriteProblem::Unanswered));
+                forge.lose_writes();
+            };
+            let then: Then = |view, window, cx| {
+                open_merge(view, window, cx);
+                view.merge(cx);
+            };
+            on_forge(FakeGit::default(), |_| {}, offline, then, window, cx)
         }),
         mock_window::fixed("reading", "pull_request_merged_small", |window, cx| {
             from_git(FakeGit::default(), merge, |_, _, _| {}, window, cx)

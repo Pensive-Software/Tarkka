@@ -5,7 +5,7 @@ use std::{
 
 use gpui::TestAppContext;
 use model::{
-    DiffLine, ReviewPlace,
+    DiffLine, ForgeProblem, ReviewPlace,
     fixtures::{RefusedWrite, reading},
 };
 
@@ -198,4 +198,17 @@ fn coming_back_within_a_minute_doesn_t_read_again(cx: &mut TestAppContext) {
     assert!(!page.says_new_commits());
     page.come_back_at(2 * minute);
     assert!(page.says_new_commits());
+}
+
+#[gpui::test]
+fn commits_that_were_shown_aren_t_new_when_it_opens_from_an_older_list(cx: &mut TestAppContext) {
+    let mut page = Shown::new(cx);
+    let listed = page.pull.clone();
+    page.push_and_come_back();
+    page.click("button:Show it");
+    page.close();
+    page.pull = listed;
+    page.forge.fail(Some(ForgeProblem::Offline));
+    page.open();
+    assert!(!page.says_new_commits());
 }

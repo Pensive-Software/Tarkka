@@ -3,8 +3,8 @@
 
 use components::{Button, ButtonStyle, IconName, ReviewForm, SENT_FOR, Tone};
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, Pixels, Subscription, Task, Window, div,
-    prelude::*,
+    AnyElement, App, Bounds, Context, Entity, Focusable, Pixels, Size, Subscription, Task, Window,
+    div, prelude::*,
 };
 use model::{DraftReview, ForgeRepository, NewReview, ReviewSent, Verdict};
 use theme::{Dp, dp};
@@ -63,9 +63,7 @@ impl ReadingView {
         };
         let forge = pull_request.forge.clone();
         if !self.is_reviewing() {
-            self.keys_open = false;
-            self.close_list_over_page(window, cx);
-            self.close_comments(false, window, cx);
+            self.make_way_for_form(window, cx);
             let summary = cx.new(|cx| {
                 let mut input = TextInput::area(ReviewForm::ROWS..=ReviewForm::ROWS, cx);
                 input.set_placeholder("Summary, if you want one", cx);
@@ -90,6 +88,20 @@ impl ReadingView {
             window.focus(&form.summary.focus_handle(cx), cx);
         }
         cx.notify();
+    }
+
+    /// Closes what else is over the page.
+    pub(super) fn make_way_for_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keys_open = false;
+        self.close_list_over_page(window, cx);
+        self.close_comments(false, window, cx);
+        self.close_forms(cx);
+    }
+
+    /// Closes the review and the merge form. What's written in them stays.
+    pub(super) fn close_forms(&mut self, cx: &mut Context<Self>) {
+        self.close_review(cx);
+        self.close_merge(cx);
     }
 
     pub(super) fn change_review(
@@ -214,8 +226,7 @@ impl ReadingView {
         let summary = pull_request.reviewing.form.as_ref()?.summary.clone();
         let forge = pull_request.forge.read(cx);
         let (pull, review) = (forge.known().pull(), forge.review());
-        let around = (MARGIN * 2.).to_pixels(window.rem_size());
-        let room = page.size.map(|side| (side - around).max(Pixels::ZERO));
+        let room = room_for_form(page, window);
         let focused = summary.focus_handle(cx).is_focused(window);
         let mark = review_mark::mark(review.written.verdict);
         let new = self.new_commits(cx);
@@ -277,9 +288,19 @@ impl ReadingView {
             .on_send(view_callback(cx, |this: &mut Self, _, cx| {
                 this.send_review(cx)
             }));
-        let form = div().absolute().top_1().right_2().child(form);
-        Some(form.into_any_element())
+        Some(over_page(form))
     }
+}
+
+/// How large a form over `page` can be.
+pub(super) fn room_for_form(page: Bounds<Pixels>, window: &Window) -> Size<Pixels> {
+    let around = (MARGIN * 2.).to_pixels(window.rem_size());
+    page.size.map(|side| (side - around).max(Pixels::ZERO))
+}
+
+pub(super) fn over_page(form: impl IntoElement) -> AnyElement {
+    let form = div().absolute().top_1().right_2().child(form);
+    form.into_any_element()
 }
 
 fn not_sent(error: &anyhow::Error, review: &DraftReview, repository: &ForgeRepository) -> String {

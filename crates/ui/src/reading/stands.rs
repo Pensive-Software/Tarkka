@@ -53,7 +53,7 @@ fn ready(full: &PullRequest) -> Option<String> {
     }
 }
 
-fn why_blocked(block: Block, full: &PullRequest) -> String {
+pub(super) fn why_blocked(block: Block, full: &PullRequest) -> String {
     match block {
         Block::Under(number, UnderBlock::Closed) => format!("#{number} is closed"),
         Block::Under(number, UnderBlock::Draft) => format!("#{number} is a draft"),

@@ -20,6 +20,7 @@ mod geometry;
 mod lines;
 mod loading;
 mod measure;
+mod merging;
 #[cfg(feature = "mocks")]
 pub(crate) mod mocks;
 mod moving;
@@ -84,6 +85,7 @@ use self::{
     lines::Lines,
     loading::Loading,
     measure::Measured,
+    merging::MERGING,
     moving::Wanted,
     page_file::PageFile,
     picking::{Drag, Pick, PickedBy},
@@ -130,6 +132,8 @@ actions!(
         StackUp,
         StackDown,
         WriteReview,
+        OpenMerge,
+        OtherPart,
         Submit
     ]
 );
@@ -167,6 +171,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         key_binding("]", StackUp, page, cx),
         key_binding("[", StackDown, page, cx),
         key_binding("r", WriteReview, page, cx),
+        key_binding("m", OpenMerge, page, cx),
+        key_binding("tab", OtherPart, Some(MERGING), cx),
+        key_binding("shift-tab", OtherPart, Some(MERGING), cx),
         key_binding("secondary-enter", Submit, Some(CONTEXT), cx),
         key_binding("enter", GoToLines, page, cx),
         key_binding("secondary-z", UndoDrop, page, cx),
@@ -224,8 +231,8 @@ pub(crate) struct ReadingView {
     current: usize,
     /// Set when a document changed since the page was laid out.
     following: bool,
-    /// The focus of a field that closed by itself, which the page takes back if the field still has
-    /// it.
+    /// The focus of a field or form that closed by itself, which the page takes back if it's still
+    /// there.
     put_away: Option<FocusHandle>,
     /// Set when `current` was stepped to, which it stays until the page is scrolled some other way.
     pinned: bool,
@@ -431,9 +438,10 @@ impl Render for ReadingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_documents(cx);
         self.follow_closing(window, cx);
+        self.follow_merging(cx);
         self.fold_list(window, cx);
         if let Some(was) = self.put_away.take()
-            && was.is_focused(window)
+            && was.contains_focused(window, cx)
         {
             window.focus(&self.focus_handle, cx);
         }
@@ -485,6 +493,7 @@ impl Render for ReadingView {
             .on_action(cx.listener(Self::stack_up))
             .on_action(cx.listener(Self::stack_down))
             .on_action(cx.listener(Self::write_review))
+            .on_action(cx.listener(Self::open_merge))
             .on_action(cx.listener(Self::submit))
             .flex()
             .flex_col()

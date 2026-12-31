@@ -6,10 +6,10 @@ use gpui::{Action, App, Context, Pixels, SharedString, Window, div, prelude::*};
 use theme::{ActiveTheme, Density, Dp, dp};
 
 use super::{
-    Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, PageDown, PageUp, PickDown, PickMoreDown,
-    PickMoreUp, PickUp, ReadingView, ShowKeys, StackDown, StackUp, StageFile, StepBack,
-    StepForward, ToggleIncluded, ToggleResolved, UndoDrop, WriteComment, WriteReply, WriteReview,
-    comments::Comment, steps::Next,
+    Dismiss, FindFile, GoToEnd, GoToLines, GoToTop, OpenMerge, PageDown, PageUp, PickDown,
+    PickMoreDown, PickMoreUp, PickUp, ReadingView, ShowKeys, StackDown, StackUp, StageFile,
+    StepBack, StepForward, ToggleIncluded, ToggleResolved, UndoDrop, WriteComment, WriteReply,
+    WriteReview, comments::Comment, steps::Next,
 };
 use crate::{shortcut::shortcut, view_callback};
 
@@ -132,6 +132,7 @@ impl ReadingView {
         let stages = self.subject.is_uncommitted();
         let reviews = self.is_pull_request();
         let replies = self.comments.threads().any(Comment::can_reply);
+        let merges = self.offers_merge(cx);
         let stacked = self.is_stacked();
         let resolves = self.comments.threads().any(Comment::can_resolve);
         // Whether each one does something here, what it does and the actions it runs.
@@ -162,6 +163,7 @@ impl ReadingView {
                 (true, "Pick several lines", &[&PickMoreUp, &PickMoreDown]),
                 (true, "Comment on them", &[&WriteComment]),
                 (reviews, "Submit your review", &[&WriteReview]),
+                (merges, "Merge it", &[&OpenMerge]),
                 (stacked, "Go up its stack, or down", &[&StackUp, &StackDown]),
                 (true, "Undo discarding a comment", &[&UndoDrop]),
                 (finds, "Find a file", &[&FindFile]),

@@ -13,6 +13,7 @@ pub(super) enum Open {
     Reply(CommentId),
     Comments,
     Review,
+    Merge,
     Writing,
     /// What a search left in the list of files.
     Search,
@@ -32,6 +33,8 @@ impl ReadingView {
             Some(Open::Comments)
         } else if self.is_reviewing() {
             Some(Open::Review)
+        } else if self.is_merge_open() {
+            Some(Open::Merge)
         } else if self.escape_cancels_writing() {
             Some(Open::Writing)
         } else if self.is_finding(cx) {
@@ -48,6 +51,7 @@ impl ReadingView {
             Some(Open::Reply(id)) => self.cancel_reply(id, window, cx),
             Some(Open::Comments) => self.close_comments(true, window, cx),
             Some(Open::Review) => self.close_review(cx),
+            Some(Open::Merge) => self.close_merge(cx),
             Some(Open::Writing) => self.cancel_writing(window, cx),
             Some(Open::Search) => self.stop_finding(cx),
             None if self.came_from.is_some() => cx.emit(ReadingEvent::Left),

@@ -8,7 +8,7 @@ use gpui::{AsyncApp, Context, EventEmitter, WeakEntity};
 use super::{KnownPullRequest, LivePullRequest};
 use crate::{
     ForgeBackend, ForgeProblem, Merge, MergeMethod, MergePlan, PullRequest, PullRequestState,
-    PullRequestSummary, StateChange, clock,
+    PullRequestSummary, StateChange, WriteProblem, clock,
 };
 
 /// Something the person asks of the whole pull request.
@@ -53,6 +53,17 @@ impl LivePullRequest {
         let asked = Asked::Merge(merge.method);
         let ask = move |forge: &dyn ForgeBackend| forge.merge(&repository, &plan, &merge);
         self.ask(asked, ask, cx);
+    }
+
+    /// Drops that it didn't merge because of newer commits, once the person sees those.
+    pub fn forget_newer_commits(&mut self, cx: &mut Context<Self>) {
+        let newer = |it: &mut Changing| {
+            let failed = it.failed.as_ref().and_then(|why| why.downcast_ref());
+            matches!(it.asked, Asked::Merge(_)) && failed == Some(&WriteProblem::NewerCommits)
+        };
+        if self.changing.take_if(newer).is_some() {
+            cx.notify();
+        }
     }
 
     /// `ask` gives the method it merged by, if it did and that's known.

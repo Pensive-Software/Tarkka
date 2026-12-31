@@ -10,8 +10,8 @@ use model::{
 };
 
 use super::{
-    ReadingEvent, ReadingView, Subject, loading::Loading, overview::Overview, replying::Replying,
-    review::Reviewing, stack::Stack,
+    ReadingEvent, ReadingView, Subject, loading::Loading, merging::Merging, overview::Overview,
+    replying::Replying, review::Reviewing, stack::Stack,
 };
 use crate::sign_in::{SignIn, StepEnded};
 
@@ -26,6 +26,8 @@ pub(super) struct PullRequestPage {
     /// The commits to read files from. They differ from `commits` from when the person asks for newer
     /// ones until those are on the page.
     wanted_commits: PullRequestCommits,
+    /// The commits of the files that go on the page once they're read.
+    incoming_commits: PullRequestCommits,
     pub sign_in: Entity<SignIn>,
     /// Whether the forge hasn't answered yet.
     asking: bool,
@@ -35,18 +37,28 @@ pub(super) struct PullRequestPage {
     pub stack: Stack,
     pub replying: Replying,
     pub reviewing: Reviewing,
+    pub merging: Merging,
+}
+
+/// The files of `commits`, while Git compares them.
+struct Comparing {
+    commits: PullRequestCommits,
+    task: Task<Result<Comparison>>,
 }
 
 impl PullRequestPage {
-    fn compare(&self, projects: &Entity<Projects>, cx: &mut App) -> Task<Result<Comparison>> {
-        projects.update(cx, |projects, cx| {
-            projects.compare(&self.worktree, self.wanted_commits.clone(), cx)
-        })
+    fn compare(&self, projects: &Entity<Projects>, cx: &mut App) -> Comparing {
+        let commits = self.wanted_commits.clone();
+        let task = projects.update(cx, |projects, cx| {
+            projects.compare(&self.worktree, commits.clone(), cx)
+        });
+        Comparing { commits, task }
     }
 }
 
 impl ReadingView {
-    /// Shows what the list knows of it, `pull`, until `forge` has the rest. Reads the files in
+    /// Shows what the list knows of it, `pull`, until `forge` has the rest, or what `forge` read
+    /// before when that's as new. Reads the files in
     /// `worktree`, downloading them first when its repository lacks them.
     pub fn pull_request(
         pull: PullRequestSummary,
@@ -56,6 +68,9 @@ impl ReadingView {
         sign_in: Entity<SignIn>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let known = forge.read(cx).known().full().map(|full| full.pull.clone());
+        let known = known.filter(|known| known.updated >= pull.updated);
+        let pull = known.unwrap_or(pull);
         let subject = Subject::PullRequest {
             number: pull.number,
             title: pull.title.to_string(),
@@ -73,6 +88,7 @@ impl ReadingView {
             this.show_pending(cx);
             this.show_replies(cx);
             this.show_review(cx);
+            this.show_messages(cx);
         })
         .detach();
         cx.subscribe(&forge, |this, _, sent, cx| this.review_sent(sent, cx))
@@ -90,6 +106,7 @@ impl ReadingView {
             _on_page: forge.update(cx, |forge, _| forge.on_page()),
             forge,
             wanted_commits: commits.clone(),
+            incoming_commits: commits.clone(),
             commits,
             worktree,
             sign_in,
@@ -99,6 +116,7 @@ impl ReadingView {
             stack: Stack::default(),
             replying: Replying::default(),
             reviewing: Reviewing::default(),
+            merging: Merging::default(),
         });
         cx.subscribe_self(|this, event: &ReadingEvent, cx| match event {
             ReadingEvent::ReadAgain => this.read_itself(cx),
@@ -164,9 +182,9 @@ impl ReadingView {
                     return;
                 }
             }
-            let compared = comparing.await;
+            let compared = comparing.task.await;
             this.update(cx, |this, cx| match compared {
-                Ok(comparison) => this.read_compared(comparison, cx),
+                Ok(comparison) => this.read_compared(comparing.commits, comparison, cx),
                 Err(error) => this.failed(error, cx),
             })
             .ok();
@@ -219,7 +237,7 @@ impl ReadingView {
 
     /// Shows everything about it. When commits were pushed since the list was read, this compares
     /// those instead.
-    fn opened(&mut self, cx: &mut Context<Self>) -> Option<Task<Result<Comparison>>> {
+    fn opened(&mut self, cx: &mut Context<Self>) -> Option<Comparing> {
         let forge = self.pull_request.as_ref()?.forge.read(cx);
         let full = forge.known().full()?.clone();
         let commits = PullRequestCommits::new(forge.repository(), &full.pull);
@@ -239,17 +257,31 @@ impl ReadingView {
         let forge = pull_request.forge.read(cx);
         pull_request.wanted_commits =
             PullRequestCommits::new(forge.repository(), forge.known().pull());
-        self.close_review(cx);
+        self.close_forms(cx);
         self.try_again(cx);
     }
 
-    /// Call it when the files of [`PullRequestPage::wanted_commits`] go on the page.
-    pub(super) fn wanted_commits_shown(&mut self) {
-        if let Some(pull_request) = &mut self.pull_request {
-            pull_request
-                .commits
-                .clone_from(&pull_request.wanted_commits);
+    /// Call it when the files of [`PullRequestPage::incoming_commits`] go on the page.
+    pub(super) fn incoming_commits_shown(&mut self, cx: &mut Context<Self>) {
+        let Some(pull_request) = &mut self.pull_request else {
+            return;
+        };
+        let incoming = &pull_request.incoming_commits;
+        if pull_request.commits != *incoming {
+            pull_request.commits.clone_from(incoming);
+            (pull_request.forge).update(cx, |forge, cx| forge.forget_newer_commits(cx));
         }
+    }
+
+    /// The newest commit the person can have seen: the one of the files on the page, or of what's said
+    /// about it while those aren't here.
+    pub(super) fn seen_commit(&self) -> Option<&str> {
+        let pull_request = self.pull_request.as_ref()?;
+        let seen = match self.loading {
+            Loading::Done { .. } => &pull_request.commits,
+            _ => &pull_request.wanted_commits,
+        };
+        Some(&seen.head)
     }
 
     pub(super) fn show_overview(&mut self, full: Rc<PullRequest>, cx: &mut Context<Self>) {
@@ -334,10 +366,16 @@ impl ReadingView {
         }
     }
 
-    fn read_compared(&mut self, comparison: Comparison, cx: &mut Context<Self>) {
-        let Some(pull_request) = &self.pull_request else {
+    fn read_compared(
+        &mut self,
+        commits: PullRequestCommits,
+        comparison: Comparison,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pull_request) = &mut self.pull_request else {
             return;
         };
+        pull_request.incoming_commits = commits;
         let Comparison { source, files } = comparison;
         let paths = files.iter().map(|file| file.path.clone());
         let openings = self.projects.update(cx, |projects, cx| {

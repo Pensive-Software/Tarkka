@@ -6,7 +6,7 @@ use gpui::{Context, Div, SharedString, div, prelude::*};
 use model::NewCommits;
 use theme::{ActiveTheme, Typeset, dp};
 
-use super::{ReadingView, loading::Loading};
+use super::ReadingView;
 use crate::view_callback;
 
 pub(super) fn show_label(new: &NewCommits) -> &'static str {
@@ -32,12 +32,10 @@ pub(super) fn who_pushed(new: &NewCommits) -> SharedString {
 }
 
 impl ReadingView {
-    /// The commits that were pushed after the ones on the page, or `None` when there are none.
+    /// The commits that were pushed after [`Self::seen_commit`], or `None` when there are none.
     pub(super) fn new_commits(&self, cx: &Context<Self>) -> Option<NewCommits> {
-        let done = matches!(self.loading, Loading::Done { .. });
-        let pull_request = self.pull_request.as_ref().filter(|_| done)?;
-        let full = pull_request.forge.read(cx).known().full()?;
-        full.since(&pull_request.commits.head)
+        let forge = self.pull_request.as_ref()?.forge.read(cx);
+        forge.known().full()?.since(self.seen_commit()?)
     }
 
     pub(super) fn new_commits_notice(&self, cx: &Context<Self>) -> Option<Div> {

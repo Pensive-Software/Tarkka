@@ -92,7 +92,7 @@ impl ReadingView {
             let after_spinner = self.loading == Loading::Slow;
             self.loading = Loading::Done { after_spinner };
         }
-        self.wanted_commits_shown();
+        self.incoming_commits_shown(cx);
         self.set_files(files, cx);
         self.show_threads(cx);
         self.show_newer(cx);

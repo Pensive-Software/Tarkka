@@ -39,6 +39,8 @@ pub struct FakeForge {
     failing_reads: Mutex<Option<ForgeProblem>>,
     loses_writes: AtomicBool,
     pictures_read: Mutex<Vec<String>>,
+    /// What the person merged, and how.
+    merges: Mutex<Vec<(usize, Merge)>>,
     merging_by: Mutex<Option<MergeMethod>>,
 }
 
@@ -168,6 +170,7 @@ impl FakeForge {
             failing_reads: Mutex::default(),
             loses_writes: AtomicBool::default(),
             pictures_read: Mutex::default(),
+            merges: Mutex::default(),
             merging_by: Mutex::default(),
         }
     }
@@ -245,6 +248,11 @@ impl FakeForge {
     /// Reading any one pull request fails with `problem` from now on, or works again with `None`.
     pub fn fail_reads(&self, problem: Option<ForgeProblem>) {
         *self.failing_reads.lock().expect("not poisoned") = problem;
+    }
+
+    /// What was merged, in order, without those under it.
+    pub fn merges(&self) -> Vec<(usize, Merge)> {
+        self.merges.lock().expect("not poisoned").clone()
     }
 
     /// The names whose pictures were read. A name is in here twice when that picture was read twice.
@@ -635,6 +643,8 @@ impl ForgeBackend for FakeForge {
             if let Some(full) = all.find(|full| full.pull.number == number) {
                 full.merged = Some(merged);
             }
+            let mut merges = self.merges.lock().expect("not poisoned");
+            merges.push((number, merge.clone()));
         }
         unanswered.map_or(Ok(method), |problem| Err(problem.into()))
     }
